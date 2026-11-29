@@ -18,6 +18,7 @@ import com.plot.plugin.road.model.section.RoadVariableCrossSections;
 import com.plot.plugin.road.model.section.ResolvedCrossSection;
 import com.plot.plugin.road.model.section.StationCrossSection;
 import com.plot.plugin.road.model.section.VariableCrossSectionTransitionMode;
+import com.plot.plugin.road.pipeline.CrossSectionBuildContext;
 import com.plot.plugin.road.pipeline.geometry.PathSegment;
 import com.plot.plugin.road.solid.RoadGenerationResult;
 import com.plot.plugin.road.solid.RoadSolidLayer;
@@ -96,7 +97,7 @@ class ShoulderCurbContinuityTest {
             "even-width negative shoulder must survive polyline intrusion clip");
     }
 
-    /** SC02: constant 6 vs all-stations-6 variable must match pavement sets. */
+    /** SC02 / SCD05: constant 6 vs all-stations-6 variable — straight and polyline. */
     @Test
     void uniformAndConstantVariableSectionsProduceMatchingPavement() {
         RoadGenerationResult uniform = generateStraight(false, null);
@@ -112,6 +113,21 @@ class ShoulderCurbContinuityTest {
         assertEquals(
             materialByPosition(uniform, RoadSolidLayer.SHOULDER),
             materialByPosition(variable, RoadSolidLayer.SHOULDER), "SHOULDER");
+
+        List<Vec2d> bent = List.of(new Vec2d(0, 0), new Vec2d(20, 0), new Vec2d(28, 8), new Vec2d(40, 8));
+        PolylineFixture uniformPoly = generatePolyline(false, bent, false);
+        PolylineFixture variablePoly = generatePolylineWithStations(false, bent, List.of(
+            StationCrossSection.at(0, section(6)),
+            StationCrossSection.at(20, section(6)),
+            StationCrossSection.at(40, section(6))));
+        assertEquals(
+            materialByPosition(uniformPoly.result(), RoadSolidLayer.ROAD),
+            materialByPosition(variablePoly.result(), RoadSolidLayer.ROAD),
+            "polyline ROAD: fixed vs constant-variable");
+        assertEquals(
+            materialByPosition(uniformPoly.result(), RoadSolidLayer.SHOULDER),
+            materialByPosition(variablePoly.result(), RoadSolidLayer.SHOULDER),
+            "polyline SHOULDER: fixed vs constant-variable");
     }
 
     /** SCB06: position→material maps must match (not just key/material sets). */
@@ -258,46 +274,51 @@ class ShoulderCurbContinuityTest {
         assertTrue(nearCs.engagesRoadsideEarthwork(), "tangent near junction must enable batter");
     }
 
-    /** SCC01 / SCC04.1: multi-vertex edge, forward vs reverse — both shoulders, full material map. */
+    /**
+     * SCD01: design direction fixed; only Edge storage direction flips (single reverse in helper).
+     */
     @Test
     void reverseEvenWidthPolylineKeepsBothShoulders() {
-        List<Vec2d> forwardPoints = List.of(
+        List<Vec2d> designPoints = List.of(
             new Vec2d(0, 0), new Vec2d(20, 0), new Vec2d(28, 8), new Vec2d(40, 8));
-        List<Vec2d> reversePoints = List.of(
-            new Vec2d(40, 8), new Vec2d(28, 8), new Vec2d(20, 0), new Vec2d(0, 0));
-        RoadGenerationResult forward = generatePolyline(false, forwardPoints, false);
-        RoadGenerationResult reverse = generatePolyline(true, reversePoints, false);
-        assertFalse(materialByPosition(forward, RoadSolidLayer.SHOULDER).isEmpty());
+        PolylineFixture forward = generatePolyline(false, designPoints, false);
+        PolylineFixture reverse = generatePolyline(true, designPoints, false);
+        assertStorageDirectionIsolation(forward, reverse, designPoints);
+        assertFalse(materialByPosition(forward.result(), RoadSolidLayer.SHOULDER).isEmpty());
         assertEquals(
-            materialByPosition(forward, RoadSolidLayer.SHOULDER),
-            materialByPosition(reverse, RoadSolidLayer.SHOULDER),
+            materialByPosition(forward.result(), RoadSolidLayer.SHOULDER),
+            materialByPosition(reverse.result(), RoadSolidLayer.SHOULDER),
             "multi-vertex forward/reverse shoulders must match by BlockPos");
         assertEquals(
-            materialByPosition(forward, RoadSolidLayer.ROAD),
-            materialByPosition(reverse, RoadSolidLayer.ROAD),
+            materialByPosition(forward.result(), RoadSolidLayer.ROAD),
+            materialByPosition(reverse.result(), RoadSolidLayer.ROAD),
             "multi-vertex forward/reverse roads must match by BlockPos");
-        // Both sides of even-width 6: lateral -3 and +4; assert exact Y + material (no count OR).
-        assertShoulderColumn(forward, 10, -3);
-        assertShoulderColumn(forward, 10, 4);
-        assertShoulderColumn(reverse, 10, -3);
-        assertShoulderColumn(reverse, 10, 4);
+        assertShoulderColumn(forward.result(), 10, -3, 64);
+        assertShoulderColumn(forward.result(), 10, 4, 64);
+        assertShoulderColumn(reverse.result(), 10, -3, 64);
+        assertShoulderColumn(reverse.result(), 10, 4, 64);
     }
 
-    /** SCC01: enabling lamps must not flip ordinary LINEAR even-width shoulders. */
+    /** SCD01: lamps must not flip shoulders for forward or reverse storage. */
     @Test
     void ordinaryLinearDirectionIndependentOfLamps() {
-        RoadGenerationResult plain = generatePolyline(false,
-            List.of(new Vec2d(0, 0), new Vec2d(20, 0), new Vec2d(30, 10)), false);
-        RoadGenerationResult withLamps = generatePolyline(false,
-            List.of(new Vec2d(0, 0), new Vec2d(20, 0), new Vec2d(30, 10)), true);
-        assertFalse(materialByPosition(plain, RoadSolidLayer.SHOULDER).isEmpty());
-        assertEquals(
-            materialByPosition(plain, RoadSolidLayer.SHOULDER),
-            materialByPosition(withLamps, RoadSolidLayer.SHOULDER),
-            "lamp binding must not change shoulder placement for ordinary LINEAR");
-        assertEquals(
-            materialByPosition(plain, RoadSolidLayer.ROAD),
-            materialByPosition(withLamps, RoadSolidLayer.ROAD));
+        List<Vec2d> designPoints = List.of(new Vec2d(0, 0), new Vec2d(20, 0), new Vec2d(30, 10));
+        for (boolean reversed : new boolean[] {false, true}) {
+            PolylineFixture plain = generatePolyline(reversed, designPoints, false);
+            PolylineFixture withLamps = generatePolyline(reversed, designPoints, true);
+            assertEquals(reversed,
+                !plain.edge().getStartNodeId().equals(plain.road().getDesignEntryNodeId()),
+                "storage isolation for reversed=" + reversed);
+            assertFalse(materialByPosition(plain.result(), RoadSolidLayer.SHOULDER).isEmpty());
+            assertEquals(
+                materialByPosition(plain.result(), RoadSolidLayer.SHOULDER),
+                materialByPosition(withLamps.result(), RoadSolidLayer.SHOULDER),
+                "lamp binding must not change shoulder for reversed=" + reversed);
+            assertEquals(
+                materialByPosition(plain.result(), RoadSolidLayer.ROAD),
+                materialByPosition(withLamps.result(), RoadSolidLayer.ROAD),
+                "lamp binding must not change road for reversed=" + reversed);
+        }
     }
 
     /**
@@ -346,10 +367,30 @@ class ShoulderCurbContinuityTest {
         assertEquals(6, RoadModelUtils.resolveCrossSectionAlongApproach(
             network, ab, a.getId(), 35.0, config).carriagewayWidth,
             "east of LOOP seam (0-side) must use base section");
+        // Seam itself: STEP ZERO/LENGTH ownership — on/after seam uses base (0-side).
+        assertEquals(6, RoadModelUtils.resolveCrossSectionAlongApproach(
+            network, ab, a.getId(), 30.0, config).carriagewayWidth,
+            "LOOP seam station itself must use 0-side base width");
+        double wideHalf = RoadDimensionUtils.halfExtentFromCenter(16); // 14 + 2×shoulder
+        double baseHalf = RoadDimensionUtils.halfExtentFromCenter(8);  // 6 + 2×shoulder
+        assertEquals(wideHalf,
+            com.plot.plugin.road.RoadJunctionGeometry.halfWidthAlongApproach(
+                network, config, ab, a.getId(), baseHalf).applyAsDouble(20.0),
+            1e-6, "geometry half-width west of seam must match wide hard surface");
+        assertEquals(baseHalf,
+            com.plot.plugin.road.RoadJunctionGeometry.halfWidthAlongApproach(
+                network, config, ab, a.getId(), baseHalf).applyAsDouble(35.0),
+            1e-6, "geometry half-width east of seam must match base hard surface");
+        assertEquals(baseHalf,
+            com.plot.plugin.road.RoadJunctionGeometry.halfWidthAlongApproach(
+                network, config, ab, a.getId(), baseHalf).applyAsDouble(30.0),
+            1e-6, "geometry half-width at seam must match 0-side base");
 
         var centerlines = RoadJunctionCenterlineResolver.forNetwork(network);
         assertEquals(14, JunctionCrossSectionFill.resolveCrossSectionAtPlanPoint(
             network, ab, new Vec2d(26, 0), config, centerlines).carriagewayWidth);
+        assertEquals(6, JunctionCrossSectionFill.resolveCrossSectionAtPlanPoint(
+            network, ab, new Vec2d(30, 0), config, centerlines).carriagewayWidth);
         assertEquals(6, JunctionCrossSectionFill.resolveCrossSectionAtPlanPoint(
             network, ab, new Vec2d(34, 0), config, centerlines).carriagewayWidth);
 
@@ -365,6 +406,18 @@ class ShoulderCurbContinuityTest {
             .filter(p -> p.layer() == RoadSolidLayer.ROAD)
             .count();
         assertTrue(junctionRoad > 10, "LOOP junction must pave road cells, got " + junctionRoad);
+
+        var abResult = preview.edgeResults().get(ab.getId());
+        assertNotNull(abResult);
+        int wideOuterRoad = RoadDimensionUtils.maxLateralOffset(14);
+        int baseOuterRoad = RoadDimensionUtils.maxLateralOffset(6);
+        assertTrue(hasPlacement(abResult, 26, wideOuterRoad, RoadSolidLayer.ROAD),
+            "west of seam must pave wide outer ROAD column");
+        assertFalse(hasPlacement(abResult, 34, wideOuterRoad, RoadSolidLayer.ROAD),
+            "east of seam must not keep wide outer ROAD column");
+        assertTrue(hasPlacement(abResult, 34, baseOuterRoad, RoadSolidLayer.ROAD)
+                || hasPlacement(abResult, 34, 0, RoadSolidLayer.ROAD),
+            "east of seam must still pave base carriageway");
     }
 
     /**
@@ -399,13 +452,16 @@ class ShoulderCurbContinuityTest {
 
         int left = RoadDimensionUtils.minLateralOffset(6) - 1;
         int right = RoadDimensionUtils.maxLateralOffset(6) + 1;
-        assertShoulderAtApproxY(result, 10, left, 65);
-        assertShoulderAtApproxY(result, 10, right, 65);
-        assertShoulderAtApproxY(result, 50, left, 69);
-        assertShoulderAtApproxY(result, 50, right, 69);
+        assertShoulderMatchesRoadY(result, 10, left);
+        assertShoulderMatchesRoadY(result, 10, right);
+        assertShoulderMatchesRoadY(result, 50, left);
+        assertShoulderMatchesRoadY(result, 50, right);
     }
 
-    /** SCC03: denser centerline sampling must not change band ownership. */
+    /**
+     * SCD03/SCD04: densify and endpoint overhang — same ownership with sparse/dense sampling,
+     * including a cell just past a long-segment endpoint within world tolerance.
+     */
     @Test
     void densifyDoesNotChangeBandOwnership() {
         RoadSystemConfig config = baseConfig(6, 1);
@@ -434,6 +490,8 @@ class ShoulderCurbContinuityTest {
             denseNorth.add(new Vec2d(0, i));
         }
         Vec2d conflict = new Vec2d(3.0, 4.0);
+        // Past east endpoint by 0.5 world units — within 0.75 tolerance; must still classify.
+        Vec2d pastEnd = new Vec2d(40.5, 2.0);
         java.util.function.Function<RoadEdge, List<Vec2d>> sparse = RoadEdge::getCenterlinePoints;
         java.util.function.Function<RoadEdge, List<Vec2d>> dense = e -> {
             if (e.getId().equals(wideEdge.getId())) {
@@ -451,6 +509,44 @@ class ShoulderCurbContinuityTest {
         assertEquals(sparseLayer, denseLayer, "sparse vs dense centerlines must agree on ownership");
         assertEquals(RoadSolidLayer.ROAD, denseLayer,
             "densified conflict must still be ROAD under carriageway priority");
+        assertEquals(
+            JunctionCrossSectionFill.resolveSurfaceLayer(
+                pastEnd, junction.getId(), List.of(wideEdge), network, config, 1.0, sparse),
+            JunctionCrossSectionFill.resolveSurfaceLayer(
+                pastEnd, junction.getId(), List.of(wideEdge), network, config, 1.0, dense),
+            "endpoint overhang ownership must be densify-invariant");
+        // Non-1:1 canvas: tolerance is 0.75 world blocks → 1.5 canvas when unitsPerBlock=2.
+        // Overhang 1.0 canvas past end is rejected at scale 1 but accepted at scale 2.
+        Vec2d onePast = new Vec2d(41.0, 2.0);
+        RoadSolidLayer scale1 = JunctionCrossSectionFill.resolveSurfaceLayer(
+            onePast, junction.getId(), List.of(wideEdge), network, config, 1.0, sparse);
+        RoadSolidLayer scale2 = JunctionCrossSectionFill.resolveSurfaceLayer(
+            onePast, junction.getId(), List.of(wideEdge), network, config, 2.0, sparse);
+        // At scale 2 the same canvas overhang is within world tolerance; band stays ROAD.
+        assertEquals(RoadSolidLayer.ROAD, scale2,
+            "unitsPerBlock=2 must treat 1.0 canvas overhang as on-approach");
+        // scale1 may still fall back to ROAD when ownership is empty — assert densify parity instead.
+        assertEquals(scale1,
+            JunctionCrossSectionFill.resolveSurfaceLayer(
+                onePast, junction.getId(), List.of(wideEdge), network, config, 1.0, dense),
+            "1.0 overhang at scale 1 must be densify-invariant");
+    }
+
+    /** SCD04: acute polyline fold — forward vs reverse storage agree at the vertex column. */
+    @Test
+    void acuteVertexProjectionAgreesForwardAndReverse() {
+        List<Vec2d> design = List.of(new Vec2d(0, 0), new Vec2d(20, 0), new Vec2d(20, 20));
+        PolylineFixture forward = generatePolyline(false, design, false);
+        PolylineFixture reverse = generatePolyline(true, design, false);
+        assertStorageDirectionIsolation(forward, reverse, design);
+        assertEquals(
+            materialByPosition(forward.result(), RoadSolidLayer.SHOULDER),
+            materialByPosition(reverse.result(), RoadSolidLayer.SHOULDER),
+            "acute fold shoulders must match under storage reverse");
+        assertEquals(
+            materialByPosition(forward.result(), RoadSolidLayer.ROAD),
+            materialByPosition(reverse.result(), RoadSolidLayer.ROAD),
+            "acute fold roads must match under storage reverse");
     }
 
     /** SC07: missing entire shoulder band must fail existence assertion. */
@@ -520,8 +616,25 @@ class ShoulderCurbContinuityTest {
             .generateEdge(network, edge, from, to, new FlatTerrainSampler(64), null);
     }
 
-    private static RoadGenerationResult generatePolyline(
+    /**
+     * {@code points} is always the design-direction coordinate sequence.
+     * Only this helper may reverse storage (nodes + centerline once).
+     */
+    private static PolylineFixture generatePolyline(
             boolean reversedStorage, List<Vec2d> points, boolean enableLamps) {
+        return generatePolylineWithStations(reversedStorage, points, null, enableLamps);
+    }
+
+    private static PolylineFixture generatePolylineWithStations(
+            boolean reversedStorage, List<Vec2d> points, List<StationCrossSection> events) {
+        return generatePolylineWithStations(reversedStorage, points, events, false);
+    }
+
+    private static PolylineFixture generatePolylineWithStations(
+            boolean reversedStorage,
+            List<Vec2d> points,
+            List<StationCrossSection> events,
+            boolean enableLamps) {
         RoadSystemConfig config = baseConfig(6, 1);
         config.setIncludeSidewalk(false);
         config.setPathSampleDistance(5.0);
@@ -534,8 +647,12 @@ class ShoulderCurbContinuityTest {
         road.setWidth(6);
         road.setIncludeShoulder(true);
         road.setShoulderWidth(1);
-        // Design entry always geometric origin (first point of design direction).
+        // Design entry always first point of the design-direction sequence.
         road.setDesignEntryNodeId(start.getId());
+        if (events != null) {
+            road.setVariableCrossSections(new RoadVariableCrossSections(
+                events, VariableCrossSectionTransitionMode.STEP));
+        }
         if (enableLamps) {
             var style = com.plot.plugin.road.lamp.RoadLampPresets.ALL.getFirst().style();
             road.getCrossSection().getStreetFurniture().setRoadLampPlacement(
@@ -550,8 +667,52 @@ class ShoulderCurbContinuityTest {
             java.util.Collections.reverse(centerline);
         }
         RoadEdge edge = network.createEdge(from.getId(), to.getId(), centerline, road.getId());
-        return new RoadGenerator(config, IdentityCoordinateService.INSTANCE, BlockProjectionHandler.getInstance())
+        RoadGenerationResult result = new RoadGenerator(
+            config, IdentityCoordinateService.INSTANCE, BlockProjectionHandler.getInstance())
             .generateEdge(network, edge, from, to, new FlatTerrainSampler(64), null);
+        return new PolylineFixture(network, edge, road, result, config, reversedStorage);
+    }
+
+    private record PolylineFixture(
+            RoadNetwork network,
+            RoadEdge edge,
+            Road road,
+            RoadGenerationResult result,
+            RoadSystemConfig config,
+            boolean reversedStorage) {
+    }
+
+    private static void assertStorageDirectionIsolation(
+            PolylineFixture forward, PolylineFixture reverse, List<Vec2d> designPoints) {
+        assertEquals(designPoints.getFirst(),
+            forward.network().getNode(forward.road().getDesignEntryNodeId()).getPosition(),
+            "forward design entry must be design origin");
+        assertEquals(designPoints.getFirst(),
+            reverse.network().getNode(reverse.road().getDesignEntryNodeId()).getPosition(),
+            "reverse design entry must stay at design origin");
+        assertEquals(forward.road().getDesignEntryNodeId(), forward.edge().getStartNodeId(),
+            "forward storage starts at design entry");
+        assertEquals(reverse.road().getDesignEntryNodeId(), reverse.edge().getEndNodeId(),
+            "reverse storage ends at design entry");
+        assertTrue(forward.edge().getStartNodeId().equals(forward.road().getDesignEntryNodeId()));
+        assertFalse(reverse.edge().getStartNodeId().equals(reverse.road().getDesignEntryNodeId()),
+            "reverse storage must start opposite design entry");
+        var forwardCtx = CrossSectionBuildContext.forEdge(
+            forward.network(), forward.edge(), forward.config());
+        var reverseCtx = CrossSectionBuildContext.forEdge(
+            reverse.network(), reverse.edge(), reverse.config());
+        assertTrue(forwardCtx.samplingOriented().forward(), "forward chain binding");
+        assertFalse(reverseCtx.samplingOriented().forward(), "reverse chain binding");
+        List<Vec2d> forwardCl = forward.edge().getCenterlinePoints();
+        List<Vec2d> reverseCl = reverse.edge().getCenterlinePoints();
+        assertEquals(designPoints.size(), forwardCl.size());
+        assertEquals(designPoints.size(), reverseCl.size());
+        for (int i = 0; i < designPoints.size(); i++) {
+            assertEquals(designPoints.get(i).x, forwardCl.get(i).x, 1e-9);
+            assertEquals(designPoints.get(i).y, forwardCl.get(i).y, 1e-9);
+            assertEquals(designPoints.get(designPoints.size() - 1 - i).x, reverseCl.get(i).x, 1e-9);
+            assertEquals(designPoints.get(designPoints.size() - 1 - i).y, reverseCl.get(i).y, 1e-9);
+        }
     }
 
     private static RoadSystemConfig baseConfig(int roadWidth, int shoulderWidth) {
@@ -648,7 +809,8 @@ class ShoulderCurbContinuityTest {
                 && !"minecraft:air".equals(result.placementRecords.get(e.getKey()).newBlockId));
     }
 
-    private static void assertShoulderColumn(RoadGenerationResult result, int x, int z) {
+    private static void assertShoulderColumn(
+            RoadGenerationResult result, int x, int z, int expectedY) {
         BlockPos found = null;
         String material = null;
         for (var entry : result.placementLayers.entrySet()) {
@@ -669,33 +831,38 @@ class ShoulderCurbContinuityTest {
         }
         assertNotNull(found, "shoulder missing at (" + x + ",*," + z + ")");
         assertNotNull(material);
-        assertTrue(found.getY() > 0, "shoulder Y must be set at (" + x + "," + found.getY() + "," + z + ")");
+        assertEquals(expectedY, found.getY(),
+            "shoulder Y at (" + x + "," + z + ") material=" + material);
     }
 
-    private static void assertShoulderAtApproxY(
-            RoadGenerationResult result, int x, int z, int expectedY) {
-        BlockPos found = null;
-        String material = null;
+    private static void assertShoulderMatchesRoadY(RoadGenerationResult result, int x, int z) {
+        Integer roadY = null;
+        Integer shoulderY = null;
+        String shoulderMaterial = null;
         for (var entry : result.placementLayers.entrySet()) {
-            if (entry.getValue() != RoadSolidLayer.SHOULDER) {
-                continue;
-            }
             BlockPos pos = entry.getKey();
-            if (pos.getX() != x || pos.getZ() != z) {
+            if (pos.getX() != x) {
                 continue;
             }
             var record = result.placementRecords.get(pos);
             if (record == null || "minecraft:air".equals(record.newBlockId)) {
                 continue;
             }
-            found = pos;
-            material = record.newBlockId;
-            break;
+            if (entry.getValue() == RoadSolidLayer.ROAD && Math.abs(pos.getZ()) <= 2) {
+                if (roadY == null || pos.getY() > roadY) {
+                    roadY = pos.getY();
+                }
+            }
+            if (entry.getValue() == RoadSolidLayer.SHOULDER && pos.getZ() == z) {
+                shoulderY = pos.getY();
+                shoulderMaterial = record.newBlockId;
+            }
         }
-        assertNotNull(found, "graded shoulder missing at (" + x + ",*," + z + ")");
-        assertNotNull(material);
-        assertTrue(Math.abs(found.getY() - expectedY) <= 1,
-            "shoulder Y at (" + x + "," + z + ") expected ~" + expectedY + " but was " + found.getY());
+        assertNotNull(roadY, "road surface missing near x=" + x);
+        assertNotNull(shoulderY, "shoulder missing at (" + x + ",*," + z + ")");
+        assertNotNull(shoulderMaterial);
+        assertEquals(roadY, shoulderY,
+            "shoulder Y must match carriageway design Y at x=" + x + " z=" + z);
     }
 
     private static boolean hasAir(RoadGenerationResult result, int x, int z, RoadSolidLayer layer) {

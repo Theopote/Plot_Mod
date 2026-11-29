@@ -367,25 +367,13 @@ public final class RoadJunctionGeometry {
         if (road == null || !VariableCrossSectionResolver.hasVariableSections(road)) {
             return along -> junctionHalf;
         }
-        OptionalDouble nodeStation = RoadStationing.stationAtNode(network, road, edge, nodeId);
-        if (nodeStation.isEmpty()) {
-            return along -> junctionHalf;
-        }
         double scale = canvasUnitsPerBlock > 1e-9 ? canvasUnitsPerBlock : 1.0;
-        // 按道路链定向判断：路口在 entry 则向外桩号递增；在 exit 则递减。
-        // 不可用 Edge 起终点——forward==false 时存储方向与链方向相反。
-        boolean outwardIncreases = outwardIncreasesStation(network, road, edge, nodeId);
-        // stationAtNode 为 canonical；条带 along 为实例折线几何距离，先换算再回 canonical 查断面
-        double baseCanonical = nodeStation.getAsDouble();
-        double baseInstance = RoadStationing.toInstanceChainage(network, road, baseCanonical);
+        // Reuse geometry-local + resolveCanonicalStationAtEdgeLocal (LOOP seam-safe).
+        // Keep hard-surface half-extent and canvas scale; do not reimplement station math.
         return along -> {
-            double instanceStation = outwardIncreases
-                ? baseInstance + along
-                : baseInstance - along;
-            double station = RoadStationing.toCanonicalChainage(
-                network, road, Math.max(0.0, instanceStation));
-            int blocks = VariableCrossSectionResolver.resolve(
-                network, road, Math.max(0.0, station), config).totalHardSurfaceWidthBlocks();
+            int blocks = com.plot.plugin.road.model.RoadModelUtils
+                .resolveCrossSectionAlongApproach(network, edge, nodeId, Math.max(0.0, along), config)
+                .totalHardSurfaceWidthBlocks();
             return RoadDimensionUtils.halfExtentFromCenter(blocks) * scale;
         };
     }

@@ -991,7 +991,7 @@ public final class JunctionCrossSectionFill {
         int bestRoadWidth = -1;
         BandOwnership bestOuter = null;
         for (RoadEdge edge : edges) {
-            EdgeProjection projection = projectOntoEdge(cellPoint, edge, centerlineResolver);
+            EdgeProjection projection = projectOntoEdge(cellPoint, edge, centerlineResolver, scale);
             if (projection == null || !projection.longitudinallyOnSegment()) {
                 continue;
             }
@@ -1038,7 +1038,8 @@ public final class JunctionCrossSectionFill {
     private static EdgeProjection projectOntoEdge(
             Vec2d point,
             RoadEdge edge,
-            Function<RoadEdge, List<Vec2d>> centerlineResolver) {
+            Function<RoadEdge, List<Vec2d>> centerlineResolver,
+            double unitsPerBlock) {
         if (point == null || edge == null || centerlineResolver == null) {
             return null;
         }
@@ -1046,6 +1047,9 @@ public final class JunctionCrossSectionFill {
         if (centerline == null || centerline.size() < 2) {
             return null;
         }
+        // Tolerance is world-block distance; convert to canvas units when scale ≠ 1.
+        double canvasTolerance = APPROACH_ENDPOINT_TOLERANCE
+            * (unitsPerBlock > 1e-9 ? unitsPerBlock : 1.0);
         EdgeProjection best = null;
         double along = 0.0;
         double totalLength = RoadGeometryUtils.calculatePathLength(centerline);
@@ -1066,7 +1070,7 @@ public final class JunctionCrossSectionFill {
             double geometryLocal = along + start.distance(projected);
             // Fixed world overhang (not % of segment length) so densify cannot change ownership.
             double overhang = Math.max(0.0, Math.max(-tUnclamped, tUnclamped - 1.0)) * segLen;
-            boolean onSegment = overhang <= APPROACH_ENDPOINT_TOLERANCE;
+            boolean onSegment = overhang <= canvasTolerance;
             EdgeProjection candidate = new EdgeProjection(
                 edge, projected, geometryLocal, delta, distance, totalLength, onSegment);
             if (best == null
@@ -1080,7 +1084,10 @@ public final class JunctionCrossSectionFill {
         return best;
     }
 
-    /** Storage-direction-independent tie: on-segment first, then smaller world (x,y). */
+    /**
+     * Storage-direction-independent tie: on-segment first, then smaller world (x,y),
+     * then edge id when the projection lands on the same vertex.
+     */
     private static boolean preferProjectionTie(EdgeProjection candidate, EdgeProjection best) {
         if (candidate.longitudinallyOnSegment() != best.longitudinallyOnSegment()) {
             return candidate.longitudinallyOnSegment();
@@ -1093,7 +1100,17 @@ public final class JunctionCrossSectionFill {
         if (b.x < a.x - 1e-9) {
             return false;
         }
-        return a.y < b.y - 1e-9;
+        if (a.y < b.y - 1e-9) {
+            return true;
+        }
+        if (b.y < a.y - 1e-9) {
+            return false;
+        }
+        String idA = candidate.edge() != null && candidate.edge().getId() != null
+            ? candidate.edge().getId() : "";
+        String idB = best.edge() != null && best.edge().getId() != null
+            ? best.edge().getId() : "";
+        return idA.compareTo(idB) < 0;
     }
 
     private static Vec2d normalize(Vec2d vector) {
