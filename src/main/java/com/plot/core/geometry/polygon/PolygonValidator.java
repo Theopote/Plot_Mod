@@ -55,6 +55,55 @@ public final class PolygonValidator {
         return issues.isEmpty() ? ValidationResult.ok() : ValidationResult.fail(issues);
     }
 
+    /** Checks contacts and overlaps in addition to proper crossings. */
+    public static boolean isStrictRing(List<Vec2d> ring) {
+        if (ring == null || ring.size() < 3 || !hasFiniteCoordinates(ring)) {
+            return false;
+        }
+        double area = PolygonUtils.absoluteArea(ring);
+        double epsilon = PolygonUtils.DEFAULT_EPSILON;
+        if (!Double.isFinite(area) || area <= PolygonUtils.MIN_AREA || hasDuplicateVertices(ring, epsilon)) {
+            return false;
+        }
+        for (int i = 0; i < ring.size(); i++) {
+            Vec2d a = ring.get(i);
+            Vec2d b = ring.get((i + 1) % ring.size());
+            for (int j = i + 1; j < ring.size(); j++) {
+                Vec2d c = ring.get(j);
+                Vec2d d = ring.get((j + 1) % ring.size());
+                boolean adjacent = j == i + 1 || (j + 1) % ring.size() == i;
+                if (adjacent ? segmentsOverlapCollinearly(a, b, c, d, epsilon) : segmentsTouch(a, b, c, d)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    public static boolean boundariesTouch(List<Vec2d> first, List<Vec2d> second) {
+        for (int i = 0; i < first.size(); i++) {
+            for (int j = 0; j < second.size(); j++) {
+                if (segmentsTouch(first.get(i), first.get((i + 1) % first.size()),
+                        second.get(j), second.get((j + 1) % second.size()))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean segmentsTouch(Vec2d a, Vec2d b, Vec2d c, Vec2d d) {
+        return segmentsIntersectProperly(a, b, c, d, PolygonUtils.DEFAULT_EPSILON)
+            || onSegment(a, b, c) || onSegment(a, b, d) || onSegment(c, d, a) || onSegment(c, d, b);
+    }
+
+    private static boolean onSegment(Vec2d a, Vec2d b, Vec2d p) {
+        double e = PolygonUtils.DEFAULT_EPSILON;
+        return orientation(a, b, p, e) == 0.0
+            && p.x >= Math.min(a.x, b.x) - e && p.x <= Math.max(a.x, b.x) + e
+            && p.y >= Math.min(a.y, b.y) - e && p.y <= Math.max(a.y, b.y) + e;
+    }
+
     public static boolean hasFiniteCoordinates(List<Vec2d> points) {
         if (points == null) {
             return false;

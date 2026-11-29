@@ -1,7 +1,9 @@
 package com.plot.plugin.road.geometry;
 
 import com.plot.api.geometry.Vec2d;
+import com.plot.core.geometry.RegionGeometry;
 import com.plot.core.geometry.polygon.PolygonUtils;
+import com.plot.plugin.road.overlay.RoadOverlayGeometry;
 import com.plot.core.geometry.polygon.PolygonValidator;
 import org.junit.jupiter.api.Test;
 
@@ -374,30 +376,120 @@ class RoadCorridorGeometryBuilderTest {
         assertTrue(inferred.closed());
     }
 
-    /** CG-T03: variable-width closed corridor has outer/inner (or solid). */
     @Test
-    void variableWidthClosedRectangle_hasOuterAndHoleOrSolid() {
-        List<Vec2d> centerline = List.of(
-            new Vec2d(0, 0),
-            new Vec2d(40, 0),
-            new Vec2d(40, 30),
-            new Vec2d(0, 30),
-            new Vec2d(0, 0));
-        List<Double> halfWidths = List.of(2.0, 4.0, 3.0, 2.5, 2.0);
-        RoadCorridorGeometry geometry = RoadCorridorGeometryBuilder.build(centerline, halfWidths, true);
+    void variableWidthClosedRectangle_preservesHoleInBothDirections() {
+        List<Vec2d> ring = rectangle(40, 30);
+        List<Double> widths = List.of(2.0, 4.0, 3.0, 2.5);
+        RoadCorridorGeometry forward = RoadCorridorGeometryBuilder.build(ring, widths, true);
+        RoadCorridorGeometry reverse = RoadCorridorGeometryBuilder.build(ring.reversed(), widths.reversed(), true);
 
-        assertTrue(geometry.closed());
-        assertTrue(geometry.outerContour().size() >= 3);
-        if (geometry.innerHole().size() >= 3) {
-            assertEquals(2, geometry.fillContours().size());
-            assertTrue(PolygonUtils.absoluteArea(geometry.outerContour())
-                > PolygonUtils.absoluteArea(geometry.innerHole()));
-            assertFalse(PolygonValidator.hasSelfIntersection(geometry.outerContour()));
-            assertFalse(PolygonValidator.hasSelfIntersection(geometry.innerHole()));
-        } else {
-            assertTrue(geometry.warnings().contains("inner_hole_collapsed"));
-            assertEquals(1, geometry.fillContours().size());
+        assertEquals(1, forward.holes().size());
+        assertEquals(1, reverse.holes().size());
+        assertFalse(forward.warnings().contains("inner_hole_collapsed"));
+        assertEquals(forward.outerContour(), reverse.outerContour().reversed());
+        assertEquals(forward.innerHole(), reverse.innerHole().reversed());
+        RegionGeometry region = RoadCorridorGeometryBuilder.toRegionGeometry(forward);
+        assertFalse(region.isEmpty());
+        assertFalse(region.contains(new Vec2d(20, 15)));
+        assertTrue(region.contains(new Vec2d(20, 0)));
+    }
+
+    @Test
+    void variableSamples_keepWidthsAfterDuplicateAndInvalidVerticesAndAtStepSeam() {
+        List<Vec2d> ring = rectangle(40, 30);
+        Vec2d a = ring.get(0);
+        Vec2d b = ring.get(1);
+        RoadCorridorGeometry geometry = RoadCorridorGeometryBuilder.build(
+            List.of(a, b, b, new Vec2d(Double.NaN, 0), ring.get(2), ring.get(3), a),
+            List.of(2.0, 4.0, 4.0, 100.0, 7.0, 3.0, 5.0), true);
+        assertEquals(List.of(2.0, 4.0, 7.0, 3.0, 5.0), geometry.halfWidths());
+        assertEquals(1, geometry.holes().size());
+        assertEquals(2.0, geometry.outerContour().getFirst().distance(a), 1e-9);
+        assertEquals(7.0, geometry.outerContour().get(2).distance(ring.get(2)), 1e-9);
+        assertEquals(5.0, geometry.outerContour().getLast().distance(a), 1e-9);
+        RoadCorridorGeometry reverse = RoadCorridorGeometryBuilder.build(
+            geometry.centerline().reversed(), geometry.halfWidths().reversed(), true);
+        assertEquals(1, reverse.holes().size());
+        for (int i = 0; i < geometry.outerContour().size(); i++) {
+            assertEquals(0.0, geometry.outerContour().get(i)
+                .distance(reverse.outerContour().reversed().get(i)), 1e-9);
         }
+    }
+
+    @Test
+    void rectangularInsetRetainsHoleBeforeOppositeStripsMeet() {
+        List<Vec2d> ring = rectangle(20, 10);
+        RoadCorridorGeometry narrow = RoadCorridorGeometryBuilder.build(ring, 4.0, true);
+        assertEquals(24.0, PolygonUtils.absoluteArea(narrow.innerHole()), 1e-9);
+        for (double width : List.of(5.0, 6.0)) {
+            RoadCorridorGeometry collapsed = RoadCorridorGeometryBuilder.build(ring, width, true);
+            assertTrue(collapsed.holes().isEmpty());
+            assertTrue(collapsed.warnings().contains("inner_hole_collapsed"));
+            RegionGeometry region = RoadCorridorGeometryBuilder.toRegionGeometry(collapsed);
+            assertTrue(region.contains(new Vec2d(10, 5)));
+        }
+    }
+
+    @Test
+    void concaveInsetKeepsBothHolesWhenNarrowNeckCloses() {
+        List<Vec2d> ring = List.of(
+            new Vec2d(0, 0), new Vec2d(10, 0), new Vec2d(10, 4), new Vec2d(20, 4),
+            new Vec2d(20, 0), new Vec2d(30, 0), new Vec2d(30, 10), new Vec2d(20, 10),
+            new Vec2d(20, 6), new Vec2d(10, 6), new Vec2d(10, 10), new Vec2d(0, 10));
+        RoadCorridorGeometry geometry = RoadCorridorGeometryBuilder.build(ring, 2.0, true);
+        RegionGeometry region = RoadCorridorGeometryBuilder.toRegionGeometry(geometry);
+        assertEquals(2, region.holes().size(), geometry.warnings().toString());
+        assertFalse(region.contains(new Vec2d(5, 5)));
+        assertFalse(region.contains(new Vec2d(25, 5)));
+        assertTrue(region.contains(new Vec2d(15, 5)));
+    }
+
+    @Test
+    void exportRejectsSwappedMissingCrossingAndConflictingHoles() {
+        List<Vec2d> ring = rectangle(20, 10);
+        RoadCorridorGeometry geometry = RoadCorridorGeometryBuilder.build(ring, 2.0, true);
+        List<Vec2d> outer = geometry.outerContour();
+        List<Vec2d> hole = geometry.innerHole();
+        assertFalse(RoadCorridorGeometryBuilder.toRegionGeometry(geometry).isEmpty());
+        for (List<List<Vec2d>> fills : List.of(
+                List.of(hole, outer), List.of(outer), List.of(outer, hole, hole),
+                List.of(outer, List.of(new Vec2d(-3, 3), new Vec2d(12, 3),
+                    new Vec2d(12, 6), new Vec2d(-3, 6))))) {
+            RoadCorridorGeometry malformed = new RoadCorridorGeometry(
+                ring, List.of(), List.of(), fills, true, List.of());
+            assertTrue(RoadCorridorGeometryBuilder.toRegionGeometry(malformed).isEmpty());
+        }
+    }
+
+    @Test
+    void exportRejectsDegenerateNonFiniteAndOverlappingBoundaries() {
+        List<Vec2d> a = rectangle(20, 10);
+        var repeated = new ArrayList<>(a);
+        repeated.add(a.getFirst());
+        var nonFinite = new ArrayList<>(a);
+        nonFinite.set(1, new Vec2d(Double.POSITIVE_INFINITY, 0));
+        List<Vec2d> overlap = List.of(a.get(0), a.get(1), new Vec2d(10, 0), a.get(2), a.get(3));
+        for (List<Vec2d> contour : List.of(repeated, nonFinite, overlap, List.of(a.get(0), a.get(1)))) {
+            assertTrue(RoadCorridorGeometryBuilder.toRegionGeometry(new RoadCorridorGeometry(
+                List.of(), List.of(), List.of(), List.of(contour), false, List.of())).isEmpty());
+        }
+    }
+
+    @Test
+    void extremeVariableURejectsExportAndPicksUsingLocalWidth() {
+        List<Vec2d> u = List.of(new Vec2d(0, 0), new Vec2d(0, 20),
+            new Vec2d(4, 20), new Vec2d(4, 0), new Vec2d(4, -20));
+        RoadCorridorGeometry geometry = RoadCorridorGeometryBuilder.build(
+            u, List.of(1.0, 1.0, 7.0, 7.0, 7.0), false);
+        assertTrue(geometry.warnings().contains("fill_self_intersection"));
+        assertTrue(RoadCorridorGeometryBuilder.toRegionGeometry(geometry).isEmpty());
+        assertFalse(RoadOverlayGeometry.containsPoint(geometry, -4, 10));
+        assertTrue(RoadOverlayGeometry.containsPoint(geometry, 9, -10));
+    }
+
+    private static List<Vec2d> rectangle(double width, double height) {
+        return List.of(new Vec2d(0, 0), new Vec2d(width, 0),
+            new Vec2d(width, height), new Vec2d(0, height));
     }
 
     /** CG-T04: large half-width on small ring collapses hole but keeps solid outer. */
@@ -415,7 +507,7 @@ class RoadCorridorGeometryBuilderTest {
             "expected collapse warning, got warnings=" + geometry.warnings()
                 + " innerSize=" + geometry.innerHole().size()
                 + " fills=" + geometry.fillContours().size());
-        assertTrue(geometry.innerHole().isEmpty() || geometry.innerHole().size() < 3);
+        assertTrue(geometry.innerHole().isEmpty());
         assertEquals(1, geometry.fillContours().size());
         assertFalse(geometry.primaryFillContour().isEmpty());
         assertFalse(PolygonValidator.hasSelfIntersection(geometry.outerContour()));

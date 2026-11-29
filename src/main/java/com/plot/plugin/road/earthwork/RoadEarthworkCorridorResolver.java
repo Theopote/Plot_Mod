@@ -89,19 +89,10 @@ public final class RoadEarthworkCorridorResolver {
     }
 
     /**
-     * Edge-level closure only: a single edge is closed when it is a self-loop or its own
-     * centerline closes. Belonging to a LOOP road does not make every edge closed.
+     * Edge closure follows the same node identity used by the road topology.
      */
     static boolean isEdgeCorridorClosed(RoadNetwork network, RoadEdge edge) {
-        if (network == null || edge == null) {
-            return false;
-        }
-        String start = edge.getStartNodeId();
-        String end = edge.getEndNodeId();
-        if (start != null && Objects.equals(start, end)) {
-            return true;
-        }
-        List<Vec2d> centerline = RoadPlanGeometry.resolveEdgeCenterline(network, edge);
-        return RoadCorridorGeometryBuilder.isGeometricallyClosed(centerline);
+        return network != null && edge != null && edge.getStartNodeId() != null
+            && Objects.equals(edge.getStartNodeId(), edge.getEndNodeId());
     }
 }

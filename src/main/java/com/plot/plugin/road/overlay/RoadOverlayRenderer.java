@@ -34,7 +34,7 @@ public final class RoadOverlayRenderer {
 
     private static void renderEntry(ImDrawList drawList, CanvasCamera camera, RoadOverlayEntry entry) {
         RoadCorridorGeometry corridor = entry.corridorGeometry();
-        if (corridor == null || corridor.primaryFillContour().size() < 3) {
+        if (corridor == null) {
             return;
         }
         RoadOverlayStyle style = RoadOverlayStyle.forState(entry.state());
@@ -44,7 +44,7 @@ public final class RoadOverlayRenderer {
             // Outer slope envelope is an auxiliary dashed ring; do not widen pavement fill/outline.
             renderCorridorOutlines(drawList, camera, entry.slopeBatterGeometry(), RoadOverlayStyle.slopeBatter());
         }
-        if (style.drawCenterline()) {
+        if (style.drawCenterline() || corridor.primaryFillContour().isEmpty()) {
             renderCenterline(drawList, camera, entry.centerlinePoints(), style.outlineColor());
             renderSpiralHighlights(drawList, camera, entry.spiralHighlightSegments());
         }
@@ -89,24 +89,28 @@ public final class RoadOverlayRenderer {
             CanvasCamera camera,
             RoadCorridorGeometry corridor,
             int fillColor) {
-        if ((fillColor >>> 24) == 0) {
+        if ((fillColor >>> 24) == 0 || corridor.warnings().contains("fill_self_intersection")) {
             return;
         }
         List<Vec2d> vertices;
         PolygonTriangulator.TriangulationResult triangulation;
-        if (corridor.closed() && corridor.innerHole().size() >= 3) {
-            vertices = RegionTriangulator.bridgeSingleHole(corridor.outerContour(), corridor.innerHole());
-            if (vertices.size() > MAX_FILL_VERTICES) {
+        if (!corridor.holes().isEmpty()) {
+            if (corridor.fillContours().stream().mapToInt(List::size).sum() > MAX_FILL_VERTICES) {
                 return;
             }
-            triangulation = PolygonTriangulator.triangulate(vertices);
+            RegionTriangulator.BridgedPolygon bridged =
+                RegionTriangulator.bridgeAllHoles(corridor.outerContour(), corridor.holes());
+            if (bridged == null) {
+                return;
+            }
+            vertices = bridged.vertices();
         } else {
             vertices = corridor.primaryFillContour();
-            if (vertices.size() > MAX_FILL_VERTICES) {
-                return;
-            }
-            triangulation = PolygonTriangulator.triangulate(vertices);
         }
+        if (vertices.size() > MAX_FILL_VERTICES) {
+            return;
+        }
+        triangulation = PolygonTriangulator.triangulate(vertices);
         if (!triangulation.success()) {
             return;
         }
@@ -138,12 +142,16 @@ public final class RoadOverlayRenderer {
             CanvasCamera camera,
             RoadCorridorGeometry corridor,
             RoadOverlayStyle style) {
-        if (corridor.closed() && corridor.innerHole().size() >= 3) {
-            renderPolylineOutline(drawList, camera, corridor.outerContour(), style, true);
-            renderPolylineOutline(drawList, camera, corridor.innerHole(), style, true);
+        if (!corridor.holes().isEmpty()) {
+            for (List<Vec2d> contour : corridor.fillContours()) {
+                renderPolylineOutline(drawList, camera, contour, style, true);
+            }
             return;
         }
         List<Vec2d> fill = corridor.primaryFillContour();
+        if (fill.isEmpty()) {
+            return;
+        }
         // 锐角自叠时闭合填充轮廓会画出领结交叉线；改为左右边界 + 端帽。
         if (PolygonValidator.hasSelfIntersection(fill)
                 && corridor.leftBoundary().size() >= 2

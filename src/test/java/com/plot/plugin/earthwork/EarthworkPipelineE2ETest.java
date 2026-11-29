@@ -1,6 +1,11 @@
 package com.plot.plugin.earthwork;
 
+import com.plot.api.geometry.Vec2d;
 import com.plot.plugin.earthwork.terrain.TerrainSnapshot;
+import com.plot.plugin.config.RoadSystemConfig;
+import com.plot.plugin.road.earthwork.RoadEarthworkCorridorResolver;
+import com.plot.plugin.road.model.RoadNetwork;
+import com.plot.plugin.road.model.RoadTopologyMode;
 import com.plot.core.command.BlockRecord;
 import com.plot.core.command.commands.EarthworkGenerateCommand;
 import com.plot.plugin.earthwork.pipeline.EarthworkGenerationResult;
@@ -66,6 +71,40 @@ class EarthworkPipelineE2ETest {
     assertFalsePlacementRecordsInsideHole(result);
 
     applyAndAssertUndo(world, List.copyOf(result.placementRecords.values()));
+  }
+
+  @Test
+  void importedRoadCorridorHoleProducesNoConstructionBlocks() {
+    RoadSystemConfig config = new RoadSystemConfig("earthwork-corridor");
+    config.setRoadWidth(5);
+    config.setIncludeShoulder(false);
+    config.setIncludeSidewalk(false);
+    config.setIncludeBikeLane(false);
+    RoadNetwork network = new RoadNetwork();
+    var road = network.createRoad("road");
+    road.setTopologyMode(RoadTopologyMode.LOOP);
+    road.setWidth(5);
+    var start = network.createNode(new Vec2d(4, 4));
+    var edge = network.createEdge(start.getId(), start.getId(), List.of(start.getPosition(),
+        new Vec2d(24, 4), new Vec2d(24, 18), new Vec2d(4, 18), start.getPosition()), road.getId());
+    var region = RoadEarthworkCorridorResolver.resolveRegion(network, edge, config, 0);
+    assertTrue(region.hasHoles());
+    var zone = donutZone("road", 27, 10, 13, 60);
+    zone.setGeometry(region);
+    EarthworkSite site = new EarthworkSite("road-corridor");
+    site.addZone(zone);
+    TerrainSnapshot terrain = rectangleTerrain(0, 27, 0, 22, 64);
+    InMemoryBlockWorld world = InMemoryBlockWorld.fromTerrain(terrain, STONE);
+
+    EarthworkGenerationResult result = EarthworkPipelines.create(
+        com.plot.test.world.IdentityCoordinateService.INSTANCE, world.sampler())
+        .site().execute(EarthworkPipelineContext.of(site, null, terrain, null));
+
+    assertTrue(result.placementRecords.keySet().stream()
+        .anyMatch(pos -> pos.getX() == 14 && pos.getZ() == 4));
+    assertTrue(result.placementRecords.keySet().stream().noneMatch(pos ->
+        pos.getX() >= 7 && pos.getX() <= 20 && pos.getZ() >= 7 && pos.getZ() <= 14),
+        "columns strictly inside the expected inset hole must be untouched");
   }
 
   @Test

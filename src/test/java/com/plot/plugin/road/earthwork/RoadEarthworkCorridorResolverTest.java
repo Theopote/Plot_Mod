@@ -4,6 +4,7 @@ import com.plot.api.geometry.Vec2d;
 import com.plot.core.geometry.RegionGeometry;
 import com.plot.plugin.config.RoadSystemConfig;
 import com.plot.plugin.road.geometry.RoadCorridorGeometry;
+import com.plot.plugin.road.geometry.RoadCorridorGeometryBuilder;
 import com.plot.plugin.road.model.Road;
 import com.plot.plugin.road.model.RoadEdge;
 import com.plot.plugin.road.model.RoadNetwork;
@@ -71,6 +72,19 @@ class RoadEarthworkCorridorResolverTest {
         assertFalse(region.hasHoles(), "single open edge must not invent a closed hole");
     }
 
+    @Test
+    void distinctNodeIdsRemainOpenInsideEndpointTolerance() {
+        RoadNetwork network = new RoadNetwork();
+        Road road = network.createRoad("near-open");
+        RoadNode start = network.createNode(new Vec2d(0, 0));
+        RoadNode end = network.createNode(new Vec2d(0.2, 0.1));
+        List<Vec2d> points = List.of(start.getPosition(), new Vec2d(20, 0),
+            new Vec2d(20, 20), end.getPosition());
+        RoadEdge edge = network.createEdge(start.getId(), end.getId(), points, road.getId());
+        assertTrue(RoadCorridorGeometryBuilder.isGeometricallyClosed(points));
+        assertFalse(RoadEarthworkCorridorResolver.isEdgeCorridorClosed(network, edge));
+    }
+
     /** CG-T06: closed corridor region preserves hole and clears prior geometry on replace. */
     @Test
     void closedCorridorRegion_includesHoleAndRejectsInterior() {
@@ -82,17 +96,13 @@ class RoadEarthworkCorridorResolverTest {
             new Vec2d(0, 0));
         RoadCorridorGeometry geometry = RoadEarthworkCorridorResolver.buildCorridorGeometry(
             centerline, 3.0, true);
-        RegionGeometry region = com.plot.plugin.road.geometry.RoadCorridorGeometryBuilder
-            .toRegionGeometry(geometry);
+        RegionGeometry region = RoadCorridorGeometryBuilder.toRegionGeometry(geometry);
 
         assertFalse(region.isEmpty());
         assertTrue(region.hasHoles());
         assertFalse(region.contains(new Vec2d(15, 10)),
             "loop interior must be excluded by hole");
-        assertTrue(region.contains(new Vec2d(15, -2.0))
-                || region.contains(new Vec2d(0, -2.0))
-                || region.contains(new Vec2d(30, -2.0)),
-            "corridor band should remain selectable");
+        assertTrue(region.contains(new Vec2d(15, -2.0)), "corridor band should remain selectable");
 
         // Import contract: setGeometry replaces outer+holes (no stale prior holes).
         com.plot.plugin.earthwork.model.GradingZone zone = new com.plot.plugin.earthwork.model.GradingZone(

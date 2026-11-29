@@ -1078,18 +1078,25 @@ public final class EarthworkEditPanel {
         if (!(plugin instanceof RoadSystemPlugin roadPlugin)) {
             return;
         }
-        com.plot.core.geometry.RegionGeometry region = roadPlugin.resolveEarthworkCorridorRegion(
+        RegionGeometry region = roadPlugin.resolveEarthworkCorridorRegion(
             zone.getRoadEdgeRef(),
             zone.getDesignSurface().getWorkingMarginBlocks());
-        if (region == null || region.isEmpty() || region.outerRing().size() < 3) {
+        if (!replaceRoadCorridorGeometry(zone, region, ctx.project(), ctx.projectHistory())) {
             ctx.setProjectStatus(PlotI18n.tr("plugin.earthwork.import_corridor_failed"));
             return;
         }
-        ctx.projectHistory().push(ctx.project());
-        // Replace entire geometry (outer + holes); do not leave stale holes from withOuterRing.
-        zone.setGeometry(region);
         ctx.setProjectStatus(PlotI18n.tr("plugin.earthwork.import_corridor_success"));
         ctx.invalidatePreview();
+    }
+
+    static boolean replaceRoadCorridorGeometry(
+            GradingZone zone, RegionGeometry region, EarthworkProject project, EarthworkProjectHistory history) {
+        if (region == null || region.isEmpty()) {
+            return false;
+        }
+        history.push(project);
+        zone.setGeometry(region);
+        return true;
     }
 
     private void importRoadCenterlineBreakline(GradingZone zone) {

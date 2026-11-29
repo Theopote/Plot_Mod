@@ -90,6 +90,8 @@ final class OpenPolylineOffset {
     /**
      * Closed-ring variable offset: periodic tangents at the seam; result is a closed ring
      * (not an open polyline fill).
+     * Phase 2.5.2: averaged normals project a width of w / sqrt(2) onto each
+     * segment normal at a right angle. Revisit this with cross-section transitions.
      */
     static OffsetResult offsetVariableClosed(List<Vec2d> ring, List<Double> distances) {
         if (ring == null

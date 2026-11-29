@@ -19,12 +19,17 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import java.awt.geom.Area;
+import java.awt.geom.Path2D;
+import java.util.ArrayDeque;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Stream;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -49,7 +54,10 @@ class RoadCorridorOverlayVoxelCoverageTest {
     @ParameterizedTest(name = "shape-{index}")
     @MethodSource("centerlines")
     void overlayVsVoxel_coverageWithinIntegerTolerance(List<Vec2d> centerline) {
-        CoverageDiff diff = measure(centerline, 6);
+        CoverageDiff diff = measure(centerline, 6).diff();
+        assertTrue(isConnected(diff.voxelCells()), "actual road columns must be connected");
+        assertTrue(isWithinMaxExtension(diff.overlayCells(), diff.voxelCells(), 6),
+            "overlay extends more than one road width beyond actual columns");
         assertTrue(
             diff.mismatchRatio() <= MAX_MISMATCH_RATIO,
             () -> "coverage mismatch too high: ratio=" + String.format("%.3f", diff.mismatchRatio())
@@ -60,22 +68,102 @@ class RoadCorridorOverlayVoxelCoverageTest {
                 + " residual voxel=" + sample(diff.voxelOnlyCells()));
     }
 
-    /** CG-T10: reverse path of a symmetric section should match forward coverage. */
+    /** CG-T10: a symmetric section has identical columns in either direction. */
     @Test
     void reversePath_symmetricCoverage() {
         List<Vec2d> forward = List.of(new Vec2d(0, 0), new Vec2d(20, 0), new Vec2d(20, 20));
         List<Vec2d> reverse = List.of(new Vec2d(20, 20), new Vec2d(20, 0), new Vec2d(0, 0));
-        CoverageDiff a = measure(forward, 6);
-        CoverageDiff b = measure(reverse, 6);
-        assertTrue(
-            Math.abs(a.mismatchRatio() - b.mismatchRatio()) <= 0.05,
-            "reverse path mismatch ratio should stay near forward: "
-                + a.mismatchRatio() + " vs " + b.mismatchRatio());
+        // Odd width has symmetric integer laterals. Even widths give the
+        // positive side one extra column under RoadDimensionUtils.
+        MeasuredCoverage first = measure(forward, 7);
+        MeasuredCoverage second = measure(reverse, 7);
+        Area differentRegion = contourArea(first.overlay().primaryFillContour());
+        differentRegion.exclusiveOr(contourArea(second.overlay().primaryFillContour()));
+        assertTrue(differentRegion.isEmpty(), "continuous overlay regions differ after reversal");
+        CoverageDiff a = first.diff();
+        CoverageDiff b = second.diff();
+        assertEquals(a.overlayCells(), b.overlayCells());
+        assertEquals(a.voxelCells(), b.voxelCells());
         assertTrue(a.mismatchRatio() <= MAX_MISMATCH_RATIO);
         assertTrue(b.mismatchRatio() <= MAX_MISMATCH_RATIO);
     }
 
-    private static CoverageDiff measure(List<Vec2d> centerline, int roadWidth) {
+    @Test
+    void straightRoadInternalCoverageSurvivesNeitherPinholesNorTransverseCuts() {
+        CoverageDiff coverage = measure(List.of(new Vec2d(0, 0), new Vec2d(40, 0)), 6).diff();
+        Set<Long> interior = new HashSet<>();
+        for (int x = 1; x < 40; x++) {
+            for (int z = -2; z <= 3; z++) {
+                interior.add(pack(x, z));
+            }
+        }
+        Set<Long> missing = new HashSet<>(interior);
+        missing.removeAll(coverage.voxelCells());
+        assertTrue(missing.isEmpty(), () -> "missing internal paving: " + sample(missing));
+        assertTrue(isConnected(coverage.voxelCells()));
+        assertTrue(isCrossSectionContinuous(coverage.voxelCells(), 20));
+
+        Set<Long> pinhole = new HashSet<>(coverage.voxelCells());
+        pinhole.remove(pack(20, 0));
+        assertFalse(pinhole.containsAll(interior));
+        assertFalse(isCrossSectionContinuous(pinhole, 20));
+        assertTrue(CoverageDiff.compare(coverage.overlayCells(), pinhole, TOLERANCE)
+            .mismatchRatio() <= MAX_MISMATCH_RATIO);
+
+        Set<Long> cut = new HashSet<>(coverage.voxelCells());
+        cut.removeIf(cell -> unpackX(cell) == 20);
+        assertFalse(isConnected(cut));
+        assertFalse(isCrossSectionContinuous(cut, 20));
+    }
+
+    @Test
+    void jointBoundsIncludeFarOverlaySpike() {
+        CoverageDiff coverage = measure(List.of(new Vec2d(0, 0), new Vec2d(40, 0)), 6).diff();
+        List<Vec2d> contour = List.of(new Vec2d(0, -3), new Vec2d(40, -3), new Vec2d(40, 3),
+            new Vec2d(22, 3), new Vec2d(20, 20), new Vec2d(18, 3), new Vec2d(0, 3));
+        RoadCorridorGeometry spike = new RoadCorridorGeometry(
+            List.of(), List.of(), List.of(), List.of(contour), false, List.of());
+        Set<Long> raster = rasterizeOverlay(spike, coverage.voxelCells());
+        assertTrue(raster.contains(pack(20, 14)));
+        assertFalse(isWithinMaxExtension(raster, coverage.voxelCells(), 6));
+    }
+
+    private static boolean isWithinMaxExtension(Set<Long> canvas, Set<Long> voxel, int max) {
+        return canvas.stream().allMatch(cell -> CoverageDiff.withinTolerance(cell, voxel, max));
+    }
+
+    private static boolean isConnected(Set<Long> cells) {
+        if (cells.isEmpty()) {
+            return false;
+        }
+        Set<Long> remaining = new HashSet<>(cells);
+        ArrayDeque<Long> queue = new ArrayDeque<>();
+        long first = remaining.iterator().next();
+        remaining.remove(first);
+        queue.add(first);
+        while (!queue.isEmpty()) {
+            for (long neighbor : neighbors(queue.remove())) {
+                if (remaining.remove(neighbor)) {
+                    queue.add(neighbor);
+                }
+            }
+        }
+        return remaining.isEmpty();
+    }
+
+    private static List<Long> neighbors(long cell) {
+        int x = unpackX(cell);
+        int z = unpackZ(cell);
+        return List.of(pack(x - 1, z), pack(x + 1, z), pack(x, z - 1), pack(x, z + 1));
+    }
+
+    private static boolean isCrossSectionContinuous(Set<Long> cells, int x) {
+        int[] row = cells.stream().filter(cell -> unpackX(cell) == x).mapToInt(
+            RoadCorridorOverlayVoxelCoverageTest::unpackZ).sorted().toArray();
+        return row.length > 0 && row[row.length - 1] - row[0] + 1 == row.length;
+    }
+
+    private static MeasuredCoverage measure(List<Vec2d> centerline, int roadWidth) {
         RoadSystemConfig config = new RoadSystemConfig("overlay-voxel");
         config.setRoadWidth(roadWidth);
         config.setIncludeShoulder(false);
@@ -102,26 +190,40 @@ class RoadCorridorOverlayVoxelCoverageTest {
         RoadCorridorGeometry overlay = RoadOverlayGeometry.resolveRoadCorridorGeometry(
             network, road, config, IdentityCoordinateService.INSTANCE, false);
 
-        Set<Long> overlayCells = rasterizeOverlay(overlay, edge);
         Set<Long> voxelCells = rasterizeVoxel(edge);
-        return CoverageDiff.compare(overlayCells, voxelCells, TOLERANCE);
+        Set<Long> overlayCells = rasterizeOverlay(overlay, voxelCells);
+        return new MeasuredCoverage(overlay, CoverageDiff.compare(overlayCells, voxelCells, TOLERANCE));
     }
 
-    private static Set<Long> rasterizeOverlay(RoadCorridorGeometry overlay, RoadGenerationResult edge) {
+    private static Area contourArea(List<Vec2d> contour) {
+        Path2D.Double path = new Path2D.Double();
+        path.moveTo(contour.getFirst().x, contour.getFirst().y);
+        for (Vec2d point : contour.subList(1, contour.size())) {
+            path.lineTo(point.x, point.y);
+        }
+        path.closePath();
+        return new Area(path);
+    }
+
+    private record MeasuredCoverage(RoadCorridorGeometry overlay, CoverageDiff diff) {}
+
+    private static Set<Long> rasterizeOverlay(RoadCorridorGeometry overlay, Set<Long> voxel) {
         int minX = Integer.MAX_VALUE;
         int maxX = Integer.MIN_VALUE;
         int minZ = Integer.MAX_VALUE;
         int maxZ = Integer.MIN_VALUE;
-        for (BlockPos pos : edge.placementLayers.keySet()) {
-            minX = Math.min(minX, pos.getX());
-            maxX = Math.max(maxX, pos.getX());
-            minZ = Math.min(minZ, pos.getZ());
-            maxZ = Math.max(maxZ, pos.getZ());
+        for (long cell : voxel) {
+            minX = Math.min(minX, unpackX(cell));
+            maxX = Math.max(maxX, unpackX(cell));
+            minZ = Math.min(minZ, unpackZ(cell));
+            maxZ = Math.max(maxZ, unpackZ(cell));
         }
-        minX -= 2;
-        maxX += 2;
-        minZ -= 2;
-        maxZ += 2;
+        for (Vec2d point : overlay.primaryFillContour()) {
+            minX = Math.min(minX, (int) Math.floor(point.x));
+            maxX = Math.max(maxX, (int) Math.ceil(point.x));
+            minZ = Math.min(minZ, (int) Math.floor(point.y));
+            maxZ = Math.max(maxZ, (int) Math.ceil(point.y));
+        }
 
         Set<Long> cells = new HashSet<>();
         for (int x = minX; x <= maxX; x++) {
@@ -171,7 +273,9 @@ class RoadCorridorOverlayVoxelCoverageTest {
             int overlayOnly,
             int voxelOnly,
             Set<Long> overlayOnlyCells,
-            Set<Long> voxelOnlyCells) {
+            Set<Long> voxelOnlyCells,
+            Set<Long> overlayCells,
+            Set<Long> voxelCells) {
         double mismatchRatio() {
             int total = matched + overlayOnly + voxelOnly;
             if (total == 0) {
@@ -197,7 +301,8 @@ class RoadCorridorOverlayVoxelCoverageTest {
                     voxelOnly.add(cell);
                 }
             }
-            return new CoverageDiff(matched, overlayOnly.size(), voxelOnly.size(), overlayOnly, voxelOnly);
+            return new CoverageDiff(matched, overlayOnly.size(), voxelOnly.size(), overlayOnly, voxelOnly,
+                overlay, voxel);
         }
 
         private static boolean withinTolerance(long cell, Set<Long> other, int tolerance) {

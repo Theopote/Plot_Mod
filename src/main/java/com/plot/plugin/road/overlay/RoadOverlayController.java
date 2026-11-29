@@ -74,11 +74,14 @@ public final class RoadOverlayController {
             com.plot.plugin.road.geometry.RoadCorridorGeometry corridor =
                 RoadOverlayGeometry.resolveRoadCorridorGeometry(
                     network, road, config, coordinates, false);
-            if (corridor.primaryFillContour().size() < 3) {
+            if (corridor.centerline().size() < 2) {
                 continue;
             }
             List<com.plot.api.geometry.Vec2d> centerline =
                 RoadOverlayGeometry.resolvePlanCenterline(network, road);
+            if (centerline.size() < 2) {
+                centerline = corridor.centerline();
+            }
             com.plot.api.geometry.Vec2d profileSeam = null;
             if (road.getTopologyMode() == RoadTopologyMode.LOOP
                     && road.getId().equals(primaryRoadId)) {

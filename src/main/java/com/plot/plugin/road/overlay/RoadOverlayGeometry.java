@@ -64,11 +64,8 @@ public final class RoadOverlayGeometry {
             ICoordinateService coordinates,
             boolean includeSlopeBatterOverlay) {
         if (road != null && VariableCrossSectionResolver.hasVariableSections(road)) {
-            RoadCorridorGeometry variable = resolveVariableRoadCorridorGeometry(
+            return resolveVariableRoadCorridorGeometry(
                 network, road, config, coordinates, includeSlopeBatterOverlay);
-            if (variable.primaryFillContour().size() >= 3) {
-                return variable;
-            }
         }
         List<Vec2d> centerline = resolvePlanCenterline(network, road);
         if (centerline.size() < 2) {
@@ -100,7 +97,8 @@ public final class RoadOverlayGeometry {
         }
         List<PlanCenterlineSample> samples = samplePlanWithVariableStations(network, road);
         if (samples.size() < 2) {
-            return new RoadCorridorGeometry(List.of(), List.of(), List.of(), List.of(), false, List.of());
+            return new RoadCorridorGeometry(resolveRoadCenterline(network, road), List.of(), List.of(),
+                List.of(), road.getTopologyMode() == RoadTopologyMode.LOOP, List.of("missing_variable_samples"));
         }
         List<Vec2d> centerline = samples.stream().map(PlanCenterlineSample::position).toList();
         List<Double> halfWidths = new ArrayList<>(samples.size());
@@ -363,16 +361,13 @@ public final class RoadOverlayGeometry {
             return false;
         }
         Vec2d point = new Vec2d(x, y);
-        if (geometry.closed() && geometry.innerHole().size() >= 3) {
-            return RegionGeometry.of(geometry.outerContour(), List.of(geometry.innerHole())).contains(point);
-        }
-        if (geometry.closed() && geometry.outerContour().size() >= 3) {
-            return RegionGeometry.of(geometry.outerContour()).contains(point);
-        }
         // Invalid self-intersecting fill: fall back to centerline band between left/right.
         if (geometry.warnings().contains("fill_self_intersection")
                 || geometry.primaryFillContour().size() < 3) {
             return containsPointInCorridorBand(geometry, point);
+        }
+        if (geometry.closed()) {
+            return RegionGeometry.of(geometry.outerContour(), geometry.holes()).contains(point);
         }
         return containsPoint(geometry.primaryFillContour(), x, y);
     }
@@ -381,35 +376,30 @@ public final class RoadOverlayGeometry {
         if (geometry == null || point == null || geometry.centerline().size() < 2) {
             return false;
         }
-        double halfWidth = estimateHalfWidth(geometry);
-        if (halfWidth <= 0.0) {
+        List<Vec2d> centerline = geometry.centerline();
+        List<Double> widths = geometry.halfWidths();
+        boolean hasWidths = widths.size() == centerline.size();
+        if (!hasWidths && geometry.leftBoundary().size() != centerline.size()) {
             return false;
         }
-        double minDist = Double.POSITIVE_INFINITY;
-        List<Vec2d> centerline = geometry.centerline();
-        for (int i = 0; i < centerline.size() - 1; i++) {
-            minDist = Math.min(minDist, distanceToSegment(point, centerline.get(i), centerline.get(i + 1)));
+        int spans = geometry.closed() ? centerline.size() : centerline.size() - 1;
+        for (int i = 0; i < spans; i++) {
+            int next = (i + 1) % centerline.size();
+            Vec2d a = centerline.get(i);
+            Vec2d b = centerline.get(next);
+            Vec2d delta = b.subtract(a);
+            if (delta.lengthSquared() <= 1e-12) {
+                continue;
+            }
+            double t = Math.clamp(point.subtract(a).dot(delta) / delta.lengthSquared(), 0.0, 1.0);
+            double startWidth = hasWidths ? widths.get(i) : geometry.leftBoundary().get(i).distance(a);
+            double endWidth = hasWidths ? widths.get(next) : geometry.leftBoundary().get(next).distance(b);
+            double width = startWidth + (endWidth - startWidth) * t;
+            if (width > 0 && point.distance(a.add(delta.multiply(t))) <= width + 1e-6) {
+                return true;
+            }
         }
-        return minDist <= halfWidth + 1e-6;
-    }
-
-    private static double estimateHalfWidth(RoadCorridorGeometry geometry) {
-        if (geometry.leftBoundary().isEmpty() || geometry.centerline().isEmpty()) {
-            return 0.0;
-        }
-        return geometry.leftBoundary().getFirst().distance(geometry.centerline().getFirst());
-    }
-
-    private static double distanceToSegment(Vec2d point, Vec2d a, Vec2d b) {
-        double dx = b.x - a.x;
-        double dy = b.y - a.y;
-        double lenSq = dx * dx + dy * dy;
-        if (lenSq <= 1e-12) {
-            return point.distance(a);
-        }
-        double t = ((point.x - a.x) * dx + (point.y - a.y) * dy) / lenSq;
-        t = Math.clamp(t, 0.0, 1.0);
-        return point.distance(new Vec2d(a.x + t * dx, a.y + t * dy));
+        return false;
     }
 
     public static boolean containsPoint(List<Vec2d> polygon, double x, double y) {
