@@ -33,6 +33,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ProfileEditorWindowSessionTest {
@@ -604,8 +605,8 @@ class ProfileEditorWindowSessionTest {
     }
 
     /**
-     * VE-T01: multi-road stale rebind — post-normalization junction conflict must not
-     * partially bind any road on live.
+     * VE-T01 / VF-T01: grade-legal stale rebind batch — post-norm junction conflict;
+     * failed confirm must not pollute working; second confirm identical.
      */
     @Test
     void staleRebindBatchRejectsWithoutPartialLiveBind() {
@@ -614,13 +615,11 @@ class ProfileEditorWindowSessionTest {
         RoadNode end = live.createNode(new Vec2d(100, 30));
         live.createEdge(start.getId(), end.getId(), List.of(start.getPosition(), end.getPosition()), other.getId());
 
-        double preNormAt5 = 60.0 + (80.0 - 60.0) * (5.0 - 0.5) / (10.0 - 0.5);
+        // Gentle grade (~8.3% < default 10%) so failure is post-norm junction, not EXCEEDS_MAX_GRADE.
+        RoadVerticalAlignment inset = gradeLegalInsetConflictCurve();
+        double preNormAt5 = elevationAt(inset, 5.0);
         road.setVerticalMode(RoadVerticalMode.FIT_TERRAIN);
-        road.setVerticalAlignment(new RoadVerticalAlignment(List.of(
-            PointOfVerticalIntersection.of(0.5, 60.0),
-            PointOfVerticalIntersection.of(10.0, 80.0),
-            PointOfVerticalIntersection.of(99.5, 80.0))));
-        // Keep inset endpoints on live so rebind normalize can still change junction Y.
+        road.setVerticalAlignment(inset.copy());
         ResolvedProfileAuthority.claimEditedWithoutValidation(live, road);
         road.setEditedGeometrySignature(com.plot.plugin.road.vertical.EditedProfileGeometry.UNBOUND_SIGNATURE);
 
@@ -634,25 +633,47 @@ class ProfileEditorWindowSessionTest {
         live.registerCrossing(com.plot.plugin.road.crossing.RoadCrossing.atGrade(
             road.getId(), 5.0, other.getId(), 5.0, new Vec2d(5, 0)));
 
+        assertNull(com.plot.plugin.road.vertical.EditedProfileRebindValidator.validate(live, road, config),
+            "VE-T01 must pass rebind grade/coverage before confirm");
+        assertNull(com.plot.plugin.road.vertical.EditedProfileRebindValidator.validate(live, other, config));
+
         int roadSigBefore = road.getEditedGeometrySignature();
         int otherSigBefore = other.getEditedGeometrySignature();
+        ProfileSource roadSourceBefore = road.getStoredProfileSource();
         long revision = manager.getNetworkRevision();
 
         ProfileEditorWindowSession session = openSession();
-        session.markTouched(session.editingNetwork().getRoad(road.getId()));
-        session.markTouched(session.editingNetwork().getRoad(other.getId()));
+        Road workingRoad = session.editingNetwork().getRoad(road.getId());
+        Road workingOther = session.editingNetwork().getRoad(other.getId());
+        session.markTouched(workingRoad);
+        session.markTouched(workingOther);
 
+        RoadVerticalAlignment workingRoadBefore = workingRoad.getVerticalAlignment().copy();
+        int workingRoadSigBefore = workingRoad.getEditedGeometrySignature();
+
+        RoadUiContext ctx = testContext();
         assertEquals(
             ProfileEditorWindowSession.ConfirmResult.CONSTRAINT_CONFLICT,
-            session.confirm(testContext(), live, config));
+            session.confirm(ctx, live, config));
+        assertEquals(
+            ProfileEditorWindowSession.ConfirmResult.CONSTRAINT_CONFLICT,
+            session.confirm(ctx, live, config),
+            "second confirm with no edits must fail the same way");
+
+        assertFalse(session.isDirty());
+        assertTrue(ProfileEditorNetworkApplier.alignmentPvisEqual(
+            workingRoadBefore, session.editingNetwork().getRoad(road.getId()).getVerticalAlignment()));
+        assertEquals(workingRoadSigBefore,
+            session.editingNetwork().getRoad(road.getId()).getEditedGeometrySignature());
         assertEquals(roadSigBefore, live.getRoad(road.getId()).getEditedGeometrySignature());
         assertEquals(otherSigBefore, live.getRoad(other.getId()).getEditedGeometrySignature());
+        assertEquals(roadSourceBefore, live.getRoad(road.getId()).getStoredProfileSource());
         assertEquals(revision, manager.getNetworkRevision());
         assertFalse(manager.canUndo());
     }
 
     /**
-     * VE-T02: dirty confirm — pre-norm junction OK, endpoint snap changes interpolated Y → reject.
+     * VE-T02 / VF03: dirty confirm — pre-norm OK, post-norm junction conflict; working unpolluted.
      */
     @Test
     void confirmRejectsWhenEndpointNormalizationBreaksJunction() {
@@ -661,7 +682,8 @@ class ProfileEditorWindowSessionTest {
         RoadNode end = live.createNode(new Vec2d(100, 40));
         live.createEdge(start.getId(), end.getId(), List.of(start.getPosition(), end.getPosition()), other.getId());
 
-        double preNormAt5 = 60.0 + (80.0 - 60.0) * (5.0 - 0.5) / (10.0 - 0.5);
+        RoadVerticalAlignment inset = gradeLegalInsetConflictCurve();
+        double preNormAt5 = elevationAt(inset, 5.0);
         other.setVerticalMode(RoadVerticalMode.MANUAL_PROFILE);
         other.setVerticalAlignment(new RoadVerticalAlignment(List.of(
             PointOfVerticalIntersection.of(0.0, preNormAt5),
@@ -671,21 +693,40 @@ class ProfileEditorWindowSessionTest {
 
         ProfileEditorWindowSession session = openSession();
         Road working = session.editingNetwork().getRoad(road.getId());
-        working.setVerticalAlignment(new RoadVerticalAlignment(List.of(
-            PointOfVerticalIntersection.of(0.5, 60.0),
-            PointOfVerticalIntersection.of(10.0, 80.0),
-            PointOfVerticalIntersection.of(99.5, 80.0))));
+        working.setVerticalAlignment(inset.copy());
         session.markTouched(working);
 
-        RoadVerticalAlignment before = live.getRoad(road.getId()).getVerticalAlignment().copy();
+        assertTrue(com.plot.plugin.road.vertical.RoadProfileConstraintSynchronizer.validate(
+            session.editingNetwork(), java.util.Set.of(road.getId(), other.getId()), config).isEmpty(),
+            "pre-norm junction must be satisfied so failure is post-normalization");
+
+        RoadVerticalAlignment liveBefore = live.getRoad(road.getId()).getVerticalAlignment().copy();
+        RoadVerticalAlignment workingBefore = working.getVerticalAlignment().copy();
         long revision = manager.getNetworkRevision();
 
         assertEquals(
             ProfileEditorWindowSession.ConfirmResult.CONSTRAINT_CONFLICT,
             session.confirm(testContext(), live, config));
         assertTrue(ProfileEditorNetworkApplier.alignmentPvisEqual(
-            before, live.getRoad(road.getId()).getVerticalAlignment()));
+            liveBefore, live.getRoad(road.getId()).getVerticalAlignment()));
+        assertTrue(ProfileEditorNetworkApplier.alignmentPvisEqual(
+            workingBefore, session.editingNetwork().getRoad(road.getId()).getVerticalAlignment()),
+            "failed confirm must not normalize working copy in place");
         assertEquals(revision, manager.getNetworkRevision());
+    }
+
+    /** Inset endpoints, grade under default 10%, station-5 Y shifts after snap to 0/L. */
+    private static RoadVerticalAlignment gradeLegalInsetConflictCurve() {
+        return new RoadVerticalAlignment(List.of(
+            PointOfVerticalIntersection.of(0.9, 70.0),
+            PointOfVerticalIntersection.of(25.0, 72.0),
+            PointOfVerticalIntersection.of(99.1, 72.0)));
+    }
+
+    private static double elevationAt(RoadVerticalAlignment alignment, double station) {
+        return com.plot.plugin.road.vertical.VerticalAlignmentGeometry
+            .elevationAt(alignment, station)
+            .orElseThrow();
     }
 
     private static void mutatePvi(Road road, int index, double elevation) {

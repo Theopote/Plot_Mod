@@ -430,34 +430,36 @@ public final class ProfileEditorWindowSession {
         if (!isDirty()) {
             return ConfirmResult.NO_CHANGES;
         }
-        Set<String> changedRoadIds = ProfileEditorNetworkApplier.collectChangedRoadIds(openSnapshot, workingNetwork);
+        // All confirm prep mutates a disposable candidate; failure must not pollute working.
+        RoadNetwork candidate = workingNetwork.snapshot();
+        Set<String> changedRoadIds = ProfileEditorNetworkApplier.collectChangedRoadIds(openSnapshot, candidate);
         Set<String> propagateSeeds = new LinkedHashSet<>(changedRoadIds);
         propagateSeeds.addAll(touchedRoadIds);
         unresolvedConstraints = com.plot.plugin.road.vertical.RoadProfileConstraintSynchronizer.validate(
-            workingNetwork, propagateSeeds, config);
+            candidate, propagateSeeds, config);
         // Normal editor gestures have already linked the working copy. For callers
         // that directly edited one road, synchronize once. Never choose an arbitrary
         // winner between several conflicting edited profiles at confirmation time.
         if (!unresolvedConstraints.isEmpty() && changedRoadIds.size() == 1) {
-            ProfileEditorNetworkApplier.propagateTouchedRoads(workingNetwork, changedRoadIds, config);
+            ProfileEditorNetworkApplier.propagateTouchedRoads(candidate, changedRoadIds, config);
             unresolvedConstraints = com.plot.plugin.road.vertical.RoadProfileConstraintSynchronizer.validate(
-                workingNetwork, propagateSeeds, config);
+                candidate, propagateSeeds, config);
         }
         if (!unresolvedConstraints.isEmpty()) {
             return ConfirmResult.CONSTRAINT_CONFLICT;
         }
 
         ProfileEditorNetworkApplier.VerticalStateDiff diff =
-            ProfileEditorNetworkApplier.collectChangedEntities(openSnapshot, workingNetwork);
+            ProfileEditorNetworkApplier.collectChangedEntities(openSnapshot, candidate);
         if (!diff.hasAnyChanges()) {
             return ConfirmResult.NO_CHANGES;
         }
 
-        // Normalize + bind + post-normalization constraint check on working only.
-        if (!prepareWorkingEditedClaims(diff.roadIds(), propagateSeeds, config, false)) {
+        if (!prepareEditedClaims(candidate, diff.roadIds(), propagateSeeds, config, false)) {
             return ConfirmResult.CONSTRAINT_CONFLICT;
         }
 
+        workingNetwork = candidate;
         ctx.beginNetworkEdit(RoadChangeKind.VERTICAL_PROFILE);
         ProfileEditorNetworkApplier.apply(
             workingNetwork,
@@ -505,9 +507,11 @@ public final class ProfileEditorWindowSession {
         if (rebindRoadIds.isEmpty()) {
             return null;
         }
-        if (!prepareWorkingEditedClaims(rebindRoadIds, rebindRoadIds, config, true)) {
+        RoadNetwork candidate = workingNetwork.snapshot();
+        if (!prepareEditedClaims(candidate, rebindRoadIds, rebindRoadIds, config, true)) {
             return ConfirmResult.CONSTRAINT_CONFLICT;
         }
+        workingNetwork = candidate;
         ctx.beginNetworkEdit(RoadChangeKind.VERTICAL_PROFILE);
         ProfileEditorNetworkApplier.apply(
             workingNetwork,
@@ -523,33 +527,35 @@ public final class ProfileEditorWindowSession {
     }
 
     /**
-     * Normalize/bind EDITED claims on the working copy, then re-validate constraints
-     * against the post-normalization candidate. Never touches live.
+     * Normalize/bind EDITED claims on {@code candidate}, then re-validate constraints.
+     * Never touches live or the caller's retained working network.
      *
      * @param requireRebindValidator when true, also run {@link EditedProfileRebindValidator}
      *     (grade/coverage) before binding — used by stale rebind.
      */
-    private boolean prepareWorkingEditedClaims(
+    private boolean prepareEditedClaims(
+            RoadNetwork candidate,
             Set<String> roadIds,
             Set<String> constraintSeeds,
             RoadSystemConfig config,
             boolean requireRebindValidator) {
+        Objects.requireNonNull(candidate, "candidate");
         if (roadIds == null || roadIds.isEmpty()) {
             return true;
         }
         for (String roadId : roadIds) {
-            com.plot.plugin.road.model.Road workingRoad = workingNetwork.getRoad(roadId);
-            if (workingRoad == null
+            com.plot.plugin.road.model.Road candidateRoad = candidate.getRoad(roadId);
+            if (candidateRoad == null
                     || !com.plot.plugin.road.vertical.ResolvedProfileAuthority
-                        .hasStoredEditedCurve(workingRoad)) {
+                        .hasStoredEditedCurve(candidateRoad)) {
                 continue;
             }
             if (requireRebindValidator
-                    && EditedProfileRebindValidator.validate(workingNetwork, workingRoad, config) != null) {
+                    && EditedProfileRebindValidator.validate(candidate, candidateRoad, config) != null) {
                 return false;
             }
             if (!com.plot.plugin.road.vertical.ResolvedProfileAuthority.markEditedProfileConfirmed(
-                    workingNetwork, workingRoad)) {
+                    candidate, candidateRoad)) {
                 return false;
             }
         }
@@ -557,7 +563,7 @@ public final class ProfileEditorWindowSession {
             ? constraintSeeds
             : roadIds;
         unresolvedConstraints = com.plot.plugin.road.vertical.RoadProfileConstraintSynchronizer.validate(
-            workingNetwork, seeds, config);
+            candidate, seeds, config);
         return unresolvedConstraints.isEmpty();
     }
 

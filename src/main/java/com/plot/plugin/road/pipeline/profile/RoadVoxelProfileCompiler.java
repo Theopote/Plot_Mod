@@ -68,9 +68,15 @@ public final class RoadVoxelProfileCompiler {
         if (!RoadStationing.isStationable(network, road)) {
             return VoxelProfileCompileResult.failed("road is not stationable");
         }
+        // Never mutate the caller's network/road — bind override on a disposable snapshot.
+        RoadNetwork disposable = network.snapshot();
+        Road disposableRoad = disposable.getRoad(road.getId());
+        if (disposableRoad == null) {
+            return VoxelProfileCompileResult.failed("road missing from network snapshot");
+        }
         if (alignmentOverride != null) {
-            road.setVerticalAlignment(alignmentOverride.copy());
-            if (!ResolvedProfileAuthority.markEditedProfileConfirmed(network, road)) {
+            disposableRoad.setVerticalAlignment(alignmentOverride.copy());
+            if (!ResolvedProfileAuthority.markEditedProfileConfirmed(disposable, disposableRoad)) {
                 return VoxelProfileCompileResult.failed(
                     "edited vertical alignment is not valid for compilation");
             }
@@ -78,18 +84,18 @@ public final class RoadVoxelProfileCompiler {
         ProfileCompileOptions effective = options != null ? options : ProfileCompileOptions.defaults();
         Map<String, Integer> elevations = nodeElevations != null ? nodeElevations : Map.of();
         Map<String, RoadGenerationResult> edgeResults = new LinkedHashMap<>();
-        for (OrientedRoadSegment segment : RoadStationing.orientedSegments(network, road)) {
-            RoadEdge edge = network.getEdge(segment.edgeId());
+        for (OrientedRoadSegment segment : RoadStationing.orientedSegments(disposable, disposableRoad)) {
+            RoadEdge edge = disposable.getEdge(segment.edgeId());
             if (edge == null) {
                 continue;
             }
-            RoadNode start = network.getNode(edge.getStartNodeId());
-            RoadNode end = network.getNode(edge.getEndNodeId());
+            RoadNode start = disposable.getNode(edge.getStartNodeId());
+            RoadNode end = disposable.getNode(edge.getEndNodeId());
             if (start == null || end == null) {
                 continue;
             }
             RoadGenerationResult profile = generator.sampleEdgeProfile(
-                network, edge, start, end, terrain, elevations);
+                disposable, edge, start, end, terrain, elevations);
             if (profile != null && profile.hasProfileData()) {
                 edgeResults.put(edge.getId(), profile);
             }
@@ -98,17 +104,13 @@ public final class RoadVoxelProfileCompiler {
             return VoxelProfileCompileResult.failed("no edge profile samples");
         }
         return compileFromEdgeResults(
-            network, road, config, edgeResults, effective, elevationBounds, road.getVerticalAlignment());
-    }
-
-    public static VoxelProfileCompileResult compileFromEdgeResults(
-            RoadNetwork network,
-            Road road,
-            RoadSystemConfig config,
-            Map<String, RoadGenerationResult> edgeResults,
-            ProfileCompileOptions options) {
-        return compileFromEdgeResults(
-            network, road, config, edgeResults, options, null, road != null ? road.getVerticalAlignment() : null);
+            disposable,
+            disposableRoad,
+            config,
+            edgeResults,
+            effective,
+            elevationBounds,
+            disposableRoad.getVerticalAlignment());
     }
 
     public static VoxelProfileCompileResult compileFromEdgeResults(
