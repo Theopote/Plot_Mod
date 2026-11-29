@@ -923,10 +923,7 @@ public final class RoadStationing {
         if (station < 0.0) {
             return 0.0;
         }
-        if (station > total) {
-            return total;
-        }
-        return station;
+        return Math.min(station, total);
     }
 
     private static double physicalInstanceLength(RoadNetwork network, Road road) {
@@ -1080,10 +1077,9 @@ public final class RoadStationing {
             if (edge == null) {
                 break;
             }
-            String nextNodeId = edge.getStartNodeId().equals(currentNodeId)
+            currentNodeId = edge.getStartNodeId().equals(currentNodeId)
                 ? edge.getEndNodeId()
                 : edge.getStartNodeId();
-            currentNodeId = nextNodeId;
             currentEdgeId = RoadDesignDirectionAuthority.firstEdgeAtNode(
                 adjacency, currentNodeId, null, visited);
         }

@@ -50,19 +50,6 @@ public final class NeighborCarriagewayClip {
         return false;
     }
 
-    /**
-     * Signed half-extent carriageway test matching {@link LocalWidths}.
-     * Prefer building {@link LocalWidths} with chain direction; this helper is for tests / fallbacks.
-     */
-    public static boolean insideAnyCarriagewaySigned(
-            Vec2d point,
-            List<PathSegment> segments,
-            int carriagewayWidth,
-            double scale,
-            double margin) {
-        return insideAnyCarriagewaySigned(point, segments, carriagewayWidth, scale, margin, true, null);
-    }
-
     public static boolean insideAnyCarriagewaySigned(
             Vec2d point,
             List<PathSegment> segments,

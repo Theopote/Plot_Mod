@@ -379,22 +379,6 @@ public final class RoadJunctionGeometry {
     }
 
     /**
-     * 自路口节点沿进口向外时，道路 canonical/instance 桩号是否递增。
-     */
-    public static boolean outwardIncreasesStation(
-            RoadNetwork network,
-            Road road,
-            RoadEdge edge,
-            String nodeId) {
-        if (network == null || road == null || edge == null || nodeId == null) {
-            return true;
-        }
-        return RoadStationing.orientedSegment(network, road, edge.getId())
-            .map(oriented -> nodeId.equals(oriented.entryNodeId()))
-            .orElseGet(() -> nodeId.equals(edge.getStartNodeId()));
-    }
-
-    /**
      * 真正需要平交广场的进口拓扑：至少三个方向，或四条已配对进口。
      * 两臂近似共线/对穿视为连续道路，不生成额外广场。
      */

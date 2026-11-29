@@ -11,8 +11,10 @@ import com.plot.plugin.road.RoadNetworkGenerator;
 import com.plot.plugin.road.alignment.RoadJunctionCenterlineResolver;
 import com.plot.plugin.road.model.Road;
 import com.plot.plugin.road.model.RoadEdge;
+import com.plot.plugin.road.model.RoadLoopSeam;
 import com.plot.plugin.road.model.RoadNetwork;
 import com.plot.plugin.road.model.RoadNode;
+import com.plot.plugin.road.model.RoadTopologyMode;
 import com.plot.plugin.road.model.section.RoadCrossSection;
 import com.plot.plugin.road.model.section.RoadVariableCrossSections;
 import com.plot.plugin.road.model.section.ResolvedCrossSection;
@@ -231,6 +233,113 @@ class SidewalkBikeLaneContinuityTest {
             layerMaterialAt(result, 5, 9, RoadSolidLayer.SIDEWALK));
         assertFalse(hasLayerAt(result, 55, 9, RoadSolidLayer.SIDEWALK),
             "after SMOOTH collapse outer sidewalk column must be empty");
+    }
+
+    /** SB05: STEP reverse storage must keep outer-band material maps identical. */
+    @Test
+    void stepWidenOuterBandsReverseStorageKeepsOuterBandMaterials() {
+        RoadCrossSection narrow = sectionBands(6, 1, 1, 0,
+            "minecraft:smooth_stone",
+            "minecraft:andesite",
+            "minecraft:blue_concrete_base",
+            "minecraft:bricks_base");
+        RoadCrossSection wide = sectionBands(6, 1, 3, 4,
+            "minecraft:smooth_stone",
+            "minecraft:andesite",
+            "minecraft:light_blue_concrete_wide",
+            "minecraft:bricks_wide");
+
+        var forward = generateVariable(
+            List.of(new Vec2d(0, 0), new Vec2d(60, 0)),
+            List.of(StationCrossSection.at(30, wide)),
+            narrow,
+            VariableCrossSectionTransitionMode.STEP,
+            false);
+        var reverse = generateVariable(
+            List.of(new Vec2d(0, 0), new Vec2d(60, 0)),
+            List.of(StationCrossSection.at(30, wide)),
+            narrow,
+            VariableCrossSectionTransitionMode.STEP,
+            true);
+
+        assertEquals(materialByPosition(forward, RoadSolidLayer.BIKE_LANE),
+            materialByPosition(reverse, RoadSolidLayer.BIKE_LANE),
+            "bike material map must match under reverse storage");
+        assertEquals(materialByPosition(forward, RoadSolidLayer.SIDEWALK),
+            materialByPosition(reverse, RoadSolidLayer.SIDEWALK),
+            "sidewalk material map must match under reverse storage");
+    }
+
+    /** SB05: LOOP seam changes outer-band ownership without residual columns. */
+    @Test
+    void loopSeamChangesBikeAndSidewalkOuterBands() {
+        RoadSystemConfig config = baseConfig();
+        RoadCrossSection base = sectionBands(6, 1, 1, 0,
+            "minecraft:smooth_stone",
+            "minecraft:andesite",
+            "minecraft:blue_concrete_base",
+            "minecraft:bricks_base");
+        RoadCrossSection wide = sectionBands(6, 1, 3, 4,
+            "minecraft:smooth_stone",
+            "minecraft:andesite",
+            "minecraft:light_blue_concrete_wide",
+            "minecraft:bricks_wide");
+
+        RoadNetwork network = new RoadNetwork();
+        RoadNode start = network.createNode(new Vec2d(0, 0));
+        RoadNode end = network.createNode(new Vec2d(60, 0));
+        RoadNode b = network.createNode(new Vec2d(60, 40));
+        RoadNode c = network.createNode(new Vec2d(0, 40));
+
+        Road road = network.createRoad("loop-bands");
+        road.setWidth(6);
+        road.setDesignEntryNodeId(start.getId());
+        road.setCrossSection(base.copy());
+        road.setVariableCrossSections(new RoadVariableCrossSections(List.of(
+            StationCrossSection.at(100, wide)
+        ), VariableCrossSectionTransitionMode.STEP));
+        road.setTopologyMode(RoadTopologyMode.LOOP);
+
+        RoadEdge seamEdge = network.createEdge(
+            start.getId(), end.getId(),
+            List.of(start.getPosition(), end.getPosition()), road.getId());
+        network.createEdge(end.getId(), b.getId(),
+            List.of(end.getPosition(), b.getPosition()), road.getId());
+        network.createEdge(b.getId(), c.getId(),
+            List.of(b.getPosition(), c.getPosition()), road.getId());
+        network.createEdge(c.getId(), start.getId(),
+            List.of(c.getPosition(), start.getPosition()), road.getId());
+
+        road.setLoopSeam(RoadLoopSeam.onSegment(new Vec2d(30, 0), seamEdge.getId(), 0.5));
+
+        RoadGenerator generator = new RoadGenerator(
+            config, IdentityCoordinateService.INSTANCE, BlockProjectionHandler.getInstance());
+        var preview = new RoadNetworkGenerator(generator)
+            .generatePreview(network, new FlatTerrainSampler(64));
+        assertNotNull(preview);
+        var aggregate = preview.aggregate();
+
+        // Before seam: bike is wide (z=+7 and -7), sidewalk exists (z=+8 and -10).
+        assertEquals("minecraft:light_blue_concrete_wide",
+            layerMaterialAt(aggregate, 29, 7, RoadSolidLayer.BIKE_LANE));
+        // Even-width outer bands are asymmetric: for bikeLaneWidth=3 with shoulder=1 on
+        // the negative side the band occupies z=-6..-4 (not -7..-5).
+        assertEquals("minecraft:light_blue_concrete_wide",
+            layerMaterialAt(aggregate, 29, -6, RoadSolidLayer.BIKE_LANE));
+        assertEquals("minecraft:bricks_wide",
+            layerMaterialAt(aggregate, 29, 8, RoadSolidLayer.SIDEWALK));
+        assertEquals("minecraft:bricks_wide",
+            layerMaterialAt(aggregate, 29, -10, RoadSolidLayer.SIDEWALK));
+
+        // On/after seam: bike is base only (z=+5 and -4), sidewalk absent.
+        assertEquals("minecraft:blue_concrete_base",
+            layerMaterialAt(aggregate, 30, 5, RoadSolidLayer.BIKE_LANE));
+        assertEquals("minecraft:blue_concrete_base",
+            layerMaterialAt(aggregate, 30, -4, RoadSolidLayer.BIKE_LANE));
+        assertFalse(hasLayerAt(aggregate, 30, 7, RoadSolidLayer.BIKE_LANE));
+        assertFalse(hasLayerAt(aggregate, 30, -6, RoadSolidLayer.BIKE_LANE));
+        assertFalse(hasLayerAt(aggregate, 30, 8, RoadSolidLayer.SIDEWALK));
+        assertFalse(hasLayerAt(aggregate, 30, -10, RoadSolidLayer.SIDEWALK));
     }
 
     private static RoadCrossSection fullBands(boolean reverseMaterials) {

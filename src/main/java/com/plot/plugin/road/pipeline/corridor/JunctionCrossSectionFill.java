@@ -1124,12 +1124,6 @@ public final class JunctionCrossSectionFill {
             ResolvedCrossSection crossSection,
             Optional<ResolvedCrossSection.SurfaceBandSpec> band,
             double distance) {
-        BandOwnership(
-                RoadEdge edge,
-                ResolvedCrossSection crossSection,
-                Optional<ResolvedCrossSection.SurfaceBandSpec> band) {
-            this(edge, crossSection, band, Double.POSITIVE_INFINITY);
-        }
     }
 
     private record EdgeProjection(
@@ -1140,15 +1134,6 @@ public final class JunctionCrossSectionFill {
             double distance,
             double centerlineLength,
             boolean longitudinallyOnSegment) {
-        EdgeProjection(
-                RoadEdge edge,
-                Vec2d projectedCenter,
-                double geometryLocal,
-                Vec2d tangent,
-                double distance,
-                double centerlineLength) {
-            this(edge, projectedCenter, geometryLocal, tangent, distance, centerlineLength, true);
-        }
 
         double alongFromNode(String nodeId) {
             if (edge == null) {
