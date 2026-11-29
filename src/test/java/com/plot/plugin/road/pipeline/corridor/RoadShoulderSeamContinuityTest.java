@@ -34,6 +34,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RoadShoulderSeamContinuityTest {
 
@@ -63,6 +64,10 @@ class RoadShoulderSeamContinuityTest {
         RoadNetwork network = straightNetwork("seam-straight", 64);
         RoadGenerationResult edge = preview(network, CorridorTestFixtures.baseConfig(), new FlatTerrainSampler(70));
         assertEquals(0, edge.roadShoulderSeamGapCount);
+        assertTrue(hasSolidAtDesignSurface(edge, 15, 0, RoadSolidLayer.ROAD),
+            "road surface must exist at design column");
+        assertTrue(hasSolidAtDesignSurface(edge, 15, 3, RoadSolidLayer.SHOULDER),
+            "shoulder must exist — missing generation must fail");
         assertFalse(hasAirAtDesignSurface(edge, 15, 0, RoadSolidLayer.ROAD));
         assertFalse(hasAirAtDesignSurface(edge, 15, 3, RoadSolidLayer.SHOULDER));
     }
@@ -151,6 +156,26 @@ class RoadShoulderSeamContinuityTest {
                 return true;
             }
             return false;
+        }
+        // No block at all is not "cleared by air" — callers must also assert presence.
+        return false;
+    }
+
+    private static boolean hasSolidAtDesignSurface(
+            RoadGenerationResult edge,
+            int x,
+            int z,
+            RoadSolidLayer layer) {
+        for (Map.Entry<BlockPos, BlockRecord> entry : edge.placementRecords.entrySet()) {
+            BlockPos pos = entry.getKey();
+            if (pos.getX() != x || pos.getZ() != z) {
+                continue;
+            }
+            if (edge.placementLayers.get(pos) != layer) {
+                continue;
+            }
+            return entry.getValue().newBlockId != null
+                && !"minecraft:air".equals(entry.getValue().newBlockId);
         }
         return false;
     }

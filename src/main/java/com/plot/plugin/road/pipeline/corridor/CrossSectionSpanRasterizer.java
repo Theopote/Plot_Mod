@@ -182,12 +182,13 @@ public final class CrossSectionSpanRasterizer {
             for (double inset : CELL_INSETS) {
                 double signedLateral = (lateral + inset) * scale;
                 Vec2d planPoint = center.add(normal.multiply(signedLateral));
-                double ownHalf = carriageHalf;
-                if (neighborWidths != null && signedLateral < 0) {
-                    ownHalf = (0.5 - RoadDimensionUtils.minLateralOffset(crossSection.carriagewayWidth)) * scale;
-                }
+                // Even widths are asymmetric about the centerline; both uniform and variable
+                // roads must use signed min/max lateral semantics (not positive-only halfExtent).
+                double ownHalf = signedCarriagewayHalfExtent(
+                    crossSection.carriagewayWidth, signedLateral, scale);
                 if (clipIntrusion && shouldRejectIntrudingStamp(
-                        center, normal, planPoint, signedLateral, scale, ownHalf, spec.layer(),
+                        center, normal, planPoint, signedLateral, scale, ownHalf,
+                        crossSection.carriagewayWidth, spec.layer(),
                         polylineSegments, neighborWidths)) {
                     continue;
                 }
@@ -230,7 +231,7 @@ public final class CrossSectionSpanRasterizer {
             double carriageHalf,
             RoadSolidLayer layer) {
         return shouldRejectIntrudingStamp(
-            center, normal, planPoint, expectedSignedLateral, scale, carriageHalf, layer, null);
+            center, normal, planPoint, expectedSignedLateral, scale, carriageHalf, 0, layer, null, null);
     }
 
     static boolean shouldRejectIntrudingStamp(
@@ -243,12 +244,13 @@ public final class CrossSectionSpanRasterizer {
             RoadSolidLayer layer,
             List<PathSegment> polylineSegments) {
         return shouldRejectIntrudingStamp(center, normal, planPoint, expectedSignedLateral,
-            scale, carriageHalf, layer, polylineSegments, null);
+            scale, carriageHalf, 0, layer, polylineSegments, null);
     }
 
     private static boolean shouldRejectIntrudingStamp(
             Vec2d center, Vec2d normal, Vec2d planPoint, double expectedSignedLateral, double scale,
-            double carriageHalf, RoadSolidLayer layer, List<PathSegment> polylineSegments,
+            double carriageHalf, int carriagewayWidth, RoadSolidLayer layer,
+            List<PathSegment> polylineSegments,
             NeighborCarriagewayClip.LocalWidths neighborWidths) {
         if (center == null || normal == null || planPoint == null) {
             return false;
@@ -266,8 +268,15 @@ public final class CrossSectionSpanRasterizer {
         }
         // 邻段（回头弯对侧）行车道包络：本段外侧条带落入邻段车行道（含体素余量）
         double margin = NeighborCarriagewayClip.VOXEL_MARGIN * scale;
-        return neighborWidths != null ? neighborWidths.contains(planPoint, center, margin)
-            : NeighborCarriagewayClip.insideAnyCarriageway(planPoint, polylineSegments, carriageHalf, margin);
+        if (neighborWidths != null) {
+            return neighborWidths.contains(planPoint, center, margin);
+        }
+        if (carriagewayWidth > 0) {
+            return NeighborCarriagewayClip.insideAnyCarriagewaySigned(
+                planPoint, polylineSegments, carriagewayWidth, scale, margin);
+        }
+        return NeighborCarriagewayClip.insideAnyCarriageway(
+            planPoint, polylineSegments, carriageHalf, margin);
     }
 
     static boolean isOuterPavementBand(RoadSolidLayer layer) {
@@ -322,5 +331,18 @@ public final class CrossSectionSpanRasterizer {
             return new Vec2d(0, 1);
         }
         return vector.normalize();
+    }
+
+    /**
+     * Signed carriageway half-extent in canvas units for intrusion checks.
+     * Positive laterals use {@link RoadDimensionUtils#halfExtentFromCenter};
+     * negative laterals use {@code 0.5 - minLateralOffset} so even widths keep the first shoulder column.
+     */
+    static double signedCarriagewayHalfExtent(int carriagewayWidth, double signedLateral, double scale) {
+        double units = scale > 1e-9 ? scale : 1.0;
+        if (signedLateral < 0.0) {
+            return (0.5 - RoadDimensionUtils.minLateralOffset(carriagewayWidth)) * units;
+        }
+        return RoadDimensionUtils.halfExtentFromCenter(carriagewayWidth) * units;
     }
 }

@@ -50,6 +50,49 @@ public final class NeighborCarriagewayClip {
         return false;
     }
 
+    /**
+     * Signed half-extent carriageway test matching {@link LocalWidths} / integer lateral semantics.
+     * Prefer this for uniform roads so even widths do not over-clip the narrow side.
+     */
+    public static boolean insideAnyCarriagewaySigned(
+            Vec2d point,
+            List<PathSegment> segments,
+            int carriagewayWidth,
+            double scale,
+            double margin) {
+        if (point == null || segments == null || segments.isEmpty() || carriagewayWidth <= 0) {
+            return false;
+        }
+        double units = scale > 1e-9 ? scale : 1.0;
+        double pad = Math.max(0.0, margin);
+        for (PathSegment segment : segments) {
+            if (segment == null || segment.distance <= 1e-9) {
+                continue;
+            }
+            Vec2d delta = segment.end.subtract(segment.start);
+            Vec2d offset = point.subtract(segment.start);
+            double len2 = delta.lengthSquared();
+            if (len2 < 1e-12) {
+                continue;
+            }
+            double t = offset.dot(delta) / len2;
+            if (t < -1e-9 || t > 1.0 + 1e-9) {
+                continue;
+            }
+            t = Math.clamp(t, 0.0, 1.0);
+            Vec2d along = delta.multiply(t);
+            double distance = offset.subtract(along).length();
+            boolean left = delta.cross(offset) >= 0.0;
+            double half = left
+                ? RoadDimensionUtils.halfExtentFromCenter(carriagewayWidth)
+                : (0.5 - RoadDimensionUtils.minLateralOffset(carriagewayWidth));
+            if (distance < half * units + pad - 1e-9) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** Precomputes the geometry-local origin of each projected neighbor segment. */
     static final class LocalWidths {
         private record Segment(Vec2d start, Vec2d delta, double length, double localStart) {}

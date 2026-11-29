@@ -7,20 +7,23 @@ import com.plot.plugin.config.RoadSystemConfig;
 import com.plot.plugin.road.FilletArcSweep;
 import com.plot.plugin.road.JunctionGeometryResult;
 import com.plot.plugin.road.RoadGeometryUtils;
-import com.plot.plugin.road.RoadJunctionGeometry;
 import com.plot.plugin.road.RoadSlopeUtils;
 import com.plot.plugin.road.RoadTerrainClearanceUtils;
 import com.plot.plugin.road.alignment.RoadJunctionCenterlineResolver;
 import com.plot.plugin.road.geometry.RoadCorridorWidth;
+import com.plot.plugin.road.model.Road;
 import com.plot.plugin.road.model.RoadEdge;
 import com.plot.plugin.road.model.RoadModelUtils;
 import com.plot.plugin.road.model.RoadNetwork;
 import com.plot.plugin.road.model.section.ResolvedCrossSection;
+import com.plot.plugin.road.model.section.VariableCrossSectionResolver;
 import com.plot.plugin.road.pipeline.construction.RoadConstructionHeuristics;
 import com.plot.plugin.road.pipeline.construction.RoadEarthworkPolicy;
 import com.plot.plugin.road.solid.RoadSolidLayer;
 import com.plot.plugin.road.solid.RoadSolidMaterialPriority;
 import com.plot.plugin.road.solid.RoadSolidModel;
+import com.plot.plugin.road.station.OrientedRoadSegment;
+import com.plot.plugin.road.station.RoadStationing;
 import com.plot.plugin.road.tunnel.TunnelColumnConstruction;
 import net.minecraft.util.math.BlockPos;
 
@@ -140,12 +143,13 @@ public final class JunctionCrossSectionFill {
         }
         int stampY = surfaceY;
 
-        EdgeProjection projection = nearestEdgeProjection(cellPoint, nodeId, edges, centerlineResolver);
         RoadEdge widestEdge = selectWidestEdge(edges, network, config, nodeId);
         ResolvedCrossSection widestSection = widestEdge != null
             ? RoadModelUtils.resolveCrossSectionAtNode(network, widestEdge, nodeId, config)
             : null;
-        if (projection == null) {
+        BandOwnership ownership = resolveBandOwnership(
+            cellPoint, nodeId, edges, network, config, unitsPerBlock, centerlineResolver);
+        if (ownership == null || ownership.band().isEmpty()) {
             stampPlazaRoad(solids, cellPoint, stampY, widestSection, widestEdge, materials);
             gradeColumn(
                 solids, cellPoint, stampY, fillMaterialId, columnResolver, terrain, tunnelThreshold, bridgeThreshold,
@@ -153,26 +157,16 @@ public final class JunctionCrossSectionFill {
             return true;
         }
 
-        ResolvedCrossSection crossSection = resolveApproachCrossSection(
-            network, projection, nodeId, config, centerlineResolver, unitsPerBlock);
-        double scale = unitsPerBlock > 1e-9 ? unitsPerBlock : 1.0;
-        Vec2d leftNormal = approachLeftNormal(projection.edge(), nodeId, centerlineResolver);
-        double lateralDistance = cellPoint.subtract(projection.projectedCenter()).dot(leftNormal);
-        int lateral = (int) Math.round(lateralDistance / scale);
-
-        Optional<ResolvedCrossSection.SurfaceBandSpec> band = crossSection.surfaceBandAtLateral(lateral);
-        if (band.isPresent()) {
-            ResolvedCrossSection.SurfaceBandSpec spec = band.get();
-            // 行车道：路口统一用最宽道路材质；路肩/人行道仍跟最近进口断面
-            if (spec.layer() == RoadSolidLayer.ROAD && widestSection != null) {
-                stampPlazaRoad(solids, cellPoint, stampY, widestSection, widestEdge, materials);
-            } else {
-                stampSurfaceBand(
-                    solids, cellPoint, stampY, spec, projection.edge().getId(), materials);
-            }
-        } else {
-            // Polygon cell outside nearest approach band: still pave the junction interior.
+        ResolvedCrossSection.SurfaceBandSpec spec = ownership.band().get();
+        // 行车道：路口统一用最宽道路材质；路肩/人行道仅在未被其他道路行车道覆盖时归属最近进口
+        if (spec.layer() == RoadSolidLayer.ROAD && widestSection != null) {
             stampPlazaRoad(solids, cellPoint, stampY, widestSection, widestEdge, materials);
+        } else if (spec.layer() != RoadSolidLayer.ROAD
+                && carriagewayClaimsCell(cellPoint, nodeId, edges, network, config, unitsPerBlock, centerlineResolver)) {
+            stampPlazaRoad(solids, cellPoint, stampY, widestSection, widestEdge, materials);
+        } else {
+            stampSurfaceBand(
+                solids, cellPoint, stampY, spec, ownership.edge().getId(), materials);
         }
         gradeColumn(
             solids, cellPoint, stampY, fillMaterialId, columnResolver, terrain, tunnelThreshold, bridgeThreshold,
@@ -188,21 +182,17 @@ public final class JunctionCrossSectionFill {
                 || network == null || config == null) {
             return RoadSolidLayer.ROAD;
         }
-        EdgeProjection projection = nearestEdgeProjection(cellPoint, nodeId, edges, centerlineResolver);
-        if (projection == null) {
+        BandOwnership ownership = resolveBandOwnership(
+            cellPoint, nodeId, edges, network, config, unitsPerBlock, centerlineResolver);
+        if (ownership == null || ownership.band().isEmpty()) {
             return RoadSolidLayer.ROAD;
         }
-        ResolvedCrossSection crossSection = resolveApproachCrossSection(
-            network, projection, nodeId, config, centerlineResolver, unitsPerBlock);
-        double scale = unitsPerBlock > 1e-9 ? unitsPerBlock : 1.0;
-        Vec2d leftNormal = approachLeftNormal(projection.edge(), nodeId, centerlineResolver);
-        double lateralDistance = cellPoint.subtract(projection.projectedCenter()).dot(leftNormal);
-        int lateral = (int) Math.round(lateralDistance / scale);
-        Optional<ResolvedCrossSection.SurfaceBandSpec> band = crossSection.surfaceBandAtLateral(lateral);
-        if (band.isPresent()) {
-            return band.get().layer();
+        RoadSolidLayer layer = ownership.band().get().layer();
+        if (layer != RoadSolidLayer.ROAD
+                && carriagewayClaimsCell(cellPoint, nodeId, edges, network, config, unitsPerBlock, centerlineResolver)) {
+            return RoadSolidLayer.ROAD;
         }
-        return RoadSolidLayer.ROAD;
+        return layer;
     }
 
     public static BlockPos surfaceBlockPos(
@@ -507,10 +497,11 @@ public final class JunctionCrossSectionFill {
             fillet.tangentStart(), edges, centerlines);
         RoadEdge endOwner = JunctionFilletElevationLoft.resolveTangentOwner(
             fillet.tangentEnd(), edges, centerlines);
-        ResolvedCrossSection startCs = startOwner != null
-            ? RoadModelUtils.resolveCrossSection(network, startOwner, config) : null;
-        ResolvedCrossSection endCs = endOwner != null
-            ? RoadModelUtils.resolveCrossSection(network, endOwner, config) : null;
+        // Resolve at real tangent plan points — not Edge start sections.
+        ResolvedCrossSection startCs = resolveCrossSectionAtPlanPoint(
+            network, startOwner, fillet.tangentStart(), config, centerlines);
+        ResolvedCrossSection endCs = resolveCrossSectionAtPlanPoint(
+            network, endOwner, fillet.tangentEnd(), config, centerlines);
         boolean startOn = startCs != null && startCs.engagesRoadsideEarthwork();
         boolean endOn = endCs != null && endCs.engagesRoadsideEarthwork();
         if (!startOn && !endOn) {
@@ -526,6 +517,37 @@ public final class JunctionCrossSectionFill {
         int startW = startCs != null ? startCs.totalHardSurfaceWidthBlocks() : 0;
         int endW = endCs != null ? endCs.totalHardSurfaceWidthBlocks() : 0;
         return endW > startW ? endCs : startCs;
+    }
+
+    /** Local section at a plan point on an edge (fillet tangent / approach sample). */
+    static ResolvedCrossSection resolveCrossSectionAtPlanPoint(
+            RoadNetwork network,
+            RoadEdge edge,
+            Vec2d planPoint,
+            RoadSystemConfig config,
+            Function<RoadEdge, List<Vec2d>> centerlines) {
+        if (network == null || edge == null || config == null) {
+            return null;
+        }
+        Road road = network.getRoad(edge.getRoadId());
+        if (road == null || planPoint == null || centerlines == null) {
+            return RoadModelUtils.resolveCrossSection(network, edge, config);
+        }
+        List<Vec2d> centerline = centerlines.apply(edge);
+        double geometryLocal = RoadGeometryUtils.distanceAlongPolyline(centerline, planPoint);
+        if (geometryLocal < 0.0) {
+            return RoadModelUtils.resolveCrossSection(network, edge, config);
+        }
+        Optional<OrientedRoadSegment> oriented =
+            RoadStationing.orientedSegment(network, road, edge.getId());
+        if (oriented.isPresent()
+                && VariableCrossSectionResolver.hasVariableSections(road)
+                && RoadStationing.isStationable(network, road)) {
+            double station = RoadStationing.toCanonicalChainage(
+                network, road, oriented.get().roadStationAtGeometryLocal(geometryLocal));
+            return VariableCrossSectionResolver.resolve(network, road, station, config);
+        }
+        return RoadModelUtils.resolveCrossSection(network, edge, config);
     }
 
     private record ShoulderBatterBuild(
@@ -813,75 +835,13 @@ public final class JunctionCrossSectionFill {
             RoadNetwork network,
             EdgeProjection projection,
             String nodeId,
-            RoadSystemConfig config,
-            Function<RoadEdge, List<Vec2d>> centerlineResolver,
-            double unitsPerBlock) {
+            RoadSystemConfig config) {
         if (projection == null || projection.edge() == null) {
             return ResolvedCrossSection.fromConfig(config);
         }
-        double alongCanvas = distanceAlongFromNode(
-            centerlineResolver.apply(projection.edge()),
-            projection.edge(),
-            nodeId,
-            projection.projectedCenter());
-        // along 与桩号域一致：画布距离；unitsPerBlock 仅供调用方横向分带使用
+        double alongCanvas = projection.alongFromNode(nodeId);
         return RoadModelUtils.resolveCrossSectionAlongApproach(
             network, projection.edge(), nodeId, alongCanvas, config);
-    }
-
-    private static double distanceAlongFromNode(
-            List<Vec2d> centerline,
-            RoadEdge edge,
-            String nodeId,
-            Vec2d projectedCenter) {
-        if (centerline == null || centerline.size() < 2 || projectedCenter == null || edge == null) {
-            return 0.0;
-        }
-        boolean fromStart = nodeId != null && nodeId.equals(edge.getStartNodeId());
-        double along = 0.0;
-        if (fromStart) {
-            for (int i = 0; i < centerline.size() - 1; i++) {
-                Vec2d a = centerline.get(i);
-                Vec2d b = centerline.get(i + 1);
-                Vec2d foot = RoadGeometryUtils.projectPointOnSegment(a, b, projectedCenter);
-                double seg = a.distance(b);
-                double toFoot = a.distance(foot);
-                if (foot.distance(projectedCenter) < 1e-4 || toFoot <= seg + 1e-6) {
-                    if (Math.abs(foot.x - projectedCenter.x) < 1e-3
-                            && Math.abs(foot.y - projectedCenter.y) < 1e-3) {
-                        return along + toFoot;
-                    }
-                }
-                // 累计到包含投影的线段
-                Vec2d ab = b.subtract(a);
-                double len2 = ab.lengthSquared();
-                if (len2 > 1e-12) {
-                    double t = projectedCenter.subtract(a).dot(ab) / len2;
-                    if (t >= -1e-6 && t <= 1.0 + 1e-6) {
-                        return along + Math.clamp(t, 0.0, 1.0) * seg;
-                    }
-                }
-                along += seg;
-            }
-            return along;
-        }
-        // 自 end 节点向外：从尾端反向累计
-        along = 0.0;
-        for (int i = centerline.size() - 1; i > 0; i--) {
-            Vec2d a = centerline.get(i);
-            Vec2d b = centerline.get(i - 1);
-            double seg = a.distance(b);
-            Vec2d ab = b.subtract(a);
-            double len2 = ab.lengthSquared();
-            if (len2 > 1e-12) {
-                double t = projectedCenter.subtract(a).dot(ab) / len2;
-                if (t >= -1e-6 && t <= 1.0 + 1e-6) {
-                    return along + Math.clamp(t, 0.0, 1.0) * seg;
-                }
-            }
-            along += seg;
-        }
-        return along;
     }
 
     private static void gradeColumn(
@@ -956,21 +916,31 @@ public final class JunctionCrossSectionFill {
         }
     }
 
-    private static Vec2d approachLeftNormal(
-            RoadEdge edge,
-            String nodeId,
-            Function<RoadEdge, List<Vec2d>> centerlineResolver) {
-        List<Vec2d> centerline = centerlineResolver.apply(edge);
-        Vec2d approach = RoadJunctionGeometry.computeApproachDirection(centerline, edge, nodeId);
-        if (approach.lengthSquared() < 1e-12) {
+    /**
+     * Chain-direction left normal at the projection segment — not the fixed node approach normal.
+     */
+    private static Vec2d projectionLeftNormal(
+            RoadNetwork network,
+            EdgeProjection projection) {
+        if (projection == null || projection.tangent() == null) {
             return new Vec2d(0, 1);
         }
-        return approach.normalize().perpendicular();
+        boolean forward = true;
+        if (network != null && projection.edge() != null) {
+            Road road = network.getRoad(projection.edge().getRoadId());
+            if (road != null) {
+                forward = RoadStationing.segmentFlowsWithGeometry(
+                    network, road, projection.edge().getId());
+            }
+        }
+        Vec2d geometryLeft = projection.tangent().lengthSquared() > 1e-12
+            ? projection.tangent().normalize().perpendicular()
+            : new Vec2d(0, 1);
+        return forward ? geometryLeft : geometryLeft.multiply(-1.0);
     }
 
     private static EdgeProjection nearestEdgeProjection(
             Vec2d point,
-            String nodeId,
             List<RoadEdge> edges,
             Function<RoadEdge, List<Vec2d>> centerlineResolver) {
         EdgeProjection best = null;
@@ -979,17 +949,89 @@ public final class JunctionCrossSectionFill {
             if (centerline == null || centerline.size() < 2) {
                 continue;
             }
+            double along = 0.0;
             for (int i = 0; i < centerline.size() - 1; i++) {
                 Vec2d start = centerline.get(i);
                 Vec2d end = centerline.get(i + 1);
                 Vec2d projected = RoadGeometryUtils.projectPointOnSegment(start, end, point);
                 double distance = projected.distance(point);
-                if (best == null || distance < best.distance()) {
-                    best = new EdgeProjection(edge, projected, distance);
+                Vec2d tangent = end.subtract(start);
+                double segLen = start.distance(end);
+                double geometryLocal = along + start.distance(projected);
+                if (best == null || distance < best.distance() - 1e-9
+                        || (Math.abs(distance - best.distance()) <= 1e-9
+                            && geometryLocal < best.geometryLocal())) {
+                    double totalLength = RoadGeometryUtils.calculatePathLength(centerline);
+                    best = new EdgeProjection(
+                        edge, projected, geometryLocal, tangent, distance, totalLength);
                 }
+                along += segLen;
             }
         }
         return best;
+    }
+
+    private static BandOwnership resolveBandOwnership(
+            Vec2d cellPoint,
+            String nodeId,
+            List<RoadEdge> edges,
+            RoadNetwork network,
+            RoadSystemConfig config,
+            double unitsPerBlock,
+            Function<RoadEdge, List<Vec2d>> centerlineResolver) {
+        EdgeProjection projection = nearestEdgeProjection(cellPoint, edges, centerlineResolver);
+        if (projection == null) {
+            return null;
+        }
+        ResolvedCrossSection crossSection = resolveApproachCrossSection(
+            network, projection, nodeId, config);
+        double scale = unitsPerBlock > 1e-9 ? unitsPerBlock : 1.0;
+        Vec2d leftNormal = projectionLeftNormal(network, projection);
+        double lateralDistance = cellPoint.subtract(projection.projectedCenter()).dot(leftNormal);
+        int lateral = (int) Math.round(lateralDistance / scale);
+        return new BandOwnership(
+            projection.edge(), crossSection, crossSection.surfaceBandAtLateral(lateral));
+    }
+
+    /** True when any approach claims this cell as carriageway (SC05). */
+    private static boolean carriagewayClaimsCell(
+            Vec2d cellPoint,
+            String nodeId,
+            List<RoadEdge> edges,
+            RoadNetwork network,
+            RoadSystemConfig config,
+            double unitsPerBlock,
+            Function<RoadEdge, List<Vec2d>> centerlineResolver) {
+        if (cellPoint == null || edges == null) {
+            return false;
+        }
+        double scale = unitsPerBlock > 1e-9 ? unitsPerBlock : 1.0;
+        for (RoadEdge edge : edges) {
+            EdgeProjection projection = projectOntoEdge(cellPoint, edge, centerlineResolver);
+            if (projection == null) {
+                continue;
+            }
+            ResolvedCrossSection crossSection = resolveApproachCrossSection(
+                network, projection, nodeId, config);
+            Vec2d leftNormal = projectionLeftNormal(network, projection);
+            double lateralDistance = cellPoint.subtract(projection.projectedCenter()).dot(leftNormal);
+            int lateral = (int) Math.round(lateralDistance / scale);
+            Optional<ResolvedCrossSection.SurfaceBandSpec> band = crossSection.surfaceBandAtLateral(lateral);
+            if (band.isPresent() && band.get().layer() == RoadSolidLayer.ROAD) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static EdgeProjection projectOntoEdge(
+            Vec2d point,
+            RoadEdge edge,
+            Function<RoadEdge, List<Vec2d>> centerlineResolver) {
+        if (edge == null || centerlineResolver == null) {
+            return null;
+        }
+        return nearestEdgeProjection(point, List.of(edge), centerlineResolver);
     }
 
     private static Vec2d normalize(Vec2d vector) {
@@ -998,6 +1040,29 @@ public final class JunctionCrossSectionFill {
             : new Vec2d(0, 1);
     }
 
-    private record EdgeProjection(RoadEdge edge, Vec2d projectedCenter, double distance) {
+    private record BandOwnership(
+            RoadEdge edge,
+            ResolvedCrossSection crossSection,
+            Optional<ResolvedCrossSection.SurfaceBandSpec> band) {
+    }
+
+    private record EdgeProjection(
+            RoadEdge edge,
+            Vec2d projectedCenter,
+            double geometryLocal,
+            Vec2d tangent,
+            double distance,
+            double centerlineLength) {
+        double alongFromNode(String nodeId) {
+            if (edge == null) {
+                return geometryLocal;
+            }
+            boolean fromStart = nodeId != null && nodeId.equals(edge.getStartNodeId());
+            if (fromStart) {
+                return Math.max(0.0, geometryLocal);
+            }
+            double total = centerlineLength > 1e-9 ? centerlineLength : geometryLocal;
+            return Math.max(0.0, total - geometryLocal);
+        }
     }
 }
