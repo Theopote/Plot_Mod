@@ -205,7 +205,7 @@ public final class JunctionCorridorTrim {
                 return Math.max(scale, along + 0.75 * scale);
             }
         }
-        ToDoubleFunction<RoadEdge> halfWidthCanvas = canvasHalfWidth(network, config, scale);
+        ToDoubleFunction<RoadEdge> halfWidthCanvas = canvasHalfWidth(network, config, node.getId(), scale);
         return RoadJunctionGeometry.resolveEffectiveJunctionRadius(
             connected,
             halfWidthCanvas,
@@ -224,7 +224,7 @@ public final class JunctionCorridorTrim {
             return JunctionGeometryResult.empty();
         }
         double scale = canvasScale > 1e-9 ? canvasScale : 1.0;
-        ToDoubleFunction<RoadEdge> halfWidthCanvas = canvasHalfWidth(network, config, scale);
+        ToDoubleFunction<RoadEdge> halfWidthCanvas = canvasHalfWidth(network, config, node.getId(), scale);
         double junctionRadius = RoadJunctionGeometry.resolveEffectiveJunctionRadius(
             connected,
             halfWidthCanvas,
@@ -244,10 +244,12 @@ public final class JunctionCorridorTrim {
     private static ToDoubleFunction<RoadEdge> canvasHalfWidth(
             RoadNetwork network,
             RoadSystemConfig config,
+            String junctionNodeId,
             double canvasScale) {
         double scale = canvasScale > 1e-9 ? canvasScale : 1.0;
         return edge -> RoadDimensionUtils.halfExtentFromCenter(
-            RoadModelUtils.resolveCrossSection(network, edge, config).totalHardSurfaceWidthBlocks()) * scale;
+            RoadModelUtils.resolveCrossSectionAtNode(network, edge, junctionNodeId, config)
+                .totalHardSurfaceWidthBlocks()) * scale;
     }
 
     private static List<RoadEdge> connectedEdges(

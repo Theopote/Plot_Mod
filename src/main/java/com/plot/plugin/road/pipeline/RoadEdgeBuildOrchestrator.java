@@ -109,6 +109,9 @@ public final class RoadEdgeBuildOrchestrator {
         try {
             ResolvedCrossSection crossSection = RoadModelUtils.resolveCrossSection(network, edge, host.config());
             CrossSectionBuildContext crossSections = CrossSectionBuildContext.forEdge(network, edge, host.config());
+            if (crossSections.isVariableInvalid()) {
+                return EdgeGenerationResult.failed("invalid variable cross-section definition");
+            }
             List<PathSegment> segments = samplePath(pathPoints, host);
             ProfileSolveResult heightCalculation = profileSolve.solveForEdge(
                 segments, terrain, network, edge, startNode, endNode, true, networkNodeElevations);

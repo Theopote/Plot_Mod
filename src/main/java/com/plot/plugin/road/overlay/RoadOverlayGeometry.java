@@ -62,9 +62,22 @@ public final class RoadOverlayGeometry {
             RoadSystemConfig config,
             ICoordinateService coordinates,
             boolean includeSlopeBatterOverlay) {
-        if (road != null && VariableCrossSectionResolver.hasVariableSections(road)) {
-            return resolveVariableRoadCorridorGeometry(
-                network, road, config, coordinates, includeSlopeBatterOverlay);
+        if (road != null) {
+            var status = com.plot.plugin.road.model.section.VariableCrossSectionStatus.of(road);
+            if (status.isInvalid()) {
+                List<Vec2d> centerline = resolvePlanCenterline(network, road);
+                if (centerline.size() < 2) {
+                    centerline = resolveRoadCenterline(network, road);
+                }
+                return new RoadCorridorGeometry(
+                    centerline, List.of(), List.of(), List.of(),
+                    road.getTopologyMode() == RoadTopologyMode.LOOP,
+                    List.of("variable_cross_section_invalid"));
+            }
+            if (status.isVariableValid()) {
+                return resolveVariableRoadCorridorGeometry(
+                    network, road, config, coordinates, includeSlopeBatterOverlay);
+            }
         }
         List<Vec2d> centerline = resolvePlanCenterline(network, road);
         if (centerline.size() < 2) {
@@ -100,6 +113,8 @@ public final class RoadOverlayGeometry {
                 List.of(), road.getTopologyMode() == RoadTopologyMode.LOOP, List.of("missing_variable_samples"));
         }
         List<Vec2d> centerline = samples.stream().map(PlanCenterlineSample::position).toList();
+        // Capture projection scale once per corridor — avoid O(N²) re-walk of the centerline.
+        double canvasPerBlock = canvasUnitsPerBlock(centerline, coordinates);
         List<Double> halfWidths = new ArrayList<>(samples.size());
         var variable = road.getVariableCrossSections();
         var profile = new VariableCrossSectionResolver.Profile(road.getCrossSection(),
@@ -108,7 +123,7 @@ public final class RoadOverlayGeometry {
             ResolvedCrossSection section = profile.resolve(sample.canonicalStation());
             double halfWidthBlocks = resolveOverlayHalfWidthBlocks(
                 section, config, includeSlopeBatterOverlay);
-            halfWidths.add(scaleHalfWidthToCanvas(halfWidthBlocks, centerline, coordinates));
+            halfWidths.add(Math.max(0.0, halfWidthBlocks) * canvasPerBlock);
         }
         boolean closed = road.getTopologyMode() == RoadTopologyMode.LOOP;
         return RoadCorridorGeometryBuilder.build(centerline, halfWidths, closed);
@@ -337,11 +352,16 @@ public final class RoadOverlayGeometry {
         if (halfWidthBlocks <= 0.0) {
             return 0.0;
         }
+        return halfWidthBlocks * canvasUnitsPerBlock(centerline, coordinates);
+    }
+
+    /** One capture per corridor build; null coordinates → identity. */
+    private static double canvasUnitsPerBlock(List<Vec2d> centerline, ICoordinateService coordinates) {
         if (coordinates == null || centerline == null || centerline.size() < 2) {
-            return halfWidthBlocks;
+            return 1.0;
         }
         RoadCanvasScale scale = RoadCanvasScale.capture(coordinates, centerline);
-        return scale.uniformBlocksToCanvas(halfWidthBlocks, centerline);
+        return scale.uniformBlocksToCanvas(1.0, centerline);
     }
 
     public static boolean containsPoint(RoadCorridorGeometry geometry, double x, double y) {

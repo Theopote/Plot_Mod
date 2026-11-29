@@ -2,7 +2,6 @@ package com.plot.plugin.road.pipeline.corridor;
 
 import com.plot.plugin.road.RoadConstructionType;
 import com.plot.plugin.road.RoadDimensionUtils;
-import com.plot.plugin.road.geometry.RoadCorridorWidth;
 import com.plot.plugin.road.model.section.ResolvedCrossSection;
 
 import java.util.HashSet;
@@ -26,39 +25,53 @@ public final class TunnelMountainProtection {
     }
 
     /**
-     * 洞身/棚洞：路面半宽+1 扩张；洞门：仅净空柱本身。
+     * Per-clearance-cell protection using each cell's local {@code envelopeWidthBlocks}.
+     * Missing envelope → seed-only protect (no global/first-station radius).
      */
-    public static TunnelMountainProtection from(RoadCorridorPlan plan, ResolvedCrossSection crossSection) {
+    public static TunnelMountainProtection from(RoadCorridorPlan plan) {
         if (plan == null) {
             return none();
         }
-        int halfWidth = Math.max(
-            1,
-            Math.abs(RoadDimensionUtils.maxLateralOffset(
-                RoadCorridorWidth.pavementEnvelopeWidthBlocks(crossSection))));
-        int bodyRadius = halfWidth + 1;
         Set<ColumnKey> protectedColumns = new HashSet<>();
         for (var entry : plan.clearanceEntries()) {
             RoadConstructionType type = entry.getValue().constructionType();
             if (type == null) {
                 continue;
             }
+            if (type != RoadConstructionType.TUNNEL
+                    && type != RoadConstructionType.TUNNEL_PORTAL
+                    && !type.isRockShelter()) {
+                continue;
+            }
             ColumnKey seed = entry.getKey();
-            if (type == RoadConstructionType.TUNNEL
-                    || type == RoadConstructionType.TUNNEL_PORTAL
-                    || type.isRockShelter()) {
-                // 洞门与洞身同用半宽包络：锐弯洞口外侧 OPEN 边坡射线同样会切入洞顶山体
-                for (int dx = -bodyRadius; dx <= bodyRadius; dx++) {
-                    for (int dz = -bodyRadius; dz <= bodyRadius; dz++) {
-                        if (Math.max(Math.abs(dx), Math.abs(dz)) > bodyRadius) {
-                            continue;
-                        }
-                        protectedColumns.add(new ColumnKey(seed.worldX() + dx, seed.worldZ() + dz));
+            int bodyRadius = localBodyRadius(entry.getValue());
+            for (int dx = -bodyRadius; dx <= bodyRadius; dx++) {
+                for (int dz = -bodyRadius; dz <= bodyRadius; dz++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dz)) > bodyRadius) {
+                        continue;
                     }
+                    protectedColumns.add(new ColumnKey(seed.worldX() + dx, seed.worldZ() + dz));
                 }
             }
         }
         return protectedColumns.isEmpty() ? none() : new TunnelMountainProtection(protectedColumns);
+    }
+
+    /**
+     * @deprecated Use {@link #from(RoadCorridorPlan)} — global section radius is no longer authoritative.
+     */
+    @Deprecated
+    public static TunnelMountainProtection from(RoadCorridorPlan plan, ResolvedCrossSection crossSection) {
+        return from(plan);
+    }
+
+    private static int localBodyRadius(ClearanceCell cell) {
+        Integer envelope = cell.envelopeWidthBlocks();
+        if (envelope == null || envelope <= 0) {
+            return 0;
+        }
+        int halfWidth = Math.max(1, Math.abs(RoadDimensionUtils.maxLateralOffset(envelope)));
+        return halfWidth + 1;
     }
 
     public boolean isEmpty() {

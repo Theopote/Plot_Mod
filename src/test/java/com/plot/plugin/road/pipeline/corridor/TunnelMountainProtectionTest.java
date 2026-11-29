@@ -74,7 +74,7 @@ class TunnelMountainProtectionTest {
             JunctionCorridorBuildContext.NONE,
             CorridorTestFixtures.planHost(config));
 
-        TunnelMountainProtection protection = TunnelMountainProtection.from(plan, crossSection);
+        TunnelMountainProtection protection = TunnelMountainProtection.from(plan);
         assertTrue(protection.protectedColumnCount() > 0, "tunnel plan should seed mountain protection");
 
         int batterInside = 0;
@@ -96,9 +96,10 @@ class TunnelMountainProtectionTest {
             new ClearanceCell(
                 new Vec2d(10, 4), 40, 46,
                 RoadCorridorConstructionMode.TUNNEL,
-                RoadConstructionType.TUNNEL));
-        ResolvedCrossSection section = ResolvedCrossSection.fromConfig(CorridorTestFixtures.baseConfig());
-        TunnelMountainProtection protection = TunnelMountainProtection.from(plan, section);
+                RoadConstructionType.TUNNEL,
+                0,
+                8));
+        TunnelMountainProtection protection = TunnelMountainProtection.from(plan);
         assertTrue(protection.protects(10, 4));
         // 2D column mask: same XZ is protected regardless of design Y (documented conservative behavior)
         assertTrue(protection.protects(new ColumnKey(10, 4)));
@@ -151,7 +152,7 @@ class TunnelMountainProtectionTest {
             "diag-tunnel-protect",
             JunctionCorridorBuildContext.NONE,
             CorridorTestFixtures.planHost(config));
-        TunnelMountainProtection protection = TunnelMountainProtection.from(plan, crossSection);
+        TunnelMountainProtection protection = TunnelMountainProtection.from(plan);
         assertTrue(protection.protectedColumnCount() > 0);
         long batterInside = plan.slopeEntries().stream()
             .filter(e -> protection.protects(e.getKey()))

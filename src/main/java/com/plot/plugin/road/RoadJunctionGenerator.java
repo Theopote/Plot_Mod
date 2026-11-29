@@ -180,7 +180,7 @@ public class RoadJunctionGenerator {
         double unitsPerBlock = estimateUnitsPerBlock(network, edges);
         double scale = unitsPerBlock > 1e-9 ? unitsPerBlock : 1.0;
         java.util.function.ToDoubleFunction<RoadEdge> canvasHalfWidth =
-            edge -> hardSurfaceHalfExtent(network, edge) * scale;
+            edge -> hardSurfaceHalfExtent(network, edge, node.getId()) * scale;
         double plazaCanvas = node.getEffectivePlazaRadius(
             RoadJunctionGeometry.DEFAULT_JUNCTION_RADIUS) * scale;
         double cornerCanvas = resolveCornerRadius(node, network, generator.getConfig()) * scale;
@@ -255,7 +255,7 @@ public class RoadJunctionGenerator {
             return;
         }
 
-        List<Vec2d> circle = protectionCircle(center, edges, network);
+        List<Vec2d> circle = protectionCircle(center, edges, network, node.getId());
         List<Vec2d> cells = RoadGeometryUtils.collectWorldCellPlanPoints(
             circle, generator.coordinateTransformer());
         if (cells.isEmpty()) {
@@ -287,7 +287,7 @@ public class RoadJunctionGenerator {
         if (center == null) {
             return;
         }
-        List<Vec2d> protection = protectionCircle(center, edges, network);
+        List<Vec2d> protection = protectionCircle(center, edges, network, node.getId());
         if (protection.size() < 3) {
             protection = approximateCirclePolygon(center, 6);
         }
@@ -302,7 +302,8 @@ public class RoadJunctionGenerator {
             JunctionWorldFootprint.empty());
     }
 
-    private List<Vec2d> protectionCircle(Vec2d center, List<RoadEdge> edges, RoadNetwork network) {
+    private List<Vec2d> protectionCircle(
+            Vec2d center, List<RoadEdge> edges, RoadNetwork network, String junctionNodeId) {
         int maxWidth = 5;
         if (edges != null) {
             for (RoadEdge edge : edges) {
@@ -311,7 +312,8 @@ public class RoadJunctionGenerator {
                 }
                 maxWidth = Math.max(
                     maxWidth,
-                    RoadModelUtils.resolveCrossSection(network, edge, generator.getConfig())
+                    RoadModelUtils.resolveCrossSectionAtNode(
+                            network, edge, junctionNodeId, generator.getConfig())
                         .totalHardSurfaceWidthBlocks());
             }
         }
@@ -1210,9 +1212,9 @@ public class RoadJunctionGenerator {
         return 1.0;
     }
 
-    private double hardSurfaceHalfExtent(RoadNetwork network, RoadEdge edge) {
+    private double hardSurfaceHalfExtent(RoadNetwork network, RoadEdge edge, String junctionNodeId) {
         return RoadDimensionUtils.halfExtentFromCenter(
-            RoadModelUtils.resolveCrossSection(network, edge, generator.getConfig())
+            RoadModelUtils.resolveCrossSectionAtNode(network, edge, junctionNodeId, generator.getConfig())
                 .totalHardSurfaceWidthBlocks());
     }
 

@@ -1,6 +1,7 @@
 package com.plot.plugin.road.earthwork;
 
 import com.plot.api.geometry.Vec2d;
+import com.plot.api.world.SnapshotCoordinateService;
 import com.plot.core.geometry.RegionGeometry;
 import com.plot.plugin.config.RoadSystemConfig;
 import com.plot.plugin.road.geometry.RoadCorridorGeometry;
@@ -10,6 +11,10 @@ import com.plot.plugin.road.model.RoadEdge;
 import com.plot.plugin.road.model.RoadNetwork;
 import com.plot.plugin.road.model.RoadNode;
 import com.plot.plugin.road.model.RoadTopologyMode;
+import com.plot.plugin.road.model.section.RoadVariableCrossSections;
+import com.plot.plugin.road.model.section.StationCrossSection;
+import com.plot.plugin.road.model.section.VariableCrossSectionTransitionMode;
+import com.plot.plugin.road.model.section.RoadCrossSection;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -120,5 +125,92 @@ class RoadEarthworkCorridorResolverTest {
             zone.getGeometry().contains(new Vec2d(-10, -10))
                 && !region.contains(new Vec2d(-10, -10)),
             "prior unrelated hole/outer must be cleared by full replace");
+    }
+
+    /** VCS-T09: 1:1 identity keeps block half-width as canvas distance. */
+    @Test
+    void earthworkScale_identityKeepsBlockHalfWidth() {
+        Fixture fixture = uniformRoad(12);
+        RegionGeometry region = RoadEarthworkCorridorResolver.resolveRegion(
+            fixture.network, fixture.edge, fixture.config, 0,
+            SnapshotCoordinateService.uniformScale(1.0));
+        assertFalse(region.isEmpty());
+        // roadWidth 12 → half 6 canvas units at 1:1
+        assertTrue(region.contains(new Vec2d(20, 5.5)));
+        assertFalse(region.contains(new Vec2d(20, 6.5)));
+    }
+
+    /** VCS-T09: 1:4 scale converts block half-width (+ margin) into canvas units. */
+    @Test
+    void earthworkScale_oneToFourShrinksCorridorToCanvasUnits() {
+        // 1 canvas unit = 4 blocks → canvasUnitsPerBlock = 0.25
+        Fixture fixture = uniformRoad(12);
+        RegionGeometry region = RoadEarthworkCorridorResolver.resolveRegion(
+            fixture.network, fixture.edge, fixture.config, 0,
+            SnapshotCoordinateService.uniformScale(4.0));
+        assertFalse(region.isEmpty());
+        // halfWidth blocks=6 → canvas 1.5; total corridor ~3 canvas units
+        assertTrue(region.contains(new Vec2d(20, 1.4)));
+        assertFalse(region.contains(new Vec2d(20, 2.0)),
+            "must not treat block half-width as canvas distance at 1:4");
+    }
+
+    /** VCS-T09: variable local width + margin also scales. */
+    @Test
+    void earthworkScale_variableWidthAndMarginScaleTogether() {
+        Fixture fixture = variableRoad();
+        var scale14 = SnapshotCoordinateService.uniformScale(4.0);
+        RegionGeometry region = RoadEarthworkCorridorResolver.resolveRegion(
+            fixture.network, fixture.edge, fixture.config, 2, scale14);
+        assertFalse(region.isEmpty());
+        // At station ~10: width 6 + margin 2 → half 5 blocks → 1.25 canvas
+        assertTrue(region.contains(new Vec2d(10, 1.2)));
+        assertFalse(region.contains(new Vec2d(10, 2.0)));
+        // At station ~30: width 14 + margin 2 → half 9 blocks → 2.25 canvas
+        assertTrue(region.contains(new Vec2d(30, 2.2)));
+        assertFalse(region.contains(new Vec2d(30, 3.5)));
+    }
+
+    private record Fixture(RoadNetwork network, RoadEdge edge, RoadSystemConfig config) {
+    }
+
+    private static Fixture uniformRoad(int roadWidth) {
+        RoadSystemConfig config = new RoadSystemConfig("earthwork-scale");
+        config.setRoadWidth(roadWidth);
+        config.setIncludeShoulder(false);
+        config.setIncludeSidewalk(false);
+        config.setIncludeBikeLane(false);
+        config.setIncludeSlopeBatter(false);
+        RoadNetwork network = new RoadNetwork();
+        Road road = network.createRoad("scale");
+        road.setWidth(roadWidth);
+        RoadNode a = network.createNode(new Vec2d(0, 0));
+        RoadNode b = network.createNode(new Vec2d(40, 0));
+        RoadEdge edge = network.createEdge(
+            a.getId(), b.getId(), List.of(a.getPosition(), b.getPosition()), road.getId());
+        return new Fixture(network, edge, config);
+    }
+
+    private static Fixture variableRoad() {
+        RoadSystemConfig config = new RoadSystemConfig("earthwork-scale-var");
+        config.setRoadWidth(6);
+        config.setIncludeShoulder(false);
+        config.setIncludeSidewalk(false);
+        config.setIncludeBikeLane(false);
+        config.setIncludeSlopeBatter(false);
+        RoadNetwork network = new RoadNetwork();
+        Road road = network.createRoad("scale-var");
+        road.setWidth(6);
+        RoadCrossSection wide = new RoadCrossSection();
+        wide.getCarriageway().setWidth(14);
+        road.setVariableCrossSections(new RoadVariableCrossSections(List.of(
+            StationCrossSection.at(20, wide)
+        ), VariableCrossSectionTransitionMode.STEP));
+        RoadNode a = network.createNode(new Vec2d(0, 0));
+        RoadNode b = network.createNode(new Vec2d(40, 0));
+        road.setDesignEntryNodeId(a.getId());
+        RoadEdge edge = network.createEdge(
+            a.getId(), b.getId(), List.of(a.getPosition(), b.getPosition()), road.getId());
+        return new Fixture(network, edge, config);
     }
 }

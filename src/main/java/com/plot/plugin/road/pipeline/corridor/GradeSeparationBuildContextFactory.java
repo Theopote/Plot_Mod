@@ -194,14 +194,16 @@ public final class GradeSeparationBuildContextFactory {
         double junctionRadius = RoadJunctionGeometry.resolveEffectiveJunctionRadius(
             connected,
             edge -> RoadDimensionUtils.halfExtentFromCenter(
-                RoadModelUtils.resolveCrossSection(network, edge, config).totalHardSurfaceWidthBlocks()),
+                RoadModelUtils.resolveCrossSectionAtNode(network, edge, node.getId(), config)
+                    .totalHardSurfaceWidthBlocks()),
             RoadJunctionGeometry.DEFAULT_JUNCTION_RADIUS);
         // 净空保护区用锐角轮廓：路缘倒圆角不得缩小立交净空上界覆盖。
         return RoadJunctionGeometry.buildJunctionFillPolygon(
             node.getId(),
             connected,
             edge -> RoadDimensionUtils.halfExtentFromCenter(
-                RoadModelUtils.resolveCrossSection(network, edge, config).totalHardSurfaceWidthBlocks()),
+                RoadModelUtils.resolveCrossSectionAtNode(network, edge, node.getId(), config)
+                    .totalHardSurfaceWidthBlocks()),
             junctionRadius,
             0.0,
             RoadJunctionCenterlineResolver.forNetwork(network));
@@ -246,14 +248,16 @@ public final class GradeSeparationBuildContextFactory {
         double junctionRadius = RoadJunctionGeometry.resolveEffectiveJunctionRadius(
             edges,
             edge -> RoadDimensionUtils.halfExtentFromCenter(
-                RoadModelUtils.resolveCrossSection(network, edge, config).totalHardSurfaceWidthBlocks()),
+                RoadModelUtils.resolveCrossSectionAtNode(network, edge, node.getId(), config)
+                    .totalHardSurfaceWidthBlocks()),
             RoadJunctionGeometry.DEFAULT_JUNCTION_RADIUS);
         // 净空/保护范围保持锐角足迹，与铺装倒圆角解耦。
         return RoadJunctionGeometry.buildJunctionFillPolygon(
             node.getId(),
             edges,
             edge -> RoadDimensionUtils.halfExtentFromCenter(
-                RoadModelUtils.resolveCrossSection(network, edge, config).totalHardSurfaceWidthBlocks()),
+                RoadModelUtils.resolveCrossSectionAtNode(network, edge, node.getId(), config)
+                    .totalHardSurfaceWidthBlocks()),
             junctionRadius,
             0.0,
             RoadJunctionCenterlineResolver.forNetwork(network));

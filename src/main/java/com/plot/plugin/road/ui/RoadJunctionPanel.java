@@ -109,7 +109,8 @@ public final class RoadJunctionPanel {
         double resolvedPlaza = RoadJunctionGeometry.resolveEffectiveJunctionRadius(
             connected,
             edge -> RoadDimensionUtils.halfExtentFromCenter(
-                RoadModelUtils.resolveCrossSection(network, edge, config).totalHardSurfaceWidthBlocks()),
+                RoadModelUtils.resolveCrossSectionAtNode(network, edge, node.getId(), config)
+                    .totalHardSurfaceWidthBlocks()),
             plazaBase);
         float[] plazaRadius = {(float) (node.getPlazaRadius() != null
             ? node.getPlazaRadius()
@@ -147,7 +148,8 @@ public final class RoadJunctionPanel {
             double fitted = RoadJunctionGeometry.fitPlazaRadiusToApproaches(
                 connected,
                 edge -> RoadDimensionUtils.halfExtentFromCenter(
-                    RoadModelUtils.resolveCrossSection(network, edge, config).totalHardSurfaceWidthBlocks()));
+                    RoadModelUtils.resolveCrossSectionAtNode(network, edge, node.getId(), config)
+                        .totalHardSurfaceWidthBlocks()));
             node.setPlazaRadius(fitted);
         }
         if (ImGui.isItemHovered()) {
@@ -283,7 +285,7 @@ public final class RoadJunctionPanel {
             return false;
         }
         for (RoadEdge edge : connectedEdges(network, node)) {
-            if (RoadModelUtils.resolveCrossSection(network, edge, config).centerLineStyle
+            if (RoadModelUtils.resolveCrossSectionAtNode(network, edge, node.getId(), config).centerLineStyle
                     == CenterLineStyle.RAIL) {
                 return true;
             }

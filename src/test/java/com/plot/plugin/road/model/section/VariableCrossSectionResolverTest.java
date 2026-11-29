@@ -227,6 +227,51 @@ class VariableCrossSectionResolverTest {
         assertEquals("minecraft:deepslate", pastHalf.carriagewayMaterial.getPrimaryMaterial());
     }
 
+    @Test
+    void statusDistinguishesUniformValidAndInvalid() {
+        RoadNetwork network = new RoadNetwork();
+        Road uniform = network.createRoad("u");
+        assertEquals(VariableCrossSectionStatus.UNIFORM, VariableCrossSectionStatus.of(uniform));
+
+        Road valid = network.createRoad("v");
+        valid.setVariableCrossSections(new RoadVariableCrossSections(List.of(
+            StationCrossSection.at(10, sectionWithWidth(10)),
+            StationCrossSection.at(40, sectionWithWidth(14))
+        ), VariableCrossSectionTransitionMode.STEP));
+        assertEquals(VariableCrossSectionStatus.VARIABLE_VALID, VariableCrossSectionStatus.of(valid));
+
+        Road invalid = network.createRoad("i");
+        invalid.setVariableCrossSections(new RoadVariableCrossSections(List.of(
+            StationCrossSection.at(20, sectionWithWidth(10)),
+            StationCrossSection.at(20, sectionWithWidth(14))
+        ), VariableCrossSectionTransitionMode.STEP));
+        assertEquals(VariableCrossSectionStatus.VARIABLE_INVALID, VariableCrossSectionStatus.of(invalid));
+        assertTrue(invalid.getVariableCrossSections().sortedStations().isEmpty());
+    }
+
+    @Test
+    void profileMatchesResolveForStepAndSmooth() {
+        RoadSystemConfig config = new RoadSystemConfig("vcs-parity");
+        RoadCrossSection base = sectionWithWidth(6);
+        RoadCrossSection mid = sectionWithWidth(10);
+        RoadCrossSection wide = sectionWithWidth(14);
+        List<StationCrossSection> stations = List.of(
+            StationCrossSection.at(20, mid),
+            StationCrossSection.at(50, wide));
+        for (VariableCrossSectionTransitionMode mode : List.of(
+                VariableCrossSectionTransitionMode.STEP,
+                VariableCrossSectionTransitionMode.SMOOTH)) {
+            var profile = new VariableCrossSectionResolver.Profile(base, stations, mode, config);
+            for (double chainage : List.of(0.0, 10.0, 20.0, 35.0, 50.0, 80.0)) {
+                ResolvedCrossSection viaProfile = profile.resolve(chainage);
+                ResolvedCrossSection viaResolve = VariableCrossSectionResolver.resolve(
+                    base, stations, mode, chainage, config);
+                assertEquals(viaResolve.carriagewayWidth, viaProfile.carriagewayWidth,
+                    "mode=" + mode + " station=" + chainage);
+            }
+        }
+    }
+
     /** 无分隔占格下把总宽拆成 1–4 条行驶车道，使派生 W 等于目标宽。 */
     private static RoadCrossSection sectionWithWidth(int width) {
         RoadCrossSection section = new RoadCrossSection();

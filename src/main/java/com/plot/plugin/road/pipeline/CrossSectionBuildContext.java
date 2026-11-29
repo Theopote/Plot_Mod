@@ -1,18 +1,24 @@
 package com.plot.plugin.road.pipeline;
 
 import com.plot.plugin.config.RoadSystemConfig;
+import com.plot.plugin.road.alignment.RoadPlanGeometry;
 import com.plot.plugin.road.lamp.RoadLampPlacement;
 import com.plot.plugin.road.model.Road;
 import com.plot.plugin.road.model.RoadEdge;
 import com.plot.plugin.road.model.RoadNetwork;
+import com.plot.plugin.road.model.RoadTopologyMode;
 import com.plot.plugin.road.model.section.CrossSectionStationEvents;
+import com.plot.plugin.road.model.section.MandatoryStationEvent;
 import com.plot.plugin.road.model.section.ResolvedCrossSection;
 import com.plot.plugin.road.model.section.StationCrossSection;
+import com.plot.plugin.road.model.section.StationSide;
 import com.plot.plugin.road.model.section.VariableCrossSectionResolver;
+import com.plot.plugin.road.model.section.VariableCrossSectionStatus;
 import com.plot.plugin.road.pipeline.facility.StationFacilityJunctionTrim;
 import com.plot.plugin.road.station.OrientedRoadSegment;
 import com.plot.plugin.road.station.RoadStationing;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.TreeMap;
 
@@ -30,7 +36,8 @@ public final class CrossSectionBuildContext {
     private final boolean setbackEnd;
     private final RoadSystemConfig config;
     private final VariableCrossSectionResolver.Profile sectionProfile;
-    private final TreeMap<Double, Double> mandatoryStations = new TreeMap<>();
+    /** Geometry-local → one or more side-aware canonical station events (keeps LOOP 0/L). */
+    private final TreeMap<Double, List<MandatoryStationEvent>> mandatoryStations = new TreeMap<>();
 
     private CrossSectionBuildContext(
             ResolvedCrossSection fallback,
@@ -48,23 +55,62 @@ public final class CrossSectionBuildContext {
         this.setbackStart = setbackStart;
         this.setbackEnd = setbackEnd;
         this.config = config;
-        this.sectionProfile = isVariable() ? new VariableCrossSectionResolver.Profile(
-            road.getCrossSection(), road.getVariableCrossSections().sortedStations(),
-            road.getVariableCrossSections().getTransitionMode(), config) : null;
+        VariableCrossSectionStatus status = VariableCrossSectionStatus.of(road);
+        this.sectionProfile = status.isVariableValid()
+            ? new VariableCrossSectionResolver.Profile(
+                road.getCrossSection(), road.getVariableCrossSections().sortedStations(),
+                road.getVariableCrossSections().getTransitionMode(), config)
+            : null;
         if (sectionProfile != null) {
+            double roadLength = RoadPlanGeometry.canonicalLength(network, road);
+            boolean loop = road.getTopologyMode() == RoadTopologyMode.LOOP;
             for (OrientedRoadSegment slice : orientations) {
                 double start = RoadStationing.toCanonicalChainage(network, road, slice.startStation());
                 double end = RoadStationing.toCanonicalChainage(network, road, slice.endStation());
                 if (!Double.isFinite(start) || !Double.isFinite(end) || end < start) {
                     continue;
                 }
-                for (double station : CrossSectionStationEvents.between(road.getVariableCrossSections(), start, end, false)) {
+                for (double station : CrossSectionStationEvents.between(
+                        road.getVariableCrossSections(), start, end, false)) {
                     double instance = RoadStationing.toInstanceChainage(network, road, station);
+                    StationSide side = classifyStationSide(station, start, end, roadLength, loop);
                     slice.geometryLocalAtRoadStation(instance).ifPresent(local ->
-                        mandatoryStations.merge(local, station, Math::min));
+                        addMandatoryEvent(local, new MandatoryStationEvent(station, side)));
                 }
             }
         }
+    }
+
+    private void addMandatoryEvent(double local, MandatoryStationEvent event) {
+        List<MandatoryStationEvent> events = mandatoryStations.computeIfAbsent(local, key -> new ArrayList<>(2));
+        for (MandatoryStationEvent existing : events) {
+            if (existing.side() == event.side()
+                    && Math.abs(existing.canonicalStation() - event.canonicalStation()) <= 1e-9) {
+                return;
+            }
+        }
+        events.add(event);
+    }
+
+    private static StationSide classifyStationSide(
+            double station,
+            double sliceStart,
+            double sliceEnd,
+            double roadLength,
+            boolean loop) {
+        if (loop) {
+            if (Math.abs(station) <= 1e-6) {
+                return StationSide.LOOP_ZERO;
+            }
+            if (Math.abs(station - roadLength) <= 1e-6) {
+                return StationSide.LOOP_LENGTH;
+            }
+        }
+        // Exact STEP definition stations land as LEAVE; densified approach samples are ENTER.
+        if (Math.abs(station - sliceStart) > 1e-6 && Math.abs(station - sliceEnd) > 1e-6) {
+            return StationSide.STEP_LEAVE;
+        }
+        return StationSide.NORMAL;
     }
 
     public static CrossSectionBuildContext fixed(ResolvedCrossSection section) {
@@ -96,11 +142,16 @@ public final class CrossSectionBuildContext {
     }
 
     public boolean isVariable() {
-        // Do not require oriented binding — missing slices must not mask an existing VCS.
+        // Valid variable only — illegal definitions must not bind a silent base Profile.
         return network != null
             && road != null
             && config != null
-            && VariableCrossSectionResolver.hasVariableSections(road);
+            && VariableCrossSectionStatus.of(road).isVariableValid();
+    }
+
+    /** Authored variable stations that failed validation (duplicate chainage, etc.). */
+    public boolean isVariableInvalid() {
+        return road != null && VariableCrossSectionStatus.of(road).isInvalid();
     }
 
     public ResolvedCrossSection fallback() {
@@ -188,11 +239,85 @@ public final class CrossSectionBuildContext {
 
     /** Canonical value of an inserted event, without inverse-mapping roundoff at STEP. */
     public double sectionStationAtGeometryLocal(double local) {
-        var event = mandatoryStations.floorEntry(local + 1e-10);
-        if (event != null && Math.abs(event.getKey() - local) <= 1e-10) {
-            return event.getValue();
+        var entry = mandatoryStations.floorEntry(local + 1e-10);
+        if (entry == null || Math.abs(entry.getKey() - local) > 1e-10) {
+            return chainageAtGeometryLocal(local);
         }
-        return chainageAtGeometryLocal(local);
+        return pickCanonicalStation(local, entry.getValue());
+    }
+
+    /**
+     * Prefer slice-owned LOOP/STEP side when multiple events share one geometry-local.
+     * On-seam column defaults to {@link StationSide#LOOP_ZERO} (leave / 0-side).
+     */
+    private double pickCanonicalStation(double local, List<MandatoryStationEvent> events) {
+        if (events == null || events.isEmpty()) {
+            return chainageAtGeometryLocal(local);
+        }
+        if (events.size() == 1) {
+            return events.getFirst().canonicalStation();
+        }
+        boolean atLengthEnd = false;
+        boolean atZeroStart = false;
+        double roadLength = network != null && road != null
+            ? RoadPlanGeometry.canonicalLength(network, road)
+            : Double.NaN;
+        if (lightingOrientations != null && Double.isFinite(roadLength)) {
+            for (OrientedRoadSegment slice : lightingOrientations) {
+                if (!slice.containsGeometryLocal(local)) {
+                    continue;
+                }
+                double start = RoadStationing.toCanonicalChainage(network, road, slice.startStation());
+                double end = RoadStationing.toCanonicalChainage(network, road, slice.endStation());
+                if (Math.abs(end - roadLength) <= 1e-6
+                        && Math.abs(local - slice.geometryChainEnd()) <= 1e-6) {
+                    atLengthEnd = true;
+                }
+                if (Math.abs(start) <= 1e-6
+                        && Math.abs(local - slice.geometryChainStart()) <= 1e-6) {
+                    atZeroStart = true;
+                }
+            }
+        }
+        if (atLengthEnd && !atZeroStart) {
+            return stationForSide(events, StationSide.LOOP_LENGTH)
+                .orElseGet(() -> maxStation(events));
+        }
+        var zero = stationForSide(events, StationSide.LOOP_ZERO);
+        if (zero.isPresent()) {
+            return zero.getAsDouble();
+        }
+        var leave = stationForSide(events, StationSide.STEP_LEAVE);
+        if (leave.isPresent()) {
+            return leave.getAsDouble();
+        }
+        return minStation(events);
+    }
+
+    private static java.util.OptionalDouble stationForSide(
+            List<MandatoryStationEvent> events, StationSide side) {
+        for (MandatoryStationEvent event : events) {
+            if (event.side() == side) {
+                return java.util.OptionalDouble.of(event.canonicalStation());
+            }
+        }
+        return java.util.OptionalDouble.empty();
+    }
+
+    private static double minStation(List<MandatoryStationEvent> events) {
+        double best = Double.POSITIVE_INFINITY;
+        for (MandatoryStationEvent event : events) {
+            best = Math.min(best, event.canonicalStation());
+        }
+        return best;
+    }
+
+    private static double maxStation(List<MandatoryStationEvent> events) {
+        double best = Double.NEGATIVE_INFINITY;
+        for (MandatoryStationEvent event : events) {
+            best = Math.max(best, event.canonicalStation());
+        }
+        return best;
     }
 
     /** Seam-invariant physical station for lamp phase grids. */

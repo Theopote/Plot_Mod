@@ -169,8 +169,13 @@ class VariableCrossSectionGenerationTest {
         assertTrue(context.mandatoryGeometryLocals().stream().anyMatch(local -> Math.abs(local - 28.5) < 1e-6));
         assertEquals(14, context.resolve(context.sectionStationAtGeometryLocal(26)).carriagewayWidth);
         assertEquals(6, context.resolve(context.sectionStationAtGeometryLocal(30)).carriagewayWidth);
+        // Seam column ownership: L-side just before seam keeps wide; 0-side on/after is base.
+        assertEquals(14, context.resolve(context.sectionStationAtGeometryLocal(28)).carriagewayWidth);
+        assertEquals(6, context.resolve(context.sectionStationAtGeometryLocal(29)).carriagewayWidth);
         var result = fixture.generate();
         assertWidth(result, 26, 14);
+        assertWidth(result, 28, 14);
+        assertWidth(result, 29, 6);
         assertWidth(result, 30, 6);
     }
 

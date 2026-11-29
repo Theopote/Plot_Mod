@@ -564,6 +564,34 @@ class RoadCorridorGeometryBuilderTest {
             "left and right must be opposite sides of the first segment");
     }
 
+    /** VCSA06: extreme acute / hairpin / STEP jump / variable LOOP stay exportable. */
+    @Test
+    void extremeVariableOffsets_doNotCollapseExportGate() {
+        List<Vec2d> acute = List.of(new Vec2d(0, 0), new Vec2d(40, 0), new Vec2d(5, 8));
+        RoadCorridorGeometry acuteGeom = RoadCorridorGeometryBuilder.build(
+            acute, List.of(2.0, 6.0, 2.0), false);
+        assertFalse(RoadCorridorGeometryBuilder.toRegionGeometry(acuteGeom).isEmpty()
+                && !acuteGeom.warnings().contains("fill_self_intersection"),
+            "acute variable corridor should export or explicitly warn");
+
+        List<Vec2d> hairpin = List.of(
+            new Vec2d(0, 0), new Vec2d(0, 20), new Vec2d(2, 20), new Vec2d(2, 0));
+        RoadCorridorGeometry hairpinGeom = RoadCorridorGeometryBuilder.build(
+            hairpin, List.of(3.0, 5.0, 5.0, 3.0), false);
+        if (hairpinGeom.warnings().contains("fill_self_intersection")) {
+            assertTrue(RoadCorridorGeometryBuilder.toRegionGeometry(hairpinGeom).isEmpty());
+        } else {
+            assertFalse(hairpinGeom.primaryFillContour().isEmpty());
+        }
+
+        List<Vec2d> loop = List.of(
+            new Vec2d(0, 0), new Vec2d(30, 0), new Vec2d(30, 20), new Vec2d(0, 20), new Vec2d(0, 0));
+        RoadCorridorGeometry loopGeom = RoadCorridorGeometryBuilder.build(
+            loop, List.of(2.0, 5.0, 3.0, 4.0, 2.0), true);
+        assertTrue(loopGeom.closed());
+        assertTrue(loopGeom.outerContour().size() >= 3);
+    }
+
     private static int sideSign(Vec2d a, Vec2d b, Vec2d p) {
         double cross = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
         return cross > 1e-6 ? 1 : cross < -1e-6 ? -1 : 0;

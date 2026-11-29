@@ -279,11 +279,18 @@ public class RoadSystemPlugin extends Plugin implements RoadJunctionPropertyProv
         if (networkManager == null || config == null || edgeId == null || edgeId.isBlank()) {
             return com.plot.core.geometry.RegionGeometry.empty();
         }
+        com.plot.api.world.ICoordinateService coordinates = null;
+        try {
+            coordinates = ctx().coordinates();
+        } catch (RuntimeException ignored) {
+            // Unit / headless callers may lack a live host; identity scale then.
+        }
         return RoadEarthworkCorridorResolver.resolveRegion(
             networkManager.getNetwork(),
             networkManager.getNetwork().getEdge(edgeId),
             config,
-            extraMarginBlocks);
+            extraMarginBlocks,
+            coordinates);
     }
 
     public List<Vec2d> resolveEarthworkRoadCenterline(String edgeId) {

@@ -8,6 +8,7 @@ import com.plot.plugin.road.station.ChainageDisplayContext;
 import com.plot.plugin.road.station.RoadStationFormat;
 import com.plot.plugin.road.station.RoadStationing;
 
+import java.util.Comparator;
 import java.util.List;
 
 /**
@@ -74,9 +75,17 @@ public final class VariableCrossSectionResolver {
         if (variable == null || variable.isEmpty()) {
             return base.resolve(defaults);
         }
+        // Illegal definitions must not silently fall back to the base section.
+        if (!variable.isValid()) {
+            return ResolvedCrossSection.fromConfig(defaults);
+        }
+        List<StationCrossSection> sorted = variable.sortedStations();
+        if (sorted.isEmpty()) {
+            return ResolvedCrossSection.fromConfig(defaults);
+        }
         return resolve(
             base,
-            variable.sortedStations(),
+            sorted,
             variable.getTransitionMode(),
             chainage,
             defaults);
@@ -96,7 +105,7 @@ public final class VariableCrossSectionResolver {
             return base.resolve(defaults);
         }
         List<StationCrossSection> sorted = stations.stream()
-            .sorted((a, b) -> Double.compare(a.getStation(), b.getStation()))
+            .sorted(Comparator.comparingDouble(StationCrossSection::getStation))
             .toList();
 
         if (mode != VariableCrossSectionTransitionMode.SMOOTH) {
@@ -234,29 +243,6 @@ public final class VariableCrossSectionResolver {
             }
         }
         return road.getCrossSection().resolve(defaults);
-    }
-
-    public static String describe(StationCrossSection entry, RoadStationFormat format) {
-        RoadCrossSection section = entry.getCrossSection();
-        int width = section.getCarriageway().getWidth() != null
-            ? section.getCarriageway().getWidth()
-            : 0;
-        int lanes = section.getCarriageway().getEffectiveLaneCount();
-        return RoadStationing.format(entry.getStation(), format)
-            + " W=" + width + " L=" + lanes;
-    }
-
-    public static String describe(StationCrossSection entry, ChainageDisplayContext display) {
-        if (entry == null || display == null) {
-            return "";
-        }
-        RoadCrossSection section = entry.getCrossSection();
-        int width = section.getCarriageway().getWidth() != null
-            ? section.getCarriageway().getWidth()
-            : 0;
-        int lanes = section.getCarriageway().getEffectiveLaneCount();
-        return display.format(entry.getStation())
-            + " W=" + width + " L=" + lanes;
     }
 
     /** 沿路查询点摘要：桩号 + 该处生效的 W/L（阶梯或平滑插值后）。 */

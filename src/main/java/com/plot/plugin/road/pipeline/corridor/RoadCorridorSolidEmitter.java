@@ -60,8 +60,8 @@ public final class RoadCorridorSolidEmitter {
 
         int bridgeThreshold = host.bridgeThreshold();
         PortalTransitionGuard portalGuard = PortalTransitionGuard.from(plan);
+        TunnelMountainProtection mountainProtection = TunnelMountainProtection.from(plan);
         ResolvedCrossSection crossSection = ResolvedCrossSection.fromConfig(host.config());
-        TunnelMountainProtection mountainProtection = TunnelMountainProtection.from(plan, crossSection);
         int envelopeWidth = RoadCorridorWidth.gradingEnvelopeWidthBlocks(crossSection);
         int roadHalfWidth = Math.abs(RoadDimensionUtils.maxLateralOffset(envelopeWidth));
         for (ColumnKey key : columns) {

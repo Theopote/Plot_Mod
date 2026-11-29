@@ -36,8 +36,17 @@ public final class JunctionPreviewGeometry {
     public static ToDoubleFunction<RoadEdge> hardSurfaceHalfWidth(
             RoadNetwork network,
             RoadSystemConfig config) {
+        return hardSurfaceHalfWidth(network, config, null);
+    }
+
+    /** When {@code junctionNodeId} is set, resolve the inlet section at the node (not edge start). */
+    public static ToDoubleFunction<RoadEdge> hardSurfaceHalfWidth(
+            RoadNetwork network,
+            RoadSystemConfig config,
+            String junctionNodeId) {
         return edge -> RoadDimensionUtils.halfExtentFromCenter(
-            RoadModelUtils.resolveCrossSection(network, edge, config).totalHardSurfaceWidthBlocks());
+            RoadModelUtils.resolveCrossSectionAtNode(network, edge, junctionNodeId, config)
+                .totalHardSurfaceWidthBlocks());
     }
 
     /**
@@ -109,7 +118,7 @@ public final class JunctionPreviewGeometry {
         }
         Function<RoadEdge, List<Vec2d>> centerlines = RoadJunctionCenterlineResolver.forNetwork(network);
         ToDoubleFunction<RoadEdge> halfWidth = canvasAwareHalfWidth(
-            network, config, centerlines, coordinates);
+            network, config, node.getId(), centerlines, coordinates);
         double plazaBlocks = node.getEffectivePlazaRadius(RoadJunctionGeometry.DEFAULT_JUNCTION_RADIUS);
         double cornerBlocks = resolveCornerRadius(config, node, crossing);
         double plaza = scaleBlocksNear(plazaBlocks, node.getPosition(), edges, centerlines, coordinates);
@@ -281,7 +290,16 @@ public final class JunctionPreviewGeometry {
             RoadSystemConfig config,
             Function<RoadEdge, List<Vec2d>> centerlines,
             ICoordinateService coordinates) {
-        ToDoubleFunction<RoadEdge> blocks = hardSurfaceHalfWidth(network, config);
+        return canvasAwareHalfWidth(network, config, null, centerlines, coordinates);
+    }
+
+    private static ToDoubleFunction<RoadEdge> canvasAwareHalfWidth(
+            RoadNetwork network,
+            RoadSystemConfig config,
+            String junctionNodeId,
+            Function<RoadEdge, List<Vec2d>> centerlines,
+            ICoordinateService coordinates) {
+        ToDoubleFunction<RoadEdge> blocks = hardSurfaceHalfWidth(network, config, junctionNodeId);
         if (coordinates == null) {
             return blocks;
         }

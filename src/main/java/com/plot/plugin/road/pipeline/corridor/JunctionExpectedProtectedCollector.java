@@ -197,13 +197,15 @@ public final class JunctionExpectedProtectedCollector {
         double junctionRadius = RoadJunctionGeometry.resolveEffectiveJunctionRadius(
             edges,
             edge -> RoadDimensionUtils.halfExtentFromCenter(
-                RoadModelUtils.resolveCrossSection(network, edge, config).totalHardSurfaceWidthBlocks()),
+                RoadModelUtils.resolveCrossSectionAtNode(network, edge, node.getId(), config)
+                    .totalHardSurfaceWidthBlocks()),
             RoadJunctionGeometry.DEFAULT_JUNCTION_RADIUS);
         return RoadJunctionGeometry.buildJunctionFillPolygon(
             node.getId(),
             edges,
             edge -> RoadDimensionUtils.halfExtentFromCenter(
-                RoadModelUtils.resolveCrossSection(network, edge, config).totalHardSurfaceWidthBlocks()),
+                RoadModelUtils.resolveCrossSectionAtNode(network, edge, node.getId(), config)
+                    .totalHardSurfaceWidthBlocks()),
             junctionRadius,
             0.0,
             RoadJunctionCenterlineResolver.forNetwork(network));
@@ -225,7 +227,8 @@ public final class JunctionExpectedProtectedCollector {
             }
             maxWidth = Math.max(
                 maxWidth,
-                RoadModelUtils.resolveCrossSection(network, edge, config).totalHardSurfaceWidthBlocks());
+                RoadModelUtils.resolveCrossSectionAtNode(network, edge, node.getId(), config)
+                    .totalHardSurfaceWidthBlocks());
         }
         int radius = maxWidth + 2;
         Vec2d center = node.getPosition();
@@ -257,13 +260,15 @@ public final class JunctionExpectedProtectedCollector {
         double junctionRadius = RoadJunctionGeometry.resolveEffectiveJunctionRadius(
             connected,
             edge -> RoadDimensionUtils.halfExtentFromCenter(
-                RoadModelUtils.resolveCrossSection(network, edge, config).totalHardSurfaceWidthBlocks()),
+                RoadModelUtils.resolveCrossSectionAtNode(network, edge, node.getId(), config)
+                    .totalHardSurfaceWidthBlocks()),
             RoadJunctionGeometry.DEFAULT_JUNCTION_RADIUS);
         return RoadJunctionGeometry.buildJunctionFillPolygon(
             node.getId(),
             connected,
             edge -> RoadDimensionUtils.halfExtentFromCenter(
-                RoadModelUtils.resolveCrossSection(network, edge, config).totalHardSurfaceWidthBlocks()),
+                RoadModelUtils.resolveCrossSectionAtNode(network, edge, node.getId(), config)
+                    .totalHardSurfaceWidthBlocks()),
             junctionRadius,
             0.0,
             RoadJunctionCenterlineResolver.forNetwork(network));

@@ -62,14 +62,15 @@ public final class RoadJunctionMarkingGenerator {
             node.getEffectiveCornerRadius(generator.getConfig().getDefaultCornerRadius()) * scale);
 
         boolean anySidewalk = edges.stream().anyMatch(edge ->
-            RoadModelUtils.resolveCrossSection(network, edge, generator.getConfig()).includeSidewalk);
+            RoadModelUtils.resolveCrossSectionAtNode(network, edge, node.getId(), generator.getConfig())
+                .includeSidewalk);
 
         List<ApproachGeometry> approaches = buildApproachGeometries(node, edges, network);
         List<ApproachGeometry> railApproaches = new ArrayList<>();
         for (ApproachGeometry approach : approaches) {
             RoadEdge edge = approach.edge();
-            ResolvedCrossSection crossSection = RoadModelUtils.resolveCrossSection(
-                network, edge, generator.getConfig());
+            ResolvedCrossSection crossSection = RoadModelUtils.resolveCrossSectionAtNode(
+                network, edge, node.getId(), generator.getConfig());
             Vec2d direction = approach.outward();
             if (direction.lengthSquared() < 1e-12) {
                 continue;
@@ -129,8 +130,8 @@ public final class RoadJunctionMarkingGenerator {
         Vec2d center = node.getPosition();
         List<ApproachGeometry> railApproaches = new ArrayList<>();
         for (ApproachGeometry approach : buildApproachGeometries(node, elevatedEdges, network)) {
-            ResolvedCrossSection crossSection = RoadModelUtils.resolveCrossSection(
-                network, approach.edge(), generator.getConfig());
+            ResolvedCrossSection crossSection = RoadModelUtils.resolveCrossSectionAtNode(
+                network, approach.edge(), node.getId(), generator.getConfig());
             if (crossSection.centerLineStyle != CenterLineStyle.RAIL) {
                 continue;
             }
@@ -166,8 +167,8 @@ public final class RoadJunctionMarkingGenerator {
         List<Vec2d> inwardB = extractInwardApproach(
             railApproaches.get(pair[1]), node.getId(), network, junctionRadius);
         List<Vec2d> throughPath = RoadRailwayTurnout.densifyThroughPath(inwardA, inwardB, center, 0.5);
-        ResolvedCrossSection railCs = RoadModelUtils.resolveCrossSection(
-            network, railApproaches.get(pair[0]).edge(), generator.getConfig());
+        ResolvedCrossSection railCs = RoadModelUtils.resolveCrossSectionAtNode(
+            network, railApproaches.get(pair[0]).edge(), node.getId(), generator.getConfig());
         String railId = RoadMarkingGenerator.resolveRailBlockId(railCs.markingMaterial);
         for (Vec2d point : throughPath) {
             blocks.getSolids().add(
@@ -614,8 +615,8 @@ public final class RoadJunctionMarkingGenerator {
         var centerlineResolver = RoadJunctionCenterlineResolver.forNetwork(network);
         if (edges != null) {
             for (RoadEdge edge : edges) {
-                ResolvedCrossSection crossSection = RoadModelUtils.resolveCrossSection(
-                    network, edge, generator.getConfig());
+                ResolvedCrossSection crossSection = RoadModelUtils.resolveCrossSectionAtNode(
+                    network, edge, node.getId(), generator.getConfig());
                 if (crossSection.centerLineStyle == CenterLineStyle.RAIL) {
                     continue;
                 }

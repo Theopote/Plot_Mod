@@ -375,7 +375,8 @@ public final class TunnelJunctionShellPass {
         }
         double scale = canvasScale > EPSILON ? canvasScale : 1.0;
         ToDoubleFunction<RoadEdge> halfWidthCanvas = edge -> RoadDimensionUtils.halfExtentFromCenter(
-            RoadModelUtils.resolveCrossSection(network, edge, config).totalHardSurfaceWidthBlocks()) * scale;
+            RoadModelUtils.resolveCrossSectionAtNode(network, edge, node.getId(), config)
+                .totalHardSurfaceWidthBlocks()) * scale;
         double junctionRadius = RoadJunctionGeometry.resolveEffectiveJunctionRadius(
             connected,
             halfWidthCanvas,
