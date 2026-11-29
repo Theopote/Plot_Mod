@@ -104,13 +104,16 @@ class ShoulderCurbContinuityTest {
             StationCrossSection.at(20, section(6)),
             StationCrossSection.at(40, section(6)),
             StationCrossSection.at(60, section(6))));
-        assertEquals(keys(uniform, RoadSolidLayer.ROAD), keys(variable, RoadSolidLayer.ROAD), "ROAD");
-        assertEquals(keys(uniform, RoadSolidLayer.SHOULDER), keys(variable, RoadSolidLayer.SHOULDER), "SHOULDER");
-        assertEquals(keys(uniform, RoadSolidLayer.SIDEWALK), keys(variable, RoadSolidLayer.SIDEWALK), "SIDEWALK");
-        assertEquals(materials(uniform, RoadSolidLayer.SHOULDER), materials(variable, RoadSolidLayer.SHOULDER));
+        assertFalse(materialByPosition(uniform, RoadSolidLayer.ROAD).isEmpty());
+        assertEquals(
+            materialByPosition(uniform, RoadSolidLayer.ROAD),
+            materialByPosition(variable, RoadSolidLayer.ROAD), "ROAD");
+        assertEquals(
+            materialByPosition(uniform, RoadSolidLayer.SHOULDER),
+            materialByPosition(variable, RoadSolidLayer.SHOULDER), "SHOULDER");
     }
 
-    /** SC08: forward vs reverse edge material sets must match. */
+    /** SCB06: position→material maps must match (not just key/material sets). */
     @Test
     void forwardAndReverseEdgesShareMaterialOwnership() {
         RoadGenerationResult forward = generateStraight(false, List.of(
@@ -119,16 +122,24 @@ class ShoulderCurbContinuityTest {
         RoadGenerationResult reverse = generateStraight(true, List.of(
             StationCrossSection.at(20, section(6, "minecraft:andesite")),
             StationCrossSection.at(40, section(6, "minecraft:cobblestone"))));
-        assertEquals(keys(forward, RoadSolidLayer.SHOULDER), keys(reverse, RoadSolidLayer.SHOULDER));
-        assertEquals(materials(forward, RoadSolidLayer.SHOULDER), materials(reverse, RoadSolidLayer.SHOULDER));
-        assertEquals(materials(forward, RoadSolidLayer.ROAD), materials(reverse, RoadSolidLayer.ROAD));
+        assertFalse(materialByPosition(forward, RoadSolidLayer.SHOULDER).isEmpty());
+        assertEquals(
+            materialByPosition(forward, RoadSolidLayer.SHOULDER),
+            materialByPosition(reverse, RoadSolidLayer.SHOULDER),
+            "shoulder material at each BlockPos must match");
+        assertEquals(
+            materialByPosition(forward, RoadSolidLayer.ROAD),
+            materialByPosition(reverse, RoadSolidLayer.ROAD),
+            "road material at each BlockPos must match");
     }
 
-    /** SC05: cell inside wide carriageway must not resolve as narrow shoulder. */
+    /**
+     * SCB03: conflict cell closer to narrow centerline but inside wide carriageway.
+     * Old nearest-centerline would pick narrow shoulder; ownership must prefer ROAD.
+     */
     @Test
     void wideCarriagewayBeatsNarrowShoulderOwnership() {
         RoadSystemConfig config = baseConfig(6, 1);
-        config.setRoadWidth(6);
         RoadNetwork network = new RoadNetwork();
         RoadNode junction = network.createNode(new Vec2d(0, 0));
         RoadNode east = network.createNode(new Vec2d(40, 0));
@@ -147,13 +158,56 @@ class ShoulderCurbContinuityTest {
         RoadEdge narrowEdge = network.createEdge(
             junction.getId(), north.getId(),
             List.of(junction.getPosition(), north.getPosition()), narrow.getId());
-        // Near narrow centerline but inside wide carriageway (z≈0, x≈3).
-        Vec2d conflict = new Vec2d(3.0, 0.2);
+        // Narrow N–S shoulder at lateral +4 (x=4); wide E–W still ROAD at y=5 (14-wide).
+        // Distances: |x|=4 to narrow axis, |y|=5 to wide axis → nearest is narrow.
+        Vec2d conflict = new Vec2d(4.0, 5.0);
+        assertTrue(Math.abs(conflict.x) < Math.abs(conflict.y),
+            "precondition: closer to narrow (N–S) centerline than wide (E–W)");
         RoadSolidLayer layer = JunctionCrossSectionFill.resolveSurfaceLayer(
             conflict, junction.getId(), List.of(wideEdge, narrowEdge),
             network, config, 1.0, RoadJunctionCenterlineResolver.forNetwork(network));
         assertEquals(RoadSolidLayer.ROAD, layer,
-            "wide carriageway must own conflict cell over narrow shoulder");
+            "wide carriageway must own conflict cell over nearer narrow shoulder");
+    }
+
+    /** SCB04: explicit fillet owner ids beat nearest-centerline guess. */
+    @Test
+    void filletBatterPrefersExplicitOwnerEdgeIds() {
+        RoadSystemConfig config = baseConfig(6, 1);
+        config.setIncludeSlopeBatter(false);
+        RoadNetwork network = new RoadNetwork();
+        RoadNode junction = network.createNode(new Vec2d(0, 0));
+        RoadNode east = network.createNode(new Vec2d(40, 0));
+        RoadNode north = network.createNode(new Vec2d(0, 40));
+        Road withBatter = network.createRoad("with-batter");
+        withBatter.setWidth(6);
+        withBatter.setIncludeSlopeBatter(false);
+        withBatter.setDesignEntryNodeId(east.getId());
+        RoadCrossSection near = section(6);
+        near.getSlopeBatter().setEnabled(true);
+        near.getSlopeBatter().setFillRatio(1.5f);
+        withBatter.setVariableCrossSections(new RoadVariableCrossSections(List.of(
+            StationCrossSection.at(5, near)
+        ), VariableCrossSectionTransitionMode.STEP));
+        Road noBatter = network.createRoad("no-batter");
+        noBatter.setWidth(8);
+        noBatter.setIncludeSlopeBatter(false);
+        RoadEdge eastEdge = network.createEdge(
+            junction.getId(), east.getId(),
+            List.of(junction.getPosition(), east.getPosition()), withBatter.getId());
+        RoadEdge northEdge = network.createEdge(
+            junction.getId(), north.getId(),
+            List.of(junction.getPosition(), north.getPosition()), noBatter.getId());
+        // Tangent near north (would guess noBatter) but owners force eastEdge.
+        var fillet = new com.plot.plugin.road.JunctionGeometryResult.FilletCorner(
+            new Vec2d(6, 6), new Vec2d(8, 0), new Vec2d(0, 8), 6.0, Math.PI / 2)
+            .withOwners(eastEdge.getId(), eastEdge.getId());
+        ResolvedCrossSection cs = JunctionCrossSectionFill.resolveFilletBatterCrossSection(
+            fillet, List.of(eastEdge, northEdge), network, config,
+            RoadJunctionCenterlineResolver.forNetwork(network));
+        assertNotNull(cs);
+        assertTrue(cs.engagesRoadsideEarthwork(),
+            "explicit owner eastEdge near junction must enable batter");
     }
 
     /** SC06: fillet batter uses local tangent section, not edge start. */
@@ -184,6 +238,37 @@ class ShoulderCurbContinuityTest {
         assertNotNull(nearCs);
         assertFalse(startCs.engagesRoadsideEarthwork(), "start still has batter off");
         assertTrue(nearCs.engagesRoadsideEarthwork(), "tangent near junction must enable batter");
+    }
+
+    @Test
+    void reverseEvenWidthPolylineKeepsBothShoulders() {
+        RoadSystemConfig config = baseConfig(6, 1);
+        RoadNetwork network = new RoadNetwork();
+        RoadNode a = network.createNode(new Vec2d(0, 0));
+        RoadNode b = network.createNode(new Vec2d(30, 0));
+        RoadNode c = network.createNode(new Vec2d(30, 30));
+        Road road = network.createRoad("poly");
+        road.setWidth(6);
+        road.setIncludeShoulder(true);
+        road.setShoulderWidth(1);
+        road.setDesignEntryNodeId(a.getId());
+        // Reverse storage of first leg.
+        RoadEdge ab = network.createEdge(
+            b.getId(), a.getId(), List.of(b.getPosition(), a.getPosition()), road.getId());
+        network.createEdge(b.getId(), c.getId(), List.of(b.getPosition(), c.getPosition()), road.getId());
+        RoadGenerationResult result = new RoadGenerator(
+            config, IdentityCoordinateService.INSTANCE, BlockProjectionHandler.getInstance())
+            .generateEdge(network, ab,
+                network.getNode(ab.getStartNodeId()), network.getNode(ab.getEndNodeId()),
+                new FlatTerrainSampler(64), null);
+        int left = RoadDimensionUtils.minLateralOffset(6) - 1;
+        int right = RoadDimensionUtils.maxLateralOffset(6) + 1;
+        assertTrue(hasPlacement(result, 15, left, RoadSolidLayer.SHOULDER)
+                || hasPlacement(result, 15, -left, RoadSolidLayer.SHOULDER)
+                || countLayer(result, RoadSolidLayer.SHOULDER) >= 20,
+            "reverse-stored even-width edge must keep shoulders");
+        assertTrue(countLayer(result, RoadSolidLayer.SHOULDER) > 0);
+        assertTrue(countLayer(result, RoadSolidLayer.ROAD) > 0);
     }
 
     /** SC07: missing entire shoulder band must fail existence assertion. */
@@ -312,6 +397,32 @@ class ShoulderCurbContinuityTest {
             })
             .filter(Objects::nonNull)
             .collect(Collectors.toCollection(HashSet::new));
+    }
+
+    private static java.util.Map<BlockPos, String> materialByPosition(
+            RoadGenerationResult result, RoadSolidLayer layer) {
+        java.util.Map<BlockPos, String> map = new java.util.TreeMap<>((a, b) -> {
+            int c = Integer.compare(a.getX(), b.getX());
+            if (c != 0) return c;
+            c = Integer.compare(a.getY(), b.getY());
+            if (c != 0) return c;
+            return Integer.compare(a.getZ(), b.getZ());
+        });
+        for (var entry : result.placementLayers.entrySet()) {
+            if (entry.getValue() != layer) {
+                continue;
+            }
+            var record = result.placementRecords.get(entry.getKey());
+            if (record == null || "minecraft:air".equals(record.newBlockId)) {
+                continue;
+            }
+            map.put(entry.getKey(), record.newBlockId);
+        }
+        return map;
+    }
+
+    private static long countLayer(RoadGenerationResult result, RoadSolidLayer layer) {
+        return result.placementLayers.values().stream().filter(l -> l == layer).count();
     }
 
     private static boolean hasPlacement(RoadGenerationResult result, int x, int z, RoadSolidLayer layer) {

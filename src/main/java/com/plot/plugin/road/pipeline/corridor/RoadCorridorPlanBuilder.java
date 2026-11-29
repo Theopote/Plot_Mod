@@ -147,9 +147,13 @@ public final class RoadCorridorPlanBuilder {
         List<SlopeProfileSample> slopeSamples = new ArrayList<>();
         long[] stationSampleSeq = {0L};
         double scale = unitsPerBlock > 1e-9 ? unitsPerBlock : 1.0;
-        var neighborWidths = crossSections.isVariable() ? new NeighborCarriagewayClip.LocalWidths(
-            segments, crossSections.samplingOriented().forward(), scale, crossSections.maxCarriagewayWidth(),
-            crossSections::carriagewayWidthAtGeometryLocal) : null;
+        // Uniform and variable share the same signed / chain-aware clip; only width lookup differs.
+        var neighborWidths = new NeighborCarriagewayClip.LocalWidths(
+            segments,
+            crossSections.samplingOriented().forward(),
+            scale,
+            crossSections.maxCarriagewayWidth(),
+            crossSections::carriagewayWidthAtGeometryLocal);
         for (int i = 0; i < stations.size(); i++) {
             StationSample sample = stations.get(i);
             ResolvedCrossSection crossSection = crossSections.resolve(sample.chainage());

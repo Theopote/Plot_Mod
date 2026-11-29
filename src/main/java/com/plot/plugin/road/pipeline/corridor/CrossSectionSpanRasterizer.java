@@ -271,9 +271,10 @@ public final class CrossSectionSpanRasterizer {
         if (neighborWidths != null) {
             return neighborWidths.contains(planPoint, center, margin);
         }
-        if (carriagewayWidth > 0) {
+        // Fallback when PlanBuilder did not attach LocalWidths: still use signed + stamp exclusion.
+        if (carriagewayWidth > 0 && polylineSegments != null && !polylineSegments.isEmpty()) {
             return NeighborCarriagewayClip.insideAnyCarriagewaySigned(
-                planPoint, polylineSegments, carriagewayWidth, scale, margin);
+                planPoint, polylineSegments, carriagewayWidth, scale, margin, true, center);
         }
         return NeighborCarriagewayClip.insideAnyCarriageway(
             planPoint, polylineSegments, carriageHalf, margin);

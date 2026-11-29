@@ -158,11 +158,8 @@ public final class JunctionCrossSectionFill {
         }
 
         ResolvedCrossSection.SurfaceBandSpec spec = ownership.band().get();
-        // 行车道：路口统一用最宽道路材质；路肩/人行道仅在未被其他道路行车道覆盖时归属最近进口
+        // 行车道：路口统一用最宽道路材质；外侧条带跟候选进口断面
         if (spec.layer() == RoadSolidLayer.ROAD && widestSection != null) {
-            stampPlazaRoad(solids, cellPoint, stampY, widestSection, widestEdge, materials);
-        } else if (spec.layer() != RoadSolidLayer.ROAD
-                && carriagewayClaimsCell(cellPoint, nodeId, edges, network, config, unitsPerBlock, centerlineResolver)) {
             stampPlazaRoad(solids, cellPoint, stampY, widestSection, widestEdge, materials);
         } else {
             stampSurfaceBand(
@@ -187,12 +184,7 @@ public final class JunctionCrossSectionFill {
         if (ownership == null || ownership.band().isEmpty()) {
             return RoadSolidLayer.ROAD;
         }
-        RoadSolidLayer layer = ownership.band().get().layer();
-        if (layer != RoadSolidLayer.ROAD
-                && carriagewayClaimsCell(cellPoint, nodeId, edges, network, config, unitsPerBlock, centerlineResolver)) {
-            return RoadSolidLayer.ROAD;
-        }
-        return layer;
+        return ownership.band().get().layer();
     }
 
     public static BlockPos surfaceBlockPos(
@@ -493,10 +485,17 @@ public final class JunctionCrossSectionFill {
         if (fillet == null || edges == null || network == null || config == null) {
             return null;
         }
-        RoadEdge startOwner = JunctionFilletElevationLoft.resolveTangentOwner(
-            fillet.tangentStart(), edges, centerlines);
-        RoadEdge endOwner = JunctionFilletElevationLoft.resolveTangentOwner(
-            fillet.tangentEnd(), edges, centerlines);
+        // Prefer explicit fillet tangent owners (same as elevation loft); geometry only as fallback.
+        RoadEdge startOwner = JunctionFilletElevationLoft.edgeById(fillet.ownerStartEdgeId(), edges);
+        if (startOwner == null) {
+            startOwner = JunctionFilletElevationLoft.resolveTangentOwner(
+                fillet.tangentStart(), edges, centerlines);
+        }
+        RoadEdge endOwner = JunctionFilletElevationLoft.edgeById(fillet.ownerEndEdgeId(), edges);
+        if (endOwner == null) {
+            endOwner = JunctionFilletElevationLoft.resolveTangentOwner(
+                fillet.tangentEnd(), edges, centerlines);
+        }
         // Resolve at real tangent plan points — not Edge start sections.
         ResolvedCrossSection startCs = resolveCrossSectionAtPlanPoint(
             network, startOwner, fillet.tangentStart(), config, centerlines);
@@ -538,16 +537,48 @@ public final class JunctionCrossSectionFill {
         if (geometryLocal < 0.0) {
             return RoadModelUtils.resolveCrossSection(network, edge, config);
         }
-        Optional<OrientedRoadSegment> oriented =
-            RoadStationing.orientedSegment(network, road, edge.getId());
-        if (oriented.isPresent()
-                && VariableCrossSectionResolver.hasVariableSections(road)
-                && RoadStationing.isStationable(network, road)) {
-            double station = RoadStationing.toCanonicalChainage(
-                network, road, oriented.get().roadStationAtGeometryLocal(geometryLocal));
-            return VariableCrossSectionResolver.resolve(network, road, station, config);
+        if (!VariableCrossSectionResolver.hasVariableSections(road)
+                || !RoadStationing.isStationable(network, road)) {
+            return RoadModelUtils.resolveCrossSection(network, edge, config);
         }
-        return RoadModelUtils.resolveCrossSection(network, edge, config);
+        OrientedRoadSegment oriented = selectOrientedSlice(
+            network, road, edge.getId(), geometryLocal);
+        if (oriented == null) {
+            return RoadModelUtils.resolveCrossSection(network, edge, config);
+        }
+        double station = RoadStationing.toCanonicalChainage(
+            network, road, oriented.roadStationAtGeometryLocal(geometryLocal));
+        return VariableCrossSectionResolver.resolve(network, road, station, config);
+    }
+
+    /** Pick the LOOP/linear traversal slice that owns {@code geometryLocal}. */
+    static OrientedRoadSegment selectOrientedSlice(
+            RoadNetwork network, Road road, String edgeId, double geometryLocal) {
+        List<OrientedRoadSegment> slices =
+            RoadStationing.orientedSegmentsForEdge(network, road, edgeId);
+        if (slices == null || slices.isEmpty()) {
+            return null;
+        }
+        for (OrientedRoadSegment slice : slices) {
+            if (slice != null && slice.containsGeometryLocal(geometryLocal)) {
+                return slice;
+            }
+        }
+        // Fallback: nearest slice by geometry-local midpoint distance (stable, not first-only).
+        OrientedRoadSegment best = null;
+        double bestDist = Double.POSITIVE_INFINITY;
+        for (OrientedRoadSegment slice : slices) {
+            if (slice == null) {
+                continue;
+            }
+            double mid = 0.5 * (slice.geometryChainStart() + slice.geometryChainEnd());
+            double dist = Math.abs(geometryLocal - mid);
+            if (dist < bestDist) {
+                bestDist = dist;
+                best = slice;
+            }
+        }
+        return best;
     }
 
     private record ShoulderBatterBuild(
@@ -945,32 +976,21 @@ public final class JunctionCrossSectionFill {
             Function<RoadEdge, List<Vec2d>> centerlineResolver) {
         EdgeProjection best = null;
         for (RoadEdge edge : edges) {
-            List<Vec2d> centerline = centerlineResolver.apply(edge);
-            if (centerline == null || centerline.size() < 2) {
+            EdgeProjection candidate = projectOntoEdge(point, edge, centerlineResolver);
+            if (candidate == null) {
                 continue;
             }
-            double along = 0.0;
-            for (int i = 0; i < centerline.size() - 1; i++) {
-                Vec2d start = centerline.get(i);
-                Vec2d end = centerline.get(i + 1);
-                Vec2d projected = RoadGeometryUtils.projectPointOnSegment(start, end, point);
-                double distance = projected.distance(point);
-                Vec2d tangent = end.subtract(start);
-                double segLen = start.distance(end);
-                double geometryLocal = along + start.distance(projected);
-                if (best == null || distance < best.distance() - 1e-9
-                        || (Math.abs(distance - best.distance()) <= 1e-9
-                            && geometryLocal < best.geometryLocal())) {
-                    double totalLength = RoadGeometryUtils.calculatePathLength(centerline);
-                    best = new EdgeProjection(
-                        edge, projected, geometryLocal, tangent, distance, totalLength);
-                }
-                along += segLen;
+            if (best == null || betterProjection(candidate, best)) {
+                best = candidate;
             }
         }
         return best;
     }
 
+    /**
+     * Collect band candidates from all approaches; prefer ROAD (widest), else outer bands.
+     * Stable ties use edge id — not geometryLocal (storage-direction independent).
+     */
     private static BandOwnership resolveBandOwnership(
             Vec2d cellPoint,
             String nodeId,
@@ -979,36 +999,16 @@ public final class JunctionCrossSectionFill {
             RoadSystemConfig config,
             double unitsPerBlock,
             Function<RoadEdge, List<Vec2d>> centerlineResolver) {
-        EdgeProjection projection = nearestEdgeProjection(cellPoint, edges, centerlineResolver);
-        if (projection == null) {
+        if (cellPoint == null || edges == null || edges.isEmpty()) {
             return null;
         }
-        ResolvedCrossSection crossSection = resolveApproachCrossSection(
-            network, projection, nodeId, config);
         double scale = unitsPerBlock > 1e-9 ? unitsPerBlock : 1.0;
-        Vec2d leftNormal = projectionLeftNormal(network, projection);
-        double lateralDistance = cellPoint.subtract(projection.projectedCenter()).dot(leftNormal);
-        int lateral = (int) Math.round(lateralDistance / scale);
-        return new BandOwnership(
-            projection.edge(), crossSection, crossSection.surfaceBandAtLateral(lateral));
-    }
-
-    /** True when any approach claims this cell as carriageway (SC05). */
-    private static boolean carriagewayClaimsCell(
-            Vec2d cellPoint,
-            String nodeId,
-            List<RoadEdge> edges,
-            RoadNetwork network,
-            RoadSystemConfig config,
-            double unitsPerBlock,
-            Function<RoadEdge, List<Vec2d>> centerlineResolver) {
-        if (cellPoint == null || edges == null) {
-            return false;
-        }
-        double scale = unitsPerBlock > 1e-9 ? unitsPerBlock : 1.0;
+        BandOwnership bestRoad = null;
+        int bestRoadWidth = -1;
+        BandOwnership bestOuter = null;
         for (RoadEdge edge : edges) {
             EdgeProjection projection = projectOntoEdge(cellPoint, edge, centerlineResolver);
-            if (projection == null) {
+            if (projection == null || !projection.longitudinallyOnSegment()) {
                 continue;
             }
             ResolvedCrossSection crossSection = resolveApproachCrossSection(
@@ -1017,21 +1017,99 @@ public final class JunctionCrossSectionFill {
             double lateralDistance = cellPoint.subtract(projection.projectedCenter()).dot(leftNormal);
             int lateral = (int) Math.round(lateralDistance / scale);
             Optional<ResolvedCrossSection.SurfaceBandSpec> band = crossSection.surfaceBandAtLateral(lateral);
-            if (band.isPresent() && band.get().layer() == RoadSolidLayer.ROAD) {
-                return true;
+            if (band.isEmpty()) {
+                continue;
+            }
+            BandOwnership candidate = new BandOwnership(
+                edge, crossSection, band, projection.distance());
+            if (band.get().layer() == RoadSolidLayer.ROAD) {
+                int width = crossSection.carriagewayWidth;
+                if (bestRoad == null
+                        || width > bestRoadWidth
+                        || (width == bestRoadWidth && preferStable(candidate, bestRoad))) {
+                    bestRoad = candidate;
+                    bestRoadWidth = width;
+                }
+            } else if (bestRoad == null) {
+                if (bestOuter == null || preferStable(candidate, bestOuter)) {
+                    bestOuter = candidate;
+                }
             }
         }
-        return false;
+        return bestRoad != null ? bestRoad : bestOuter;
+    }
+
+    private static boolean preferStable(BandOwnership a, BandOwnership b) {
+        if (a.distance() + 1e-9 < b.distance()) {
+            return true;
+        }
+        if (b.distance() + 1e-9 < a.distance()) {
+            return false;
+        }
+        String idA = a.edge() != null && a.edge().getId() != null ? a.edge().getId() : "";
+        String idB = b.edge() != null && b.edge().getId() != null ? b.edge().getId() : "";
+        return idA.compareTo(idB) < 0;
+    }
+
+    private static boolean betterProjection(EdgeProjection candidate, EdgeProjection best) {
+        if (candidate.distance() + 1e-9 < best.distance()) {
+            return true;
+        }
+        if (best.distance() + 1e-9 < candidate.distance()) {
+            return false;
+        }
+        // Tie: prefer longitudinally-on-segment, then stable edge id.
+        if (candidate.longitudinallyOnSegment() != best.longitudinallyOnSegment()) {
+            return candidate.longitudinallyOnSegment();
+        }
+        String idA = candidate.edge() != null && candidate.edge().getId() != null
+            ? candidate.edge().getId() : "";
+        String idB = best.edge() != null && best.edge().getId() != null
+            ? best.edge().getId() : "";
+        return idA.compareTo(idB) < 0;
     }
 
     private static EdgeProjection projectOntoEdge(
             Vec2d point,
             RoadEdge edge,
             Function<RoadEdge, List<Vec2d>> centerlineResolver) {
-        if (edge == null || centerlineResolver == null) {
+        if (point == null || edge == null || centerlineResolver == null) {
             return null;
         }
-        return nearestEdgeProjection(point, List.of(edge), centerlineResolver);
+        List<Vec2d> centerline = centerlineResolver.apply(edge);
+        if (centerline == null || centerline.size() < 2) {
+            return null;
+        }
+        EdgeProjection best = null;
+        double along = 0.0;
+        double totalLength = RoadGeometryUtils.calculatePathLength(centerline);
+        for (int i = 0; i < centerline.size() - 1; i++) {
+            Vec2d start = centerline.get(i);
+            Vec2d end = centerline.get(i + 1);
+            Vec2d delta = end.subtract(start);
+            double len2 = delta.lengthSquared();
+            double segLen = start.distance(end);
+            if (len2 < 1e-12) {
+                along += segLen;
+                continue;
+            }
+            double tUnclamped = point.subtract(start).dot(delta) / len2;
+            double t = Math.clamp(tUnclamped, 0.0, 1.0);
+            Vec2d projected = start.lerp(end, t);
+            double distance = projected.distance(point);
+            double geometryLocal = along + start.distance(projected);
+            boolean onSegment = tUnclamped >= -0.05 && tUnclamped <= 1.05;
+            EdgeProjection candidate = new EdgeProjection(
+                edge, projected, geometryLocal, delta, distance, totalLength, onSegment);
+            if (best == null
+                    || distance < best.distance() - 1e-9
+                    || (Math.abs(distance - best.distance()) <= 1e-9
+                        && onSegment && !best.longitudinallyOnSegment())) {
+                best = candidate;
+            }
+            along += segLen;
+        }
+        return best;
     }
 
     private static Vec2d normalize(Vec2d vector) {
@@ -1043,7 +1121,14 @@ public final class JunctionCrossSectionFill {
     private record BandOwnership(
             RoadEdge edge,
             ResolvedCrossSection crossSection,
-            Optional<ResolvedCrossSection.SurfaceBandSpec> band) {
+            Optional<ResolvedCrossSection.SurfaceBandSpec> band,
+            double distance) {
+        BandOwnership(
+                RoadEdge edge,
+                ResolvedCrossSection crossSection,
+                Optional<ResolvedCrossSection.SurfaceBandSpec> band) {
+            this(edge, crossSection, band, Double.POSITIVE_INFINITY);
+        }
     }
 
     private record EdgeProjection(
@@ -1052,7 +1137,18 @@ public final class JunctionCrossSectionFill {
             double geometryLocal,
             Vec2d tangent,
             double distance,
-            double centerlineLength) {
+            double centerlineLength,
+            boolean longitudinallyOnSegment) {
+        EdgeProjection(
+                RoadEdge edge,
+                Vec2d projectedCenter,
+                double geometryLocal,
+                Vec2d tangent,
+                double distance,
+                double centerlineLength) {
+            this(edge, projectedCenter, geometryLocal, tangent, distance, centerlineLength, true);
+        }
+
         double alongFromNode(String nodeId) {
             if (edge == null) {
                 return geometryLocal;
