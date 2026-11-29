@@ -117,7 +117,79 @@ class ResolvedCrossSectionTest {
 
         assertEquals(7, resolved.carriagewayWidth);
         assertEquals(resolved.sidewalkCenterOffset(), resolved.slopeAnchorCenterOffset(), 1e-6);
+        assertEquals(resolved.sidewalkCenterOffset(-1), resolved.slopeAnchorCenterOffset(-1), 1e-6);
         assertEquals(3, resolved.slopeAnchorBandWidth());
+    }
+
+    /** SB02: even-width 6 + shoulder1 + bike2 + sidewalk3 — signed laterals match discrete bands. */
+    @Test
+    void evenWidthOuterBandsHaveAsymmetricCentersAndLateralMap() {
+        RoadSystemConfig config = new RoadSystemConfig("even-bands");
+        config.setIncludeSidewalk(false);
+        RoadCrossSection section = new RoadCrossSection();
+        section.getCarriageway().setLaneCount(1);
+        section.getCarriageway().setDefaultLaneWidth(6);
+        section.getCarriageway().syncDerivedWidth(CenterLineStyle.NONE, false, 0);
+        section.getShoulder().setEnabled(true);
+        section.getShoulder().setWidth(1);
+        section.getBikeLane().setEnabled(true);
+        section.getBikeLane().setWidth(2);
+        section.getSidewalk().setEnabled(true);
+        section.getSidewalk().setWidth(3);
+
+        ResolvedCrossSection resolved = section.resolve(config);
+        assertEquals(6, resolved.carriagewayWidth);
+        assertEquals(-3.0, resolved.shoulderCenterOffset(-1), 1e-9);
+        assertEquals(4.0, resolved.shoulderCenterOffset(+1), 1e-9);
+        assertEquals(-4.5, resolved.bikeLaneCenterOffset(-1), 1e-9);
+        assertEquals(5.5, resolved.bikeLaneCenterOffset(+1), 1e-9);
+        assertEquals(-7.0, resolved.sidewalkCenterOffset(-1), 1e-9);
+        assertEquals(8.0, resolved.sidewalkCenterOffset(+1), 1e-9);
+
+        assertEquals(com.plot.plugin.road.solid.RoadSolidLayer.ROAD,
+            resolved.surfaceBandAtLateral(-2).orElseThrow().layer());
+        assertEquals(com.plot.plugin.road.solid.RoadSolidLayer.ROAD,
+            resolved.surfaceBandAtLateral(3).orElseThrow().layer());
+        assertEquals(com.plot.plugin.road.solid.RoadSolidLayer.SHOULDER,
+            resolved.surfaceBandAtLateral(-3).orElseThrow().layer());
+        assertEquals(com.plot.plugin.road.solid.RoadSolidLayer.SHOULDER,
+            resolved.surfaceBandAtLateral(4).orElseThrow().layer());
+        assertEquals(com.plot.plugin.road.solid.RoadSolidLayer.BIKE_LANE,
+            resolved.surfaceBandAtLateral(-5).orElseThrow().layer());
+        assertEquals(com.plot.plugin.road.solid.RoadSolidLayer.BIKE_LANE,
+            resolved.surfaceBandAtLateral(6).orElseThrow().layer());
+        assertEquals(com.plot.plugin.road.solid.RoadSolidLayer.SIDEWALK,
+            resolved.surfaceBandAtLateral(-8).orElseThrow().layer());
+        assertEquals(com.plot.plugin.road.solid.RoadSolidLayer.SIDEWALK,
+            resolved.surfaceBandAtLateral(9).orElseThrow().layer());
+    }
+
+    /** SB03: enabled sidewalk width 0 clamps to MIN_STRIP_WIDTH like the UI slider. */
+    @Test
+    void enabledSidewalkZeroWidthClampsToMinimumStrip() {
+        RoadSystemConfig config = new RoadSystemConfig("sw-zero");
+        config.setIncludeSidewalk(true);
+        config.setSidewalkWidth(0);
+        RoadCrossSection section = new RoadCrossSection();
+        section.getSidewalk().setEnabled(true);
+        section.getSidewalk().setWidth(0);
+        ResolvedCrossSection resolved = section.resolve(config);
+        assertTrue(resolved.includeSidewalk);
+        assertEquals(1, resolved.sidewalkWidth);
+    }
+
+    @Test
+    void bikeLaneDefaultsOffAndDoesNotInheritConfigWidthUnlessEnabled() {
+        RoadSystemConfig config = new RoadSystemConfig("bike-default");
+        config.setIncludeBikeLane(false);
+        config.setBikeLaneWidth(3);
+        config.setIncludeSidewalk(true);
+        config.setSidewalkWidth(2);
+        ResolvedCrossSection resolved = new RoadCrossSection().resolve(config);
+        assertFalse(resolved.includeBikeLane);
+        assertEquals(0, resolved.bikeLaneWidth);
+        assertTrue(resolved.includeSidewalk);
+        assertEquals(2, resolved.sidewalkWidth);
     }
 
     @Test

@@ -17,15 +17,17 @@ public final class RoadSolidLayerPriority {
         map.put(RoadSolidLayer.SUBGRADE, 0);
         map.put(RoadSolidLayer.SHOULDER, 1);
         map.put(RoadSolidLayer.SIDEWALK, 2);
+        // Bike must stay below ROAD: same-column discrete samples on bends must not
+        // let BIKE_LANE last-write overwrite a legitimate carriageway cell.
         map.put(RoadSolidLayer.BIKE_LANE, 3);
-        map.put(RoadSolidLayer.ROAD, 3);
-        map.put(RoadSolidLayer.MEDIAN, 4);
-        map.put(RoadSolidLayer.MARKING, 5);
-        map.put(RoadSolidLayer.GUARDRAIL, 6);
-        map.put(RoadSolidLayer.RETAINING_WALL, 6);
-        map.put(RoadSolidLayer.BRIDGE, 7);
-        map.put(RoadSolidLayer.TUNNEL, 8);
-        map.put(RoadSolidLayer.STREETLIGHT, 9);
+        map.put(RoadSolidLayer.ROAD, 4);
+        map.put(RoadSolidLayer.MEDIAN, 5);
+        map.put(RoadSolidLayer.MARKING, 6);
+        map.put(RoadSolidLayer.GUARDRAIL, 7);
+        map.put(RoadSolidLayer.RETAINING_WALL, 7);
+        map.put(RoadSolidLayer.BRIDGE, 8);
+        map.put(RoadSolidLayer.TUNNEL, 9);
+        map.put(RoadSolidLayer.STREETLIGHT, 10);
         return Map.copyOf(map);
     }
 

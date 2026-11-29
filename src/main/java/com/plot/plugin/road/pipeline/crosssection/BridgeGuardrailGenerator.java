@@ -143,9 +143,12 @@ public final class BridgeGuardrailGenerator {
         Vec2d normal = leftNormal.lengthSquared() > 1e-12
             ? leftNormal.normalize()
             : new Vec2d(0, 1);
-        double edgeOffset = RoadCorridorWidth.bridgeDeckHalfWidthBlocks(crossSection) * scale;
-        Vec2d left = center.add(normal.multiply(edgeOffset));
-        Vec2d right = center.subtract(normal.multiply(edgeOffset));
+        // Even deck widths are asymmetric: use signed outer-edge extents, not +half on both sides.
+        int deckWidth = RoadCorridorWidth.bridgeDeckWidthBlocks(crossSection);
+        double leftEdge = (-com.plot.plugin.road.RoadDimensionUtils.minLateralOffset(deckWidth) + 0.5) * scale;
+        double rightEdge = (com.plot.plugin.road.RoadDimensionUtils.maxLateralOffset(deckWidth) + 0.5) * scale;
+        Vec2d left = center.add(normal.multiply(leftEdge));
+        Vec2d right = center.subtract(normal.multiply(rightEdge));
         for (int level = 1; level <= heightBlocks; level++) {
             int elevation = deckY + level;
             solids.add(left, elevation, RoadSolidLayer.GUARDRAIL, blockId);

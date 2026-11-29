@@ -302,7 +302,12 @@ public final class ResolvedCrossSection {
         boolean includeSidewalk = sidewalk.getEnabled() != null
             ? sidewalk.getEnabled()
             : config.isIncludeSidewalk();
-        int sidewalkWidth = sidewalk.getWidth() != null ? sidewalk.getWidth() : config.getSidewalkWidth();
+        // Match UI slider floor (MIN_STRIP_WIDTH): enabled sidewalk never resolves to width 0.
+        // Bike lane already used Math.max(1, …); keep the same effective rule here.
+        int sidewalkWidthRaw = sidewalk.getWidth() != null ? sidewalk.getWidth() : config.getSidewalkWidth();
+        int sidewalkWidth = includeSidewalk
+            ? Math.max(RoadParameterLimits.MIN_STRIP_WIDTH, sidewalkWidthRaw)
+            : Math.max(0, sidewalkWidthRaw);
         String sidewalkMaterial = sidewalk.getMaterial() != null
             ? sidewalk.getMaterial()
             : config.getSelectedSidewalkMaterial();
@@ -428,26 +433,54 @@ public final class ResolvedCrossSection {
         return startLateral + (widthBlocks - 1) / 2.0;
     }
 
+    /**
+     * Positive-side band center (legacy). Prefer {@link #shoulderCenterOffset(int)} for even widths.
+     */
     public double shoulderCenterOffset() {
+        return shoulderCenterOffset(+1);
+    }
+
+    /**
+     * Shoulder strip center lateral for one side ({@code +1} / {@code -1}).
+     * Even carriageways are asymmetric: e.g. width 6 → road −2…+3, shoulders −3 and +4.
+     */
+    public double shoulderCenterOffset(int side) {
         if (!includeShoulder || shoulderWidth <= 0) {
             return 0.0;
         }
-        int start = RoadDimensionUtils.maxLateralOffset(carriagewayWidth) + 1;
+        int start = side >= 0
+            ? RoadDimensionUtils.maxLateralOffset(carriagewayWidth) + 1
+            : RoadDimensionUtils.minLateralOffset(carriagewayWidth) - shoulderWidth;
         return stripCenterOffset(start, shoulderWidth);
     }
 
-    /** 边坡锚点：最外侧硬质横断面条带（人行道 &gt; 自行车道 &gt; 路肩 &gt; 行车道外缘）的中心线横向偏移。 */
+    /** 边坡锚点（正侧，兼容旧调用）。 */
     public double slopeAnchorCenterOffset() {
+        return slopeAnchorCenterOffset(+1);
+    }
+
+    /**
+     * 边坡锚点：最外侧硬质横断面条带（人行道 &gt; 自行车道 &gt; 路肩 &gt; 行车道外缘）中心。
+     *
+     * @param side {@code +1} 正侧 / {@code -1} 负侧
+     */
+    public double slopeAnchorCenterOffset(int side) {
+        int sign = side >= 0 ? +1 : -1;
         if (includeSidewalk && sidewalkWidth > 0) {
-            return sidewalkCenterOffset();
+            return sidewalkCenterOffset(sign);
         }
         if (includeBikeLane && bikeLaneWidth > 0) {
-            return bikeLaneCenterOffset();
+            return bikeLaneCenterOffset(sign);
         }
         if (includeShoulder && shoulderWidth > 0) {
-            return shoulderCenterOffset();
+            return shoulderCenterOffset(sign);
         }
-        return carriagewayHalfWidth();
+        // Carriageway outer edge center: use signed half-extent semantics.
+        if (sign >= 0) {
+            return RoadDimensionUtils.halfExtentFromCenter(carriagewayWidth);
+        }
+        int roadMin = RoadDimensionUtils.minLateralOffset(carriagewayWidth);
+        return roadMin - 0.5;
     }
 
     /** 边坡锚点条带宽度；锚点在行车道外缘时为 0。 */
@@ -465,27 +498,33 @@ public final class ResolvedCrossSection {
     }
 
     public double bikeLaneCenterOffset() {
+        return bikeLaneCenterOffset(+1);
+    }
+
+    public double bikeLaneCenterOffset(int side) {
         if (!includeBikeLane || bikeLaneWidth <= 0) {
             return 0.0;
         }
-        int start = RoadDimensionUtils.maxLateralOffset(carriagewayWidth) + 1;
-        if (includeShoulder) {
-            start += shoulderWidth;
-        }
+        int outerFromRoad = (includeShoulder ? shoulderWidth : 0);
+        int start = side >= 0
+            ? RoadDimensionUtils.maxLateralOffset(carriagewayWidth) + 1 + outerFromRoad
+            : RoadDimensionUtils.minLateralOffset(carriagewayWidth) - outerFromRoad - bikeLaneWidth;
         return stripCenterOffset(start, bikeLaneWidth);
     }
 
     public double sidewalkCenterOffset() {
+        return sidewalkCenterOffset(+1);
+    }
+
+    public double sidewalkCenterOffset(int side) {
         if (!includeSidewalk || sidewalkWidth <= 0) {
             return 0.0;
         }
-        int start = RoadDimensionUtils.maxLateralOffset(carriagewayWidth) + 1;
-        if (includeShoulder) {
-            start += shoulderWidth;
-        }
-        if (includeBikeLane) {
-            start += bikeLaneWidth;
-        }
+        int outerFromRoad = (includeShoulder ? shoulderWidth : 0)
+            + (includeBikeLane ? bikeLaneWidth : 0);
+        int start = side >= 0
+            ? RoadDimensionUtils.maxLateralOffset(carriagewayWidth) + 1 + outerFromRoad
+            : RoadDimensionUtils.minLateralOffset(carriagewayWidth) - outerFromRoad - sidewalkWidth;
         return stripCenterOffset(start, sidewalkWidth);
     }
 
