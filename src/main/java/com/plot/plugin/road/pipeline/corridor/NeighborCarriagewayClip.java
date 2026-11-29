@@ -2,9 +2,12 @@ package com.plot.plugin.road.pipeline.corridor;
 
 import com.plot.api.geometry.Vec2d;
 import com.plot.core.geometry.GeometryUtils;
+import com.plot.plugin.road.RoadDimensionUtils;
 import com.plot.plugin.road.pipeline.geometry.PathSegment;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.function.DoubleToIntFunction;
 
 /**
  * 尖角/回头弯：外侧条带与隧道衬砌按「当前断面」偏移时，可能落入邻段行车道包络。
@@ -45,6 +48,57 @@ public final class NeighborCarriagewayClip {
             }
         }
         return false;
+    }
+
+    /** Precomputes the geometry-local origin of each projected neighbor segment. */
+    static final class LocalWidths {
+        private record Segment(Vec2d start, Vec2d delta, double length, double localStart) {}
+
+        private final List<Segment> segments = new ArrayList<>();
+        private final DoubleToIntFunction widthAtLocal;
+        private final boolean chainForward;
+        private final double scale;
+        private final double maxHalfWidth;
+
+        LocalWidths(List<PathSegment> path, boolean chainForward, double scale, int maxWidth,
+                    DoubleToIntFunction widthAtLocal) {
+            this.widthAtLocal = widthAtLocal;
+            this.chainForward = chainForward;
+            this.scale = scale;
+            this.maxHalfWidth = RoadDimensionUtils.halfExtentFromCenter(maxWidth) * scale;
+            double local = 0;
+            for (PathSegment segment : path) {
+                if (segment.distance > 1e-9) {
+                    segments.add(new Segment(segment.start, segment.end.subtract(segment.start), segment.distance, local));
+                }
+                local += segment.distance;
+            }
+        }
+
+        boolean contains(Vec2d point, Vec2d stampCenter, double margin) {
+            for (Segment segment : segments) {
+                Vec2d offset = point.subtract(segment.start());
+                double t = offset.dot(segment.delta()) / (segment.length() * segment.length());
+                if (t < -1e-9 || t > 1 + 1e-9) {
+                    continue;
+                }
+                t = Math.clamp(t, 0, 1);
+                Vec2d along = segment.delta().multiply(t);
+                double distance = offset.subtract(along).length();
+                if (distance >= maxHalfWidth + margin
+                        || (stampCenter != null && segment.start().add(along).distance(stampCenter) <= 1e-8)) {
+                    continue;
+                }
+                int width = widthAtLocal.applyAsInt(segment.localStart() + t * segment.length());
+                boolean left = (segment.delta().cross(offset) >= 0.0) == chainForward;
+                double half = left ? RoadDimensionUtils.halfExtentFromCenter(width)
+                    : 0.5 - RoadDimensionUtils.minLateralOffset(width);
+                if (distance < half * scale + margin - 1e-9) {
+                    return true;
+                }
+            }
+            return false;
+        }
     }
 
     /** 仅检查邻接段（隧道采样环上更便宜）。 */

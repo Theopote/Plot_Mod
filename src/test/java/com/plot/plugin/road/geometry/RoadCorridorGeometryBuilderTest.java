@@ -404,9 +404,9 @@ class RoadCorridorGeometryBuilderTest {
             List.of(2.0, 4.0, 4.0, 100.0, 7.0, 3.0, 5.0), true);
         assertEquals(List.of(2.0, 4.0, 7.0, 3.0, 5.0), geometry.halfWidths());
         assertEquals(1, geometry.holes().size());
-        assertEquals(2.0, geometry.outerContour().getFirst().distance(a), 1e-9);
-        assertEquals(7.0, geometry.outerContour().get(2).distance(ring.get(2)), 1e-9);
-        assertEquals(5.0, geometry.outerContour().getLast().distance(a), 1e-9);
+        assertEquals(new Vec2d(-2, -2), geometry.outerContour().getFirst());
+        assertEquals(new Vec2d(47, 37), geometry.outerContour().get(2));
+        assertEquals(new Vec2d(-5, -5), geometry.outerContour().getLast());
         RoadCorridorGeometry reverse = RoadCorridorGeometryBuilder.build(
             geometry.centerline().reversed(), geometry.halfWidths().reversed(), true);
         assertEquals(1, reverse.holes().size());

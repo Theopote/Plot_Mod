@@ -5,6 +5,7 @@ import com.plot.plugin.road.lamp.RoadLampPlacement;
 import com.plot.plugin.road.model.Road;
 import com.plot.plugin.road.model.RoadEdge;
 import com.plot.plugin.road.model.RoadNetwork;
+import com.plot.plugin.road.model.section.CrossSectionStationEvents;
 import com.plot.plugin.road.model.section.ResolvedCrossSection;
 import com.plot.plugin.road.model.section.StationCrossSection;
 import com.plot.plugin.road.model.section.VariableCrossSectionResolver;
@@ -13,6 +14,7 @@ import com.plot.plugin.road.station.OrientedRoadSegment;
 import com.plot.plugin.road.station.RoadStationing;
 
 import java.util.List;
+import java.util.TreeMap;
 
 /**
  * 单条边生成时的横断面解析上下文：无变量断面时返回固定值，否则按桩号阶梯解析。
@@ -27,6 +29,8 @@ public final class CrossSectionBuildContext {
     private final boolean setbackStart;
     private final boolean setbackEnd;
     private final RoadSystemConfig config;
+    private final VariableCrossSectionResolver.Profile sectionProfile;
+    private final TreeMap<Double, Double> mandatoryStations = new TreeMap<>();
 
     private CrossSectionBuildContext(
             ResolvedCrossSection fallback,
@@ -44,6 +48,23 @@ public final class CrossSectionBuildContext {
         this.setbackStart = setbackStart;
         this.setbackEnd = setbackEnd;
         this.config = config;
+        this.sectionProfile = isVariable() ? new VariableCrossSectionResolver.Profile(
+            road.getCrossSection(), road.getVariableCrossSections().sortedStations(),
+            road.getVariableCrossSections().getTransitionMode(), config) : null;
+        if (sectionProfile != null) {
+            for (OrientedRoadSegment slice : orientations) {
+                double start = RoadStationing.toCanonicalChainage(network, road, slice.startStation());
+                double end = RoadStationing.toCanonicalChainage(network, road, slice.endStation());
+                if (!Double.isFinite(start) || !Double.isFinite(end) || end < start) {
+                    continue;
+                }
+                for (double station : CrossSectionStationEvents.between(road.getVariableCrossSections(), start, end, false)) {
+                    double instance = RoadStationing.toInstanceChainage(network, road, station);
+                    slice.geometryLocalAtRoadStation(instance).ifPresent(local ->
+                        mandatoryStations.merge(local, station, Math::min));
+                }
+            }
+        }
     }
 
     public static CrossSectionBuildContext fixed(ResolvedCrossSection section) {
@@ -161,6 +182,19 @@ public final class CrossSectionBuildContext {
         return instance;
     }
 
+    public List<Double> mandatoryGeometryLocals() {
+        return List.copyOf(mandatoryStations.keySet());
+    }
+
+    /** Canonical value of an inserted event, without inverse-mapping roundoff at STEP. */
+    public double sectionStationAtGeometryLocal(double local) {
+        var event = mandatoryStations.floorEntry(local + 1e-10);
+        if (event != null && Math.abs(event.getKey() - local) <= 1e-10) {
+            return event.getValue();
+        }
+        return chainageAtGeometryLocal(local);
+    }
+
     /** Seam-invariant physical station for lamp phase grids. */
     public double physicalStationAtGeometryLocal(double geometryLocalDistance) {
         OrientedRoadSegment slice = sliceContaining(geometryLocalDistance);
@@ -247,7 +281,28 @@ public final class CrossSectionBuildContext {
         if (!isVariable()) {
             return fallback;
         }
-        return VariableCrossSectionResolver.resolve(network, road, chainageMeters, config);
+        return sectionProfile.resolve(chainageMeters);
+    }
+
+    public ResolvedCrossSection resolveAtGeometryLocal(double local) {
+        return resolve(requireSectionStation(local));
+    }
+
+    public int carriagewayWidthAtGeometryLocal(double local) {
+        return sectionProfile == null ? fallback.carriagewayWidth
+            : sectionProfile.carriagewayWidth(requireSectionStation(local));
+    }
+
+    public int maxCarriagewayWidth() {
+        return sectionProfile == null ? fallback.carriagewayWidth : sectionProfile.maxCarriagewayWidth();
+    }
+
+    private double requireSectionStation(double local) {
+        double station = sectionStationAtGeometryLocal(local);
+        if (!Double.isFinite(station)) {
+            throw new IllegalStateException("station resolve failed at geometryLocal=" + local);
+        }
+        return station;
     }
 
     /**

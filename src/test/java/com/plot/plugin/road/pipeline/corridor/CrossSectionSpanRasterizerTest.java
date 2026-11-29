@@ -7,6 +7,7 @@ import com.plot.plugin.road.model.section.ResolvedCrossSection;
 import com.plot.plugin.road.solid.RoadSolidLayer;
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -43,6 +44,28 @@ class CrossSectionSpanRasterizerTest {
             "incoming normal (+Z) shoulder/road must stamp");
         assertTrue(hasSurfaceNear(plan, 8, 10, 2) || hasSurfaceNear(plan, 7, 10, 2),
             "outgoing normal (-X) shoulder/road must stamp");
+    }
+
+    @Test
+    void tunnelPavingCarriesLocalEnvelopeAndLateralTagsAcrossWidthChange() {
+        var plan = new RoadCorridorPlan();
+        var config = CorridorTestFixtures.baseConfig();
+        config.setIncludeShoulder(false);
+        config.setIncludeSidewalk(false);
+        config.setIncludeBikeLane(false);
+        config.setRoadWidth(6);
+        var narrow = ResolvedCrossSection.fromConfig(config);
+        config.setRoadWidth(14);
+        var wide = ResolvedCrossSection.fromConfig(config);
+        var normal = new Vec2d(0, 1);
+        CrossSectionSpanRasterizer.rasterizeSpan(plan, new Vec2d(0, 0), new Vec2d(8, 0),
+            normal, normal, 64, 64, 1, t -> t < 0.5 ? narrow : wide, "tunnel-width",
+            CorridorTestFixtures.planHost(config), new FlatTerrainSampler(80), RoadConstructionType.TUNNEL,
+            8, null, null, null);
+        assertEquals(6, plan.clearanceCell(new ColumnKey(3, 0)).envelopeWidthBlocks());
+        assertEquals(14, plan.clearanceCell(new ColumnKey(4, 0)).envelopeWidthBlocks());
+        assertFalse(hasSurfaceNear(plan, 3, 7, 0));
+        assertTrue(hasSurfaceNear(plan, 4, 7, 0));
     }
 
     private static boolean hasSurfaceNear(RoadCorridorPlan plan, int x, int z, int radius) {

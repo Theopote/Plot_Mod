@@ -9,6 +9,7 @@ import com.plot.plugin.road.pipeline.profile.DesignElevationSource;
 import com.plot.plugin.road.pipeline.profile.SegmentHeightInfo;
 import com.plot.plugin.road.station.OrientedRoadSegment;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -25,6 +26,12 @@ public final class RoadPathStationSampler {
     @FunctionalInterface
     public interface StationSampleConsumer {
         void accept(Vec2d center, Vec2d leftNormal, int targetY, double chainage, int segmentIndex);
+    }
+
+    @FunctionalInterface
+    public interface LocatedStationSampleConsumer {
+        void accept(Vec2d center, Vec2d leftNormal, int targetY, double chainage,
+                    int segmentIndex, double geometryLocal);
     }
 
     @FunctionalInterface
@@ -167,6 +174,20 @@ public final class RoadPathStationSampler {
             StationFacilityJunctionTrim.FacilityEndpointTrim endpointTrim,
             boolean requireFiniteStation,
             StationSampleConsumer consumer) {
+        if (consumer == null) {
+            return;
+        }
+        forEachLocated(segments, heightInfos, chainForward, stations, unitsPerBlock, designElevation,
+            buildProfile, elevationSnapper, endpointTrim, requireFiniteStation, List.of(),
+            (center, normal, y, station, index, local) -> consumer.accept(center, normal, y, station, index));
+    }
+
+    public static void forEachLocated(
+            List<PathSegment> segments, List<SegmentHeightInfo> heightInfos, boolean chainForward,
+            GeometryLocalStationResolver stations, double unitsPerBlock, DesignElevationSource designElevation,
+            BuildHeightProfile buildProfile, ElevationSnapper elevationSnapper,
+            StationFacilityJunctionTrim.FacilityEndpointTrim endpointTrim, boolean requireFiniteStation,
+            List<Double> mandatoryLocals, LocatedStationSampleConsumer consumer) {
         if (segments == null || heightInfos == null || consumer == null || stations == null) {
             return;
         }
@@ -176,13 +197,32 @@ public final class RoadPathStationSampler {
             edgeLength += segment.distance;
         }
         double geometryLocalBase = 0.0;
+        int eventIndex = 0;
         for (int i = 0; i < segments.size() && i < heightInfos.size(); i++) {
             PathSegment segment = segments.get(i);
             SegmentHeightInfo info = heightInfos.get(i);
             Vec2d leftNormal = PathSegmentGeometry.chainLeftNormal(segment, chainForward);
             int samples = Math.max(2, (int) Math.ceil(segment.distance / scale));
-            for (int j = 0; j <= samples; j++) {
-                double t = (double) j / samples;
+            List<Double> eventFractions = new ArrayList<>();
+            double geometryEnd = geometryLocalBase + segment.distance;
+            while (eventIndex < mandatoryLocals.size() && mandatoryLocals.get(eventIndex) <= geometryEnd) {
+                double local = mandatoryLocals.get(eventIndex++);
+                if (local > geometryLocalBase && local < geometryEnd) {
+                    eventFractions.add((local - geometryLocalBase) / segment.distance);
+                }
+            }
+            int nextEvent = 0;
+            for (int j = 0; j <= samples;) {
+                double regular = (double) j / samples;
+                double event = nextEvent < eventFractions.size() ? eventFractions.get(nextEvent) : Double.POSITIVE_INFINITY;
+                double t = Math.min(regular, event);
+                if (regular <= t + 1e-12) {
+                    j++;
+                }
+                if (event <= t + 1e-12) {
+                    t = event;
+                    nextEvent++;
+                }
                 Vec2d center = segment.start.lerp(segment.end, t);
                 double geometryLocal = geometryLocalBase + segment.distance * t;
                 if (endpointTrim != null && !endpointTrim.shouldPlace(geometryLocal, edgeLength)) {
@@ -211,7 +251,7 @@ public final class RoadPathStationSampler {
                     }
                     continue;
                 }
-                consumer.accept(center, leftNormal, targetY, chainage, i);
+                consumer.accept(center, leftNormal, targetY, chainage, i, geometryLocal);
             }
             geometryLocalBase += segment.distance;
         }

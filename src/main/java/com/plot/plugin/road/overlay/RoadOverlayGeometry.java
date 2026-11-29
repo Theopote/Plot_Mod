@@ -27,9 +27,8 @@ import com.plot.plugin.road.model.RoadNetwork;
 import com.plot.plugin.road.model.RoadSegmentOrdering;
 import com.plot.plugin.road.model.RoadTopologyMode;
 import com.plot.plugin.road.model.section.ResolvedCrossSection;
-import com.plot.plugin.road.model.section.StationCrossSection;
+import com.plot.plugin.road.model.section.CrossSectionStationEvents;
 import com.plot.plugin.road.model.section.VariableCrossSectionResolver;
-import com.plot.plugin.road.model.section.VariableCrossSectionTransitionMode;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -102,9 +101,11 @@ public final class RoadOverlayGeometry {
         }
         List<Vec2d> centerline = samples.stream().map(PlanCenterlineSample::position).toList();
         List<Double> halfWidths = new ArrayList<>(samples.size());
+        var variable = road.getVariableCrossSections();
+        var profile = new VariableCrossSectionResolver.Profile(road.getCrossSection(),
+            variable.sortedStations(), variable.getTransitionMode(), config);
         for (PlanCenterlineSample sample : samples) {
-            ResolvedCrossSection section = VariableCrossSectionResolver.resolve(
-                network, road, sample.canonicalStation(), config);
+            ResolvedCrossSection section = profile.resolve(sample.canonicalStation());
             double halfWidthBlocks = resolveOverlayHalfWidthBlocks(
                 section, config, includeSlopeBatterOverlay);
             halfWidths.add(scaleHalfWidthToCanvas(halfWidthBlocks, centerline, coordinates));
@@ -126,20 +127,7 @@ public final class RoadOverlayGeometry {
         for (PlanCenterlineSample sample : base) {
             stations.add(sample.canonicalStation());
         }
-        if (road.getVariableCrossSections() != null) {
-            boolean isStep = road.getVariableCrossSections().getTransitionMode()
-                == VariableCrossSectionTransitionMode.STEP;
-            for (StationCrossSection entry : road.getVariableCrossSections().sortedStations()) {
-                double station = Math.clamp(entry.getStation(), 0.0, total);
-                // STEP：在桩号前插入 pre 点，走廊边缘呈直角阶梯而非斜坡。
-                if (isStep && station > 1e-2) {
-                    stations.add(Math.max(0.0, station - 1e-2));
-                }
-                stations.add(station);
-            }
-        }
-        stations.add(0.0);
-        stations.add(total);
+        stations.addAll(CrossSectionStationEvents.between(road.getVariableCrossSections(), 0.0, total, true));
 
         List<PlanCenterlineSample> merged = new ArrayList<>();
         for (double station : stations) {

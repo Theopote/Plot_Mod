@@ -636,7 +636,7 @@ public final class ResolvedCrossSection {
         }
         ResolvedCrossSection discrete = t < 0.5 ? from : to;
 
-        int carriagewayWidth = Math.max(1, lerpRound(from.carriagewayWidth, to.carriagewayWidth, t));
+        int carriagewayWidth = interpolateCarriagewayWidth(from, to, t);
         int laneOnlyWidth = carriagewayWidth;
         List<Integer> laneWidths = scaleLaneWidths(discrete.laneWidths, laneOnlyWidth);
         List<Double> laneDividerOffsets = scaleOffsets(
@@ -739,6 +739,10 @@ public final class ResolvedCrossSection {
 
     private static int effectiveWidth(boolean enabled, int width) {
         return enabled ? Math.max(0, width) : 0;
+    }
+
+    static int interpolateCarriagewayWidth(ResolvedCrossSection from, ResolvedCrossSection to, double t) {
+        return Math.max(1, lerpRound(from.carriagewayWidth, to.carriagewayWidth, t));
     }
 
     private static int lerpRound(int a, int b, double t) {

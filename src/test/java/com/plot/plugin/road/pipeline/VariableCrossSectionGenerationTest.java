@@ -7,15 +7,24 @@ import com.plot.plugin.road.model.Road;
 import com.plot.plugin.road.model.RoadEdge;
 import com.plot.plugin.road.model.RoadNetwork;
 import com.plot.plugin.road.model.RoadNode;
+import com.plot.plugin.road.model.RoadLoopSeam;
+import com.plot.plugin.road.model.RoadTopologyMode;
+import com.plot.plugin.road.earthwork.RoadEarthworkCorridorResolver;
 import com.plot.plugin.road.model.section.RoadCrossSection;
 import com.plot.plugin.road.model.section.RoadVariableCrossSections;
 import com.plot.plugin.road.model.section.StationCrossSection;
+import com.plot.plugin.road.model.section.VariableCrossSectionTransitionMode;
+import com.plot.plugin.road.solid.RoadSolidLayer;
 import com.plot.plugin.road.solid.RoadGenerationResult;
 import com.plot.core.terrain.FlatTerrainSampler;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class VariableCrossSectionGenerationTest {
@@ -58,6 +67,227 @@ class VariableCrossSectionGenerationTest {
         CrossSectionBuildContext context = CrossSectionBuildContext.forEdge(network, tail, config);
         assertTrue(context.isVariable());
         assertTrue(context.resolve(120.0).carriagewayWidth > context.resolve(80.0).carriagewayWidth);
+    }
+
+    @Test
+    void stepWideningAndNarrowingOnSameEdgeUseTheirOwnColumns() {
+        Fixture road = straight(false, VariableCrossSectionTransitionMode.STEP,
+            List.of(StationCrossSection.at(20, sectionWithWidth(14)),
+                StationCrossSection.at(31.5, sectionWithWidth(10)),
+                StationCrossSection.at(41, sectionWithWidth(6))));
+        RoadGenerationResult result = road.generate();
+        assertWidth(result, 18, 6);
+        assertWidth(result, 19, 6);
+        assertWidth(result, 20, 14);
+        assertWidth(result, 21, 14);
+        assertWidth(result, 30, 14);
+        assertWidth(result, 32, 10);
+        assertWidth(result, 40, 10);
+        assertWidth(result, 41, 6);
+        assertWidth(result, 42, 6);
+        assertTrue(road.context().mandatoryGeometryLocals().contains(31.5));
+    }
+
+    @Test
+    void smoothWidthAndSidewalkGrowAndShrinkByLocalStation() {
+        RoadCrossSection wide = withSidewalk(14, 3, "minecraft:bricks");
+        RoadCrossSection narrow = withSidewalk(6, 1, "minecraft:stone");
+        wide.getShoulder().setEnabled(true);
+        wide.getShoulder().setWidth(3);
+        wide.getShoulder().setMaterial("minecraft:andesite");
+        narrow.getShoulder().setEnabled(true);
+        narrow.getShoulder().setWidth(1);
+        narrow.getShoulder().setMaterial("minecraft:cobblestone");
+        Fixture road = straight(false, VariableCrossSectionTransitionMode.SMOOTH,
+            List.of(StationCrossSection.at(10, narrow), StationCrossSection.at(30, wide),
+                StationCrossSection.at(50, narrow)));
+        RoadGenerationResult result = road.generate();
+        assertWidth(result, 10, 6);
+        assertWidth(result, 20, 10);
+        assertWidth(result, 30, 14);
+        assertWidth(result, 40, 10);
+        assertWidth(result, 50, 6);
+        assertEquals(2, columnsAt(result, 10, RoadSolidLayer.SIDEWALK).size());
+        assertEquals(4, columnsAt(result, 20, RoadSolidLayer.SIDEWALK).size());
+        assertEquals(6, columnsAt(result, 30, RoadSolidLayer.SIDEWALK).size());
+        assertEquals(4, columnsAt(result, 40, RoadSolidLayer.SIDEWALK).size());
+        assertEquals(2, columnsAt(result, 50, RoadSolidLayer.SIDEWALK).size());
+        assertEquals(2, columnsAt(result, 10, RoadSolidLayer.SHOULDER).size());
+        assertEquals(4, columnsAt(result, 20, RoadSolidLayer.SHOULDER).size());
+        assertEquals(6, columnsAt(result, 30, RoadSolidLayer.SHOULDER).size());
+        assertEquals(4, columnsAt(result, 40, RoadSolidLayer.SHOULDER).size());
+        assertEquals(2, columnsAt(result, 50, RoadSolidLayer.SHOULDER).size());
+        assertEquals(Set.of("minecraft:cobblestone"), materialsAt(result, 10, RoadSolidLayer.SHOULDER));
+        assertEquals(Set.of("minecraft:andesite"), materialsAt(result, 30, RoadSolidLayer.SHOULDER));
+        assertEquals(Set.of("minecraft:stone"), materialsAt(result, 10, RoadSolidLayer.SIDEWALK));
+        assertEquals(Set.of("minecraft:bricks"), materialsAt(result, 30, RoadSolidLayer.SIDEWALK));
+        assertEquals(Set.of("minecraft:stone"), materialsAt(result, 50, RoadSolidLayer.SIDEWALK));
+    }
+
+    @Test
+    void reversingEdgeStorageRetainsCanonicalEventsAndPavingColumns() {
+        var events = List.of(StationCrossSection.at(19.5, sectionWithWidth(14)),
+            StationCrossSection.at(37, sectionWithWidth(6)));
+        Fixture forward = straight(false, VariableCrossSectionTransitionMode.STEP, events);
+        Fixture reverse = straight(true, VariableCrossSectionTransitionMode.STEP, events);
+        assertTrue(reverse.context().mandatoryGeometryLocals().contains(40.5));
+        var forwardResult = forward.generate();
+        var reverseResult = reverse.generate();
+        for (int x = 1; x < 60; x++) {
+            assertEquals(columnsAt(forwardResult, x, RoadSolidLayer.ROAD),
+                columnsAt(reverseResult, x, RoadSolidLayer.ROAD), "station " + x);
+        }
+    }
+
+    @Test
+    void endpointEventBelongsToItsCanonicalStationOnBothEdges() {
+        Fixture road = straight(false, VariableCrossSectionTransitionMode.STEP,
+            List.of(StationCrossSection.at(60, sectionWithWidth(14))));
+        var tail = road.network.createNode(new Vec2d(80, 0));
+        RoadEdge continuation = road.network.createEdge(road.edge.getEndNodeId(), tail.getId(),
+            List.of(new Vec2d(60, 0), tail.getPosition()), road.edge.getRoadId());
+        assertWidth(road.generate(), 59, 6);
+        assertWidth(new Fixture(road.network, continuation, road.config).generate(), 61, 14);
+    }
+
+    @Test
+    void loopStepUsesDifferentSectionsOnEachSideOfInteriorSeam() {
+        Fixture fixture = straight(false, VariableCrossSectionTransitionMode.STEP,
+            List.of(StationCrossSection.at(100, sectionWithWidth(14))));
+        Road road = fixture.network.getRoadForEdge(fixture.edge);
+        road.setTopologyMode(RoadTopologyMode.LOOP);
+        var b = fixture.network.createNode(new Vec2d(60, 40));
+        var c = fixture.network.createNode(new Vec2d(0, 40));
+        fixture.network.createEdge(fixture.edge.getEndNodeId(), b.getId(),
+            List.of(new Vec2d(60, 0), b.getPosition()), road.getId());
+        fixture.network.createEdge(b.getId(), c.getId(), List.of(b.getPosition(), c.getPosition()), road.getId());
+        fixture.network.createEdge(c.getId(), fixture.edge.getStartNodeId(),
+            List.of(c.getPosition(), new Vec2d(0, 0)), road.getId());
+        road.setLoopSeam(RoadLoopSeam.onSegment(new Vec2d(28.5, 0), fixture.edge.getId(), 28.5 / 60));
+
+        var context = fixture.context();
+        assertTrue(context.mandatoryGeometryLocals().stream().anyMatch(local -> Math.abs(local - 28.5) < 1e-6));
+        assertEquals(14, context.resolve(context.sectionStationAtGeometryLocal(26)).carriagewayWidth);
+        assertEquals(6, context.resolve(context.sectionStationAtGeometryLocal(30)).carriagewayWidth);
+        var result = fixture.generate();
+        assertWidth(result, 26, 14);
+        assertWidth(result, 30, 6);
+    }
+
+    @Test
+    void unequalWidthUProducesPavingOnBothArmsAndRetainsUnobstructedShoulders() {
+        var narrow = withSidewalk(6, 2, "minecraft:stone");
+        narrow.getShoulder().setEnabled(true);
+        narrow.getShoulder().setWidth(2);
+        var wide = withSidewalk(14, 2, "minecraft:bricks");
+        wide.getShoulder().setEnabled(true);
+        wide.getShoulder().setWidth(2);
+        var fixture = straight(false, VariableCrossSectionTransitionMode.STEP,
+            List.of(StationCrossSection.at(0, narrow), StationCrossSection.at(54, wide)));
+        var start = fixture.network.getNode(fixture.edge.getStartNodeId());
+        var end = fixture.network.getNode(fixture.edge.getEndNodeId());
+        end.setPosition(new Vec2d(0, 14));
+        fixture.edge.setCenterlinePoints(List.of(start.getPosition(), new Vec2d(40, 0),
+            new Vec2d(40, 14), end.getPosition()));
+
+        var result = fixture.generate();
+        for (int x : List.of(10, 15, 20)) {
+            var road = columnsAt(result, x, RoadSolidLayer.ROAD);
+            var shoulder = columnsAt(result, x, RoadSolidLayer.SHOULDER);
+            var sidewalk = columnsAt(result, x, RoadSolidLayer.SIDEWALK);
+            assertTrue(road.containsAll(Set.of(-2, -1, 0, 1, 2, 3, 7, 8, 9, 10, 11, 12, 13,
+                14, 15, 16, 17, 18, 19, 20)), "carriageways at x=" + x);
+            assertTrue(shoulder.containsAll(Set.of(-4, -3, 21, 22)), "outer shoulders at x=" + x);
+            assertTrue(sidewalk.containsAll(Set.of(-6, -5, 23, 24)), "outer sidewalks at x=" + x);
+            assertFalse(sidewalk.contains(7), "narrow sidewalk must not occupy wide pavement");
+        }
+    }
+
+    @Test
+    void earthworkTracksLocalWidthAndMarginEvenOnReversedEdge() {
+        Fixture road = straight(true, VariableCrossSectionTransitionMode.STEP,
+            List.of(StationCrossSection.at(20, sectionWithWidth(14)),
+                StationCrossSection.at(41, sectionWithWidth(6))));
+        var region = RoadEarthworkCorridorResolver.resolveRegion(road.network, road.edge, road.config, 2);
+        assertFalse(region.isEmpty());
+        assertTrue(region.contains(new Vec2d(10, 5)));
+        assertFalse(region.contains(new Vec2d(10, 6)));
+        assertTrue(region.contains(new Vec2d(30, 9)));
+        assertFalse(region.contains(new Vec2d(30, 10)));
+        assertFalse(region.contains(new Vec2d(50, 6)));
+    }
+
+    @Test
+    void earthworkRejectsAmbiguousVariableStations() {
+        Fixture road = straight(false, VariableCrossSectionTransitionMode.STEP,
+            List.of(StationCrossSection.at(20, sectionWithWidth(14)),
+                StationCrossSection.at(20, sectionWithWidth(6))));
+        assertTrue(RoadEarthworkCorridorResolver.resolveRegion(road.network, road.edge, road.config, 2).isEmpty());
+    }
+
+    private record Fixture(RoadNetwork network, RoadEdge edge, RoadSystemConfig config) {
+        CrossSectionBuildContext context() {
+            return CrossSectionBuildContext.forEdge(network, edge, config);
+        }
+
+        RoadGenerationResult generate() {
+            var generator = new RoadGenerator(config, com.plot.test.world.IdentityCoordinateService.INSTANCE,
+                com.plot.infrastructure.event.block.BlockProjectionHandler.getInstance());
+            return generator.generateEdge(network, edge, network.getNode(edge.getStartNodeId()),
+                network.getNode(edge.getEndNodeId()), new FlatTerrainSampler(64), null);
+        }
+    }
+
+    private static Fixture straight(boolean reversed, VariableCrossSectionTransitionMode mode,
+                                    List<StationCrossSection> events) {
+        var config = new RoadSystemConfig("variable-local");
+        config.setRoadWidth(6);
+        config.setIncludeShoulder(false);
+        config.setIncludeSidewalk(false);
+        config.setIncludeBikeLane(false);
+        config.setIncludeSlopeBatter(false);
+        config.setPathSampleDistance(5.0);
+        var network = new RoadNetwork();
+        var start = network.createNode(new Vec2d(0, 0));
+        var end = network.createNode(new Vec2d(60, 0));
+        var road = network.createRoad("local");
+        road.setWidth(6);
+        road.setDesignEntryNodeId(start.getId());
+        road.setVariableCrossSections(new RoadVariableCrossSections(events, mode));
+        var from = reversed ? end : start;
+        var to = reversed ? start : end;
+        return new Fixture(network, network.createEdge(from.getId(), to.getId(),
+            List.of(from.getPosition(), to.getPosition()), road.getId()), config);
+    }
+
+    private static Set<Integer> columnsAt(RoadGenerationResult result, int x, RoadSolidLayer layer) {
+        return result.placementLayers.entrySet().stream()
+            .filter(entry -> entry.getKey().getX() == x && entry.getValue() == layer)
+            .map(entry -> entry.getKey().getZ())
+            .collect(Collectors.toSet());
+    }
+
+    private static Set<String> materialsAt(RoadGenerationResult result, int x, RoadSolidLayer layer) {
+        return result.placementLayers.entrySet().stream()
+            .filter(entry -> entry.getKey().getX() == x && entry.getValue() == layer)
+            .map(entry -> result.placementRecords.get(entry.getKey()).newBlockId)
+            .collect(Collectors.toSet());
+    }
+
+    private static void assertWidth(RoadGenerationResult result, int station, int width) {
+        var actual = columnsAt(result, station, RoadSolidLayer.ROAD);
+        Set<Integer> expected = java.util.stream.IntStream.rangeClosed(
+            com.plot.plugin.road.RoadDimensionUtils.minLateralOffset(width),
+            com.plot.plugin.road.RoadDimensionUtils.maxLateralOffset(width)).boxed().collect(Collectors.toSet());
+        assertEquals(expected, actual, "carriageway columns at station " + station);
+    }
+
+    private static RoadCrossSection withSidewalk(int width, int sidewalkWidth, String material) {
+        var section = sectionWithWidth(width);
+        section.getSidewalk().setEnabled(true);
+        section.getSidewalk().setWidth(sidewalkWidth);
+        section.getSidewalk().setMaterial(material);
+        return section;
     }
 
     private static RoadGenerationResult generateEdge(

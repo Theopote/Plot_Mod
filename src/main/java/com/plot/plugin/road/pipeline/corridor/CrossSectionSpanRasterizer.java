@@ -3,6 +3,7 @@ package com.plot.plugin.road.pipeline.corridor;
 import com.plot.api.geometry.Vec2d;
 import com.plot.core.material.MaterialMixResolver;
 import com.plot.plugin.road.RoadConstructionType;
+import com.plot.plugin.road.RoadDimensionUtils;
 import com.plot.plugin.road.geometry.RoadCorridorWidth;
 import com.plot.plugin.road.model.section.ResolvedCrossSection;
 import com.plot.plugin.road.pipeline.geometry.PathSegment;
@@ -12,6 +13,7 @@ import net.minecraft.util.math.BlockPos;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.function.DoubleFunction;
 
 /**
  * Stamps a full cross-section at each centerline sample so adjacent bands share coverage.
@@ -45,7 +47,24 @@ public final class CrossSectionSpanRasterizer {
             RoadConstructionType constructionType,
             int tunnelThreshold,
             List<PathSegment> polylineSegments) {
-        if (plan == null || crossSection == null || host == null || terrain == null) {
+        rasterizeSpan(plan, fromCenter, toCenter, fromNormal, toNormal, fromY, toY, scale,
+            ignored -> crossSection, seedKey, host, terrain, constructionType, tunnelThreshold,
+            polylineSegments, null, null);
+    }
+
+    @FunctionalInterface
+    interface ClearanceStamp {
+        void accept(Vec2d center, Vec2d normal, int y, ResolvedCrossSection section);
+    }
+
+    static void rasterizeSpan(
+            RoadCorridorPlan plan, Vec2d fromCenter, Vec2d toCenter, Vec2d fromNormal, Vec2d toNormal,
+            int fromY, int toY, double scale, DoubleFunction<ResolvedCrossSection> sections,
+            String seedKey, RoadCorridorPlanBuilder.PlanHost host, TerrainSampler terrain,
+            RoadConstructionType constructionType, int tunnelThreshold, List<PathSegment> polylineSegments,
+            NeighborCarriagewayClip.LocalWidths neighborWidths, ClearanceStamp clearance) {
+        ResolvedCrossSection startSection = sections.apply(0.0);
+        if (plan == null || startSection == null || host == null || terrain == null) {
             return;
         }
         Vec2d startNormal = normalize(fromNormal);
@@ -62,14 +81,14 @@ public final class CrossSectionSpanRasterizer {
         var fromWorld = host.canvasToBlockPos(fromCenter);
         var toWorld = host.canvasToBlockPos(toCenter);
         double worldDistance = Math.hypot(toWorld.getX() - fromWorld.getX(), toWorld.getZ() - fromWorld.getZ());
-        double carriageHalf = Math.max(0.5, crossSection.carriagewayHalfWidth()) * scale;
+        double carriageHalf = Math.max(0.5, startSection.carriagewayHalfWidth()) * scale;
         // Shared vertex: same world column, different normals — distance densify cannot fan.
         // Only true acute (≥90°) turns: milder bends still stamp once; fanning them with
         // carriageway clip leaves lateral ROAD/SHOULDER band holes on S-curves.
         if (worldDistance < 1e-9 && acute) {
             double halfWidthBlocks = Math.max(1.0, carriageHalf / Math.max(scale, 1e-9));
             int surfaceY = (int) Math.round(0.5 * (fromY + toY));
-            AcuteCornerSector.forEachNormal(startNormal, endNormal, halfWidthBlocks, normal ->
+            AcuteCornerSector.forEachNormal(startNormal, endNormal, halfWidthBlocks, normal -> {
                 stampCrossSection(
                     plan,
                     fromCenter,
@@ -77,14 +96,18 @@ public final class CrossSectionSpanRasterizer {
                     surfaceY,
                     scale,
                     carriageHalf,
-                    crossSection,
+                    startSection,
                     seedKey,
                     host,
                     terrain,
                     constructionType,
                     tunnelThreshold,
                     clipIntrusion,
-                    polylineSegments));
+                    polylineSegments, neighborWidths);
+                if (clearance != null) {
+                    clearance.accept(fromCenter, normal, surfaceY, startSection);
+                }
+            });
             return;
         }
         // Acute turns leave triangular gore gaps between consecutive sections; denser stamps
@@ -111,21 +134,25 @@ public final class CrossSectionSpanRasterizer {
                 normal = normalize(startNormal.rotate(turn * t));
             }
             int surfaceY = (int) Math.round(fromY + (toY - fromY) * t);
+            ResolvedCrossSection section = t == 0.0 ? startSection : sections.apply(t);
             stampCrossSection(
                 plan,
                 center,
                 normal,
                 surfaceY,
                 scale,
-                carriageHalf,
-                crossSection,
+                Math.max(0.5, section.carriagewayHalfWidth()) * scale,
+                section,
                 seedKey,
                 host,
                 terrain,
                 constructionType,
                 tunnelThreshold,
                 clipIntrusion,
-                polylineSegments);
+                polylineSegments, neighborWidths);
+            if (clearance != null) {
+                clearance.accept(center, normal, surfaceY, section);
+            }
         }
     }
 
@@ -143,7 +170,8 @@ public final class CrossSectionSpanRasterizer {
             RoadConstructionType constructionType,
             int tunnelThreshold,
             boolean clipIntrusion,
-            List<PathSegment> polylineSegments) {
+            List<PathSegment> polylineSegments,
+            NeighborCarriagewayClip.LocalWidths neighborWidths) {
         for (int lateral = crossSection.minSurfaceLateral(); lateral <= crossSection.maxSurfaceLateral(); lateral++) {
             Optional<ResolvedCrossSection.SurfaceBandSpec> band = crossSection.surfaceBandAtLateral(lateral);
             if (band.isEmpty()) {
@@ -154,9 +182,13 @@ public final class CrossSectionSpanRasterizer {
             for (double inset : CELL_INSETS) {
                 double signedLateral = (lateral + inset) * scale;
                 Vec2d planPoint = center.add(normal.multiply(signedLateral));
+                double ownHalf = carriageHalf;
+                if (neighborWidths != null && signedLateral < 0) {
+                    ownHalf = (0.5 - RoadDimensionUtils.minLateralOffset(crossSection.carriagewayWidth)) * scale;
+                }
                 if (clipIntrusion && shouldRejectIntrudingStamp(
-                        center, normal, planPoint, signedLateral, scale, carriageHalf, spec.layer(),
-                        polylineSegments)) {
+                        center, normal, planPoint, signedLateral, scale, ownHalf, spec.layer(),
+                        polylineSegments, neighborWidths)) {
                     continue;
                 }
                 int worldX = host.worldX(planPoint), worldZ = host.worldZ(planPoint);
@@ -210,6 +242,14 @@ public final class CrossSectionSpanRasterizer {
             double carriageHalf,
             RoadSolidLayer layer,
             List<PathSegment> polylineSegments) {
+        return shouldRejectIntrudingStamp(center, normal, planPoint, expectedSignedLateral,
+            scale, carriageHalf, layer, polylineSegments, null);
+    }
+
+    private static boolean shouldRejectIntrudingStamp(
+            Vec2d center, Vec2d normal, Vec2d planPoint, double expectedSignedLateral, double scale,
+            double carriageHalf, RoadSolidLayer layer, List<PathSegment> polylineSegments,
+            NeighborCarriagewayClip.LocalWidths neighborWidths) {
         if (center == null || normal == null || planPoint == null) {
             return false;
         }
@@ -225,8 +265,9 @@ public final class CrossSectionSpanRasterizer {
             return true;
         }
         // 邻段（回头弯对侧）行车道包络：本段外侧条带落入邻段车行道（含体素余量）
-        return NeighborCarriagewayClip.insideAnyCarriageway(
-            planPoint, polylineSegments, carriageHalf, NeighborCarriagewayClip.VOXEL_MARGIN * scale);
+        double margin = NeighborCarriagewayClip.VOXEL_MARGIN * scale;
+        return neighborWidths != null ? neighborWidths.contains(planPoint, center, margin)
+            : NeighborCarriagewayClip.insideAnyCarriageway(planPoint, polylineSegments, carriageHalf, margin);
     }
 
     static boolean isOuterPavementBand(RoadSolidLayer layer) {

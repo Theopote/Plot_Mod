@@ -217,10 +217,7 @@ public final class PolygonValidator {
         double o3 = orientation(b1, b2, a1, epsilon);
         double o4 = orientation(b1, b2, a2, epsilon);
 
-        if (o1 * o2 < 0 && o3 * o4 < 0) {
-            return true;
-        }
-        return false;
+        return o1 * o2 < 0 && o3 * o4 < 0;
     }
 
     private static boolean segmentsOverlapCollinearly(

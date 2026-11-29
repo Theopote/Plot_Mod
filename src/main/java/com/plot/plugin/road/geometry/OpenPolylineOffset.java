@@ -68,16 +68,9 @@ final class OpenPolylineOffset {
         List<Vec2d> output = new ArrayList<>(sanitizedPoints.size());
         List<String> warnings = new ArrayList<>();
         for (int i = 0; i < sanitizedPoints.size(); i++) {
-            Vec2d tangent = tangentAt(sanitizedPoints, i);
-            double length = tangent.length();
-            if (length <= PolygonUtils.DEFAULT_EPSILON) {
-                warnings.add("degenerate_vertex_tangent");
-                output.add(sanitizedPoints.get(i).copy());
-                continue;
-            }
-            Vec2d unit = tangent.multiply(1.0 / length);
-            Vec2d offset = PolygonUtils.leftNormal(unit).multiply(sanitizedDistances.get(i));
-            output.add(sanitizedPoints.get(i).add(offset));
+            int previousIndex = Math.max(0, i - 1);
+            int next = Math.min(sanitizedPoints.size() - 1, i + 1);
+            output.add(variableJoin(sanitizedPoints, previousIndex, i, next, sanitizedDistances.get(i), 8.0, warnings));
         }
         List<Vec2d> cleaned = PolygonNormalizer.removeDuplicateVertices(output);
         if (PolygonValidator.hasOpenPolylineSelfIntersection(cleaned)) {
@@ -90,8 +83,6 @@ final class OpenPolylineOffset {
     /**
      * Closed-ring variable offset: periodic tangents at the seam; result is a closed ring
      * (not an open polyline fill).
-     * Phase 2.5.2: averaged normals project a width of w / sqrt(2) onto each
-     * segment normal at a right angle. Revisit this with cross-section transitions.
      */
     static OffsetResult offsetVariableClosed(List<Vec2d> ring, List<Double> distances) {
         if (ring == null
@@ -118,16 +109,8 @@ final class OpenPolylineOffset {
         List<String> warnings = new ArrayList<>();
         int n = points.size();
         for (int i = 0; i < n; i++) {
-            Vec2d tangent = tangentAtClosed(points, i);
-            double length = tangent.length();
-            if (length <= PolygonUtils.DEFAULT_EPSILON) {
-                warnings.add("degenerate_vertex_tangent");
-                output.add(points.get(i).copy());
-                continue;
-            }
-            Vec2d unit = tangent.multiply(1.0 / length);
-            Vec2d offset = PolygonUtils.leftNormal(unit).multiply(dists.get(i));
-            output.add(points.get(i).add(offset));
+            output.add(variableJoin(points, (i + n - 1) % n, i, (i + 1) % n,
+                dists.get(i), PolygonUtils.DEFAULT_MITER_LIMIT, warnings));
         }
         List<Vec2d> cleaned = PolygonNormalizer.removeDuplicateVertices(output);
         if (cleaned.size() < 3) {
@@ -140,39 +123,29 @@ final class OpenPolylineOffset {
         return new OffsetResult(cleaned, List.copyOf(warnings));
     }
 
-    private static Vec2d tangentAtClosed(List<Vec2d> points, int index) {
-        int n = points.size();
-        Vec2d incoming = points.get(index).subtract(points.get((index - 1 + n) % n));
-        Vec2d outgoing = points.get((index + 1) % n).subtract(points.get(index));
-        double inLen = incoming.length();
-        double outLen = outgoing.length();
-        if (inLen <= PolygonUtils.DEFAULT_EPSILON) {
-            return outgoing;
+    private static Vec2d variableJoin(
+            List<Vec2d> points, int previous, int current, int next,
+            double distance, double miterLimit, List<String> warnings) {
+        Vec2d vertex = points.get(current);
+        Vec2d incoming = vertex.subtract(points.get(previous));
+        Vec2d outgoing = points.get(next).subtract(vertex);
+        if (previous == current) {
+            incoming = outgoing;
+        } else if (next == current) {
+            outgoing = incoming;
         }
-        if (outLen <= PolygonUtils.DEFAULT_EPSILON) {
-            return incoming;
+        Vec2d inNormal = PolygonUtils.leftNormal(incoming.normalize());
+        Vec2d outNormal = PolygonUtils.leftNormal(outgoing.normalize());
+        double denominator = 1.0 + inNormal.dot(outNormal);
+        Vec2d normals = inNormal.add(outNormal);
+        if (denominator > PolygonUtils.DEFAULT_EPSILON
+                && normals.length() <= miterLimit * denominator) {
+            return vertex.add(normals.multiply(distance / denominator));
         }
-        return incoming.multiply(1.0 / inLen).add(outgoing.multiply(1.0 / outLen));
-    }
-
-    private static Vec2d tangentAt(List<Vec2d> points, int index) {
-        if (index <= 0) {
-            return points.get(1).subtract(points.get(0));
-        }
-        if (index >= points.size() - 1) {
-            return points.getLast().subtract(points.get(points.size() - 2));
-        }
-        Vec2d incoming = points.get(index).subtract(points.get(index - 1));
-        Vec2d outgoing = points.get(index + 1).subtract(points.get(index));
-        double inLen = incoming.length();
-        double outLen = outgoing.length();
-        if (inLen <= PolygonUtils.DEFAULT_EPSILON) {
-            return outgoing;
-        }
-        if (outLen <= PolygonUtils.DEFAULT_EPSILON) {
-            return incoming;
-        }
-        return incoming.multiply(1.0 / inLen).add(outgoing.multiply(1.0 / outLen));
+        warnings.add("miter_limit_exceeded");
+        // A single bevel midpoint preserves one-to-one sample correspondence for
+        // closed-ring inversion checks and STEP seam handling.
+        return vertex.add(normals.multiply(distance * 0.5));
     }
 
     static OffsetResult offset(

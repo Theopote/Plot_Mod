@@ -35,6 +35,7 @@ import net.minecraft.util.math.BlockPos;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.function.DoubleFunction;
 
 /**
  * 构建连续道路施工计划：1-block 栅格化路径 span + 列级边坡 envelope 合并。
@@ -48,6 +49,7 @@ public final class RoadCorridorPlanBuilder {
             Vec2d leftNormal,
             int targetY,
             double chainage,
+            double geometryLocal,
             int segmentIndex,
             RoadConstructionType constructionType,
             boolean allowWaterEmbankment,
@@ -144,6 +146,10 @@ public final class RoadCorridorPlanBuilder {
         int tunnelThreshold = host.tunnelThreshold();
         List<SlopeProfileSample> slopeSamples = new ArrayList<>();
         long[] stationSampleSeq = {0L};
+        double scale = unitsPerBlock > 1e-9 ? unitsPerBlock : 1.0;
+        var neighborWidths = crossSections.isVariable() ? new NeighborCarriagewayClip.LocalWidths(
+            segments, crossSections.samplingOriented().forward(), scale, crossSections.maxCarriagewayWidth(),
+            crossSections::carriagewayWidthAtGeometryLocal) : null;
         for (int i = 0; i < stations.size(); i++) {
             StationSample sample = stations.get(i);
             ResolvedCrossSection crossSection = crossSections.resolve(sample.chainage());
@@ -152,14 +158,19 @@ public final class RoadCorridorPlanBuilder {
                 stations, i, terrain, tunnelStyle, tunnelThreshold);
             rasterizeStation(plan, sample, crossSection, terrain, unitsPerBlock,
                 carriagewaySeedKey, host, config, tunnelThreshold, slopeSamples, stationSampleSeq,
-                suppressBatter, segments, stations, i);
+                suppressBatter, segments, stations, i, neighborWidths);
             if (i > 0) {
                 // 邻接洞门/洞身/深覆土的路基站及其 span 都不放坡，避免边坡贴到洞口掏山
                 boolean suppressSpanBatter = suppressBatter
                     || shouldSuppressCorridorBatter(stations, i - 1, terrain, tunnelStyle, tunnelThreshold);
-                rasterizeSpan(plan, stations.get(i - 1), sample, crossSection, terrain,
+                StationSample previous = stations.get(i - 1);
+                DoubleFunction<ResolvedCrossSection> localSections = crossSections.isVariable()
+                    ? t -> t >= 1.0 ? crossSection : crossSections.resolveAtGeometryLocal(
+                        previous.geometryLocal() + t * (sample.geometryLocal() - previous.geometryLocal()))
+                    : null;
+                rasterizeSpan(plan, previous, sample, crossSection, localSections, terrain,
                     unitsPerBlock, carriagewaySeedKey, host, config, tunnelThreshold, slopeSamples,
-                    stationSampleSeq, suppressSpanBatter, segments, profileWaterCrossings);
+                    stationSampleSeq, suppressSpanBatter, segments, profileWaterCrossings, neighborWidths);
             }
         }
         SlopeSurfaceConsolidator.apply(plan, slopeSamples, terrain);
@@ -189,23 +200,25 @@ public final class RoadCorridorPlanBuilder {
             Set<Integer> localDaylightSegments) {
         Set<Integer> daylight = localDaylightSegments != null ? localDaylightSegments : Set.of();
         List<StationSample> stations = new ArrayList<>();
-        RoadPathStationSampler.forEach(
+        RoadPathStationSampler.forEachLocated(
             segments,
             heightInfos,
             crossSections.samplingOriented().forward(),
-            crossSections::chainageAtGeometryLocal,
+            crossSections::sectionStationAtGeometryLocal,
             unitsPerBlock,
             designElevation,
             buildProfile,
             snapper,
             endpointTrim,
             true,
-            (center, leftNormal, targetY, chainage, segmentIndex) -> stations.add(
+            crossSections.mandatoryGeometryLocals(),
+            (center, leftNormal, targetY, chainage, segmentIndex, local) -> stations.add(
                 new StationSample(
                     center,
                     leftNormal,
                     targetY,
                     chainage,
+                    local,
                     segmentIndex,
                     RoadConstructionClassifier.constructionTypeAt(constructionTypes, segmentIndex),
                     WaterCrossingConstructionResolver.isCausewayFillStation(
@@ -342,7 +355,8 @@ public final class RoadCorridorPlanBuilder {
             boolean suppressBatter,
             List<PathSegment> polylineSegments,
             List<StationSample> stations,
-            int stationIndex) {
+            int stationIndex,
+            NeighborCarriagewayClip.LocalWidths neighborWidths) {
         if (sample.constructionType() == RoadConstructionType.TUNNEL_PORTAL) {
             Vec2d leftNormal = normalize(sample.leftNormal());
             Vec2d forward = stationIncreasingForward(stations, stationIndex);
@@ -359,8 +373,8 @@ public final class RoadCorridorPlanBuilder {
         plan.setLocalDaylightMarkingActive(sample.localDaylightAuthorized());
         try {
             rasterizeSurfaceBands(plan, sample.center(), sample.center(), sample.leftNormal(), sample.leftNormal(),
-                sample.targetY(), sample.targetY(), crossSection, terrain, unitsPerBlock,
-                seedKey, host, sample.constructionType(), config, tunnelThreshold, polylineSegments);
+                sample.targetY(), sample.targetY(), crossSection, null, terrain, unitsPerBlock,
+                seedKey, host, sample.constructionType(), config, tunnelThreshold, polylineSegments, neighborWidths);
             if (!suppressBatter
                     && crossSection.engagesRoadsideEarthwork()
                     && RoadEarthworkPolicy.allowsCorridorBatter(sample.constructionType())) {
@@ -379,6 +393,7 @@ public final class RoadCorridorPlanBuilder {
             StationSample from,
             StationSample to,
             ResolvedCrossSection crossSection,
+            DoubleFunction<ResolvedCrossSection> localSections,
             TerrainSampler terrain,
             double unitsPerBlock,
             String seedKey,
@@ -389,8 +404,8 @@ public final class RoadCorridorPlanBuilder {
             long[] stationSampleSeq,
             boolean suppressSpanBatter,
             List<PathSegment> polylineSegments,
-            List<WaterCrossing> profileWaterCrossings) {
-        ResolvedCrossSection toSection = crossSection;
+            List<WaterCrossing> profileWaterCrossings,
+            NeighborCarriagewayClip.LocalWidths neighborWidths) {
         RoadConstructionType fromType = from.constructionType();
         RoadConstructionType toType = to.constructionType();
         // Split type-boundary / 堤道边界 / 局部明挖授权边界 spans，按真实桩号切分而非固定中点。
@@ -402,8 +417,8 @@ public final class RoadCorridorPlanBuilder {
             plan.setLocalDaylightMarkingActive(from.localDaylightAuthorized());
             try {
                 rasterizeSurfaceBands(plan, from.center(), to.center(), from.leftNormal(), to.leftNormal(),
-                    from.targetY(), to.targetY(), toSection, terrain, unitsPerBlock,
-                    seedKey, host, toType, config, tunnelThreshold, polylineSegments);
+                    from.targetY(), to.targetY(), crossSection, localSections, terrain, unitsPerBlock,
+                    seedKey, host, toType, config, tunnelThreshold, polylineSegments, neighborWidths);
             } finally {
                 plan.setLocalDaylightMarkingActive(false);
                 plan.setRoadbedWaterMarkingActive(false);
@@ -423,8 +438,9 @@ public final class RoadCorridorPlanBuilder {
             plan.setLocalDaylightMarkingActive(from.localDaylightAuthorized());
             try {
                 rasterizeSurfaceBands(plan, from.center(), midCenter, from.leftNormal(), midNormal,
-                    from.targetY(), midY, toSection, terrain, unitsPerBlock,
-                    seedKey, host, fromType, config, tunnelThreshold, polylineSegments);
+                    from.targetY(), midY, crossSection,
+                    localSections == null ? null : t -> localSections.apply(t * splitT), terrain, unitsPerBlock,
+                    seedKey, host, fromType, config, tunnelThreshold, polylineSegments, neighborWidths);
             } finally {
                 plan.setLocalDaylightMarkingActive(false);
                 plan.setRoadbedWaterMarkingActive(false);
@@ -433,8 +449,10 @@ public final class RoadCorridorPlanBuilder {
             plan.setLocalDaylightMarkingActive(to.localDaylightAuthorized());
             try {
                 rasterizeSurfaceBands(plan, midCenter, to.center(), midNormal, to.leftNormal(),
-                    midY, to.targetY(), toSection, terrain, unitsPerBlock,
-                    seedKey, host, toType, config, tunnelThreshold, polylineSegments);
+                    midY, to.targetY(), crossSection,
+                    localSections == null ? null : t -> localSections.apply(splitT + t * (1 - splitT)),
+                    terrain, unitsPerBlock,
+                    seedKey, host, toType, config, tunnelThreshold, polylineSegments, neighborWidths);
             } finally {
                 plan.setLocalDaylightMarkingActive(false);
                 plan.setRoadbedWaterMarkingActive(false);
@@ -443,11 +461,11 @@ public final class RoadCorridorPlanBuilder {
         // 两端都允许且不贴隧道/深覆土才放坡：避免洞口路基 span 把边坡伸进山体。
         // 边坡水域授权随 SlopeProfileSample 传递，在 consolidator 胜出列后落盘。
         if (!suppressSpanBatter
-                && toSection.engagesRoadsideEarthwork()
+                && (localSections != null || crossSection.engagesRoadsideEarthwork())
                 && RoadEarthworkPolicy.allowsCorridorBatter(fromType)
                 && RoadEarthworkPolicy.allowsCorridorBatter(toType)) {
             slopeSamples.addAll(mergeSlopeSpan(
-                plan, from, to, toSection, terrain, unitsPerBlock, host, stationSampleSeq,
+                plan, from, to, crossSection, localSections, terrain, unitsPerBlock, host, stationSampleSeq,
                 tunnelThreshold, profileWaterCrossings));
         }
     }
@@ -484,6 +502,7 @@ public final class RoadCorridorPlanBuilder {
             int fromY,
             int toY,
             ResolvedCrossSection crossSection,
+            DoubleFunction<ResolvedCrossSection> localSections,
             TerrainSampler terrain,
             double unitsPerBlock,
             String seedKey,
@@ -491,16 +510,24 @@ public final class RoadCorridorPlanBuilder {
             RoadConstructionType constructionType,
             RoadSystemConfig config,
             int tunnelThreshold,
-            List<PathSegment> polylineSegments) {
+            List<PathSegment> polylineSegments,
+            NeighborCarriagewayClip.LocalWidths neighborWidths) {
         double scale = unitsPerBlock > 1e-9 ? unitsPerBlock : 1.0;
         Vec2d startNormal = normalize(fromNormal);
         Vec2d endNormal = normalize(toNormal);
 
+        CrossSectionSpanRasterizer.ClearanceStamp clearance = localSections == null ? null
+            : (center, normal, y, section) -> expandClearanceEnvelope(
+                plan, center, center, normal, normal, y, y, scale, section, terrain, constructionType,
+                config, tunnelThreshold, host);
         CrossSectionSpanRasterizer.rasterizeSpan(
-            plan, fromCenter, toCenter, startNormal, endNormal, fromY, toY, scale, crossSection,
-            seedKey, host, terrain, constructionType, tunnelThreshold, polylineSegments);
-        expandClearanceEnvelope(plan, fromCenter, toCenter, startNormal, endNormal, fromY, toY, scale,
-            crossSection, terrain, constructionType, config, tunnelThreshold, host);
+            plan, fromCenter, toCenter, startNormal, endNormal, fromY, toY, scale,
+            localSections == null ? ignored -> crossSection : localSections,
+            seedKey, host, terrain, constructionType, tunnelThreshold, polylineSegments, neighborWidths, clearance);
+        if (clearance == null) {
+            expandClearanceEnvelope(plan, fromCenter, toCenter, startNormal, endNormal, fromY, toY, scale,
+                crossSection, terrain, constructionType, config, tunnelThreshold, host);
+        }
     }
 
     private static void expandClearanceEnvelope(
@@ -877,6 +904,7 @@ public final class RoadCorridorPlanBuilder {
             StationSample from,
             StationSample to,
             ResolvedCrossSection crossSection,
+            DoubleFunction<ResolvedCrossSection> localSections,
             TerrainSampler terrain,
             double unitsPerBlock,
             PlanHost host,
@@ -897,6 +925,9 @@ public final class RoadCorridorPlanBuilder {
         int steps = pathLast;
         if (significantTurn) {
             int maxRun = RoadCorridorWidth.slopeBatterMaxRunBlocks(crossSection, host.config());
+            if (localSections != null) {
+                maxRun = Math.max(maxRun, RoadCorridorWidth.slopeBatterMaxRunBlocks(localSections.apply(0), host.config()));
+            }
             double maxGapRadians = SLOPE_FAN_GAP_BLOCKS / Math.max(1, maxRun);
             int angularSteps = Math.max(1, (int) Math.ceil(Math.abs(turn) / maxGapRadians));
             // Shared vertex (pathLast==0): angular fan still runs; early-return below is
@@ -912,7 +943,7 @@ public final class RoadCorridorPlanBuilder {
         if (steps <= 0) {
             RoadConstructionType stepType = resolveStepConstructionType(from, to, 1.0);
             boolean allowWater = resolveStepAllowWaterEmbankment(from, to, 1.0, profileWaterCrossings);
-            if (RoadEarthworkPolicy.allowsCorridorBatter(stepType)) {
+            if (crossSection.engagesRoadsideEarthwork() && RoadEarthworkPolicy.allowsCorridorBatter(stepType)) {
                 CenterSlopeBuild built = mergeSlopeAtCenter(plan, to.center(), toNormal, to.targetY(),
                     crossSection, terrain, unitsPerBlock, host, stationSampleSeq[0]++,
                     tunnelThreshold, stepType, allowWater,
@@ -931,12 +962,13 @@ public final class RoadCorridorPlanBuilder {
             RoadConstructionType stepType = resolveStepConstructionType(from, to, t);
             boolean allowWater = resolveStepAllowWaterEmbankment(from, to, t, profileWaterCrossings);
             boolean localDaylight = resolveStepLocalDaylight(from, to, t);
-            if (!RoadEarthworkPolicy.allowsCorridorBatter(stepType)) {
+            ResolvedCrossSection section = localSections == null ? crossSection : localSections.apply(t);
+            if (!section.engagesRoadsideEarthwork() || !RoadEarthworkPolicy.allowsCorridorBatter(stepType)) {
                 flushOuterRayGroup(outerRayGroups, currentOuterGroup);
                 continue;
             }
             CenterSlopeBuild built = mergeSlopeAtCenter(plan, center, leftNormal, targetY,
-                crossSection, terrain, unitsPerBlock, host, stationSampleSeq[0]++,
+                section, terrain, unitsPerBlock, host, stationSampleSeq[0]++,
                 tunnelThreshold, stepType, allowWater, localDaylight);
             samples.addAll(built.samples());
             if (!significantTurn) {

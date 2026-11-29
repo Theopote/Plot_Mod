@@ -149,6 +149,72 @@ public final class VariableCrossSectionResolver {
             t);
     }
 
+    /** Resolved anchors shared by span stamping and neighbor projection. */
+    public static final class Profile {
+        private final double[] stations;
+        private final ResolvedCrossSection[] sections;
+        private final ResolvedCrossSection base;
+        private final boolean smooth;
+        private final int maxCarriagewayWidth;
+
+        public Profile(RoadCrossSection base, List<StationCrossSection> sorted,
+                       VariableCrossSectionTransitionMode mode, RoadSystemConfig defaults) {
+            this.base = base.resolve(defaults);
+            this.smooth = mode == VariableCrossSectionTransitionMode.SMOOTH;
+            stations = new double[sorted.size()];
+            sections = new ResolvedCrossSection[sorted.size()];
+            int maximum = this.base.carriagewayWidth;
+            for (int i = 0; i < sorted.size(); i++) {
+                stations[i] = sorted.get(i).getStation();
+                sections[i] = sorted.get(i).getCrossSection().resolve(defaults);
+                maximum = Math.max(maximum, sections[i].carriagewayWidth);
+            }
+            maxCarriagewayWidth = maximum;
+        }
+
+        public ResolvedCrossSection resolve(double chainage) {
+            int next = firstAfter(chainage);
+            ResolvedCrossSection from = next == 0 ? base : sections[next - 1];
+            double t = blendFraction(chainage, next);
+            return t > 0 ? ResolvedCrossSection.lerpContinuous(from, sections[next], t) : from;
+        }
+
+        public int carriagewayWidth(double chainage) {
+            int next = firstAfter(chainage);
+            ResolvedCrossSection from = next == 0 ? base : sections[next - 1];
+            double t = blendFraction(chainage, next);
+            return t > 0 ? ResolvedCrossSection.interpolateCarriagewayWidth(from, sections[next], t)
+                : from.carriagewayWidth;
+        }
+
+        public int maxCarriagewayWidth() {
+            return maxCarriagewayWidth;
+        }
+
+        private int firstAfter(double chainage) {
+            int low = 0;
+            int high = stations.length;
+            while (low < high) {
+                int middle = (low + high) >>> 1;
+                if (stations[middle] <= chainage + EPSILON) {
+                    low = middle + 1;
+                } else {
+                    high = middle;
+                }
+            }
+            return low;
+        }
+
+        private double blendFraction(double chainage, int next) {
+            if (!smooth || next >= stations.length || !Double.isFinite(chainage)) {
+                return 0.0;
+            }
+            double start = next == 0 ? 0.0 : stations[next - 1];
+            double span = stations[next] - start;
+            return span > EPSILON ? Math.clamp((chainage - start) / span, 0, 1) : 0.0;
+        }
+    }
+
     public static ResolvedCrossSection resolveForEdge(
             RoadNetwork network,
             RoadEdge edge,

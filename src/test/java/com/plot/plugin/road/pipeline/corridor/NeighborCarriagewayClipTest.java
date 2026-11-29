@@ -13,6 +13,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class NeighborCarriagewayClipTest {
 
     @Test
+    void variableUUsesProjectedWidthOfTheOppositeArm() {
+        var path = List.of(new PathSegment(new Vec2d(0, 0), new Vec2d(0, 20)),
+            new PathSegment(new Vec2d(0, 20), new Vec2d(12, 20)),
+            new PathSegment(new Vec2d(12, 20), new Vec2d(12, 0)));
+        var widths = new NeighborCarriagewayClip.LocalWidths(path, true, 1.0, 14, station -> station < 32 ? 6 : 14);
+        assertFalse(widths.contains(new Vec2d(5, 5), null, 0.0));
+        assertTrue(widths.contains(new Vec2d(6, 5), null, 0.0));
+    }
+
+    @Test
     void detectsPointInsideNeighborCarriagewayAtHairpin() {
         // Z 形尖角：水平来 → 斜穿 → 水平去
         PathSegment incoming = new PathSegment(new Vec2d(0, 0), new Vec2d(10, 0));
