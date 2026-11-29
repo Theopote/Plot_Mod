@@ -2,6 +2,7 @@ package com.plot.plugin.road.pipeline.corridor;
 
 import com.plot.api.geometry.Vec2d;
 import com.plot.plugin.road.RoadConstructionType;
+import com.plot.plugin.road.RoadDimensionUtils;
 import com.plot.plugin.road.geometry.RoadCorridorWidth;
 
 import java.util.LinkedHashMap;
@@ -71,10 +72,26 @@ final class PortalTransitionGuard {
         if (planPoint == null || host == null || designYByColumn.isEmpty()) {
             return null;
         }
+        int half = localSearchHalfWidthNear(planPoint, host, roadHalfWidth);
         int band = Math.max(
             RoadCorridorWidth.PORTAL_TRANSITION_CLEAR_BAND_BLOCKS,
-            Math.abs(roadHalfWidth) + RoadCorridorWidth.PORTAL_TRANSITION_CLEAR_BAND_BLOCKS);
+            Math.abs(half) + RoadCorridorWidth.PORTAL_TRANSITION_CLEAR_BAND_BLOCKS);
         return designSurfaceYNear(host.worldX(planPoint), host.worldZ(planPoint), band);
+    }
+
+    /**
+     * Prefer the nearest portal site's envelope half-width so a distant wide tunnel
+     * does not inflate the search band around a narrow portal (and vice versa).
+     */
+    private int localSearchHalfWidthNear(
+            Vec2d planPoint,
+            RoadCorridorPlanBuilder.PlanHost host,
+            int fallbackHalfWidth) {
+        Integer envelope = nearestSiteEnvelopeWidth(planPoint, host);
+        if (envelope != null && envelope > 0) {
+            return Math.max(1, Math.abs(RoadDimensionUtils.maxLateralOffset(envelope)));
+        }
+        return Math.max(1, Math.abs(fallbackHalfWidth));
     }
 
     int capClearTopY(

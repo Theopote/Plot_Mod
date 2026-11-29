@@ -469,4 +469,60 @@ class RoadJunctionMarkingGeneratorTest {
                 .noneMatch(p -> "minecraft:detector_rail".equals(p.materialId())),
             "no detector turnout mark without opposing pair");
     }
+
+    /** VCSC01: marking orbit must follow node hard-surface width (14), not Edge start (6). */
+    @Test
+    void stopLineOrbitUsesNodeWidthOnWideningApproach() {
+        RoadSystemConfig config = new RoadSystemConfig("vcs-marking-radius");
+        config.setRoadWidth(6);
+        config.setIncludeShoulder(false);
+        config.setIncludeSidewalk(false);
+        config.setDefaultCornerRadius(0.0f);
+
+        RoadNetwork network = new RoadNetwork();
+        RoadNode junction = network.createNode(new Vec2d(0, 0));
+        junction.setManualElevation(64.0);
+        junction.setCornerRadius(0.0);
+        junction.setStopLines(JunctionMarkingSetting.ON);
+        RoadNode west = network.createNode(new Vec2d(-40, 0));
+        RoadNode east = network.createNode(new Vec2d(40, 0));
+        RoadNode north = network.createNode(new Vec2d(0, 40));
+
+        Road main = network.createRoad("main");
+        main.setWidth(6);
+        main.setDesignEntryNodeId(west.getId());
+        var wide = new com.plot.plugin.road.model.section.RoadCrossSection();
+        wide.getCarriageway().setWidth(14);
+        main.setVariableCrossSections(new com.plot.plugin.road.model.section.RoadVariableCrossSections(
+            List.of(com.plot.plugin.road.model.section.StationCrossSection.at(30, wide)),
+            com.plot.plugin.road.model.section.VariableCrossSectionTransitionMode.STEP));
+
+        Road cross = network.createRoad("cross");
+        cross.setWidth(8);
+
+        List<RoadEdge> edges = List.of(
+            network.createEdge(west.getId(), junction.getId(),
+                List.of(west.getPosition(), junction.getPosition()), main.getId()),
+            network.createEdge(junction.getId(), east.getId(),
+                List.of(junction.getPosition(), east.getPosition()), main.getId()),
+            network.createEdge(junction.getId(), north.getId(),
+                List.of(junction.getPosition(), north.getPosition()), cross.getId()));
+
+        RoadGenerator generator = new RoadGenerator(
+            config,
+            com.plot.test.world.IdentityCoordinateService.INSTANCE,
+            com.plot.infrastructure.event.block.BlockProjectionHandler.getInstance());
+        RoadJunctionMarkingGenerator markingGenerator = new RoadJunctionMarkingGenerator(generator);
+        JunctionBlocks blocks = new JunctionBlocks();
+        markingGenerator.generateStopLines(blocks, junction, network, edges, 64);
+
+        double maxWest = blocks.getSolids().primitives().stream()
+            .filter(p -> p.layer() == RoadSolidLayer.MARKING && p.planPoint().x < -1e-6)
+            .mapToDouble(p -> Math.abs(p.planPoint().x))
+            .max()
+            .orElse(0.0);
+        // Node half-extent for 14-wide ≈ 7.5; edge-start 6-wide ≈ 3.5. Orbit inset still well above 5.
+        assertTrue(maxWest > 5.0,
+            "stop line on widening arm must sit on node-width orbit, got maxWest=" + maxWest);
+    }
 }

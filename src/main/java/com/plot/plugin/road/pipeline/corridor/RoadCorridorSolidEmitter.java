@@ -347,7 +347,8 @@ public final class RoadCorridorSolidEmitter {
     }
 
     /**
-     * Portal transition search band from local clearance envelopes on the plan.
+     * Fallback portal search half-width when portal sites lack envelopes.
+     * Per-query locality is handled inside {@link PortalTransitionGuard} via nearest site.
      * Config fallback applies only when no envelope tags exist (legacy / unit fixtures).
      */
     static int localPortalSearchHalfWidth(

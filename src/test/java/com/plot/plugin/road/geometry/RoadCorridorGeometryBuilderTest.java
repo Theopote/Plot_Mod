@@ -584,10 +584,14 @@ class RoadCorridorGeometryBuilderTest {
         assertTrue(hairpinGeom.leftBoundary().size() >= 2 && hairpinGeom.rightBoundary().size() >= 2,
             "hairpin offset must keep left/right boundaries");
         if (hairpinGeom.warnings().contains("fill_self_intersection")) {
-            assertTrue(hairpinRegion.isEmpty());
-        } else if (!hairpinGeom.primaryFillContour().isEmpty()) {
-            // Region export may still reject soft-invalid fills; boundaries prove offset ran.
-            assertTrue(true);
+            assertTrue(hairpinRegion.isEmpty(),
+                "fill_self_intersection must reject region export");
+        } else {
+            assertFalse(hairpinGeom.primaryFillContour().isEmpty(),
+                "hairpin without self-intersection warning must keep a primary fill contour");
+            assertTrue(!hairpinRegion.isEmpty() || !hairpinGeom.outerContour().isEmpty(),
+                "hairpin must export a region or retain an outer contour; warnings="
+                    + hairpinGeom.warnings());
         }
 
         List<Vec2d> loop = List.of(

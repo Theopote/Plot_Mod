@@ -16,6 +16,7 @@ import com.plot.ui.tools.impl.modify.helper.OffsetHandler;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.function.ToDoubleFunction;
 
 /**
  * 路口标线：停止线、横断面延续、人行横道与转向箭头。
@@ -53,7 +54,7 @@ public final class RoadJunctionMarkingGenerator {
         double scale = canvasUnitsPerBlock(network, edges);
         double junctionRadius = RoadJunctionGeometry.resolveEffectiveJunctionRadius(
             edges,
-            edge -> RoadModelUtils.getEffectiveWidth(network, edge, generator.getConfig()) / 2.0 * scale,
+            nodeHardSurfaceHalfWidth(network, node, scale),
             node.getEffectivePlazaRadius(RoadJunctionGeometry.DEFAULT_JUNCTION_RADIUS) * scale
         );
         // 圆角路缘内缩：斑马线/停车线轨道半径随有效圆角回缩，避免落到弯缘上。
@@ -125,7 +126,7 @@ public final class RoadJunctionMarkingGenerator {
         }
         double junctionRadius = RoadJunctionGeometry.resolveEffectiveJunctionRadius(
             elevatedEdges,
-            edge -> RoadModelUtils.getEffectiveWidth(network, edge, generator.getConfig()) / 2.0,
+            nodeHardSurfaceHalfWidth(network, node, 1.0),
             node.getEffectivePlazaRadius(RoadJunctionGeometry.DEFAULT_JUNCTION_RADIUS));
         Vec2d center = node.getPosition();
         List<ApproachGeometry> railApproaches = new ArrayList<>();
@@ -604,7 +605,7 @@ public final class RoadJunctionMarkingGenerator {
         if (edges != null) {
             junctionRadius = RoadJunctionGeometry.resolveEffectiveJunctionRadius(
                 edges,
-                edge -> RoadModelUtils.getEffectiveWidth(network, edge, generator.getConfig()) / 2.0 * scale,
+                nodeHardSurfaceHalfWidth(network, node, scale),
                 node.getEffectivePlazaRadius(RoadJunctionGeometry.DEFAULT_JUNCTION_RADIUS) * scale
             );
         }
@@ -637,6 +638,19 @@ public final class RoadJunctionMarkingGenerator {
                 }
             }
         }
+    }
+
+    /**
+     * Same node-aware hard-surface half-width used by plaza / pavement geometry
+     * (not Edge start {@link RoadModelUtils#getEffectiveWidth}).
+     */
+    private ToDoubleFunction<RoadEdge> nodeHardSurfaceHalfWidth(
+            RoadNetwork network, RoadNode node, double scale) {
+        double units = scale > 1e-9 ? scale : 1.0;
+        return edge -> RoadDimensionUtils.halfExtentFromCenter(
+            RoadModelUtils.resolveCrossSectionAtNode(
+                    network, edge, node.getId(), generator.getConfig())
+                .totalHardSurfaceWidthBlocks()) * units;
     }
 
     private double canvasUnitsPerBlock(RoadNetwork network, List<RoadEdge> edges) {

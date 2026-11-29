@@ -137,4 +137,57 @@ class PortalTransitionGuardTest {
         assertEquals(roofTop, guard.capClearTopY(new Vec2d(0, 0), roofTop + 20, host, 4));
         assertEquals(roofTop, guard.capCutTopY(new Vec2d(0, 0), roofTop + 20, host, 4));
     }
+
+    /**
+     * VCSC02: narrow portal must not inherit a distant wide portal's search band.
+     * Plan-wide maxHalf would still reach an open slope 12 blocks from the narrow mouth.
+     */
+    @Test
+    void narrowPortalDoesNotCapOpenSlopeUsingDistantWideEnvelope() {
+        var narrowCenter = new Vec2d(0, 0);
+        var wideCenter = new Vec2d(100, 0);
+        var forward = new Vec2d(1, 0);
+        var normal = new Vec2d(0, 1);
+        var plan = new RoadCorridorPlan();
+        plan.putClearance(new ColumnKey(0, 0), new ClearanceCell(
+            narrowCenter, ROAD_Y, ROAD_Y + 8,
+            RoadCorridorConstructionMode.PORTAL, RoadConstructionType.TUNNEL_PORTAL, null, 6));
+        plan.putClearance(new ColumnKey(100, 0), new ClearanceCell(
+            wideCenter, ROAD_Y, ROAD_Y + 8,
+            RoadCorridorConstructionMode.PORTAL, RoadConstructionType.TUNNEL_PORTAL, null, 14));
+        plan.registerPortalBackfillSite(new PortalBackfillSite(narrowCenter, normal, forward, ROAD_Y, 6, 1));
+        plan.registerPortalBackfillSite(new PortalBackfillSite(wideCenter, normal, forward, ROAD_Y, 14, 1));
+
+        var guard = PortalTransitionGuard.from(plan);
+        var host = CorridorTestFixtures.planHost(new RoadSystemConfig("portal-wide-narrow"));
+        int roof = RoadCorridorPlanBuilder.portalRoofTopY(host, ROAD_Y);
+        // Inflated fallback (plan-wide max) — locality must still use nearest site envelope.
+        int planWideHalf = 7;
+        Vec2d openNearNarrow = narrowCenter.add(normal.multiply(12));
+        assertEquals(roof + 4, guard.capSlopeSurfaceY(openNearNarrow, roof + 4, host, planWideHalf),
+            "open slope outside narrow portal band must not be capped by distant wide envelope");
+
+        Vec2d openNearWide = wideCenter.add(normal.multiply(12));
+        assertEquals(roof - 1, guard.capSlopeSurfaceY(openNearWide, roof + 4, host, planWideHalf),
+            "wide portal must still cap approach batter within its own local band");
+    }
+
+    @Test
+    void widePortalKeepsRoofCapWhenFallbackHalfIsNarrow() {
+        var center = new Vec2d(50, 50);
+        var forward = new Vec2d(1, 0);
+        var normal = new Vec2d(0, 1);
+        var plan = new RoadCorridorPlan();
+        plan.putClearance(new ColumnKey(50, 50), new ClearanceCell(
+            center, ROAD_Y, ROAD_Y + 8,
+            RoadCorridorConstructionMode.PORTAL, RoadConstructionType.TUNNEL_PORTAL, null, 14));
+        plan.registerPortalBackfillSite(new PortalBackfillSite(center, normal, forward, ROAD_Y, 14, 1));
+
+        var guard = PortalTransitionGuard.from(plan);
+        var host = CorridorTestFixtures.planHost(new RoadSystemConfig("portal-wide"));
+        int roof = RoadCorridorPlanBuilder.portalRoofTopY(host, ROAD_Y, 14);
+        Vec2d near = center.add(normal.multiply(10));
+        assertEquals(roof - 1, guard.capSlopeSurfaceY(near, roof + 4, host, 2),
+            "wide portal local envelope must protect even when fallback half-width is narrow");
+    }
 }

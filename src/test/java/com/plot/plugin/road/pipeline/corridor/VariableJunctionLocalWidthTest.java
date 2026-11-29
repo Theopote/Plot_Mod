@@ -101,6 +101,19 @@ class VariableJunctionLocalWidthTest {
             .anyMatch(pos -> pos.getX() >= -8 && pos.getX() <= -1 && Math.abs(pos.getZ()) >= 5);
         assertTrue(hasNarrowBand, "mainWest far approach should keep narrow pavement");
         assertTrue(hasWideNearJunction, "mainWest near junction should widen");
+
+        var junctionBlocks = preview.networkResult().getJunctionResults().get(fixture.junction.getId());
+        assertTrue(junctionBlocks != null && !junctionBlocks.isEmpty(),
+            "junctionResults must contain plaza / fillet solids");
+        var footprint = junctionBlocks.constructionContext() != null
+            ? junctionBlocks.constructionContext().footprint()
+            : null;
+        assertTrue(footprint != null && !footprint.filletAdditions().isEmpty(),
+            "widening crossroads must stamp fillet addition columns");
+        long junctionRoad = junctionBlocks.getSolids().primitives().stream()
+            .filter(p -> p.layer() == RoadSolidLayer.ROAD)
+            .count();
+        assertTrue(junctionRoad > 20, "junction must pave road cells for fillets/plaza, got " + junctionRoad);
     }
 
     private record Fixture(

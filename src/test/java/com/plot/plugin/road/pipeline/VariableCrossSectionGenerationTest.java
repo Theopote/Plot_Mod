@@ -204,6 +204,98 @@ class VariableCrossSectionGenerationTest {
         assertWidth(result, 31, 6);
     }
 
+    /** VCSC03: non-integer STEP narrowing — final voxel columns, not only resolve(). */
+    @Test
+    void nonIntegerStepNarrowing_assignsVoxelColumns() {
+        Fixture road = straight(false, VariableCrossSectionTransitionMode.STEP,
+            List.of(StationCrossSection.at(20.5, sectionWithWidth(14)),
+                StationCrossSection.at(35.5, sectionWithWidth(6))));
+        var result = road.generate();
+        assertWidth(result, 20, 6);
+        assertWidth(result, 21, 14);
+        assertWidth(result, 35, 14);
+        assertWidth(result, 36, 6);
+    }
+
+    /** VCSC03: 45° diagonal STEP width change — columns follow world X samples. */
+    @Test
+    void diagonalStepWidening_retainsLocalColumns() {
+        Fixture fixture = straight(false, VariableCrossSectionTransitionMode.STEP,
+            List.of(StationCrossSection.at(28.28, sectionWithWidth(14))));
+        var start = fixture.network.getNode(fixture.edge.getStartNodeId());
+        var end = fixture.network.getNode(fixture.edge.getEndNodeId());
+        end.setPosition(new Vec2d(42, 42));
+        fixture.edge.setCenterlinePoints(List.of(start.getPosition(), end.getPosition()));
+        var result = fixture.generate();
+        long narrow = result.placementLayers.entrySet().stream()
+            .filter(e -> e.getValue() == RoadSolidLayer.ROAD && e.getKey().getX() <= 10)
+            .count();
+        long wide = result.placementLayers.entrySet().stream()
+            .filter(e -> e.getValue() == RoadSolidLayer.ROAD && e.getKey().getX() >= 25)
+            .count();
+        assertTrue(narrow > 0, "diagonal approach must pave before STEP");
+        assertTrue(wide > narrow, "diagonal after STEP must pave a wider footprint");
+    }
+
+    /** VCSC03: reversed LOOP integer seam — same column ownership as forward storage. */
+    @Test
+    void reverseLoopIntegerSeam_assignsColumnsOnEachSide() {
+        // Edge stored end→start (60→0); design entry remains geometric origin (0,0).
+        Fixture fixture = straight(true, VariableCrossSectionTransitionMode.STEP,
+            List.of(StationCrossSection.at(100, sectionWithWidth(14))));
+        Road road = fixture.network.getRoadForEdge(fixture.edge);
+        road.setTopologyMode(RoadTopologyMode.LOOP);
+        var origin = fixture.network.getNode(road.getDesignEntryNodeId());
+        var far = fixture.network.getNode(
+            fixture.edge.getStartNodeId().equals(origin.getId())
+                ? fixture.edge.getEndNodeId()
+                : fixture.edge.getStartNodeId());
+        var b = fixture.network.createNode(new Vec2d(60, 40));
+        var c = fixture.network.createNode(new Vec2d(0, 40));
+        fixture.network.createEdge(far.getId(), b.getId(),
+            List.of(far.getPosition(), b.getPosition()), road.getId());
+        fixture.network.createEdge(b.getId(), c.getId(), List.of(b.getPosition(), c.getPosition()), road.getId());
+        fixture.network.createEdge(c.getId(), origin.getId(),
+            List.of(c.getPosition(), origin.getPosition()), road.getId());
+        // Reversed edge geometry local 0 is at x=60; seam at world x=30 → local 30.
+        road.setLoopSeam(RoadLoopSeam.onSegment(new Vec2d(30, 0), fixture.edge.getId(), 0.5));
+
+        var result = fixture.generate();
+        // World columns (not geometry-local indices): west of seam stays wide, on/after is base.
+        assertWidth(result, 29, 14);
+        assertWidth(result, 30, 6);
+        assertWidth(result, 31, 6);
+    }
+
+    /** VCSC03: STEP seam changes width, shoulder and material together. */
+    @Test
+    void stepSeam_changesWidthShoulderAndMaterialTogether() {
+        RoadCrossSection wide = withSidewalk(14, 2, "minecraft:bricks");
+        wide.getShoulder().setEnabled(true);
+        wide.getShoulder().setWidth(2);
+        wide.getShoulder().setMaterial("minecraft:andesite");
+        wide.getCarriageway().setMaterial("minecraft:smooth_stone");
+        RoadCrossSection narrow = withSidewalk(6, 1, "minecraft:stone");
+        narrow.getShoulder().setEnabled(true);
+        narrow.getShoulder().setWidth(1);
+        narrow.getShoulder().setMaterial("minecraft:cobblestone");
+        narrow.getCarriageway().setMaterial("minecraft:gravel");
+        Fixture road = straight(false, VariableCrossSectionTransitionMode.STEP,
+            List.of(StationCrossSection.at(25, wide), StationCrossSection.at(40, narrow)));
+        var result = road.generate();
+        assertWidth(result, 24, 6);
+        assertWidth(result, 25, 14);
+        assertWidth(result, 40, 6);
+        assertEquals(Set.of("minecraft:andesite"), materialsAt(result, 25, RoadSolidLayer.SHOULDER));
+        assertEquals(Set.of("minecraft:cobblestone"), materialsAt(result, 40, RoadSolidLayer.SHOULDER));
+        assertEquals(Set.of("minecraft:bricks"), materialsAt(result, 25, RoadSolidLayer.SIDEWALK));
+        assertEquals(Set.of("minecraft:stone"), materialsAt(result, 40, RoadSolidLayer.SIDEWALK));
+        assertEquals(4, columnsAt(result, 25, RoadSolidLayer.SIDEWALK).size());
+        assertEquals(2, columnsAt(result, 40, RoadSolidLayer.SIDEWALK).size());
+        assertEquals(4, columnsAt(result, 25, RoadSolidLayer.SHOULDER).size());
+        assertEquals(2, columnsAt(result, 40, RoadSolidLayer.SHOULDER).size());
+    }
+
     @Test
     void stepEnterEventsAreProducedBeforeLeave() {
         Fixture fixture = straight(false, VariableCrossSectionTransitionMode.STEP,
@@ -231,6 +323,60 @@ class VariableCrossSectionGenerationTest {
                 new FlatTerrainSampler(64), null);
         assertTrue(outcome.isFailed() || outcome.isSkipped(),
             "illegal VCS must not succeed construction");
+    }
+
+    /** Illegal VCS fails its edge/junction but must not poison a separate valid road. */
+    @Test
+    void illegalVariableSection_skipsOwnJunction_keepsNeighborRoad() {
+        var config = new RoadSystemConfig("illegal-isolation");
+        config.setRoadWidth(6);
+        config.setIncludeShoulder(false);
+        config.setIncludeSidewalk(false);
+        config.setIncludeSlopeBatter(false);
+        config.setPathSampleDistance(5.0);
+
+        RoadNetwork network = new RoadNetwork();
+        RoadNode jBad = network.createNode(new Vec2d(0, 0));
+        jBad.setManualElevation(64.0);
+        RoadNode badWest = network.createNode(new Vec2d(-30, 0));
+        RoadNode badEast = network.createNode(new Vec2d(30, 0));
+        Road bad = network.createRoad("bad");
+        bad.setWidth(6);
+        bad.setVariableCrossSections(new RoadVariableCrossSections(List.of(
+            StationCrossSection.at(15, sectionWithWidth(14)),
+            StationCrossSection.at(15, sectionWithWidth(6))
+        ), VariableCrossSectionTransitionMode.STEP));
+        RoadEdge badWestEdge = network.createEdge(
+            badWest.getId(), jBad.getId(),
+            List.of(badWest.getPosition(), jBad.getPosition()), bad.getId());
+        network.createEdge(
+            jBad.getId(), badEast.getId(),
+            List.of(jBad.getPosition(), badEast.getPosition()), bad.getId());
+
+        RoadNode goodA = network.createNode(new Vec2d(0, 40));
+        RoadNode goodB = network.createNode(new Vec2d(40, 40));
+        Road good = network.createRoad("good");
+        good.setWidth(8);
+        RoadEdge goodEdge = network.createEdge(
+            goodA.getId(), goodB.getId(),
+            List.of(goodA.getPosition(), goodB.getPosition()), good.getId());
+
+        var generator = new RoadGenerator(config,
+            com.plot.test.world.IdentityCoordinateService.INSTANCE,
+            com.plot.infrastructure.event.block.BlockProjectionHandler.getInstance());
+        var preview = new com.plot.plugin.road.RoadNetworkGenerator(generator)
+            .generatePreview(network, new FlatTerrainSampler(64));
+
+        assertTrue(preview.networkResult().getFailedEdgeIds().contains(badWestEdge.getId())
+                || preview.edgeResults().get(badWestEdge.getId()) == null
+                || preview.edgeResults().get(badWestEdge.getId()).roadBlocks.isEmpty(),
+            "illegal edge must fail or produce no pavement");
+        assertTrue(preview.networkResult().getSkippedJunctionIds().contains(jBad.getId())
+                || !preview.networkResult().getJunctionResults().containsKey(jBad.getId()),
+            "junction attached to illegal edges should be skipped");
+        var goodResult = preview.edgeResults().get(goodEdge.getId());
+        assertTrue(goodResult != null && goodResult.roadBlocks.size() > 10,
+            "neighbor valid road must still generate");
     }
 
     @Test
