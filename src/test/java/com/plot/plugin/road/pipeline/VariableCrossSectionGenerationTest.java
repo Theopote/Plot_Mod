@@ -180,6 +180,60 @@ class VariableCrossSectionGenerationTest {
     }
 
     @Test
+    void loopIntegerSeam_assignsColumnsOnEachSide() {
+        Fixture fixture = straight(false, VariableCrossSectionTransitionMode.STEP,
+            List.of(StationCrossSection.at(100, sectionWithWidth(14))));
+        Road road = fixture.network.getRoadForEdge(fixture.edge);
+        road.setTopologyMode(RoadTopologyMode.LOOP);
+        var b = fixture.network.createNode(new Vec2d(60, 40));
+        var c = fixture.network.createNode(new Vec2d(0, 40));
+        fixture.network.createEdge(fixture.edge.getEndNodeId(), b.getId(),
+            List.of(new Vec2d(60, 0), b.getPosition()), road.getId());
+        fixture.network.createEdge(b.getId(), c.getId(), List.of(b.getPosition(), c.getPosition()), road.getId());
+        fixture.network.createEdge(c.getId(), fixture.edge.getStartNodeId(),
+            List.of(c.getPosition(), new Vec2d(0, 0)), road.getId());
+        road.setLoopSeam(RoadLoopSeam.onSegment(new Vec2d(30, 0), fixture.edge.getId(), 30.0 / 60));
+
+        var context = fixture.context();
+        assertEquals(14, context.resolve(context.sectionStationAtGeometryLocal(29)).carriagewayWidth);
+        assertEquals(6, context.resolve(context.sectionStationAtGeometryLocal(30)).carriagewayWidth);
+        assertEquals(6, context.resolve(context.sectionStationAtGeometryLocal(31)).carriagewayWidth);
+        var result = fixture.generate();
+        assertWidth(result, 29, 14);
+        assertWidth(result, 30, 6);
+        assertWidth(result, 31, 6);
+    }
+
+    @Test
+    void stepEnterEventsAreProducedBeforeLeave() {
+        Fixture fixture = straight(false, VariableCrossSectionTransitionMode.STEP,
+            List.of(StationCrossSection.at(20, sectionWithWidth(14))));
+        var context = fixture.context();
+        // ENTER densify is ownership metadata — force-sample list keeps the leave station only.
+        assertTrue(context.mandatoryGeometryLocals().stream()
+            .anyMatch(local -> Math.abs(local - 20.0) < 1e-6));
+        assertEquals(6, context.resolve(context.sectionStationAtGeometryLocal(19.99)).carriagewayWidth);
+        assertEquals(14, context.resolve(context.sectionStationAtGeometryLocal(20.0)).carriagewayWidth);
+    }
+
+    @Test
+    void invalidVariableDefinition_failsEdgeGeneration() {
+        Fixture fixture = straight(false, VariableCrossSectionTransitionMode.STEP,
+            List.of(StationCrossSection.at(20, sectionWithWidth(14)),
+                StationCrossSection.at(20, sectionWithWidth(6))));
+        assertTrue(fixture.context().isVariableInvalid());
+        var outcome = new RoadGenerator(fixture.config,
+            com.plot.test.world.IdentityCoordinateService.INSTANCE,
+            com.plot.infrastructure.event.block.BlockProjectionHandler.getInstance())
+            .generateEdgeOutcome(fixture.network, fixture.edge,
+                fixture.network.getNode(fixture.edge.getStartNodeId()),
+                fixture.network.getNode(fixture.edge.getEndNodeId()),
+                new FlatTerrainSampler(64), null);
+        assertTrue(outcome.isFailed() || outcome.isSkipped(),
+            "illegal VCS must not succeed construction");
+    }
+
+    @Test
     void unequalWidthUProducesPavingOnBothArmsAndRetainsUnobstructedShoulders() {
         var narrow = withSidewalk(6, 2, "minecraft:stone");
         narrow.getShoulder().setEnabled(true);

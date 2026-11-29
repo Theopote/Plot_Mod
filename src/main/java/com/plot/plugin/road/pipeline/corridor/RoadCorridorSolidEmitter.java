@@ -60,10 +60,11 @@ public final class RoadCorridorSolidEmitter {
 
         int bridgeThreshold = host.bridgeThreshold();
         PortalTransitionGuard portalGuard = PortalTransitionGuard.from(plan);
-        TunnelMountainProtection mountainProtection = TunnelMountainProtection.from(plan);
-        ResolvedCrossSection crossSection = ResolvedCrossSection.fromConfig(host.config());
-        int envelopeWidth = RoadCorridorWidth.gradingEnvelopeWidthBlocks(crossSection);
-        int roadHalfWidth = Math.abs(RoadDimensionUtils.maxLateralOffset(envelopeWidth));
+        TunnelMountainProtection mountainProtection = plan.mountainProtection() != null
+            ? plan.mountainProtection()
+            : TunnelMountainProtection.from(plan);
+        // Prefer local clearance envelopes; fall back to host config only when tags are absent.
+        int roadHalfWidth = localPortalSearchHalfWidth(plan, host);
         for (ColumnKey key : columns) {
             emitColumn(
                 solids,
@@ -343,5 +344,34 @@ public final class RoadCorridorSolidEmitter {
             return slope.fillSurfaceY();
         }
         return groundY;
+    }
+
+    /**
+     * Portal transition search band from local clearance envelopes on the plan.
+     * Config fallback applies only when no envelope tags exist (legacy / unit fixtures).
+     */
+    static int localPortalSearchHalfWidth(
+            RoadCorridorPlan plan, RoadCorridorPlanBuilder.PlanHost host) {
+        int maxHalf = 0;
+        if (plan != null) {
+            for (var entry : plan.clearanceEntries()) {
+                ClearanceCell cell = entry.getValue();
+                if (cell == null || cell.envelopeWidthBlocks() == null || cell.envelopeWidthBlocks() <= 0) {
+                    continue;
+                }
+                maxHalf = Math.max(
+                    maxHalf,
+                    Math.abs(RoadDimensionUtils.maxLateralOffset(cell.envelopeWidthBlocks())));
+            }
+        }
+        if (maxHalf > 0) {
+            return maxHalf;
+        }
+        if (host != null && host.config() != null) {
+            int envelope = RoadCorridorWidth.gradingEnvelopeWidthBlocks(
+                ResolvedCrossSection.fromConfig(host.config()));
+            return Math.max(1, Math.abs(RoadDimensionUtils.maxLateralOffset(envelope)));
+        }
+        return Math.max(1, RoadCorridorWidth.PORTAL_TRANSITION_CLEAR_BAND_BLOCKS);
     }
 }

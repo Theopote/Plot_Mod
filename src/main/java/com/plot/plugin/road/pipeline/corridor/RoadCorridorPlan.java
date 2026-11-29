@@ -36,9 +36,19 @@ public final class RoadCorridorPlan {
      * approval — may excavate deep cover that would otherwise stay rock-shelter protected.
      */
     private final Set<ColumnKey> localDaylightCutColumns = new HashSet<>();
+    /** Plan-stage mountain protection; SolidEmitter reuses this instead of recomputing. */
+    private TunnelMountainProtection mountainProtection;
 
     public RoadSurfaceMask surfaceMask() {
         return surfaceMask;
+    }
+
+    void attachMountainProtection(TunnelMountainProtection protection) {
+        this.mountainProtection = protection;
+    }
+
+    public TunnelMountainProtection mountainProtection() {
+        return mountainProtection;
     }
 
     void markLocalDaylightCut(ColumnKey key) {

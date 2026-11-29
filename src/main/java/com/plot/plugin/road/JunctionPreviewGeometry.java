@@ -13,6 +13,8 @@ import com.plot.plugin.road.model.RoadEdge;
 import com.plot.plugin.road.model.RoadModelUtils;
 import com.plot.plugin.road.model.RoadNetwork;
 import com.plot.plugin.road.model.RoadNode;
+import com.plot.plugin.road.model.section.ResolvedCrossSection;
+import com.plot.plugin.road.model.section.VariableCrossSectionResolver;
 import com.plot.plugin.road.station.RoadStationing;
 import com.plot.plugin.road.station.SegmentStation;
 
@@ -31,12 +33,6 @@ import java.util.function.ToDoubleFunction;
  */
 public final class JunctionPreviewGeometry {
     private JunctionPreviewGeometry() {
-    }
-
-    public static ToDoubleFunction<RoadEdge> hardSurfaceHalfWidth(
-            RoadNetwork network,
-            RoadSystemConfig config) {
-        return hardSurfaceHalfWidth(network, config, null);
     }
 
     /** When {@code junctionNodeId} is set, resolve the inlet section at the node (not edge start). */
@@ -252,8 +248,12 @@ public final class JunctionPreviewGeometry {
         if (tangent.lengthSquared() < 1e-12) {
             return;
         }
-        double halfWidth = canvasAwareHalfWidth(network, config, centerlines, coordinates)
-            .applyAsDouble(edge);
+        // Crossing station is known — resolve local section, never edge-start width.
+        ResolvedCrossSection section = VariableCrossSectionResolver.resolve(
+            network, road, station, config);
+        double halfWidthBlocks = RoadDimensionUtils.halfExtentFromCenter(
+            section.totalHardSurfaceWidthBlocks());
+        double halfWidth = scaleHalfWidthToCanvas(halfWidthBlocks, points, coordinates);
         if (halfWidth <= 1e-6) {
             return;
         }
@@ -283,14 +283,6 @@ public final class JunctionPreviewGeometry {
         Vec2d last = points.getLast();
         Vec2d prev = points.get(points.size() - 2);
         return last.subtract(prev);
-    }
-
-    private static ToDoubleFunction<RoadEdge> canvasAwareHalfWidth(
-            RoadNetwork network,
-            RoadSystemConfig config,
-            Function<RoadEdge, List<Vec2d>> centerlines,
-            ICoordinateService coordinates) {
-        return canvasAwareHalfWidth(network, config, null, centerlines, coordinates);
     }
 
     private static ToDoubleFunction<RoadEdge> canvasAwareHalfWidth(

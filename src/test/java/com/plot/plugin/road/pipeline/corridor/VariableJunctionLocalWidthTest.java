@@ -7,6 +7,7 @@ import com.plot.plugin.config.RoadSystemConfig;
 import com.plot.plugin.road.JunctionPreviewGeometry;
 import com.plot.plugin.road.RoadGenerator;
 import com.plot.plugin.road.RoadJunctionGeometry;
+import com.plot.plugin.road.RoadNetworkGenerator;
 import com.plot.plugin.road.model.Road;
 import com.plot.plugin.road.model.RoadEdge;
 import com.plot.plugin.road.model.RoadModelUtils;
@@ -27,21 +28,45 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * VCS-T10: main 6→14 meets crossroad 8; junction consumers use node/inlet local width.
+ * VCS-T10 / VCSB07: mainWest starts at 6 and is 14 at the junction — that is the distinguishing case.
  */
 class VariableJunctionLocalWidthTest {
 
     @Test
+    void mainWest_edgeStartIsNarrow_nodeWidthIsWide() {
+        Fixture fixture = crossroads();
+        assertEquals(6, edgeStartWidth(fixture, fixture.mainWest),
+            "mainWest starts west of the widen station");
+        assertEquals(14, nodeWidth(fixture, fixture.mainWest),
+            "mainWest at junction must resolve the widened section");
+        assertEquals(14, nodeWidth(fixture, fixture.mainEast));
+        assertEquals(8, nodeWidth(fixture, fixture.crossNorth));
+    }
+
+    @Test
+    void alongApproach_differsFromNodeOnWideningArm() {
+        Fixture fixture = crossroads();
+        // Far from junction (near west end): still base 6.
+        int far = RoadModelUtils.resolveCrossSectionAlongApproach(
+            fixture.network, fixture.mainWest, fixture.junction.getId(), 35.0, fixture.config)
+            .carriagewayWidth;
+        int near = RoadModelUtils.resolveCrossSectionAlongApproach(
+            fixture.network, fixture.mainWest, fixture.junction.getId(), 2.0, fixture.config)
+            .carriagewayWidth;
+        assertEquals(6, far, "35m out from junction should still be base width");
+        assertEquals(14, near, "2m out from junction should already be widened");
+    }
+
+    @Test
     void wideningMainAtJunctionUsesInletWidthNotEdgeStart() {
         Fixture fixture = crossroads();
-        ResolvedAtNode wide = inletWidth(fixture, fixture.mainEast, fixture.junction.getId());
-        ResolvedAtNode cross = inletWidth(fixture, fixture.crossNorth, fixture.junction.getId());
-        assertEquals(14, wide.width, "main inlet at junction must be widened section");
-        assertEquals(8, cross.width);
+        assertEquals(6, edgeStartWidth(fixture, fixture.mainWest));
+        assertEquals(14, nodeWidth(fixture, fixture.mainWest));
 
         ToDoubleFunction<RoadEdge> half = JunctionPreviewGeometry.hardSurfaceHalfWidth(
             fixture.network, fixture.config, fixture.junction.getId());
-        assertTrue(half.applyAsDouble(fixture.mainEast) > half.applyAsDouble(fixture.crossNorth) - 1e-6);
+        assertTrue(half.applyAsDouble(fixture.mainWest) > half.applyAsDouble(fixture.crossNorth) - 1e-6,
+            "mainWest node half-width must beat crossroad");
 
         double radius = RoadJunctionGeometry.resolveEffectiveJunctionRadius(
             List.of(fixture.mainWest, fixture.mainEast, fixture.crossNorth, fixture.crossSouth),
@@ -51,23 +76,31 @@ class VariableJunctionLocalWidthTest {
     }
 
     @Test
-    void openTerrainJunctionStillGeneratesPavement() {
+    void openTerrainJunctionNetworkGeneratesFilletPavement() {
         Fixture fixture = crossroads();
         RoadGenerator generator = new RoadGenerator(
             fixture.config,
             IdentityCoordinateService.INSTANCE,
             BlockProjectionHandler.getInstance());
-        var result = generator.generateEdge(
-            fixture.network,
-            fixture.mainEast,
-            fixture.junction,
-            fixture.east,
-            new FlatTerrainSampler(64),
-            null);
-        long roadCells = result.placementLayers.values().stream()
-            .filter(layer -> layer == RoadSolidLayer.ROAD)
+        RoadNetworkGenerator networkGenerator = new RoadNetworkGenerator(generator);
+        var preview = networkGenerator.generatePreview(fixture.network, new FlatTerrainSampler(64));
+        assertTrue(preview != null && !preview.edgeResults().isEmpty());
+
+        long roadCells = preview.edgeResults().values().stream()
+            .flatMap(result -> result.placementLayers.entrySet().stream())
+            .filter(entry -> entry.getValue() == RoadSolidLayer.ROAD)
             .count();
-        assertTrue(roadCells > 20, "widening approach must stamp pavement");
+        assertTrue(roadCells > 80, "full network preview must stamp multi-arm pavement, got " + roadCells);
+
+        // mainWest must carry both narrow and wide columns (not only the east arm).
+        var west = preview.edgeResults().get(fixture.mainWest.getId());
+        assertTrue(west != null && !west.placementLayers.isEmpty(), "mainWest must generate");
+        boolean hasNarrowBand = west.placementLayers.keySet().stream()
+            .anyMatch(pos -> pos.getX() <= -30 && Math.abs(pos.getZ()) <= 3);
+        boolean hasWideNearJunction = west.placementLayers.keySet().stream()
+            .anyMatch(pos -> pos.getX() >= -8 && pos.getX() <= -1 && Math.abs(pos.getZ()) >= 5);
+        assertTrue(hasNarrowBand, "mainWest far approach should keep narrow pavement");
+        assertTrue(hasWideNearJunction, "mainWest near junction should widen");
     }
 
     private record Fixture(
@@ -84,13 +117,13 @@ class VariableJunctionLocalWidthTest {
             RoadEdge crossSouth) {
     }
 
-    private record ResolvedAtNode(int width) {
+    private static int edgeStartWidth(Fixture fixture, RoadEdge edge) {
+        return RoadModelUtils.resolveCrossSection(fixture.network, edge, fixture.config).carriagewayWidth;
     }
 
-    private static ResolvedAtNode inletWidth(Fixture fixture, RoadEdge edge, String nodeId) {
-        return new ResolvedAtNode(
-            RoadModelUtils.resolveCrossSectionAtNode(
-                fixture.network, edge, nodeId, fixture.config).carriagewayWidth);
+    private static int nodeWidth(Fixture fixture, RoadEdge edge) {
+        return RoadModelUtils.resolveCrossSectionAtNode(
+            fixture.network, edge, fixture.junction.getId(), fixture.config).carriagewayWidth;
     }
 
     private static Fixture crossroads() {

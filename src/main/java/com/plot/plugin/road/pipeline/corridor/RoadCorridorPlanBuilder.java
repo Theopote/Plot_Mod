@@ -174,8 +174,10 @@ public final class RoadCorridorPlanBuilder {
             }
         }
         SlopeSurfaceConsolidator.apply(plan, slopeSamples, terrain);
-        // 空间保护：按各净空柱局部 envelope 扩张，Plan/Emit 共用同一结果语义
-        TunnelMountainProtection.from(plan).scrubOpenBatter(plan);
+        // Compute once: scrub with this set, then attach for SolidEmitter reuse (do not weaken).
+        TunnelMountainProtection mountainProtection = TunnelMountainProtection.from(plan);
+        mountainProtection.scrubOpenBatter(plan);
+        plan.attachMountainProtection(mountainProtection);
         SlopeEnvelopeClearancePass.apply(plan, terrain);
         // Exact polygon ownership, rather than also skipping an entire endpoint
         // length, keeps the approach pavement connected to the plaza boundary.
