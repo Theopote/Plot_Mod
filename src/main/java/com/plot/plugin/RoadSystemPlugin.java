@@ -269,10 +269,17 @@ public class RoadSystemPlugin extends Plugin implements RoadJunctionPropertyProv
     }
 
     public List<Vec2d> resolveEarthworkCorridorOutline(String edgeId, int extraMarginBlocks) {
+        return resolveEarthworkCorridorRegion(edgeId, extraMarginBlocks).outerRing();
+    }
+
+    /** Full corridor region with holes for earthwork import (replaces outer-only outline). */
+    public com.plot.core.geometry.RegionGeometry resolveEarthworkCorridorRegion(
+            String edgeId,
+            int extraMarginBlocks) {
         if (networkManager == null || config == null || edgeId == null || edgeId.isBlank()) {
-            return List.of();
+            return com.plot.core.geometry.RegionGeometry.empty();
         }
-        return RoadEarthworkCorridorResolver.resolveOutline(
+        return RoadEarthworkCorridorResolver.resolveRegion(
             networkManager.getNetwork(),
             networkManager.getNetwork().getEdge(edgeId),
             config,

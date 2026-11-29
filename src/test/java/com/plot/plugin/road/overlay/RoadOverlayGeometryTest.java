@@ -329,4 +329,30 @@ class RoadOverlayGeometryTest {
         assertTrue(geometry.closed());
         assertEquals(2, geometry.fillContours().size());
     }
+
+    /** CG-T01: open topology stays open even when endpoints are within NODE_TOLERANCE. */
+    @Test
+    void resolveRoadCorridorGeometry_openNearEndpointsStayOpen() {
+        RoadSystemConfig config = new RoadSystemConfig("road_test");
+        config.setRoadWidth(6);
+        config.setIncludeShoulder(false);
+        config.setIncludeSidewalk(false);
+        config.setIncludeSlopeBatter(false);
+
+        RoadNetwork network = new RoadNetwork();
+        Road road = network.createRoad("open-near");
+        road.setTopologyMode(RoadTopologyMode.LINEAR);
+        RoadNode a = network.createNode(new Vec2d(0, 0));
+        RoadNode b = network.createNode(new Vec2d(0.2, 0.1));
+        network.createEdge(
+            a.getId(), b.getId(),
+            List.of(new Vec2d(0, 0), new Vec2d(20, 0), new Vec2d(20, 20), new Vec2d(0.2, 0.1)),
+            road.getId());
+
+        RoadCorridorGeometry geometry = RoadOverlayGeometry.resolveRoadCorridorGeometry(
+            network, road, config, IdentityCoordinateService.INSTANCE);
+
+        assertFalse(geometry.closed());
+        assertTrue(geometry.innerHole().isEmpty());
+    }
 }

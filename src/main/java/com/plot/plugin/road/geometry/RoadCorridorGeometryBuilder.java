@@ -1,6 +1,8 @@
 package com.plot.plugin.road.geometry;
 
 import com.plot.api.geometry.Vec2d;
+import com.plot.core.geometry.RegionGeometry;
+import com.plot.core.geometry.polygon.PolygonBoolean;
 import com.plot.core.geometry.polygon.PolygonNormalizer;
 import com.plot.core.geometry.polygon.PolygonOffset;
 import com.plot.core.geometry.polygon.PolygonUtils;
@@ -16,16 +18,20 @@ public final class RoadCorridorGeometryBuilder {
     private RoadCorridorGeometryBuilder() {
     }
 
+    /**
+     * Pure-geometry convenience: infer closure from endpoint proximity only when no
+     * explicit topology flag is available.
+     */
     public static RoadCorridorGeometry build(List<Vec2d> centerline, double halfWidth) {
         return build(centerline, halfWidth, isGeometricallyClosed(centerline));
     }
 
     public static RoadCorridorGeometry build(List<Vec2d> centerline, double halfWidth, boolean closed) {
         if (centerline == null || centerline.size() < 2 || halfWidth <= 0.0) {
-            return empty(centerline, closed);
+            return empty(centerline, closed, List.of());
         }
-        boolean effectiveClosed = closed || isGeometricallyClosed(centerline);
-        if (effectiveClosed) {
+        // Honor explicit closed; do not OR with geometric proximity.
+        if (closed) {
             return buildClosed(centerline, halfWidth);
         }
         return buildOpen(centerline, halfWidth, OpenPolylineOffset.JoinStyle.MITER);
@@ -42,13 +48,11 @@ public final class RoadCorridorGeometryBuilder {
             double halfWidth,
             boolean closed) {
         if (centerline == null || centerline.size() < 2 || halfWidth <= 0.0) {
-            return empty(centerline, closed);
+            return empty(centerline, closed, List.of());
         }
-        boolean effectiveClosed = closed || isGeometricallyClosed(centerline);
-        if (effectiveClosed) {
+        if (closed) {
             return buildClosed(centerline, halfWidth);
         }
-        // 折线道路要尖角：直接 miter，不做中心线圆角 / round join
         return buildOpen(centerline, halfWidth, OpenPolylineOffset.JoinStyle.MITER, 8.0);
     }
 
@@ -64,7 +68,7 @@ public final class RoadCorridorGeometryBuilder {
                 || halfWidths == null
                 || centerline.size() < 2
                 || halfWidths.size() != centerline.size()) {
-            return empty(centerline, closed);
+            return empty(centerline, closed, List.of());
         }
         double first = halfWidths.getFirst();
         boolean uniform = true;
@@ -78,13 +82,15 @@ public final class RoadCorridorGeometryBuilder {
             }
         }
         if (uniform) {
-            // 可变宽 API 的等宽退化也应走 overlay round join，避免锐角 miter 刀尖。
             return buildForOverlay(centerline, first, closed);
         }
         if (minPositive <= 0.0) {
-            return empty(centerline, closed);
+            return empty(centerline, closed, List.of());
         }
-        return buildVariableOpen(centerline, halfWidths, closed || isGeometricallyClosed(centerline));
+        if (closed) {
+            return buildVariableClosed(centerline, halfWidths);
+        }
+        return buildVariableOpen(centerline, halfWidths, false);
     }
 
     private static RoadCorridorGeometry buildVariableOpen(
@@ -101,15 +107,14 @@ public final class RoadCorridorGeometryBuilder {
         OpenPolylineOffset.OffsetResult left = OpenPolylineOffset.offsetVariable(centerline, leftDistances);
         OpenPolylineOffset.OffsetResult right = OpenPolylineOffset.offsetVariable(centerline, rightDistances);
         if (left.points().size() < 2 || right.points().size() < 2) {
-            return empty(centerline, closed);
+            return empty(centerline, closed, List.of());
         }
         List<String> warnings = new ArrayList<>();
         warnings.addAll(left.warnings());
         warnings.addAll(right.warnings());
-        List<Vec2d> fill = new ArrayList<>(left.points().size() + right.points().size());
-        fill.addAll(left.points());
-        for (int index = right.points().size() - 1; index >= 0; index--) {
-            fill.add(right.points().get(index).copy());
+        List<Vec2d> fill = composeOpenFill(left.points(), right.points());
+        if (PolygonValidator.hasSelfIntersection(fill)) {
+            warnings.add("fill_self_intersection");
         }
         List<Vec2d> sanitized = OpenPolylineOffset.sanitizeOpenCenterline(centerline);
         return new RoadCorridorGeometry(
@@ -117,8 +122,91 @@ public final class RoadCorridorGeometryBuilder {
             left.points(),
             right.points(),
             List.of(fill),
-            closed,
+            false,
             warnings);
+    }
+
+    /**
+     * Variable-width closed corridor: periodic left/right offsets become outer/inner rings.
+     */
+    private static RoadCorridorGeometry buildVariableClosed(
+            List<Vec2d> centerline,
+            List<Double> halfWidths) {
+        List<Vec2d> ring = sanitizeClosedRing(centerline);
+        if (ring.size() < 3) {
+            return empty(centerline, true, List.of("degenerate_closed_ring"));
+        }
+        List<Double> ringHalfWidths = alignHalfWidthsToRing(centerline, halfWidths, ring);
+        if (ringHalfWidths.size() != ring.size()) {
+            return empty(ring, true, List.of("variable_closed_width_mismatch"));
+        }
+        List<Double> leftDistances = new ArrayList<>(ringHalfWidths.size());
+        List<Double> rightDistances = new ArrayList<>(ringHalfWidths.size());
+        for (double halfWidth : ringHalfWidths) {
+            double safe = Math.max(0.0, halfWidth);
+            leftDistances.add(safe);
+            rightDistances.add(-safe);
+        }
+        OpenPolylineOffset.OffsetResult left =
+            OpenPolylineOffset.offsetVariableClosed(ring, leftDistances);
+        OpenPolylineOffset.OffsetResult right =
+            OpenPolylineOffset.offsetVariableClosed(ring, rightDistances);
+        List<String> warnings = new ArrayList<>();
+        warnings.addAll(left.warnings());
+        warnings.addAll(right.warnings());
+
+        List<Vec2d> outer = PolygonNormalizer.removeDuplicateVertices(left.points());
+        List<Vec2d> inner = PolygonNormalizer.removeDuplicateVertices(right.points());
+        if (outer.size() < 3) {
+            warnings.add("closed_offset_failed");
+            return empty(ring, true, warnings);
+        }
+        if (PolygonValidator.hasSelfIntersection(outer)) {
+            warnings.add("fill_self_intersection");
+            return empty(ring, true, warnings);
+        }
+        if (inner.size() < 3
+                || PolygonValidator.hasSelfIntersection(inner)
+                || !holeInsideOuter(outer, inner)) {
+            warnings.add("inner_hole_collapsed");
+            return new RoadCorridorGeometry(
+                ring, outer, List.of(), List.of(outer), true, warnings);
+        }
+        return new RoadCorridorGeometry(
+            ring, outer, inner, List.of(outer, inner), true, warnings);
+    }
+
+    private static List<Double> alignHalfWidthsToRing(
+            List<Vec2d> centerline,
+            List<Double> halfWidths,
+            List<Vec2d> ring) {
+        if (centerline.size() == ring.size() && halfWidths.size() == ring.size()) {
+            return List.copyOf(halfWidths);
+        }
+        // Drop duplicated closing vertex width when present on input.
+        if (centerline.size() == ring.size() + 1 && halfWidths.size() == centerline.size()) {
+            return List.copyOf(halfWidths.subList(0, ring.size()));
+        }
+        if (halfWidths.size() >= ring.size()) {
+            return List.copyOf(halfWidths.subList(0, ring.size()));
+        }
+        return List.of();
+    }
+
+    private static boolean holeInsideOuter(List<Vec2d> outer, List<Vec2d> inner) {
+        if (outer == null || inner == null || outer.size() < 3 || inner.size() < 3) {
+            return false;
+        }
+        double sampleX = 0;
+        double sampleY = 0;
+        for (Vec2d p : inner) {
+            sampleX += p.x;
+            sampleY += p.y;
+        }
+        sampleX /= inner.size();
+        sampleY /= inner.size();
+        return PolygonBoolean.contains(outer, new Vec2d(sampleX, sampleY))
+            && PolygonUtils.absoluteArea(outer) > PolygonUtils.absoluteArea(inner);
     }
 
     public static boolean isGeometricallyClosed(List<Vec2d> centerline) {
@@ -129,6 +217,20 @@ public final class RoadCorridorGeometryBuilder {
             centerline.getFirst(),
             centerline.getLast(),
             RoadNetworkBuilder.NODE_TOLERANCE);
+    }
+
+    /** Convert corridor fill to a RegionGeometry (outer + optional hole). */
+    public static RegionGeometry toRegionGeometry(RoadCorridorGeometry geometry) {
+        if (geometry == null || geometry.primaryFillContour().size() < 3) {
+            return RegionGeometry.empty();
+        }
+        if (geometry.warnings().contains("fill_self_intersection")) {
+            return RegionGeometry.empty();
+        }
+        if (geometry.closed() && geometry.innerHole().size() >= 3) {
+            return RegionGeometry.of(geometry.outerContour(), List.of(geometry.innerHole()));
+        }
+        return RegionGeometry.of(geometry.primaryFillContour());
     }
 
     private static RoadCorridorGeometry buildOpen(
@@ -145,7 +247,7 @@ public final class RoadCorridorGeometryBuilder {
             double miterLimit) {
         List<Vec2d> sanitized = OpenPolylineOffset.sanitizeOpenCenterline(centerline);
         if (sanitized.size() < 2) {
-            return empty(centerline, false);
+            return empty(centerline, false, List.of());
         }
 
         double safeMiterLimit = miterLimit > 0.0 ? miterLimit : PolygonUtils.DEFAULT_MITER_LIMIT;
@@ -154,7 +256,7 @@ public final class RoadCorridorGeometryBuilder {
         OpenPolylineOffset.OffsetResult right = OpenPolylineOffset.offset(
             sanitized, -halfWidth, safeMiterLimit, joinStyle);
         if (left.points().size() < 2 || right.points().size() < 2) {
-            return empty(sanitized, false);
+            return empty(sanitized, false, List.of());
         }
 
         List<String> warnings = new ArrayList<>();
@@ -164,7 +266,6 @@ public final class RoadCorridorGeometryBuilder {
         List<Vec2d> fill = composeOpenFill(left.points(), right.points());
         if (PolygonValidator.hasSelfIntersection(fill)) {
             warnings.add("fill_self_intersection");
-            // 若填充仍自交（走廊几何自叠），渲染侧改描左右边界。
         }
 
         return new RoadCorridorGeometry(
@@ -188,7 +289,7 @@ public final class RoadCorridorGeometryBuilder {
     private static RoadCorridorGeometry buildClosed(List<Vec2d> centerline, double halfWidth) {
         List<Vec2d> ring = sanitizeClosedRing(centerline);
         if (ring.size() < 3) {
-            return empty(centerline, true);
+            return empty(centerline, true, List.of("degenerate_closed_ring"));
         }
 
         List<String> warnings = new ArrayList<>();
@@ -199,9 +300,33 @@ public final class RoadCorridorGeometryBuilder {
 
         List<Vec2d> outer = outerResult.pointsOrEmpty();
         List<Vec2d> inner = innerResult.pointsOrEmpty();
-        if (outer.size() < 3 || inner.size() < 3) {
+        if (outer.size() < 3 || !outerResult.success()) {
             warnings.add("closed_offset_failed");
-            return empty(ring, true);
+            return empty(ring, true, warnings);
+        }
+        // Shrink semantics: when half-width meets/exceeds approximate inradius, the hole
+        // cannot exist even if the offset algorithm still emits a polygon.
+        double ringArea = PolygonUtils.absoluteArea(ring);
+        double ringPerimeter = polygonPerimeter(ring);
+        double approxInradius = ringPerimeter > PolygonUtils.DEFAULT_EPSILON
+            ? (2.0 * ringArea) / ringPerimeter
+            : 0.0;
+        boolean innerCollapsed = inner.size() < 3
+            || !innerResult.success()
+            || halfWidth >= approxInradius - 1e-6
+            || PolygonValidator.hasSelfIntersection(inner)
+            || !holeInsideOuter(outer, inner)
+            || PolygonUtils.absoluteArea(inner) <= PolygonUtils.DEFAULT_EPSILON;
+        if (innerCollapsed) {
+            // Natural collapse of the inner hole — keep solid outer corridor.
+            warnings.add("inner_hole_collapsed");
+            return new RoadCorridorGeometry(
+                ring,
+                outer,
+                List.of(),
+                List.of(outer),
+                true,
+                warnings);
         }
 
         return new RoadCorridorGeometry(
@@ -211,6 +336,19 @@ public final class RoadCorridorGeometryBuilder {
             List.of(outer, inner),
             true,
             warnings);
+    }
+
+    private static double polygonPerimeter(List<Vec2d> ring) {
+        if (ring == null || ring.size() < 2) {
+            return 0.0;
+        }
+        double sum = 0.0;
+        for (int i = 0; i < ring.size(); i++) {
+            Vec2d a = ring.get(i);
+            Vec2d b = ring.get((i + 1) % ring.size());
+            sum += a.distance(b);
+        }
+        return sum;
     }
 
     static List<Vec2d> sanitizeClosedRing(List<Vec2d> centerline) {
@@ -226,7 +364,22 @@ public final class RoadCorridorGeometryBuilder {
     }
 
     private static RoadCorridorGeometry empty(List<Vec2d> centerline, boolean closed) {
-        List<Vec2d> copied = centerline == null ? List.of() : OpenPolylineOffset.sanitizeOpenCenterline(centerline);
-        return new RoadCorridorGeometry(copied, List.of(), List.of(), List.of(), closed, List.of());
+        return empty(centerline, closed, List.of());
+    }
+
+    private static RoadCorridorGeometry empty(
+            List<Vec2d> centerline,
+            boolean closed,
+            List<String> warnings) {
+        List<Vec2d> copied = centerline == null
+            ? List.of()
+            : OpenPolylineOffset.sanitizeOpenCenterline(centerline);
+        return new RoadCorridorGeometry(
+            copied,
+            List.of(),
+            List.of(),
+            List.of(),
+            closed,
+            warnings != null ? warnings : List.of());
     }
 }

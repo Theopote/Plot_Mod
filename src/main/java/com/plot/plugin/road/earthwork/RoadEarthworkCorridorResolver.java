@@ -1,19 +1,19 @@
 package com.plot.plugin.road.earthwork;
 
 import com.plot.api.geometry.Vec2d;
+import com.plot.core.geometry.RegionGeometry;
 import com.plot.plugin.config.RoadSystemConfig;
 import com.plot.plugin.road.alignment.RoadPlanGeometry;
 import com.plot.plugin.road.geometry.RoadCorridorGeometry;
 import com.plot.plugin.road.geometry.RoadCorridorGeometryBuilder;
-import com.plot.plugin.road.model.Road;
+import com.plot.plugin.road.geometry.RoadCorridorWidth;
 import com.plot.plugin.road.model.RoadEdge;
 import com.plot.plugin.road.model.RoadModelUtils;
 import com.plot.plugin.road.model.RoadNetwork;
-import com.plot.plugin.road.geometry.RoadCorridorWidth;
-import com.plot.plugin.road.model.RoadTopologyMode;
 import com.plot.plugin.road.model.section.ResolvedCrossSection;
 
 import java.util.List;
+import java.util.Objects;
 
 /**
  * 从道路几何解析土方走廊轮廓与中心线。
@@ -28,19 +28,31 @@ public final class RoadEarthworkCorridorResolver {
             RoadEdge edge,
             RoadSystemConfig config,
             int extraMarginBlocks) {
+        return resolveRegion(network, edge, config, extraMarginBlocks).outerRing();
+    }
+
+    /**
+     * Full corridor region (outer + holes). Empty when geometry is invalid or self-intersecting.
+     */
+    public static RegionGeometry resolveRegion(
+            RoadNetwork network,
+            RoadEdge edge,
+            RoadSystemConfig config,
+            int extraMarginBlocks) {
         if (network == null || edge == null || config == null) {
-            return List.of();
+            return RegionGeometry.empty();
         }
         List<Vec2d> centerline = RoadPlanGeometry.resolveEdgeCenterline(network, edge);
         if (centerline.size() < 2) {
-            return List.of();
+            return RegionGeometry.empty();
         }
         double halfWidth = resolveCorridorHalfWidth(network, edge, config, extraMarginBlocks);
         if (halfWidth <= 0.0) {
-            return List.of();
+            return RegionGeometry.empty();
         }
         boolean closed = isEdgeCorridorClosed(network, edge);
-        return buildCorridorPolygon(centerline, halfWidth, closed);
+        RoadCorridorGeometry geometry = buildCorridorGeometry(centerline, halfWidth, closed);
+        return RoadCorridorGeometryBuilder.toRegionGeometry(geometry);
     }
 
     public static List<Vec2d> resolveCenterline(RoadNetwork network, RoadEdge edge) {
@@ -76,12 +88,17 @@ public final class RoadEarthworkCorridorResolver {
         return geometry.primaryFillContour();
     }
 
-    private static boolean isEdgeCorridorClosed(RoadNetwork network, RoadEdge edge) {
-        if (network == null || edge == null || edge.getRoadId() == null) {
+    /**
+     * Edge-level closure only: a single edge is closed when it is a self-loop or its own
+     * centerline closes. Belonging to a LOOP road does not make every edge closed.
+     */
+    static boolean isEdgeCorridorClosed(RoadNetwork network, RoadEdge edge) {
+        if (network == null || edge == null) {
             return false;
         }
-        Road road = network.getRoad(edge.getRoadId());
-        if (road != null && road.getTopologyMode() == RoadTopologyMode.LOOP) {
+        String start = edge.getStartNodeId();
+        String end = edge.getEndNodeId();
+        if (start != null && Objects.equals(start, end)) {
             return true;
         }
         List<Vec2d> centerline = RoadPlanGeometry.resolveEdgeCenterline(network, edge);

@@ -1,0 +1,222 @@
+package com.plot.plugin.road.pipeline.corridor;
+
+import com.plot.api.geometry.Vec2d;
+import com.plot.core.terrain.FlatTerrainSampler;
+import com.plot.infrastructure.event.block.BlockProjectionHandler;
+import com.plot.plugin.config.RoadSystemConfig;
+import com.plot.plugin.road.RoadGenerator;
+import com.plot.plugin.road.benchmark.RoadBenchmarkHarness;
+import com.plot.plugin.road.geometry.RoadCorridorGeometry;
+import com.plot.plugin.road.model.Road;
+import com.plot.plugin.road.model.RoadNetwork;
+import com.plot.plugin.road.model.RoadNode;
+import com.plot.plugin.road.overlay.RoadOverlayGeometry;
+import com.plot.plugin.road.solid.RoadGenerationResult;
+import com.plot.plugin.road.solid.RoadSolidLayer;
+import com.plot.test.world.IdentityCoordinateService;
+import net.minecraft.util.math.BlockPos;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Stream;
+
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * CG-T09 / CG-T10: overlay corridor polygon vs final ROAD/SHOULDER columns.
+ * Measure coverage first; do not retune miter/acute unless spikes appear.
+ */
+class RoadCorridorOverlayVoxelCoverageTest {
+
+    private static final int TOLERANCE = 1;
+    private static final double MAX_MISMATCH_RATIO = 0.15;
+
+    static Stream<List<Vec2d>> centerlines() {
+        return Stream.of(
+            List.of(new Vec2d(0, 0), new Vec2d(40, 0)),
+            List.of(new Vec2d(0, 0), new Vec2d(30, 30)),
+            List.of(new Vec2d(0, 0), new Vec2d(30, 0), new Vec2d(30, 30)),
+            List.of(new Vec2d(0, 0), new Vec2d(20, 0), new Vec2d(22, 8), new Vec2d(40, 10)),
+            List.of(new Vec2d(0, 0), new Vec2d(0, 16), new Vec2d(12, 16), new Vec2d(12, 0)),
+            List.of(new Vec2d(0, 0), new Vec2d(8, 8), new Vec2d(16, 0), new Vec2d(24, -8)));
+    }
+
+    @ParameterizedTest(name = "shape-{index}")
+    @MethodSource("centerlines")
+    void overlayVsVoxel_coverageWithinIntegerTolerance(List<Vec2d> centerline) {
+        CoverageDiff diff = measure(centerline, 6);
+        assertTrue(
+            diff.mismatchRatio() <= MAX_MISMATCH_RATIO,
+            () -> "coverage mismatch too high: ratio=" + String.format("%.3f", diff.mismatchRatio())
+                + " overlayOnly=" + diff.overlayOnly()
+                + " voxelOnly=" + diff.voxelOnly()
+                + " matched=" + diff.matched()
+                + " residual overlay=" + sample(diff.overlayOnlyCells())
+                + " residual voxel=" + sample(diff.voxelOnlyCells()));
+    }
+
+    /** CG-T10: reverse path of a symmetric section should match forward coverage. */
+    @Test
+    void reversePath_symmetricCoverage() {
+        List<Vec2d> forward = List.of(new Vec2d(0, 0), new Vec2d(20, 0), new Vec2d(20, 20));
+        List<Vec2d> reverse = List.of(new Vec2d(20, 20), new Vec2d(20, 0), new Vec2d(0, 0));
+        CoverageDiff a = measure(forward, 6);
+        CoverageDiff b = measure(reverse, 6);
+        assertTrue(
+            Math.abs(a.mismatchRatio() - b.mismatchRatio()) <= 0.05,
+            "reverse path mismatch ratio should stay near forward: "
+                + a.mismatchRatio() + " vs " + b.mismatchRatio());
+        assertTrue(a.mismatchRatio() <= MAX_MISMATCH_RATIO);
+        assertTrue(b.mismatchRatio() <= MAX_MISMATCH_RATIO);
+    }
+
+    private static CoverageDiff measure(List<Vec2d> centerline, int roadWidth) {
+        RoadSystemConfig config = new RoadSystemConfig("overlay-voxel");
+        config.setRoadWidth(roadWidth);
+        config.setIncludeShoulder(false);
+        config.setIncludeSidewalk(false);
+        config.setIncludeBikeLane(false);
+        config.setIncludeSlopeBatter(false);
+
+        RoadNetwork network = new RoadNetwork();
+        Road road = network.createRoad("cov");
+        road.setWidth(roadWidth);
+        road.setIncludeSlopeBatter(false);
+        RoadNode start = network.createNode(centerline.getFirst());
+        RoadNode end = network.createNode(centerline.getLast());
+        network.createEdge(start.getId(), end.getId(), centerline, road.getId());
+
+        RoadGenerator generator = new RoadGenerator(
+            config,
+            IdentityCoordinateService.INSTANCE,
+            BlockProjectionHandler.getInstance());
+        RoadBenchmarkHarness.PreviewRun run = RoadBenchmarkHarness.generatePreview(
+            network, generator, new FlatTerrainSampler(64));
+        RoadGenerationResult edge = run.edgeResults().values().iterator().next();
+
+        RoadCorridorGeometry overlay = RoadOverlayGeometry.resolveRoadCorridorGeometry(
+            network, road, config, IdentityCoordinateService.INSTANCE, false);
+
+        Set<Long> overlayCells = rasterizeOverlay(overlay, edge);
+        Set<Long> voxelCells = rasterizeVoxel(edge);
+        return CoverageDiff.compare(overlayCells, voxelCells, TOLERANCE);
+    }
+
+    private static Set<Long> rasterizeOverlay(RoadCorridorGeometry overlay, RoadGenerationResult edge) {
+        int minX = Integer.MAX_VALUE;
+        int maxX = Integer.MIN_VALUE;
+        int minZ = Integer.MAX_VALUE;
+        int maxZ = Integer.MIN_VALUE;
+        for (BlockPos pos : edge.placementLayers.keySet()) {
+            minX = Math.min(minX, pos.getX());
+            maxX = Math.max(maxX, pos.getX());
+            minZ = Math.min(minZ, pos.getZ());
+            maxZ = Math.max(maxZ, pos.getZ());
+        }
+        minX -= 2;
+        maxX += 2;
+        minZ -= 2;
+        maxZ += 2;
+
+        Set<Long> cells = new HashSet<>();
+        for (int x = minX; x <= maxX; x++) {
+            for (int z = minZ; z <= maxZ; z++) {
+                if (RoadOverlayGeometry.containsPoint(overlay, x + 0.5, z + 0.5)) {
+                    cells.add(pack(x, z));
+                }
+            }
+        }
+        return cells;
+    }
+
+    private static Set<Long> rasterizeVoxel(RoadGenerationResult edge) {
+        Set<Long> cells = new HashSet<>();
+        for (Map.Entry<BlockPos, RoadSolidLayer> entry : edge.placementLayers.entrySet()) {
+            RoadSolidLayer layer = entry.getValue();
+            if (layer == RoadSolidLayer.ROAD || layer == RoadSolidLayer.SHOULDER) {
+                BlockPos pos = entry.getKey();
+                cells.add(pack(pos.getX(), pos.getZ()));
+            }
+        }
+        return cells;
+    }
+
+    private static long pack(int x, int z) {
+        return (((long) x) << 32) ^ (z & 0xffffffffL);
+    }
+
+    private static int unpackX(long key) {
+        return (int) (key >> 32);
+    }
+
+    private static int unpackZ(long key) {
+        return (int) key;
+    }
+
+    private static String sample(Set<Long> cells) {
+        return cells.stream()
+            .limit(8)
+            .map(key -> "(" + unpackX(key) + "," + unpackZ(key) + ")")
+            .toList()
+            .toString();
+    }
+
+    private record CoverageDiff(
+            int matched,
+            int overlayOnly,
+            int voxelOnly,
+            Set<Long> overlayOnlyCells,
+            Set<Long> voxelOnlyCells) {
+        double mismatchRatio() {
+            int total = matched + overlayOnly + voxelOnly;
+            if (total == 0) {
+                return 1.0;
+            }
+            return (overlayOnly + voxelOnly) / (double) total;
+        }
+
+        static CoverageDiff compare(Set<Long> overlay, Set<Long> voxel, int tolerance) {
+            Set<Long> overlayOnly = new HashSet<>();
+            Set<Long> voxelOnly = new HashSet<>();
+            int matched = 0;
+
+            for (long cell : overlay) {
+                if (withinTolerance(cell, voxel, tolerance)) {
+                    matched++;
+                } else {
+                    overlayOnly.add(cell);
+                }
+            }
+            for (long cell : voxel) {
+                if (!withinTolerance(cell, overlay, tolerance)) {
+                    voxelOnly.add(cell);
+                }
+            }
+            return new CoverageDiff(matched, overlayOnly.size(), voxelOnly.size(), overlayOnly, voxelOnly);
+        }
+
+        private static boolean withinTolerance(long cell, Set<Long> other, int tolerance) {
+            if (other.contains(cell)) {
+                return true;
+            }
+            int x = unpackX(cell);
+            int z = unpackZ(cell);
+            for (int dx = -tolerance; dx <= tolerance; dx++) {
+                for (int dz = -tolerance; dz <= tolerance; dz++) {
+                    if (dx == 0 && dz == 0) {
+                        continue;
+                    }
+                    if (other.contains(pack(x + dx, z + dz))) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+    }
+}

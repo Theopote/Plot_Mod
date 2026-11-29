@@ -87,6 +87,72 @@ final class OpenPolylineOffset {
         return new OffsetResult(cleaned, List.copyOf(warnings));
     }
 
+    /**
+     * Closed-ring variable offset: periodic tangents at the seam; result is a closed ring
+     * (not an open polyline fill).
+     */
+    static OffsetResult offsetVariableClosed(List<Vec2d> ring, List<Double> distances) {
+        if (ring == null
+                || distances == null
+                || ring.size() < 3
+                || distances.size() != ring.size()) {
+            return OffsetResult.empty();
+        }
+        List<Vec2d> points = new ArrayList<>(ring.size());
+        List<Double> dists = new ArrayList<>(distances.size());
+        for (int i = 0; i < ring.size(); i++) {
+            Vec2d point = ring.get(i);
+            if (point == null || !PolygonUtils.isFinite(point)) {
+                continue;
+            }
+            points.add(point.copy());
+            dists.add(distances.get(i));
+        }
+        if (points.size() < 3 || points.size() != dists.size()) {
+            return OffsetResult.empty();
+        }
+
+        List<Vec2d> output = new ArrayList<>(points.size());
+        List<String> warnings = new ArrayList<>();
+        int n = points.size();
+        for (int i = 0; i < n; i++) {
+            Vec2d tangent = tangentAtClosed(points, i);
+            double length = tangent.length();
+            if (length <= PolygonUtils.DEFAULT_EPSILON) {
+                warnings.add("degenerate_vertex_tangent");
+                output.add(points.get(i).copy());
+                continue;
+            }
+            Vec2d unit = tangent.multiply(1.0 / length);
+            Vec2d offset = PolygonUtils.leftNormal(unit).multiply(dists.get(i));
+            output.add(points.get(i).add(offset));
+        }
+        List<Vec2d> cleaned = PolygonNormalizer.removeDuplicateVertices(output);
+        if (cleaned.size() < 3) {
+            warnings.add("collapsed_closed_offset");
+            return new OffsetResult(List.of(), List.copyOf(warnings));
+        }
+        if (PolygonValidator.hasSelfIntersection(cleaned)) {
+            warnings.add("inner_self_intersection");
+        }
+        return new OffsetResult(cleaned, List.copyOf(warnings));
+    }
+
+    private static Vec2d tangentAtClosed(List<Vec2d> points, int index) {
+        int n = points.size();
+        Vec2d incoming = points.get(index).subtract(points.get((index - 1 + n) % n));
+        Vec2d outgoing = points.get((index + 1) % n).subtract(points.get(index));
+        double inLen = incoming.length();
+        double outLen = outgoing.length();
+        if (inLen <= PolygonUtils.DEFAULT_EPSILON) {
+            return outgoing;
+        }
+        if (outLen <= PolygonUtils.DEFAULT_EPSILON) {
+            return incoming;
+        }
+        return incoming.multiply(1.0 / inLen).add(outgoing.multiply(1.0 / outLen));
+    }
+
     private static Vec2d tangentAt(List<Vec2d> points, int index) {
         if (index <= 0) {
             return points.get(1).subtract(points.get(0));

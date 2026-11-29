@@ -82,8 +82,7 @@ public final class RoadOverlayGeometry {
         if (halfWidth <= 0.0) {
             return new RoadCorridorGeometry(centerline, List.of(), List.of(), List.of(), false, List.of());
         }
-        boolean closed = road.getTopologyMode() == RoadTopologyMode.LOOP
-            || RoadCorridorGeometryBuilder.isGeometricallyClosed(centerline);
+        boolean closed = road.getTopologyMode() == RoadTopologyMode.LOOP;
         return RoadCorridorGeometryBuilder.buildForOverlay(centerline, halfWidth, closed);
     }
 
@@ -112,8 +111,7 @@ public final class RoadOverlayGeometry {
                 section, config, includeSlopeBatterOverlay);
             halfWidths.add(scaleHalfWidthToCanvas(halfWidthBlocks, centerline, coordinates));
         }
-        boolean closed = road.getTopologyMode() == RoadTopologyMode.LOOP
-            || RoadCorridorGeometryBuilder.isGeometricallyClosed(centerline);
+        boolean closed = road.getTopologyMode() == RoadTopologyMode.LOOP;
         return RoadCorridorGeometryBuilder.build(centerline, halfWidths, closed);
     }
 
@@ -177,8 +175,8 @@ public final class RoadOverlayGeometry {
         if (halfWidth <= 0.0) {
             return new RoadCorridorGeometry(centerline, List.of(), List.of(), List.of(), false, List.of());
         }
-        boolean closed = isShapeTopologyClosed(path)
-            || RoadCorridorGeometryBuilder.isGeometricallyClosed(centerline);
+        // Shape topology is authoritative; do not invent closure from endpoint proximity.
+        boolean closed = isShapeTopologyClosed(path);
         return RoadCorridorGeometryBuilder.buildForOverlay(centerline, halfWidth, closed);
     }
 
@@ -361,14 +359,57 @@ public final class RoadOverlayGeometry {
     }
 
     public static boolean containsPoint(RoadCorridorGeometry geometry, double x, double y) {
-        if (geometry == null || geometry.primaryFillContour().size() < 3) {
+        if (geometry == null) {
             return false;
         }
         Vec2d point = new Vec2d(x, y);
         if (geometry.closed() && geometry.innerHole().size() >= 3) {
             return RegionGeometry.of(geometry.outerContour(), List.of(geometry.innerHole())).contains(point);
         }
+        if (geometry.closed() && geometry.outerContour().size() >= 3) {
+            return RegionGeometry.of(geometry.outerContour()).contains(point);
+        }
+        // Invalid self-intersecting fill: fall back to centerline band between left/right.
+        if (geometry.warnings().contains("fill_self_intersection")
+                || geometry.primaryFillContour().size() < 3) {
+            return containsPointInCorridorBand(geometry, point);
+        }
         return containsPoint(geometry.primaryFillContour(), x, y);
+    }
+
+    static boolean containsPointInCorridorBand(RoadCorridorGeometry geometry, Vec2d point) {
+        if (geometry == null || point == null || geometry.centerline().size() < 2) {
+            return false;
+        }
+        double halfWidth = estimateHalfWidth(geometry);
+        if (halfWidth <= 0.0) {
+            return false;
+        }
+        double minDist = Double.POSITIVE_INFINITY;
+        List<Vec2d> centerline = geometry.centerline();
+        for (int i = 0; i < centerline.size() - 1; i++) {
+            minDist = Math.min(minDist, distanceToSegment(point, centerline.get(i), centerline.get(i + 1)));
+        }
+        return minDist <= halfWidth + 1e-6;
+    }
+
+    private static double estimateHalfWidth(RoadCorridorGeometry geometry) {
+        if (geometry.leftBoundary().isEmpty() || geometry.centerline().isEmpty()) {
+            return 0.0;
+        }
+        return geometry.leftBoundary().getFirst().distance(geometry.centerline().getFirst());
+    }
+
+    private static double distanceToSegment(Vec2d point, Vec2d a, Vec2d b) {
+        double dx = b.x - a.x;
+        double dy = b.y - a.y;
+        double lenSq = dx * dx + dy * dy;
+        if (lenSq <= 1e-12) {
+            return point.distance(a);
+        }
+        double t = ((point.x - a.x) * dx + (point.y - a.y) * dy) / lenSq;
+        t = Math.clamp(t, 0.0, 1.0);
+        return point.distance(new Vec2d(a.x + t * dx, a.y + t * dy));
     }
 
     public static boolean containsPoint(List<Vec2d> polygon, double x, double y) {

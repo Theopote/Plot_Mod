@@ -352,6 +352,131 @@ class RoadCorridorGeometryBuilderTest {
         assertTrue(allPointsInsideRing(geometry.innerHole(), geometry.outerContour()));
     }
 
+    /** CG-T01: near endpoints with closed=false must stay open. */
+    @Test
+    void openRoadWithNearEndpoints_doesNotImplicitlyClose() {
+        List<Vec2d> centerline = List.of(
+            new Vec2d(0, 0),
+            new Vec2d(20, 0),
+            new Vec2d(20, 20),
+            new Vec2d(0.2, 0.1));
+        assertTrue(centerline.getFirst().distance(centerline.getLast()) < 0.5,
+            "fixture ends must be within NODE_TOLERANCE so geometric closure would fire");
+        assertTrue(RoadCorridorGeometryBuilder.isGeometricallyClosed(centerline));
+
+        RoadCorridorGeometry geometry = RoadCorridorGeometryBuilder.build(centerline, HALF_WIDTH, false);
+        assertFalse(geometry.closed());
+        assertTrue(geometry.innerHole().isEmpty());
+        assertEquals(1, geometry.fillContours().size());
+
+        // Convenience API without explicit flag may still infer closed.
+        RoadCorridorGeometry inferred = RoadCorridorGeometryBuilder.build(centerline, HALF_WIDTH);
+        assertTrue(inferred.closed());
+    }
+
+    /** CG-T03: variable-width closed corridor has outer/inner (or solid). */
+    @Test
+    void variableWidthClosedRectangle_hasOuterAndHoleOrSolid() {
+        List<Vec2d> centerline = List.of(
+            new Vec2d(0, 0),
+            new Vec2d(40, 0),
+            new Vec2d(40, 30),
+            new Vec2d(0, 30),
+            new Vec2d(0, 0));
+        List<Double> halfWidths = List.of(2.0, 4.0, 3.0, 2.5, 2.0);
+        RoadCorridorGeometry geometry = RoadCorridorGeometryBuilder.build(centerline, halfWidths, true);
+
+        assertTrue(geometry.closed());
+        assertTrue(geometry.outerContour().size() >= 3);
+        if (geometry.innerHole().size() >= 3) {
+            assertEquals(2, geometry.fillContours().size());
+            assertTrue(PolygonUtils.absoluteArea(geometry.outerContour())
+                > PolygonUtils.absoluteArea(geometry.innerHole()));
+            assertFalse(PolygonValidator.hasSelfIntersection(geometry.outerContour()));
+            assertFalse(PolygonValidator.hasSelfIntersection(geometry.innerHole()));
+        } else {
+            assertTrue(geometry.warnings().contains("inner_hole_collapsed"));
+            assertEquals(1, geometry.fillContours().size());
+        }
+    }
+
+    /** CG-T04: large half-width on small ring collapses hole but keeps solid outer. */
+    @Test
+    void smallRingLargeHalfWidth_collapsesHoleButKeepsSolidCorridor() {
+        List<Vec2d> centerline = sampleCircle(0, 0, 4, 16);
+        centerline = new ArrayList<>(centerline);
+        centerline.add(centerline.getFirst().copy());
+        RoadCorridorGeometry geometry = RoadCorridorGeometryBuilder.build(centerline, 5.0, true);
+
+        assertTrue(geometry.closed());
+        assertTrue(geometry.outerContour().size() >= 3, "outer must remain after inner collapse");
+        assertTrue(
+            geometry.warnings().contains("inner_hole_collapsed"),
+            "expected collapse warning, got warnings=" + geometry.warnings()
+                + " innerSize=" + geometry.innerHole().size()
+                + " fills=" + geometry.fillContours().size());
+        assertTrue(geometry.innerHole().isEmpty() || geometry.innerHole().size() < 3);
+        assertEquals(1, geometry.fillContours().size());
+        assertFalse(geometry.primaryFillContour().isEmpty());
+        assertFalse(PolygonValidator.hasSelfIntersection(geometry.outerContour()));
+    }
+
+    /** CG-T04 hard-fail: degenerate closed ring keeps warnings on empty geometry. */
+    @Test
+    void degenerateClosedRing_preservesFailureWarnings() {
+        List<Vec2d> centerline = List.of(
+            new Vec2d(0, 0),
+            new Vec2d(1e-9, 0),
+            new Vec2d(2e-9, 0),
+            new Vec2d(0, 0));
+        RoadCorridorGeometry geometry = RoadCorridorGeometryBuilder.build(centerline, HALF_WIDTH, true);
+        assertTrue(geometry.closed());
+        assertTrue(geometry.outerContour().isEmpty());
+        assertFalse(geometry.warnings().isEmpty(), "hard failure must retain warning list");
+    }
+
+    /** CG-T07: self-intersecting fill is rejected for earthwork and falls back for hit-test. */
+    @Test
+    void selfIntersectingFill_rejectedForRegionAndUsesBandHitTest() {
+        List<Vec2d> centerline = List.of(new Vec2d(0, 0), new Vec2d(20, 0));
+        List<Vec2d> left = List.of(new Vec2d(0, 3), new Vec2d(20, 3));
+        List<Vec2d> right = List.of(new Vec2d(0, -3), new Vec2d(20, -3));
+        // Bow-tie fill that would be invalid for earthwork export.
+        List<Vec2d> bowTie = List.of(
+            new Vec2d(0, 3),
+            new Vec2d(20, -3),
+            new Vec2d(20, 3),
+            new Vec2d(0, -3));
+        RoadCorridorGeometry geometry = new RoadCorridorGeometry(
+            centerline, left, right, List.of(bowTie), false, List.of("fill_self_intersection"));
+
+        assertTrue(RoadCorridorGeometryBuilder.toRegionGeometry(geometry).isEmpty());
+        assertTrue(com.plot.plugin.road.overlay.RoadOverlayGeometry.containsPoint(geometry, 10, 0));
+        assertTrue(com.plot.plugin.road.overlay.RoadOverlayGeometry.containsPoint(geometry, 10, 2.5));
+        assertFalse(com.plot.plugin.road.overlay.RoadOverlayGeometry.containsPoint(geometry, 10, 5));
+    }
+
+    /** CG-T08: S-curve left/right stay on opposite sides of the tangent. */
+    @Test
+    void sCurve_leftRightOrientationConsistent() {
+        List<Vec2d> centerline = List.of(
+            new Vec2d(0, 0),
+            new Vec2d(5, 5),
+            new Vec2d(10, 0),
+            new Vec2d(15, -5));
+        RoadCorridorGeometry geometry = RoadCorridorGeometryBuilder.build(centerline, HALF_WIDTH, false);
+        assertFalse(geometry.closed());
+        int leftSign = sideSign(centerline.get(0), centerline.get(1), geometry.leftBoundary().getFirst());
+        int rightSign = sideSign(centerline.get(0), centerline.get(1), geometry.rightBoundary().getFirst());
+        assertTrue(leftSign != 0 && rightSign != 0 && leftSign == -rightSign,
+            "left and right must be opposite sides of the first segment");
+    }
+
+    private static int sideSign(Vec2d a, Vec2d b, Vec2d p) {
+        double cross = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+        return cross > 1e-6 ? 1 : cross < -1e-6 ? -1 : 0;
+    }
+
     private static List<Vec2d> sampleCircle(double cx, double cy, double radius, int segments) {
         List<Vec2d> points = new ArrayList<>();
         for (int i = 0; i < segments; i++) {

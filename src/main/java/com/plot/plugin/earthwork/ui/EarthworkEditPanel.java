@@ -1078,15 +1078,16 @@ public final class EarthworkEditPanel {
         if (!(plugin instanceof RoadSystemPlugin roadPlugin)) {
             return;
         }
-        List<Vec2d> outline = roadPlugin.resolveEarthworkCorridorOutline(
+        com.plot.core.geometry.RegionGeometry region = roadPlugin.resolveEarthworkCorridorRegion(
             zone.getRoadEdgeRef(),
             zone.getDesignSurface().getWorkingMarginBlocks());
-        if (outline.size() < 3) {
+        if (region == null || region.isEmpty() || region.outerRing().size() < 3) {
             ctx.setProjectStatus(PlotI18n.tr("plugin.earthwork.import_corridor_failed"));
             return;
         }
         ctx.projectHistory().push(ctx.project());
-        zone.setOuterPoints(outline);
+        // Replace entire geometry (outer + holes); do not leave stale holes from withOuterRing.
+        zone.setGeometry(region);
         ctx.setProjectStatus(PlotI18n.tr("plugin.earthwork.import_corridor_success"));
         ctx.invalidatePreview();
     }
