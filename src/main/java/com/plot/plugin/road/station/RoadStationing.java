@@ -479,15 +479,17 @@ public final class RoadStationing {
             Road road,
             RoadEdge edge,
             String nodeId) {
-        Optional<OrientedRoadSegment> oriented = orientedSegment(network, road, edge.getId());
-        if (oriented.isEmpty()) {
+        if (edge == null) {
             return OptionalDouble.empty();
         }
-        OptionalDouble station = oriented.get().roadStationAtNode(nodeId);
-        if (station.isEmpty()) {
-            return OptionalDouble.empty();
+        // LOOP interior seams split one edge into multiple slices — never only the first.
+        for (OrientedRoadSegment oriented : orientedSegmentsForEdge(network, road, edge.getId())) {
+            OptionalDouble station = oriented.roadStationAtNode(nodeId);
+            if (station.isPresent()) {
+                return OptionalDouble.of(toCanonicalChainage(network, road, station.getAsDouble()));
+            }
         }
-        return OptionalDouble.of(toCanonicalChainage(network, road, station.getAsDouble()));
+        return OptionalDouble.empty();
     }
 
     /**

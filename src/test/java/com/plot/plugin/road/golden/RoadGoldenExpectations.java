@@ -50,9 +50,9 @@ public final class RoadGoldenExpectations {
     public static final RoadGoldenMetrics R10 = new RoadGoldenMetrics(
         217, 0, 0, 0, 248, 0, 0, 0, 0, 465, 1, 0, List.of());
 
-    // 立交：保留隧道顶衬砌/承重层后，下层净空不再把洞顶当可挖土体灌空气。
+    // 立交：固定世界端点容差后桥面体素数略减（不再随长线段 5% 外扩进口投影）。
     public static final RoadGoldenMetrics R11 = new RoadGoldenMetrics(
-        420, 0, 0, 0, 234, 0, 0, 0, 0, 699, 1, 0, List.of());
+        420, 0, 0, 0, 227, 0, 0, 0, 0, 692, 1, 0, List.of());
 
     public static final RoadGoldenMetrics R12 = new RoadGoldenMetrics(
         370, 0, 0, 0, 0, 0, 0, 0, 0, 334, 0, 0, List.of());

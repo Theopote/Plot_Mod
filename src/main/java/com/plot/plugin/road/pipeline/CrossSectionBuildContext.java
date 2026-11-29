@@ -161,9 +161,10 @@ public final class CrossSectionBuildContext {
             return fixed(start);
         }
         var lampPlacement = road.getCrossSection().getStreetFurniture().getRoadLampPlacement();
-        // Bind slices when station-domain matters: VCS, lamps, facilities, or LOOP.
-        boolean needsStations = requiresStationBinding(road, lampPlacement);
-        List<OrientedRoadSegment> orientations = needsStations && RoadStationing.isStationable(network, road)
+        // Always bind design-direction slices when the road is stationable so ordinary
+        // LINEAR edges keep chain-aware left/right (even without VCS / lamps / LOOP).
+        // Station fail-closed NaN still gated by requiresStationBinding() separately.
+        List<OrientedRoadSegment> orientations = RoadStationing.isStationable(network, road)
             ? RoadStationing.orientedSegmentsForEdge(network, road, edge.getId())
             : List.of();
         return new CrossSectionBuildContext(start, network, road, orientations, config,

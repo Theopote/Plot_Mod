@@ -817,7 +817,7 @@ public class RoadJunctionGenerator {
                     edges, safeEdgeResults, centerlines,
                     tunnelClearHeight, tunnelCavityCap, elevatedClearCap,
                     tunnelLiningThickness, tunnelThreshold);
-                boolean stamped = JunctionCrossSectionFill.fillCell(
+                var stampedLayer = JunctionCrossSectionFill.fillCellResult(
                     blocks.getSolids(),
                     point,
                     junctionY,
@@ -834,12 +834,10 @@ public class RoadJunctionGenerator {
                     fillMaterialId,
                     columnMaxClearY,
                     surfaceY, centerlines);
-                if (stamped) {
+                if (stampedLayer.isPresent()) {
                     surfaceMask.markStamped(columnKey);
-                    RoadSolidLayer surfaceLayer = JunctionCrossSectionFill.resolveSurfaceLayer(
-                        point, node.getId(), edges, network, generator.getConfig(), unitsPerBlock, centerlines);
                     BlockPos surfacePos = JunctionCrossSectionFill.surfaceBlockPos(point, surfaceY, materials);
-                    surfaceExpectations.add(new JunctionSurfaceExpectation(surfacePos, surfaceLayer));
+                    surfaceExpectations.add(new JunctionSurfaceExpectation(surfacePos, stampedLayer.get()));
                 } else if (clearancePolygon != null && clearancePolygon.size() >= 3) {
                     unresolvedClearance++;
                 }

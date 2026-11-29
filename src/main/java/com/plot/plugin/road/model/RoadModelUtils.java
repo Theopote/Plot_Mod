@@ -60,6 +60,9 @@ public final class RoadModelUtils {
 
     /**
      * 自路口节点沿进口向外 {@code alongCanvas}（画布距离）处的横断面。
+     * Converts to edge geometry-local then uses
+     * {@link com.plot.plugin.road.station.RoadStationing#resolveCanonicalStationAtEdgeLocal}
+     * so LOOP interior seams pick the correct traversal slice.
      */
     public static ResolvedCrossSection resolveCrossSectionAlongApproach(
             RoadNetwork network,
@@ -77,21 +80,23 @@ public final class RoadModelUtils {
                 || nodeId == null) {
             return resolveCrossSection(network, edge, defaults);
         }
-        java.util.OptionalDouble nodeStation =
-            com.plot.plugin.road.station.RoadStationing.stationAtNode(network, road, edge, nodeId);
-        if (nodeStation.isEmpty()) {
+        double along = Math.max(0.0, alongCanvas);
+        double geometryLocal;
+        if (nodeId.equals(edge.getStartNodeId())) {
+            geometryLocal = along;
+        } else if (nodeId.equals(edge.getEndNodeId())) {
+            geometryLocal = Math.max(0.0, edge.getLength() - along);
+        } else {
             return resolveCrossSection(network, edge, defaults);
         }
-        boolean outwardIncreases = com.plot.plugin.road.RoadJunctionGeometry.outwardIncreasesStation(
-            network, road, edge, nodeId);
-        double baseInstance = com.plot.plugin.road.station.RoadStationing.toInstanceChainage(
-            network, road, nodeStation.getAsDouble());
-        double along = Math.max(0.0, alongCanvas);
-        double instanceStation = outwardIncreases ? baseInstance + along : baseInstance - along;
-        double station = com.plot.plugin.road.station.RoadStationing.toCanonicalChainage(
-            network, road, Math.max(0.0, instanceStation));
+        java.util.OptionalDouble station =
+            com.plot.plugin.road.station.RoadStationing.resolveCanonicalStationAtEdgeLocal(
+                network, road, edge.getId(), geometryLocal);
+        if (station.isEmpty()) {
+            return resolveCrossSection(network, edge, defaults);
+        }
         return com.plot.plugin.road.model.section.VariableCrossSectionResolver.resolve(
-            network, road, station, defaults);
+            network, road, station.getAsDouble(), defaults);
     }
 
     public static RoadCrossSection resolveCrossSectionTemplate(
