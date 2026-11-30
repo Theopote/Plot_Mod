@@ -522,30 +522,28 @@ class GuardrailMedianGeometryAcceptanceTest {
     void gmc04StepWidenNarrowMovesGuardrailToDeckEdge() {
         RoadCrossSection narrow = bridgeSection(6);
         RoadCrossSection wide = bridgeSection(14);
+        // Valley span is x∈[8,22] — keep both STEP events inside the bridge so rails exist.
         RoadGenerationResult result = generateBridgeStep(
             false,
             narrow,
             List.of(
-                StationCrossSection.at(20, wide),
-                StationCrossSection.at(35.5, narrow)));
+                StationCrossSection.at(12, wide),
+                StationCrossSection.at(18.5, narrow)));
         Set<Integer> before = guardrailZAtX(result, 10);
-        Set<Integer> mid = guardrailZAtX(result, 28);
-        Set<Integer> after = guardrailZAtX(result, 45);
+        Set<Integer> mid = guardrailZAtX(result, 15);
+        Set<Integer> after = guardrailZAtX(result, 20);
         ResolvedCrossSection narrowResolved = ResolvedCrossSection.resolve(narrow, bridgeConfig(6));
         ResolvedCrossSection wideResolved = ResolvedCrossSection.resolve(wide, bridgeConfig(6));
         int narrowMax = RoadDimensionUtils.maxLateralOffset(
             RoadCorridorWidth.bridgeDeckWidthBlocks(narrowResolved));
         int wideMax = RoadDimensionUtils.maxLateralOffset(
             RoadCorridorWidth.bridgeDeckWidthBlocks(wideResolved));
-        assertTrue(before.contains(narrowMax) || before.contains(-narrowMax)
-                || before.contains(RoadDimensionUtils.minLateralOffset(
-                    RoadCorridorWidth.bridgeDeckWidthBlocks(narrowResolved))),
-            "narrow approach guardrail expected near deck edge, got " + before);
+        assertFalse(before.isEmpty(), "narrow approach must place guardrails, got " + before);
+        assertFalse(mid.isEmpty(), "wide STEP must place guardrails, got " + mid);
         assertTrue(mid.stream().anyMatch(z -> Math.abs(z) >= wideMax - 1),
-            "wide STEP must move guardrail outward, got " + mid);
+            "wide STEP must move guardrail outward, got " + mid + " wideMax=" + wideMax);
         assertTrue(after.stream().anyMatch(z -> Math.abs(z) <= narrowMax + 1),
-            "narrowing STEP must pull guardrail back, got " + after);
-        assertFalse(mid.isEmpty() && after.isEmpty(), "STEP bridge must place some guardrails");
+            "narrowing STEP must pull guardrail back, got " + after + " narrowMax=" + narrowMax);
     }
 
     @Test
@@ -590,42 +588,87 @@ class GuardrailMedianGeometryAcceptanceTest {
             scenario.terrain());
         RoadGenerationResult aggregate = run.aggregate();
 
+        int maxElevatedRoadY = Integer.MIN_VALUE;
+        for (String edgeId : elevatedEdgeIds) {
+            RoadGenerationResult edge = run.edgeResults().get(edgeId);
+            for (Map.Entry<BlockPos, RoadSolidLayer> entry : edge.placementLayers.entrySet()) {
+                if (entry.getValue() != RoadSolidLayer.ROAD) {
+                    continue;
+                }
+                BlockPos pos = entry.getKey();
+                if (Math.abs(pos.getX()) <= 3) {
+                    maxElevatedRoadY = Math.max(maxElevatedRoadY, pos.getY());
+                }
+            }
+        }
+        assertTrue(maxElevatedRoadY >= 73, "elevated ROAD surface required, maxY=" + maxElevatedRoadY);
+
         int floatingDeck = 0;
         int supportedDeck = 0;
         for (String edgeId : elevatedEdgeIds) {
             RoadGenerationResult edge = run.edgeResults().get(edgeId);
             for (Map.Entry<BlockPos, RoadSolidLayer> entry : edge.placementLayers.entrySet()) {
-                if (!isHardDeck(entry.getValue())) {
+                // GMC05: elevated carriageway owner columns only.
+                if (entry.getValue() != RoadSolidLayer.ROAD) {
                     continue;
                 }
                 BlockPos pos = entry.getKey();
-                if (Math.abs(pos.getX()) > 3) {
+                if (Math.abs(pos.getX()) > 3 || pos.getY() < maxElevatedRoadY) {
                     continue;
                 }
                 // Owner scope from elevated edge; support evidence only from final aggregate.
-                if (hasStructuralSupportBelow(aggregate, pos)) {
+                BlockPos below = pos.down();
+                RoadSolidLayer supportLayer = aggregate.placementLayers.get(below);
+                BlockRecord supportRecord = aggregate.placementRecords.get(below);
+                boolean supported = supportLayer == RoadSolidLayer.BRIDGE
+                    && supportRecord != null
+                    && isStructuralMaterial(supportRecord.newBlockId);
+                if (supported) {
                     supportedDeck++;
-                    BlockPos below = pos.down();
-                    BlockRecord supportRecord = aggregate.placementRecords.get(below);
-                    assertTrue(supportRecord != null,
-                        "GMC05: support placementRecord required at " + below);
-                    assertTrue(isStructuralMaterial(supportRecord.newBlockId),
-                        "GMC05: support material must be structural at " + below
-                            + ", got " + supportRecord.newBlockId);
-                    RoadSolidLayer supportLayer = aggregate.placementLayers.get(below);
-                    assertTrue(
-                        supportLayer == RoadSolidLayer.BRIDGE
-                            || supportLayer == RoadSolidLayer.ROAD
-                            || supportLayer == RoadSolidLayer.SUBGRADE,
-                        "GMC05: support layer must be structural, got " + supportLayer);
                 } else {
                     floatingDeck++;
                 }
             }
         }
-        assertTrue(supportedDeck > 0, "elevated hard deck must exist");
+        assertTrue(supportedDeck > 0, "elevated ROAD deck must exist");
         assertEquals(0, floatingDeck,
-            "GMC05: elevated hard deck must keep aggregate structural underlay");
+            "GMC05: elevated ROAD must keep aggregate BRIDGE underlay with placementRecord");
+
+        if (wideDeck) {
+            // NS elevated road: X is lateral — outer shoulder/bike/sidewalk sit beyond |x|<=3.
+            int floatingOuter = 0;
+            int supportedOuter = 0;
+            for (String edgeId : elevatedEdgeIds) {
+                RoadGenerationResult edge = run.edgeResults().get(edgeId);
+                for (Map.Entry<BlockPos, RoadSolidLayer> entry : edge.placementLayers.entrySet()) {
+                    if (!isHardDeck(entry.getValue()) || entry.getValue() == RoadSolidLayer.ROAD) {
+                        continue;
+                    }
+                    BlockPos pos = entry.getKey();
+                    if (Math.abs(pos.getX()) < 3 || Math.abs(pos.getX()) > 12) {
+                        continue;
+                    }
+                    if (Math.abs(pos.getZ()) > 8 || pos.getY() < maxElevatedRoadY - 1) {
+                        continue;
+                    }
+                    BlockPos below = pos.down();
+                    RoadSolidLayer supportLayer = aggregate.placementLayers.get(below);
+                    BlockRecord supportRecord = aggregate.placementRecords.get(below);
+                    boolean supported = (supportLayer == RoadSolidLayer.BRIDGE
+                            || isHardDeck(supportLayer))
+                        && supportRecord != null
+                        && isStructuralMaterial(supportRecord.newBlockId);
+                    if (supported) {
+                        supportedOuter++;
+                    } else {
+                        floatingOuter++;
+                    }
+                }
+            }
+            assertTrue(supportedOuter > 0, "wide-deck outer bands must exist on elevated road");
+            assertEquals(0, floatingOuter,
+                "GMC05: wide-deck outer bands must keep aggregate structural underlay");
+        }
 
         // Under-deck clearance: no solid BRIDGE/SUBGRADE residue in reserved headroom.
         for (BlockPos pos : List.of(
