@@ -281,7 +281,7 @@ public final class RoadSurfacePlacementPass {
         return JunctionTerrainClearance.ELEVATED_DECK_SUPPORT_BLOCK;
     }
 
-    static boolean isTerrainResidueBlock(String blockId) {
+    public static boolean isTerrainResidueBlock(String blockId) {
         if (blockId == null || blockId.isBlank() || "minecraft:air".equals(blockId)) {
             return true;
         }

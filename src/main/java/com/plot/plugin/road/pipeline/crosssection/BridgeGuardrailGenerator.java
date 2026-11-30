@@ -221,49 +221,69 @@ public final class BridgeGuardrailGenerator {
         }
         Vec2d lastEdge = null;
         int lastY = Integer.MIN_VALUE;
-        boolean leftDeck = false;
+        DeckRayOutcome leave = DeckRayOutcome.STILL_ON_DECK;
         for (int step = 0; step <= searchSteps; step++) {
             Vec2d point = center.add(outward.multiply(step * scale));
             BlockPos column = host.canvasToBlockPos(point);
             ColumnKey key = new ColumnKey(column.getX(), column.getZ());
             SurfaceCell cell = corridorPlan.surfaceMask().get(key);
             ClearanceCell clearance = corridorPlan.clearanceCell(key);
-            boolean validDeck = isValidBridgeDeckColumn(cell, clearance, designDeckY);
-            if (!validDeck) {
-                if (lastEdge != null) {
-                    // GMB01: next column left the deck — previous cell is a confirmed edge.
-                    leftDeck = true;
-                    break;
-                }
-                // Do not leap across empty/foreign pavement before the first hit on this ray.
-                if (step > 0) {
-                    break;
-                }
+            DeckColumnKind kind = classifyDeckColumn(cell, clearance, designDeckY);
+            if (kind == DeckColumnKind.VALID_DECK) {
+                lastEdge = point;
+                lastY = cell.surfaceY();
                 continue;
             }
-            lastEdge = point;
-            lastY = cell.surfaceY();
+            if (lastEdge != null) {
+                // GMC04: only empty outside counts as a true side edge; foreign modes skip.
+                leave = kind == DeckColumnKind.EMPTY_OUTSIDE
+                    ? DeckRayOutcome.LEFT_EMPTY
+                    : DeckRayOutcome.HIT_FOREIGN;
+                break;
+            }
+            // Do not leap across empty/foreign pavement before the first hit on this ray.
+            if (step > 0) {
+                leave = DeckRayOutcome.HIT_FOREIGN;
+                break;
+            }
         }
-        // Hitting the search cap on continuous deck is not an edge — skip rather than place interior.
-        if (!leftDeck || lastEdge == null || lastY == Integer.MIN_VALUE) {
+        if (leave != DeckRayOutcome.LEFT_EMPTY || lastEdge == null || lastY == Integer.MIN_VALUE) {
             return;
         }
         stackGuardrail(solids, lastEdge, lastY, heightBlocks, blockId);
     }
 
-    /** Hard bridge pavement near this sample's design deck Y. */
-    private static boolean isValidBridgeDeckColumn(
+    /** Ray leave outcome after leaving the last confirmed deck column. */
+    private enum DeckRayOutcome {
+        STILL_ON_DECK,
+        LEFT_EMPTY,
+        HIT_FOREIGN
+    }
+
+    private enum DeckColumnKind {
+        VALID_DECK,
+        EMPTY_OUTSIDE,
+        FOREIGN
+    }
+
+    /**
+     * GMC04: hard BRIDGE pavement near design deck Y is valid; bare empty is a true leave;
+     * OPEN / wrong-Y hard pavement / other modes are foreign (do not treat as deck edge).
+     */
+    private static DeckColumnKind classifyDeckColumn(
             SurfaceCell cell,
             ClearanceCell clearance,
             int designDeckY) {
         if (cell == null || !isHardDeckLayer(cell.layer())) {
-            return false;
+            return DeckColumnKind.EMPTY_OUTSIDE;
         }
         if (clearance != null && clearance.mode() != RoadCorridorConstructionMode.BRIDGE) {
-            return false;
+            return DeckColumnKind.FOREIGN;
         }
-        // Reject foreign overlapping decks at a different elevation on the same ray.
-        return Math.abs(cell.surfaceY() - designDeckY) <= 1;
+        if (Math.abs(cell.surfaceY() - designDeckY) > 1) {
+            return DeckColumnKind.FOREIGN;
+        }
+        return DeckColumnKind.VALID_DECK;
     }
 
     private static void stackGuardrail(

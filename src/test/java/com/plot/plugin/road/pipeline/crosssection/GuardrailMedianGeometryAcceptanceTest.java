@@ -19,6 +19,11 @@ import com.plot.plugin.road.model.RoadNode;
 import com.plot.plugin.road.model.section.CenterLineStyle;
 import com.plot.plugin.road.model.section.CrossSectionGeometryRules;
 import com.plot.plugin.road.model.section.ResolvedCrossSection;
+import com.plot.plugin.road.model.section.RoadCrossSection;
+import com.plot.plugin.road.model.section.RoadVariableCrossSections;
+import com.plot.plugin.road.model.section.StationCrossSection;
+import com.plot.plugin.road.model.section.VariableCrossSectionTransitionMode;
+import com.plot.plugin.road.pipeline.corridor.GradeSeparationBuildContext;
 import com.plot.plugin.road.pipeline.corridor.JunctionTerrainClearance;
 import com.plot.plugin.road.solid.RoadGenerationResult;
 import com.plot.plugin.road.solid.RoadSolidLayer;
@@ -31,8 +36,10 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -449,20 +456,124 @@ class GuardrailMedianGeometryAcceptanceTest {
     }
 
     @Test
+    void gmc01ProtectAllowsDeckSupportButBlocksClearanceIntrusion() {
+        List<Vec2d> polygon = List.of(
+            new Vec2d(-2, -2), new Vec2d(2, -2), new Vec2d(2, 2), new Vec2d(-2, 2));
+        // floorY = elevated pavement authority Y=76; support at 75; clearance top 74.
+        GradeSeparationBuildContext ctx = new GradeSeparationBuildContext(
+            true, List.of(new GradeSeparationBuildContext.ProtectedUnderpassZone(polygon, 76, 70)));
+        Vec2d onDeck = new Vec2d(0, 0);
+        assertFalse(
+            RoadCrossSectionBuilder.intrudesUnderpassBelowDeckSupport(ctx, onDeck, 76, 75),
+            "necessary support band under elevated authority must remain");
+        assertTrue(
+            RoadCrossSectionBuilder.intrudesUnderpassBelowDeckSupport(ctx, onDeck, 76, 73),
+            "underlay deeper than support band must be blocked");
+        assertTrue(
+            RoadCrossSectionBuilder.intrudesUnderpassBelowDeckSupport(ctx, onDeck, 73, 72),
+            "foreign surface claiming clearance Y must be blocked");
+        assertFalse(
+            RoadCrossSectionBuilder.intrudesUnderpassBelowDeckSupport(ctx, new Vec2d(10, 10), 76, 75),
+            "outside protected polygon must not trigger");
+    }
+
+    @Test
+    void gmc02StepMedianHeightDropLeavesNoTallResidue() {
+        RoadGenerationResult result = generateMedianStep(
+            false,
+            medianSection(3, CenterLineStyle.DOUBLE_SOLID, true),
+            StationCrossSection.at(20, medianSection(1, CenterLineStyle.DOUBLE_SOLID, true)));
+        assertMedianHeightAtX(result, 10, 3);
+        assertMedianHeightAtX(result, 30, 1);
+        assertFalse(hasMedianTallerThan(result, 22, 40, 1),
+            "GMC02: after STEP height drop, no residual 2+/3 stacks");
+    }
+
+    @Test
+    void gmc03StepMedianAndCenterlineOffClearsPriorStacks() {
+        RoadGenerationResult result = generateMedianStep(
+            false,
+            medianSection(3, CenterLineStyle.DOUBLE_SOLID, true),
+            StationCrossSection.at(20, medianSection(0, CenterLineStyle.NONE, false)));
+        assertMedianHeightAtX(result, 10, 3);
+        assertEquals(0, medianColumnsBetween(result, 22, 40).size(),
+            "GMC03: median+centerline off must clear columns after STEP");
+    }
+
+    @Test
+    void gmc02ReverseStorageMatchesForwardMedianBlocks() {
+        RoadCrossSection tall = medianSection(3, CenterLineStyle.DOUBLE_SOLID, true);
+        RoadCrossSection shortMedian = medianSection(1, CenterLineStyle.DOUBLE_SOLID, true);
+        RoadGenerationResult forward = generateMedianStep(
+            false, tall, StationCrossSection.at(20, shortMedian));
+        RoadGenerationResult reverse = generateMedianStep(
+            true, tall, StationCrossSection.at(20, shortMedian));
+        assertEquals(
+            medianBlockKeys(forward),
+            medianBlockKeys(reverse),
+            "GMC02: forward/reverse storage must emit identical MEDIAN BlockPos sets");
+        assertEquals(
+            medianMaterialByPos(forward),
+            medianMaterialByPos(reverse),
+            "GMC02: forward/reverse median materials must match");
+    }
+
+    @Test
+    void gmc04StepWidenNarrowMovesGuardrailToDeckEdge() {
+        RoadCrossSection narrow = bridgeSection(6);
+        RoadCrossSection wide = bridgeSection(14);
+        RoadGenerationResult result = generateBridgeStep(
+            false,
+            narrow,
+            List.of(
+                StationCrossSection.at(20, wide),
+                StationCrossSection.at(35.5, narrow)));
+        Set<Integer> before = guardrailZAtX(result, 10);
+        Set<Integer> mid = guardrailZAtX(result, 28);
+        Set<Integer> after = guardrailZAtX(result, 45);
+        ResolvedCrossSection narrowResolved = ResolvedCrossSection.resolve(narrow, bridgeConfig(6));
+        ResolvedCrossSection wideResolved = ResolvedCrossSection.resolve(wide, bridgeConfig(6));
+        int narrowMax = RoadDimensionUtils.maxLateralOffset(
+            RoadCorridorWidth.bridgeDeckWidthBlocks(narrowResolved));
+        int wideMax = RoadDimensionUtils.maxLateralOffset(
+            RoadCorridorWidth.bridgeDeckWidthBlocks(wideResolved));
+        assertTrue(before.contains(narrowMax) || before.contains(-narrowMax)
+                || before.contains(RoadDimensionUtils.minLateralOffset(
+                    RoadCorridorWidth.bridgeDeckWidthBlocks(narrowResolved))),
+            "narrow approach guardrail expected near deck edge, got " + before);
+        assertTrue(mid.stream().anyMatch(z -> Math.abs(z) >= wideMax - 1),
+            "wide STEP must move guardrail outward, got " + mid);
+        assertTrue(after.stream().anyMatch(z -> Math.abs(z) <= narrowMax + 1),
+            "narrowing STEP must pull guardrail back, got " + after);
+        assertFalse(mid.isEmpty() && after.isEmpty(), "STEP bridge must place some guardrails");
+    }
+
+    @Test
     void r08R10R11DeckUnderlaysAreStructuralAndNotOrphaned() {
         assertDeckUnderlaysStructural(RoadGoldenScenarioFactory.r08Bridge());
         assertDeckUnderlaysStructural(RoadGoldenScenarioFactory.r10WaterCrossing());
-        assertR11ElevatedDeckSupportAndClearance();
+        assertR11ElevatedDeckSupportAndClearance(false);
     }
 
-    private static void assertR11ElevatedDeckSupportAndClearance() {
+    @Test
+    void r11WideDeckAggregateSupportAndClearance() {
+        assertR11ElevatedDeckSupportAndClearance(true);
+    }
+
+    /**
+     * GMC05: edge results locate elevated owner columns; aggregate alone proves final support.
+     * {@code wideDeck} applies highway outer bands as a separate acceptance from original R11.
+     */
+    private static void assertR11ElevatedDeckSupportAndClearance(boolean wideDeck) {
         RoadGoldenScenario scenario = RoadGoldenScenarioFactory.r11GradeSeparated();
         Road elevated = scenario.network().getRoads().values().stream()
             .filter(road -> "ns".equals(road.getId()))
             .findFirst()
             .orElseThrow();
-        for (Road road : scenario.network().getRoads().values()) {
-            RoadStyleCatalog.highway().applyTo(road);
+        if (wideDeck) {
+            for (Road road : scenario.network().getRoads().values()) {
+                RoadStyleCatalog.highway().applyTo(road);
+            }
         }
         Set<String> elevatedEdgeIds = new HashSet<>();
         for (RoadEdge edge : scenario.network().getEdges().values()) {
@@ -477,6 +588,7 @@ class GuardrailMedianGeometryAcceptanceTest {
                 IdentityCoordinateService.INSTANCE,
                 BlockProjectionHandler.getInstance()),
             scenario.terrain());
+        RoadGenerationResult aggregate = run.aggregate();
 
         int floatingDeck = 0;
         int supportedDeck = 0;
@@ -490,26 +602,43 @@ class GuardrailMedianGeometryAcceptanceTest {
                 if (Math.abs(pos.getX()) > 3) {
                     continue;
                 }
-                if (hasStructuralSupportBelow(edge, pos)
-                        || hasStructuralSupportBelow(run.aggregate(), pos)) {
+                // Owner scope from elevated edge; support evidence only from final aggregate.
+                if (hasStructuralSupportBelow(aggregate, pos)) {
                     supportedDeck++;
+                    BlockPos below = pos.down();
+                    BlockRecord supportRecord = aggregate.placementRecords.get(below);
+                    assertTrue(supportRecord != null,
+                        "GMC05: support placementRecord required at " + below);
+                    assertTrue(isStructuralMaterial(supportRecord.newBlockId),
+                        "GMC05: support material must be structural at " + below
+                            + ", got " + supportRecord.newBlockId);
+                    RoadSolidLayer supportLayer = aggregate.placementLayers.get(below);
+                    assertTrue(
+                        supportLayer == RoadSolidLayer.BRIDGE
+                            || supportLayer == RoadSolidLayer.ROAD
+                            || supportLayer == RoadSolidLayer.SUBGRADE,
+                        "GMC05: support layer must be structural, got " + supportLayer);
                 } else {
                     floatingDeck++;
                 }
             }
         }
         assertTrue(supportedDeck > 0, "elevated hard deck must exist");
-        assertEquals(0, floatingDeck, "GMB07: elevated hard deck must keep structural underlay");
+        assertEquals(0, floatingDeck,
+            "GMC05: elevated hard deck must keep aggregate structural underlay");
 
-        // Known historical under-deck intrusions must stay cleared.
+        // Under-deck clearance: no solid BRIDGE/SUBGRADE residue in reserved headroom.
         for (BlockPos pos : List.of(
                 new BlockPos(0, 71, 6), new BlockPos(0, 71, 12), new BlockPos(0, 71, 18),
                 new BlockPos(0, 72, 6), new BlockPos(0, 72, 12), new BlockPos(0, 72, 18),
                 new BlockPos(0, 73, 6), new BlockPos(0, 73, 12),
                 new BlockPos(0, 74, 6))) {
-            BlockRecord record = run.aggregate().placementRecords.get(pos);
+            BlockRecord record = aggregate.placementRecords.get(pos);
+            RoadSolidLayer layer = aggregate.placementLayers.get(pos);
             assertTrue(record == null || "minecraft:air".equals(record.newBlockId),
                 "under-deck intrusion must stay cleared at " + pos);
+            assertFalse(layer == RoadSolidLayer.BRIDGE || layer == RoadSolidLayer.SUBGRADE,
+                "GMC05: clearance must not retain solid structure at " + pos + ", layer=" + layer);
         }
     }
 
@@ -570,13 +699,19 @@ class GuardrailMedianGeometryAcceptanceTest {
                 || support == RoadSolidLayer.BRIDGE
                 || support == RoadSolidLayer.SUBGRADE) {
             BlockRecord record = edge.placementRecords.get(below);
-            return record == null || isStructuralMaterial(record.newBlockId);
+            // GMC05: missing record is not evidence of structural support.
+            return record != null && isStructuralMaterial(record.newBlockId);
         }
         return false;
     }
 
     private static boolean isStructuralMaterial(String blockId) {
         if (blockId == null || blockId.isBlank() || "minecraft:air".equals(blockId)) {
+            return false;
+        }
+        // Prefer shared terrain-residue gate; keep a small fluid/plant blacklist.
+        if (com.plot.plugin.road.pipeline.corridor.RoadSurfacePlacementPass
+                .isTerrainResidueBlock(blockId)) {
             return false;
         }
         String id = blockId.toLowerCase();
@@ -587,7 +722,6 @@ class GuardrailMedianGeometryAcceptanceTest {
             || id.contains("seagrass")
             || id.contains("torch")
             || id.contains("flower")
-            || id.contains("grass")
             || id.contains("snow")
             || id.contains("carpet"));
     }
@@ -658,5 +792,164 @@ class GuardrailMedianGeometryAcceptanceTest {
 
     private static long countLayer(RoadGenerationResult edge, RoadSolidLayer layer) {
         return edge.placementLayers.values().stream().filter(layer::equals).count();
+    }
+
+    private static RoadCrossSection medianSection(
+            int height, CenterLineStyle center, boolean enableMedian) {
+        RoadCrossSection section = new RoadCrossSection();
+        section.getCarriageway().setWidth(8);
+        section.getCarriageway().setLaneCount(2);
+        section.getCarriageway().setLaneWidthAt(0, 3);
+        section.getCarriageway().setLaneWidthAt(1, 3);
+        section.getMarkings().setCenterLineStyle(center);
+        section.getMarkings().setLaneDividers(true);
+        section.getCarriageway().syncDerivedWidth(center, true, 0);
+        section.getMedian().setEnabled(enableMedian && height > 0);
+        section.getMedian().setHeight(Math.max(1, height));
+        section.getMedian().setMaterial("minecraft:stone_brick_wall");
+        section.getShoulder().setEnabled(false);
+        section.getSidewalk().setEnabled(false);
+        section.getBikeLane().setEnabled(false);
+        return section;
+    }
+
+    private static RoadCrossSection bridgeSection(int width) {
+        RoadCrossSection section = new RoadCrossSection();
+        section.getCarriageway().setWidth(width);
+        section.getShoulder().setEnabled(false);
+        section.getSidewalk().setEnabled(false);
+        section.getBikeLane().setEnabled(false);
+        section.getMedian().setEnabled(false);
+        return section;
+    }
+
+    private static RoadGenerationResult generateMedianStep(
+            boolean reversed,
+            RoadCrossSection baseline,
+            StationCrossSection... events) {
+        RoadSystemConfig config = new RoadSystemConfig("gmc-median-step");
+        config.setIncludeSlopeBatter(false);
+        config.setIncludeShoulder(false);
+        config.setIncludeSidewalk(false);
+        config.setIncludeBikeLane(false);
+        config.setPathSampleDistance(2.0);
+        RoadNetwork network = new RoadNetwork();
+        RoadNode start = network.createNode(new Vec2d(0, 0));
+        RoadNode end = network.createNode(new Vec2d(60, 0));
+        Road road = network.createRoad("median-step");
+        road.setCrossSection(baseline.copy());
+        road.setDesignEntryNodeId(start.getId());
+        road.setVariableCrossSections(new RoadVariableCrossSections(
+            List.of(events), VariableCrossSectionTransitionMode.STEP));
+        RoadNode from = reversed ? end : start;
+        RoadNode to = reversed ? start : end;
+        network.createEdge(from.getId(), to.getId(),
+            List.of(from.getPosition(), to.getPosition()), road.getId());
+        return preview(network, config, new FlatTerrainSampler(64));
+    }
+
+    private static RoadGenerationResult generateBridgeStep(
+            boolean reversed,
+            RoadCrossSection baseline,
+            List<StationCrossSection> events) {
+        RoadSystemConfig config = bridgeConfig(6);
+        config.setPathSampleDistance(2.0);
+        RoadNetwork network = new RoadNetwork();
+        RoadNode start = network.createNode(new Vec2d(0, 0));
+        RoadNode end = network.createNode(new Vec2d(60, 0));
+        Road road = network.createRoad("bridge-step");
+        road.setCrossSection(baseline.copy());
+        road.setIncludeBridgeGuardrail(true);
+        road.setDesignEntryNodeId(start.getId());
+        road.setVariableCrossSections(new RoadVariableCrossSections(
+            events, VariableCrossSectionTransitionMode.STEP));
+        RoadNode from = reversed ? end : start;
+        RoadNode to = reversed ? start : end;
+        network.createEdge(from.getId(), to.getId(),
+            List.of(from.getPosition(), to.getPosition()), road.getId());
+        return preview(network, config, valleyTerrain());
+    }
+
+    private static void assertMedianHeightAtX(RoadGenerationResult result, int x, int expectedHeight) {
+        Map<Integer, TreeSet<Integer>> byZ = new HashMap<>();
+        for (Map.Entry<BlockPos, RoadSolidLayer> entry : result.placementLayers.entrySet()) {
+            if (entry.getValue() != RoadSolidLayer.MEDIAN) {
+                continue;
+            }
+            BlockPos pos = entry.getKey();
+            if (Math.abs(pos.getX() - x) > 1) {
+                continue;
+            }
+            byZ.computeIfAbsent(pos.getZ(), ignored -> new TreeSet<>()).add(pos.getY());
+        }
+        assertFalse(byZ.isEmpty(), "median expected near x=" + x);
+        for (TreeSet<Integer> ys : byZ.values()) {
+            assertEquals(expectedHeight, ys.size(),
+                "median height near x=" + x + " expected " + expectedHeight + ", got " + ys);
+        }
+    }
+
+    private static boolean hasMedianTallerThan(
+            RoadGenerationResult result, int xMin, int xMax, int maxHeight) {
+        Map<Long, TreeSet<Integer>> columns = medianColumnsBetween(result, xMin, xMax);
+        for (TreeSet<Integer> ys : columns.values()) {
+            if (ys.size() > maxHeight) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static Map<Long, TreeSet<Integer>> medianColumnsBetween(
+            RoadGenerationResult result, int xMin, int xMax) {
+        Map<Long, TreeSet<Integer>> columns = new HashMap<>();
+        for (Map.Entry<BlockPos, RoadSolidLayer> entry : result.placementLayers.entrySet()) {
+            if (entry.getValue() != RoadSolidLayer.MEDIAN) {
+                continue;
+            }
+            BlockPos pos = entry.getKey();
+            if (pos.getX() < xMin || pos.getX() > xMax) {
+                continue;
+            }
+            long key = (((long) pos.getX()) << 32) ^ (pos.getZ() & 0xffffffffL);
+            columns.computeIfAbsent(key, ignored -> new TreeSet<>()).add(pos.getY());
+        }
+        return columns;
+    }
+
+    private static Set<String> medianBlockKeys(RoadGenerationResult result) {
+        return result.placementLayers.entrySet().stream()
+            .filter(entry -> entry.getValue() == RoadSolidLayer.MEDIAN)
+            .map(entry -> entry.getKey().getX() + "," + entry.getKey().getY() + "," + entry.getKey().getZ())
+            .collect(Collectors.toCollection(TreeSet::new));
+    }
+
+    private static Map<String, String> medianMaterialByPos(RoadGenerationResult result) {
+        Map<String, String> materials = new HashMap<>();
+        for (Map.Entry<BlockPos, RoadSolidLayer> entry : result.placementLayers.entrySet()) {
+            if (entry.getValue() != RoadSolidLayer.MEDIAN) {
+                continue;
+            }
+            BlockPos pos = entry.getKey();
+            BlockRecord record = result.placementRecords.get(pos);
+            materials.put(
+                pos.getX() + "," + pos.getY() + "," + pos.getZ(),
+                record != null ? Objects.toString(record.newBlockId, "") : "");
+        }
+        return materials;
+    }
+
+    private static Set<Integer> guardrailZAtX(RoadGenerationResult result, int x) {
+        Set<Integer> zs = new HashSet<>();
+        for (Map.Entry<BlockPos, RoadSolidLayer> entry : result.placementLayers.entrySet()) {
+            if (entry.getValue() != RoadSolidLayer.GUARDRAIL) {
+                continue;
+            }
+            BlockPos pos = entry.getKey();
+            if (Math.abs(pos.getX() - x) <= 1) {
+                zs.add(pos.getZ());
+            }
+        }
+        return zs;
     }
 }
