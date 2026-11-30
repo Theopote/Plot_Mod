@@ -67,4 +67,29 @@ class RoadVoxelRasterizerTest {
         assertEquals(5, points.size());
         assertTrue(points.stream().allMatch(p -> Math.abs(p.y - 5) < 1e-9));
     }
+
+    @Test
+    void explicitMarkingMaterialSurvivesJunctionDefaultOverride() {
+        var aggregate = new RoadGenerationResult(0);
+        var solids = new RoadSolidModel();
+        solids.add(new Vec2d(4, 0), 64, RoadSolidLayer.MARKING, "minecraft:yellow_concrete");
+        solids.add(new Vec2d(5, 0), 64, RoadSolidLayer.MARKING);
+        RoadVoxelRasterizer.flushJunctionSolids(
+            aggregate,
+            solids,
+            com.plot.test.world.IdentityCoordinateService.INSTANCE,
+            com.plot.infrastructure.event.block.BlockProjectionHandler.getInstance(),
+            "minecraft:stone",
+            "minecraft:oak_planks",
+            "minecraft:white_concrete",
+            java.util.Set.of());
+        assertEquals(
+            "minecraft:yellow_concrete",
+            aggregate.placementRecords.get(new net.minecraft.util.math.BlockPos(4, 64, 0)).newBlockId,
+            "explicit marking material must outrank junction default");
+        assertEquals(
+            "minecraft:white_concrete",
+            aggregate.placementRecords.get(new net.minecraft.util.math.BlockPos(5, 64, 0)).newBlockId,
+            "unspecified marking still uses junction default");
+    }
 }

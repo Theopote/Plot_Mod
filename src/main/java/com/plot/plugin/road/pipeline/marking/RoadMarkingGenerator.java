@@ -14,10 +14,10 @@ import com.plot.plugin.road.solid.RoadSolidModel;
 import net.minecraft.util.math.BlockPos;
 
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * Lane dividers and centerline markings（含铁路中心轨 + 轨枕）。
@@ -68,8 +68,8 @@ public final class RoadMarkingGenerator {
             MaterialResolver materialResolver,
             ColumnResolver columnResolver) {
         double scale = unitsPerBlock > 1e-9 ? unitsPerBlock : 1.0;
-        // MKB05: collect per world voxel, then decide by median canonical chainage.
-        Map<BlockPos, List<DashCandidate>> candidates = new LinkedHashMap<>();
+        // MKC05: collect per world voxel, then resolve by block-center nearest chainage.
+        Map<BlockPos, List<RoadMarkingDashResolver.Candidate>> candidates = new LinkedHashMap<>();
         RoadPathStationSampler.forEach(
             segments,
             heightInfos,
@@ -108,27 +108,18 @@ public final class RoadMarkingGenerator {
                     BlockPos voxel = resolveVoxel(columnResolver, point, placeY);
                     String blockId = pass.center() ? centerBlockId : dividerBlockId;
                     candidates.computeIfAbsent(voxel, k -> new ArrayList<>()).add(
-                        new DashCandidate(
+                        new RoadMarkingDashResolver.Candidate(
                             point, placeY, chainageBlocks, !pass.solid(), pass.center(), blockId));
                 }
             });
 
-        for (List<DashCandidate> group : candidates.values()) {
-            if (group == null || group.isEmpty()) {
+        for (Map.Entry<BlockPos, List<RoadMarkingDashResolver.Candidate>> entry : candidates.entrySet()) {
+            Optional<RoadMarkingDashResolver.Decision> decision =
+                RoadMarkingDashResolver.resolve(entry.getKey(), entry.getValue());
+            if (decision.isEmpty() || decision.get().skipAsGap()) {
                 continue;
             }
-            group.sort(Comparator.comparingDouble(DashCandidate::chainageBlocks));
-            DashCandidate median = group.get(group.size() / 2);
-            DashCandidate chosen = median;
-            for (DashCandidate candidate : group) {
-                if (candidate.center() && !candidate.dashed()) {
-                    chosen = candidate;
-                    break;
-                }
-            }
-            if (chosen.dashed() && RoadMarkingPasses.isDashedGapAtChainage(median.chainageBlocks())) {
-                continue;
-            }
+            RoadMarkingDashResolver.Candidate chosen = decision.get().chosen();
             solids.add(chosen.planPoint(), chosen.y(), RoadSolidLayer.MARKING, chosen.materialId());
         }
     }
@@ -143,15 +134,6 @@ public final class RoadMarkingGenerator {
         int x = point != null ? (int) Math.round(point.x) : 0;
         int z = point != null ? (int) Math.round(point.y) : 0;
         return new BlockPos(x, y, z);
-    }
-
-    private record DashCandidate(
-            Vec2d planPoint,
-            int y,
-            double chainageBlocks,
-            boolean dashed,
-            boolean center,
-            String materialId) {
     }
 
     /** 铁轨方块：仅接受 *rail* 材质，其它（含主题标线色）回退为普通铁轨。 */

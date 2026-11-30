@@ -723,6 +723,23 @@ class RoadJunctionMarkingGeneratorTest {
         assertEquals(expected, eastLaterals, "east stop laterals must match west (same design chain)");
     }
 
+    private static com.plot.plugin.road.solid.RoadGenerationResult approachPavementResult(
+            String edgeId, int dirX, int dirZ, int roadMin, int roadMax) {
+        var result = new com.plot.plugin.road.solid.RoadGenerationResult(0);
+        result.edgeId = edgeId;
+        for (int along = 2; along <= 14; along++) {
+            for (int lat = roadMin; lat <= roadMax; lat++) {
+                int x = dirX != 0 ? dirX * along : lat;
+                int z = dirZ != 0 ? dirZ * along : lat;
+                var pos = new net.minecraft.util.math.BlockPos(x, 64, z);
+                result.recordExpectedRoadSurface(new com.plot.plugin.road.pipeline.corridor.ExpectedRoadSurface(
+                    pos, "minecraft:stone", RoadSolidLayer.ROAD, edgeId));
+                result.placementLayers.put(pos, lat == 0 ? RoadSolidLayer.MARKING : RoadSolidLayer.ROAD);
+            }
+        }
+        return result;
+    }
+
     /** East-west stop line only: constant-X stripe, laterals along Y (exclude N/S approach stops). */
     private static java.util.TreeSet<Integer> mainArmStopLaterals(
             JunctionBlocks blocks, double minX, double maxX, int roadMax) {
@@ -737,6 +754,133 @@ class RoadJunctionMarkingGeneratorTest {
             .filter(p -> Math.abs(p.planPoint().x - stopX) < 0.75)
             .map(p -> (int) Math.round(p.planPoint().y))
             .collect(java.util.stream.Collectors.toCollection(java.util.TreeSet::new));
+    }
+
+    /** MKC01: production strict mode with empty pavement evidence yields zero markings. */
+    @Test
+    void productionStrictEmptySurfaceIndexYieldsNoMarkings() {
+        RoadSystemConfig config = new RoadSystemConfig("mkc01-empty-surface");
+        config.setRoadWidth(6);
+        RoadGenerator generator = new RoadGenerator(
+            config,
+            com.plot.test.world.IdentityCoordinateService.INSTANCE,
+            com.plot.infrastructure.event.block.BlockProjectionHandler.getInstance());
+        RoadJunctionMarkingGenerator markingGenerator = new RoadJunctionMarkingGenerator(generator);
+
+        RoadNetwork network = new RoadNetwork();
+        RoadNode junction = network.createNode(new Vec2d(0, 0));
+        RoadNode north = network.createNode(new Vec2d(0, 20));
+        RoadNode east = network.createNode(new Vec2d(20, 0));
+        RoadNode south = network.createNode(new Vec2d(0, -20));
+        Road road = network.createRoad();
+        road.setCenterLineStyle(CenterLineStyle.SINGLE_DASHED);
+        List<RoadEdge> edges = List.of(
+            network.createEdge(junction.getId(), north.getId(),
+                List.of(new Vec2d(0, 0), new Vec2d(0, 20)), road.getId()),
+            network.createEdge(junction.getId(), east.getId(),
+                List.of(new Vec2d(0, 0), new Vec2d(20, 0)), road.getId()),
+            network.createEdge(south.getId(), junction.getId(),
+                List.of(new Vec2d(0, -20), new Vec2d(0, 0)), road.getId()));
+
+        JunctionBlocks blocks = new JunctionBlocks();
+        markingGenerator.generateJunctionMarkings(
+            blocks, junction, network, edges, List.of(), 64, java.util.Map.of());
+        assertEquals(0, blocks.getSolids().count(RoadSolidLayer.MARKING),
+            "empty pavement evidence must not allow production markings");
+    }
+
+    /** MKC03: ROAD under existing MARKING remains a valid stop-line host via expectedRoadSurfaces. */
+    @Test
+    void stopLineStillCompleteWhenApproachAlreadyHasCenterMarking() {
+        RoadSystemConfig config = new RoadSystemConfig("mkc03-marking-overlay");
+        config.setRoadWidth(6);
+        RoadGenerator generator = new RoadGenerator(
+            config,
+            com.plot.test.world.IdentityCoordinateService.INSTANCE,
+            com.plot.infrastructure.event.block.BlockProjectionHandler.getInstance());
+        RoadJunctionMarkingGenerator markingGenerator = new RoadJunctionMarkingGenerator(generator);
+
+        RoadNetwork network = new RoadNetwork();
+        RoadNode junction = network.createNode(new Vec2d(0, 0));
+        junction.setStopLines(JunctionMarkingSetting.ON);
+        junction.setTurnArrows(JunctionMarkingSetting.OFF);
+        junction.setCrosswalks(JunctionMarkingSetting.OFF);
+        junction.setContinuedMarkings(JunctionMarkingSetting.OFF);
+        RoadNode north = network.createNode(new Vec2d(0, 30));
+        RoadNode east = network.createNode(new Vec2d(30, 0));
+        RoadNode south = network.createNode(new Vec2d(0, -30));
+        Road road = network.createRoad();
+        road.setWidth(6);
+        List<RoadEdge> edges = List.of(
+            network.createEdge(junction.getId(), north.getId(),
+                List.of(new Vec2d(0, 0), new Vec2d(0, 30)), road.getId()),
+            network.createEdge(junction.getId(), east.getId(),
+                List.of(new Vec2d(0, 0), new Vec2d(30, 0)), road.getId()),
+            network.createEdge(south.getId(), junction.getId(),
+                List.of(new Vec2d(0, -30), new Vec2d(0, 0)), road.getId()));
+
+        java.util.Map<String, com.plot.plugin.road.solid.RoadGenerationResult> edgeResults =
+            new java.util.LinkedHashMap<>();
+        int roadMin = RoadDimensionUtils.minLateralOffset(6);
+        int roadMax = RoadDimensionUtils.maxLateralOffset(6);
+        // North (+Z), East (+X), South (-Z) approach pavement with center MARKING overlay.
+        edgeResults.put(edges.get(0).getId(), approachPavementResult(edges.get(0).getId(), 0, 1, roadMin, roadMax));
+        edgeResults.put(edges.get(1).getId(), approachPavementResult(edges.get(1).getId(), 1, 0, roadMin, roadMax));
+        edgeResults.put(edges.get(2).getId(), approachPavementResult(edges.get(2).getId(), 0, -1, roadMin, roadMax));
+
+        JunctionBlocks blocks = new JunctionBlocks();
+        markingGenerator.generateJunctionMarkings(
+            blocks, junction, network, edges, List.of(), 64, edgeResults);
+        long stopMarks = blocks.getSolids().count(RoadSolidLayer.MARKING);
+        assertTrue(stopMarks >= (roadMax - roadMin + 1) * 2,
+            "stop lines must still cover carriageway even where center MARKING overlays ROAD");
+    }
+
+    /** MKC06: approach list permutation must not change reserved marking voxels. */
+    @Test
+    void approachOrderDoesNotChangeMarkingVoxelSet() {
+        RoadSystemConfig config = new RoadSystemConfig("mkc06-order");
+        config.setRoadWidth(8);
+        config.setIncludeSidewalk(true);
+        config.setSidewalkWidth(2);
+
+        RoadNetwork network = new RoadNetwork();
+        RoadNode junction = network.createNode(new Vec2d(0, 0));
+        RoadNode north = network.createNode(new Vec2d(0, 24));
+        RoadNode east = network.createNode(new Vec2d(24, 0));
+        RoadNode south = network.createNode(new Vec2d(0, -24));
+        Road road = network.createRoad();
+        road.setCenterLineStyle(CenterLineStyle.SINGLE_DASHED);
+        road.setIncludeSidewalk(true);
+        road.setSidewalkWidth(2);
+
+        RoadEdge eN = network.createEdge(junction.getId(), north.getId(),
+            List.of(new Vec2d(0, 0), new Vec2d(0, 24)), road.getId());
+        RoadEdge eE = network.createEdge(junction.getId(), east.getId(),
+            List.of(new Vec2d(0, 0), new Vec2d(24, 0)), road.getId());
+        RoadEdge eS = network.createEdge(south.getId(), junction.getId(),
+            List.of(new Vec2d(0, -24), new Vec2d(0, 0)), road.getId());
+
+        RoadGenerator generator = new RoadGenerator(
+            config,
+            com.plot.test.world.IdentityCoordinateService.INSTANCE,
+            com.plot.infrastructure.event.block.BlockProjectionHandler.getInstance());
+        RoadJunctionMarkingGenerator markingGenerator = new RoadJunctionMarkingGenerator(generator);
+
+        JunctionBlocks a = new JunctionBlocks();
+        markingGenerator.generateMarkings(a, junction, network, List.of(eN, eE, eS), null, 64);
+        JunctionBlocks b = new JunctionBlocks();
+        markingGenerator.generateMarkings(b, junction, network, List.of(eS, eE, eN), null, 64);
+
+        var setA = a.getSolids().primitives().stream()
+            .filter(p -> p.layer() == RoadSolidLayer.MARKING)
+            .map(p -> generator.toBlockPos(p.planPoint(), p.elevation()))
+            .collect(java.util.stream.Collectors.toCollection(java.util.TreeSet::new));
+        var setB = b.getSolids().primitives().stream()
+            .filter(p -> p.layer() == RoadSolidLayer.MARKING)
+            .map(p -> generator.toBlockPos(p.planPoint(), p.elevation()))
+            .collect(java.util.stream.Collectors.toCollection(java.util.TreeSet::new));
+        assertEquals(setA, setB, "marking voxels must be stable under approach permutation");
     }
 
     /** MKB08: explicit crosswalk ON generates without sidewalks. */

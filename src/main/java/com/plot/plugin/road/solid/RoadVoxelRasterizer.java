@@ -233,10 +233,18 @@ public final class RoadVoxelRasterizer {
             String roadBlockId,
             String sidewalkBlockId,
             String markingBlockId, Set<BlockPos> protectedPlacements) {
-        String blockId = resolveJunctionMaterialOverride(
-            primitive.layer(), roadBlockId, sidewalkBlockId, markingBlockId);
-        if (blockId == null) {
+        // MKC04: explicit MARKING material on the primitive outranks the junction-wide default.
+        String blockId = null;
+        if (primitive.layer() == RoadSolidLayer.MARKING
+                && primitive.materialId() != null
+                && !primitive.materialId().isBlank()) {
             blockId = primitive.materialId();
+        } else {
+            blockId = resolveJunctionMaterialOverride(
+                primitive.layer(), roadBlockId, sidewalkBlockId, markingBlockId);
+            if (blockId == null) {
+                blockId = primitive.materialId();
+            }
         }
         if (blockId == null) {
             return;
