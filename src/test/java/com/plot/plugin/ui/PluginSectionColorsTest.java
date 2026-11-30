@@ -1,6 +1,7 @@
 package com.plot.plugin.ui;
 
 import com.plot.ui.theme.UITheme;
+import imgui.ImColor;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -45,6 +46,19 @@ class PluginSectionColorsTest {
             assertTrue(contrastRatio(colors.selectedText(), colors.selected()) >= 4.5);
             assertTrue(contrastRatio(colors.selectedBorder(), theme.panelBackground) >= 3.0);
         }
+    }
+
+    @Test
+    void derivedColorsPreserveAbgrChannels() {
+        UITheme.ThemeColors theme = new UITheme.ThemeColors();
+        theme.panelBackground = ImColor.rgba(40, 80, 120, 255);
+        theme.accent = ImColor.rgba(17, 34, 51, 255);
+        theme.initialize();
+
+        assertEquals(25, channel(theme.sliderGrabActive, 0));
+        assertEquals(51, channel(theme.sliderGrabActive, 8));
+        assertEquals(76, channel(theme.sliderGrabActive, 16));
+        assertEquals(255, channel(theme.sliderGrabActive, 24));
     }
 
     @Test

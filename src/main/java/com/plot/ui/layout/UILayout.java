@@ -16,17 +16,7 @@ public class UILayout {
         public static final float THEME_SELECTOR_HEIGHT = 40.0f; // 主题选择器高度
         public static final float LABEL_HEIGHT = 16.0f;         // 标题高度（文本行高）
         
-        // 控制面板高度计算：四排按钮 + 两排按钮 + 两排标题 + 7*间距 + 2*边距
-        // 6排按钮：6 * BUTTON_SIZE = 240
-        // 2排标题：2 * LABEL_HEIGHT = 32
-        // 7个间距：7 * ITEM_SPACING = 28
-        // 2个边距：2 * BUTTON_PADDING = 8
-        // 总计：240 + 32 + 28 + 8 = 308
-        public static final float CONTROL_PANEL_HEIGHT = 
-            6 * BUTTON_SIZE +                    // 六排按钮
-            2 * LABEL_HEIGHT +                   // 两排标题（滑动条标题）
-            7 * ITEM_SPACING +                   // 七个间距
-            2 * BUTTON_PADDING;                  // 两个边距（上下各一个）
+        public static final float CONTROL_PANEL_HEIGHT = BUTTON_SIZE + 2 * BUTTON_PADDING;
         
         // 左侧工具栏流式布局常量（与控制面板间距保持一致）
         public static final float LEFT_BUTTON_SIZE = 40.0f;      // 左侧工具栏按钮大小

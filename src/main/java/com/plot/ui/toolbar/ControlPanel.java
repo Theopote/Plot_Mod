@@ -264,13 +264,24 @@ public class ControlPanel implements UIComponent {
         float contentMaxX = ImGui.getWindowContentRegionMaxX();
         float contentMinY = ImGui.getWindowContentRegionMinY();
         float contentMaxY = ImGui.getWindowContentRegionMaxY();
+        float availableWidth = Math.max(0.0f, contentMaxX - contentMinX);
         float availableHeight = Math.max(0.0f, contentMaxY - contentMinY);
-        float cursorY = contentMinY + Math.max(0.0f, (availableHeight - UILayout.Toolbar.BUTTON_SIZE) * 0.5f);
+        if (availableWidth <= 0.0f || availableHeight <= 0.0f) {
+            return;
+        }
 
         List<ToolbarGroup> enabledGroups = new ArrayList<>();
+        ControlSlidersGroup slidersGroup = null;
+        float fixedWidth = 0.0f;
         for (ToolbarGroup group : toolGroups) {
-            if (group.isEnabled()) {
-                enabledGroups.add(group);
+            if (!group.isEnabled()) {
+                continue;
+            }
+            enabledGroups.add(group);
+            if (group instanceof ControlSlidersGroup controlSliders) {
+                slidersGroup = controlSliders;
+            } else {
+                fixedWidth += group.getGroupWidth();
             }
         }
 
@@ -278,12 +289,61 @@ public class ControlPanel implements UIComponent {
             return;
         }
 
-        ImGui.setCursorPos(contentMinX, cursorY);
+        float spacingWidth = Math.max(0, enabledGroups.size() - 1) * UILayout.Toolbar.ITEM_SPACING;
+        float maximumSliderGroupWidth = slidersGroup == null ? 0.0f
+            : slidersGroup.getCompactWidth(ControlSlidersGroup.MAX_COMPACT_SLIDER_WIDTH);
+        float totalMaximumWidth = fixedWidth + spacingWidth + maximumSliderGroupWidth;
+        if (totalMaximumWidth > availableWidth + 0.5f) {
+            renderScrollableToolGroups(enabledGroups, slidersGroup, availableWidth, availableHeight);
+            return;
+        }
+
+        float sliderWidth = 0.0f;
+        if (slidersGroup != null) {
+            float sliderLabelAndSpacingWidth = maximumSliderGroupWidth - ControlSlidersGroup.MAX_COMPACT_SLIDER_WIDTH;
+            sliderWidth = Math.max(ControlSlidersGroup.MIN_COMPACT_SLIDER_WIDTH,
+                Math.min(ControlSlidersGroup.MAX_COMPACT_SLIDER_WIDTH,
+                    availableWidth - fixedWidth - spacingWidth - sliderLabelAndSpacingWidth));
+        }
+
+        float cursorY = contentMinY + Math.max(0.0f, (availableHeight - UILayout.Toolbar.BUTTON_SIZE) * 0.5f);
+        renderSingleRowGroups(enabledGroups, slidersGroup, sliderWidth, contentMinX, cursorY);
+    }
+
+    private void renderScrollableToolGroups(List<ToolbarGroup> enabledGroups,
+                                            ControlSlidersGroup slidersGroup,
+                                            float availableWidth,
+                                            float availableHeight) {
+        ImGui.pushStyleColor(ImGuiCol.ChildBg,
+            ThemeManager.getInstance().getCurrentTheme().toolbarBackground);
+        try {
+            if (ImGui.beginChild("##control_panel_scroll", availableWidth, availableHeight, false,
+                    ImGuiWindowFlags.AlwaysHorizontalScrollbar)) {
+                float contentMinY = ImGui.getWindowContentRegionMinY();
+                float contentMaxY = ImGui.getWindowContentRegionMaxY();
+                float cursorY = contentMinY + Math.max(0.0f,
+                    (contentMaxY - contentMinY - UILayout.Toolbar.BUTTON_SIZE) * 0.5f);
+                renderSingleRowGroups(enabledGroups, slidersGroup,
+                    slidersGroup == null ? 0.0f : ControlSlidersGroup.MAX_COMPACT_SLIDER_WIDTH,
+                    0.0f, cursorY);
+            }
+        } finally {
+            ImGui.endChild();
+            ImGui.popStyleColor();
+        }
+    }
+
+    private void renderSingleRowGroups(List<ToolbarGroup> enabledGroups,
+                                       ControlSlidersGroup slidersGroup,
+                                       float sliderWidth,
+                                       float startX,
+                                       float startY) {
+        ImGui.setCursorPos(startX, startY);
         for (int i = 0; i < enabledGroups.size(); i++) {
             ToolbarGroup group = enabledGroups.get(i);
             try {
-                if (group instanceof ControlSlidersGroup slidersGroup) {
-                    slidersGroup.renderCompactSingleRow(UILayout.Toolbar.BUTTON_SIZE);
+                if (group == slidersGroup) {
+                    slidersGroup.renderCompactSingleRow(UILayout.Toolbar.BUTTON_SIZE, sliderWidth);
                 } else {
                     group.render();
                 }

@@ -117,7 +117,7 @@ public class ToolPanel implements UIComponent {
             UILayout.Toolbar.LEFT_BUTTON_SPACING,
             UILayout.Toolbar.LEFT_BUTTON_SPACING);
         try {
-            if (ImGui.beginChild("##tool_panel_scroll", 0, 0, false, ImGuiWindowFlags.NoScrollbar)) {
+            if (ImGui.beginChild("##tool_panel_scroll", 0, 0, false, 0)) {
                 // 渲染工具按钮
                 renderToolGroups();
                 ImGui.dummy(1.0f, UILayout.Toolbar.BUTTON_PADDING + 12.0f);

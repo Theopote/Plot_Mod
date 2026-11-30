@@ -276,15 +276,16 @@ public class UITheme {
          * @return 暗化后的颜色
          */
         private int getDarkerColor(int color, float factor) {
-            int r = (color >> 16) & 0xFF;
+            int a = (color >>> 24) & 0xFF;
+            int r = color & 0xFF;
             int g = (color >> 8) & 0xFF;
-            int b = color & 0xFF;
+            int b = (color >> 16) & 0xFF;
             
             r = Math.max(0, (int)(r * factor));
             g = Math.max(0, (int)(g * factor));
             b = Math.max(0, (int)(b * factor));
             
-            return ImColor.rgba(r, g, b, 255);
+            return ImColor.rgba(r, g, b, a);
         }
         
         /**
@@ -294,15 +295,16 @@ public class UITheme {
          * @return 亮化后的颜色
          */
         private int getBrighterColor(int color, float factor) {
-            int r = (color >> 16) & 0xFF;
+            int a = (color >>> 24) & 0xFF;
+            int r = color & 0xFF;
             int g = (color >> 8) & 0xFF;
-            int b = color & 0xFF;
+            int b = (color >> 16) & 0xFF;
             
             r = Math.min(255, (int)(r * factor));
             g = Math.min(255, (int)(g * factor));
             b = Math.min(255, (int)(b * factor));
             
-            return ImColor.rgba(r, g, b, 255);
+            return ImColor.rgba(r, g, b, a);
         }
         
         /**

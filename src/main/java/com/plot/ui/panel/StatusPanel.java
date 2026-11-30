@@ -106,7 +106,7 @@ public class StatusPanel implements UIComponent {
         ImGui.pushStyleColor(ImGuiCol.HeaderActive, currentTheme.tabActive);
         ImGui.pushStyleColor(ImGuiCol.Text, currentTheme.text);
         
-        if (ImGui.collapsingHeader(PlotI18n.tr("panel.plot.status_properties"), ImGuiTreeNodeFlags.DefaultOpen)) {
+        if (ImGui.collapsingHeader(PlotI18n.tr("panel.plot.status_properties"))) {
             ImGui.popStyleColor(4);
             
             // 设置边框样式 - 与HistoryPanel保持一致，使用统一的边距设置
@@ -123,16 +123,16 @@ public class StatusPanel implements UIComponent {
             ImGui.pushStyleColor(ImGuiCol.Text, currentTheme.text);
             
             try {
-                // 创建带边框的子窗口来显示状态信息 - 禁用滚动条但允许鼠标滚动
+                // 创建带边框的子窗口来显示状态信息
                 // 在 beginChild 内部设置内容边距，保持与标题边距一致
                 ImGui.pushStyleVar(ImGuiStyleVar.WindowPadding, 4, 4);
-                if (ImGui.beginChild("##status_content", 0, 0, true, ImGuiWindowFlags.NoScrollbar)) {
+                if (ImGui.beginChild("##status_content", 0, 0, true, 0)) {
                     // 使用表格形式显示状态信息 - 添加边框和行背景
-                        ImGui.pushStyleColor(ImGuiCol.TableHeaderBg, currentTheme.tabNormal);
-                        ImGui.pushStyleColor(ImGuiCol.TableBorderStrong, currentTheme.border);
-                        ImGui.pushStyleColor(ImGuiCol.TableBorderLight, currentTheme.separatorColor);
-                        ImGui.pushStyleColor(ImGuiCol.TableRowBg, currentTheme.panelBackground);
-                        ImGui.pushStyleColor(ImGuiCol.TableRowBgAlt, currentTheme.controlBackground);
+                        ImGui.pushStyleColor(ImGuiCol.TableHeaderBg, currentTheme.tableHeaderBackground);
+                        ImGui.pushStyleColor(ImGuiCol.TableBorderStrong, currentTheme.tableBorderStrong);
+                        ImGui.pushStyleColor(ImGuiCol.TableBorderLight, currentTheme.tableBorderLight);
+                        ImGui.pushStyleColor(ImGuiCol.TableRowBg, currentTheme.tableRowBackground);
+                        ImGui.pushStyleColor(ImGuiCol.TableRowBgAlt, currentTheme.tableRowBackgroundAlt);
                     if (ImGui.beginTable("##status_table", 2, 
                             ImGuiTableFlags.SizingStretchProp | 
                             ImGuiTableFlags.Borders | 

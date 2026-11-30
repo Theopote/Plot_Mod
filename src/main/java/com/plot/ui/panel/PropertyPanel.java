@@ -111,11 +111,11 @@ public class PropertyPanel implements UIComponent {
             // ====== 图层部分 ======
             renderLayerSection();
 
-            // ====== 历史记录部分 ======
-            renderHistorySection();
-
             // ====== 道路节点属性（道路插件激活且选中节点时，与编辑 Tab 同步） ======
             renderRoadJunctionSection();
+
+            // ====== 历史记录部分 ======
+            renderHistorySection();
 
             // ====== 状态属性部分 ======
             renderStatusSection();
@@ -177,7 +177,7 @@ public class PropertyPanel implements UIComponent {
         ImGui.pushStyleColor(ImGuiCol.HeaderActive, currentTheme.tabActive);
         ImGui.pushStyleColor(ImGuiCol.Text, currentTheme.text);
         
-        if (ImGui.collapsingHeader(PlotI18n.tr("panel.plot.history"), ImGuiTreeNodeFlags.DefaultOpen)) {
+        if (ImGui.collapsingHeader(PlotI18n.tr("panel.plot.history"))) {
             ImGui.popStyleColor(4);
             historyPanel.render();
         } else {

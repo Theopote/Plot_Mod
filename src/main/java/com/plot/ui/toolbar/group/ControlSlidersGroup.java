@@ -20,7 +20,9 @@ import imgui.flag.ImGuiStyleVar;
  * 包含视图范围、画布透明度等滑动条控件
  */
 public class ControlSlidersGroup extends AbstractToolbarGroup {
-    
+    public static final float MIN_COMPACT_SLIDER_WIDTH = 96.0f;
+    public static final float MAX_COMPACT_SLIDER_WIDTH = 240.0f;
+
     // 本地滑动条状态，避免每帧从管理器获取导致的冲突
     private float[] viewDistanceValue = new float[1];
     private float[] opacityValue = new float[1];
@@ -104,7 +106,7 @@ public class ControlSlidersGroup extends AbstractToolbarGroup {
     /**
      * 顶部控制面板紧凑渲染（单行）
      */
-    public void renderCompactSingleRow(float targetHeight) {
+    public void renderCompactSingleRow(float targetHeight, float sliderWidth) {
         long currentTime = System.currentTimeMillis();
         if (currentTime - lastSyncTime > SYNC_INTERVAL_MS && !isAnySliderActive()) {
             syncValuesFromManagers();
@@ -119,7 +121,7 @@ public class ControlSlidersGroup extends AbstractToolbarGroup {
             // 视距
             ImGui.text(PlotI18n.tr("panel.plot.view_range"));
             ImGui.sameLine(0, UILayout.Toolbar.ITEM_SPACING);
-            ImGui.pushItemWidth(240.0f);
+            ImGui.pushItemWidth(sliderWidth);
             try {
                 if (isLocked) {
                     ImGui.beginDisabled();
@@ -165,7 +167,7 @@ public class ControlSlidersGroup extends AbstractToolbarGroup {
             // 透明
             ImGui.text(PlotI18n.tr("panel.plot.canvas_opacity"));
             ImGui.sameLine(0, UILayout.Toolbar.ITEM_SPACING);
-            ImGui.pushItemWidth(240.0f);
+            ImGui.pushItemWidth(sliderWidth);
             try {
                 String sliderID2 = "##slider_opacity_compact_" + System.identityHashCode(opacityValue);
                 if (ImGui.sliderFloat(sliderID2, opacityValue, 0.0f, 100.0f, "%.0f%%")) {
@@ -196,7 +198,7 @@ public class ControlSlidersGroup extends AbstractToolbarGroup {
             // 时间
             ImGui.text(PlotI18n.tr("panel.plot.day_time"));
             ImGui.sameLine(0, UILayout.Toolbar.ITEM_SPACING);
-            ImGui.pushItemWidth(240.0f);
+            ImGui.pushItemWidth(sliderWidth);
             try {
                 String sliderID3 = "##slider_dayTime_compact_" + System.identityHashCode(dayTimeValue);
                 if (ImGui.sliderFloat(sliderID3, dayTimeValue, 0.0f, 24000.0f, "%.0f")) {
@@ -220,6 +222,18 @@ public class ControlSlidersGroup extends AbstractToolbarGroup {
         } finally {
             cleanupCompactSliderStyles();
         }
+    }
+
+    public float getCompactWidth(float sliderWidth) {
+        float itemWidth = compactItemWidth("panel.plot.view_range", sliderWidth)
+            + compactItemWidth("panel.plot.canvas_opacity", sliderWidth)
+            + compactItemWidth("panel.plot.day_time", sliderWidth);
+        return itemWidth + UILayout.Toolbar.ITEM_SPACING * 4.0f;
+    }
+
+    private float compactItemWidth(String labelKey, float sliderWidth) {
+        return ImGui.calcTextSize(PlotI18n.tr(labelKey)).x
+            + UILayout.Toolbar.ITEM_SPACING + sliderWidth;
     }
 
     private void setupCompactSliderStyles(float framePaddingY) {
@@ -471,11 +485,7 @@ public class ControlSlidersGroup extends AbstractToolbarGroup {
     
     @Override
     public float getGroupWidth() {
-        // 返回单个滑动条的宽度（用于布局计算）
-        // 标题和滑动条现在是分两行的，所以只需要滑动条宽度
-        // 这样 ControlPanel 会根据可用宽度决定是否换行
-        // 如果组内空间不够，会在 renderGroupContent 中自动分两行显示
-        return UILayout.Toolbar.SLIDER_WIDTH;
+        return UILayout.Toolbar.SLIDER_WIDTH * 3 + UILayout.Toolbar.ITEM_SPACING * 2;
     }
     
     @Override
