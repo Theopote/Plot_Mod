@@ -530,8 +530,10 @@ public final class RoadCrossSectionPreviewRenderer {
             for (int i = 0; i < height; i++) {
                 float y1 = deckY - i * scale;
                 float y0 = y1 - scale;
-                drawVoxelFace(drawList, leftEdgeX - scale, y0, leftEdgeX, y1, furniture.guardrailColor());
-                drawVoxelFace(drawList, rightEdgeX, y0, rightEdgeX + scale, y1, furniture.guardrailColor());
+                // GM07: sit on outermost hard-deck cells (same as BridgeGuardrailGenerator),
+                // not one cell outside the continuous edge.
+                drawVoxelFace(drawList, leftEdgeX, y0, leftEdgeX + scale, y1, furniture.guardrailColor());
+                drawVoxelFace(drawList, rightEdgeX - scale, y0, rightEdgeX, y1, furniture.guardrailColor());
             }
         }
     }

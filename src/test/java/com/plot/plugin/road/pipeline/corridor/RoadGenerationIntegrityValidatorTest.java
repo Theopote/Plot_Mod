@@ -296,6 +296,44 @@ class RoadGenerationIntegrityValidatorTest {
     }
 
     @Test
+    void bridgeOuterBandWithoutDeckSlabIsUnsupported() {
+        RoadCorridorPlan plan = new RoadCorridorPlan();
+        Vec2d point = new Vec2d(4, 0);
+        ColumnKey key = new ColumnKey(4, 0);
+        plan.surfaceMask().put(key, new SurfaceCell(point, 70, RoadSolidLayer.SIDEWALK, "minecraft:oak_planks"));
+        plan.putClearance(key, new ClearanceCell(
+            point, 70, 72, RoadCorridorConstructionMode.BRIDGE, RoadConstructionType.BRIDGE));
+
+        RoadSolidModel solids = new RoadSolidModel();
+        solids.add(point, 70, RoadSolidLayer.SIDEWALK, "minecraft:oak_planks");
+
+        RoadGenerationIntegrityValidator.IntegrityReport report =
+            RoadGenerationIntegrityValidator.validate(plan, solids, new FlatTerrainSampler(50));
+
+        assertEquals(1, report.unsupportedPavementCount(),
+            "GM02: bridge sidewalk/shoulder columns require generated deck support");
+    }
+
+    @Test
+    void bridgeOuterBandWithDeckSlabPasses() {
+        RoadCorridorPlan plan = new RoadCorridorPlan();
+        Vec2d point = new Vec2d(4, 0);
+        ColumnKey key = new ColumnKey(4, 0);
+        plan.surfaceMask().put(key, new SurfaceCell(point, 70, RoadSolidLayer.SIDEWALK, "minecraft:oak_planks"));
+        plan.putClearance(key, new ClearanceCell(
+            point, 70, 72, RoadCorridorConstructionMode.BRIDGE, RoadConstructionType.BRIDGE));
+
+        RoadSolidModel solids = new RoadSolidModel();
+        solids.add(point, 70, RoadSolidLayer.SIDEWALK, "minecraft:oak_planks");
+        solids.add(point, 69, RoadSolidLayer.BRIDGE, "minecraft:stone_bricks");
+
+        RoadGenerationIntegrityValidator.IntegrityReport report =
+            RoadGenerationIntegrityValidator.validate(plan, solids, new FlatTerrainSampler(50));
+
+        assertEquals(0, report.unsupportedPavementCount());
+    }
+
+    @Test
     void bridgeMissingDeckIsNotRescuedByNeighborColumn() {
         RoadCorridorPlan plan = new RoadCorridorPlan();
         Vec2d deckPoint = new Vec2d(0, 0);

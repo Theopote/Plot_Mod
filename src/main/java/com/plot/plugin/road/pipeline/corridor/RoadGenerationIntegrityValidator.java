@@ -416,7 +416,8 @@ public final class RoadGenerationIntegrityValidator {
     }
 
     /**
-     * OPEN 检查行车道与外侧条带；BRIDGE 仅检查行车道（桥面板按桥面总宽铺，路肩列由接缝测试覆盖）。
+     * OPEN / BRIDGE 均检查行车道与外侧硬质条带（路肩、自行车道、人行道）。
+     * GM02：桥面承重层按 bridgeDeckWidth 铺装后，外侧条带也必须有直接承托。
      */
     private static boolean shouldCheckPavementSupport(SurfaceCell cell, ClearanceCell clearance) {
         if (cell == null) {
@@ -424,9 +425,6 @@ public final class RoadGenerationIntegrityValidator {
         }
         if (isCavityStructureMode(clearance)) {
             return false;
-        }
-        if (isBridgeMode(clearance)) {
-            return cell.layer() == RoadSolidLayer.ROAD;
         }
         return cell.layer() == RoadSolidLayer.ROAD
             || cell.layer() == RoadSolidLayer.SHOULDER

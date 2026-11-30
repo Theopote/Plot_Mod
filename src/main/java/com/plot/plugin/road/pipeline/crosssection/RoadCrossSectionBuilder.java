@@ -3,6 +3,7 @@ package com.plot.plugin.road.pipeline.crosssection;
 import com.plot.api.geometry.Vec2d;
 import com.plot.plugin.road.RoadConstructionType;
 import com.plot.plugin.road.RoadDimensionUtils;
+import com.plot.plugin.road.geometry.RoadCorridorWidth;
 import com.plot.plugin.road.model.section.ResolvedCrossSection;
 import com.plot.plugin.road.pipeline.CrossSectionBuildContext;
 import com.plot.plugin.road.pipeline.RoadEdgeBuildMetrics;
@@ -10,6 +11,12 @@ import com.plot.plugin.road.pipeline.RoadPathStationSampler;
 import com.plot.plugin.road.pipeline.RoadGenerationPipelineContext;
 import com.plot.plugin.road.pipeline.construction.ConstructionDetection;
 import com.plot.plugin.road.pipeline.construction.RoadConstructionClassifier;
+import com.plot.plugin.road.pipeline.corridor.ColumnKey;
+import com.plot.plugin.road.pipeline.corridor.GradeSeparationBuildContext;
+import com.plot.plugin.road.pipeline.corridor.JunctionCorridorBuildContext;
+import com.plot.plugin.road.pipeline.corridor.RoadCorridorPlan;
+import com.plot.plugin.road.pipeline.corridor.SurfaceCell;
+import com.plot.plugin.road.pipeline.facility.StationFacilityJunctionTrim;
 import com.plot.plugin.road.pipeline.profile.environment.WaterCrossing;
 import com.plot.plugin.road.pipeline.geometry.PathSegment;
 import com.plot.plugin.road.pipeline.geometry.PathSegmentGeometry;
@@ -87,10 +94,21 @@ public final class RoadCrossSectionBuilder {
             unitsPerBlock,
             designElevation,
             buildProfile,
-            ctx.request().profileWaterCrossings());
+            ctx.request().profileWaterCrossings(),
+            ctx.corridorPlan());
 
         generateMedianBlocks(
-            crossSectionHost, solids, segments, heightInfos, crossSections, unitsPerBlock, designElevation, buildProfile);
+            crossSectionHost,
+            solids,
+            segments,
+            heightInfos,
+            crossSections,
+            unitsPerBlock,
+            designElevation,
+            buildProfile,
+            ctx.corridorPlan(),
+            ctx.request().junctionCorridor(),
+            ctx.request().gradeSeparation());
     }
 
     private interface CrossSectionHost {
@@ -258,9 +276,10 @@ public final class RoadCrossSectionBuilder {
                         "bridge deck station resolve failed at geometryLocal=" + geometryLocal);
                 }
                 ResolvedCrossSection crossSection = crossSections.resolve(chainage);
-                int carriagewayWidth = crossSection.carriagewayWidth;
-                int minOffset = RoadDimensionUtils.minLateralOffset(carriagewayWidth);
-                int maxOffset = RoadDimensionUtils.maxLateralOffset(carriagewayWidth);
+                // GM02: underlay spans full hard deck (carriageway + outer bands), matching guardrails.
+                int deckWidth = RoadCorridorWidth.bridgeDeckWidthBlocks(crossSection);
+                int minOffset = RoadDimensionUtils.minLateralOffset(deckWidth);
+                int maxOffset = RoadDimensionUtils.maxLateralOffset(deckWidth);
                 for (int lateral = minOffset; lateral <= maxOffset; lateral++) {
                     Vec2d planPoint = center.add(normal.multiply(lateral * scale));
                     if (shouldPlaceDeckUnderlay(targetY, terrain.sampleSurfaceY(planPoint))) {
@@ -292,7 +311,13 @@ public final class RoadCrossSectionBuilder {
             CrossSectionBuildContext crossSections,
             double unitsPerBlock,
             DesignElevationSource designElevation,
-            BuildHeightProfile buildProfile) {
+            BuildHeightProfile buildProfile,
+            RoadCorridorPlan corridorPlan,
+            JunctionCorridorBuildContext junctionCorridor,
+            GradeSeparationBuildContext gradeSeparation) {
+        StationFacilityJunctionTrim.FacilityEndpointTrim endpointTrim =
+            junctionCorridor != null ? junctionCorridor.endpointTrim() : null;
+        boolean elevatedContinuous = gradeSeparation != null && gradeSeparation.elevatedRoadEdge();
         RoadPathStationSampler.forEach(
             segments,
             heightInfos,
@@ -302,7 +327,7 @@ public final class RoadCrossSectionBuilder {
             designElevation,
             buildProfile,
             host::snapEndpointElevation,
-            null,
+            endpointTrim,
             true,
             (center, leftNormal, targetY, chainage, segmentIndex) -> {
                 ResolvedCrossSection crossSection = crossSections.resolve(chainage);
@@ -310,17 +335,51 @@ public final class RoadCrossSectionBuilder {
                         || crossSection.medianMaxLateral < crossSection.medianMinLateral) {
                     return;
                 }
-                // 按标线锚点列铺隔离带（相对道路中心的整数横向格），不再固定几何中心半宽。
                 String blockId = host.resolveBlockId(crossSection.medianMaterial);
                 int height = Math.max(1, crossSection.medianHeight);
-                Vec2d lateral = leftNormal.multiply(-1);
+                // GM06: leftNormal already points to +lateral; do not mirror with *(-1).
+                Vec2d lateral = leftNormal.lengthSquared() > 1e-12
+                    ? leftNormal.normalize()
+                    : new Vec2d(0, 1);
                 for (int col = crossSection.medianMinLateral; col <= crossSection.medianMaxLateral; col++) {
                     Vec2d point = center.add(lateral.multiply(col * unitsPerBlock));
+                    BlockPos column = host.canvasToBlockPos(point);
+                    ColumnKey key = new ColumnKey(column.getX(), column.getZ());
+                    // GM04: at-grade junction pave owns the plaza — skip median there.
+                    // Elevated continuous decks keep median across the lower plaza footprint.
+                    if (!elevatedContinuous
+                            && junctionCorridor != null
+                            && junctionCorridor.hasColumnMask()
+                            && junctionCorridor.worldFootprint().paveColumns().contains(key)) {
+                        continue;
+                    }
+                    int surfaceY = resolveMedianSurfaceY(corridorPlan, key, targetY);
+                    if (surfaceY == Integer.MIN_VALUE) {
+                        continue;
+                    }
                     for (int dy = 1; dy <= height; dy++) {
-                        solids.add(point, targetY + dy, RoadSolidLayer.MEDIAN, blockId);
+                        solids.add(point, surfaceY + dy, RoadSolidLayer.MEDIAN, blockId);
                     }
                 }
             });
+    }
+
+    /**
+     * GM05: median base is the actual carriageway surface when corridor evidence exists.
+     * Returns {@link Integer#MIN_VALUE} when a corridor plan is present but this column has no ROAD.
+     */
+    private static int resolveMedianSurfaceY(
+            RoadCorridorPlan corridorPlan,
+            ColumnKey key,
+            int fallbackY) {
+        if (corridorPlan == null || corridorPlan.surfaceMask() == null) {
+            return fallbackY;
+        }
+        SurfaceCell cell = corridorPlan.surfaceMask().get(key);
+        if (cell == null || cell.layer() != RoadSolidLayer.ROAD) {
+            return Integer.MIN_VALUE;
+        }
+        return cell.surfaceY();
     }
 
     private static void generateBridgeStructures(
@@ -379,7 +438,8 @@ public final class RoadCrossSectionBuilder {
             double unitsPerBlock,
             DesignElevationSource designElevation,
             BuildHeightProfile buildProfile,
-            List<com.plot.plugin.road.pipeline.profile.environment.WaterCrossing> profileWaterCrossings) {
+            List<com.plot.plugin.road.pipeline.profile.environment.WaterCrossing> profileWaterCrossings,
+            RoadCorridorPlan corridorPlan) {
         if (!host.includeBridgeGuardrail()) {
             return;
         }
@@ -394,6 +454,11 @@ public final class RoadCrossSectionBuilder {
                 public int snapEndpointElevation(Vec2d center, int targetY) {
                     return host.snapEndpointElevation(center, targetY);
                 }
+
+                @Override
+                public BlockPos canvasToBlockPos(Vec2d canvasPos) {
+                    return host.canvasToBlockPos(canvasPos);
+                }
             },
             solids,
             constructionTypes,
@@ -405,7 +470,8 @@ public final class RoadCrossSectionBuilder {
             buildProfile,
             profileWaterCrossings,
             host.bridgeGuardrailMaterial(),
-            host.bridgeGuardrailHeightBlocks());
+            host.bridgeGuardrailHeightBlocks(),
+            corridorPlan);
     }
 
 }

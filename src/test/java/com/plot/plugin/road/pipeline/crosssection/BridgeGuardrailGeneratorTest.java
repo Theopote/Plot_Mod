@@ -3,6 +3,7 @@ package com.plot.plugin.road.pipeline.crosssection;
 import com.plot.api.geometry.Vec2d;
 import com.plot.plugin.config.RoadSystemConfig;
 import com.plot.plugin.road.RoadConstructionType;
+import com.plot.plugin.road.RoadDimensionUtils;
 import com.plot.plugin.road.geometry.RoadCorridorWidth;
 import com.plot.plugin.road.model.section.ResolvedCrossSection;
 import com.plot.plugin.road.pipeline.CrossSectionBuildContext;
@@ -43,7 +44,9 @@ class BridgeGuardrailGeneratorTest {
             new SegmentHeightInfo(
                 segments.getFirst(), 50, 50, 64, 64, 64, 64, 64, 64, 10.0));
         ResolvedCrossSection section = ResolvedCrossSection.fromConfig(new RoadSystemConfig("bridge-guardrail"));
-        double edgeOffset = RoadCorridorWidth.bridgeDeckHalfWidthBlocks(section);
+        int deckWidth = RoadCorridorWidth.bridgeDeckWidthBlocks(section);
+        double expectedPositive = RoadDimensionUtils.maxLateralOffset(deckWidth);
+        double expectedNegative = RoadDimensionUtils.minLateralOffset(deckWidth);
 
         BridgeGuardrailGenerator.generate(
             TEST_HOST,
@@ -62,12 +65,12 @@ class BridgeGuardrailGeneratorTest {
         assertTrue(solids.primitives().stream().anyMatch(primitive ->
             primitive.layer() == RoadSolidLayer.GUARDRAIL
                 && primitive.elevation() == 65
-                && Math.abs(primitive.planPoint().y - edgeOffset) < 0.25
+                && Math.abs(primitive.planPoint().y - expectedPositive) < 0.25
                 && "minecraft:oak_fence".equals(primitive.materialId())));
         assertTrue(solids.primitives().stream().anyMatch(primitive ->
             primitive.layer() == RoadSolidLayer.GUARDRAIL
                 && primitive.elevation() == 65
-                && Math.abs(primitive.planPoint().y + edgeOffset) < 0.25
+                && Math.abs(primitive.planPoint().y - expectedNegative) < 0.25
                 && "minecraft:oak_fence".equals(primitive.materialId())));
     }
 
@@ -97,9 +100,9 @@ class BridgeGuardrailGeneratorTest {
         });
     }
 
-    /** SBA01: even-width deck must use signed boundaries (+max+0.5 / min-0.5). */
+    /** GM01: even-width deck uses outermost paved column centers, not continuous ±0.5 edges. */
     @Test
-    void evenDeckUsesCorrectSignedGuardrailBoundaries() {
+    void evenDeckUsesOutermostPavedColumnCenters() {
         RoadSystemConfig config = new RoadSystemConfig("bridge-guardrail-even");
         config.setRoadWidth(6);
         config.setIncludeShoulder(false);
@@ -107,8 +110,8 @@ class BridgeGuardrailGeneratorTest {
         config.setIncludeSidewalk(false);
         ResolvedCrossSection section = ResolvedCrossSection.fromConfig(config);
         int deckWidth = RoadCorridorWidth.bridgeDeckWidthBlocks(section);
-        double expectedPositive = com.plot.plugin.road.RoadDimensionUtils.maxLateralOffset(deckWidth) + 0.5;
-        double expectedNegative = com.plot.plugin.road.RoadDimensionUtils.minLateralOffset(deckWidth) - 0.5;
+        double expectedPositive = RoadDimensionUtils.maxLateralOffset(deckWidth);
+        double expectedNegative = RoadDimensionUtils.minLateralOffset(deckWidth);
 
         RoadSolidModel solids = new RoadSolidModel();
         List<PathSegment> segments = List.of(new PathSegment(new Vec2d(0, 0), new Vec2d(6, 0)));
@@ -129,16 +132,22 @@ class BridgeGuardrailGeneratorTest {
             List.of(),
             BridgeGuardrailGenerator.DEFAULT_MATERIAL);
 
+        assertEquals(-2, (int) expectedNegative);
+        assertEquals(3, (int) expectedPositive);
         assertTrue(solids.primitives().stream().anyMatch(primitive ->
             primitive.layer() == RoadSolidLayer.GUARDRAIL
                 && primitive.elevation() == 65
                 && Math.abs(primitive.planPoint().y - expectedPositive) < 0.25),
-            "positive-side guardrail must be at +max+0.5");
+            "positive-side guardrail must sit on +max paved column");
         assertTrue(solids.primitives().stream().anyMatch(primitive ->
             primitive.layer() == RoadSolidLayer.GUARDRAIL
                 && primitive.elevation() == 65
                 && Math.abs(primitive.planPoint().y - expectedNegative) < 0.25),
-            "negative-side guardrail must be at min-0.5");
+            "negative-side guardrail must sit on min paved column");
+        assertTrue(solids.primitives().stream()
+            .filter(primitive -> primitive.layer() == RoadSolidLayer.GUARDRAIL)
+            .noneMatch(primitive -> Math.abs(primitive.planPoint().y) > expectedPositive + 0.1),
+            "must not place beyond outermost paved column");
     }
 
     @Test
@@ -277,8 +286,9 @@ class BridgeGuardrailGeneratorTest {
         config.setRoadWidth(5);
         configure.accept(config);
         ResolvedCrossSection section = ResolvedCrossSection.fromConfig(config);
-        double deckEdge = RoadCorridorWidth.bridgeDeckHalfWidthBlocks(section);
-        double carriagewayEdge = section.carriagewayHalfWidth();
+        int deckWidth = RoadCorridorWidth.bridgeDeckWidthBlocks(section);
+        double deckOuter = RoadDimensionUtils.maxLateralOffset(deckWidth);
+        double carriagewayOuter = RoadDimensionUtils.maxLateralOffset(section.carriagewayWidth);
 
         RoadSolidModel solids = new RoadSolidModel();
         List<PathSegment> segments = List.of(new PathSegment(new Vec2d(0, 0), new Vec2d(6, 0)));
@@ -299,13 +309,13 @@ class BridgeGuardrailGeneratorTest {
             List.of(),
             BridgeGuardrailGenerator.DEFAULT_MATERIAL);
 
-        assertTrue(deckEdge > carriagewayEdge + 0.25,
+        assertTrue(deckOuter > carriagewayOuter,
             "outer band should push guardrail beyond carriageway edge");
         assertTrue(solids.primitives().stream().anyMatch(primitive ->
             primitive.layer() == RoadSolidLayer.GUARDRAIL
-                && Math.abs(primitive.planPoint().y - deckEdge) < 0.25));
+                && Math.abs(primitive.planPoint().y - deckOuter) < 0.25));
         assertTrue(solids.primitives().stream().noneMatch(primitive ->
             primitive.layer() == RoadSolidLayer.GUARDRAIL
-                && Math.abs(Math.abs(primitive.planPoint().y) - carriagewayEdge) < 0.15));
+                && Math.abs(Math.abs(primitive.planPoint().y) - carriagewayOuter) < 0.15));
     }
 }
