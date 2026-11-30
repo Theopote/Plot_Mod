@@ -319,13 +319,14 @@ public class ControlPanel implements UIComponent {
         try {
             if (ImGui.beginChild("##control_panel_scroll", availableWidth, availableHeight, false,
                     ImGuiWindowFlags.AlwaysHorizontalScrollbar)) {
+                float contentMinX = ImGui.getWindowContentRegionMinX();
                 float contentMinY = ImGui.getWindowContentRegionMinY();
                 float contentMaxY = ImGui.getWindowContentRegionMaxY();
                 float cursorY = contentMinY + Math.max(0.0f,
                     (contentMaxY - contentMinY - UILayout.Toolbar.BUTTON_SIZE) * 0.5f);
                 renderSingleRowGroups(enabledGroups, slidersGroup,
                     slidersGroup == null ? 0.0f : ControlSlidersGroup.MAX_COMPACT_SLIDER_WIDTH,
-                    0.0f, cursorY);
+                    contentMinX, cursorY);
             }
         } finally {
             ImGui.endChild();

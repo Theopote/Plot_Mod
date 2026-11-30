@@ -24,12 +24,8 @@ public class UILayout {
         public static final float TOOL_PANEL_PADDING = BUTTON_PADDING;   // 工具面板内边距（与控制面板一致）
 
         
-        // 面板宽度计算：两列按钮
-        // 2 * BUTTON_SIZE + 1 * ITEM_SPACING + 2 * BUTTON_PADDING + 2 * WINDOW_BORDER
-        // 2 * 40 + 1 * 4 + 2 * 4 + 2 * 1 = 80 + 4 + 8 + 2 = 94
-        public static final float PANEL_WIDTH = 94.0f;        // 工具面板默认宽度（两列按钮）
-        
-        // 默认工具面板宽度（使用固定宽度180，与控制面板一致）
+        // 两列按钮 + 间距 + 内边距 + 滚动条 + 边框
+        public static final float PANEL_WIDTH = 108.0f;
         public static final float TOOL_PANEL_WIDTH = PANEL_WIDTH;
         
         // 响应式布局阈值
