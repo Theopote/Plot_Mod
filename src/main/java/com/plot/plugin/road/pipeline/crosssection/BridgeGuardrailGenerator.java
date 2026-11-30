@@ -9,7 +9,9 @@ import com.plot.plugin.road.pipeline.CrossSectionBuildContext;
 import com.plot.plugin.road.pipeline.RoadPathStationSampler;
 import com.plot.plugin.road.pipeline.construction.RoadConstructionClassifier;
 import com.plot.plugin.road.pipeline.construction.WaterCrossingConstructionResolver;
+import com.plot.plugin.road.pipeline.corridor.ClearanceCell;
 import com.plot.plugin.road.pipeline.corridor.ColumnKey;
+import com.plot.plugin.road.pipeline.corridor.RoadCorridorConstructionMode;
 import com.plot.plugin.road.pipeline.corridor.RoadCorridorPlan;
 import com.plot.plugin.road.pipeline.corridor.SurfaceCell;
 import com.plot.plugin.road.pipeline.geometry.PathSegment;
@@ -127,7 +129,7 @@ public final class BridgeGuardrailGenerator {
                 : guardrailMaterial);
         int height = RoadParameterLimits.clampBridgeGuardrailHeightBlocks(guardrailHeightBlocks);
         double scale = unitsPerBlock > 1e-9 ? unitsPerBlock : 1.0;
-        // GM03: reuse shared path sampler (STEP/SMOOTH station semantics) instead of a private loop.
+        // GMA03: force-sample STEP/SMOOTH events like the corridor builder.
         RoadPathStationSampler.forEachLocated(
             segments,
             heightInfos,
@@ -139,7 +141,7 @@ public final class BridgeGuardrailGenerator {
             host::snapEndpointElevation,
             null,
             false,
-            List.of(),
+            crossSections.mandatoryGeometryLocals(),
             (center, leftNormal, designY, chainage, segmentIndex, geometryLocal) -> {
                 if (!RoadConstructionClassifier.constructionTypeAt(
                         constructionTypes, segmentIndex).isBridgeFamily()) {
@@ -179,24 +181,71 @@ public final class BridgeGuardrailGenerator {
         Vec2d normal = leftNormal.lengthSquared() > 1e-12
             ? leftNormal.normalize()
             : new Vec2d(0, 1);
-        // GM01: place on outermost deck column centers (signed min/max laterals), not continuous
-        // outer edges (±0.5). Math.round would otherwise push one side off the paved deck.
         int deckWidth = RoadCorridorWidth.bridgeDeckWidthBlocks(crossSection);
         int maxLat = com.plot.plugin.road.RoadDimensionUtils.maxLateralOffset(deckWidth);
         int minLat = com.plot.plugin.road.RoadDimensionUtils.minLateralOffset(deckWidth);
         if (maxLat < minLat) {
             return;
         }
-        Vec2d positive = center.add(normal.multiply(maxLat * scale));
-        Vec2d negative = center.add(normal.multiply(minLat * scale));
-        int positiveY = resolveGuardrailDeckY(host, corridorPlan, positive, designDeckY);
-        int negativeY = resolveGuardrailDeckY(host, corridorPlan, negative, designDeckY);
-        if (positiveY != Integer.MIN_VALUE) {
-            stackGuardrail(solids, positive, positiveY, heightBlocks, blockId);
+        int searchPad = 2;
+        // GMA02: walk each side's local normal from the centerline and stop on the last hard
+        // bridge-deck column. Path sampling remains the candidate source; the mask supplies edge.
+        placeRayEdgeGuardrail(
+            host, solids, center, normal, maxLat, maxLat + searchPad,
+            designDeckY, heightBlocks, blockId, scale, corridorPlan);
+        placeRayEdgeGuardrail(
+            host, solids, center, normal.multiply(-1), Math.abs(minLat), Math.abs(minLat) + searchPad,
+            designDeckY, heightBlocks, blockId, scale, corridorPlan);
+    }
+
+    private static void placeRayEdgeGuardrail(
+            Host host,
+            RoadSolidModel solids,
+            Vec2d center,
+            Vec2d outwardNormal,
+            int fallbackOuterSteps,
+            int searchSteps,
+            int designDeckY,
+            int heightBlocks,
+            String blockId,
+            double scale,
+            RoadCorridorPlan corridorPlan) {
+        Vec2d outward = outwardNormal.lengthSquared() > 1e-12
+            ? outwardNormal.normalize()
+            : new Vec2d(0, 1);
+        if (corridorPlan == null || corridorPlan.surfaceMask() == null) {
+            // Unit harness without corridor evidence: fall back to signed outer laterals.
+            Vec2d fallback = center.add(outward.multiply(Math.max(0, fallbackOuterSteps) * scale));
+            stackGuardrail(solids, fallback, designDeckY, heightBlocks, blockId);
+            return;
         }
-        if (negativeY != Integer.MIN_VALUE) {
-            stackGuardrail(solids, negative, negativeY, heightBlocks, blockId);
+        Vec2d lastEdge = null;
+        int lastY = Integer.MIN_VALUE;
+        for (int step = 0; step <= searchSteps; step++) {
+            Vec2d point = center.add(outward.multiply(step * scale));
+            BlockPos column = host.canvasToBlockPos(point);
+            ColumnKey key = new ColumnKey(column.getX(), column.getZ());
+            SurfaceCell cell = corridorPlan.surfaceMask().get(key);
+            if (cell == null || !isHardDeckLayer(cell.layer())) {
+                if (lastEdge != null) {
+                    break;
+                }
+                continue;
+            }
+            ClearanceCell clearance = corridorPlan.clearanceCell(key);
+            if (clearance != null && clearance.mode() != RoadCorridorConstructionMode.BRIDGE) {
+                if (lastEdge != null) {
+                    break;
+                }
+                continue;
+            }
+            lastEdge = point;
+            lastY = cell.surfaceY();
         }
+        if (lastEdge == null || lastY == Integer.MIN_VALUE) {
+            return;
+        }
+        stackGuardrail(solids, lastEdge, lastY, heightBlocks, blockId);
     }
 
     private static void stackGuardrail(
@@ -208,27 +257,6 @@ public final class BridgeGuardrailGenerator {
         for (int level = 1; level <= heightBlocks; level++) {
             solids.add(point, deckY + level, RoadSolidLayer.GUARDRAIL, blockId);
         }
-    }
-
-    /**
-     * When corridor surface evidence exists, require an outermost hard-deck column and use its Y.
-     * Without a plan (unit harness), fall back to design elevation.
-     */
-    private static int resolveGuardrailDeckY(
-            Host host,
-            RoadCorridorPlan corridorPlan,
-            Vec2d planPoint,
-            int fallbackY) {
-        if (corridorPlan == null || corridorPlan.surfaceMask() == null) {
-            return fallbackY;
-        }
-        BlockPos column = host.canvasToBlockPos(planPoint);
-        ColumnKey key = new ColumnKey(column.getX(), column.getZ());
-        SurfaceCell cell = corridorPlan.surfaceMask().get(key);
-        if (cell == null || !isHardDeckLayer(cell.layer())) {
-            return Integer.MIN_VALUE;
-        }
-        return cell.surfaceY();
     }
 
     private static boolean isHardDeckLayer(RoadSolidLayer layer) {

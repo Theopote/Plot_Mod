@@ -525,9 +525,12 @@ public final class RoadJunctionMarkingGenerator {
                 ? local.markingMaterial
                 : ResolvedCrossSection.DEFAULT_MARKING_MATERIAL;
             String dividerMat = ResolvedCrossSection.DEFAULT_MARKING_MATERIAL;
-            Vec2d lateralAxis = sample.pavementLeftNormal().multiply(-1.0);
+            // GMA04: match RoadMarkingGenerator / median — +lateral = pavementLeftNormal, integer cols.
+            Vec2d left = sample.pavementLeftNormal();
+            Vec2d lateralAxis = left.lengthSquared() > 1e-12 ? left.normalize() : new Vec2d(0, 1);
             for (RoadMarkingPasses.Pass pass : localPasses) {
-                Vec2d point = sample.center().add(lateralAxis.multiply(pass.offset() * scale));
+                int col = (int) Math.floor(pass.offset());
+                Vec2d point = sample.center().add(lateralAxis.multiply(col * scale));
                 if (junctionPolygon != null
                     && junctionPolygon.size() >= 3
                     && !RoadGeometryUtils.pointInPolygon(point, junctionPolygon)) {

@@ -96,7 +96,11 @@ public final class RoadMarkingGenerator {
                         : crossSection.markingMaterial);
                 String dividerBlockId = materialResolver.resolve(
                     ResolvedCrossSection.DEFAULT_MARKING_MATERIAL);
-                Vec2d lateral = leftNormal.multiply(-1);
+                // GMA04: same +lateral axis as median / centerMarkingLateralRange (no * -1 mirror).
+                // Pass.offset is cursor+0.5 continuous; floor maps half-integers onto integer cell centers.
+                Vec2d lateral = leftNormal.lengthSquared() > 1e-12
+                    ? leftNormal.normalize()
+                    : new Vec2d(0, 1);
                 int chainageBlock = (int) Math.floor(chainageBlocks);
                 if (rail && Math.floorMod(chainageBlock, RAIL_SLEEPER_EVERY_BLOCKS) == 0) {
                     String sleeperId = materialResolver.resolve(RAIL_SLEEPER_MATERIAL);
@@ -107,7 +111,8 @@ public final class RoadMarkingGenerator {
                 }
                 int placeY = rail ? targetY + 1 : targetY;
                 for (RoadMarkingPasses.Pass pass : RoadMarkingPasses.fromCrossSection(crossSection)) {
-                    Vec2d point = center.add(lateral.multiply(pass.offset() * unitsPerBlock));
+                    int col = (int) Math.floor(pass.offset());
+                    Vec2d point = center.add(lateral.multiply(col * unitsPerBlock));
                     BlockPos voxel = resolveVoxel(columnResolver, point, placeY);
                     String blockId = pass.center() ? centerBlockId : dividerBlockId;
                     candidates.computeIfAbsent(voxel, k -> new ArrayList<>()).add(

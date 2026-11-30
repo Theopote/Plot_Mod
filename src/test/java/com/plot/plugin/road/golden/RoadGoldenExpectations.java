@@ -33,27 +33,28 @@ public final class RoadGoldenExpectations {
 
     // EDITED slope kept as-authored (W04: no pre-generation grade smooth). Steep 64→72
     // over 30 m spans as bridge/fill rather than a smoothed embankment-only profile.
+    // GMA01：承重层改消费 surfaceMask 后，桥面板仅落在实际铺装列下。
     public static final RoadGoldenMetrics R06 = new RoadGoldenMetrics(
-        248, 88, 0, 0, 128, 0, 0, 0, 88, 376, 1, 0, List.of());
+        248, 88, 0, 0, 103, 0, 0, 0, 88, 351, 1, 0, List.of());
 
     // FIT_TERRAIN after Phase 2.4.5.1 V04/V05 terrain-trend sign/blend fixes.
     public static final RoadGoldenMetrics R07 = new RoadGoldenMetrics(
         188, 28, 40, 0, 0, 42, 0, 40, 28, 228, 0, 0, List.of());
 
-    // GM02：桥面承重层改按 bridgeDeckWidth（含外侧条带）铺装；护栏落在最外侧铺装列。
+    // GMA01：桥面承重层消费 surfaceMask（合法铺装列下方），不再独立横断面扫掠。
     public static final RoadGoldenMetrics R08 = new RoadGoldenMetrics(
-        217, 0, 7470, 0, 120, 1604, 0, 7470, 0, 1941, 1, 2, List.of());
+        217, 0, 7470, 0, 113, 1604, 0, 7470, 0, 1934, 1, 2, List.of());
 
     public static final RoadGoldenMetrics R09 = new RoadGoldenMetrics(
         406, 0, 4892, 0, 0, 2252, 0, 4892, 0, 2658, 0, 1, List.of());
 
-    // GM02：跨水桥承重层/护栏同口径扩宽。
+    // GMA01：跨水桥承重层同步改为 surfaceMask 权威。
     public static final RoadGoldenMetrics R10 = new RoadGoldenMetrics(
-        217, 0, 0, 0, 304, 0, 0, 0, 0, 521, 1, 0, List.of());
+        217, 0, 0, 0, 283, 0, 0, 0, 0, 500, 1, 0, List.of());
 
-    // 立交：固定世界端点容差后桥面体素数略减（不再随长线段 5% 外扩进口投影）。
+    // GMA01：立交上跨边承重层仅覆盖实际铺装列，去掉独立扫掠多余底板。
     public static final RoadGoldenMetrics R11 = new RoadGoldenMetrics(
-        420, 0, 0, 0, 227, 0, 0, 0, 0, 692, 1, 0, List.of());
+        420, 0, 0, 0, 147, 0, 0, 0, 0, 632, 1, 0, List.of());
 
     public static final RoadGoldenMetrics R12 = new RoadGoldenMetrics(
         370, 0, 0, 0, 0, 0, 0, 0, 0, 334, 0, 0, List.of());
