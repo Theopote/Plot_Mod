@@ -167,6 +167,8 @@ public class UITheme {
         public int buttonSelectedHovered;
         /** 按钮选中+激活状态 */
         public int buttonSelectedActive;
+        /** 选中态文字颜色 */
+        public int selectedText;
         /** 按钮边框颜色 */
         public int buttonBorder;
         /** 按钮激活状态下的边框颜色 */
@@ -181,6 +183,20 @@ public class UITheme {
 
         /** 面板背景色 */
         public int panelBackground;
+        /** 子窗口背景色 */
+        public int childBackground;
+        /** 表头背景色 */
+        public int tableHeaderBackground;
+        /** 表格外边框颜色 */
+        public int tableBorderStrong;
+        /** 表格内边框颜色 */
+        public int tableBorderLight;
+        /** 表格奇数行背景色 */
+        public int tableRowBackground;
+        /** 表格偶数行背景色 */
+        public int tableRowBackgroundAlt;
+        /** 文本选中背景色 */
+        public int textSelectedBackground;
         /** 分隔线颜色 */
         public int separatorColor;
 
@@ -355,6 +371,8 @@ public class UITheme {
         public int tooltipText;
         /** 提示框背景颜色 */
         public int tooltipBackground;
+        /** 提示框边框颜色 */
+        public int tooltipBorder;
         /** 次级文本颜色 */
         public int mutedText;
         /** 成功态文本颜色 */
@@ -408,23 +426,29 @@ public class UITheme {
         theme.buttonNormal = ImColor.rgba(0.25f, 0.25f, 0.25f, 1.0f);    // 正常状态：深灰色
         theme.buttonHovered = ImColor.rgba(0.30f, 0.30f, 0.30f, 1.0f);   // 悬停状态：稍亮的深灰色
         theme.buttonActive = ImColor.rgba(0.35f, 0.35f, 0.35f, 1.0f);    // 激活状态：更亮的深灰色
-        theme.buttonSelected = ImColor.rgba(0.12f, 0.56f, 1.00f, 1.0f);  // 选中状态：蓝色
-        theme.buttonSelectedHovered = ImColor.rgba(0.00f, 0.75f, 1.00f, 1.0f); // 选中+悬停：亮蓝色
-        theme.buttonSelectedActive = ImColor.rgba(0.08f, 0.48f, 0.90f, 1.0f);  // 选中+激活：中亮蓝（避免过暗）
+        theme.buttonSelected = ImColor.rgba(0.078f, 0.353f, 0.612f, 1.0f);
+        theme.buttonSelectedHovered = ImColor.rgba(0.090f, 0.408f, 0.678f, 1.0f);
+        theme.buttonSelectedActive = ImColor.rgba(0.051f, 0.278f, 0.478f, 1.0f);
         theme.buttonBorder = ImColor.rgba(0.40f, 0.40f, 0.40f, 1.0f);    // 按钮边框：中灰色
         theme.buttonActiveBorder = ImColor.rgba(0.8f, 0.8f, 0.8f, 1.0f); // 激活边框：亮灰色
+        theme.selectedText = ImColor.rgba(0.965f, 0.980f, 1.0f, 1.0f);
         
         // 面板颜色
         theme.panelBackground = ImColor.rgba(0.15f, 0.15f, 0.15f, 1.0f);
+        theme.childBackground = theme.panelBackground;
+        theme.tableHeaderBackground = theme.buttonNormal;
+        theme.tableBorderStrong = theme.border;
+        theme.tableBorderLight = ImColor.rgba(0.30f, 0.30f, 0.30f, 1.0f);
+        theme.tableRowBackground = theme.panelBackground;
+        theme.tableRowBackgroundAlt = ImColor.rgba(0.18f, 0.18f, 0.18f, 1.0f);
+        theme.textSelectedBackground = ImColor.rgba(0.12f, 0.34f, 0.55f, 1.0f);
         theme.toolbarBackground = theme.panelBackground;
         theme.toolbarBorder = theme.border;                               // 使用通用边框颜色
         theme.statusBarBackground = theme.toolbarBackground;
         theme.statusBarText = theme.foreground;
 
         // 控件边框颜色
-        theme.controlBackground = theme.buttonNormal;                      // 使用与按钮相同的背景色
         theme.sliderGrab = ImColor.rgba(0.7f, 0.7f, 0.7f, 1.0f);         // 滑块颜色：灰白色
-        theme.sliderGrabActive = ImColor.rgba(0.6f, 0.6f, 0.6f, 1.0f);   // 滑块激活颜色：深灰色
         theme.frameBorder = theme.border;
         theme.sliderBorder = theme.border;
         theme.groupBorder = theme.border;
@@ -481,6 +505,7 @@ public class UITheme {
         theme.activeText = ImColor.rgba(0.4f, 0.8f, 1.0f, 1.0f);     // 激活文本：浅蓝色
         theme.tooltipText = ImColor.rgba(0.9f, 0.9f, 0.9f, 1.0f);    // 提示文本：浅灰白色
         theme.tooltipBackground = ImColor.rgba(0.2f, 0.2f, 0.2f, 0.95f); // 提示框背景：深灰色
+        theme.tooltipBorder = theme.border;
         theme.mutedText = ImColor.rgba(0.65f, 0.65f, 0.65f, 1.0f);
         theme.successText = ImColor.rgba(0.45f, 0.90f, 0.45f, 1.0f);
         theme.warningText = ImColor.rgba(0.95f, 0.76f, 0.35f, 1.0f);
@@ -515,23 +540,29 @@ public class UITheme {
         theme.buttonNormal = ImColor.rgba(0.75f, 0.75f, 0.75f, 1.0f);    // 正常状态：浅灰色
         theme.buttonHovered = ImColor.rgba(0.82f, 0.82f, 0.82f, 1.0f);   // 悬停状态：略亮于正常，增强反馈
         theme.buttonActive = ImColor.rgba(0.80f, 0.90f, 0.95f, 1.0f);    // 激活状态：淡蓝色
-        theme.buttonSelected = ImColor.rgba(0.18f, 0.58f, 0.95f, 1.0f);  // 选中状态：中亮蓝
-        theme.buttonSelectedHovered = ImColor.rgba(0.26f, 0.66f, 0.98f, 1.0f); // 选中+悬停：更亮蓝
-        theme.buttonSelectedActive = ImColor.rgba(0.12f, 0.50f, 0.90f, 1.0f);  // 选中+激活：较浅蓝（避免过暗）
+        theme.buttonSelected = ImColor.rgba(0.114f, 0.373f, 0.651f, 1.0f);
+        theme.buttonSelectedHovered = ImColor.rgba(0.141f, 0.420f, 0.702f, 1.0f);
+        theme.buttonSelectedActive = ImColor.rgba(0.090f, 0.290f, 0.510f, 1.0f);
         theme.buttonBorder = ImColor.rgba(0.60f, 0.60f, 0.60f, 1.0f);    // 按钮边框：中灰色
         theme.buttonActiveBorder = ImColor.rgba(0.45f, 0.66f, 0.92f, 1.0f); // 激活边框：柔和蓝边框
+        theme.selectedText = ImColor.rgba(0.965f, 0.980f, 1.0f, 1.0f);
 
         // 面板颜色
         theme.panelBackground = ImColor.rgba(0.93f, 0.93f, 0.93f, 1.0f); // 面板背景色
+        theme.childBackground = ImColor.rgba(0.97f, 0.97f, 0.97f, 1.0f);
+        theme.tableHeaderBackground = ImColor.rgba(0.85f, 0.85f, 0.85f, 1.0f);
+        theme.tableBorderStrong = ImColor.rgba(0.60f, 0.60f, 0.60f, 1.0f);
+        theme.tableBorderLight = ImColor.rgba(0.82f, 0.82f, 0.82f, 1.0f);
+        theme.tableRowBackground = ImColor.rgba(0.95f, 0.95f, 0.95f, 1.0f);
+        theme.tableRowBackgroundAlt = ImColor.rgba(0.90f, 0.90f, 0.90f, 1.0f);
+        theme.textSelectedBackground = ImColor.rgba(0.75f, 0.85f, 1.0f, 1.0f);
         theme.toolbarBackground = theme.panelBackground;
         theme.toolbarBorder = theme.border;
         theme.statusBarBackground = theme.toolbarBackground;
         theme.statusBarText = theme.foreground;
 
         // 控件颜色
-        theme.controlBackground = ImColor.rgba(0.85f, 0.85f, 0.85f, 1.0f);    // 浅灰色背景
         theme.sliderGrab = ImColor.rgba(0.45f, 0.67f, 0.93f, 1.0f);          // 浅色主题滑块：中亮蓝
-        theme.sliderGrabActive = ImColor.rgba(0.22f, 0.55f, 0.90f, 1.0f);    // 激活滑块：更实一点的蓝
 
         // 画布颜色
         theme.canvasBackground = 0x33FFFFFF;
@@ -584,10 +615,11 @@ public class UITheme {
         theme.activeText = ImColor.rgba(0.0f, 0.4f, 0.8f, 1.0f);     // 激活文本：深蓝色
         theme.tooltipText = ImColor.rgba(0.1f, 0.1f, 0.1f, 1.0f);    // 提示文本：深灰色
         theme.tooltipBackground = ImColor.rgba(0.95f, 0.95f, 0.95f, 0.95f); // 提示框背景：浅灰色
-        theme.mutedText = ImColor.rgba(0.42f, 0.42f, 0.42f, 1.0f);
+        theme.tooltipBorder = theme.border;
+        theme.mutedText = ImColor.rgba(0.34f, 0.34f, 0.34f, 1.0f);
         theme.successText = ImColor.rgba(0.18f, 0.56f, 0.22f, 1.0f);
         theme.warningText = ImColor.rgba(0.74f, 0.48f, 0.12f, 1.0f);
-        theme.errorText = ImColor.rgba(0.78f, 0.22f, 0.18f, 1.0f);
+        theme.errorText = ImColor.rgba(0.55f, 0.10f, 0.08f, 1.0f);
         theme.infoText = ImColor.rgba(0.16f, 0.38f, 0.72f, 1.0f);
         theme.disabledBackground = ImColor.rgba(0.70f, 0.70f, 0.70f, 0.55f);
 

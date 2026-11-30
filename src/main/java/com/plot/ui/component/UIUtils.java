@@ -62,16 +62,17 @@ public class UIUtils {
             ImGui.pushStyleColor(ImGuiCol.Button, theme.buttonSelected);
             ImGui.pushStyleColor(ImGuiCol.ButtonHovered, theme.buttonSelectedHovered);
             ImGui.pushStyleColor(ImGuiCol.ButtonActive, theme.buttonSelectedActive);
+            ImGui.pushStyleColor(ImGuiCol.Text, theme.selectedText);
         }
 
-        float width = ImGui.getWindowContentRegionMaxX() - ImGui.getCursorPosX() - 60;
-        boolean clicked = ImGui.button(icon + " " + label, width, BUTTON_HEIGHT);
-
-        if (selected) {
-            ImGui.popStyleColor(3);
+        try {
+            float width = ImGui.getWindowContentRegionMaxX() - ImGui.getCursorPosX() - 60;
+            return ImGui.button(icon + " " + label, width, BUTTON_HEIGHT);
+        } finally {
+            if (selected) {
+                ImGui.popStyleColor(4);
+            }
         }
-
-        return clicked;
     }
 
     /**
@@ -84,22 +85,23 @@ public class UIUtils {
      */
     public static boolean selectableCard(String label, boolean selected, float width, float height) {
         UITheme.ThemeColors theme = ThemeManager.getInstance().getCurrentTheme();
-        ImGui.pushStyleColor(ImGuiCol.ChildBg, selected ? theme.buttonSelected : theme.panelBackground);
-        ImGui.beginChild("##" + label, width, height, true);
-        
-        // 居中显示文本
-        float textWidth = ImGui.calcTextSize(label).x;
-        float textX = (width - textWidth) * 0.5f;
-        float textY = (height - ImGui.getTextLineHeight()) * 0.5f;
-        ImGui.setCursorPos(textX, textY);
-        ImGui.text(label);
-        
-        boolean clicked = ImGui.isWindowHovered() && ImGui.isMouseClicked(ImGuiMouseButton.Left);
-        
-        ImGui.endChild();
-        ImGui.popStyleColor();
-        
-        return clicked;
+        ImGui.pushStyleColor(ImGuiCol.ChildBg, selected ? theme.buttonSelected : theme.childBackground);
+        ImGui.pushStyleColor(ImGuiCol.Text, selected ? theme.selectedText : theme.text);
+        ImGui.pushStyleColor(ImGuiCol.Border, selected ? theme.buttonActiveBorder : theme.border);
+        try {
+            ImGui.beginChild("##" + label, width, height, true);
+
+            float textWidth = ImGui.calcTextSize(label).x;
+            float textX = (width - textWidth) * 0.5f;
+            float textY = (height - ImGui.getTextLineHeight()) * 0.5f;
+            ImGui.setCursorPos(textX, textY);
+            ImGui.text(label);
+
+            return ImGui.isWindowHovered() && ImGui.isMouseClicked(ImGuiMouseButton.Left);
+        } finally {
+            ImGui.endChild();
+            ImGui.popStyleColor(3);
+        }
     }
 
     /**
@@ -146,14 +148,6 @@ public class UIUtils {
             ImGui.pushStyleColor(ImGuiCol.ButtonHovered, hoveredColor);
             styleColorCount++;
             ImGui.pushStyleColor(ImGuiCol.ButtonActive, activeColor);
-            styleColorCount++;
-            
-            // 设置提示文字样式
-            ImGui.pushStyleColor(ImGuiCol.PopupBg, currentTheme.tooltipBackground);
-            styleColorCount++;
-            ImGui.pushStyleColor(ImGuiCol.Text, currentTheme.tooltipText);
-            styleColorCount++;
-            ImGui.pushStyleColor(ImGuiCol.Border, currentTheme.buttonBorder);
             styleColorCount++;
             
             // 设置按钮样式
@@ -268,17 +262,33 @@ public class UIUtils {
         if (text == null || text.isEmpty()) {
             return;
         }
-        ImGui.beginTooltip();
+        pushTooltipStyle();
         try {
-            pushTooltipTextWrap();
+            ImGui.beginTooltip();
             try {
-                ImGui.textUnformatted(text);
+                pushTooltipTextWrap();
+                try {
+                    ImGui.textUnformatted(text);
+                } finally {
+                    popTooltipTextWrap();
+                }
             } finally {
-                popTooltipTextWrap();
+                ImGui.endTooltip();
             }
         } finally {
-            ImGui.endTooltip();
+            popTooltipStyle();
         }
+    }
+
+    public static void pushTooltipStyle() {
+        UITheme.ThemeColors theme = ThemeManager.getInstance().getCurrentTheme();
+        ImGui.pushStyleColor(ImGuiCol.PopupBg, theme.tooltipBackground);
+        ImGui.pushStyleColor(ImGuiCol.Text, theme.tooltipText);
+        ImGui.pushStyleColor(ImGuiCol.Border, theme.tooltipBorder);
+    }
+
+    public static void popTooltipStyle() {
+        ImGui.popStyleColor(3);
     }
 
     /** 自定义 {@link ImGui#beginTooltip()} 内容时推入统一换行宽度；须与 {@link #popTooltipTextWrap()} 成对。 */

@@ -320,6 +320,13 @@ public class ThemeManager {
         ImGui.pushStyleColor(ImGuiCol.TitleBgCollapsed, t.panelBackground);
         ImGui.pushStyleColor(ImGuiCol.MenuBarBg, t.panelBackground);
         ImGui.pushStyleColor(ImGuiCol.PopupBg, t.panelBackground);
+        ImGui.pushStyleColor(ImGuiCol.ChildBg, t.childBackground);
+        ImGui.pushStyleColor(ImGuiCol.TableHeaderBg, t.tableHeaderBackground);
+        ImGui.pushStyleColor(ImGuiCol.TableBorderStrong, t.tableBorderStrong);
+        ImGui.pushStyleColor(ImGuiCol.TableBorderLight, t.tableBorderLight);
+        ImGui.pushStyleColor(ImGuiCol.TableRowBg, t.tableRowBackground);
+        ImGui.pushStyleColor(ImGuiCol.TableRowBgAlt, t.tableRowBackgroundAlt);
+        ImGui.pushStyleColor(ImGuiCol.TextSelectedBg, t.textSelectedBackground);
         ImGui.pushStyleColor(ImGuiCol.Tab, t.tabNormal);
         ImGui.pushStyleColor(ImGuiCol.TabHovered, t.tabHovered);
         ImGui.pushStyleColor(ImGuiCol.TabActive, t.tabActive);
@@ -333,7 +340,7 @@ public class ThemeManager {
         ImGui.pushStyleColor(ImGuiCol.ResizeGrip, t.buttonNormal);
         ImGui.pushStyleColor(ImGuiCol.ResizeGripHovered, t.buttonHovered);
         ImGui.pushStyleColor(ImGuiCol.ResizeGripActive, t.buttonActive);
-        int styleColorCount = 39;  // 与上方 pushStyleColor 调用数量一致，否则会导致 PushStyleColor/PopStyleColor Mismatch 崩溃
+        int styleColorCount = 46;  // 与上方 pushStyleColor 调用数量一致，否则会导致 PushStyleColor/PopStyleColor Mismatch 崩溃
 
         return new int[]{styleVarCount, styleColorCount};
     }

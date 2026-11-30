@@ -155,10 +155,11 @@ public class GalleryPanel implements UIComponent {
 
         ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, theme.buttonSelected);
         ImGui.pushStyleColor(imgui.flag.ImGuiCol.ButtonHovered, theme.buttonSelectedHovered);
+        ImGui.pushStyleColor(imgui.flag.ImGuiCol.Text, theme.selectedText);
         if (ImGui.button(PlotI18n.tr("panel.plot.gallery_save_selection") + "##save_selection")) {
             editorDialog.showSave(appState.getSelectedShapes(), selectedCategory);
         }
-        ImGui.popStyleColor(2);
+        ImGui.popStyleColor(3);
 
         if (ImGui.isItemHovered()) {
             UIUtils.setTooltip(PlotI18n.tr("panel.plot.gallery_save_selection_hint", selectedCount));
@@ -176,10 +177,11 @@ public class GalleryPanel implements UIComponent {
             ImGui.sameLine();
             ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, theme.warningText);
             ImGui.pushStyleColor(imgui.flag.ImGuiCol.ButtonHovered, theme.buttonHovered);
+            ImGui.pushStyleColor(imgui.flag.ImGuiCol.Text, theme.background);
             if (ImGui.button(PlotI18n.tr("button.plot.cancel") + "##cancel_place")) {
                 placeSession.cancel();
             }
-            ImGui.popStyleColor(2);
+            ImGui.popStyleColor(3);
         }
     }
 
@@ -233,10 +235,12 @@ public class GalleryPanel implements UIComponent {
             ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, normalColor);
             ImGui.pushStyleColor(imgui.flag.ImGuiCol.ButtonHovered, hoveredColor);
             ImGui.pushStyleColor(imgui.flag.ImGuiCol.ButtonActive, activeColor);
+            ImGui.pushStyleColor(imgui.flag.ImGuiCol.Text,
+                categoryId.equals(selectedCategory) ? theme.selectedText : theme.text);
             if (ImGui.button(label + "##" + categoryId, tagWidth, tagHeight)) {
                 selectedCategory = categoryId;
             }
-            ImGui.popStyleColor(3);
+            ImGui.popStyleColor(4);
 
             if (repository.isCustomCategory(categoryId)) {
                 renderCustomCategoryContextMenu(categoryId);
@@ -342,24 +346,27 @@ public class GalleryPanel implements UIComponent {
 
         ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, theme.buttonSelected);
         ImGui.pushStyleColor(imgui.flag.ImGuiCol.ButtonHovered, theme.buttonSelectedHovered);
+        ImGui.pushStyleColor(imgui.flag.ImGuiCol.Text, theme.selectedText);
         if (ImGui.button("+" + "##place" + item.getId(), buttonWidth, buttonHeight)) {
             placeSession.begin(item);
         }
         if (ImGui.isItemHovered()) {
             UIUtils.setTooltip(PlotI18n.tr("button.plot.place"));
         }
-        ImGui.popStyleColor(2);
+        ImGui.popStyleColor(3);
 
         ImGui.sameLine();
-        ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, theme.errorText);
+        ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, theme.buttonNormal);
         ImGui.pushStyleColor(imgui.flag.ImGuiCol.ButtonHovered, theme.buttonHovered);
+        ImGui.pushStyleColor(imgui.flag.ImGuiCol.Border, theme.errorText);
+        ImGui.pushStyleColor(imgui.flag.ImGuiCol.Text, theme.errorText);
         if (ImGui.button("×" + "##delete" + item.getId(), buttonWidth, buttonHeight)) {
             deleteDialog.show(item);
         }
         if (ImGui.isItemHovered()) {
             UIUtils.setTooltip(PlotI18n.tr("button.plot.delete"));
         }
-        ImGui.popStyleColor(2);
+        ImGui.popStyleColor(4);
     }
 
     private List<GalleryItem> getFilteredItems() {

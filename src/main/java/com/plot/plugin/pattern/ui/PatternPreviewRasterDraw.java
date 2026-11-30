@@ -1,13 +1,12 @@
 package com.plot.plugin.pattern.ui;
 
+import com.plot.plugin.ui.PluginSelectableCard;
 import com.plot.plugin.ui.PluginUiColors;
 import com.plot.utils.PlotI18n;
 import imgui.ImDrawList;
 
 /** 将逻辑方块桶绘制为连续色块预览（非 1px 点阵）。 */
 final class PatternPreviewRasterDraw {
-    private static final int COLOR_PREVIEW_BG = 0xFF1A1F24;
-
     private PatternPreviewRasterDraw() {
     }
 
@@ -37,10 +36,11 @@ final class PatternPreviewRasterDraw {
             float x1,
             float y1,
             String emptyLabelKey) {
-        drawList.addRectFilled(x0, y0, x1, y1, COLOR_PREVIEW_BG);
+        PluginSelectableCard.Colors colors = PluginSelectableCard.current();
+        drawList.addRectFilled(x0, y0, x1, y1, colors.previewBackground());
         if (buckets == null || !hasPixels(buckets)) {
             if (emptyLabelKey != null && !emptyLabelKey.isBlank()) {
-                drawPlaceholder(drawList, x0, y0, x1, y1, emptyLabelKey);
+                drawPlaceholder(drawList, x0, y0, x1, y1, emptyLabelKey, colors.mutedText());
             }
             return;
         }
@@ -58,7 +58,7 @@ final class PatternPreviewRasterDraw {
                 if (buckets.countAt(px, py) == 0) {
                     continue;
                 }
-                int color = buckets.colorAt(px, py) | 0xFF000000;
+                int color = PluginUiColors.argbToAbgr(buckets.colorAt(px, py) | 0xFF000000);
                 float cellX0 = x0 + px * cellW;
                 float cellY0 = y0 + py * cellH;
                 drawList.addRectFilled(cellX0, cellY0, cellX0 + cellW, cellY0 + cellH, color);
@@ -84,11 +84,12 @@ final class PatternPreviewRasterDraw {
             float y0,
             float x1,
             float y1,
-            String labelKey) {
+            String labelKey,
+            int textColor) {
         drawList.addText(
             x0 + 4f,
             y0 + (y1 - y0) * 0.5f - 7f,
-            PluginUiColors.HINT_GRAY,
+            textColor,
             PlotI18n.tr(labelKey));
     }
 }

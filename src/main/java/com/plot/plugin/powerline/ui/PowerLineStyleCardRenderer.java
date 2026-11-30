@@ -13,7 +13,7 @@ import com.plot.plugin.powerline.style.PowerLineStylePreset;
 import com.plot.plugin.powerline.style.PowerLineStylePreviewBinding;
 import com.plot.plugin.powerline.style.UserPoleDesignTemplateCatalog;
 import com.plot.plugin.powerline.style.StyleCardPreviewBinding;
-import com.plot.plugin.ui.PluginUiColors;
+import com.plot.plugin.ui.PluginSelectableCard;
 import com.plot.utils.PlotI18n;
 import imgui.ImDrawList;
 import imgui.ImGui;
@@ -25,10 +25,6 @@ public final class PowerLineStyleCardRenderer {
     public static final float CARD_HEIGHT = 150f;
     private static final float PREVIEW_HEIGHT = 102f;
     private static final float LABEL_PADDING = 4f;
-
-    private static final int COLOR_BG_SELECTED = 0xFF263238;
-    private static final int COLOR_LABEL = 0xFFE8E8E8;
-    private static final int COLOR_LABEL_DIM = 0xFFB0B0B0;
     private PowerLineStyleCardRenderer() {
     }
 
@@ -43,47 +39,37 @@ public final class PowerLineStyleCardRenderer {
             return false;
         }
         String buttonId = "##powerline_style_card_" + pack.getId().replace('/', '_');
-        ImVec2 origin = ImGui.getCursorScreenPos();
+        PluginSelectableCard.Frame frame = PluginSelectableCard.begin(
+            buttonId, CARD_WIDTH, CARD_HEIGHT, 4f, selected);
         ImDrawList drawList = ImGui.getWindowDrawList();
-        float x0 = origin.x;
-        float y0 = origin.y;
-        float x1 = x0 + CARD_WIDTH;
-        float y1 = y0 + CARD_HEIGHT;
-
-        int bg = selected ? COLOR_BG_SELECTED : PluginUiColors.MAP_BG;
-        drawList.addRectFilled(x0, y0, x1, y1, bg);
-        int borderColor = selected ? PluginUiColors.ACCENT_BLUE : PluginUiColors.PANEL_BORDER;
-        float borderThickness = selected ? 2f : 1f;
-        drawList.addRect(x0, y0, x1, y1, borderColor, 4f, 0, borderThickness);
-
-        float previewY1 = y0 + PREVIEW_HEIGHT;
+        float previewY1 = frame.y0() + PREVIEW_HEIGHT;
         EffectiveStylePreview effective = resolveEffectiveCardPreview(pack, lineContext, resolver);
         if (effective != null) {
             drawEffectiveCardPreview(
                 drawList,
                 effective,
-                x0 + 2f,
-                y0 + 2f,
-                x1 - 2f,
+                frame.x0() + 2f,
+                frame.y0() + 2f,
+                frame.x1() - 2f,
                 previewY1 - 2f);
         } else {
-            drawPackPreview(drawList, pack, x0 + 2f, y0 + 2f, x1 - 2f, previewY1 - 2f);
+            drawPackPreview(drawList, pack, frame.x0() + 2f, frame.y0() + 2f, frame.x1() - 2f, previewY1 - 2f);
         }
 
         float labelY = previewY1 + LABEL_PADDING;
-        int labelColor = selected ? COLOR_LABEL : COLOR_LABEL_DIM;
-        drawCenteredLabel(drawList, label, x0, labelY, labelColor);
+        PluginSelectableCard.drawCenteredLabel(
+            drawList, label, frame.x0(), labelY, CARD_WIDTH, frame.labelColor(), LABEL_PADDING);
         String wireLabel = PlotI18n.tr(
             "plugin.powerline.style.card_wires",
             pack.attachmentChannelCount());
         float wireY = labelY + ImGui.getFontSize() + 2f;
-        drawCenteredLabel(drawList, wireLabel, x0, wireY, COLOR_LABEL_DIM);
+        PluginSelectableCard.drawCenteredLabel(
+            drawList, wireLabel, frame.x0(), wireY, CARD_WIDTH, frame.secondaryTextColor(), LABEL_PADDING);
 
-        ImGui.invisibleButton(buttonId, CARD_WIDTH, CARD_HEIGHT);
-        if (ImGui.isItemHovered()) {
+        if (frame.hovered()) {
             renderPackTooltip(pack, label, lineContext, resolver);
         }
-        return ImGui.isItemClicked(0);
+        return frame.clicked();
     }
 
     /**
@@ -100,20 +86,10 @@ public final class PowerLineStyleCardRenderer {
         }
         String label = design.getName();
         String buttonId = "##powerline_user_template_card_" + design.getId();
-        ImVec2 origin = ImGui.getCursorScreenPos();
+        PluginSelectableCard.Frame frame = PluginSelectableCard.begin(
+            buttonId, CARD_WIDTH, CARD_HEIGHT, 4f, selected);
         ImDrawList drawList = ImGui.getWindowDrawList();
-        float x0 = origin.x;
-        float y0 = origin.y;
-        float x1 = x0 + CARD_WIDTH;
-        float y1 = y0 + CARD_HEIGHT;
-
-        int bg = selected ? COLOR_BG_SELECTED : PluginUiColors.MAP_BG;
-        drawList.addRectFilled(x0, y0, x1, y1, bg);
-        int borderColor = selected ? PluginUiColors.ACCENT_BLUE : PluginUiColors.PANEL_BORDER;
-        float borderThickness = selected ? 2f : 1f;
-        drawList.addRect(x0, y0, x1, y1, borderColor, 4f, 0, borderThickness);
-
-        float previewY1 = y0 + PREVIEW_HEIGHT;
+        float previewY1 = frame.y0() + PREVIEW_HEIGHT;
         PowerLineStylePreset preset = UserPoleDesignTemplateCatalog.toPreset(design, lineContext);
         StyleCardPreviewBinding binding = PowerLineStylePreviewBinding.bindingForDesign(design, preset);
         drawCardPreview(
@@ -122,25 +98,25 @@ public final class PowerLineStyleCardRenderer {
             false,
             preset.getWireMaterial(),
             preset.getTopWireMaterial(),
-            x0 + 2f,
-            y0 + 2f,
-            x1 - 2f,
+            frame.x0() + 2f,
+            frame.y0() + 2f,
+            frame.x1() - 2f,
             previewY1 - 2f);
 
         float labelY = previewY1 + LABEL_PADDING;
-        int labelColor = selected ? COLOR_LABEL : COLOR_LABEL_DIM;
-        drawCenteredLabel(drawList, label, x0, labelY, labelColor);
+        PluginSelectableCard.drawCenteredLabel(
+            drawList, label, frame.x0(), labelY, CARD_WIDTH, frame.labelColor(), LABEL_PADDING);
         String wireLabel = PlotI18n.tr(
             "plugin.powerline.style.card_wires",
             UserPoleDesignTemplateCatalog.attachmentChannelCount(design));
         float wireY = labelY + ImGui.getFontSize() + 2f;
-        drawCenteredLabel(drawList, wireLabel, x0, wireY, COLOR_LABEL_DIM);
+        PluginSelectableCard.drawCenteredLabel(
+            drawList, wireLabel, frame.x0(), wireY, CARD_WIDTH, frame.secondaryTextColor(), LABEL_PADDING);
 
-        ImGui.invisibleButton(buttonId, CARD_WIDTH, CARD_HEIGHT);
-        if (ImGui.isItemHovered() && !ImGui.isPopupOpen("##powerline_user_template_ctx_" + design.getId())) {
+        if (frame.hovered() && !ImGui.isPopupOpen("##powerline_user_template_ctx_" + design.getId())) {
             renderUserTemplateTooltip(design, label, lineContext);
         }
-        boolean clicked = ImGui.isItemClicked(0);
+        boolean clicked = frame.clicked();
         boolean deleteRequested = false;
         if (ImGui.beginPopupContextItem("##powerline_user_template_ctx_" + design.getId())) {
             if (ImGui.menuItem(PlotI18n.tr("plugin.powerline.style.delete_user_template"))) {
@@ -161,6 +137,7 @@ public final class PowerLineStyleCardRenderer {
             PoleDesign design,
             String label,
             PowerLineFootprint lineContext) {
+        PluginSelectableCard.Colors colors = PluginSelectableCard.current();
         ImGui.beginTooltip();
         PowerLineUiWidgets.text(label);
         ImGui.separator();
@@ -175,7 +152,7 @@ public final class PowerLineStyleCardRenderer {
             frontOrigin.y,
             frontOrigin.x + previewW,
             frontOrigin.y + previewH,
-            PluginUiColors.PANEL_BG_DARK);
+            colors.previewBackground());
         PowerLineStylePreset preset = UserPoleDesignTemplateCatalog.toPreset(design, lineContext);
         StyleCardPreviewBinding binding = PowerLineStylePreviewBinding.bindingForDesign(design, preset);
         drawCardPreview(
@@ -195,14 +172,14 @@ public final class PowerLineStyleCardRenderer {
         drawList.addText(
             sideOrigin.x,
             headerOrigin.y,
-            COLOR_LABEL_DIM,
+            colors.mutedText(),
             PlotI18n.tr("plugin.powerline.style.preview_side"));
         drawList.addRectFilled(
             sideOrigin.x,
             sideOrigin.y,
             sideOrigin.x + previewW,
             sideOrigin.y + previewH,
-            PluginUiColors.PANEL_BG_DARK);
+            colors.previewBackground());
         drawSidePreview(
             drawList, design, sideOrigin.x, sideOrigin.y, sideOrigin.x + previewW, sideOrigin.y + previewH);
         ImGui.dummy(previewW, previewH);
@@ -215,7 +192,7 @@ public final class PowerLineStyleCardRenderer {
         ImGui.endGroup();
         ImGui.separator();
         PowerLineUiWidgets.textColored(
-            PluginUiColors.HINT_GRAY,
+            colors.mutedText(),
             PlotI18n.tr("plugin.powerline.style.user_template_hint"));
         ImGui.endTooltip();
     }
@@ -225,6 +202,7 @@ public final class PowerLineStyleCardRenderer {
             String label,
             PowerLineFootprint lineContext,
             PoleDesignResolver resolver) {
+        PluginSelectableCard.Colors colors = PluginSelectableCard.current();
         ImGui.beginTooltip();
         PowerLineUiWidgets.text(label);
         ImGui.separator();
@@ -244,7 +222,7 @@ public final class PowerLineStyleCardRenderer {
                 frontOrigin.y,
                 frontOrigin.x + previewW,
                 frontOrigin.y + previewH,
-                PluginUiColors.PANEL_BG_DARK);
+                colors.previewBackground());
             if (effective != null) {
                 drawEffectiveCardPreview(
                     drawList,
@@ -269,14 +247,14 @@ public final class PowerLineStyleCardRenderer {
             drawList.addText(
                 sideOrigin.x,
                 headerOrigin.y,
-                COLOR_LABEL_DIM,
+                colors.mutedText(),
                 PlotI18n.tr("plugin.powerline.style.preview_side"));
             drawList.addRectFilled(
                 sideOrigin.x,
                 sideOrigin.y,
                 sideOrigin.x + previewW,
                 sideOrigin.y + previewH,
-                PluginUiColors.PANEL_BG_DARK);
+                colors.previewBackground());
             drawSidePreview(
                 drawList, previewDesign, sideOrigin.x, sideOrigin.y, sideOrigin.x + previewW, sideOrigin.y + previewH);
             ImGui.dummy(previewW, previewH);
@@ -314,6 +292,7 @@ public final class PowerLineStyleCardRenderer {
             PowerLineStylePreset base,
             PoleDesignResolver resolver) {
         EffectiveStylePreview effective = EffectiveStylePreviewResolver.resolve(line, base, resolver);
+        PluginSelectableCard.Colors colors = PluginSelectableCard.current();
         PoleDesign previewDesign = effective != null ? effective.previewDesign() : null;
         float availW = ImGui.getContentRegionAvail().x;
         float panelW = Math.max(160f, availW);
@@ -328,14 +307,14 @@ public final class PowerLineStyleCardRenderer {
             origin.y,
             origin.x + panelW,
             origin.y + LARGE_PREVIEW_PANEL_HEIGHT,
-            PluginUiColors.MAP_BG,
+            colors.previewBackground(),
             6f);
         drawList.addRect(
             origin.x,
             origin.y,
             origin.x + panelW,
             origin.y + LARGE_PREVIEW_PANEL_HEIGHT,
-            PluginUiColors.PANEL_BORDER,
+            colors.border(),
             6f,
             0,
             1f);
@@ -483,8 +462,9 @@ public final class PowerLineStyleCardRenderer {
             float y0,
             float x1,
             float y1) {
-        drawList.addRectFilled(x0, y0, x1, y1, PluginUiColors.PANEL_BG_DARK);
-        drawDashedRect(drawList, x0 + 2f, y0 + 2f, x1 - 2f, y1 - 2f, PluginUiColors.PANEL_BORDER, 2f, 1f, 3f, 3f);
+        PluginSelectableCard.Colors colors = PluginSelectableCard.current();
+        drawList.addRectFilled(x0, y0, x1, y1, colors.previewBackground());
+        drawDashedRect(drawList, x0 + 2f, y0 + 2f, x1 - 2f, y1 - 2f, colors.border(), 2f, 1f, 3f, 3f);
     }
 
     private static void drawDashedRect(
@@ -541,34 +521,4 @@ public final class PowerLineStyleCardRenderer {
         }
     }
 
-    private static void drawCenteredLabel(
-            ImDrawList drawList,
-            String text,
-            float x,
-            float y,
-            int brightColor) {
-        if (text == null || text.isBlank()) {
-            return;
-        }
-        float textW = ImGui.calcTextSize(text).x;
-        float maxW = PowerLineStyleCardRenderer.CARD_WIDTH - LABEL_PADDING * 2f;
-        if (textW > maxW && text.length() > 3) {
-            String clipped = clipLabel(text, maxW);
-            textW = ImGui.calcTextSize(clipped).x;
-            drawList.addText(x + (PowerLineStyleCardRenderer.CARD_WIDTH - textW) * 0.5f, y, PowerLineStyleCardRenderer.COLOR_LABEL_DIM, clipped);
-            return;
-        }
-        drawList.addText(x + (PowerLineStyleCardRenderer.CARD_WIDTH - textW) * 0.5f, y, brightColor, text);
-    }
-
-    private static String clipLabel(String text, float maxWidth) {
-        String suffix = "...";
-        for (int len = text.length() - 1; len > 0; len--) {
-            String candidate = text.substring(0, len) + suffix;
-            if (ImGui.calcTextSize(candidate).x <= maxWidth) {
-                return candidate;
-            }
-        }
-        return suffix;
-    }
 }

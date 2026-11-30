@@ -267,7 +267,7 @@ public class RotateToolOptionRenderer extends AbstractToolOptionRenderer {
                 ImGui.pushStyleColor(ImGuiCol.Button, currentTheme.buttonSelected);
                 ImGui.pushStyleColor(ImGuiCol.ButtonHovered, currentTheme.buttonSelectedHovered);
                 ImGui.pushStyleColor(ImGuiCol.ButtonActive, currentTheme.buttonSelectedActive);
-                ImGui.pushStyleColor(ImGuiCol.Text, currentTheme.foreground);
+                ImGui.pushStyleColor(ImGuiCol.Text, currentTheme.selectedText);
             } else {
                 // 普通按钮使用默认样式
                 ImGui.pushStyleColor(ImGuiCol.Button, currentTheme.controlBackground);
