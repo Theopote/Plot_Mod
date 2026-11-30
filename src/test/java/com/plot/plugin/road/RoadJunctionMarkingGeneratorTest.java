@@ -261,9 +261,7 @@ class RoadJunctionMarkingGeneratorTest {
                 && Math.round(p.planPoint().y) == 0)
             .findFirst();
         assertTrue(frog.isPresent(), "frog cell should have a rail solid");
-        assertTrue(
-            "minecraft:rail".equals(frog.get().materialId()),
-            "frog must stay normal rail for branch merge; got " + frog.get().materialId());
+        assertEquals("minecraft:rail", frog.get().materialId(), "frog must stay normal rail for branch merge; got " + frog.get().materialId());
         assertTrue(
             blocks.getSolids().primitives().stream()
                 .filter(p -> "minecraft:detector_rail".equals(p.materialId()))
@@ -727,17 +725,81 @@ class RoadJunctionMarkingGeneratorTest {
             String edgeId, int dirX, int dirZ, int roadMin, int roadMax) {
         var result = new com.plot.plugin.road.solid.RoadGenerationResult(0);
         result.edgeId = edgeId;
+        int latLo = Math.min(roadMin, -roadMax) - 1;
+        int latHi = Math.max(roadMax, -roadMin) + 1;
         for (int along = 2; along <= 14; along++) {
-            for (int lat = roadMin; lat <= roadMax; lat++) {
+            for (int lat = latLo; lat <= latHi; lat++) {
                 int x = dirX != 0 ? dirX * along : lat;
                 int z = dirZ != 0 ? dirZ * along : lat;
                 var pos = new net.minecraft.util.math.BlockPos(x, 64, z);
                 result.recordExpectedRoadSurface(new com.plot.plugin.road.pipeline.corridor.ExpectedRoadSurface(
                     pos, "minecraft:stone", RoadSolidLayer.ROAD, edgeId));
-                result.placementLayers.put(pos, lat == 0 ? RoadSolidLayer.MARKING : RoadSolidLayer.ROAD);
+                boolean centerMark = lat == 0;
+                result.placementLayers.put(pos, centerMark ? RoadSolidLayer.MARKING : RoadSolidLayer.ROAD);
+                // MKD03: real placement evidence required — design expectation alone is not enough.
+                result.recordPlacementOverride(
+                    pos,
+                    "minecraft:air",
+                    centerMark ? "minecraft:white_concrete" : "minecraft:stone");
             }
         }
         return result;
+    }
+
+    private static java.util.TreeSet<Integer> stopLateralsOnApproach(
+            JunctionBlocks blocks,
+            RoadGenerator generator,
+            int dirX,
+            int dirZ) {
+        java.util.List<net.minecraft.util.math.BlockPos> alongCandidates = new java.util.ArrayList<>();
+        for (var primitive : blocks.getSolids().primitives()) {
+            if (primitive.layer() != RoadSolidLayer.MARKING) {
+                continue;
+            }
+            var pos = generator.toBlockPos(primitive.planPoint(), primitive.elevation());
+            if (dirX != 0) {
+                if (Integer.signum(pos.getX()) != Integer.signum(dirX)) {
+                    continue;
+                }
+                if (Math.abs(pos.getX()) < 2 || Math.abs(pos.getX()) > 14) {
+                    continue;
+                }
+                if (Math.abs(pos.getZ()) > 4) {
+                    continue; // carriageway laterals only
+                }
+                alongCandidates.add(pos);
+            } else {
+                if (Integer.signum(pos.getZ()) != Integer.signum(dirZ)) {
+                    continue;
+                }
+                if (Math.abs(pos.getZ()) < 2 || Math.abs(pos.getZ()) > 14) {
+                    continue;
+                }
+                if (Math.abs(pos.getX()) > 4) {
+                    continue;
+                }
+                alongCandidates.add(pos);
+            }
+        }
+        assertFalse(alongCandidates.isEmpty(), "no stop markings on approach");
+        // Pick the dominant along-station (stop stripe), then collect laterals there.
+        java.util.Map<Integer, Long> alongCounts = alongCandidates.stream().collect(
+            java.util.stream.Collectors.groupingBy(
+                p -> dirX != 0 ? p.getX() : p.getZ(),
+                java.util.stream.Collectors.counting()));
+        int stopAlong = alongCounts.entrySet().stream()
+            .max(java.util.Map.Entry.comparingByValue())
+            .orElseThrow()
+            .getKey();
+        java.util.TreeSet<Integer> laterals = new java.util.TreeSet<>();
+        for (var pos : alongCandidates) {
+            int along = dirX != 0 ? pos.getX() : pos.getZ();
+            if (along != stopAlong) {
+                continue;
+            }
+            laterals.add(dirX != 0 ? pos.getZ() : pos.getX());
+        }
+        return laterals;
     }
 
     /** East-west stop line only: constant-X stripe, laterals along Y (exclude N/S approach stops). */
@@ -789,10 +851,10 @@ class RoadJunctionMarkingGeneratorTest {
             "empty pavement evidence must not allow production markings");
     }
 
-    /** MKC03: ROAD under existing MARKING remains a valid stop-line host via expectedRoadSurfaces. */
+    /** MKD03/05: ROAD under MARKING stays valid when placementRecords exist; full laterals per approach. */
     @Test
     void stopLineStillCompleteWhenApproachAlreadyHasCenterMarking() {
-        RoadSystemConfig config = new RoadSystemConfig("mkc03-marking-overlay");
+        RoadSystemConfig config = new RoadSystemConfig("mkd03-marking-overlay");
         config.setRoadWidth(6);
         RoadGenerator generator = new RoadGenerator(
             config,
@@ -823,7 +885,10 @@ class RoadJunctionMarkingGeneratorTest {
             new java.util.LinkedHashMap<>();
         int roadMin = RoadDimensionUtils.minLateralOffset(6);
         int roadMax = RoadDimensionUtils.maxLateralOffset(6);
-        // North (+Z), East (+X), South (-Z) approach pavement with center MARKING overlay.
+        java.util.TreeSet<Integer> expected = new java.util.TreeSet<>();
+        for (int lat = roadMin; lat <= roadMax; lat++) {
+            expected.add(lat);
+        }
         edgeResults.put(edges.get(0).getId(), approachPavementResult(edges.get(0).getId(), 0, 1, roadMin, roadMax));
         edgeResults.put(edges.get(1).getId(), approachPavementResult(edges.get(1).getId(), 1, 0, roadMin, roadMax));
         edgeResults.put(edges.get(2).getId(), approachPavementResult(edges.get(2).getId(), 0, -1, roadMin, roadMax));
@@ -831,9 +896,76 @@ class RoadJunctionMarkingGeneratorTest {
         JunctionBlocks blocks = new JunctionBlocks();
         markingGenerator.generateJunctionMarkings(
             blocks, junction, network, edges, List.of(), 64, edgeResults);
-        long stopMarks = blocks.getSolids().count(RoadSolidLayer.MARKING);
-        assertTrue(stopMarks >= (roadMax - roadMin + 1) * 2,
-            "stop lines must still cover carriageway even where center MARKING overlays ROAD");
+        for (int[] dir : new int[][] {{0, 1}, {1, 0}, {0, -1}}) {
+            var laterals = stopLateralsOnApproach(blocks, generator, dir[0], dir[1]);
+            assertEquals(
+                expected.size(),
+                laterals.size(),
+                "approach (" + dir[0] + "," + dir[1] + ") stop must cover full carriageway width");
+            assertTrue(
+                laterals.contains(0),
+                "approach (" + dir[0] + "," + dir[1] + ") center MARKING overlay must still host stop");
+        }
+    }
+
+    /** MKD03: design ExpectedRoadSurface without placementRecords cannot host markings. */
+    @Test
+    void designExpectationAloneDoesNotAllowProductionMarkings() {
+        RoadSystemConfig config = new RoadSystemConfig("mkd03-design-only");
+        config.setRoadWidth(6);
+        RoadGenerator generator = new RoadGenerator(
+            config,
+            com.plot.test.world.IdentityCoordinateService.INSTANCE,
+            com.plot.infrastructure.event.block.BlockProjectionHandler.getInstance());
+        RoadJunctionMarkingGenerator markingGenerator = new RoadJunctionMarkingGenerator(generator);
+
+        RoadNetwork network = new RoadNetwork();
+        RoadNode junction = network.createNode(new Vec2d(0, 0));
+        junction.setStopLines(JunctionMarkingSetting.ON);
+        junction.setTurnArrows(JunctionMarkingSetting.OFF);
+        junction.setCrosswalks(JunctionMarkingSetting.OFF);
+        junction.setContinuedMarkings(JunctionMarkingSetting.OFF);
+        RoadNode north = network.createNode(new Vec2d(0, 30));
+        RoadNode east = network.createNode(new Vec2d(30, 0));
+        RoadNode south = network.createNode(new Vec2d(0, -30));
+        Road road = network.createRoad();
+        road.setWidth(6);
+        List<RoadEdge> edges = List.of(
+            network.createEdge(junction.getId(), north.getId(),
+                List.of(new Vec2d(0, 0), new Vec2d(0, 30)), road.getId()),
+            network.createEdge(junction.getId(), east.getId(),
+                List.of(new Vec2d(0, 0), new Vec2d(30, 0)), road.getId()),
+            network.createEdge(south.getId(), junction.getId(),
+                List.of(new Vec2d(0, -30), new Vec2d(0, 0)), road.getId()));
+
+        int roadMin = RoadDimensionUtils.minLateralOffset(6);
+        int roadMax = RoadDimensionUtils.maxLateralOffset(6);
+        java.util.Map<String, com.plot.plugin.road.solid.RoadGenerationResult> edgeResults =
+            new java.util.LinkedHashMap<>();
+        for (int i = 0; i < edges.size(); i++) {
+            int dirX = i == 1 ? 1 : 0;
+            int dirZ = i == 0 ? 1 : (i == 2 ? -1 : 0);
+            var result = new com.plot.plugin.road.solid.RoadGenerationResult(0);
+            result.edgeId = edges.get(i).getId();
+            for (int along = 2; along <= 14; along++) {
+                for (int lat = roadMin; lat <= roadMax; lat++) {
+                    int x = dirX != 0 ? dirX * along : lat;
+                    int z = dirZ != 0 ? dirZ * along : lat;
+                    var pos = new net.minecraft.util.math.BlockPos(x, 64, z);
+                    result.recordExpectedRoadSurface(
+                        new com.plot.plugin.road.pipeline.corridor.ExpectedRoadSurface(
+                            pos, "minecraft:stone", RoadSolidLayer.ROAD, edges.get(i).getId()));
+                    // Intentionally no placementRecords / placementLayers.
+                }
+            }
+            edgeResults.put(edges.get(i).getId(), result);
+        }
+
+        JunctionBlocks blocks = new JunctionBlocks();
+        markingGenerator.generateJunctionMarkings(
+            blocks, junction, network, edges, List.of(), 64, edgeResults);
+        assertEquals(0, blocks.getSolids().count(RoadSolidLayer.MARKING),
+            "design expectation without construction records must not host markings");
     }
 
     /** MKC06: approach list permutation must not change reserved marking voxels. */

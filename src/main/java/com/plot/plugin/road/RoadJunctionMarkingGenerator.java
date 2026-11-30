@@ -8,13 +8,16 @@ import com.plot.plugin.road.model.RoadEdge;
 import com.plot.plugin.road.model.RoadModelUtils;
 import com.plot.plugin.road.model.RoadNetwork;
 import com.plot.plugin.road.model.RoadNode;
+import com.plot.plugin.road.model.RoadTopologyMode;
 import com.plot.plugin.road.model.section.CenterLineStyle;
 import com.plot.plugin.road.model.section.ResolvedCrossSection;
 import com.plot.plugin.road.pipeline.CrossSectionBuildContext;
 import com.plot.plugin.road.pipeline.corridor.ColumnKey;
 import com.plot.plugin.road.pipeline.corridor.ExpectedRoadSurface;
+import com.plot.plugin.road.pipeline.corridor.JunctionConstructionContext;
 import com.plot.plugin.road.pipeline.corridor.JunctionElevationField;
 import com.plot.plugin.road.pipeline.corridor.JunctionSurfaceExpectation;
+import com.plot.plugin.road.pipeline.corridor.JunctionWorldFootprint;
 import com.plot.plugin.road.pipeline.geometry.PathSegment;
 import com.plot.plugin.road.pipeline.geometry.PathSegmentGeometry;
 import com.plot.plugin.road.pipeline.marking.RoadMarkingDashResolver;
@@ -515,6 +518,9 @@ public final class RoadJunctionMarkingGenerator {
                 continue;
             }
             double chainageBlocks = ctx.canonicalChainageBlocks(sample.alongFromNode());
+            if (!Double.isFinite(chainageBlocks)) {
+                continue; // MKD06: fail-closed when canonical station unavailable
+            }
             String centerMat = local.markingMaterial != null
                 ? local.markingMaterial
                 : ResolvedCrossSection.DEFAULT_MARKING_MATERIAL;
@@ -539,8 +545,9 @@ public final class RoadJunctionMarkingGenerator {
                 }
                 String material = pass.center() ? centerMat : dividerMat;
                 candidates.computeIfAbsent(voxel, k -> new ArrayList<>()).add(
-                    new RoadMarkingDashResolver.Candidate(
-                        point, y, chainageBlocks, !pass.solid(), pass.center(), material));
+                    RoadMarkingDashResolver.candidate(
+                        point, y, chainageBlocks, !pass.solid(), pass.center(), material,
+                        generator.coordinateTransformer()));
             }
         }
         flushDashCandidates(blocks, candidates, surfaceIndex, edge.getId(), reservedVoxels);
@@ -1004,125 +1011,16 @@ public final class RoadJunctionMarkingGenerator {
         return new ColumnKey(pos.getX(), pos.getZ());
     }
 
-    /**
-     * MKB04: exact distance interpolation on the approach centerline; one geometryLocal
-     * drives center, tangent, pavement left-normal, and cross-section.
-     */
+    /** Fallback when no cached {@link ApproachSampleContext} is available. */
     private ApproachStation sampleApproach(
             RoadNetwork network,
             RoadEdge edge,
             String nodeId,
             double alongFromNode,
             double scale) {
-        if (network == null || edge == null || nodeId == null) {
-            return null;
-        }
-        List<Vec2d> centerline = RoadPlanGeometry.resolveEdgeCenterline(network, edge);
-        if (centerline == null || centerline.size() < 2) {
-            return null;
-        }
-        double target = Math.max(0.0, alongFromNode);
-        double extractLen = Math.max(edge.getLength(), target + Math.max(scale, 1.0));
-        List<Vec2d> outward = RoadJunctionGeometry.extractApproachCenterline(
-            centerline, edge, nodeId, extractLen);
-        if (outward.size() < 2) {
-            return null;
-        }
-        double total = 0.0;
-        for (int i = 1; i < outward.size(); i++) {
-            total += outward.get(i - 1).distance(outward.get(i));
-        }
-        if (total < 1e-9) {
-            return null;
-        }
-        // Clamp to available approach length — do not keep resolving beyond the polyline.
-        double along = Math.min(target, total);
-        double traveled = 0.0;
-        Vec2d center = outward.getLast();
-        Vec2d tangentOut = outward.getLast().subtract(outward.get(outward.size() - 2));
-        for (int i = 1; i < outward.size(); i++) {
-            Vec2d a = outward.get(i - 1);
-            Vec2d b = outward.get(i);
-            double step = a.distance(b);
-            if (step < 1e-12) {
-                continue;
-            }
-            if (traveled + step >= along - 1e-9) {
-                double t = (along - traveled) / step;
-                t = Math.max(0.0, Math.min(1.0, t));
-                center = a.lerp(b, t);
-                tangentOut = b.subtract(a);
-                break;
-            }
-            traveled += step;
-        }
-        if (tangentOut.lengthSquared() < 1e-12) {
-            tangentOut = new Vec2d(1, 0);
-        } else {
-            tangentOut = tangentOut.normalize();
-        }
-        ResolvedCrossSection cs = RoadModelUtils.resolveCrossSectionAlongApproach(
-            network, edge, nodeId, along, generator.getConfig());
-        Vec2d pavementLeft = pavementLeftAt(network, edge, nodeId, along, tangentOut);
-        return new ApproachStation(center, tangentOut, pavementLeft, cs, along);
-    }
-
-    /** Local pavement left-normal from design-chain orientation at this approach station. */
-    private Vec2d pavementLeftAt(
-            RoadNetwork network,
-            RoadEdge edge,
-            String nodeId,
-            double alongFromNode,
-            Vec2d tangentOutward) {
-        CrossSectionBuildContext ctx = CrossSectionBuildContext.forEdge(
-            network, edge, generator.getConfig());
-        boolean forward = ctx.samplingOriented().forward();
-        // Build a segment in edge storage direction that matches the local tangent.
-        Vec2d storageTangent = tangentOutward;
-        if (nodeId != null && nodeId.equals(edge.getEndNodeId())) {
-            // Outward from end node points opposite storage forward.
-            storageTangent = tangentOutward.multiply(-1.0);
-        } else if (nodeId != null && nodeId.equals(edge.getStartNodeId())) {
-            storageTangent = tangentOutward;
-        }
-        if (storageTangent.lengthSquared() < 1e-12) {
-            storageTangent = new Vec2d(1, 0);
-        } else {
-            storageTangent = storageTangent.normalize();
-        }
-        PathSegment segment = new PathSegment(new Vec2d(0, 0), storageTangent);
-        Vec2d left = PathSegmentGeometry.chainLeftNormal(segment, forward);
-        if (left.lengthSquared() < 1e-12) {
-            return new Vec2d(0, 1);
-        }
-        return left.normalize();
-    }
-
-    private double canonicalChainageBlocks(
-            RoadNetwork network,
-            RoadEdge edge,
-            String nodeId,
-            double alongFromNode,
-            double scale) {
-        double units = scale > 1e-9 ? scale : 1.0;
-        Road road = network != null && edge != null ? network.getRoad(edge.getRoadId()) : null;
-        if (road == null || edge == null || nodeId == null) {
-            return alongFromNode / units;
-        }
-        double geometryLocal;
-        if (nodeId.equals(edge.getStartNodeId())) {
-            geometryLocal = Math.max(0.0, alongFromNode);
-        } else if (nodeId.equals(edge.getEndNodeId())) {
-            geometryLocal = Math.max(0.0, edge.getLength() - alongFromNode);
-        } else {
-            return alongFromNode / units;
-        }
-        var station = RoadStationing.resolveCanonicalStationAtEdgeLocal(
-            network, road, edge.getId(), geometryLocal);
-        if (station.isPresent() && Double.isFinite(station.getAsDouble())) {
-            return station.getAsDouble() / units;
-        }
-        return geometryLocal / units;
+        ApproachSampleContext ctx = ApproachSampleContext.build(
+            network, edge, nodeId, Math.max(alongFromNode, 1.0), scale, generator);
+        return ctx != null ? ctx.sample(alongFromNode) : null;
     }
 
     record ApproachGeometry(RoadEdge edge, Vec2d outward) {
@@ -1139,14 +1037,32 @@ public final class RoadJunctionMarkingGenerator {
     record MarkingSurface(
             BlockPos position,
             RoadSolidLayer layer,
-            String ownerEdgeId,
+            Set<String> ownerEdgeIds,
             boolean junctionAuthority) {
+        MarkingSurface(
+                BlockPos position,
+                RoadSolidLayer layer,
+                String ownerEdgeId,
+                boolean junctionAuthority) {
+            this(
+                position,
+                layer,
+                ownerEdgeId != null && !ownerEdgeId.isBlank()
+                    ? Set.of(ownerEdgeId)
+                    : Set.of(),
+                junctionAuthority);
+        }
+
         int y() {
             return position.getY();
         }
 
         ColumnKey column() {
             return new ColumnKey(position.getX(), position.getZ());
+        }
+
+        boolean ownedBy(String edgeId) {
+            return edgeId != null && !edgeId.isBlank() && ownerEdgeIds.contains(edgeId);
         }
     }
 
@@ -1232,28 +1148,33 @@ public final class RoadJunctionMarkingGenerator {
 
         ApproachStation sample(double alongFromNode) {
             double along = Math.min(Math.max(0.0, alongFromNode), totalLength);
-            Vec2d center = outward.getLast();
-            Vec2d tangentOut = outward.getLast().subtract(outward.get(outward.size() - 2));
-            for (int i = 1; i < outward.size(); i++) {
-                if (cumulative[i] + 1e-9 < along) {
-                    continue;
-                }
-                Vec2d a = outward.get(i - 1);
-                Vec2d b = outward.get(i);
-                double span = cumulative[i] - cumulative[i - 1];
-                double t = span > 1e-12 ? (along - cumulative[i - 1]) / span : 0.0;
-                t = Math.max(0.0, Math.min(1.0, t));
-                center = a.lerp(b, t);
-                tangentOut = b.subtract(a);
-                break;
+            int index = java.util.Arrays.binarySearch(cumulative, along);
+            if (index < 0) {
+                index = Math.min(cumulative.length - 1, Math.max(1, -index - 1));
+            } else {
+                index = Math.max(1, index);
             }
+            Vec2d a = outward.get(index - 1);
+            Vec2d b = outward.get(index);
+            double span = cumulative[index] - cumulative[index - 1];
+            double t = span > 1e-12 ? (along - cumulative[index - 1]) / span : 0.0;
+            t = Math.max(0.0, Math.min(1.0, t));
+            Vec2d center = a.lerp(b, t);
+            Vec2d tangentOut = b.subtract(a);
             if (tangentOut.lengthSquared() < 1e-12) {
                 tangentOut = new Vec2d(1, 0);
             } else {
                 tangentOut = tangentOut.normalize();
             }
-            ResolvedCrossSection cs = RoadModelUtils.resolveCrossSectionAlongApproach(
-                network, edge, nodeId, along, generator.getConfig());
+            ResolvedCrossSection cs;
+            double geometryLocal = geometryLocal(along);
+            if (crossSections != null && Double.isFinite(geometryLocal)) {
+                double chainage = crossSections.chainageAtGeometryLocal(geometryLocal);
+                cs = crossSections.resolve(chainage);
+            } else {
+                cs = RoadModelUtils.resolveCrossSectionAlongApproach(
+                    network, edge, nodeId, along, generator.getConfig());
+            }
             return new ApproachStation(center, tangentOut, pavementLeft(tangentOut), cs, along);
         }
 
@@ -1261,28 +1182,34 @@ public final class RoadJunctionMarkingGenerator {
             double units = scale;
             Road road = network.getRoad(edge.getRoadId());
             if (road == null) {
-                return alongFromNode / units;
+                return Double.NaN;
             }
-            double geometryLocal;
-            if (nodeId.equals(edge.getStartNodeId())) {
-                geometryLocal = Math.max(0.0, alongFromNode);
-            } else if (nodeId.equals(edge.getEndNodeId())) {
-                geometryLocal = Math.max(0.0, edge.getLength() - alongFromNode);
-            } else {
-                return alongFromNode / units;
-            }
-            if (crossSections != null) {
-                double chainage = crossSections.chainageAtGeometryLocal(geometryLocal);
-                if (Double.isFinite(chainage)) {
-                    return chainage / units;
-                }
+            double geometryLocal = geometryLocal(alongFromNode);
+            if (!Double.isFinite(geometryLocal)) {
+                return Double.NaN;
             }
             var station = RoadStationing.resolveCanonicalStationAtEdgeLocal(
                 network, road, edge.getId(), geometryLocal);
             if (station.isPresent() && Double.isFinite(station.getAsDouble())) {
                 return station.getAsDouble() / units;
             }
+            // MKD06: LOOP / variable stay fail-closed; constant sections may use geometryLocal.
+            boolean failClosed = (crossSections != null && crossSections.isVariable())
+                || road.getTopologyMode() == RoadTopologyMode.LOOP;
+            if (failClosed) {
+                return Double.NaN;
+            }
             return geometryLocal / units;
+        }
+
+        private double geometryLocal(double alongFromNode) {
+            if (nodeId.equals(edge.getStartNodeId())) {
+                return Math.max(0.0, alongFromNode);
+            }
+            if (nodeId.equals(edge.getEndNodeId())) {
+                return Math.max(0.0, edge.getLength() - alongFromNode);
+            }
+            return Double.NaN;
         }
 
         private Vec2d pavementLeft(Vec2d tangentOutward) {
@@ -1353,31 +1280,19 @@ public final class RoadJunctionMarkingGenerator {
                 boolean strict) {
             Map<ColumnKey, TreeMap<Integer, MarkingSurface>> byColumn = new HashMap<>();
             Set<ColumnKey> junctionSuccess = new HashSet<>();
-            Set<ColumnKey> junctionFootprint = new HashSet<>();
 
             if (blocks != null && blocks.validationManifest() != null) {
-                var manifest = blocks.validationManifest();
-                for (JunctionSurfaceExpectation expectation : manifest.surfaceExpectations()) {
+                for (JunctionSurfaceExpectation expectation
+                        : blocks.validationManifest().surfaceExpectations()) {
                     if (expectation == null || expectation.position() == null
                             || expectation.expectedLayer() == null
                             || !isPavementLayer(expectation.expectedLayer())) {
                         continue;
                     }
                     BlockPos pos = expectation.position().toImmutable();
-                    ColumnKey key = new ColumnKey(pos.getX(), pos.getZ());
-                    junctionSuccess.add(key);
-                    put(byColumn, new MarkingSurface(pos, expectation.expectedLayer(), null, true));
-                }
-                if (manifest.footprintPolygon() != null
-                        && manifest.footprintPolygon().size() >= 3
-                        && generator != null) {
-                    for (Vec2d plan : manifest.footprintPolygon()) {
-                        if (plan == null) {
-                            continue;
-                        }
-                        BlockPos pos = generator.toBlockPos(plan, 0);
-                        junctionFootprint.add(new ColumnKey(pos.getX(), pos.getZ()));
-                    }
+                    junctionSuccess.add(new ColumnKey(pos.getX(), pos.getZ()));
+                    put(byColumn, new MarkingSurface(
+                        pos, expectation.expectedLayer(), Set.of(), true));
                 }
             }
             if (blocks != null && generator != null) {
@@ -1386,16 +1301,31 @@ public final class RoadJunctionMarkingGenerator {
                         continue;
                     }
                     BlockPos pos = generator.toBlockPos(primitive.planPoint(), primitive.elevation());
-                    ColumnKey key = new ColumnKey(pos.getX(), pos.getZ());
-                    junctionSuccess.add(key);
-                    put(byColumn, new MarkingSurface(pos.toImmutable(), primitive.layer(), null, true));
+                    junctionSuccess.add(new ColumnKey(pos.getX(), pos.getZ()));
+                    put(byColumn, new MarkingSurface(
+                        pos.toImmutable(), primitive.layer(), Set.of(), true));
                 }
             }
 
+            // MKD02: reuse authored paveColumns + CLEAR_DENIED — never polygon vertices.
             Set<ColumnKey> denied = new HashSet<>();
-            for (ColumnKey key : junctionFootprint) {
-                if (!junctionSuccess.contains(key)) {
-                    denied.add(key);
+            JunctionConstructionContext context =
+                blocks != null ? blocks.constructionContext() : null;
+            if (context != null) {
+                JunctionWorldFootprint footprint = context.footprint();
+                int designY = blocks.validationManifest() != null
+                    ? blocks.validationManifest().junctionY()
+                    : 0;
+                for (ColumnKey key : footprint.paveColumns()) {
+                    if (!junctionSuccess.contains(key)) {
+                        denied.add(key);
+                    }
+                    Integer clearY = context.maxAuthorizedClearY(key, designY);
+                    if (clearY != null
+                            && clearY == JunctionConstructionContext.CLEAR_DENIED
+                            && !junctionSuccess.contains(key)) {
+                        denied.add(key);
+                    }
                 }
             }
 
@@ -1426,30 +1356,12 @@ public final class RoadJunctionMarkingGenerator {
                 Set<ColumnKey> denied,
                 String edgeId,
                 RoadGenerationResult result) {
-            if (result.expectedRoadSurfaces != null) {
-                for (ExpectedRoadSurface expected : result.expectedRoadSurfaces.values()) {
-                    if (expected == null || expected.position() == null
-                            || !isPavementLayer(expected.layer())) {
-                        continue;
-                    }
-                    ColumnKey key = new ColumnKey(
-                        expected.position().getX(), expected.position().getZ());
-                    if (denied.contains(key)) {
-                        continue;
-                    }
-                    put(byColumn, new MarkingSurface(
-                        expected.position().toImmutable(),
-                        expected.layer(),
-                        edgeId,
-                        false));
-                }
-            }
-            if (result.placementLayers == null) {
+            if (result.placementLayers == null || result.placementLayers.isEmpty()) {
                 return;
             }
             for (Map.Entry<BlockPos, RoadSolidLayer> layerEntry : result.placementLayers.entrySet()) {
                 BlockPos pos = layerEntry.getKey();
-                if (pos == null) {
+                if (pos == null || !hasEffectivePlacement(result, pos)) {
                     continue;
                 }
                 ColumnKey key = new ColumnKey(pos.getX(), pos.getZ());
@@ -1461,7 +1373,7 @@ public final class RoadJunctionMarkingGenerator {
                     put(byColumn, new MarkingSurface(pos.toImmutable(), layer, edgeId, false));
                     continue;
                 }
-                // MKC03: MARKING overlay still evidences the design pavement underneath.
+                // MKD03: MARKING overlay may restore design pavement layer only with real placement.
                 if (layer == RoadSolidLayer.MARKING && result.expectedRoadSurfaces != null) {
                     ExpectedRoadSurface expected = result.expectedRoadSurfaces.get(pos);
                     if (expected == null) {
@@ -1473,6 +1385,21 @@ public final class RoadJunctionMarkingGenerator {
                     }
                 }
             }
+        }
+
+        private static boolean hasEffectivePlacement(RoadGenerationResult result, BlockPos pos) {
+            if (result.placementRecords == null) {
+                return false;
+            }
+            var record = result.placementRecords.get(pos);
+            if (record == null) {
+                record = result.placementRecords.get(pos.toImmutable());
+            }
+            if (record == null || record.newBlockId == null || record.newBlockId.isBlank()) {
+                return false;
+            }
+            String id = record.newBlockId.trim().toLowerCase();
+            return !"minecraft:air".equals(id) && !"air".equals(id);
         }
 
         boolean strict() {
@@ -1494,41 +1421,25 @@ public final class RoadJunctionMarkingGenerator {
             if (atColumn == null || atColumn.isEmpty()) {
                 return Optional.empty();
             }
-            // MKC02: prefer owner / junction authority before crossing unrelated decks.
-            MarkingSurface best = pick(atColumn, rule, preferredY, ownerEdgeId, true);
-            if (best != null) {
-                return Optional.of(best);
+            // MKD04: pick nearest owner/junction surface by Y first, then apply SurfaceRule.
+            MarkingSurface nearest = pickNearestSurface(atColumn, preferredY, ownerEdgeId);
+            if (nearest == null) {
+                return Optional.empty();
             }
-            if (ownerEdgeId != null && !ownerEdgeId.isBlank()) {
-                // Same owner only — do not fall back to another edge's deck.
-                return Optional.ofNullable(pick(atColumn, rule, preferredY, ownerEdgeId, false));
+            if (!ruleAllows(rule, nearest.layer())) {
+                return Optional.empty();
             }
-            return Optional.ofNullable(pick(atColumn, rule, preferredY, null, false));
+            return Optional.of(nearest);
         }
 
-        private static MarkingSurface pick(
+        private static MarkingSurface pickNearestSurface(
                 TreeMap<Integer, MarkingSurface> atColumn,
-                SurfaceRule rule,
                 int preferredY,
-                String ownerEdgeId,
-                boolean requireOwnerOrJunction) {
+                String ownerEdgeId) {
             MarkingSurface best = null;
             int bestDist = Integer.MAX_VALUE;
             for (MarkingSurface surface : atColumn.values()) {
-                if (!ruleAllows(rule, surface.layer())) {
-                    continue;
-                }
-                if (requireOwnerOrJunction) {
-                    boolean ownerMatch = ownerEdgeId != null
-                        && !ownerEdgeId.isBlank()
-                        && ownerEdgeId.equals(surface.ownerEdgeId());
-                    if (!ownerMatch && !surface.junctionAuthority()) {
-                        continue;
-                    }
-                } else if (ownerEdgeId != null && !ownerEdgeId.isBlank()
-                        && surface.ownerEdgeId() != null
-                        && !ownerEdgeId.equals(surface.ownerEdgeId())
-                        && !surface.junctionAuthority()) {
+                if (!matchesFacilitySpace(surface, ownerEdgeId)) {
                     continue;
                 }
                 int dist = Math.abs(surface.y() - preferredY);
@@ -1541,6 +1452,13 @@ public final class RoadJunctionMarkingGenerator {
             return best;
         }
 
+        private static boolean matchesFacilitySpace(MarkingSurface surface, String ownerEdgeId) {
+            if (ownerEdgeId == null || ownerEdgeId.isBlank()) {
+                return true;
+            }
+            return surface.ownedBy(ownerEdgeId) || surface.junctionAuthority();
+        }
+
         private static void put(
                 Map<ColumnKey, TreeMap<Integer, MarkingSurface>> byColumn,
                 MarkingSurface surface) {
@@ -1550,9 +1468,17 @@ public final class RoadJunctionMarkingGenerator {
             ColumnKey key = surface.column();
             TreeMap<Integer, MarkingSurface> atY = byColumn.computeIfAbsent(key, k -> new TreeMap<>());
             MarkingSurface existing = atY.get(surface.y());
-            if (existing == null || preferSurface(surface, existing)) {
+            if (existing == null) {
                 atY.put(surface.y(), surface);
+                return;
             }
+            // MKD04: merge owners when same Y keeps a compatible pavement surface.
+            Set<String> owners = new LinkedHashSet<>(existing.ownerEdgeIds());
+            owners.addAll(surface.ownerEdgeIds());
+            boolean junction = existing.junctionAuthority() || surface.junctionAuthority();
+            RoadSolidLayer layer = preferSurface(surface, existing) ? surface.layer() : existing.layer();
+            BlockPos position = preferSurface(surface, existing) ? surface.position() : existing.position();
+            atY.put(surface.y(), new MarkingSurface(position, layer, owners, junction));
         }
 
         private static boolean preferSurface(MarkingSurface candidate, MarkingSurface existing) {

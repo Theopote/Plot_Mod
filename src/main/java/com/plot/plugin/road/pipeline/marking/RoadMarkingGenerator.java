@@ -1,6 +1,7 @@
 package com.plot.plugin.road.pipeline.marking;
 
 import com.plot.api.geometry.Vec2d;
+import com.plot.api.world.ICoordinateService;
 import com.plot.plugin.road.RoadMarkingPasses;
 import com.plot.plugin.road.model.section.CenterLineStyle;
 import com.plot.plugin.road.model.section.ResolvedCrossSection;
@@ -54,7 +55,8 @@ public final class RoadMarkingGenerator {
             ctx.request().designElevation(),
             ctx.buildProfile(),
             host::resolveBlockId,
-            host::canvasToBlockPos);
+            host::canvasToBlockPos,
+            host != null ? host.coordinateTransformer() : null);
     }
 
     private static void generateLaneMarkings(
@@ -66,9 +68,10 @@ public final class RoadMarkingGenerator {
             DesignElevationSource designElevation,
             BuildHeightProfile buildProfile,
             MaterialResolver materialResolver,
-            ColumnResolver columnResolver) {
+            ColumnResolver columnResolver,
+            ICoordinateService coordinates) {
         double scale = unitsPerBlock > 1e-9 ? unitsPerBlock : 1.0;
-        // MKC05: collect per world voxel, then resolve by block-center nearest chainage.
+        // MKD01: collect per world voxel, resolve nearest candidate in world space.
         Map<BlockPos, List<RoadMarkingDashResolver.Candidate>> candidates = new LinkedHashMap<>();
         RoadPathStationSampler.forEach(
             segments,
@@ -108,8 +111,8 @@ public final class RoadMarkingGenerator {
                     BlockPos voxel = resolveVoxel(columnResolver, point, placeY);
                     String blockId = pass.center() ? centerBlockId : dividerBlockId;
                     candidates.computeIfAbsent(voxel, k -> new ArrayList<>()).add(
-                        new RoadMarkingDashResolver.Candidate(
-                            point, placeY, chainageBlocks, !pass.solid(), pass.center(), blockId));
+                        RoadMarkingDashResolver.candidate(
+                            point, placeY, chainageBlocks, !pass.solid(), pass.center(), blockId, coordinates));
                 }
             });
 

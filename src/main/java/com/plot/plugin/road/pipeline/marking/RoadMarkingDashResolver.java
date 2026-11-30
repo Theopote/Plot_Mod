@@ -1,6 +1,7 @@
 package com.plot.plugin.road.pipeline.marking;
 
 import com.plot.api.geometry.Vec2d;
+import com.plot.api.world.ICoordinateService;
 import com.plot.plugin.road.RoadMarkingPasses;
 import net.minecraft.util.math.BlockPos;
 
@@ -10,10 +11,11 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * Shared dashed-marking voxel arbitration for ordinary roads and junction continued markings (MKC05).
+ * Shared dashed-marking voxel arbitration for ordinary roads and junction continued markings.
  * <p>
- * Decision uses the candidate nearest the world block center in plan, not the median of the
- * sample multiset — so denser sampling converges instead of flipping phase.
+ * Nearest-candidate distance is computed in continuous <em>Minecraft world</em> space against
+ * the round-cell center {@code (voxel.x, voxel.z)} — matching {@code WorldCoordinateUtils}
+ * {@code Math.round} semantics (MKD01). Canvas plan points must be converted first.
  */
 public final class RoadMarkingDashResolver {
     private RoadMarkingDashResolver() {
@@ -21,6 +23,7 @@ public final class RoadMarkingDashResolver {
 
     public record Candidate(
             Vec2d planPoint,
+            Vec2d worldPoint,
             int y,
             double chainageBlocks,
             boolean dashed,
@@ -31,8 +34,40 @@ public final class RoadMarkingDashResolver {
     public record Decision(Candidate chosen, double authorityChainageBlocks, boolean skipAsGap) {
     }
 
+    /** Build a candidate with canvas→world conversion applied once. */
+    public static Candidate candidate(
+            Vec2d planPoint,
+            int y,
+            double chainageBlocks,
+            boolean dashed,
+            boolean center,
+            String materialId,
+            ICoordinateService coordinates) {
+        return new Candidate(
+            planPoint,
+            toWorld(planPoint, coordinates),
+            y,
+            chainageBlocks,
+            dashed,
+            center,
+            materialId);
+    }
+
+    public static Vec2d toWorld(Vec2d canvasPoint, ICoordinateService coordinates) {
+        if (canvasPoint == null) {
+            return new Vec2d(0, 0);
+        }
+        if (coordinates != null) {
+            Vec2d world = coordinates.canvasToMinecraftWorld(canvasPoint);
+            if (world != null) {
+                return world;
+            }
+        }
+        return canvasPoint;
+    }
+
     /**
-     * Resolve one world voxel's marking from accumulated samples.
+     * Resolve one world voxel's marking from accumulated samples that already belong to that voxel.
      * Center solid candidates outrank dashed lane dividers when they share a voxel.
      */
     public static Optional<Decision> resolve(BlockPos voxel, List<Candidate> group) {
@@ -44,19 +79,20 @@ public final class RoadMarkingDashResolver {
             .comparingDouble(Candidate::chainageBlocks)
             .thenComparing((Candidate c) -> c.center() ? 0 : 1)
             .thenComparing(c -> c.materialId() != null ? c.materialId() : "")
-            .thenComparingDouble(c -> c.planPoint() != null ? c.planPoint().x : 0.0)
-            .thenComparingDouble(c -> c.planPoint() != null ? c.planPoint().y : 0.0));
+            .thenComparingDouble(c -> c.worldPoint() != null ? c.worldPoint().x : 0.0)
+            .thenComparingDouble(c -> c.worldPoint() != null ? c.worldPoint().y : 0.0));
 
-        double centerX = voxel.getX() + 0.5;
-        double centerZ = voxel.getZ() + 0.5;
+        // Round-cell center is the integer column itself (interval [n-0.5, n+0.5]).
+        double centerX = voxel.getX();
+        double centerZ = voxel.getZ();
         Candidate nearest = null;
         double bestDist = Double.POSITIVE_INFINITY;
         for (Candidate candidate : sorted) {
-            if (candidate.planPoint() == null) {
+            if (candidate.worldPoint() == null) {
                 continue;
             }
-            double dx = candidate.planPoint().x - centerX;
-            double dz = candidate.planPoint().y - centerZ;
+            double dx = candidate.worldPoint().x - centerX;
+            double dz = candidate.worldPoint().y - centerZ;
             double dist = dx * dx + dz * dz;
             if (dist < bestDist) {
                 bestDist = dist;
@@ -74,7 +110,6 @@ public final class RoadMarkingDashResolver {
                 break;
             }
         }
-        // Prefer center-line material when a center candidate ties on the authority station.
         if (!chosen.center()) {
             for (Candidate candidate : sorted) {
                 if (candidate.center()
