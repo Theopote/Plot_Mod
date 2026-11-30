@@ -19,17 +19,17 @@ public final class RoadGoldenExpectations {
     public static final RoadGoldenMetrics R02 = new RoadGoldenMetrics(
         215, 0, 0, 0, 0, 0, 0, 0, 0, 215, 0, 0, List.of());
 
-    // T 字：终态验收门禁后接缝对账/封口收敛，表面与路口固体下调。
+    // T 字：MK03–06 停止线/斑马线/箭头按行车道与 leftNormal 收敛后表面与标线下调。
     public static final RoadGoldenMetrics R03 = new RoadGoldenMetrics(
-        331, 0, 0, 36, 0, 0, 61, 0, 0, 299, 0, 0, List.of());
+        307, 0, 0, 12, 0, 0, 37, 0, 0, 295, 0, 0, List.of());
 
     // 十字：同上。
     public static final RoadGoldenMetrics R04 = new RoadGoldenMetrics(
-        437, 0, 0, 52, 0, 0, 77, 0, 0, 389, 0, 0, List.of());
+        399, 0, 0, 14, 0, 0, 39, 0, 0, 385, 0, 0, List.of());
 
     // 五岔：同上；placement ±5 见 RoadGoldenTolerance。
     public static final RoadGoldenMetrics R05 = new RoadGoldenMetrics(
-        530, 0, 0, 58, 0, 0, 112, 0, 0, 474, 0, 0, List.of());
+        503, 0, 0, 31, 0, 0, 85, 0, 0, 471, 0, 0, List.of());
 
     // EDITED slope kept as-authored (W04: no pre-generation grade smooth). Steep 64→72
     // over 30 m spans as bridge/fill rather than a smoothed embankment-only profile.

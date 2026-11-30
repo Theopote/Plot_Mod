@@ -20,7 +20,6 @@ import com.plot.plugin.road.pipeline.corridor.TunnelJunctionSeedResolver;
 import com.plot.plugin.road.pipeline.corridor.TunnelJunctionShellPass;
 import com.plot.plugin.road.pipeline.corridor.TunnelPortalSeed;
 import com.plot.plugin.road.pipeline.corridor.ColumnKey;
-import com.plot.plugin.road.solid.RoadSolidLayer;
 import com.plot.plugin.road.solid.RoadGenerationResult;
 import com.plot.plugin.road.model.RoadEdge;
 import com.plot.plugin.road.model.RoadModelUtils;

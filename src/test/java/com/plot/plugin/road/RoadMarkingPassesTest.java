@@ -24,6 +24,21 @@ class RoadMarkingPassesTest {
         assertTrue(RoadMarkingPasses.isDashedGap(7));
     }
 
+    /** MK01: chainage phase matches block index, independent of sample count. */
+    @Test
+    void dashedGapAtChainageUsesWorldBlockPeriods() {
+        assertFalse(RoadMarkingPasses.isDashedGapAtChainage(0.0));
+        assertFalse(RoadMarkingPasses.isDashedGapAtChainage(2.9));
+        assertTrue(RoadMarkingPasses.isDashedGapAtChainage(3.0));
+        assertTrue(RoadMarkingPasses.isDashedGapAtChainage(3.7));
+        assertFalse(RoadMarkingPasses.isDashedGapAtChainage(4.0));
+        assertTrue(RoadMarkingPasses.isDashedGapAtChainage(7.1));
+        // Same phase for densify-equivalent positions.
+        assertEquals(
+            RoadMarkingPasses.isDashedGapAtChainage(5.0),
+            RoadMarkingPasses.isDashedGapAtChainage(5.99));
+    }
+
     @Test
     void fromCrossSectionBuildsCenterAndLaneDividerPasses() {
         RoadSystemConfig config = new RoadSystemConfig("road_system");

@@ -5,6 +5,7 @@ import com.plot.core.terrain.FlatTerrainSampler;
 import com.plot.infrastructure.event.block.BlockProjectionHandler;
 import com.plot.plugin.config.RoadSystemConfig;
 import com.plot.plugin.road.RoadGenerator;
+import com.plot.plugin.road.RoadMarkingPasses;
 import com.plot.plugin.road.alignment.HorizontalAlignmentElement;
 import com.plot.plugin.road.alignment.RoadHorizontalAlignment;
 import com.plot.plugin.road.lamp.RoadLampPlacement;
@@ -159,7 +160,11 @@ class Phase243LoopSeamGenerationIT {
         String edgeId = road.getOrderedSegmentIds().getFirst();
         manager.setPrimarySelectedEdge(edgeId);
         manager.beginLoopSeamCanvasPick(road.getId());
-        assertTrue(manager.tryApplyLoopSeamPick(new Vec2d(EDGE * 0.5, 0)));
+        // MK01 dash phase follows canonical station; keep seam shift ≡ 0 (mod dash period)
+        // so world marking columns stay equivalent after station rotation.
+        double seamX = Math.ceil(EDGE * 0.5 / RoadMarkingPasses.DASH_PERIOD_BLOCKS)
+            * RoadMarkingPasses.DASH_PERIOD_BLOCKS;
+        assertTrue(manager.tryApplyLoopSeamPick(new Vec2d(seamX, 0)));
         assertTrue(manager.isLoopSeamRemapConfirmPending());
         manager.confirmLoopSeamRemap();
 

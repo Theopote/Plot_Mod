@@ -4,7 +4,6 @@ package com.plot.plugin.pattern.ui;
 import com.plot.ui.component.UIUtils;
 import com.plot.plugin.pattern.model.PatternPreset;
 import com.plot.plugin.ui.PluginSelectableCard;
-import com.plot.utils.PlotI18n;
 import imgui.ImDrawList;
 import imgui.ImGui;
 

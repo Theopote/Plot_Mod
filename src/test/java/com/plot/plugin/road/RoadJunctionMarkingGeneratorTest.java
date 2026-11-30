@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Test;
 import java.util.ArrayList;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -524,5 +525,138 @@ class RoadJunctionMarkingGeneratorTest {
         // Node half-extent for 14-wide ≈ 7.5; edge-start 6-wide ≈ 3.5. Orbit inset still well above 5.
         assertTrue(maxWest > 5.0,
             "stop line on widening arm must sit on node-width orbit, got maxWest=" + maxWest);
+    }
+
+    /** MK03: even-width stop line uses signed laterals (−2…+3 for width 6), not ±ceil(half). */
+    @Test
+    void stopLineStaysInsideEvenCarriagewayLaterals() {
+        RoadSystemConfig config = new RoadSystemConfig("mk03-stopline");
+        config.setRoadWidth(6);
+        config.setIncludeShoulder(false);
+        config.setIncludeSidewalk(false);
+        config.setDefaultCornerRadius(0.0f);
+
+        RoadNetwork network = new RoadNetwork();
+        RoadNode junction = network.createNode(new Vec2d(0, 0));
+        junction.setCornerRadius(0.0);
+        junction.setStopLines(JunctionMarkingSetting.ON);
+        RoadNode west = network.createNode(new Vec2d(-40, 0));
+        RoadNode east = network.createNode(new Vec2d(40, 0));
+        RoadNode north = network.createNode(new Vec2d(0, 40));
+
+        Road main = network.createRoad("main");
+        main.setWidth(6);
+        Road cross = network.createRoad("cross");
+        cross.setWidth(6);
+
+        List<RoadEdge> edges = List.of(
+            network.createEdge(west.getId(), junction.getId(),
+                List.of(west.getPosition(), junction.getPosition()), main.getId()),
+            network.createEdge(junction.getId(), east.getId(),
+                List.of(junction.getPosition(), east.getPosition()), main.getId()),
+            network.createEdge(junction.getId(), north.getId(),
+                List.of(junction.getPosition(), north.getPosition()), cross.getId()));
+
+        RoadGenerator generator = new RoadGenerator(
+            config,
+            com.plot.test.world.IdentityCoordinateService.INSTANCE,
+            com.plot.infrastructure.event.block.BlockProjectionHandler.getInstance());
+        RoadJunctionMarkingGenerator markingGenerator = new RoadJunctionMarkingGenerator(generator);
+        JunctionBlocks blocks = new JunctionBlocks();
+        markingGenerator.generateStopLines(blocks, junction, network, edges, 64);
+
+        int roadMin = RoadDimensionUtils.minLateralOffset(6);
+        int roadMax = RoadDimensionUtils.maxLateralOffset(6);
+        assertEquals(-2, roadMin);
+        assertEquals(3, roadMax);
+
+        // West arm only: stop sits near −X orbit with laterals along Y (exclude north/east arms).
+        var westStops = blocks.getSolids().primitives().stream()
+            .filter(p -> p.layer() == RoadSolidLayer.MARKING
+                && p.planPoint().x < -1.0
+                && Math.abs(p.planPoint().y) <= roadMax + 0.6)
+            .toList();
+        assertFalse(westStops.isEmpty(), "west approach must receive a stop line");
+        double minY = westStops.stream().mapToDouble(p -> p.planPoint().y).min().orElse(0);
+        double maxY = westStops.stream().mapToDouble(p -> p.planPoint().y).max().orElse(0);
+        assertTrue(minY >= roadMin - 0.51,
+            "stop line must not enter negative shoulder (minY=" + minY + ")");
+        assertTrue(maxY <= roadMax + 0.51,
+            "stop line must not enter positive shoulder (maxY=" + maxY + ")");
+        assertTrue(maxY - minY >= (roadMax - roadMin) - 0.1,
+            "stop line must span full carriageway laterals");
+    }
+
+    /** MK04: zebra stripes are spaced so adjacent along-samples leave a visible gap. */
+    @Test
+    void crosswalkStripesLeaveVisibleAlongGaps() {
+        RoadSystemConfig config = new RoadSystemConfig("mk04-crosswalk");
+        config.setRoadWidth(8);
+        config.setIncludeShoulder(false);
+        config.setIncludeSidewalk(true);
+        config.setSidewalkWidth(2);
+        config.setDefaultCornerRadius(0.0f);
+
+        RoadNetwork network = new RoadNetwork();
+        RoadNode junction = network.createNode(new Vec2d(0, 0));
+        junction.setCornerRadius(0.0);
+        junction.setStopLines(JunctionMarkingSetting.OFF);
+        junction.setTurnArrows(JunctionMarkingSetting.OFF);
+        junction.setCrosswalks(JunctionMarkingSetting.ON);
+        RoadNode west = network.createNode(new Vec2d(-40, 0));
+        RoadNode east = network.createNode(new Vec2d(40, 0));
+        RoadNode north = network.createNode(new Vec2d(0, 40));
+
+        Road main = network.createRoad("main");
+        main.setWidth(8);
+        main.setIncludeSidewalk(true);
+        main.setSidewalkWidth(2);
+        Road cross = network.createRoad("cross");
+        cross.setWidth(8);
+        cross.setIncludeSidewalk(true);
+        cross.setSidewalkWidth(2);
+
+        List<RoadEdge> edges = List.of(
+            network.createEdge(west.getId(), junction.getId(),
+                List.of(west.getPosition(), junction.getPosition()), main.getId()),
+            network.createEdge(junction.getId(), east.getId(),
+                List.of(junction.getPosition(), east.getPosition()), main.getId()),
+            network.createEdge(junction.getId(), north.getId(),
+                List.of(junction.getPosition(), north.getPosition()), cross.getId()));
+
+        RoadGenerator generator = new RoadGenerator(
+            config,
+            com.plot.test.world.IdentityCoordinateService.INSTANCE,
+            com.plot.infrastructure.event.block.BlockProjectionHandler.getInstance());
+        RoadJunctionMarkingGenerator markingGenerator = new RoadJunctionMarkingGenerator(generator);
+        JunctionBlocks blocks = new JunctionBlocks();
+        markingGenerator.generateMarkings(blocks, junction, network, edges, null, 64);
+
+        // North approach only: outward +Y, near centerline (|x| small) so other arms' laterals stay out.
+        var northYs = blocks.getSolids().primitives().stream()
+            .filter(p -> p.layer() == RoadSolidLayer.MARKING
+                && p.planPoint().y > 1.0
+                && Math.abs(p.planPoint().x) < 0.75)
+            .map(p -> (int) Math.round(p.planPoint().y))
+            .distinct()
+            .sorted()
+            .toList();
+        assertTrue(northYs.size() >= 2, "crosswalk needs multiple stripe rows, got " + northYs);
+        for (int i = 1; i < northYs.size(); i++) {
+            int gap = northYs.get(i) - northYs.get(i - 1);
+            assertTrue(gap >= 2,
+                "adjacent zebra rows must leave ≥1 empty block (gap=" + gap
+                    + " between " + northYs.get(i - 1) + " and " + northYs.get(i) + ")");
+        }
+    }
+
+    /** MK02 helper: densify inserts mid-samples between sparse polyline vertices. */
+    @Test
+    void densifyPolylineInsertsSamplesAlongLongSegments() {
+        List<Vec2d> sparse = List.of(new Vec2d(0, 0), new Vec2d(0, 10));
+        List<Vec2d> dense = RoadJunctionMarkingGenerator.densifyPolyline(sparse, 1.0);
+        assertTrue(dense.size() >= 11, "10-unit segment at step 1 needs ≥11 samples, got " + dense.size());
+        assertEquals(0.0, dense.getFirst().y, 1e-9);
+        assertEquals(10.0, dense.getLast().y, 1e-9);
     }
 }

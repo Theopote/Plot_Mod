@@ -3,7 +3,6 @@ package com.plot.ui.theme;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.plot.core.context.ApplicationContext;
-import com.plot.infrastructure.event.EventBus;
 import com.plot.infrastructure.event.view.ThemeChangeEvent;
 import imgui.ImColor;
 import imgui.ImGui;

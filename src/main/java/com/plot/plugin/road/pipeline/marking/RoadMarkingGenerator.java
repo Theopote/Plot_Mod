@@ -13,7 +13,6 @@ import com.plot.plugin.road.solid.RoadSolidLayer;
 import com.plot.plugin.road.solid.RoadSolidModel;
 
 import java.util.List;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Lane dividers and centerline markings（含铁路中心轨 + 轨枕）。
@@ -21,8 +20,10 @@ import java.util.concurrent.atomic.AtomicInteger;
 public final class RoadMarkingGenerator {
     /** 轨枕材质：压在道床表面、铁轨之下。 */
     public static final String RAIL_SLEEPER_MATERIAL = "minecraft:oak_planks";
-    /** 每隔多少采样点铺一根轨枕（采样约 1 格）。 */
-    public static final int RAIL_SLEEPER_EVERY_SAMPLES = 2;
+    /** 每隔多少世界方块桩号铺一根轨枕。 */
+    public static final int RAIL_SLEEPER_EVERY_BLOCKS = 2;
+    /** @deprecated use {@link #RAIL_SLEEPER_EVERY_BLOCKS}; kept for call-site compatibility. */
+    public static final int RAIL_SLEEPER_EVERY_SAMPLES = RAIL_SLEEPER_EVERY_BLOCKS;
     /** 轨枕横向半宽（格）：中心 ± 该值，共 2n+1 格。 */
     public static final int RAIL_SLEEPER_HALF_WIDTH = 1;
 
@@ -58,7 +59,7 @@ public final class RoadMarkingGenerator {
             DesignElevationSource designElevation,
             BuildHeightProfile buildProfile,
             MaterialResolver materialResolver) {
-        AtomicInteger sampleIndex = new AtomicInteger();
+        double scale = unitsPerBlock > 1e-9 ? unitsPerBlock : 1.0;
         RoadPathStationSampler.forEach(
             segments,
             heightInfos,
@@ -70,7 +71,8 @@ public final class RoadMarkingGenerator {
             null,
             null,
             (center, leftNormal, targetY, chainage, segmentIndex) -> {
-                int index = sampleIndex.getAndIncrement();
+                // MK01: dashed / sleeper phase from canonical chainage in world blocks.
+                double chainageBlocks = chainage / scale;
                 ResolvedCrossSection crossSection = crossSections.resolve(chainage);
                 if (!crossSection.laneDividers && crossSection.centerLineStyle == CenterLineStyle.NONE) {
                     return;
@@ -83,7 +85,8 @@ public final class RoadMarkingGenerator {
                 String dividerBlockId = materialResolver.resolve(
                     ResolvedCrossSection.DEFAULT_MARKING_MATERIAL);
                 Vec2d lateral = leftNormal.multiply(-1);
-                if (rail && index % RAIL_SLEEPER_EVERY_SAMPLES == 0) {
+                int chainageBlock = (int) Math.floor(chainageBlocks);
+                if (rail && Math.floorMod(chainageBlock, RAIL_SLEEPER_EVERY_BLOCKS) == 0) {
                     String sleeperId = materialResolver.resolve(RAIL_SLEEPER_MATERIAL);
                     for (int lat = -RAIL_SLEEPER_HALF_WIDTH; lat <= RAIL_SLEEPER_HALF_WIDTH; lat++) {
                         Vec2d sleeperPoint = center.add(lateral.multiply(lat * unitsPerBlock));
@@ -92,7 +95,7 @@ public final class RoadMarkingGenerator {
                 }
                 int placeY = rail ? targetY + 1 : targetY;
                 for (RoadMarkingPasses.Pass pass : RoadMarkingPasses.fromCrossSection(crossSection)) {
-                    if (!pass.solid() && RoadMarkingPasses.isDashedGap(index)) {
+                    if (!pass.solid() && RoadMarkingPasses.isDashedGapAtChainage(chainageBlocks)) {
                         continue;
                     }
                     // 中央标线替换中央缝分隔线：中央列用标线材质，侧缝白虚线。

@@ -36,6 +36,9 @@ public final class RoadMarkingPasses {
     /**
      * 虚线采样点是否落在空白格：周期 4，模式为有-有-有-空。
      * 世界生成、路口标线与 3D 预览共用，避免图案不一致。
+     * <p>
+     * Prefer {@link #isDashedGapAtChainage(double)} for path generation — sample indices
+     * reset with densify / edge splits and are not storage-direction stable.
      */
     public static boolean isDashedGap(int sampleIndex) {
         int index = sampleIndex % DASH_PERIOD_BLOCKS;
@@ -43,6 +46,18 @@ public final class RoadMarkingPasses {
             index += DASH_PERIOD_BLOCKS;
         }
         return index == DASH_GAP_INDEX;
+    }
+
+    /**
+     * Dashed gap from canonical chainage in world blocks (left-closed periods):
+     * blocks {@code [0,3)} solid, {@code [3,4)} gap, then repeats.
+     */
+    public static boolean isDashedGapAtChainage(double chainageBlocks) {
+        if (!Double.isFinite(chainageBlocks)) {
+            return false;
+        }
+        int block = (int) Math.floor(chainageBlocks);
+        return isDashedGap(block);
     }
 
     public static List<Pass> fromCrossSection(ResolvedCrossSection crossSection) {
