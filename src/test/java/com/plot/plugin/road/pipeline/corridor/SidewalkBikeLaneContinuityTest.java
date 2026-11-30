@@ -103,10 +103,13 @@ class SidewalkBikeLaneContinuityTest {
             geometry, IdentityCoordinateService.INSTANCE);
         assertFalse(footprint.roadCore().isEmpty(), "precondition: roadCore exists");
 
-        JunctionBandContext.GenerationHints hints = new JunctionBandContext.GenerationHints(
+        JunctionBandContext.GenerationHints hints = JunctionBandContext.GenerationHints.fromFillets(
             JunctionCrossSectionFill.filletBeyondHardSlackBlocks(
                 fx.network(), fx.junction().getId(), config),
-            geometry.fillets());
+            1.0,
+            geometry.fillets(),
+            null,
+            null);
         var centerlines = RoadJunctionCenterlineResolver.forNetwork(fx.network());
 
         ColumnKey coreCol = footprint.roadCore().stream()
@@ -140,23 +143,39 @@ class SidewalkBikeLaneContinuityTest {
     }
 
     /**
-     * SBB03: far tangent-ray sample past an interior vertex must not claim carriageway.
+     * SBC03: far tangent-ray past an interior vertex must not steal a competing sidewalk.
+     * (ROAD alone is ambiguous — real carriageway and plaza fallback both return ROAD.)
      */
     @Test
     void interiorVertexProjectionRejectsFarTangentRayCarriagewayClaim() {
         RoadSystemConfig config = baseConfig();
-        List<Vec2d> design = List.of(new Vec2d(0, 0), new Vec2d(30, 0), new Vec2d(30, 30));
-        BentEdge bent = bentEdge(design, false);
+        RoadNetwork network = new RoadNetwork();
+        RoadNode a = network.createNode(new Vec2d(0, 0));
+        RoadNode c = network.createNode(new Vec2d(30, 30));
+        Road bentRoad = network.createRoad("bent");
+        bentRoad.setDesignEntryNodeId(a.getId());
+        applyBands(bentRoad, 6, 1, 0, 3);
+        RoadEdge bent = network.createEdge(
+            a.getId(), c.getId(),
+            List.of(new Vec2d(0, 0), new Vec2d(30, 0), new Vec2d(30, 30)), bentRoad.getId());
+
+        // Competitor: horizontal at y=-6 so (40,-1) sits in its real SIDEWALK lateral.
+        RoadNode west = network.createNode(new Vec2d(0, -6));
+        RoadNode east = network.createNode(new Vec2d(60, -6));
+        Road competitorRoad = network.createRoad("competitor");
+        competitorRoad.setDesignEntryNodeId(west.getId());
+        applyBands(competitorRoad, 6, 1, 0, 3);
+        RoadEdge competitor = network.createEdge(
+            west.getId(), east.getId(),
+            List.of(west.getPosition(), east.getPosition()), competitorRoad.getId());
+
         Vec2d farRay = new Vec2d(40, -1);
-        // Use stored polyline vertices (not HA densify) so the counterexample hits projectOntoEdge.
         var lines = rawCenterlines();
         RoadSolidLayer layer = JunctionCrossSectionFill.resolveSurfaceLayer(
-            farRay, bent.start().getId(), List.of(bent.edge()),
-            bent.network(), config, 1.0, lines);
-        // Without an unlimited interior-vertex waiver this is off-approach → plaza ROAD fallback,
-        // never a real carriageway claim from the AB tangent extension.
-        assertEquals(RoadSolidLayer.ROAD, layer,
-            "far tangent-ray (40,-1) must not resolve as on-strip outer/carriageway via vertex waiver");
+            farRay, a.getId(), List.of(bent, competitor),
+            network, config, 1.0, lines);
+        assertEquals(RoadSolidLayer.SIDEWALK, layer,
+            "after vertex envelope fix, competitor sidewalk must win over bent tangent-ray ROAD claim");
     }
 
     /**
@@ -175,10 +194,13 @@ class SidewalkBikeLaneContinuityTest {
             geometry, IdentityCoordinateService.INSTANCE);
         assertFalse(footprint.filletAdditions().isEmpty(), "precondition: fillet additions exist");
 
-        JunctionBandContext.GenerationHints hints = new JunctionBandContext.GenerationHints(
+        JunctionBandContext.GenerationHints hints = JunctionBandContext.GenerationHints.fromFillets(
             JunctionCrossSectionFill.filletBeyondHardSlackBlocks(
                 fx.network(), fx.junction().getId(), config),
-            geometry.fillets());
+            1.0,
+            geometry.fillets(),
+            null,
+            null);
         var centerlines = RoadJunctionCenterlineResolver.forNetwork(fx.network());
 
         int sidewalkHits = 0;
@@ -241,6 +263,165 @@ class SidewalkBikeLaneContinuityTest {
             "vertex-tangent tie must not flip outer-band layer under reverse storage");
         assertEquals(RoadSolidLayer.SIDEWALK, forwardLayer,
             "near-vertex outer sample should resolve to SIDEWALK");
+    }
+
+    /** SBC02: equal-|along| vertex tie stays identical under reverse storage. */
+    @Test
+    void equalAlongVertexTieIsStorageDirectionIndependent() {
+        RoadSystemConfig config = baseConfig();
+        // Point on the angle bisector of a 90° bend → equal |along| for both tangents.
+        List<Vec2d> design = List.of(new Vec2d(0, 0), new Vec2d(20, 0), new Vec2d(20, 20));
+        Vec2d bisector = new Vec2d(20 + 2, -2);
+        BentEdge forward = bentEdge(design, false);
+        BentEdge reverse = bentEdge(design, true);
+        var lines = rawCenterlines();
+        RoadSolidLayer fwd = JunctionCrossSectionFill.resolveSurfaceLayer(
+            bisector, forward.start().getId(), List.of(forward.edge()),
+            forward.network(), config, 1.0, lines);
+        RoadSolidLayer rev = JunctionCrossSectionFill.resolveSurfaceLayer(
+            bisector, reverse.start().getId(), List.of(reverse.edge()),
+            reverse.network(), config, 1.0, lines);
+        assertEquals(fwd, rev, "equal-|along| vertex tie must not flip under reverse storage");
+    }
+
+    /** SBC05: unequal-width 4-arm crossroads keep ROAD priority and fillet sidewalk. */
+    @Test
+    void unequalFourArmCrossroadsKeepsRoadAndFilletSidewalk() {
+        RoadSystemConfig config = baseConfig();
+        RoadNetwork network = new RoadNetwork();
+        RoadNode junction = network.createNode(new Vec2d(0, 0));
+        junction.setManualElevation(64.0);
+        junction.setCornerRadius(5.0);
+        RoadNode east = network.createNode(new Vec2d(40, 0));
+        RoadNode west = network.createNode(new Vec2d(-40, 0));
+        RoadNode north = network.createNode(new Vec2d(0, 40));
+        RoadNode south = network.createNode(new Vec2d(0, -40));
+        Road wide = network.createRoad("wide");
+        applyBands(wide, 10, 1, 2, 3);
+        wide.setDesignEntryNodeId(junction.getId());
+        Road narrow = network.createRoad("narrow");
+        applyBands(narrow, 6, 1, 0, 2);
+        narrow.setDesignEntryNodeId(junction.getId());
+        network.createEdge(junction.getId(), east.getId(),
+            List.of(junction.getPosition(), east.getPosition()), wide.getId());
+        network.createEdge(junction.getId(), west.getId(),
+            List.of(junction.getPosition(), west.getPosition()), wide.getId());
+        network.createEdge(junction.getId(), north.getId(),
+            List.of(junction.getPosition(), north.getPosition()), narrow.getId());
+        network.createEdge(junction.getId(), south.getId(),
+            List.of(junction.getPosition(), south.getPosition()), narrow.getId());
+
+        var preview = new RoadNetworkGenerator(new RoadGenerator(
+            config, IdentityCoordinateService.INSTANCE, BlockProjectionHandler.getInstance()))
+            .generatePreview(network, new FlatTerrainSampler(64));
+        assertNotNull(preview);
+        RoadGenerationResult aggregate = preview.aggregate();
+        boolean narrowRoad = aggregate.placementLayers.entrySet().stream().anyMatch(e -> {
+            BlockPos p = e.getKey();
+            return e.getValue() == RoadSolidLayer.ROAD
+                && Math.abs(p.getX()) <= 1
+                && p.getZ() >= 10 && p.getZ() <= 18
+                && !"minecraft:air".equals(aggregate.placementRecords.get(p).newBlockId);
+        });
+        assertTrue(narrowRoad, "narrow arm mid-line must keep ROAD");
+        boolean outerOverRoad = aggregate.placementLayers.entrySet().stream().anyMatch(e -> {
+            BlockPos p = e.getKey();
+            return (e.getValue() == RoadSolidLayer.SIDEWALK || e.getValue() == RoadSolidLayer.BIKE_LANE)
+                && Math.abs(p.getX()) <= 1
+                && p.getZ() >= 10 && p.getZ() <= 18
+                && !"minecraft:air".equals(aggregate.placementRecords.get(p).newBlockId);
+        });
+        assertFalse(outerOverRoad, "outer bands must not overwrite narrow mid-line ROAD");
+        assertFalse(materialByPosition(aggregate, RoadSolidLayer.SIDEWALK).isEmpty(),
+            "unequal crossroads must still stamp sidewalk");
+        JunctionGeometryResult geometry = JunctionPreviewGeometry.fromNode(
+            network, config, junction, null);
+        assertFalse(geometry.fillets().isEmpty(), "unequal crossroads should produce fillets");
+    }
+
+    /** SBC05: T-junction sidewalk connects without inventing sidewalk on the stem tip. */
+    @Test
+    void teeJunctionSidewalkConnectsWithoutInventingStemTip() {
+        RoadSystemConfig config = baseConfig();
+        RoadNetwork network = new RoadNetwork();
+        RoadNode junction = network.createNode(new Vec2d(0, 0));
+        junction.setManualElevation(64.0);
+        junction.setCornerRadius(4.0);
+        RoadNode east = network.createNode(new Vec2d(40, 0));
+        RoadNode west = network.createNode(new Vec2d(-40, 0));
+        RoadNode north = network.createNode(new Vec2d(0, 40));
+        Road bar = network.createRoad("bar");
+        applyBands(bar, 6, 1, 0, 3);
+        bar.setDesignEntryNodeId(junction.getId());
+        Road stem = network.createRoad("stem");
+        applyBands(stem, 6, 1, 0, 0);
+        stem.setIncludeSidewalk(false);
+        stem.setDesignEntryNodeId(junction.getId());
+        network.createEdge(junction.getId(), east.getId(),
+            List.of(junction.getPosition(), east.getPosition()), bar.getId());
+        network.createEdge(junction.getId(), west.getId(),
+            List.of(junction.getPosition(), west.getPosition()), bar.getId());
+        network.createEdge(junction.getId(), north.getId(),
+            List.of(junction.getPosition(), north.getPosition()), stem.getId());
+
+        var preview = new RoadNetworkGenerator(new RoadGenerator(
+            config, IdentityCoordinateService.INSTANCE, BlockProjectionHandler.getInstance()))
+            .generatePreview(network, new FlatTerrainSampler(64));
+        assertNotNull(preview);
+        RoadGenerationResult aggregate = preview.aggregate();
+        assertFalse(materialByPosition(aggregate, RoadSolidLayer.SIDEWALK).isEmpty(),
+            "T-junction bar must stamp sidewalk");
+        assertEquals(RoadSolidLayer.ROAD,
+            aggregate.placementLayers.entrySet().stream()
+                .filter(e -> e.getKey().getX() == 0 && e.getKey().getZ() == 16
+                    && e.getKey().getY() == 64
+                    && !"minecraft:air".equals(
+                        aggregate.placementRecords.get(e.getKey()).newBlockId))
+                .map(Map.Entry::getValue)
+                .findFirst()
+                .orElse(null),
+            "stem without sidewalk must keep ROAD mid-arm");
+    }
+
+    /** SBC05: true 45° skew crossroads (not a rotated orthogonal pair). */
+    @Test
+    void skew45CrossroadsOuterBandsRespectCarriageway() {
+        RoadSystemConfig config = baseConfig();
+        RoadNetwork network = new RoadNetwork();
+        RoadNode junction = network.createNode(new Vec2d(0, 0));
+        junction.setManualElevation(64.0);
+        junction.setCornerRadius(4.0);
+        double s = Math.sin(Math.PI / 4.0);
+        RoadNode a = network.createNode(new Vec2d(40, 0));
+        RoadNode b = network.createNode(new Vec2d(-40, 0));
+        RoadNode c = network.createNode(new Vec2d(40 * s, 40 * s));
+        RoadNode d = network.createNode(new Vec2d(-40 * s, -40 * s));
+        Road primary = network.createRoad("primary");
+        applyBands(primary, 8, 1, 1, 2);
+        primary.setDesignEntryNodeId(junction.getId());
+        Road skew = network.createRoad("skew");
+        applyBands(skew, 6, 1, 2, 2);
+        skew.setDesignEntryNodeId(junction.getId());
+        network.createEdge(junction.getId(), a.getId(),
+            List.of(junction.getPosition(), a.getPosition()), primary.getId());
+        network.createEdge(junction.getId(), b.getId(),
+            List.of(junction.getPosition(), b.getPosition()), primary.getId());
+        network.createEdge(junction.getId(), c.getId(),
+            List.of(junction.getPosition(), c.getPosition()), skew.getId());
+        network.createEdge(junction.getId(), d.getId(),
+            List.of(junction.getPosition(), d.getPosition()), skew.getId());
+
+        var preview = new RoadNetworkGenerator(new RoadGenerator(
+            config, IdentityCoordinateService.INSTANCE, BlockProjectionHandler.getInstance()))
+            .generatePreview(network, new FlatTerrainSampler(64));
+        assertNotNull(preview);
+        RoadGenerationResult aggregate = preview.aggregate();
+        assertFalse(materialByPosition(aggregate, RoadSolidLayer.SIDEWALK).isEmpty());
+        assertFalse(materialByPosition(aggregate, RoadSolidLayer.BIKE_LANE).isEmpty());
+        assertTrue(hasLayerAtY(aggregate, 16, 64, 0, RoadSolidLayer.ROAD),
+            "primary arm mid carriageway must stay ROAD on 45° skew crossroads");
+        assertFalse(hasLayerAtY(aggregate, 16, 64, 0, RoadSolidLayer.BIKE_LANE));
+        assertFalse(hasLayerAtY(aggregate, 16, 64, 0, RoadSolidLayer.SIDEWALK));
     }
 
     /** SB02: generated even-width columns match signed lateral map. */
@@ -668,55 +849,166 @@ class SidewalkBikeLaneContinuityTest {
     }
 
     /**
-     * Fillet sidewalk must connect each corner's tangent endpoints (4-neighbour BFS in a
-     * local window), and the junction core must keep ROAD.
+     * Per-fillet local sidewalk continuity at design Y, plus expected ROAD core footprint.
      */
     private static void assertFilletSidewalkConnectivity(
             RoadGenerationResult aggregate,
             JunctionWorldFootprint footprint,
             JunctionGeometryResult geometry,
             Vec2d junctionCenter) {
-        Set<ColumnKey> sidewalkCols = new HashSet<>();
-        for (var entry : aggregate.placementLayers.entrySet()) {
-            if (entry.getValue() != RoadSolidLayer.SIDEWALK) {
-                continue;
-            }
-            var record = aggregate.placementRecords.get(entry.getKey());
-            if (record == null || "minecraft:air".equals(record.newBlockId)) {
-                continue;
-            }
-            sidewalkCols.add(new ColumnKey(entry.getKey().getX(), entry.getKey().getZ()));
-        }
-        assertFalse(sidewalkCols.isEmpty(), "network must stamp some SIDEWALK");
+        final int designY = 64;
+        Set<ColumnKey> sidewalkAtY = sidewalkColumnsAtY(aggregate, designY);
+        assertFalse(sidewalkAtY.isEmpty(), "network must stamp some SIDEWALK at Y=" + designY);
 
+        // Expected carriageway footprint near the junction (even width 6 → laterals in [-2,3]).
         int coreRoad = 0;
-        for (ColumnKey col : footprint.roadCore()) {
-            if (Math.abs(col.worldX() - junctionCenter.x) <= 2
-                    && Math.abs(col.worldZ() - junctionCenter.y) <= 2
-                    && hasLayerAt(aggregate, col.worldX(), col.worldZ(), RoadSolidLayer.ROAD)) {
-                coreRoad++;
+        for (int x = -2; x <= 2; x++) {
+            for (int z = -2; z <= 2; z++) {
+                if (hasLayerAtY(aggregate, x, designY, z, RoadSolidLayer.ROAD)) {
+                    coreRoad++;
+                }
             }
         }
-        assertTrue(coreRoad > 0, "junction core must keep ROAD carriageway");
+        assertTrue(coreRoad >= 9,
+            "junction core expected ROAD footprint must stay intact, got " + coreRoad);
 
         int connectedFillets = 0;
         for (JunctionGeometryResult.FilletCorner fillet : geometry.fillets()) {
             if (fillet == null || fillet.tangentStart() == null || fillet.tangentEnd() == null) {
                 continue;
             }
-            ColumnKey start = nearestSidewalk(sidewalkCols, fillet.tangentStart(), 3);
-            ColumnKey end = nearestSidewalk(sidewalkCols, fillet.tangentEnd(), 3);
-            assertNotNull(start, "fillet start tangent must touch sidewalk: " + fillet.tangentStart());
-            assertNotNull(end, "fillet end tangent must touch sidewalk: " + fillet.tangentEnd());
-            assertTrue(sidewalkPathExists(sidewalkCols, start, end, 28),
-                "fillet sidewalk must connect tangents " + start + " → " + end);
+            Set<ColumnKey> local = localFilletCorridor(fillet, footprint, 3);
+            Set<ColumnKey> localSw = new HashSet<>();
+            for (ColumnKey key : sidewalkAtY) {
+                if (local.contains(key)) {
+                    localSw.add(key);
+                }
+            }
+            assertFalse(localSw.isEmpty(),
+                "fillet local corridor must include SIDEWALK: " + fillet.tangentStart());
+            // Walk the fillet arc: each sample must see a nearby sidewalk, and consecutive
+            // anchors must stay connected inside this fillet's local window (not via other corners).
+            List<Vec2d> arc = com.plot.plugin.road.FilletArcSweep.sample(
+                fillet.center(),
+                fillet.tangentStart(),
+                fillet.tangentEnd(),
+                fillet.radius(),
+                fillet.sweepRadians(),
+                10).points();
+            if (arc.size() < 3) {
+                continue;
+            }
+            ColumnKey prev = null;
+            int anchored = 0;
+            for (int i = 1; i < arc.size() - 1; i++) {
+                Vec2d onArc = arc.get(i);
+                Vec2d inward = junctionCenter.subtract(onArc);
+                Vec2d sample = inward.lengthSquared() > 1e-12
+                    ? onArc.add(inward.normalize().multiply(0.5))
+                    : onArc;
+                ColumnKey sw = nearestInSet(localSw, sample, 2);
+                if (sw == null) {
+                    continue;
+                }
+                anchored++;
+                if (prev != null && !prev.equals(sw)) {
+                    int chebyshev = Math.max(
+                        Math.abs(prev.worldX() - sw.worldX()),
+                        Math.abs(prev.worldZ() - sw.worldZ()));
+                    assertTrue(chebyshev <= 2 || sidewalkPathExists(localSw, prev, sw, 48),
+                        "arc sidewalk must stay connected inside fillet local window: "
+                            + prev + " → " + sw);
+                }
+                prev = sw;
+            }
+            assertTrue(anchored >= 3, "fillet arc must anchor ≥3 local sidewalk columns");
             connectedFillets++;
         }
-        assertTrue(connectedFillets >= 2, "at least two fillets must show sidewalk continuity");
+        assertTrue(connectedFillets >= 2, "at least two fillets must show local sidewalk continuity");
     }
 
-    private static ColumnKey nearestSidewalk(Set<ColumnKey> sidewalks, Vec2d point, int radius) {
-        if (sidewalks == null || point == null) {
+    private static Set<ColumnKey> sidewalkColumnsAtY(RoadGenerationResult aggregate, int y) {
+        Set<ColumnKey> cols = new HashSet<>();
+        for (var entry : aggregate.placementLayers.entrySet()) {
+            if (entry.getValue() != RoadSolidLayer.SIDEWALK) {
+                continue;
+            }
+            BlockPos pos = entry.getKey();
+            if (pos.getY() != y) {
+                continue;
+            }
+            var record = aggregate.placementRecords.get(pos);
+            if (record == null || "minecraft:air".equals(record.newBlockId)) {
+                continue;
+            }
+            cols.add(new ColumnKey(pos.getX(), pos.getZ()));
+        }
+        return cols;
+    }
+
+    private static boolean hasLayerAtY(
+            RoadGenerationResult result, int x, int y, int z, RoadSolidLayer layer) {
+        for (var entry : result.placementLayers.entrySet()) {
+            if (entry.getValue() != layer) {
+                continue;
+            }
+            BlockPos pos = entry.getKey();
+            if (pos.getX() != x || pos.getY() != y || pos.getZ() != z) {
+                continue;
+            }
+            var record = result.placementRecords.get(pos);
+            return record != null && !"minecraft:air".equals(record.newBlockId);
+        }
+        return false;
+    }
+
+    /**
+     * Spatial window for one fillet: gore/arc neighbourhood + approach connection bands near
+     * both tangents. Intentionally excludes other fillets' far quadrants.
+     */
+    private static Set<ColumnKey> localFilletCorridor(
+            JunctionGeometryResult.FilletCorner fillet,
+            JunctionWorldFootprint footprint,
+            int pad) {
+        Set<ColumnKey> local = new HashSet<>();
+        if (fillet.center() == null) {
+            return local;
+        }
+        double reach = Math.max(fillet.radius(), 1.0) + pad + 2.0;
+        for (ColumnKey col : footprint.filletAdditions()) {
+            if (Math.hypot(col.worldX() - fillet.center().x, col.worldZ() - fillet.center().y)
+                    <= reach) {
+                local.add(col);
+            }
+        }
+        for (ColumnKey col : footprint.seamTransition()) {
+            if (Math.hypot(col.worldX() - fillet.center().x, col.worldZ() - fillet.center().y)
+                    <= reach + 1.0) {
+                local.add(col);
+            }
+        }
+        // Approach connection bands near each tangent (real sidewalk that meets the fillet).
+        addNeighbourhood(local, fillet.tangentStart(), pad + 2);
+        addNeighbourhood(local, fillet.tangentEnd(), pad + 2);
+        addNeighbourhood(local, fillet.center(), pad + 1);
+        return local;
+    }
+
+    private static void addNeighbourhood(Set<ColumnKey> into, Vec2d point, int radius) {
+        if (point == null) {
+            return;
+        }
+        int cx = (int) Math.round(point.x);
+        int cz = (int) Math.round(point.y);
+        for (int dx = -radius; dx <= radius; dx++) {
+            for (int dz = -radius; dz <= radius; dz++) {
+                into.add(new ColumnKey(cx + dx, cz + dz));
+            }
+        }
+    }
+
+    private static ColumnKey nearestInSet(Set<ColumnKey> keys, Vec2d point, int radius) {
+        if (keys == null || point == null) {
             return null;
         }
         int cx = (int) Math.round(point.x);
@@ -726,7 +1018,7 @@ class SidewalkBikeLaneContinuityTest {
         for (int dx = -radius; dx <= radius; dx++) {
             for (int dz = -radius; dz <= radius; dz++) {
                 ColumnKey key = new ColumnKey(cx + dx, cz + dz);
-                if (!sidewalks.contains(key)) {
+                if (!keys.contains(key)) {
                     continue;
                 }
                 int dist = Math.abs(dx) + Math.abs(dz);
@@ -740,21 +1032,23 @@ class SidewalkBikeLaneContinuityTest {
     }
 
     private static boolean sidewalkPathExists(
-            Set<ColumnKey> sidewalks, ColumnKey start, ColumnKey end, int maxSteps) {
+            Set<ColumnKey> sidewalks, ColumnKey start, ColumnKey end, int maxNodes) {
         if (start.equals(end)) {
-            return true;
+            return false;
         }
         Set<ColumnKey> seen = new HashSet<>();
         ArrayList<ColumnKey> queue = new ArrayList<>();
         queue.add(start);
         seen.add(start);
-        int[][] orth = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
-        int steps = 0;
+        // 8-neighbour: fillet arcs are diagonal, so orthogonal-only BFS false-fails on thin bands.
+        int[][] neigh = {
+            {1, 0}, {-1, 0}, {0, 1}, {0, -1},
+            {1, 1}, {1, -1}, {-1, 1}, {-1, -1}
+        };
         int head = 0;
-        while (head < queue.size() && steps < maxSteps * maxSteps) {
+        while (head < queue.size() && seen.size() <= maxNodes) {
             ColumnKey cur = queue.get(head++);
-            steps++;
-            for (int[] d : orth) {
+            for (int[] d : neigh) {
                 ColumnKey n = new ColumnKey(cur.worldX() + d[0], cur.worldZ() + d[1]);
                 if (!sidewalks.contains(n) || !seen.add(n)) {
                     continue;

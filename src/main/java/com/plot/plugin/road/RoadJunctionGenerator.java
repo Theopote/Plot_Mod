@@ -804,11 +804,20 @@ public class RoadJunctionGenerator {
         JunctionSurfaceMask surfaceMask = new JunctionSurfaceMask();
         List<JunctionSurfaceExpectation> surfaceExpectations = new ArrayList<>();
         int unresolvedClearance = 0;
-        // Resolve fillet slack / owners once per junction generation (SBB06) — not per voxel.
-        JunctionBandContext.GenerationHints bandHints = new JunctionBandContext.GenerationHints(
+        // Resolve fillet slack / owners / widest road once per junction (SBC06) — not per voxel.
+        RoadEdge widestEdge = JunctionCrossSectionFill.selectWidestEdgePublic(
+            edges, network, generator.getConfig(), node.getId());
+        var widestSection = widestEdge != null
+            ? RoadModelUtils.resolveCrossSectionAtNode(
+                network, widestEdge, node.getId(), generator.getConfig())
+            : null;
+        JunctionBandContext.GenerationHints bandHints = JunctionBandContext.GenerationHints.fromFillets(
             JunctionCrossSectionFill.filletBeyondHardSlackBlocks(
                 network, node.getId(), generator.getConfig()),
-            fillets != null ? fillets : List.of());
+            unitsPerBlock,
+            fillets != null ? fillets : List.of(),
+            widestEdge,
+            widestSection);
 
         if (stampSurface) {
             for (Vec2d point : stamp) {
@@ -841,7 +850,7 @@ public class RoadJunctionGenerator {
                     bridgeThreshold,
                     fillMaterialId,
                     columnMaxClearY,
-                    surfaceY, centerlines, bandContext);
+                    surfaceY, centerlines, bandContext, bandHints);
                 if (stampedLayer.isPresent()) {
                     surfaceMask.markStamped(columnKey);
                     BlockPos surfacePos = JunctionCrossSectionFill.surfaceBlockPos(point, surfaceY, materials);

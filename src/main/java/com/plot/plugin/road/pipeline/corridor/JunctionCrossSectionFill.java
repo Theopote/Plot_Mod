@@ -163,42 +163,10 @@ public final class JunctionCrossSectionFill {
             RoadTerrainClearanceUtils.BlockColumnResolver columnResolver, double unitsPerBlock,
             TerrainSampler terrain, int tunnelThreshold, int bridgeThreshold, String fillMaterialId,
             Integer maxClearY, int surfaceY, Function<RoadEdge, List<Vec2d>> centerlineResolver) {
-        if (solids == null || cellPoint == null || nodeId == null || edges == null || edges.isEmpty()
-                || network == null || config == null || materials == null || terrain == null) {
-            return Optional.empty();
-        }
-        // fail-closed：禁止破坏性施工时不得先铺装再只停开挖，避免路面埋进未清天然山体却 stamped=true。
-        if (maxClearY != null && maxClearY == JunctionConstructionContext.CLEAR_DENIED) {
-            return Optional.empty();
-        }
-        int stampY = surfaceY;
-
-        RoadEdge widestEdge = selectWidestEdge(edges, network, config, nodeId);
-        ResolvedCrossSection widestSection = widestEdge != null
-            ? RoadModelUtils.resolveCrossSectionAtNode(network, widestEdge, nodeId, config)
-            : null;
-        BandOwnership ownership = resolveBandOwnership(
-            cellPoint, nodeId, edges, network, config, unitsPerBlock, centerlineResolver,
-            JunctionBandContext.NONE);
-        RoadSolidLayer stampedLayer;
-        if (ownership == null || ownership.band().isEmpty()) {
-            stampPlazaRoad(solids, cellPoint, stampY, widestSection, widestEdge, materials);
-            stampedLayer = RoadSolidLayer.ROAD;
-        } else {
-            ResolvedCrossSection.SurfaceBandSpec spec = ownership.band().get();
-            stampedLayer = spec.layer();
-            // 行车道：路口统一用最宽道路材质；外侧条带跟候选进口断面
-            if (spec.layer() == RoadSolidLayer.ROAD && widestSection != null) {
-                stampPlazaRoad(solids, cellPoint, stampY, widestSection, widestEdge, materials);
-            } else {
-                stampSurfaceBand(
-                    solids, cellPoint, stampY, spec, ownership.edge().getId(), materials);
-            }
-        }
-        gradeColumn(
-            solids, cellPoint, stampY, fillMaterialId, columnResolver, terrain, tunnelThreshold, bridgeThreshold,
-            maxClearY);
-        return Optional.of(stampedLayer);
+        return fillCellResult(
+            solids, cellPoint, junctionY, nodeId, edges, network, config, materials,
+            columnResolver, unitsPerBlock, terrain, tunnelThreshold, bridgeThreshold, fillMaterialId,
+            maxClearY, surfaceY, centerlineResolver, JunctionBandContext.NONE, null);
     }
 
     /**
@@ -212,19 +180,42 @@ public final class JunctionCrossSectionFill {
             TerrainSampler terrain, int tunnelThreshold, int bridgeThreshold, String fillMaterialId,
             Integer maxClearY, int surfaceY, Function<RoadEdge, List<Vec2d>> centerlineResolver,
             JunctionBandContext bandContext) {
+        return fillCellResult(
+            solids, cellPoint, junctionY, nodeId, edges, network, config, materials,
+            columnResolver, unitsPerBlock, terrain, tunnelThreshold, bridgeThreshold, fillMaterialId,
+            maxClearY, surfaceY, centerlineResolver, bandContext, null);
+    }
+
+    /**
+     * Full stamp path. When {@code hints} carries a pre-resolved widest edge/section, skip
+     * per-voxel widest-road queries (SBC06).
+     */
+    public static Optional<RoadSolidLayer> fillCellResult(
+            RoadSolidModel solids, Vec2d cellPoint, int junctionY, String nodeId,
+            List<RoadEdge> edges, RoadNetwork network, RoadSystemConfig config, MaterialResolver materials,
+            RoadTerrainClearanceUtils.BlockColumnResolver columnResolver, double unitsPerBlock,
+            TerrainSampler terrain, int tunnelThreshold, int bridgeThreshold, String fillMaterialId,
+            Integer maxClearY, int surfaceY, Function<RoadEdge, List<Vec2d>> centerlineResolver,
+            JunctionBandContext bandContext,
+            JunctionBandContext.GenerationHints hints) {
         if (solids == null || cellPoint == null || nodeId == null || edges == null || edges.isEmpty()
                 || network == null || config == null || materials == null || terrain == null) {
             return Optional.empty();
         }
+        // fail-closed：禁止破坏性施工时不得先铺装再只停开挖，避免路面埋进未清天然山体却 stamped=true。
         if (maxClearY != null && maxClearY == JunctionConstructionContext.CLEAR_DENIED) {
             return Optional.empty();
         }
         int stampY = surfaceY;
 
-        RoadEdge widestEdge = selectWidestEdge(edges, network, config, nodeId);
-        ResolvedCrossSection widestSection = widestEdge != null
-            ? RoadModelUtils.resolveCrossSectionAtNode(network, widestEdge, nodeId, config)
-            : null;
+        RoadEdge widestEdge = hints != null && hints.widestEdge() != null
+            ? hints.widestEdge()
+            : selectWidestEdge(edges, network, config, nodeId);
+        ResolvedCrossSection widestSection = hints != null && hints.widestSection() != null
+            ? hints.widestSection()
+            : (widestEdge != null
+                ? RoadModelUtils.resolveCrossSectionAtNode(network, widestEdge, nodeId, config)
+                : null);
         BandOwnership ownership = resolveBandOwnership(
             cellPoint, nodeId, edges, network, config, unitsPerBlock, centerlineResolver,
             bandContext != null ? bandContext : JunctionBandContext.NONE);
@@ -235,6 +226,7 @@ public final class JunctionCrossSectionFill {
         } else {
             ResolvedCrossSection.SurfaceBandSpec spec = ownership.band().get();
             stampedLayer = spec.layer();
+            // 行车道：路口统一用最宽道路材质；外侧条带跟候选进口断面
             if (spec.layer() == RoadSolidLayer.ROAD && widestSection != null) {
                 stampPlazaRoad(solids, cellPoint, stampY, widestSection, widestEdge, materials);
             } else {
@@ -918,6 +910,15 @@ public final class JunctionCrossSectionFill {
             edges, network, config, nodeId, edge -> true);
     }
 
+    /** Generation-scoped widest approach (SBC06); same policy as plaza ROAD material owner. */
+    public static RoadEdge selectWidestEdgePublic(
+            List<RoadEdge> edges,
+            RoadNetwork network,
+            RoadSystemConfig config,
+            String nodeId) {
+        return selectWidestEdge(edges, network, config, nodeId);
+    }
+
     /**
      * Local section at the approach projection — same LOOP-safe station path as fillet tangents
      * ({@link RoadStationing#resolveCanonicalStationAtEdgeLocal}), not node+along slice guesswork.
@@ -1077,7 +1078,7 @@ public final class JunctionCrossSectionFill {
                 crossSection.surfaceBandAtLateral(lateral);
             if (realBand.isPresent()) {
                 BandOwnership candidate = new BandOwnership(
-                    edge, crossSection, realBand, projection.distance(), false);
+                    edge, crossSection, realBand, projection.distance());
                 if (realBand.get().layer() == RoadSolidLayer.ROAD) {
                     int width = crossSection.carriagewayWidth;
                     if (bestRoad == null
@@ -1104,7 +1105,7 @@ public final class JunctionCrossSectionFill {
                 continue;
             }
             BandOwnership candidate = new BandOwnership(
-                edge, crossSection, inferred, projection.distance(), true);
+                edge, crossSection, inferred, projection.distance());
             if (bestInferredOuter == null || preferStable(candidate, bestInferredOuter)) {
                 bestInferredOuter = candidate;
             }
@@ -1265,9 +1266,12 @@ public final class JunctionCrossSectionFill {
             } else if (alongOut < alongIn - 1e-9) {
                 chosen = tOut;
             } else {
-                // Equal |along|: stable by unit-tangent components (storage-order independent).
-                boolean preferIn = uIn.x < uOut.x - 1e-9
-                    || (Math.abs(uIn.x - uOut.x) <= 1e-9 && uIn.y < uOut.y - 1e-9);
+                // Equal |along|: compare direction-canonical unit tangents so reverse storage
+                // (u → −u) yields the same geometric pick after forward-flag lateral flip.
+                Vec2d cIn = canonicalUnitDirection(uIn);
+                Vec2d cOut = canonicalUnitDirection(uOut);
+                boolean preferIn = cIn.x < cOut.x - 1e-9
+                    || (Math.abs(cIn.x - cOut.x) <= 1e-9 && cIn.y < cOut.y - 1e-9);
                 chosen = preferIn ? tIn : tOut;
             }
             return new EdgeProjection(
@@ -1317,12 +1321,20 @@ public final class JunctionCrossSectionFill {
             : new Vec2d(0, 1);
     }
 
+    /** Flip unit direction so the first non-zero component is non-negative (u ≡ −u). */
+    private static Vec2d canonicalUnitDirection(Vec2d unit) {
+        Vec2d u = normalize(unit);
+        if (u.x < -1e-9 || (Math.abs(u.x) <= 1e-9 && u.y < 0.0)) {
+            return u.multiply(-1.0);
+        }
+        return u;
+    }
+
     private record BandOwnership(
             RoadEdge edge,
             ResolvedCrossSection crossSection,
             Optional<ResolvedCrossSection.SurfaceBandSpec> band,
-            double distance,
-            boolean inferred) {
+            double distance) {
     }
 
     private record EdgeProjection(
