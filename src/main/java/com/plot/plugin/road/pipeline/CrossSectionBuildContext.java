@@ -176,6 +176,20 @@ public final class CrossSectionBuildContext {
         return network != null && road != null && config != null && sectionStatus.isVariableValid();
     }
 
+    /** True when the owning road is LOOP topology (seam uses LOOP_ZERO ownership). */
+    public boolean isLoopTopology() {
+        return road != null
+            && road.getTopologyMode() == com.plot.plugin.road.model.RoadTopologyMode.LOOP;
+    }
+
+    /** Canonical road length for LOOP seam arbitration; {@code NaN} when unavailable. */
+    public double canonicalRoadLength() {
+        if (network == null || road == null) {
+            return Double.NaN;
+        }
+        return RoadPlanGeometry.canonicalLength(network, road);
+    }
+
     /** Authored variable stations that failed validation (duplicate chainage, etc.). */
     public boolean isVariableInvalid() {
         return sectionStatus.isInvalid();

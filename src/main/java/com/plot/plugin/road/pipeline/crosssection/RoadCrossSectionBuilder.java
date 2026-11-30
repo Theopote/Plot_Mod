@@ -254,7 +254,11 @@ public final class RoadCrossSectionBuilder {
 
     /**
      * Blocks underlays that would sit in reserved underpass clearance.
-     * Allows the necessary support band directly under the elevated deck authority Y.
+     * <p>
+     * Contract matches {@code RoadSurfacePlacementPass}: for a near-elevated surface
+     * ({@code |surfaceY - zone.floorY| <= 1}), support and clearance are keyed off the
+     * <em>actual</em> local deck Y ({@code clearTo = surfaceY - SUPPORT_DEPTH - 1}).
+     * Foreign surfaces inside the zone still use {@code zone.floorY} as authority.
      */
     static boolean intrudesUnderpassBelowDeckSupport(
             GradeSeparationBuildContext gradeSeparation,
@@ -266,31 +270,30 @@ public final class RoadCrossSectionBuilder {
         }
         int supportDepth =
             com.plot.plugin.road.pipeline.corridor.JunctionTerrainClearance.ELEVATED_DECK_SUPPORT_DEPTH;
+        boolean intrudesAnyZone = false;
         for (GradeSeparationBuildContext.ProtectedUnderpassZone zone : gradeSeparation.protectedZones()) {
             if (!com.plot.plugin.road.RoadGeometryUtils.pointInPolygon(planPoint, zone.polygon())) {
                 continue;
             }
-            // floorY = elevated pavement authority (see GradeSeparationBuildContextFactory /
-            // RoadSurfacePlacementPass clearTo = floorY - SUPPORT_DEPTH - 1).
             int elevatedAuthorityY = zone.floorY();
-            int supportBottom = elevatedAuthorityY - supportDepth;
             boolean nearElevatedSurface = Math.abs(surfaceY - elevatedAuthorityY) <= 1;
-            // Necessary slab under the elevated deck authority, or the direct underlay of a
-            // near-elevated surface cell (surface may sit on floorY or floorY±1).
-            if (nearElevatedSurface
-                    && underlayY >= Math.min(supportBottom, surfaceY - supportDepth)
-                    && underlayY < Math.max(elevatedAuthorityY, surfaceY)) {
-                return false;
+            if (nearElevatedSurface) {
+                // Actual deck authority — same as final seal/clear using elevatedPavementY.
+                int supportBottom = surfaceY - supportDepth;
+                if (underlayY >= supportBottom && underlayY < surfaceY) {
+                    continue; // necessary support for this local deck
+                }
+                if (underlayY < supportBottom) {
+                    intrudesAnyZone = true;
+                }
+                continue;
             }
-            // Anything at or below clearance top (supportBottom - 1) intrudes the underpass.
-            if (underlayY < supportBottom) {
-                return true;
-            }
-            if (!nearElevatedSurface && underlayY < elevatedAuthorityY) {
-                return true;
+            // Foreign pavement inside the protected polygon — keep zone.floorY clearance.
+            if (underlayY < elevatedAuthorityY) {
+                intrudesAnyZone = true;
             }
         }
-        return false;
+        return intrudesAnyZone;
     }
 
     private static boolean isHardDeckSurface(RoadSolidLayer layer) {
@@ -339,8 +342,12 @@ public final class RoadCrossSectionBuilder {
         StationFacilityJunctionTrim.FacilityEndpointTrim endpointTrim =
             junctionCorridor != null ? junctionCorridor.endpointTrim() : null;
         boolean elevatedContinuous = gradeSeparation != null && gradeSeparation.elevatedRoadEdge();
-        // GMC02/GMC03: one winner per world column by stable section station (not geometryLocal).
-        java.util.Map<ColumnKey, MedianColumnCandidate> winners = new java.util.LinkedHashMap<>();
+        double loopLength = crossSections.canonicalRoadLength();
+        boolean loopRoad = crossSections.isLoopTopology();
+        // GMD01: two-phase — collect enable/disable offers for every sample, then arbitrate.
+        // Disable offers always enter the set (no dependency on a prior enable winner).
+        java.util.Map<ColumnKey, java.util.List<MedianColumnCandidate>> offers =
+            new java.util.LinkedHashMap<>();
         RoadPathStationSampler.forEachLocated(
             segments,
             heightInfos,
@@ -354,7 +361,6 @@ public final class RoadCrossSectionBuilder {
             true,
             crossSections.mandatoryGeometryLocals(),
             (center, leftNormal, targetY, chainage, segmentIndex, geometryLocal) -> {
-                // STEP/LOOP seam ownership follows CrossSectionBuildContext event sides.
                 double sectionStation = crossSections.sectionStationAtGeometryLocal(geometryLocal);
                 if (!Double.isFinite(sectionStation)) {
                     sectionStation = chainage;
@@ -366,47 +372,43 @@ public final class RoadCrossSectionBuilder {
                 boolean enabled = crossSection.includeMedian
                     && crossSection.medianWidth > 0
                     && crossSection.medianMaxLateral >= crossSection.medianMinLateral;
-                if (!enabled) {
-                    // GMC03: section owns nearby prior median columns — tombstone without needing
-                    // a live center-marking range (centerline may close with the median).
-                    tombstoneMedianNearCenter(
-                        winners, center, lateral, crossSection, sectionStation, unitsPerBlock, host,
-                        corridorPlan, targetY, junctionCorridor, elevatedContinuous);
-                    return;
+                int pad = medianCenterPad(crossSection);
+                if (enabled) {
+                    String blockId = host.resolveBlockId(crossSection.medianMaterial);
+                    int height = Math.max(1, crossSection.medianHeight);
+                    for (int col = crossSection.medianMinLateral; col <= crossSection.medianMaxLateral; col++) {
+                        maybeCollectMedianOffer(
+                            offers, center, lateral, col, unitsPerBlock, host,
+                            corridorPlan, targetY, sectionStation, height, blockId, true,
+                            junctionCorridor, elevatedContinuous);
+                    }
                 }
-                String blockId = host.resolveBlockId(crossSection.medianMaterial);
-                int height = Math.max(1, crossSection.medianHeight);
-                java.util.Set<ColumnKey> liveColumns = new java.util.HashSet<>();
-                for (int col = crossSection.medianMinLateral; col <= crossSection.medianMaxLateral; col++) {
-                    Vec2d point = center.add(lateral.multiply(col * unitsPerBlock));
-                    BlockPos column = host.canvasToBlockPos(point);
-                    ColumnKey key = new ColumnKey(column.getX(), column.getZ());
-                    if (junctionCorridor != null
-                            && junctionCorridor.hasColumnMask()
-                            && junctionCorridor.worldFootprint().paveColumns().contains(key)
-                            && !isElevatedDeckColumn(corridorPlan, key, elevatedContinuous)) {
+                // Always collect disable offers for center laterals this section does not own
+                // (full close, width shrink, or center shift) — order-independent.
+                for (int col = -pad; col <= pad; col++) {
+                    if (enabled
+                            && col >= crossSection.medianMinLateral
+                            && col <= crossSection.medianMaxLateral) {
                         continue;
                     }
-                    int surfaceY = resolveMedianSurfaceY(corridorPlan, key, targetY);
-                    if (surfaceY == Integer.MIN_VALUE) {
-                        continue;
-                    }
-                    MedianColumnCandidate next = new MedianColumnCandidate(
-                        point, surfaceY, height, blockId, sectionStation, true);
-                    MedianColumnCandidate existing = winners.get(key);
-                    if (existing == null || preferMedianCandidate(next, existing)) {
-                        winners.put(key, next);
-                    }
-                    liveColumns.add(key);
-                }
-                // GMC03: at this sample only, tombstone center laterals this section no longer owns
-                // (width shrink / center shift). Never scan upstream stations along the road.
-                if (!liveColumns.isEmpty()) {
-                    tombstoneUnusedCenterLaterals(
-                        winners, liveColumns, center, lateral, crossSection, sectionStation,
-                        unitsPerBlock, host, corridorPlan, targetY, junctionCorridor, elevatedContinuous);
+                    maybeCollectMedianOffer(
+                        offers, center, lateral, col, unitsPerBlock, host,
+                        corridorPlan, targetY, sectionStation, 0, null, false,
+                        junctionCorridor, elevatedContinuous);
                 }
             });
+        java.util.Map<ColumnKey, MedianColumnCandidate> winners = new java.util.LinkedHashMap<>();
+        for (var entry : offers.entrySet()) {
+            MedianColumnCandidate best = null;
+            for (MedianColumnCandidate candidate : entry.getValue()) {
+                if (best == null || preferMedianCandidate(candidate, best, loopRoad, loopLength)) {
+                    best = candidate;
+                }
+            }
+            if (best != null) {
+                winners.put(entry.getKey(), best);
+            }
+        }
         for (MedianColumnCandidate candidate : winners.values()) {
             if (!candidate.enabled() || candidate.height() <= 0 || candidate.blockId() == null) {
                 continue;
@@ -421,10 +423,59 @@ public final class RoadCrossSectionBuilder {
         }
     }
 
+    private static int medianCenterPad(ResolvedCrossSection crossSection) {
+        int fromMedian = Math.max(
+            Math.abs(crossSection.medianMinLateral),
+            Math.abs(crossSection.medianMaxLateral)) + 2;
+        int fromWidth = Math.max(2, Math.max(1, crossSection.carriagewayWidth) / 2);
+        return Math.max(fromMedian, fromWidth);
+    }
+
+    private static void maybeCollectMedianOffer(
+            java.util.Map<ColumnKey, java.util.List<MedianColumnCandidate>> offers,
+            Vec2d center,
+            Vec2d lateral,
+            int col,
+            double unitsPerBlock,
+            CrossSectionHost host,
+            RoadCorridorPlan corridorPlan,
+            int targetY,
+            double sectionStation,
+            int height,
+            String blockId,
+            boolean enabled,
+            JunctionCorridorBuildContext junctionCorridor,
+            boolean elevatedContinuous) {
+        Vec2d point = center.add(lateral.multiply(col * unitsPerBlock));
+        BlockPos column = host.canvasToBlockPos(point);
+        ColumnKey key = new ColumnKey(column.getX(), column.getZ());
+        if (junctionCorridor != null
+                && junctionCorridor.hasColumnMask()
+                && junctionCorridor.worldFootprint().paveColumns().contains(key)
+                && !isElevatedDeckColumn(corridorPlan, key, elevatedContinuous)) {
+            return;
+        }
+        int surfaceY = resolveMedianSurfaceY(corridorPlan, key, targetY);
+        if (enabled && surfaceY == Integer.MIN_VALUE) {
+            return;
+        }
+        if (surfaceY == Integer.MIN_VALUE) {
+            surfaceY = targetY;
+        }
+        offers.computeIfAbsent(key, ignored -> new java.util.ArrayList<>()).add(
+            new MedianColumnCandidate(point, surfaceY, height, blockId, sectionStation, enabled));
+    }
+
     /**
-     * GMC02: higher design-direction section station wins; at equal station, disable clears enable.
+     * GMD01: stable section-station arbitration. LINEAR: later design station wins.
+     * LOOP seam: when stations wrap across half the road length, prefer LOOP_ZERO (lower).
+     * Equal station: disable clears enable.
      */
-    static boolean preferMedianCandidate(MedianColumnCandidate next, MedianColumnCandidate existing) {
+    static boolean preferMedianCandidate(
+            MedianColumnCandidate next,
+            MedianColumnCandidate existing,
+            boolean loopRoad,
+            double loopLength) {
         if (existing == null) {
             return true;
         }
@@ -434,120 +485,21 @@ public final class RoadCrossSectionBuilder {
             }
             return false;
         }
+        if (loopRoad && Double.isFinite(loopLength) && loopLength > 1e-6) {
+            double delta = Math.abs(next.sectionStation() - existing.sectionStation());
+            if (delta > loopLength * 0.5 - 1e-9) {
+                return next.sectionStation() < existing.sectionStation();
+            }
+        }
         return next.sectionStation() > existing.sectionStation();
     }
 
-    private static void tombstoneMedianNearCenter(
-            java.util.Map<ColumnKey, MedianColumnCandidate> winners,
-            Vec2d center,
-            Vec2d lateral,
-            ResolvedCrossSection crossSection,
-            double sectionStation,
-            double unitsPerBlock,
-            CrossSectionHost host,
-            RoadCorridorPlan corridorPlan,
-            int targetY,
-            JunctionCorridorBuildContext junctionCorridor,
-            boolean elevatedContinuous) {
-        // Prefer explicit center-marking cols when available; otherwise clear prior winners
-        // in this cross-section slice only (not upstream stations along the road).
-        int[] range = com.plot.plugin.road.model.section.CrossSectionGeometryRules.centerMarkingLateralRange(
-            crossSection.laneWidths, crossSection.centerLineStyle, crossSection.laneDividers);
-        if (range[1] >= range[0]) {
-            for (int col = range[0]; col <= range[1]; col++) {
-                Vec2d point = center.add(lateral.multiply(col * unitsPerBlock));
-                BlockPos column = host.canvasToBlockPos(point);
-                ColumnKey key = new ColumnKey(column.getX(), column.getZ());
-                offerMedianTombstone(
-                    winners, key, point, corridorPlan, targetY, sectionStation,
-                    junctionCorridor, elevatedContinuous, host);
-            }
-        }
-        // Also clear prior winners that project onto this sample's center laterals.
-        int pad = Math.max(2, Math.max(1, crossSection.carriagewayWidth) / 2);
-        for (int col = -pad; col <= pad; col++) {
-            Vec2d point = center.add(lateral.multiply(col * unitsPerBlock));
-            BlockPos column = host.canvasToBlockPos(point);
-            ColumnKey key = new ColumnKey(column.getX(), column.getZ());
-            MedianColumnCandidate existing = winners.get(key);
-            if (existing == null || !existing.enabled()) {
-                continue;
-            }
-            if (existing.sectionStation() > sectionStation + 1e-9) {
-                continue;
-            }
-            offerMedianTombstone(
-                winners, key, point, corridorPlan, existing.surfaceY(), sectionStation,
-                junctionCorridor, elevatedContinuous, host);
-        }
+    /** Package test helper — LINEAR default. */
+    static boolean preferMedianCandidate(MedianColumnCandidate next, MedianColumnCandidate existing) {
+        return preferMedianCandidate(next, existing, false, Double.NaN);
     }
 
-    /**
-     * Tombstone laterals around the centerline that this enabled section does not occupy.
-     */
-    private static void tombstoneUnusedCenterLaterals(
-            java.util.Map<ColumnKey, MedianColumnCandidate> winners,
-            java.util.Set<ColumnKey> liveColumns,
-            Vec2d center,
-            Vec2d lateral,
-            ResolvedCrossSection crossSection,
-            double sectionStation,
-            double unitsPerBlock,
-            CrossSectionHost host,
-            RoadCorridorPlan corridorPlan,
-            int targetY,
-            JunctionCorridorBuildContext junctionCorridor,
-            boolean elevatedContinuous) {
-        int pad = Math.max(
-            2,
-            Math.max(
-                Math.abs(crossSection.medianMinLateral),
-                Math.abs(crossSection.medianMaxLateral)) + 2);
-        for (int col = -pad; col <= pad; col++) {
-            if (col >= crossSection.medianMinLateral && col <= crossSection.medianMaxLateral) {
-                continue;
-            }
-            Vec2d point = center.add(lateral.multiply(col * unitsPerBlock));
-            BlockPos column = host.canvasToBlockPos(point);
-            ColumnKey key = new ColumnKey(column.getX(), column.getZ());
-            if (liveColumns.contains(key)) {
-                continue;
-            }
-            offerMedianTombstone(
-                winners, key, point, corridorPlan, targetY, sectionStation,
-                junctionCorridor, elevatedContinuous, host);
-        }
-    }
-
-    private static void offerMedianTombstone(
-            java.util.Map<ColumnKey, MedianColumnCandidate> winners,
-            ColumnKey key,
-            Vec2d point,
-            RoadCorridorPlan corridorPlan,
-            int surfaceY,
-            double sectionStation,
-            JunctionCorridorBuildContext junctionCorridor,
-            boolean elevatedContinuous,
-            CrossSectionHost host) {
-        if (junctionCorridor != null
-                && junctionCorridor.hasColumnMask()
-                && junctionCorridor.worldFootprint().paveColumns().contains(key)
-                && !isElevatedDeckColumn(corridorPlan, key, elevatedContinuous)) {
-            return;
-        }
-        int resolvedY = resolveMedianSurfaceY(corridorPlan, key, surfaceY);
-        if (resolvedY == Integer.MIN_VALUE) {
-            resolvedY = surfaceY;
-        }
-        MedianColumnCandidate next = new MedianColumnCandidate(
-            point, resolvedY, 0, null, sectionStation, false);
-        MedianColumnCandidate existing = winners.get(key);
-        if (existing == null || preferMedianCandidate(next, existing)) {
-            winners.put(key, next);
-        }
-    }
-
-    private record MedianColumnCandidate(
+    record MedianColumnCandidate(
             Vec2d point,
             int surfaceY,
             int height,

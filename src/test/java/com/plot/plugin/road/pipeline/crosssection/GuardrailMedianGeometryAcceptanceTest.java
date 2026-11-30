@@ -456,25 +456,73 @@ class GuardrailMedianGeometryAcceptanceTest {
     }
 
     @Test
-    void gmc01ProtectAllowsDeckSupportButBlocksClearanceIntrusion() {
+    void gmd02ProtectUsesActualSurfaceAuthorityForFloorYTolerance() {
         List<Vec2d> polygon = List.of(
             new Vec2d(-2, -2), new Vec2d(2, -2), new Vec2d(2, 2), new Vec2d(-2, 2));
-        // floorY = elevated pavement authority Y=76; support at 75; clearance top 74.
+        // zone.floorY = 76; support depth = 1. Final pass keys clearTo off actual pavement Y.
         GradeSeparationBuildContext ctx = new GradeSeparationBuildContext(
             true, List.of(new GradeSeparationBuildContext.ProtectedUnderpassZone(polygon, 76, 70)));
         Vec2d onDeck = new Vec2d(0, 0);
+        // surfaceY = floorY+1 → underlay at floorY (above zone support) allowed
+        assertFalse(
+            RoadCrossSectionBuilder.intrudesUnderpassBelowDeckSupport(ctx, onDeck, 77, 76),
+            "surface floorY+1: direct underlay allowed");
+        // surfaceY = floorY → standard support
         assertFalse(
             RoadCrossSectionBuilder.intrudesUnderpassBelowDeckSupport(ctx, onDeck, 76, 75),
-            "necessary support band under elevated authority must remain");
+            "surface floorY: standard support allowed");
+        // surfaceY = floorY-1 → actual deck authority drops; underlay at 74 is support for Y=75
+        assertFalse(
+            RoadCrossSectionBuilder.intrudesUnderpassBelowDeckSupport(ctx, onDeck, 75, 74),
+            "surface floorY-1: support follows actual surface (clearance shrinks with deck)");
+        // deeper than actual support band still blocked
+        assertTrue(
+            RoadCrossSectionBuilder.intrudesUnderpassBelowDeckSupport(ctx, onDeck, 75, 73),
+            "surface floorY-1: underlay deeper than actual support blocked");
         assertTrue(
             RoadCrossSectionBuilder.intrudesUnderpassBelowDeckSupport(ctx, onDeck, 76, 73),
             "underlay deeper than support band must be blocked");
         assertTrue(
-            RoadCrossSectionBuilder.intrudesUnderpassBelowDeckSupport(ctx, onDeck, 73, 72),
-            "foreign surface claiming clearance Y must be blocked");
+            RoadCrossSectionBuilder.intrudesUnderpassBelowDeckSupport(ctx, onDeck, 74, 73),
+            "foreign surface (|Δ|>1) underlay below floorY blocked");
         assertFalse(
             RoadCrossSectionBuilder.intrudesUnderpassBelowDeckSupport(ctx, new Vec2d(10, 10), 76, 75),
             "outside protected polygon must not trigger");
+    }
+
+    @Test
+    void gmd01PreferMedianDisableBeatsEnableAtEqualStationRegardlessOfOrder() {
+        var enable = new RoadCrossSectionBuilder.MedianColumnCandidate(
+            new Vec2d(0, 0), 64, 3, "minecraft:stone", 20.0, true);
+        var disable = new RoadCrossSectionBuilder.MedianColumnCandidate(
+            new Vec2d(0, 0), 64, 0, null, 20.0, false);
+        assertTrue(
+            RoadCrossSectionBuilder.preferMedianCandidate(disable, enable),
+            "disable must beat enable at equal station");
+        assertFalse(
+            RoadCrossSectionBuilder.preferMedianCandidate(enable, disable),
+            "enable must not replace disable at equal station");
+        var laterDisable = new RoadCrossSectionBuilder.MedianColumnCandidate(
+            new Vec2d(0, 0), 64, 0, null, 20.25, false);
+        var earlierEnable = new RoadCrossSectionBuilder.MedianColumnCandidate(
+            new Vec2d(0, 0), 64, 3, "minecraft:stone", 19.75, true);
+        assertTrue(
+            RoadCrossSectionBuilder.preferMedianCandidate(laterDisable, earlierEnable),
+            "later disable station must clear earlier enable");
+        assertFalse(
+            RoadCrossSectionBuilder.preferMedianCandidate(earlierEnable, laterDisable),
+            "earlier enable must not beat later disable");
+        // LOOP seam: station near L vs near 0 → LOOP_ZERO (0) wins
+        var nearLength = new RoadCrossSectionBuilder.MedianColumnCandidate(
+            new Vec2d(0, 0), 64, 3, "minecraft:stone", 99.0, true);
+        var nearZero = new RoadCrossSectionBuilder.MedianColumnCandidate(
+            new Vec2d(0, 0), 64, 1, "minecraft:andesite", 0.0, true);
+        assertTrue(
+            RoadCrossSectionBuilder.preferMedianCandidate(nearZero, nearLength, true, 100.0),
+            "LOOP_ZERO side must beat near-L across seam");
+        assertFalse(
+            RoadCrossSectionBuilder.preferMedianCandidate(nearLength, nearZero, true, 100.0),
+            "near-L must not beat LOOP_ZERO across seam");
     }
 
     @Test
@@ -490,14 +538,28 @@ class GuardrailMedianGeometryAcceptanceTest {
     }
 
     @Test
-    void gmc03StepMedianAndCenterlineOffClearsPriorStacks() {
-        RoadGenerationResult result = generateMedianStep(
-            false,
-            medianSection(3, CenterLineStyle.DOUBLE_SOLID, true),
-            StationCrossSection.at(20, medianSection(0, CenterLineStyle.NONE, false)));
-        assertMedianHeightAtX(result, 10, 3);
-        assertEquals(0, medianColumnsBetween(result, 22, 40).size(),
-            "GMC03: median+centerline off must clear columns after STEP");
+    void gmd01StepMedianCloseAtNonIntegerBoundaryClearsForwardAndReverse() {
+        RoadCrossSection on = medianSection(3, CenterLineStyle.DOUBLE_SOLID, true);
+        RoadCrossSection off = medianSection(0, CenterLineStyle.NONE, false);
+        RoadGenerationResult forward = generateMedianStep(
+            false, on, StationCrossSection.at(19.75, off));
+        RoadGenerationResult reverse = generateMedianStep(
+            true, on, StationCrossSection.at(19.75, off));
+        assertMedianHeightAtX(forward, 10, 3);
+        assertMedianHeightAtX(reverse, 10, 3);
+        // Boundary world columns at/after STEP must have no median (not only x>=22).
+        assertEquals(0, medianColumnsBetween(forward, 20, 40).size(),
+            "GMD01: forward close must clear from STEP boundary world columns");
+        assertEquals(0, medianColumnsBetween(reverse, 20, 40).size(),
+            "GMD01: reverse close must clear from STEP boundary world columns");
+        assertEquals(
+            medianBlockKeys(forward),
+            medianBlockKeys(reverse),
+            "GMD01: forward/reverse close must emit identical MEDIAN sets");
+        assertEquals(
+            medianMaterialByPos(forward),
+            medianMaterialByPos(reverse),
+            "GMD01: forward/reverse close materials must match");
     }
 
     @Test
@@ -505,9 +567,9 @@ class GuardrailMedianGeometryAcceptanceTest {
         RoadCrossSection tall = medianSection(3, CenterLineStyle.DOUBLE_SOLID, true);
         RoadCrossSection shortMedian = medianSection(1, CenterLineStyle.DOUBLE_SOLID, true);
         RoadGenerationResult forward = generateMedianStep(
-            false, tall, StationCrossSection.at(20, shortMedian));
+            false, tall, StationCrossSection.at(20.25, shortMedian));
         RoadGenerationResult reverse = generateMedianStep(
-            true, tall, StationCrossSection.at(20, shortMedian));
+            true, tall, StationCrossSection.at(20.25, shortMedian));
         assertEquals(
             medianBlockKeys(forward),
             medianBlockKeys(reverse),
@@ -516,6 +578,62 @@ class GuardrailMedianGeometryAcceptanceTest {
             medianMaterialByPos(forward),
             medianMaterialByPos(reverse),
             "GMC02: forward/reverse median materials must match");
+    }
+
+    @Test
+    void gmd01LoopSeamMedianFollowsLoopZeroOwnership() {
+        RoadSystemConfig config = new RoadSystemConfig("gmd-loop-median");
+        config.setIncludeSlopeBatter(false);
+        config.setIncludeShoulder(false);
+        config.setIncludeSidewalk(false);
+        config.setIncludeBikeLane(false);
+        config.setPathSampleDistance(2.0);
+        RoadNetwork network = new RoadNetwork();
+        RoadNode a = network.createNode(new Vec2d(0, 0));
+        RoadNode b = network.createNode(new Vec2d(40, 0));
+        RoadNode c = network.createNode(new Vec2d(40, 40));
+        RoadNode d = network.createNode(new Vec2d(0, 40));
+        Road road = network.createRoad("loop-median");
+        // 0-side / baseline: short median. L-side event at station 100: tall median.
+        road.setCrossSection(medianSection(1, CenterLineStyle.SINGLE_DASHED, true).copy());
+        road.setDesignEntryNodeId(a.getId());
+        road.setTopologyMode(com.plot.plugin.road.model.RoadTopologyMode.LOOP);
+        road.setVariableCrossSections(new RoadVariableCrossSections(
+            List.of(StationCrossSection.at(100, medianSection(3, CenterLineStyle.DOUBLE_SOLID, true))),
+            VariableCrossSectionTransitionMode.STEP));
+        RoadEdge ab = network.createEdge(
+            a.getId(), b.getId(), List.of(a.getPosition(), b.getPosition()), road.getId());
+        network.createEdge(b.getId(), c.getId(), List.of(b.getPosition(), c.getPosition()), road.getId());
+        network.createEdge(c.getId(), d.getId(), List.of(c.getPosition(), d.getPosition()), road.getId());
+        network.createEdge(d.getId(), a.getId(), List.of(d.getPosition(), a.getPosition()), road.getId());
+        road.setLoopSeam(com.plot.plugin.road.model.RoadLoopSeam.onSegment(
+            new Vec2d(20, 0), ab.getId(), 0.5));
+
+        RoadBenchmarkHarness.PreviewRun run = RoadBenchmarkHarness.generatePreview(
+            network,
+            new RoadGenerator(config, IdentityCoordinateService.INSTANCE, BlockProjectionHandler.getInstance()),
+            new FlatTerrainSampler(64));
+        Map<Integer, TreeSet<Integer>> heightByX = new HashMap<>();
+        for (RoadGenerationResult edge : run.edgeResults().values()) {
+            for (Map.Entry<BlockPos, RoadSolidLayer> entry : edge.placementLayers.entrySet()) {
+                if (entry.getValue() != RoadSolidLayer.MEDIAN) {
+                    continue;
+                }
+                BlockPos pos = entry.getKey();
+                if (Math.abs(pos.getZ()) > 2) {
+                    continue;
+                }
+                heightByX.computeIfAbsent(pos.getX(), ignored -> new TreeSet<>()).add(pos.getY());
+            }
+        }
+        assertFalse(heightByX.isEmpty(), "loop must place some median");
+        // Match ShoulderCurbContinuityTest: west of seam (toward L) keeps tall; east uses 0-side base.
+        TreeSet<Integer> east = heightByX.getOrDefault(30, new TreeSet<>());
+        TreeSet<Integer> west = heightByX.getOrDefault(10, new TreeSet<>());
+        assertFalse(east.isEmpty(), "LOOP_ZERO side must place median east of seam");
+        assertFalse(west.isEmpty(), "L-side must place median west of seam");
+        assertEquals(1, east.size(), "LOOP_ZERO side median height should be 1, got " + east);
+        assertEquals(3, west.size(), "L-side median height should be 3, got " + west);
     }
 
     @Test
@@ -559,7 +677,7 @@ class GuardrailMedianGeometryAcceptanceTest {
     }
 
     /**
-     * GMC05: edge results locate elevated owner columns; aggregate alone proves final support.
+     * GMD03: elevated/lower Edge IDs locate footprints; aggregate proves support + overlap clearance.
      * {@code wideDeck} applies highway outer bands as a separate acceptance from original R11.
      */
     private static void assertR11ElevatedDeckSupportAndClearance(boolean wideDeck) {
@@ -568,15 +686,23 @@ class GuardrailMedianGeometryAcceptanceTest {
             .filter(road -> "ns".equals(road.getId()))
             .findFirst()
             .orElseThrow();
+        Road lower = scenario.network().getRoads().values().stream()
+            .filter(road -> !"ns".equals(road.getId()))
+            .findFirst()
+            .orElseThrow();
         if (wideDeck) {
             for (Road road : scenario.network().getRoads().values()) {
                 RoadStyleCatalog.highway().applyTo(road);
             }
         }
         Set<String> elevatedEdgeIds = new HashSet<>();
+        Set<String> lowerEdgeIds = new HashSet<>();
         for (RoadEdge edge : scenario.network().getEdges().values()) {
             if (elevated.getId().equals(edge.getRoadId())) {
                 elevatedEdgeIds.add(edge.getId());
+            }
+            if (lower.getId().equals(edge.getRoadId())) {
+                lowerEdgeIds.add(edge.getId());
             }
         }
         RoadBenchmarkHarness.PreviewRun run = RoadBenchmarkHarness.generatePreview(
@@ -588,54 +714,51 @@ class GuardrailMedianGeometryAcceptanceTest {
             scenario.terrain());
         RoadGenerationResult aggregate = run.aggregate();
 
-        int maxElevatedRoadY = Integer.MIN_VALUE;
-        for (String edgeId : elevatedEdgeIds) {
-            RoadGenerationResult edge = run.edgeResults().get(edgeId);
-            for (Map.Entry<BlockPos, RoadSolidLayer> entry : edge.placementLayers.entrySet()) {
-                if (entry.getValue() != RoadSolidLayer.ROAD) {
-                    continue;
-                }
-                BlockPos pos = entry.getKey();
-                if (Math.abs(pos.getX()) <= 3) {
-                    maxElevatedRoadY = Math.max(maxElevatedRoadY, pos.getY());
-                }
-            }
-        }
+        // Footprints from owner edges (XZ of hard pavement), then verify on aggregate.
+        Map<Long, Integer> elevatedRoadY = new HashMap<>();
+        Map<Long, Integer> lowerRoadY = new HashMap<>();
+        collectRoadFootprintYs(run, elevatedEdgeIds, elevatedRoadY);
+        collectRoadFootprintYs(run, lowerEdgeIds, lowerRoadY);
+        assertFalse(elevatedRoadY.isEmpty(), "elevated ROAD footprint required");
+        assertFalse(lowerRoadY.isEmpty(), "lower ROAD footprint required");
+
+        int maxElevatedRoadY = elevatedRoadY.values().stream().mapToInt(Integer::intValue).max().orElse(0);
         assertTrue(maxElevatedRoadY >= 73, "elevated ROAD surface required, maxY=" + maxElevatedRoadY);
 
         int floatingDeck = 0;
         int supportedDeck = 0;
-        for (String edgeId : elevatedEdgeIds) {
-            RoadGenerationResult edge = run.edgeResults().get(edgeId);
-            for (Map.Entry<BlockPos, RoadSolidLayer> entry : edge.placementLayers.entrySet()) {
-                // GMC05: elevated carriageway owner columns only.
-                if (entry.getValue() != RoadSolidLayer.ROAD) {
-                    continue;
-                }
-                BlockPos pos = entry.getKey();
-                if (Math.abs(pos.getX()) > 3 || pos.getY() < maxElevatedRoadY) {
-                    continue;
-                }
-                // Owner scope from elevated edge; support evidence only from final aggregate.
-                BlockPos below = pos.down();
-                RoadSolidLayer supportLayer = aggregate.placementLayers.get(below);
-                BlockRecord supportRecord = aggregate.placementRecords.get(below);
-                boolean supported = supportLayer == RoadSolidLayer.BRIDGE
-                    && supportRecord != null
-                    && isStructuralMaterial(supportRecord.newBlockId);
-                if (supported) {
-                    supportedDeck++;
-                } else {
-                    floatingDeck++;
-                }
+        for (Map.Entry<Long, Integer> entry : elevatedRoadY.entrySet()) {
+            int y = entry.getValue();
+            if (y < maxElevatedRoadY) {
+                continue; // skip approach ramps below crest
+            }
+            int x = (int) (entry.getKey() >> 32);
+            int z = (int) (entry.getKey() & 0xffffffffL);
+            BlockPos surface = new BlockPos(x, y, z);
+            BlockPos below = surface.down();
+            // Confirm aggregate still has the elevated surface.
+            BlockRecord surfaceRecord = aggregate.placementRecords.get(surface);
+            RoadSolidLayer surfaceLayer = aggregate.placementLayers.get(surface);
+            assertTrue(surfaceRecord != null && !"minecraft:air".equals(surfaceRecord.newBlockId),
+                "GMD03: elevated surface must exist in aggregate at " + surface);
+            assertTrue(surfaceLayer == RoadSolidLayer.ROAD || isHardDeck(surfaceLayer),
+                "GMD03: elevated surface layer at " + surface);
+            RoadSolidLayer supportLayer = aggregate.placementLayers.get(below);
+            BlockRecord supportRecord = aggregate.placementRecords.get(below);
+            boolean supported = supportLayer == RoadSolidLayer.BRIDGE
+                && supportRecord != null
+                && isStructuralMaterial(supportRecord.newBlockId);
+            if (supported) {
+                supportedDeck++;
+            } else {
+                floatingDeck++;
             }
         }
         assertTrue(supportedDeck > 0, "elevated ROAD deck must exist");
         assertEquals(0, floatingDeck,
-            "GMC05: elevated ROAD must keep aggregate BRIDGE underlay with placementRecord");
+            "GMD03: elevated crest ROAD must keep aggregate BRIDGE underlay with placementRecord");
 
         if (wideDeck) {
-            // NS elevated road: X is lateral — outer shoulder/bike/sidewalk sit beyond |x|<=3.
             int floatingOuter = 0;
             int supportedOuter = 0;
             for (String edgeId : elevatedEdgeIds) {
@@ -645,10 +768,7 @@ class GuardrailMedianGeometryAcceptanceTest {
                         continue;
                     }
                     BlockPos pos = entry.getKey();
-                    if (Math.abs(pos.getX()) < 3 || Math.abs(pos.getX()) > 12) {
-                        continue;
-                    }
-                    if (Math.abs(pos.getZ()) > 8 || pos.getY() < maxElevatedRoadY - 1) {
+                    if (pos.getY() < maxElevatedRoadY - 1) {
                         continue;
                     }
                     BlockPos below = pos.down();
@@ -667,10 +787,65 @@ class GuardrailMedianGeometryAcceptanceTest {
             }
             assertTrue(supportedOuter > 0, "wide-deck outer bands must exist on elevated road");
             assertEquals(0, floatingOuter,
-                "GMC05: wide-deck outer bands must keep aggregate structural underlay");
+                "GMD03: wide-deck outer bands must keep aggregate structural underlay");
         }
 
-        // Under-deck clearance: no solid BRIDGE/SUBGRADE residue in reserved headroom.
+        // GMD03: every XZ where elevated crest overlaps lower pavement — support + clearance.
+        int overlapChecked = 0;
+        int supportDepth = JunctionTerrainClearance.ELEVATED_DECK_SUPPORT_DEPTH;
+        for (Map.Entry<Long, Integer> elev : elevatedRoadY.entrySet()) {
+            Integer lowY = lowerRoadY.get(elev.getKey());
+            if (lowY == null) {
+                continue;
+            }
+            int elevY = elev.getValue();
+            if (elevY < maxElevatedRoadY || elevY <= lowY + supportDepth + 1) {
+                continue;
+            }
+            int x = (int) (elev.getKey() >> 32);
+            int z = (int) (elev.getKey() & 0xffffffffL);
+            overlapChecked++;
+            BlockPos lowerSurface = new BlockPos(x, lowY, z);
+            BlockRecord lowerRecord = aggregate.placementRecords.get(lowerSurface);
+            assertTrue(lowerRecord != null && !"minecraft:air".equals(lowerRecord.newBlockId),
+                "GMD03: lower road must remain at overlap " + lowerSurface);
+
+            BlockPos support = new BlockPos(x, elevY - supportDepth, z);
+            BlockRecord supportRecord = aggregate.placementRecords.get(support);
+            RoadSolidLayer supportLayer = aggregate.placementLayers.get(support);
+            assertTrue(supportRecord != null && isStructuralMaterial(supportRecord.newBlockId),
+                "GMD03: overlap support record required at " + support);
+            assertEquals(RoadSolidLayer.BRIDGE, supportLayer,
+                "GMD03: overlap support must be BRIDGE at " + support);
+
+            int clearanceTop = elevY - supportDepth - 1;
+            for (int y = lowY + 1; y <= clearanceTop; y++) {
+                BlockPos clearance = new BlockPos(x, y, z);
+                BlockRecord record = aggregate.placementRecords.get(clearance);
+                RoadSolidLayer layer = aggregate.placementLayers.get(clearance);
+                boolean solidPlacement = record != null
+                    && !"minecraft:air".equals(record.newBlockId)
+                    && (layer == RoadSolidLayer.BRIDGE
+                        || layer == RoadSolidLayer.SUBGRADE
+                        || layer == RoadSolidLayer.MEDIAN
+                        || layer == RoadSolidLayer.GUARDRAIL);
+                assertFalse(solidPlacement,
+                    "GMD03: overlap clearance must stay free at " + clearance
+                        + " layer=" + layer
+                        + " block=" + (record != null ? record.newBlockId : null));
+                // Missing record: FlatTerrainSampler / R11 flat terrain is below lower road —
+                // treat as empty air only when terrain surface is at or below lower pavement.
+                if (record == null) {
+                    int terrainY = scenario.terrain().sampleSurfaceY(new Vec2d(x, z));
+                    assertTrue(terrainY <= lowY,
+                        "GMD03: missing clearance record at " + clearance
+                            + " but terrain Y=" + terrainY + " exceeds lower road");
+                }
+            }
+        }
+        assertTrue(overlapChecked > 0, "GMD03: must find elevated/lower overlap columns");
+
+        // Historical under-deck intrusion regression (keep).
         for (BlockPos pos : List.of(
                 new BlockPos(0, 71, 6), new BlockPos(0, 71, 12), new BlockPos(0, 71, 18),
                 new BlockPos(0, 72, 6), new BlockPos(0, 72, 12), new BlockPos(0, 72, 18),
@@ -681,7 +856,27 @@ class GuardrailMedianGeometryAcceptanceTest {
             assertTrue(record == null || "minecraft:air".equals(record.newBlockId),
                 "under-deck intrusion must stay cleared at " + pos);
             assertFalse(layer == RoadSolidLayer.BRIDGE || layer == RoadSolidLayer.SUBGRADE,
-                "GMC05: clearance must not retain solid structure at " + pos + ", layer=" + layer);
+                "GMD03: clearance must not retain solid structure at " + pos + ", layer=" + layer);
+        }
+    }
+
+    private static void collectRoadFootprintYs(
+            RoadBenchmarkHarness.PreviewRun run,
+            Set<String> edgeIds,
+            Map<Long, Integer> outMaxY) {
+        for (String edgeId : edgeIds) {
+            RoadGenerationResult edge = run.edgeResults().get(edgeId);
+            if (edge == null) {
+                continue;
+            }
+            for (Map.Entry<BlockPos, RoadSolidLayer> entry : edge.placementLayers.entrySet()) {
+                if (entry.getValue() != RoadSolidLayer.ROAD) {
+                    continue;
+                }
+                BlockPos pos = entry.getKey();
+                long key = (((long) pos.getX()) << 32) ^ (pos.getZ() & 0xffffffffL);
+                outMaxY.merge(key, pos.getY(), Math::max);
+            }
         }
     }
 
