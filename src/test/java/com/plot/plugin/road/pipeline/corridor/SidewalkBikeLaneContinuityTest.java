@@ -4,8 +4,6 @@ import com.plot.api.geometry.Vec2d;
 import com.plot.core.terrain.FlatTerrainSampler;
 import com.plot.infrastructure.event.block.BlockProjectionHandler;
 import com.plot.plugin.config.RoadSystemConfig;
-import com.plot.plugin.road.RoadConstructionType;
-import com.plot.plugin.road.RoadDimensionUtils;
 import com.plot.plugin.road.RoadGenerator;
 import com.plot.plugin.road.RoadNetworkGenerator;
 import com.plot.plugin.road.alignment.RoadJunctionCenterlineResolver;
@@ -17,10 +15,8 @@ import com.plot.plugin.road.model.RoadNode;
 import com.plot.plugin.road.model.RoadTopologyMode;
 import com.plot.plugin.road.model.section.RoadCrossSection;
 import com.plot.plugin.road.model.section.RoadVariableCrossSections;
-import com.plot.plugin.road.model.section.ResolvedCrossSection;
 import com.plot.plugin.road.model.section.StationCrossSection;
 import com.plot.plugin.road.model.section.VariableCrossSectionTransitionMode;
-import com.plot.plugin.road.pipeline.geometry.PathSegment;
 import com.plot.plugin.road.solid.RoadGenerationResult;
 import com.plot.plugin.road.solid.RoadSolidLayer;
 import com.plot.plugin.road.solid.RoadSolidLayerPriority;
@@ -182,6 +178,66 @@ class SidewalkBikeLaneContinuityTest {
             .map(Map.Entry::getValue)
             .findFirst()
             .orElse(null));
+    }
+
+    /** SB04: diagonal unequal crossroads must still respect carriageway ownership (ROAD beats bike/sidewalk). */
+    @Test
+    void diagonalUnequalCrossroadsOuterBandsRespectCarriagewayPriority() {
+        double radians = Math.toRadians(30.0);
+        RoadSystemConfig config = baseConfig();
+        RoadNetwork network = new RoadNetwork();
+
+        RoadNode junction = network.createNode(new Vec2d(0, 0));
+        junction.setManualElevation(64.0);
+        junction.setCornerRadius(4.0);
+
+        RoadNode east = network.createNode(rotate(new Vec2d(40, 0), radians));
+        RoadNode west = network.createNode(rotate(new Vec2d(-40, 0), radians));
+        RoadNode north = network.createNode(rotate(new Vec2d(0, 40), radians));
+        RoadNode south = network.createNode(rotate(new Vec2d(0, -40), radians));
+
+        Road wide = network.createRoad("wide-diag");
+        applyBands(wide, 10, 1, 2, 3);
+        wide.setDesignEntryNodeId(junction.getId());
+        Road narrow = network.createRoad("narrow-diag");
+        applyBands(narrow, 6, 1, 0, 2);
+        narrow.setDesignEntryNodeId(junction.getId());
+
+        RoadEdge wideEdge = network.createEdge(
+            junction.getId(), east.getId(),
+            List.of(junction.getPosition(), east.getPosition()), wide.getId());
+        RoadEdge narrowEdge = network.createEdge(
+            junction.getId(), north.getId(),
+            List.of(junction.getPosition(), north.getPosition()), narrow.getId());
+
+        var centerlines = RoadJunctionCenterlineResolver.forNetwork(network);
+        // Axis-aligned sample point (1,12) inside the narrow arm: rotate it with the whole network.
+        Vec2d onNarrowRoad = rotate(new Vec2d(1.0, 12.0), radians);
+        assertEquals(RoadSolidLayer.ROAD,
+            JunctionCrossSectionFill.resolveSurfaceLayer(
+                onNarrowRoad, junction.getId(), List.of(wideEdge, narrowEdge),
+                network, config, 1.0, centerlines));
+
+        RoadGenerator generator = new RoadGenerator(
+            config, IdentityCoordinateService.INSTANCE, BlockProjectionHandler.getInstance());
+        var preview = new RoadNetworkGenerator(generator)
+            .generatePreview(network, new FlatTerrainSampler(64));
+        assertNotNull(preview);
+        RoadGenerationResult aggregate = preview.aggregate();
+
+        assertFalse(materialByPosition(aggregate, RoadSolidLayer.BIKE_LANE).isEmpty(),
+            "diagonal junction must stamp some bike lane");
+        assertFalse(materialByPosition(aggregate, RoadSolidLayer.SIDEWALK).isEmpty(),
+            "diagonal junction must stamp some sidewalk");
+
+        int x = (int) Math.round(onNarrowRoad.x);
+        int z = (int) Math.round(onNarrowRoad.y);
+        assertTrue(hasLayerAt(aggregate, x, z, RoadSolidLayer.ROAD),
+            "junction ROAD must win at the chosen narrow-carriageway point");
+        assertFalse(hasLayerAt(aggregate, x, z, RoadSolidLayer.BIKE_LANE),
+            "bike lane must not overwrite ROAD at the expected narrow-carriageway point");
+        assertFalse(hasLayerAt(aggregate, x, z, RoadSolidLayer.SIDEWALK),
+            "sidewalk must not overwrite ROAD at the expected narrow-carriageway point");
     }
 
     /** SB05: STEP sidewalk 0→4 and bike 1→3 — columns change together without ROAD intrusion. */
@@ -442,6 +498,13 @@ class SidewalkBikeLaneContinuityTest {
         RoadEdge edge = network.createEdge(from.getId(), to.getId(), centerline, road.getId());
         return new RoadGenerator(config, IdentityCoordinateService.INSTANCE, BlockProjectionHandler.getInstance())
             .generateEdge(network, edge, from, to, new FlatTerrainSampler(64), null);
+    }
+
+    private static Vec2d rotate(Vec2d p, double radians) {
+        if (p == null) return null;
+        double c = Math.cos(radians);
+        double s = Math.sin(radians);
+        return new Vec2d(p.x * c - p.y * s, p.x * s + p.y * c);
     }
 
     private static Map<BlockPos, String> materialByPosition(

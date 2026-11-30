@@ -97,6 +97,50 @@ class BridgeGuardrailGeneratorTest {
         });
     }
 
+    /** SBA01: even-width deck must use signed boundaries (+max+0.5 / min-0.5). */
+    @Test
+    void evenDeckUsesCorrectSignedGuardrailBoundaries() {
+        RoadSystemConfig config = new RoadSystemConfig("bridge-guardrail-even");
+        config.setRoadWidth(6);
+        config.setIncludeShoulder(false);
+        config.setIncludeBikeLane(false);
+        config.setIncludeSidewalk(false);
+        ResolvedCrossSection section = ResolvedCrossSection.fromConfig(config);
+        int deckWidth = RoadCorridorWidth.bridgeDeckWidthBlocks(section);
+        double expectedPositive = com.plot.plugin.road.RoadDimensionUtils.maxLateralOffset(deckWidth) + 0.5;
+        double expectedNegative = com.plot.plugin.road.RoadDimensionUtils.minLateralOffset(deckWidth) - 0.5;
+
+        RoadSolidModel solids = new RoadSolidModel();
+        List<PathSegment> segments = List.of(new PathSegment(new Vec2d(0, 0), new Vec2d(6, 0)));
+        List<SegmentHeightInfo> heightInfos = List.of(
+            new SegmentHeightInfo(
+                segments.getFirst(), 50, 50, 64, 64, 64, 64, 64, 64, 6.0));
+
+        BridgeGuardrailGenerator.generate(
+            TEST_HOST,
+            solids,
+            List.of(RoadConstructionType.BRIDGE),
+            segments,
+            heightInfos,
+            CrossSectionBuildContext.fixed(section),
+            1.0,
+            DesignElevationSource.inactive(),
+            BuildHeightProfile.inactive(),
+            List.of(),
+            BridgeGuardrailGenerator.DEFAULT_MATERIAL);
+
+        assertTrue(solids.primitives().stream().anyMatch(primitive ->
+            primitive.layer() == RoadSolidLayer.GUARDRAIL
+                && primitive.elevation() == 65
+                && Math.abs(primitive.planPoint().y - expectedPositive) < 0.25),
+            "positive-side guardrail must be at +max+0.5");
+        assertTrue(solids.primitives().stream().anyMatch(primitive ->
+            primitive.layer() == RoadSolidLayer.GUARDRAIL
+                && primitive.elevation() == 65
+                && Math.abs(primitive.planPoint().y - expectedNegative) < 0.25),
+            "negative-side guardrail must be at min-0.5");
+    }
+
     @Test
     void skipsNonBridgeSegments() {
         RoadSolidModel solids = new RoadSolidModel();

@@ -143,16 +143,17 @@ public final class BridgeGuardrailGenerator {
         Vec2d normal = leftNormal.lengthSquared() > 1e-12
             ? leftNormal.normalize()
             : new Vec2d(0, 1);
-        // Even deck widths are asymmetric: use signed outer-edge extents, not +half on both sides.
+        // Even deck widths are asymmetric; place rails on signed continuous boundaries:
+        // positive side uses maxLateral+0.5, negative side uses minLateral-0.5.
         int deckWidth = RoadCorridorWidth.bridgeDeckWidthBlocks(crossSection);
-        double leftEdge = (-com.plot.plugin.road.RoadDimensionUtils.minLateralOffset(deckWidth) + 0.5) * scale;
-        double rightEdge = (com.plot.plugin.road.RoadDimensionUtils.maxLateralOffset(deckWidth) + 0.5) * scale;
-        Vec2d left = center.add(normal.multiply(leftEdge));
-        Vec2d right = center.subtract(normal.multiply(rightEdge));
+        double positiveBoundary = (com.plot.plugin.road.RoadDimensionUtils.maxLateralOffset(deckWidth) + 0.5) * scale;
+        double negativeBoundary = (com.plot.plugin.road.RoadDimensionUtils.minLateralOffset(deckWidth) - 0.5) * scale;
+        Vec2d positive = center.add(normal.multiply(positiveBoundary));
+        Vec2d negative = center.add(normal.multiply(negativeBoundary));
         for (int level = 1; level <= heightBlocks; level++) {
             int elevation = deckY + level;
-            solids.add(left, elevation, RoadSolidLayer.GUARDRAIL, blockId);
-            solids.add(right, elevation, RoadSolidLayer.GUARDRAIL, blockId);
+            solids.add(positive, elevation, RoadSolidLayer.GUARDRAIL, blockId);
+            solids.add(negative, elevation, RoadSolidLayer.GUARDRAIL, blockId);
         }
     }
 }
