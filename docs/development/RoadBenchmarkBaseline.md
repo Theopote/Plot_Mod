@@ -8,22 +8,23 @@
 
 ## 运行方式
 
-| 套件 | CI 默认 | 全档位 |
-|------|---------|--------|
-| **N01–N03** | ✅ `RoadNetworkPerformanceBenchmarkTest` | — |
-| **N04–N05** | — | `-Dplot.road.benchmark=full` 或 `PLOT_ROAD_BENCHMARK=full` |
-| **J01–J05** | ✅ `JunctionRasterizationBenchmarkTest` | 同上 |
+| 套件 | 默认 `test` / CI 门禁 | 专用任务 | 全档位 |
+|------|----------------------|----------|--------|
+| **N01–N03** | ❌（`@Tag("benchmark")`） | ✅ `./gradlew benchmarkTest` | — |
+| **N04–N05** | ❌ | 同上 + flag | `-Dplot.road.benchmark=full` 或 `PLOT_ROAD_BENCHMARK=full` |
+| **J01–J05** | ❌ | ✅ `./gradlew benchmarkTest` | 同上 |
+| **Harness 单测** | ✅ `RoadBenchmarkHarnessTest` | — | — |
 
 ```bash
-# CI 档位（N01–N03 + J01–J05）
-./gradlew test --tests "com.plot.plugin.road.benchmark.*"
+# 性能基准（N01–N03 + J01–J05；不进默认 test / CI）
+./gradlew benchmarkTest
 
 # 含 N04(2500 edges) / N05(5000 edges) — Linux/macOS
-./gradlew test --tests "com.plot.plugin.road.benchmark.*" -Dplot.road.benchmark=full
+./gradlew benchmarkTest -Dplot.road.benchmark=full
 
 # Windows PowerShell（Gradle 对 -D 解析不稳定时可改用环境变量）
 $env:PLOT_ROAD_BENCHMARK = "full"
-./gradlew test --tests "com.plot.plugin.road.benchmark.*"
+./gradlew benchmarkTest
 
 # 推荐：离线跑全档位并写入 build/road-benchmark-baseline.txt（不经 JUnit，约 12 分钟）
 ./gradlew roadBenchmarkBaseline
@@ -143,6 +144,6 @@ $env:PLOT_ROAD_BENCHMARK = "full"
 - `RoadBenchmarkHarness` — N 套件执行
 - `JunctionBenchmarkHarness` — J 套件执行
 - `RoadBenchmarkBaselineRunner` — 离线全档位采集（`roadBenchmarkBaseline` Gradle 任务）
-- `RoadNetworkPerformanceBenchmarkTest` — N01–N05（CI gate）
-- `JunctionRasterizationBenchmarkTest` — J01–J05（CI gate）
+- `RoadNetworkPerformanceBenchmarkTest` — N01–N05（`benchmarkTest`，非默认 CI）
+- `JunctionRasterizationBenchmarkTest` — J01–J05（同上）
 - `RoadBenchmarkResult` / `JunctionBenchmarkHarness.JunctionMetrics` — 结果字段定义

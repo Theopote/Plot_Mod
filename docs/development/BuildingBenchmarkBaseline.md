@@ -8,21 +8,25 @@
 
 ## 运行方式
 
-| 套件 | CI 默认 | 全档位 |
-|------|---------|--------|
-| **D01–D02** | ✅ `ciGateDistrictScales` | — |
-| **D06–D07**（sampled-site） | ✅ `ciGateSampledSiteDistrictScales` | D06-full / D07-full @ 500 |
-| **D-B19**（mixed-district） | ✅ `MixedDistrictRegressionGateTest.ciGateMixedDistrict100_D_B19` | — |
-| **Overlap500** | ✅ `overlapFootprintPairBenchmarkAt500` | — |
-| **D03–D05** | — | `-Dplot.district.benchmark=full` |
+| 套件 | 默认 `test` / CI 门禁 | 专用任务 | 全档位 |
+|------|----------------------|----------|--------|
+| **D01–D02** | ❌（`@Tag("benchmark")`） | ✅ `./gradlew benchmarkTest` | — |
+| **D06–D07**（sampled-site） | ❌ | ✅ 同上 | D06-full / D07-full @ 500 |
+| **Overlap500** | ❌ | ✅ 同上 | — |
+| **D-B19**（mixed-district） | ✅ `MixedDistrictRegressionGateTest` | — | — |
+| **D03–D05** | ❌ | `benchmarkTest` + flag | `-Dplot.district.benchmark=full` |
 
 ```bash
-# CI 档位（D01–D02 + D06–D07 + D-B19 + Overlap500）
-./gradlew test --tests "com.plot.plugin.building.benchmark.DistrictBenchmarkTest"
+# 性能基准（D01–D02 + D06–D07 + Overlap500；不进默认 test / CI）
+./gradlew benchmarkTest
+# 或显式：
+./gradlew benchmarkTest --tests "com.plot.plugin.building.benchmark.DistrictBenchmarkTest"
+
+# 功能回归门禁仍在默认 test / building-suite：
 ./gradlew test --tests "com.plot.plugin.building.realistic.MixedDistrictRegressionGateTest.ciGateMixedDistrict100_D_B19"
 
 # 含 D03(100) / D04(250) / D05(500) / D06-full(100) / D07-full(500)
-./gradlew test --tests "com.plot.plugin.building.benchmark.DistrictBenchmarkTest.fullSuiteWhenPropertyEnabled" -Dplot.district.benchmark=full
+./gradlew benchmarkTest -Dplot.district.benchmark=full
 ```
 
 日志关键字：`[DistrictBenchmark]`，或 Logger `Plot/DistrictBenchmark`。
@@ -132,7 +136,7 @@ R-tree / spatial index **暂不引入**；当 Overlap500 稳定超过 **500ms** 
 
 ## 相关代码
 
-- `DistrictBenchmarkTest` — D01–D07 执行与 CI gate
+- `DistrictBenchmarkTest` — D01–D07 执行（`benchmarkTest`，非默认 CI）
 - `BuildingGenerationContextFactory.forTestingWithSampledSite` — 合成 terrain 路径
 - `BuildingProjectMigrator` / `BuildingProjectSchema` — JSON 迁移
 - `DistrictMassingGenerator` — 片区 fail-soft 编排

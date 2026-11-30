@@ -217,8 +217,12 @@ java {
 }
 
 tasks.test {
-	useJUnitPlatform()
-	// Phase F：片区基准 D03–D05 可选开启
+	useJUnitPlatform {
+		// Performance / scale benchmarks: exclude from default test + CI gate.
+		// Still reachable via ./gradlew benchmarkTest (and --tests filters keep this tag rule).
+		excludeTags 'benchmark'
+	}
+	// Phase F：片区基准 D03–D05 可选开启（仅 benchmarkTest / 显式跑该类时有意义）
 	systemProperty "plot.district.benchmark", System.getProperty("plot.district.benchmark", "")
 	// Road Stabilization：N04–N05 可选开启
 	def envRoadBenchmark = System.getenv("PLOT_ROAD_BENCHMARK")
@@ -231,6 +235,24 @@ tasks.test {
 	doFirst {
 		file("${layout.buildDirectory.get().asFile}/test-results/test/binary").mkdirs()
 	}
+}
+
+tasks.register('benchmarkTest', Test) {
+	group = 'verification'
+	description = 'Run @Tag("benchmark") performance/scale suites (N01–N03, J01–J05, D01–D02); not part of default test/CI'
+	testClassesDirs = sourceSets.test.output.classesDirs
+	classpath = sourceSets.test.runtimeClasspath
+	useJUnitPlatform {
+		includeTags 'benchmark'
+	}
+	systemProperty "plot.district.benchmark", System.getProperty("plot.district.benchmark", "")
+	def envRoadBenchmark = System.getenv("PLOT_ROAD_BENCHMARK")
+	if (envRoadBenchmark != null && !envRoadBenchmark.isBlank()) {
+		systemProperty "plot.road.benchmark", envRoadBenchmark
+	} else {
+		systemProperty "plot.road.benchmark", System.getProperty("plot.road.benchmark", "")
+	}
+	shouldRunAfter tasks.test
 }
 
 jacoco {

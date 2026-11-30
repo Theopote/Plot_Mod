@@ -7,6 +7,7 @@ import com.plot.plugin.building.generation.DistrictGenerationResult;
 import com.plot.plugin.building.generation.DistrictMassingGenerator;
 import com.plot.plugin.building.golden.GoldenBuildingTestFixtures;
 import com.plot.plugin.building.model.BuildingFootprint;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -22,9 +23,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * District Massing Phase F：片区规模基准（D01–D05）。
  * <p>
- * CI 默认跑 D01(10) / D02(50)。更大档位需：
- * {@code -Dplot.district.benchmark=full}
+ * 默认 {@code test} / CI 门禁不跑本类（{@code @Tag("benchmark")}）。
+ * 通过 {@code ./gradlew benchmarkTest} 跑 D01(10) / D02(50)。更大档位需：
+ * {@code -Dplot.district.benchmark=full}。
  */
+@Tag("benchmark")
 class DistrictBenchmarkTest {
     private static final Logger LOGGER = LoggerFactory.getLogger("Plot/DistrictBenchmark");
     private static final BuildingGenerationPipeline PIPELINE =

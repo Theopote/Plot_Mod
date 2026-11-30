@@ -1,5 +1,6 @@
 package com.plot.plugin.road.benchmark;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -12,9 +13,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * 大型路网性能基准（N01–N05）。
  * <p>
- * CI 默认跑 N01(100) / N02(500) / N03(1000)。更大档位需：
- * {@code -Dplot.road.benchmark=full}
+ * 默认 {@code test} / CI 门禁不跑本类（{@code @Tag("benchmark")}）。
+ * 通过 {@code ./gradlew benchmarkTest} 跑 N01(100) / N02(500) / N03(1000)。
+ * 更大档位需：{@code -Dplot.road.benchmark=full} 或 {@code PLOT_ROAD_BENCHMARK=full}。
  */
+@Tag("benchmark")
 class RoadNetworkPerformanceBenchmarkTest {
     private static final Logger LOGGER = LoggerFactory.getLogger("Plot/RoadNetworkBenchmark");
 

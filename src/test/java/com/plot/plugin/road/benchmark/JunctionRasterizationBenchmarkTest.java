@@ -1,5 +1,6 @@
 package com.plot.plugin.road.benchmark;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -12,7 +13,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * 路口栅格化基准（J01–J05）：仅测量，不主动优化实现。
+ * <p>
+ * 默认 {@code test} / CI 门禁不跑；使用 {@code ./gradlew benchmarkTest}。
  */
+@Tag("benchmark")
 class JunctionRasterizationBenchmarkTest {
     private static final Logger LOGGER = LoggerFactory.getLogger("Plot/JunctionRasterBenchmark");
 
