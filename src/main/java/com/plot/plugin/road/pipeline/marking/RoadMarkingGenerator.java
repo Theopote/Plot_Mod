@@ -13,9 +13,11 @@ import com.plot.plugin.road.solid.RoadSolidLayer;
 import com.plot.plugin.road.solid.RoadSolidModel;
 import net.minecraft.util.math.BlockPos;
 
-import java.util.HashSet;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Set;
+import java.util.Map;
 
 /**
  * Lane dividers and centerline markings（含铁路中心轨 + 轨枕）。
@@ -26,6 +28,7 @@ public final class RoadMarkingGenerator {
     /** 每隔多少世界方块桩号铺一根轨枕。 */
     public static final int RAIL_SLEEPER_EVERY_BLOCKS = 2;
     /** @deprecated use {@link #RAIL_SLEEPER_EVERY_BLOCKS}; kept for call-site compatibility. */
+    @Deprecated
     public static final int RAIL_SLEEPER_EVERY_SAMPLES = RAIL_SLEEPER_EVERY_BLOCKS;
     /** 轨枕横向半宽（格）：中心 ± 该值，共 2n+1 格。 */
     public static final int RAIL_SLEEPER_HALF_WIDTH = 1;
@@ -65,8 +68,8 @@ public final class RoadMarkingGenerator {
             MaterialResolver materialResolver,
             ColumnResolver columnResolver) {
         double scale = unitsPerBlock > 1e-9 ? unitsPerBlock : 1.0;
-        // First sample to touch a world column locks solid vs gap (MKA03).
-        Set<String> columnDecisions = new HashSet<>();
+        // MKB05: collect per world voxel, then decide by median canonical chainage.
+        Map<BlockPos, List<DashCandidate>> candidates = new LinkedHashMap<>();
         RoadPathStationSampler.forEach(
             segments,
             heightInfos,
@@ -78,7 +81,6 @@ public final class RoadMarkingGenerator {
             null,
             null,
             (center, leftNormal, targetY, chainage, segmentIndex) -> {
-                // MK01: dashed / sleeper phase from canonical chainage in world blocks.
                 double chainageBlocks = chainage / scale;
                 ResolvedCrossSection crossSection = crossSections.resolve(chainage);
                 if (!crossSection.laneDividers && crossSection.centerLineStyle == CenterLineStyle.NONE) {
@@ -102,31 +104,54 @@ public final class RoadMarkingGenerator {
                 }
                 int placeY = rail ? targetY + 1 : targetY;
                 for (RoadMarkingPasses.Pass pass : RoadMarkingPasses.fromCrossSection(crossSection)) {
-                    boolean gap = !pass.solid() && RoadMarkingPasses.isDashedGapAtChainage(chainageBlocks);
                     Vec2d point = center.add(lateral.multiply(pass.offset() * unitsPerBlock));
-                    String decisionKey = columnDecisionKey(columnResolver, point, pass.offset());
-                    if (!columnDecisions.add(decisionKey)) {
-                        continue;
-                    }
-                    if (gap) {
-                        continue;
-                    }
+                    BlockPos voxel = resolveVoxel(columnResolver, point, placeY);
                     String blockId = pass.center() ? centerBlockId : dividerBlockId;
-                    solids.add(point, placeY, RoadSolidLayer.MARKING, blockId);
+                    candidates.computeIfAbsent(voxel, k -> new ArrayList<>()).add(
+                        new DashCandidate(
+                            point, placeY, chainageBlocks, !pass.solid(), pass.center(), blockId));
                 }
             });
+
+        for (List<DashCandidate> group : candidates.values()) {
+            if (group == null || group.isEmpty()) {
+                continue;
+            }
+            group.sort(Comparator.comparingDouble(DashCandidate::chainageBlocks));
+            DashCandidate median = group.get(group.size() / 2);
+            DashCandidate chosen = median;
+            for (DashCandidate candidate : group) {
+                if (candidate.center() && !candidate.dashed()) {
+                    chosen = candidate;
+                    break;
+                }
+            }
+            if (chosen.dashed() && RoadMarkingPasses.isDashedGapAtChainage(median.chainageBlocks())) {
+                continue;
+            }
+            solids.add(chosen.planPoint(), chosen.y(), RoadSolidLayer.MARKING, chosen.materialId());
+        }
     }
 
-    private static String columnDecisionKey(ColumnResolver columnResolver, Vec2d point, double offset) {
+    private static BlockPos resolveVoxel(ColumnResolver columnResolver, Vec2d point, int y) {
         if (columnResolver != null && point != null) {
-            BlockPos pos = columnResolver.toColumn(point);
-            if (pos != null) {
-                return pos.getX() + "," + pos.getZ() + "@" + offset;
+            BlockPos xz = columnResolver.toColumn(point);
+            if (xz != null) {
+                return new BlockPos(xz.getX(), y, xz.getZ());
             }
         }
-        int x = (int) Math.floor(point.x);
-        int z = (int) Math.floor(point.y);
-        return x + "," + z + "@" + offset;
+        int x = point != null ? (int) Math.round(point.x) : 0;
+        int z = point != null ? (int) Math.round(point.y) : 0;
+        return new BlockPos(x, y, z);
+    }
+
+    private record DashCandidate(
+            Vec2d planPoint,
+            int y,
+            double chainageBlocks,
+            boolean dashed,
+            boolean center,
+            String materialId) {
     }
 
     /** 铁轨方块：仅接受 *rail* 材质，其它（含主题标线色）回退为普通铁轨。 */

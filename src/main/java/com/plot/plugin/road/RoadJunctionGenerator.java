@@ -119,8 +119,8 @@ public class RoadJunctionGenerator {
         List<Vec2d> polygon = generatePolygonJunction(
             blocks, node, network, connectedEdges, junctionY, terrain, edgeResults,
             networkNodeElevations);
-        markingGenerator.generateStopLines(blocks, node, network, connectedEdges, junctionY);
-        markingGenerator.generateMarkings(blocks, node, network, connectedEdges, polygon, junctionY);
+        markingGenerator.generateJunctionMarkings(
+            blocks, node, network, connectedEdges, polygon, junctionY, edgeResults);
         Integer elevatedDeckY = resolveElevatedDeckY(node, junctionY, network, generator.getConfig());
         if (elevatedDeckY != null) {
             List<RoadEdge> elevatedEdges = collectElevatedJunctionEdges(node, network, terrain);

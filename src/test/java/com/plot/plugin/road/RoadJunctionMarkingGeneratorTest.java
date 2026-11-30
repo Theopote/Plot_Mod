@@ -713,21 +713,74 @@ class RoadJunctionMarkingGeneratorTest {
 
         int roadMin = RoadDimensionUtils.minLateralOffset(6);
         int roadMax = RoadDimensionUtils.maxLateralOffset(6);
-        var westMain = westBlocks.getSolids().primitives().stream()
-            .filter(p -> p.layer() == RoadSolidLayer.MARKING && Math.abs(p.planPoint().y) <= roadMax + 0.6
-                && p.planPoint().x > 1.0 && p.planPoint().x < 20)
+        java.util.TreeSet<Integer> expected = new java.util.TreeSet<>();
+        for (int lat = roadMin; lat <= roadMax; lat++) {
+            expected.add(lat);
+        }
+        var westLaterals = mainArmStopLaterals(westBlocks, 1.0, 20.0, roadMax);
+        var eastLaterals = mainArmStopLaterals(eastBlocks, 60.0, 79.0, roadMax);
+        assertEquals(expected, westLaterals, "west stop laterals must be pavement-signed range");
+        assertEquals(expected, eastLaterals, "east stop laterals must match west (same design chain)");
+    }
+
+    /** East-west stop line only: constant-X stripe, laterals along Y (exclude N/S approach stops). */
+    private static java.util.TreeSet<Integer> mainArmStopLaterals(
+            JunctionBlocks blocks, double minX, double maxX, int roadMax) {
+        var candidates = blocks.getSolids().primitives().stream()
+            .filter(p -> p.layer() == RoadSolidLayer.MARKING
+                && p.planPoint().x > minX && p.planPoint().x < maxX
+                && Math.abs(p.planPoint().y) <= roadMax + 0.6)
             .toList();
-        var eastMain = eastBlocks.getSolids().primitives().stream()
-            .filter(p -> p.layer() == RoadSolidLayer.MARKING && Math.abs(p.planPoint().y) <= roadMax + 0.6
-                && p.planPoint().x > 60 && p.planPoint().x < 79)
-            .toList();
-        assertFalse(westMain.isEmpty(), "west junction must mark main-arm stop line");
-        assertFalse(eastMain.isEmpty(), "east junction must mark main-arm stop line");
-        double westSpan = westMain.stream().mapToDouble(p -> p.planPoint().y).max().orElse(0)
-            - westMain.stream().mapToDouble(p -> p.planPoint().y).min().orElse(0);
-        double eastSpan = eastMain.stream().mapToDouble(p -> p.planPoint().y).max().orElse(0)
-            - eastMain.stream().mapToDouble(p -> p.planPoint().y).min().orElse(0);
-        assertEquals(roadMax - roadMin, westSpan, 0.6, "west stop span");
-        assertEquals(roadMax - roadMin, eastSpan, 0.6, "east stop span");
+        assertFalse(candidates.isEmpty(), "main-arm stop markings missing in x=(" + minX + "," + maxX + ")");
+        double stopX = candidates.stream().mapToDouble(p -> p.planPoint().x).average().orElse(0);
+        return candidates.stream()
+            .filter(p -> Math.abs(p.planPoint().x - stopX) < 0.75)
+            .map(p -> (int) Math.round(p.planPoint().y))
+            .collect(java.util.stream.Collectors.toCollection(java.util.TreeSet::new));
+    }
+
+    /** MKB08: explicit crosswalk ON generates without sidewalks. */
+    @Test
+    void explicitCrosswalkOnWithoutSidewalkStillGenerates() {
+        RoadSystemConfig config = new RoadSystemConfig("mkb08-crosswalk-on");
+        config.setRoadWidth(8);
+        config.setIncludeShoulder(false);
+        config.setIncludeSidewalk(false);
+        config.setDefaultCornerRadius(0.0f);
+
+        RoadNetwork network = new RoadNetwork();
+        RoadNode junction = network.createNode(new Vec2d(0, 0));
+        junction.setCornerRadius(0.0);
+        junction.setStopLines(JunctionMarkingSetting.OFF);
+        junction.setTurnArrows(JunctionMarkingSetting.OFF);
+        junction.setCrosswalks(JunctionMarkingSetting.ON);
+        RoadNode west = network.createNode(new Vec2d(-40, 0));
+        RoadNode east = network.createNode(new Vec2d(40, 0));
+        RoadNode north = network.createNode(new Vec2d(0, 40));
+
+        Road main = network.createRoad("main");
+        main.setWidth(8);
+        main.setIncludeSidewalk(false);
+        Road cross = network.createRoad("cross");
+        cross.setWidth(8);
+        cross.setIncludeSidewalk(false);
+
+        List<RoadEdge> edges = List.of(
+            network.createEdge(west.getId(), junction.getId(),
+                List.of(west.getPosition(), junction.getPosition()), main.getId()),
+            network.createEdge(junction.getId(), east.getId(),
+                List.of(junction.getPosition(), east.getPosition()), main.getId()),
+            network.createEdge(junction.getId(), north.getId(),
+                List.of(junction.getPosition(), north.getPosition()), cross.getId()));
+
+        RoadGenerator generator = new RoadGenerator(
+            config,
+            com.plot.test.world.IdentityCoordinateService.INSTANCE,
+            com.plot.infrastructure.event.block.BlockProjectionHandler.getInstance());
+        RoadJunctionMarkingGenerator markingGenerator = new RoadJunctionMarkingGenerator(generator);
+        JunctionBlocks blocks = new JunctionBlocks();
+        markingGenerator.generateMarkings(blocks, junction, network, edges, null, 64);
+        assertTrue(blocks.getSolids().count(RoadSolidLayer.MARKING) > 0,
+            "explicit crosswalk ON must generate without sidewalks");
     }
 }
