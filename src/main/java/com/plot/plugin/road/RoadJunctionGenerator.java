@@ -4,6 +4,7 @@ import com.plot.api.geometry.Vec2d;
 import com.plot.plugin.config.RoadSystemConfig;
 import com.plot.plugin.road.alignment.RoadJunctionCenterlineResolver;
 import com.plot.plugin.road.pipeline.construction.RoadConstructionHeuristics;
+import com.plot.plugin.road.pipeline.corridor.JunctionBandContext;
 import com.plot.plugin.road.pipeline.corridor.JunctionConstructionContext;
 import com.plot.plugin.road.pipeline.corridor.JunctionConstructionReport;
 import com.plot.plugin.road.pipeline.corridor.JunctionCrossSectionFill;
@@ -803,6 +804,11 @@ public class RoadJunctionGenerator {
         JunctionSurfaceMask surfaceMask = new JunctionSurfaceMask();
         List<JunctionSurfaceExpectation> surfaceExpectations = new ArrayList<>();
         int unresolvedClearance = 0;
+        // Resolve fillet slack / owners once per junction generation (SBB06) — not per voxel.
+        JunctionBandContext.GenerationHints bandHints = new JunctionBandContext.GenerationHints(
+            JunctionCrossSectionFill.filletBeyondHardSlackBlocks(
+                network, node.getId(), generator.getConfig()),
+            fillets != null ? fillets : List.of());
 
         if (stampSurface) {
             for (Vec2d point : stamp) {
@@ -817,6 +823,8 @@ public class RoadJunctionGenerator {
                     edges, safeEdgeResults, centerlines,
                     tunnelClearHeight, tunnelCavityCap, elevatedClearCap,
                     tunnelLiningThickness, tunnelThreshold);
+                JunctionBandContext bandContext = JunctionBandContext.forColumn(
+                    safeFootprint, columnKey, point, bandHints);
                 var stampedLayer = JunctionCrossSectionFill.fillCellResult(
                     blocks.getSolids(),
                     point,
@@ -833,7 +841,7 @@ public class RoadJunctionGenerator {
                     bridgeThreshold,
                     fillMaterialId,
                     columnMaxClearY,
-                    surfaceY, centerlines);
+                    surfaceY, centerlines, bandContext);
                 if (stampedLayer.isPresent()) {
                     surfaceMask.markStamped(columnKey);
                     BlockPos surfacePos = JunctionCrossSectionFill.surfaceBlockPos(point, surfaceY, materials);

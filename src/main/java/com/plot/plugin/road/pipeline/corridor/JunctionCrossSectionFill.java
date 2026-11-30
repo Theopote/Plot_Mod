@@ -46,6 +46,13 @@ public final class JunctionCrossSectionFill {
      */
     static final double APPROACH_ENDPOINT_TOLERANCE = 0.75;
 
+    /**
+     * Extra along-chain slack at an interior polyline vertex (beyond {@link #APPROACH_ENDPOINT_TOLERANCE}).
+     * Caps the free pass so far tangent-ray samples like (40,-1) on a (0,0)→(30,0)→(30,30) bend
+     * cannot claim carriageway via an unlimited interior-vertex waiver.
+     */
+    static final double INTERIOR_VERTEX_ALONG_SLACK = 1.0;
+
     private JunctionCrossSectionFill() {
     }
 
@@ -171,7 +178,8 @@ public final class JunctionCrossSectionFill {
             ? RoadModelUtils.resolveCrossSectionAtNode(network, widestEdge, nodeId, config)
             : null;
         BandOwnership ownership = resolveBandOwnership(
-            cellPoint, nodeId, edges, network, config, unitsPerBlock, centerlineResolver);
+            cellPoint, nodeId, edges, network, config, unitsPerBlock, centerlineResolver,
+            JunctionBandContext.NONE);
         RoadSolidLayer stampedLayer;
         if (ownership == null || ownership.band().isEmpty()) {
             stampPlazaRoad(solids, cellPoint, stampY, widestSection, widestEdge, materials);
@@ -193,16 +201,74 @@ public final class JunctionCrossSectionFill {
         return Optional.of(stampedLayer);
     }
 
+    /**
+     * Stamp with a generation-local {@link JunctionBandContext} so beyond-hard outer bands
+     * only apply inside real fillet / seam columns.
+     */
+    public static Optional<RoadSolidLayer> fillCellResult(
+            RoadSolidModel solids, Vec2d cellPoint, int junctionY, String nodeId,
+            List<RoadEdge> edges, RoadNetwork network, RoadSystemConfig config, MaterialResolver materials,
+            RoadTerrainClearanceUtils.BlockColumnResolver columnResolver, double unitsPerBlock,
+            TerrainSampler terrain, int tunnelThreshold, int bridgeThreshold, String fillMaterialId,
+            Integer maxClearY, int surfaceY, Function<RoadEdge, List<Vec2d>> centerlineResolver,
+            JunctionBandContext bandContext) {
+        if (solids == null || cellPoint == null || nodeId == null || edges == null || edges.isEmpty()
+                || network == null || config == null || materials == null || terrain == null) {
+            return Optional.empty();
+        }
+        if (maxClearY != null && maxClearY == JunctionConstructionContext.CLEAR_DENIED) {
+            return Optional.empty();
+        }
+        int stampY = surfaceY;
+
+        RoadEdge widestEdge = selectWidestEdge(edges, network, config, nodeId);
+        ResolvedCrossSection widestSection = widestEdge != null
+            ? RoadModelUtils.resolveCrossSectionAtNode(network, widestEdge, nodeId, config)
+            : null;
+        BandOwnership ownership = resolveBandOwnership(
+            cellPoint, nodeId, edges, network, config, unitsPerBlock, centerlineResolver,
+            bandContext != null ? bandContext : JunctionBandContext.NONE);
+        RoadSolidLayer stampedLayer;
+        if (ownership == null || ownership.band().isEmpty()) {
+            stampPlazaRoad(solids, cellPoint, stampY, widestSection, widestEdge, materials);
+            stampedLayer = RoadSolidLayer.ROAD;
+        } else {
+            ResolvedCrossSection.SurfaceBandSpec spec = ownership.band().get();
+            stampedLayer = spec.layer();
+            if (spec.layer() == RoadSolidLayer.ROAD && widestSection != null) {
+                stampPlazaRoad(solids, cellPoint, stampY, widestSection, widestEdge, materials);
+            } else {
+                stampSurfaceBand(
+                    solids, cellPoint, stampY, spec, ownership.edge().getId(), materials);
+            }
+        }
+        gradeColumn(
+            solids, cellPoint, stampY, fillMaterialId, columnResolver, terrain, tunnelThreshold, bridgeThreshold,
+            maxClearY);
+        return Optional.of(stampedLayer);
+    }
+
     public static RoadSolidLayer resolveSurfaceLayer(
             Vec2d cellPoint, String nodeId, List<RoadEdge> edges, RoadNetwork network,
             RoadSystemConfig config, double unitsPerBlock,
             Function<RoadEdge, List<Vec2d>> centerlineResolver) {
+        return resolveSurfaceLayer(
+            cellPoint, nodeId, edges, network, config, unitsPerBlock, centerlineResolver,
+            JunctionBandContext.NONE);
+    }
+
+    public static RoadSolidLayer resolveSurfaceLayer(
+            Vec2d cellPoint, String nodeId, List<RoadEdge> edges, RoadNetwork network,
+            RoadSystemConfig config, double unitsPerBlock,
+            Function<RoadEdge, List<Vec2d>> centerlineResolver,
+            JunctionBandContext bandContext) {
         if (cellPoint == null || nodeId == null || edges == null || edges.isEmpty()
                 || network == null || config == null) {
             return RoadSolidLayer.ROAD;
         }
         BandOwnership ownership = resolveBandOwnership(
-            cellPoint, nodeId, edges, network, config, unitsPerBlock, centerlineResolver);
+            cellPoint, nodeId, edges, network, config, unitsPerBlock, centerlineResolver,
+            bandContext != null ? bandContext : JunctionBandContext.NONE);
         if (ownership == null || ownership.band().isEmpty()) {
             return RoadSolidLayer.ROAD;
         }
@@ -974,11 +1040,10 @@ public final class JunctionCrossSectionFill {
     }
 
     /**
-     * Collect band candidates from all approaches; prefer ROAD (widest), else outer bands.
-     * Stable ties use edge id — not geometryLocal (storage-direction independent).
-     * <p>
-     * Fillet gore cells sit just beyond the hard-surface lateral of both approaches; without a
-     * beyond-curb outermost claim they fall through to plaza ROAD and break sidewalk continuity.
+     * Collect band candidates from all approaches.
+     * Priority: real ROAD → real outer → inferred fillet-owner outer → plaza fallback.
+     * Inferred beyond-hard bands require {@link JunctionBandContext#allowInferredOuter()} and
+     * must come from a fillet owner edge — never from an unrelated approach.
      */
     private static BandOwnership resolveBandOwnership(
             Vec2d cellPoint,
@@ -987,15 +1052,17 @@ public final class JunctionCrossSectionFill {
             RoadNetwork network,
             RoadSystemConfig config,
             double unitsPerBlock,
-            Function<RoadEdge, List<Vec2d>> centerlineResolver) {
+            Function<RoadEdge, List<Vec2d>> centerlineResolver,
+            JunctionBandContext bandContext) {
         if (cellPoint == null || edges == null || edges.isEmpty()) {
             return null;
         }
+        JunctionBandContext context = bandContext != null ? bandContext : JunctionBandContext.NONE;
         double scale = unitsPerBlock > 1e-9 ? unitsPerBlock : 1.0;
-        int filletSlackBlocks = filletBeyondHardSlackBlocks(network, nodeId, config);
         BandOwnership bestRoad = null;
         int bestRoadWidth = -1;
-        BandOwnership bestOuter = null;
+        BandOwnership bestRealOuter = null;
+        BandOwnership bestInferredOuter = null;
         for (RoadEdge edge : edges) {
             EdgeProjection projection = projectOntoEdge(cellPoint, edge, centerlineResolver, scale);
             if (projection == null || !projection.longitudinallyOnSegment()) {
@@ -1006,34 +1073,53 @@ public final class JunctionCrossSectionFill {
             Vec2d leftNormal = projectionLeftNormal(network, projection);
             double lateralDistance = cellPoint.subtract(projection.projectedCenter()).dot(leftNormal);
             int lateral = (int) Math.round(lateralDistance / scale);
-            Optional<ResolvedCrossSection.SurfaceBandSpec> band = crossSection.surfaceBandAtLateral(lateral);
-            if (band.isEmpty()) {
-                band = beyondHardOuterBand(crossSection, lateral, filletSlackBlocks);
+            Optional<ResolvedCrossSection.SurfaceBandSpec> realBand =
+                crossSection.surfaceBandAtLateral(lateral);
+            if (realBand.isPresent()) {
+                BandOwnership candidate = new BandOwnership(
+                    edge, crossSection, realBand, projection.distance(), false);
+                if (realBand.get().layer() == RoadSolidLayer.ROAD) {
+                    int width = crossSection.carriagewayWidth;
+                    if (bestRoad == null
+                            || width > bestRoadWidth
+                            || (width == bestRoadWidth && preferStable(candidate, bestRoad))) {
+                        bestRoad = candidate;
+                        bestRoadWidth = width;
+                    }
+                } else if (bestRealOuter == null || preferStable(candidate, bestRealOuter)) {
+                    bestRealOuter = candidate;
+                }
+                continue;
             }
-            if (band.isEmpty()) {
+            if (!context.allowInferredOuter() || context.filletSlackBlocks() <= 0) {
+                continue;
+            }
+            String edgeId = edge.getId();
+            if (edgeId == null || !context.filletOwnerEdgeIds().contains(edgeId)) {
+                continue;
+            }
+            Optional<ResolvedCrossSection.SurfaceBandSpec> inferred =
+                beyondHardOuterBand(crossSection, lateral, context.filletSlackBlocks());
+            if (inferred.isEmpty()) {
                 continue;
             }
             BandOwnership candidate = new BandOwnership(
-                edge, crossSection, band, projection.distance());
-            if (band.get().layer() == RoadSolidLayer.ROAD) {
-                int width = crossSection.carriagewayWidth;
-                if (bestRoad == null
-                        || width > bestRoadWidth
-                        || (width == bestRoadWidth && preferStable(candidate, bestRoad))) {
-                    bestRoad = candidate;
-                    bestRoadWidth = width;
-                }
-            } else if (bestRoad == null) {
-                if (bestOuter == null || preferStable(candidate, bestOuter)) {
-                    bestOuter = candidate;
-                }
+                edge, crossSection, inferred, projection.distance(), true);
+            if (bestInferredOuter == null || preferStable(candidate, bestInferredOuter)) {
+                bestInferredOuter = candidate;
             }
         }
-        return bestRoad != null ? bestRoad : bestOuter;
+        if (bestRoad != null) {
+            return bestRoad;
+        }
+        if (bestRealOuter != null) {
+            return bestRealOuter;
+        }
+        return bestInferredOuter;
     }
 
     /** Corner-radius blocks past the hard edge still eligible for outermost-band continuity. */
-    private static int filletBeyondHardSlackBlocks(
+    public static int filletBeyondHardSlackBlocks(
             RoadNetwork network, String nodeId, RoadSystemConfig config) {
         if (network == null || nodeId == null) {
             return 0;
@@ -1119,12 +1205,15 @@ public final class JunctionCrossSectionFill {
             double geometryLocal = along + start.distance(projected);
             // Fixed world overhang (not % of segment length) so densify cannot change ownership.
             double overhang = Math.max(0.0, Math.max(-tUnclamped, tUnclamped - 1.0)) * segLen;
-            // Interior polyline vertices: a lateral offset still sits on-station even when both
-            // adjacent segments report endpoint overhang (junction approach ends stay strict).
+            // Interior polyline vertices: allow a small along-chain slack for lateral samples at the
+            // bend, but never an unlimited free pass (rejects far tangent-ray hits like (40,-1)).
             boolean atInteriorVertex =
                 (t <= 1e-9 && i > 0)
                     || (t >= 1.0 - 1e-9 && i + 1 < centerline.size() - 1);
-            boolean onSegment = overhang <= canvasTolerance || atInteriorVertex;
+            double interiorAlongBudget = canvasTolerance
+                + INTERIOR_VERTEX_ALONG_SLACK * (unitsPerBlock > 1e-9 ? unitsPerBlock : 1.0);
+            boolean onSegment = overhang <= canvasTolerance
+                || (atInteriorVertex && overhang <= interiorAlongBudget);
             EdgeProjection candidate = new EdgeProjection(
                 edge, projected, geometryLocal, delta, distance, totalLength, onSegment);
             if (best == null
@@ -1163,9 +1252,24 @@ public final class JunctionCrossSectionFill {
                 return best;
             }
             Vec2d offset = point.subtract(vertex);
-            double latIn = Math.abs(offset.dot(normalize(tIn).perpendicular()));
-            double latOut = Math.abs(offset.dot(normalize(tOut).perpendicular()));
-            Vec2d chosen = latIn <= latOut + 1e-9 ? tIn : tOut;
+            Vec2d uIn = normalize(tIn);
+            Vec2d uOut = normalize(tOut);
+            // Prefer the tangent for which the sample is more lateral than along-chain.
+            // Smaller |lateral| alone is wrong: (30,-5) at a (0,0)→(30,0)→(30,30) bend has
+            // |lat|=0 on the outgoing tangent (looks like centerline) but is sidewalk on AB.
+            double alongIn = Math.abs(offset.dot(uIn));
+            double alongOut = Math.abs(offset.dot(uOut));
+            Vec2d chosen;
+            if (alongIn < alongOut - 1e-9) {
+                chosen = tIn;
+            } else if (alongOut < alongIn - 1e-9) {
+                chosen = tOut;
+            } else {
+                // Equal |along|: stable by unit-tangent components (storage-order independent).
+                boolean preferIn = uIn.x < uOut.x - 1e-9
+                    || (Math.abs(uIn.x - uOut.x) <= 1e-9 && uIn.y < uOut.y - 1e-9);
+                chosen = preferIn ? tIn : tOut;
+            }
             return new EdgeProjection(
                 best.edge(),
                 best.projectedCenter(),
@@ -1217,7 +1321,8 @@ public final class JunctionCrossSectionFill {
             RoadEdge edge,
             ResolvedCrossSection crossSection,
             Optional<ResolvedCrossSection.SurfaceBandSpec> band,
-            double distance) {
+            double distance,
+            boolean inferred) {
     }
 
     private record EdgeProjection(

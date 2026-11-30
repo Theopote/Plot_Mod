@@ -210,6 +210,21 @@ class BridgeTunnelJunctionInterfaceTest {
             "tunnel junction must not stamp open-cut cross batters into the mountain");
         assertTrue(filletRoad > 0,
             "corner radius must still stamp curb-return pavement inside the tunnel plaza");
+        // Keep an independent carriageway continuity check so outer-band fillet stamps
+        // cannot mask a missing ROAD core (SBB04 / tunnel acceptance).
+        long coreRoad = 0;
+        for (var primitive : junctionBlocks.getSolids().primitives()) {
+            double px = primitive.planPoint().x;
+            double pz = primitive.planPoint().y;
+            if (primitive.layer() == RoadSolidLayer.ROAD
+                    && primitive.elevation() == plazaY
+                    && Math.abs(px) <= 2.0
+                    && Math.abs(pz) <= 2.0) {
+                coreRoad++;
+            }
+        }
+        assertTrue(coreRoad > 0,
+            "tunnel plaza core must still stamp ROAD carriageway independent of fillet outer bands");
     }
 
     private static boolean isSurfacePavement(RoadSolidLayer layer) {
