@@ -221,20 +221,22 @@ public final class BridgeGuardrailGenerator {
         }
         Vec2d lastEdge = null;
         int lastY = Integer.MIN_VALUE;
+        boolean leftDeck = false;
         for (int step = 0; step <= searchSteps; step++) {
             Vec2d point = center.add(outward.multiply(step * scale));
             BlockPos column = host.canvasToBlockPos(point);
             ColumnKey key = new ColumnKey(column.getX(), column.getZ());
             SurfaceCell cell = corridorPlan.surfaceMask().get(key);
-            if (cell == null || !isHardDeckLayer(cell.layer())) {
+            ClearanceCell clearance = corridorPlan.clearanceCell(key);
+            boolean validDeck = isValidBridgeDeckColumn(cell, clearance, designDeckY);
+            if (!validDeck) {
                 if (lastEdge != null) {
+                    // GMB01: next column left the deck — previous cell is a confirmed edge.
+                    leftDeck = true;
                     break;
                 }
-                continue;
-            }
-            ClearanceCell clearance = corridorPlan.clearanceCell(key);
-            if (clearance != null && clearance.mode() != RoadCorridorConstructionMode.BRIDGE) {
-                if (lastEdge != null) {
+                // Do not leap across empty/foreign pavement before the first hit on this ray.
+                if (step > 0) {
                     break;
                 }
                 continue;
@@ -242,10 +244,26 @@ public final class BridgeGuardrailGenerator {
             lastEdge = point;
             lastY = cell.surfaceY();
         }
-        if (lastEdge == null || lastY == Integer.MIN_VALUE) {
+        // Hitting the search cap on continuous deck is not an edge — skip rather than place interior.
+        if (!leftDeck || lastEdge == null || lastY == Integer.MIN_VALUE) {
             return;
         }
         stackGuardrail(solids, lastEdge, lastY, heightBlocks, blockId);
+    }
+
+    /** Hard bridge pavement near this sample's design deck Y. */
+    private static boolean isValidBridgeDeckColumn(
+            SurfaceCell cell,
+            ClearanceCell clearance,
+            int designDeckY) {
+        if (cell == null || !isHardDeckLayer(cell.layer())) {
+            return false;
+        }
+        if (clearance != null && clearance.mode() != RoadCorridorConstructionMode.BRIDGE) {
+            return false;
+        }
+        // Reject foreign overlapping decks at a different elevation on the same ray.
+        return Math.abs(cell.surfaceY() - designDeckY) <= 1;
     }
 
     private static void stackGuardrail(

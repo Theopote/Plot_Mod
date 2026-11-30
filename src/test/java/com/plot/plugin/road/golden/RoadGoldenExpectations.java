@@ -52,9 +52,9 @@ public final class RoadGoldenExpectations {
     public static final RoadGoldenMetrics R10 = new RoadGoldenMetrics(
         217, 0, 0, 0, 283, 0, 0, 0, 0, 500, 1, 0, List.of());
 
-    // GMA01：立交上跨边承重层仅覆盖实际铺装列，去掉独立扫掠多余底板。
+    // GMB02：保留 surfaceMask 驱动；必要桥面承重层不再被 protects() 误杀。
     public static final RoadGoldenMetrics R11 = new RoadGoldenMetrics(
-        420, 0, 0, 0, 147, 0, 0, 0, 0, 632, 1, 0, List.of());
+        420, 0, 0, 0, 212, 0, 0, 0, 0, 677, 1, 0, List.of());
 
     public static final RoadGoldenMetrics R12 = new RoadGoldenMetrics(
         370, 0, 0, 0, 0, 0, 0, 0, 0, 334, 0, 0, List.of());

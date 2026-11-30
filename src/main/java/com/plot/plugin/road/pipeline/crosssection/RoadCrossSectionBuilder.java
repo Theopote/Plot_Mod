@@ -238,15 +238,38 @@ public final class RoadCrossSectionBuilder {
             }
             Vec2d planPoint = surface.planPoint();
             int surfaceY = surface.surfaceY();
-            // Never bury a protected underpass volume with deck structure.
-            if (gradeSeparation != null && gradeSeparation.protects(planPoint, surfaceY - 1)) {
+            int underlayY = surfaceY - 1;
+            // GMB02: necessary deck slab at [surfaceY - SUPPORT_DEPTH, surfaceY - 1] is part of the
+            // elevated structure. protects() covers y<=floorY (elevated pavement) and would wrongly
+            // suppress that slab — only block deeper intrusion into the underpass volume.
+            if (intrudesUnderpassBelowDeckSupport(gradeSeparation, planPoint, surfaceY, underlayY)) {
                 continue;
             }
             if (!shouldPlaceDeckUnderlay(surfaceY, terrain.sampleSurfaceY(planPoint))) {
                 continue;
             }
-            solids.add(planPoint, surfaceY - 1, RoadSolidLayer.BRIDGE, bridgeStructureBlockId);
+            solids.add(planPoint, underlayY, RoadSolidLayer.BRIDGE, bridgeStructureBlockId);
         }
+    }
+
+    /**
+     * True when {@code underlayY} sits deeper than the reserved elevated-deck support band and
+     * still falls inside a protected underpass volume.
+     */
+    private static boolean intrudesUnderpassBelowDeckSupport(
+            GradeSeparationBuildContext gradeSeparation,
+            Vec2d planPoint,
+            int surfaceY,
+            int underlayY) {
+        if (gradeSeparation == null) {
+            return false;
+        }
+        int supportBottom = surfaceY
+            - com.plot.plugin.road.pipeline.corridor.JunctionTerrainClearance.ELEVATED_DECK_SUPPORT_DEPTH;
+        if (underlayY >= supportBottom) {
+            return false;
+        }
+        return gradeSeparation.protects(planPoint, underlayY);
     }
 
     private static boolean isHardDeckSurface(RoadSolidLayer layer) {
@@ -295,7 +318,8 @@ public final class RoadCrossSectionBuilder {
         StationFacilityJunctionTrim.FacilityEndpointTrim endpointTrim =
             junctionCorridor != null ? junctionCorridor.endpointTrim() : null;
         boolean elevatedContinuous = gradeSeparation != null && gradeSeparation.elevatedRoadEdge();
-        // GMA03: force-sample STEP/SMOOTH events like the corridor builder.
+        // GMB03: one winner per world column — later geometryLocal replaces earlier STEP stacks.
+        java.util.Map<ColumnKey, MedianColumnCandidate> winners = new java.util.LinkedHashMap<>();
         RoadPathStationSampler.forEachLocated(
             segments,
             heightInfos,
@@ -310,23 +334,36 @@ public final class RoadCrossSectionBuilder {
             crossSections.mandatoryGeometryLocals(),
             (center, leftNormal, targetY, chainage, segmentIndex, geometryLocal) -> {
                 ResolvedCrossSection crossSection = crossSections.resolve(chainage);
-                if (!crossSection.includeMedian || crossSection.medianWidth <= 0
-                        || crossSection.medianMaxLateral < crossSection.medianMinLateral) {
-                    return;
-                }
-                String blockId = host.resolveBlockId(crossSection.medianMaterial);
-                int height = Math.max(1, crossSection.medianHeight);
-                // GM06/GMA04: leftNormal already points to +lateral; do not mirror with *(-1).
                 Vec2d lateral = leftNormal.lengthSquared() > 1e-12
                     ? leftNormal.normalize()
                     : new Vec2d(0, 1);
-                for (int col = crossSection.medianMinLateral; col <= crossSection.medianMaxLateral; col++) {
+                boolean enabled = crossSection.includeMedian
+                    && crossSection.medianWidth > 0
+                    && crossSection.medianMaxLateral >= crossSection.medianMinLateral;
+                int minCol;
+                int maxCol;
+                if (enabled) {
+                    minCol = crossSection.medianMinLateral;
+                    maxCol = crossSection.medianMaxLateral;
+                } else {
+                    // Tombstone center-marking columns so a later STEP-off clears prior stacks.
+                    int[] range = com.plot.plugin.road.model.section.CrossSectionGeometryRules
+                        .centerMarkingLateralRange(
+                            crossSection.laneWidths,
+                            crossSection.centerLineStyle,
+                            crossSection.laneDividers);
+                    if (range[1] < range[0]) {
+                        return;
+                    }
+                    minCol = range[0];
+                    maxCol = range[1];
+                }
+                String blockId = enabled ? host.resolveBlockId(crossSection.medianMaterial) : null;
+                int height = enabled ? Math.max(1, crossSection.medianHeight) : 0;
+                for (int col = minCol; col <= maxCol; col++) {
                     Vec2d point = center.add(lateral.multiply(col * unitsPerBlock));
                     BlockPos column = host.canvasToBlockPos(point);
                     ColumnKey key = new ColumnKey(column.getX(), column.getZ());
-                    // GMA05: at-grade plaza footprint trims median.
-                    // Elevated decks share XZ with lower plaza — only skip when this column is not a
-                    // BRIDGE/elevated deck surface (endpointTrim still cuts at-grade approaches).
                     if (junctionCorridor != null
                             && junctionCorridor.hasColumnMask()
                             && junctionCorridor.worldFootprint().paveColumns().contains(key)
@@ -337,16 +374,41 @@ public final class RoadCrossSectionBuilder {
                     if (surfaceY == Integer.MIN_VALUE) {
                         continue;
                     }
-                    for (int dy = 1; dy <= height; dy++) {
-                        solids.add(point, surfaceY + dy, RoadSolidLayer.MEDIAN, blockId);
+                    MedianColumnCandidate next = new MedianColumnCandidate(
+                        point, surfaceY, height, blockId, geometryLocal, enabled);
+                    MedianColumnCandidate existing = winners.get(key);
+                    if (existing == null || next.geometryLocal() >= existing.geometryLocal() - 1e-9) {
+                        winners.put(key, next);
                     }
                 }
             });
+        for (MedianColumnCandidate candidate : winners.values()) {
+            if (!candidate.enabled() || candidate.height() <= 0 || candidate.blockId() == null) {
+                continue;
+            }
+            for (int dy = 1; dy <= candidate.height(); dy++) {
+                solids.add(
+                    candidate.point(),
+                    candidate.surfaceY() + dy,
+                    RoadSolidLayer.MEDIAN,
+                    candidate.blockId());
+            }
+        }
+    }
+
+    private record MedianColumnCandidate(
+            Vec2d point,
+            int surfaceY,
+            int height,
+            String blockId,
+            double geometryLocal,
+            boolean enabled) {
     }
 
     /**
-     * Elevated continuous edges keep median on BRIDGE clearance columns even when the lower
-     * plaza footprint overlaps the same XZ; at-grade plaza columns are still trimmed.
+     * Elevated continuous edges keep median on elevated hard-deck columns even when the lower
+     * plaza footprint overlaps the same XZ. Matches underlay policy: elevated edges may be OPEN
+     * or BRIDGE, not BRIDGE-only.
      */
     private static boolean isElevatedDeckColumn(
             RoadCorridorPlan corridorPlan,
@@ -355,8 +417,19 @@ public final class RoadCrossSectionBuilder {
         if (!elevatedContinuous || corridorPlan == null) {
             return false;
         }
+        SurfaceCell surface = corridorPlan.surfaceMask() != null
+            ? corridorPlan.surfaceMask().get(key)
+            : null;
+        if (surface == null || surface.layer() != RoadSolidLayer.ROAD) {
+            return false;
+        }
         ClearanceCell clearance = corridorPlan.clearanceCell(key);
-        return clearance != null && clearance.mode() == RoadCorridorConstructionMode.BRIDGE;
+        if (clearance == null) {
+            return true;
+        }
+        RoadCorridorConstructionMode mode = clearance.mode();
+        return mode == RoadCorridorConstructionMode.BRIDGE
+            || mode == RoadCorridorConstructionMode.OPEN;
     }
 
     /**
