@@ -597,6 +597,23 @@ public final class ResolvedCrossSection {
     }
 
     /**
+     * Outermost enabled surface band (sidewalk → bike → shoulder), or empty when none.
+     * Used by junction fillet gore cells that sit just beyond the hard-surface lateral.
+     */
+    public Optional<SurfaceBandSpec> outermostSurfaceBand() {
+        if (includeSidewalk && sidewalkWidth > 0) {
+            return Optional.of(new SurfaceBandSpec(RoadSolidLayer.SIDEWALK, null, sidewalkMaterial));
+        }
+        if (includeBikeLane && bikeLaneWidth > 0) {
+            return Optional.of(new SurfaceBandSpec(RoadSolidLayer.BIKE_LANE, null, bikeLaneMaterial));
+        }
+        if (includeShoulder && shoulderWidth > 0) {
+            return Optional.of(new SurfaceBandSpec(RoadSolidLayer.SHOULDER, null, shoulderMaterial));
+        }
+        return Optional.empty();
+    }
+
+    /**
      * 最终显示等价：比较 {@link #resolve} 后的有效断面，使「继承全局」与「显式同值」在预览中视为一致。
      */
     public boolean displayEquals(ResolvedCrossSection other) {

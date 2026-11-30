@@ -4,6 +4,8 @@ import com.plot.api.geometry.Vec2d;
 import com.plot.core.terrain.FlatTerrainSampler;
 import com.plot.infrastructure.event.block.BlockProjectionHandler;
 import com.plot.plugin.config.RoadSystemConfig;
+import com.plot.plugin.road.JunctionGeometryResult;
+import com.plot.plugin.road.JunctionPreviewGeometry;
 import com.plot.plugin.road.RoadGenerator;
 import com.plot.plugin.road.RoadNetworkGenerator;
 import com.plot.plugin.road.alignment.RoadJunctionCenterlineResolver;
@@ -17,6 +19,7 @@ import com.plot.plugin.road.model.section.RoadCrossSection;
 import com.plot.plugin.road.model.section.RoadVariableCrossSections;
 import com.plot.plugin.road.model.section.StationCrossSection;
 import com.plot.plugin.road.model.section.VariableCrossSectionTransitionMode;
+import com.plot.plugin.road.overlay.JunctionFilletArcSampler;
 import com.plot.plugin.road.solid.RoadGenerationResult;
 import com.plot.plugin.road.solid.RoadSolidLayer;
 import com.plot.plugin.road.solid.RoadSolidLayerPriority;
@@ -24,6 +27,7 @@ import com.plot.test.world.IdentityCoordinateService;
 import net.minecraft.util.math.BlockPos;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -59,7 +63,7 @@ class SidewalkBikeLaneContinuityTest {
         assertEquals("minecraft:stone", cell.materialId());
     }
 
-    /** SB01: sharp U-bend — bike must not replace ROAD columns inside the carriageway footprint. */
+    /** SB01 / SBA06: sharp U-bend — bike must not replace expected carriageway footprint columns. */
     @Test
     void sharpBendBikeLaneDoesNotOverwriteCarriageway() {
         RoadGenerationResult result = generatePolyline(List.of(
@@ -73,8 +77,120 @@ class SidewalkBikeLaneContinuityTest {
             assertFalse(road.containsKey(bikePos),
                 "bike must not share BlockPos with ROAD: " + bikePos);
         }
-        // Interior of the lower approach must remain ROAD, not bike.
-        assertEquals("minecraft:smooth_stone", roadMaterialAt(result, 15, 0));
+        // Expected lower-arm carriageway footprint (even width 6 → z in [-2,3] around centerline z=0).
+        for (int x = 8; x <= 22; x++) {
+            for (int z = -2; z <= 2; z++) {
+                assertEquals("minecraft:smooth_stone", roadMaterialAt(result, x, z),
+                    "expected carriageway column must stay ROAD at " + x + "," + z);
+                assertFalse(hasLayerAt(result, x, z, RoadSolidLayer.BIKE_LANE),
+                    "bike must not claim expected carriageway at " + x + "," + z);
+            }
+        }
+    }
+
+    /**
+     * SBA03: fillet gore mid-arc sits beyond both hard laterals — must keep SIDEWALK, not plaza ROAD.
+     */
+    @Test
+    void filletGoreKeepsSidewalkContinuityBeyondHardEdge() {
+        RoadSystemConfig config = baseConfig();
+        RoadNetwork network = new RoadNetwork();
+        RoadNode junction = network.createNode(new Vec2d(0, 0));
+        junction.setManualElevation(64.0);
+        junction.setCornerRadius(6.0);
+        RoadNode east = network.createNode(new Vec2d(50, 0));
+        RoadNode west = network.createNode(new Vec2d(-50, 0));
+        RoadNode north = network.createNode(new Vec2d(0, 50));
+        RoadNode south = network.createNode(new Vec2d(0, -50));
+        Road ew = network.createRoad("ew");
+        applyBands(ew, 6, 1, 0, 3);
+        ew.setDesignEntryNodeId(junction.getId());
+        Road ns = network.createRoad("ns");
+        applyBands(ns, 6, 1, 0, 3);
+        ns.setDesignEntryNodeId(junction.getId());
+        List<RoadEdge> edges = List.of(
+            network.createEdge(junction.getId(), east.getId(),
+                List.of(junction.getPosition(), east.getPosition()), ew.getId()),
+            network.createEdge(junction.getId(), west.getId(),
+                List.of(junction.getPosition(), west.getPosition()), ew.getId()),
+            network.createEdge(junction.getId(), north.getId(),
+                List.of(junction.getPosition(), north.getPosition()), ns.getId()),
+            network.createEdge(junction.getId(), south.getId(),
+                List.of(junction.getPosition(), south.getPosition()), ns.getId()));
+
+        JunctionGeometryResult geometry = JunctionPreviewGeometry.fromNode(network, config, junction, null);
+        assertFalse(geometry.fillets().isEmpty(), "precondition: fillets exist");
+        var centerlines = RoadJunctionCenterlineResolver.forNetwork(network);
+
+        int sidewalkHits = 0;
+        for (List<Vec2d> arc : JunctionFilletArcSampler.sampleArcs(geometry, 16)) {
+            for (int i = 1; i < arc.size() - 1; i++) {
+                Vec2d onArc = arc.get(i);
+                // Step slightly inward from the curb arc into the gore pavement.
+                Vec2d towardCenter = junction.getPosition().subtract(onArc);
+                if (towardCenter.lengthSquared() < 1e-12) {
+                    continue;
+                }
+                Vec2d sample = onArc.add(towardCenter.normalize().multiply(0.6));
+                RoadSolidLayer layer = JunctionCrossSectionFill.resolveSurfaceLayer(
+                    sample, junction.getId(), edges, network, config, 1.0, centerlines);
+                assertEquals(RoadSolidLayer.SIDEWALK, layer,
+                    "fillet gore sample must stay SIDEWALK, got " + layer + " at " + sample);
+                sidewalkHits++;
+            }
+        }
+        assertTrue(sidewalkHits >= 8, "must sample several fillet mid-arc sidewalk cells");
+
+        RoadGenerator generator = new RoadGenerator(
+            config, IdentityCoordinateService.INSTANCE, BlockProjectionHandler.getInstance());
+        var preview = new RoadNetworkGenerator(generator)
+            .generatePreview(network, new FlatTerrainSampler(64));
+        assertNotNull(preview);
+        JunctionWorldFootprint footprint = JunctionWorldFootprint.from(
+            geometry, IdentityCoordinateService.INSTANCE);
+        assertFalse(footprint.filletAdditions().isEmpty(), "precondition: fillet additions exist");
+        RoadGenerationResult aggregate = preview.aggregate();
+        int filletSidewalk = 0;
+        int filletRoad = 0;
+        for (ColumnKey col : footprint.filletAdditions()) {
+            if (hasLayerAt(aggregate, col.worldX(), col.worldZ(), RoadSolidLayer.SIDEWALK)) {
+                filletSidewalk++;
+            }
+            if (hasLayerAt(aggregate, col.worldX(), col.worldZ(), RoadSolidLayer.ROAD)) {
+                filletRoad++;
+            }
+        }
+        assertTrue(filletSidewalk > 0,
+            "fillet additions must include SIDEWALK for outer-band continuity");
+        assertTrue(filletSidewalk >= filletRoad,
+            "sidewalk continuity at fillet must not be dominated by plaza ROAD");
+    }
+
+    /**
+     * SBA04: same-edge vertex projection must classify outer band identically under reverse storage.
+     */
+    @Test
+    void sameEdgeVertexProjectionTieKeepsOuterBandUnderReverseStorage() {
+        RoadSystemConfig config = baseConfig();
+        List<Vec2d> design = List.of(new Vec2d(0, 0), new Vec2d(30, 0), new Vec2d(30, 30));
+        // Outer corner of the left turn near the shared vertex (sidewalk lateral on incoming arm).
+        Vec2d outerCorner = new Vec2d(36, -5);
+
+        BentEdge forward = bentEdge(design, false);
+        BentEdge reverse = bentEdge(design, true);
+
+        var fwdLines = RoadJunctionCenterlineResolver.forNetwork(forward.network());
+        var revLines = RoadJunctionCenterlineResolver.forNetwork(reverse.network());
+        RoadSolidLayer forwardLayer = JunctionCrossSectionFill.resolveSurfaceLayer(
+            outerCorner, forward.start().getId(), List.of(forward.edge()),
+            forward.network(), config, 1.0, fwdLines);
+        RoadSolidLayer reverseLayer = JunctionCrossSectionFill.resolveSurfaceLayer(
+            outerCorner, reverse.start().getId(), List.of(reverse.edge()),
+            reverse.network(), config, 1.0, revLines);
+        assertEquals(forwardLayer, reverseLayer,
+            "vertex-tangent tie must not flip outer-band layer under reverse storage");
+        assertEquals(RoadSolidLayer.SIDEWALK, forwardLayer,
+            "outer corner beyond hard edge should resolve to SIDEWALK");
     }
 
     /** SB02: generated even-width columns match signed lateral map. */
@@ -240,7 +356,7 @@ class SidewalkBikeLaneContinuityTest {
             "sidewalk must not overwrite ROAD at the expected narrow-carriageway point");
     }
 
-    /** SB05: STEP sidewalk 0→4 and bike 1→3 — columns change together without ROAD intrusion. */
+    /** SB05 / SBA05: STEP sidewalk 0→4 and bike 1→3 — full outer columns, no ROAD intrusion. */
     @Test
     void stepWidenOuterBandsWithoutInvadingCarriageway() {
         RoadCrossSection narrow = sectionBands(6, 1, 1, 0, "minecraft:smooth_stone",
@@ -259,13 +375,31 @@ class SidewalkBikeLaneContinuityTest {
             "before STEP sidewalk width 0 must not pave outer sidewalk");
         assertEquals("minecraft:blue_concrete",
             layerMaterialAt(result, 20, -4, RoadSolidLayer.BIKE_LANE));
+        // After STEP: bike width 3 occupies even-width laterals on both sides.
         assertEquals("minecraft:light_blue_concrete",
             layerMaterialAt(result, 40, -6, RoadSolidLayer.BIKE_LANE));
-        assertEquals("minecraft:bricks",
-            layerMaterialAt(result, 40, -9, RoadSolidLayer.SIDEWALK));
-        // Carriageway column stays ROAD after widen.
-        assertEquals("minecraft:smooth_stone",
-            layerMaterialAt(result, 40, 0, RoadSolidLayer.ROAD));
+        assertEquals("minecraft:light_blue_concrete",
+            layerMaterialAt(result, 40, -5, RoadSolidLayer.BIKE_LANE));
+        assertEquals("minecraft:light_blue_concrete",
+            layerMaterialAt(result, 40, -4, RoadSolidLayer.BIKE_LANE));
+        assertEquals("minecraft:light_blue_concrete",
+            layerMaterialAt(result, 40, 5, RoadSolidLayer.BIKE_LANE));
+        assertEquals("minecraft:light_blue_concrete",
+            layerMaterialAt(result, 40, 6, RoadSolidLayer.BIKE_LANE));
+        assertEquals("minecraft:light_blue_concrete",
+            layerMaterialAt(result, 40, 7, RoadSolidLayer.BIKE_LANE));
+        // Sidewalk width 4 — full negative and positive columns.
+        for (int z : new int[] {-10, -9, -8, -7, 8, 9, 10, 11}) {
+            assertEquals("minecraft:bricks",
+                layerMaterialAt(result, 40, z, RoadSolidLayer.SIDEWALK),
+                "STEP sidewalk full-column at z=" + z);
+        }
+        // Carriageway footprint stays ROAD after widen.
+        for (int z = -2; z <= 2; z++) {
+            assertEquals("minecraft:smooth_stone",
+                layerMaterialAt(result, 40, z, RoadSolidLayer.ROAD),
+                "carriageway must stay ROAD at z=" + z);
+        }
         Map<BlockPos, String> road = materialByPosition(result, RoadSolidLayer.ROAD);
         for (BlockPos bikePos : materialByPosition(result, RoadSolidLayer.BIKE_LANE).keySet()) {
             assertFalse(road.containsKey(bikePos), "STEP widen bike must not claim ROAD cells");
@@ -396,6 +530,26 @@ class SidewalkBikeLaneContinuityTest {
         assertFalse(hasLayerAt(aggregate, 30, -6, RoadSolidLayer.BIKE_LANE));
         assertFalse(hasLayerAt(aggregate, 30, 8, RoadSolidLayer.SIDEWALK));
         assertFalse(hasLayerAt(aggregate, 30, -10, RoadSolidLayer.SIDEWALK));
+    }
+
+    private record BentEdge(RoadNetwork network, RoadEdge edge, RoadNode start, RoadNode end) {
+    }
+
+    private static BentEdge bentEdge(List<Vec2d> designPoints, boolean reversedStorage) {
+        RoadNetwork network = new RoadNetwork();
+        RoadNode start = network.createNode(designPoints.getFirst());
+        RoadNode end = network.createNode(designPoints.getLast());
+        Road road = network.createRoad("bent");
+        road.setDesignEntryNodeId(start.getId());
+        applyBands(road, 6, 1, 0, 3);
+        RoadNode from = reversedStorage ? end : start;
+        RoadNode to = reversedStorage ? start : end;
+        ArrayList<Vec2d> centerline = new ArrayList<>(designPoints);
+        if (reversedStorage) {
+            java.util.Collections.reverse(centerline);
+        }
+        RoadEdge edge = network.createEdge(from.getId(), to.getId(), centerline, road.getId());
+        return new BentEdge(network, edge, from, to);
     }
 
     private static RoadCrossSection fullBands(boolean reverseMaterials) {

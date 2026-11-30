@@ -197,7 +197,7 @@ class BridgeTunnelJunctionInterfaceTest {
                             && primitive.elevation() > plazaY + 1))) {
                 farBatterSubgrade++;
             }
-            if (primitive.layer() == RoadSolidLayer.ROAD
+            if (isSurfacePavement(primitive.layer())
                     && primitive.elevation() == plazaY
                     && Math.abs(px) >= 2.5 && Math.abs(pz) >= 2.5
                     && Math.abs(px) <= 7 && Math.abs(pz) <= 7) {
@@ -210,6 +210,13 @@ class BridgeTunnelJunctionInterfaceTest {
             "tunnel junction must not stamp open-cut cross batters into the mountain");
         assertTrue(filletRoad > 0,
             "corner radius must still stamp curb-return pavement inside the tunnel plaza");
+    }
+
+    private static boolean isSurfacePavement(RoadSolidLayer layer) {
+        return layer == RoadSolidLayer.ROAD
+            || layer == RoadSolidLayer.SIDEWALK
+            || layer == RoadSolidLayer.SHOULDER
+            || layer == RoadSolidLayer.BIKE_LANE;
     }
 
     @Test

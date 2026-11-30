@@ -5,6 +5,7 @@ import com.plot.core.material.MaterialMixResolver;
 import com.plot.core.terrain.TerrainSampler;
 import com.plot.plugin.config.RoadSystemConfig;
 import com.plot.plugin.road.FilletArcSweep;
+import com.plot.plugin.road.JunctionCornerRadius;
 import com.plot.plugin.road.JunctionGeometryResult;
 import com.plot.plugin.road.RoadGeometryUtils;
 import com.plot.plugin.road.RoadSlopeUtils;
@@ -15,6 +16,7 @@ import com.plot.plugin.road.model.Road;
 import com.plot.plugin.road.model.RoadEdge;
 import com.plot.plugin.road.model.RoadModelUtils;
 import com.plot.plugin.road.model.RoadNetwork;
+import com.plot.plugin.road.model.RoadNode;
 import com.plot.plugin.road.model.section.ResolvedCrossSection;
 import com.plot.plugin.road.model.section.VariableCrossSectionResolver;
 import com.plot.plugin.road.pipeline.construction.RoadConstructionHeuristics;
@@ -974,6 +976,9 @@ public final class JunctionCrossSectionFill {
     /**
      * Collect band candidates from all approaches; prefer ROAD (widest), else outer bands.
      * Stable ties use edge id — not geometryLocal (storage-direction independent).
+     * <p>
+     * Fillet gore cells sit just beyond the hard-surface lateral of both approaches; without a
+     * beyond-curb outermost claim they fall through to plaza ROAD and break sidewalk continuity.
      */
     private static BandOwnership resolveBandOwnership(
             Vec2d cellPoint,
@@ -987,6 +992,7 @@ public final class JunctionCrossSectionFill {
             return null;
         }
         double scale = unitsPerBlock > 1e-9 ? unitsPerBlock : 1.0;
+        int filletSlackBlocks = filletBeyondHardSlackBlocks(network, nodeId, config);
         BandOwnership bestRoad = null;
         int bestRoadWidth = -1;
         BandOwnership bestOuter = null;
@@ -1001,6 +1007,9 @@ public final class JunctionCrossSectionFill {
             double lateralDistance = cellPoint.subtract(projection.projectedCenter()).dot(leftNormal);
             int lateral = (int) Math.round(lateralDistance / scale);
             Optional<ResolvedCrossSection.SurfaceBandSpec> band = crossSection.surfaceBandAtLateral(lateral);
+            if (band.isEmpty()) {
+                band = beyondHardOuterBand(crossSection, lateral, filletSlackBlocks);
+            }
             if (band.isEmpty()) {
                 continue;
             }
@@ -1021,6 +1030,46 @@ public final class JunctionCrossSectionFill {
             }
         }
         return bestRoad != null ? bestRoad : bestOuter;
+    }
+
+    /** Corner-radius blocks past the hard edge still eligible for outermost-band continuity. */
+    private static int filletBeyondHardSlackBlocks(
+            RoadNetwork network, String nodeId, RoadSystemConfig config) {
+        if (network == null || nodeId == null) {
+            return 0;
+        }
+        RoadNode node = network.getNode(nodeId);
+        double radius = JunctionCornerRadius.resolve(node, network, config);
+        if (radius <= 1e-9) {
+            return 0;
+        }
+        // Orthogonal fillet gore extends up to ~R beyond the curb at tangent neighbourhoods.
+        return Math.max(1, (int) Math.ceil(radius));
+    }
+
+    /**
+     * When lateral is just outside the hard surface (fillet gore), claim the outermost band
+     * so sidewalk/bike wrap the corner instead of falling back to plaza ROAD.
+     */
+    private static Optional<ResolvedCrossSection.SurfaceBandSpec> beyondHardOuterBand(
+            ResolvedCrossSection crossSection, int lateral, int slackBlocks) {
+        if (crossSection == null || slackBlocks <= 0) {
+            return Optional.empty();
+        }
+        int hardMin = crossSection.minSurfaceLateral();
+        int hardMax = crossSection.maxSurfaceLateral();
+        int beyond;
+        if (lateral > hardMax) {
+            beyond = lateral - hardMax;
+        } else if (lateral < hardMin) {
+            beyond = hardMin - lateral;
+        } else {
+            return Optional.empty();
+        }
+        if (beyond <= 0 || beyond > slackBlocks) {
+            return Optional.empty();
+        }
+        return crossSection.outermostSurfaceBand();
     }
 
     private static boolean preferStable(BandOwnership a, BandOwnership b) {
@@ -1070,7 +1119,12 @@ public final class JunctionCrossSectionFill {
             double geometryLocal = along + start.distance(projected);
             // Fixed world overhang (not % of segment length) so densify cannot change ownership.
             double overhang = Math.max(0.0, Math.max(-tUnclamped, tUnclamped - 1.0)) * segLen;
-            boolean onSegment = overhang <= canvasTolerance;
+            // Interior polyline vertices: a lateral offset still sits on-station even when both
+            // adjacent segments report endpoint overhang (junction approach ends stay strict).
+            boolean atInteriorVertex =
+                (t <= 1e-9 && i > 0)
+                    || (t >= 1.0 - 1e-9 && i + 1 < centerline.size() - 1);
+            boolean onSegment = overhang <= canvasTolerance || atInteriorVertex;
             EdgeProjection candidate = new EdgeProjection(
                 edge, projected, geometryLocal, delta, distance, totalLength, onSegment);
             if (best == null
@@ -1080,6 +1134,46 @@ public final class JunctionCrossSectionFill {
                 best = candidate;
             }
             along += segLen;
+        }
+        return refineVertexTangent(centerline, best, point);
+    }
+
+    /**
+     * At a shared polyline vertex both adjacent segments project with equal distance but
+     * different tangents. Prefer the adjacent tangent that yields the smaller |lateral| so the
+     * point stays classified against the geometrically nearer strip — stable under reverse storage.
+     */
+    private static EdgeProjection refineVertexTangent(
+            List<Vec2d> chain, EdgeProjection best, Vec2d point) {
+        if (best == null || chain == null || chain.size() < 3 || point == null) {
+            return best;
+        }
+        Vec2d projected = best.projectedCenter();
+        if (projected == null) {
+            return best;
+        }
+        for (int i = 1; i < chain.size() - 1; i++) {
+            Vec2d vertex = chain.get(i);
+            if (vertex == null || vertex.distanceSquared(projected) > 1e-12) {
+                continue;
+            }
+            Vec2d tIn = vertex.subtract(chain.get(i - 1));
+            Vec2d tOut = chain.get(i + 1).subtract(vertex);
+            if (tIn.lengthSquared() < 1e-12 || tOut.lengthSquared() < 1e-12) {
+                return best;
+            }
+            Vec2d offset = point.subtract(vertex);
+            double latIn = Math.abs(offset.dot(normalize(tIn).perpendicular()));
+            double latOut = Math.abs(offset.dot(normalize(tOut).perpendicular()));
+            Vec2d chosen = latIn <= latOut + 1e-9 ? tIn : tOut;
+            return new EdgeProjection(
+                best.edge(),
+                best.projectedCenter(),
+                best.geometryLocal(),
+                chosen,
+                best.distance(),
+                best.centerlineLength(),
+                best.longitudinallyOnSegment());
         }
         return best;
     }
