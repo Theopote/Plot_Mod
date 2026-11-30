@@ -160,11 +160,8 @@ class Phase243LoopSeamGenerationIT {
         String edgeId = road.getOrderedSegmentIds().getFirst();
         manager.setPrimarySelectedEdge(edgeId);
         manager.beginLoopSeamCanvasPick(road.getId());
-        // MK01 dash phase follows canonical station; keep seam shift ≡ 0 (mod dash period)
-        // so world marking columns stay equivalent after station rotation.
-        double seamX = Math.ceil(EDGE * 0.5 / RoadMarkingPasses.DASH_PERIOD_BLOCKS)
-            * RoadMarkingPasses.DASH_PERIOD_BLOCKS;
-        assertTrue(manager.tryApplyLoopSeamPick(new Vec2d(seamX, 0)));
+        // Arbitrary mid-edge seam (not necessarily dash-period aligned).
+        assertTrue(manager.tryApplyLoopSeamPick(new Vec2d(EDGE * 0.5, 0)));
         assertTrue(manager.isLoopSeamRemapConfirmPending());
         manager.confirmLoopSeamRemap();
 
@@ -175,16 +172,61 @@ class Phase243LoopSeamGenerationIT {
 
         Set<BlockPos> afterRoadBlocks = generateLayerBlocks(
             generator, manager.getNetwork(), terrain, RoadSolidLayer.ROAD);
-        Set<BlockPos> afterMarkings = generateLayerBlocks(
-            generator, manager.getNetwork(), terrain, RoadSolidLayer.MARKING);
         Set<BlockPos> afterGuardrails = generateLayerBlocks(
             generator, manager.getNetwork(), terrain, RoadSolidLayer.GUARDRAIL);
         Set<BlockPos> afterLamps = generateAllLampSupports(
             generator, manager.getNetwork(), terrain);
+        // Non-marking geometry must stay equivalent for any seam move (MKA10).
         assertEqualsSet(beforeRoad, afterRoadBlocks);
-        assertEqualsSet(beforeMarkings, afterMarkings);
         assertEqualsSet(beforeGuardrails, afterGuardrails);
         assertEqualsSet(beforeLamps, afterLamps);
+        Set<BlockPos> afterMarkings = generateLayerBlocks(
+            generator, manager.getNetwork(), terrain, RoadSolidLayer.MARKING);
+        assertEquals(beforeMarkings.size(), afterMarkings.size(),
+            "marking count should stay stable; phase may rotate with canonical station");
+    }
+
+    /** When seam shift is a multiple of the dash period, marking voxels must match exactly. */
+    @Test
+    void ig02b_dashPeriodAlignedSeamKeepsMarkingColumns() {
+        RoadSystemConfig config = flatConfig();
+        config.setIncludeShoulder(false);
+        config.setIncludeSidewalk(true);
+        config.setCenterLineStyle(CenterLineStyle.SINGLE_DASHED);
+        config.setLaneDividers(true);
+        RoadNetworkManager manager = new RoadNetworkManager(config, new RoadProjectStatus());
+        RoadNetwork network = manager.getNetwork();
+        Road road = createSquareLoop(network, "loop", EDGE);
+        double L = RoadStationing.canonicalLength(network, road);
+        road.setVerticalAlignment(new RoadVerticalAlignment(List.of(
+            PointOfVerticalIntersection.of(0.0, 64.0),
+            PointOfVerticalIntersection.of(L, 64.0))));
+        road.getCrossSection().getCarriageway().setLaneCount(2);
+        road.getCrossSection().getCarriageway().applyUniformDefaultLaneWidth(4);
+        road.getCrossSection().getMarkings().setCenterLineStyle(CenterLineStyle.SINGLE_DASHED);
+        road.getCrossSection().getMarkings().setLaneDividers(true);
+
+        RoadGenerator generator = new RoadGenerator(
+            config, IdentityCoordinateService.INSTANCE, BlockProjectionHandler.getInstance());
+        FlatTerrainSampler terrain = new FlatTerrainSampler(64);
+        assertAllEdgesSuccess(generator, network, terrain);
+        Set<BlockPos> beforeMarkings = generateLayerBlocks(
+            generator, network, terrain, RoadSolidLayer.MARKING);
+        assertFalse(beforeMarkings.isEmpty(), "markings must generate for IG02b");
+
+        String edgeId = road.getOrderedSegmentIds().getFirst();
+        manager.setPrimarySelectedEdge(edgeId);
+        manager.beginLoopSeamCanvasPick(road.getId());
+        double seamX = Math.ceil(EDGE * 0.5 / RoadMarkingPasses.DASH_PERIOD_BLOCKS)
+            * RoadMarkingPasses.DASH_PERIOD_BLOCKS;
+        assertTrue(manager.tryApplyLoopSeamPick(new Vec2d(seamX, 0)));
+        assertTrue(manager.isLoopSeamRemapConfirmPending());
+        manager.confirmLoopSeamRemap();
+        assertAllEdgesSuccess(generator, manager.getNetwork(), terrain);
+
+        Set<BlockPos> afterMarkings = generateLayerBlocks(
+            generator, manager.getNetwork(), terrain, RoadSolidLayer.MARKING);
+        assertEqualsSet(beforeMarkings, afterMarkings);
     }
 
     @Test

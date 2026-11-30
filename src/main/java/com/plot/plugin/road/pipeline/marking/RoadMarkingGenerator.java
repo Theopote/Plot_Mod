@@ -11,8 +11,11 @@ import com.plot.plugin.road.pipeline.profile.BuildHeightProfile;
 import com.plot.plugin.road.pipeline.profile.DesignElevationSource;
 import com.plot.plugin.road.solid.RoadSolidLayer;
 import com.plot.plugin.road.solid.RoadSolidModel;
+import net.minecraft.util.math.BlockPos;
 
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Lane dividers and centerline markings（含铁路中心轨 + 轨枕）。
@@ -47,7 +50,8 @@ public final class RoadMarkingGenerator {
             ctx.unitsPerBlock(),
             ctx.request().designElevation(),
             ctx.buildProfile(),
-            host::resolveBlockId);
+            host::resolveBlockId,
+            host::canvasToBlockPos);
     }
 
     private static void generateLaneMarkings(
@@ -58,8 +62,11 @@ public final class RoadMarkingGenerator {
             double unitsPerBlock,
             DesignElevationSource designElevation,
             BuildHeightProfile buildProfile,
-            MaterialResolver materialResolver) {
+            MaterialResolver materialResolver,
+            ColumnResolver columnResolver) {
         double scale = unitsPerBlock > 1e-9 ? unitsPerBlock : 1.0;
+        // First sample to touch a world column locks solid vs gap (MKA03).
+        Set<String> columnDecisions = new HashSet<>();
         RoadPathStationSampler.forEach(
             segments,
             heightInfos,
@@ -95,15 +102,31 @@ public final class RoadMarkingGenerator {
                 }
                 int placeY = rail ? targetY + 1 : targetY;
                 for (RoadMarkingPasses.Pass pass : RoadMarkingPasses.fromCrossSection(crossSection)) {
-                    if (!pass.solid() && RoadMarkingPasses.isDashedGapAtChainage(chainageBlocks)) {
+                    boolean gap = !pass.solid() && RoadMarkingPasses.isDashedGapAtChainage(chainageBlocks);
+                    Vec2d point = center.add(lateral.multiply(pass.offset() * unitsPerBlock));
+                    String decisionKey = columnDecisionKey(columnResolver, point, pass.offset());
+                    if (!columnDecisions.add(decisionKey)) {
                         continue;
                     }
-                    // 中央标线替换中央缝分隔线：中央列用标线材质，侧缝白虚线。
+                    if (gap) {
+                        continue;
+                    }
                     String blockId = pass.center() ? centerBlockId : dividerBlockId;
-                    Vec2d point = center.add(lateral.multiply(pass.offset() * unitsPerBlock));
                     solids.add(point, placeY, RoadSolidLayer.MARKING, blockId);
                 }
             });
+    }
+
+    private static String columnDecisionKey(ColumnResolver columnResolver, Vec2d point, double offset) {
+        if (columnResolver != null && point != null) {
+            BlockPos pos = columnResolver.toColumn(point);
+            if (pos != null) {
+                return pos.getX() + "," + pos.getZ() + "@" + offset;
+            }
+        }
+        int x = (int) Math.floor(point.x);
+        int z = (int) Math.floor(point.y);
+        return x + "," + z + "@" + offset;
     }
 
     /** 铁轨方块：仅接受 *rail* 材质，其它（含主题标线色）回退为普通铁轨。 */
@@ -120,5 +143,10 @@ public final class RoadMarkingGenerator {
     @FunctionalInterface
     interface MaterialResolver {
         String resolve(String material);
+    }
+
+    @FunctionalInterface
+    interface ColumnResolver {
+        BlockPos toColumn(Vec2d planPoint);
     }
 }

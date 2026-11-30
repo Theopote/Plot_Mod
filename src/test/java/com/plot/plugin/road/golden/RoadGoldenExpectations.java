@@ -19,17 +19,17 @@ public final class RoadGoldenExpectations {
     public static final RoadGoldenMetrics R02 = new RoadGoldenMetrics(
         215, 0, 0, 0, 0, 0, 0, 0, 0, 215, 0, 0, List.of());
 
-    // T 字：MK03–06 停止线/斑马线/箭头按行车道与 leftNormal 收敛后表面与标线下调。
+    // T 字：MKA 桩号/铺装归属/世界坐标修复后，标线仅依附成功路面与进口走廊。
     public static final RoadGoldenMetrics R03 = new RoadGoldenMetrics(
-        307, 0, 0, 12, 0, 0, 37, 0, 0, 295, 0, 0, List.of());
+        310, 0, 0, 15, 0, 0, 40, 0, 0, 295, 0, 0, List.of());
 
     // 十字：同上。
     public static final RoadGoldenMetrics R04 = new RoadGoldenMetrics(
-        399, 0, 0, 14, 0, 0, 39, 0, 0, 385, 0, 0, List.of());
+        405, 0, 0, 20, 0, 0, 45, 0, 0, 385, 0, 0, List.of());
 
     // 五岔：同上；placement ±5 见 RoadGoldenTolerance。
     public static final RoadGoldenMetrics R05 = new RoadGoldenMetrics(
-        503, 0, 0, 31, 0, 0, 85, 0, 0, 471, 0, 0, List.of());
+        495, 0, 0, 23, 0, 0, 77, 0, 0, 471, 0, 0, List.of());
 
     // EDITED slope kept as-authored (W04: no pre-generation grade smooth). Steep 64→72
     // over 30 m spans as bridge/fill rather than a smoothed embankment-only profile.

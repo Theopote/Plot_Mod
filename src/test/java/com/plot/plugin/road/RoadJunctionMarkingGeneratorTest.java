@@ -659,4 +659,75 @@ class RoadJunctionMarkingGeneratorTest {
         assertEquals(0.0, dense.getFirst().y, 1e-9);
         assertEquals(10.0, dense.getLast().y, 1e-9);
     }
+
+    /** MKA04: even-width stop lines at both ends share pavement laterals (−2…+3 for width 6). */
+    @Test
+    void stopLineLateralsMatchAtBothEndsOfEvenWidthRoad() {
+        RoadSystemConfig config = new RoadSystemConfig("mka04-both-ends");
+        config.setRoadWidth(6);
+        config.setIncludeShoulder(false);
+        config.setIncludeSidewalk(false);
+        config.setDefaultCornerRadius(0.0f);
+
+        RoadNetwork network = new RoadNetwork();
+        RoadNode westJ = network.createNode(new Vec2d(0, 0));
+        westJ.setCornerRadius(0.0);
+        westJ.setStopLines(JunctionMarkingSetting.ON);
+        RoadNode eastJ = network.createNode(new Vec2d(80, 0));
+        eastJ.setCornerRadius(0.0);
+        eastJ.setStopLines(JunctionMarkingSetting.ON);
+        RoadNode westArm = network.createNode(new Vec2d(-40, 0));
+        RoadNode eastArm = network.createNode(new Vec2d(120, 0));
+        RoadNode northW = network.createNode(new Vec2d(0, 40));
+        RoadNode northE = network.createNode(new Vec2d(80, 40));
+
+        Road main = network.createRoad("main");
+        main.setWidth(6);
+        Road spur = network.createRoad("spur");
+        spur.setWidth(6);
+
+        List<RoadEdge> westEdges = List.of(
+            network.createEdge(westArm.getId(), westJ.getId(),
+                List.of(westArm.getPosition(), westJ.getPosition()), main.getId()),
+            network.createEdge(westJ.getId(), eastJ.getId(),
+                List.of(westJ.getPosition(), eastJ.getPosition()), main.getId()),
+            network.createEdge(westJ.getId(), northW.getId(),
+                List.of(westJ.getPosition(), northW.getPosition()), spur.getId()));
+        List<RoadEdge> eastEdges = List.of(
+            network.getEdge(westEdges.get(1).getId()),
+            network.createEdge(eastJ.getId(), eastArm.getId(),
+                List.of(eastJ.getPosition(), eastArm.getPosition()), main.getId()),
+            network.createEdge(eastJ.getId(), northE.getId(),
+                List.of(eastJ.getPosition(), northE.getPosition()), spur.getId()));
+
+        RoadGenerator generator = new RoadGenerator(
+            config,
+            com.plot.test.world.IdentityCoordinateService.INSTANCE,
+            com.plot.infrastructure.event.block.BlockProjectionHandler.getInstance());
+        RoadJunctionMarkingGenerator markingGenerator = new RoadJunctionMarkingGenerator(generator);
+
+        JunctionBlocks westBlocks = new JunctionBlocks();
+        markingGenerator.generateStopLines(westBlocks, westJ, network, westEdges, 64);
+        JunctionBlocks eastBlocks = new JunctionBlocks();
+        markingGenerator.generateStopLines(eastBlocks, eastJ, network, eastEdges, 64);
+
+        int roadMin = RoadDimensionUtils.minLateralOffset(6);
+        int roadMax = RoadDimensionUtils.maxLateralOffset(6);
+        var westMain = westBlocks.getSolids().primitives().stream()
+            .filter(p -> p.layer() == RoadSolidLayer.MARKING && Math.abs(p.planPoint().y) <= roadMax + 0.6
+                && p.planPoint().x > 1.0 && p.planPoint().x < 20)
+            .toList();
+        var eastMain = eastBlocks.getSolids().primitives().stream()
+            .filter(p -> p.layer() == RoadSolidLayer.MARKING && Math.abs(p.planPoint().y) <= roadMax + 0.6
+                && p.planPoint().x > 60 && p.planPoint().x < 79)
+            .toList();
+        assertFalse(westMain.isEmpty(), "west junction must mark main-arm stop line");
+        assertFalse(eastMain.isEmpty(), "east junction must mark main-arm stop line");
+        double westSpan = westMain.stream().mapToDouble(p -> p.planPoint().y).max().orElse(0)
+            - westMain.stream().mapToDouble(p -> p.planPoint().y).min().orElse(0);
+        double eastSpan = eastMain.stream().mapToDouble(p -> p.planPoint().y).max().orElse(0)
+            - eastMain.stream().mapToDouble(p -> p.planPoint().y).min().orElse(0);
+        assertEquals(roadMax - roadMin, westSpan, 0.6, "west stop span");
+        assertEquals(roadMax - roadMin, eastSpan, 0.6, "east stop span");
+    }
 }
