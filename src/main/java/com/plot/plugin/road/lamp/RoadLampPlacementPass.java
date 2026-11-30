@@ -34,14 +34,17 @@ public final class RoadLampPlacementPass {
             }
 
             Map<BlockPos, String> previous = new HashMap<>();
+            var foundationKey = column(lamp.support());
             for (var voxel : lamp.voxels()) {
                 var pos = voxel.position();
                 var key = column(pos);
-                if (junctionColumns.contains(key) || result.expectedTunnelCavity.contains(pos)
+                boolean foundationColumn = key.equals(foundationKey);
+                // LF05: 2D junction exclusion is foundation-only; overhang arms use 3D headroom/tunnel checks.
+                if ((foundationColumn && junctionColumns.contains(key))
+                        || result.expectedTunnelCavity.contains(pos)
                         || result.expectedTunnelLining.contains(pos)) break;
                 var existing = result.placementRecords.get(pos);
                 var purpose = result.placementClearancePurposes.get(pos);
-                boolean foundationColumn = key.equals(column(lamp.support()));
                 if (purpose != null && (purpose != ClearancePurpose.ROAD_HEADROOM || !foundationColumn)) break;
                 if (reserved.getOrDefault(key, List.of()).stream().anyMatch(clearance ->
                         clearance.contains(pos) && !lamp.support().equals(clearance.surface())

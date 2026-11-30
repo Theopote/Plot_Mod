@@ -1,6 +1,7 @@
 package com.plot.plugin.road.pipeline.facility;
 
 import com.plot.api.geometry.Vec2d;
+import com.plot.core.terrain.TerrainSampler;
 import com.plot.plugin.road.RoadConstructionType;
 import com.plot.plugin.road.RoadDimensionUtils;
 import com.plot.plugin.road.model.Road;
@@ -62,7 +63,8 @@ public final class RoadStationFacilityGenerator {
             ctx.buildProfile(),
             host::resolveBlockId,
             host::snapEndpointElevation,
-            constructionTypes);
+            constructionTypes,
+            ctx.terrain());
     }
 
     static void generateAlongStations(
@@ -106,7 +108,7 @@ public final class RoadStationFacilityGenerator {
             new StationFacilityBuildContext(null, road, oriented),
             edgeLength > 0.0 ? edgeLength : roadEndStation,
             trim, unitsPerBlock, designElevation, buildProfile,
-            materialResolver, elevationSnapper, constructionTypes);
+            materialResolver, elevationSnapper, constructionTypes, null);
     }
 
     static void generateAlongStations(
@@ -123,6 +125,27 @@ public final class RoadStationFacilityGenerator {
             MaterialResolver materialResolver,
             ElevationSnapper elevationSnapper,
             List<RoadConstructionType> constructionTypes) {
+        generateAlongStations(
+            solids, segments, heightInfos, crossSections, stationContext, edgeLength, trim,
+            unitsPerBlock, designElevation, buildProfile, materialResolver, elevationSnapper,
+            constructionTypes, null);
+    }
+
+    static void generateAlongStations(
+            RoadSolidModel solids,
+            List<PathSegment> segments,
+            List<SegmentHeightInfo> heightInfos,
+            CrossSectionBuildContext crossSections,
+            StationFacilityBuildContext stationContext,
+            double edgeLength,
+            StationFacilityJunctionTrim.FacilityEndpointTrim trim,
+            double unitsPerBlock,
+            DesignElevationSource designElevation,
+            BuildHeightProfile buildProfile,
+            MaterialResolver materialResolver,
+            ElevationSnapper elevationSnapper,
+            List<RoadConstructionType> constructionTypes,
+            TerrainSampler terrain) {
         if (trim == null) {
             trim = StationFacilityJunctionTrim.FacilityEndpointTrim.NONE;
         }
@@ -178,9 +201,11 @@ public final class RoadStationFacilityGenerator {
                 if (!trim.shouldPlace(geometryLocal, edgeLength)) {
                     continue;
                 }
-                double outerOffset = (RoadDimensionUtils.maxLateralOffset(crossSection.carriagewayWidth)
-                    + crossSection.outerBandBlockCount()
-                    + 0.5) * scale;
+                // LF06: signed integer edge columns (no shared max+0.5 on both sides).
+                int leftLat = RoadDimensionUtils.maxLateralOffset(crossSection.carriagewayWidth)
+                    + crossSection.outerBandBlockCount();
+                int rightLat = RoadDimensionUtils.minLateralOffset(crossSection.carriagewayWidth)
+                    - crossSection.outerBandBlockCount();
                 placeActiveFacilities(
                     solids,
                     center,
@@ -189,8 +214,10 @@ public final class RoadStationFacilityGenerator {
                     chainage,
                     road,
                     roadEndStation,
-                    outerOffset,
-                    materialResolver);
+                    leftLat * scale,
+                    rightLat * scale,
+                    materialResolver,
+                    terrain);
             }
             geometryLocalBase += segment.distance;
         }
@@ -204,14 +231,16 @@ public final class RoadStationFacilityGenerator {
             double chainage,
             Road road,
             double roadEndStation,
-            double outerOffset,
-            MaterialResolver materialResolver) {
+            double leftOffset,
+            double rightOffset,
+            MaterialResolver materialResolver,
+            TerrainSampler terrain) {
         for (StationFacilityRun run : StationFacilityResolver.activeAt(road, chainage, roadEndStation)) {
             switch (run.getKind()) {
                 case GUARDRAIL -> placeGuardrail(
-                    solids, center, leftNormal, targetY, run, outerOffset, materialResolver);
+                    solids, center, leftNormal, targetY, run, leftOffset, rightOffset, materialResolver);
                 case RETAINING_WALL -> placeRetainingWall(
-                    solids, center, leftNormal, targetY, run, outerOffset, materialResolver);
+                    solids, center, leftNormal, targetY, run, leftOffset, rightOffset, materialResolver, terrain);
                 default -> {
                 }
             }
@@ -224,7 +253,8 @@ public final class RoadStationFacilityGenerator {
             Vec2d leftNormal,
             int targetY,
             StationFacilityRun run,
-            double outerOffset,
+            double leftOffset,
+            double rightOffset,
             MaterialResolver materialResolver) {
         String blockId = resolveMaterial(run, DEFAULT_GUARDRAIL_MATERIAL, materialResolver);
         placeOnSides(
@@ -233,7 +263,8 @@ public final class RoadStationFacilityGenerator {
             leftNormal,
             targetY + 1,
             run.getSide(),
-            outerOffset,
+            leftOffset,
+            rightOffset,
             RoadSolidLayer.GUARDRAIL,
             blockId);
     }
@@ -244,22 +275,64 @@ public final class RoadStationFacilityGenerator {
             Vec2d leftNormal,
             int targetY,
             StationFacilityRun run,
-            double outerOffset,
-            MaterialResolver materialResolver) {
+            double leftOffset,
+            double rightOffset,
+            MaterialResolver materialResolver,
+            TerrainSampler terrain) {
         String blockId = resolveMaterial(run, DEFAULT_RETAINING_WALL_MATERIAL, materialResolver);
         double height = run.getHeight() != null ? run.getHeight() : DEFAULT_RETAINING_WALL_HEIGHT;
         int blockCount = Math.max(1, (int) Math.ceil(height));
-        for (int lift = 0; lift < blockCount; lift++) {
-            int elevation = targetY - blockCount + 1 + lift;
-            placeOnSides(
-                solids,
-                center,
-                leftNormal,
-                elevation,
-                run.getSide(),
-                outerOffset,
-                RoadSolidLayer.RETAINING_WALL,
-                blockId);
+        placeRetainingWallSide(solids, center, leftNormal, targetY, run.getSide(),
+            leftOffset, rightOffset, blockCount, blockId, terrain);
+    }
+
+    private static void placeRetainingWallSide(
+            RoadSolidModel solids,
+            Vec2d center,
+            Vec2d leftNormal,
+            int targetY,
+            RoadFacilitySide side,
+            double leftOffset,
+            double rightOffset,
+            int blockCount,
+            String blockId,
+            TerrainSampler terrain) {
+        switch (side) {
+            case LEFT -> stackRetainingWall(
+                solids, center.add(leftNormal.multiply(leftOffset)), targetY, blockCount, blockId, terrain);
+            case RIGHT -> stackRetainingWall(
+                solids, center.add(leftNormal.multiply(rightOffset)), targetY, blockCount, blockId, terrain);
+            case BOTH -> {
+                stackRetainingWall(
+                    solids, center.add(leftNormal.multiply(leftOffset)), targetY, blockCount, blockId, terrain);
+                stackRetainingWall(
+                    solids, center.add(leftNormal.multiply(rightOffset)), targetY, blockCount, blockId, terrain);
+            }
+            default -> {
+            }
+        }
+    }
+
+    /**
+     * LF07: sit on terrain when present; never bury below ground or float with a gap above it.
+     * Wall tops out at the road edge Y and does not expand earthwork.
+     */
+    private static void stackRetainingWall(
+            RoadSolidModel solids,
+            Vec2d planPoint,
+            int targetY,
+            int blockCount,
+            String blockId,
+            TerrainSampler terrain) {
+        int groundY = terrain != null ? terrain.sampleSurfaceY(planPoint) : targetY - blockCount;
+        int topY = targetY;
+        // Sit on terrain when present; shorten rather than bury or float.
+        int baseY = Math.max(groundY + 1, topY - blockCount + 1);
+        if (baseY > topY) {
+            return;
+        }
+        for (int y = baseY; y <= topY; y++) {
+            solids.add(planPoint, y, RoadSolidLayer.RETAINING_WALL, blockId);
         }
     }
 
@@ -269,15 +342,16 @@ public final class RoadStationFacilityGenerator {
             Vec2d leftNormal,
             int elevation,
             RoadFacilitySide side,
-            double offset,
+            double leftOffset,
+            double rightOffset,
             RoadSolidLayer layer,
             String blockId) {
         switch (side) {
-            case LEFT -> solids.add(center.add(leftNormal.multiply(offset)), elevation, layer, blockId);
-            case RIGHT -> solids.add(center.subtract(leftNormal.multiply(offset)), elevation, layer, blockId);
+            case LEFT -> solids.add(center.add(leftNormal.multiply(leftOffset)), elevation, layer, blockId);
+            case RIGHT -> solids.add(center.add(leftNormal.multiply(rightOffset)), elevation, layer, blockId);
             case BOTH -> {
-                solids.add(center.add(leftNormal.multiply(offset)), elevation, layer, blockId);
-                solids.add(center.subtract(leftNormal.multiply(offset)), elevation, layer, blockId);
+                solids.add(center.add(leftNormal.multiply(leftOffset)), elevation, layer, blockId);
+                solids.add(center.add(leftNormal.multiply(rightOffset)), elevation, layer, blockId);
             }
             default -> {
             }

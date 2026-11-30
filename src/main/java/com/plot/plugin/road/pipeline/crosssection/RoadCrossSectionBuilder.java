@@ -373,12 +373,15 @@ public final class RoadCrossSectionBuilder {
                     && crossSection.medianWidth > 0
                     && crossSection.medianMaxLateral >= crossSection.medianMinLateral;
                 int pad = medianCenterPad(crossSection);
+                // GME01: track world columns claimed by this sample's enable offers so a neighboring
+                // disable lateral that snaps into the same BlockPos cannot cancel them.
+                java.util.Set<ColumnKey> liveColumns = new java.util.HashSet<>();
                 if (enabled) {
                     String blockId = host.resolveBlockId(crossSection.medianMaterial);
                     int height = Math.max(1, crossSection.medianHeight);
                     for (int col = crossSection.medianMinLateral; col <= crossSection.medianMaxLateral; col++) {
                         maybeCollectMedianOffer(
-                            offers, center, lateral, col, unitsPerBlock, host,
+                            offers, liveColumns, true, center, lateral, col, unitsPerBlock, host,
                             corridorPlan, targetY, sectionStation, height, blockId, true,
                             junctionCorridor, elevatedContinuous);
                     }
@@ -392,7 +395,7 @@ public final class RoadCrossSectionBuilder {
                         continue;
                     }
                     maybeCollectMedianOffer(
-                        offers, center, lateral, col, unitsPerBlock, host,
+                        offers, liveColumns, false, center, lateral, col, unitsPerBlock, host,
                         corridorPlan, targetY, sectionStation, 0, null, false,
                         junctionCorridor, elevatedContinuous);
                 }
@@ -433,6 +436,8 @@ public final class RoadCrossSectionBuilder {
 
     private static void maybeCollectMedianOffer(
             java.util.Map<ColumnKey, java.util.List<MedianColumnCandidate>> offers,
+            java.util.Set<ColumnKey> liveColumns,
+            boolean recordLive,
             Vec2d center,
             Vec2d lateral,
             int col,
@@ -449,6 +454,10 @@ public final class RoadCrossSectionBuilder {
         Vec2d point = center.add(lateral.multiply(col * unitsPerBlock));
         BlockPos column = host.canvasToBlockPos(point);
         ColumnKey key = new ColumnKey(column.getX(), column.getZ());
+        if (!enabled && liveColumns.contains(key)) {
+            // Same sample already claimed this world column as a live median — skip self-tombstone.
+            return;
+        }
         if (junctionCorridor != null
                 && junctionCorridor.hasColumnMask()
                 && junctionCorridor.worldFootprint().paveColumns().contains(key)
@@ -464,6 +473,9 @@ public final class RoadCrossSectionBuilder {
         }
         offers.computeIfAbsent(key, ignored -> new java.util.ArrayList<>()).add(
             new MedianColumnCandidate(point, surfaceY, height, blockId, sectionStation, enabled));
+        if (recordLive && enabled) {
+            liveColumns.add(key);
+        }
     }
 
     /**

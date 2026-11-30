@@ -239,6 +239,58 @@ class RoadLampPlacementTest {
     }
 
     @Test
+    void lf01AsymmetricMedianLampsUseMedianSpanNotGeometricZero() {
+        var scenario = RoadGoldenScenarioFactory.r01StraightFlat();
+        var road = scenario.network().getRoads().values().iterator().next();
+        var section = road.getCrossSection();
+        section.getCarriageway().setLaneCount(2);
+        section.getCarriageway().setLaneWidthAt(0, 2);
+        section.getCarriageway().setLaneWidthAt(1, 4);
+        section.getMarkings().setCenterLineStyle(
+            com.plot.plugin.road.model.section.CenterLineStyle.SINGLE_DASHED);
+        section.getMarkings().setLaneDividers(true);
+        section.getCarriageway().syncDerivedWidth(
+            com.plot.plugin.road.model.section.CenterLineStyle.SINGLE_DASHED, true, 0);
+        section.setMedian(new com.plot.plugin.road.model.section.Median(true, 1, 3, "minecraft:stone_bricks"));
+        section.getStreetFurniture().setRoadLampPlacement(
+            new RoadLampPlacement(STYLE, RoadLampPlacement.Sides.MEDIAN, 8, 0, 2, true, false));
+        var resolved = com.plot.plugin.road.model.section.ResolvedCrossSection.resolve(
+            section, scenario.config());
+        int expectedLat = RoadLampPlanner.medianLateralOffset(resolved);
+        assertEquals(resolved.medianMinLateral, expectedLat);
+        assertEquals(resolved.medianMaxLateral, expectedLat);
+        assertNotEquals(0, expectedLat, "asymmetric 2+4 center seam is not at 0");
+        assertEquals(expectedLat, RoadLampPlanner.lateralOffset(resolved, 0, 0));
+
+        var result = RoadGoldenHarness.run(scenario).preview().aggregate();
+        var bases = result.streetlightBlocks.stream()
+            .filter(pos -> result.placementLayers.get(pos.down()) == RoadSolidLayer.MEDIAN)
+            .toList();
+        assertFalse(bases.isEmpty(), "median lamps must generate on asymmetric center span");
+        assertTrue(bases.stream().allMatch(pos -> pos.getZ() == expectedLat),
+            "lamp bases must sit on median column " + expectedLat + ", got "
+                + bases.stream().map(BlockPos::getZ).toList());
+        assertTrue(bases.stream().noneMatch(pos -> pos.getZ() == 0 && expectedLat != 0),
+            "must not anchor at geometric 0 when median is offset");
+    }
+
+    @Test
+    void lf05OverhangArmMayEnterJunctionColumnIfFoundationIsOutside() {
+        var support = new BlockPos(5, 64, 0);
+        var voxels = List.of(
+            new RoadLampCompiler.Voxel(support.up(), "minecraft:stone"),
+            new RoadLampCompiler.Voxel(new BlockPos(0, 70, 0), "minecraft:glowstone"));
+        var result = new RoadGenerationResult(10);
+        result.recordPlacementOverride(support, "minecraft:dirt", "minecraft:stone");
+        result.placementLayers.put(support, RoadSolidLayer.SIDEWALK);
+        result.roadLampCandidates.add(new RoadLampPlanner.Candidate(support, RoadSolidLayer.SIDEWALK, voxels));
+        // Junction excludes XZ=(0,0) which only the high arm occupies — foundation is clear.
+        RoadLampPlacementPass.apply(result, Set.of(new ColumnKey(0, 0)), pos -> "minecraft:air");
+        assertEquals(1, result.streetlightCount, "high arm over junction column must not reject whole lamp");
+        assertEquals(2, result.streetlightBlocks.size());
+    }
+
+    @Test
     void aLateConflictRejectsWholeLampAndPreservesUndoBaseline() {
         var support = new BlockPos(2, 64, 2);
         var voxels = RoadLampCompiler.position(RoadLampCompiler.compile(STYLE), support.up(), 1, 0);

@@ -30,7 +30,13 @@ public final class RoadLampPlanner {
     private record Slot(double station, int side) {
     }
 
-    private record Sample(Vec2d center, Vec2d left, double error, ResolvedCrossSection section) {
+    /** Package-visible for LF04 arbitration tests. */
+    record Sample(
+            Vec2d center,
+            Vec2d left,
+            double error,
+            double sectionStation,
+            ResolvedCrossSection section) {
     }
 
     public static void plan(RoadGenerationPipelineContext ctx, RoadGenerationPipelineContext.Host host) {
@@ -58,8 +64,6 @@ public final class RoadLampPlanner {
             null,
             (center, left, y, local, index) -> {
                 if (local + 1e-6 < start || local > end + 1e-6 || local >= length - 1e-6) return;
-                var type = ctx.detection().constructionTypes().get(index);
-                if (type.isStructure() && !(type.isBridgeFamily() && placement.bridgeAllowed())) return;
                 var orientation = orientationAt(orientations, local);
                 // Schedule against seam-invariant physical stations so Move Seam does not reshuffle lamps.
                 double station = crossSections.physicalStationAtGeometryLocal(local);
@@ -67,24 +71,35 @@ public final class RoadLampPlanner {
                     return;
                 }
                 Vec2d roadLeft = orientation != null && !orientation.forward() ? left.multiply(-1) : left;
-                double canonical = crossSections.chainageAtGeometryLocal(local);
+                // LF03/LF04: section ownership uses canonical station; construction gate uses local corridor.
+                double canonical = crossSections.sectionStationAtGeometryLocal(local);
+                if (!Double.isFinite(canonical)) {
+                    canonical = crossSections.chainageAtGeometryLocal(local);
+                }
                 if (!Double.isFinite(canonical)) {
                     return;
                 }
                 var section = crossSections.resolve(canonical);
                 double blockStation = station / scale;
                 switch (placement.sides()) {
-                    case LEFT -> offer(slots, section, center, roadLeft, blockStation, placement.spacing(), 1, 0);
-                    case RIGHT -> offer(slots, section, center, roadLeft, blockStation, placement.spacing(), -1, 0);
+                    case LEFT -> offer(slots, section, center, roadLeft, blockStation, canonical,
+                        placement.spacing(), 1, 0);
+                    case RIGHT -> offer(slots, section, center, roadLeft, blockStation, canonical,
+                        placement.spacing(), -1, 0);
                     case BOTH -> {
-                        offer(slots, section, center, roadLeft, blockStation, placement.spacing(), 1, 0);
-                        offer(slots, section, center, roadLeft, blockStation, placement.spacing(), -1, 0);
+                        offer(slots, section, center, roadLeft, blockStation, canonical,
+                            placement.spacing(), 1, 0);
+                        offer(slots, section, center, roadLeft, blockStation, canonical,
+                            placement.spacing(), -1, 0);
                     }
                     case STAGGERED -> {
-                        offer(slots, section, center, roadLeft, blockStation, placement.spacing(), 1, 0);
-                        offer(slots, section, center, roadLeft, blockStation, placement.spacing(), -1, placement.rightSidePhase());
+                        offer(slots, section, center, roadLeft, blockStation, canonical,
+                            placement.spacing(), 1, 0);
+                        offer(slots, section, center, roadLeft, blockStation, canonical,
+                            placement.spacing(), -1, placement.rightSidePhase());
                     }
-                    case MEDIAN -> offer(slots, section, center, roadLeft, blockStation, placement.spacing(), 0, 0);
+                    case MEDIAN -> offer(slots, section, center, roadLeft, blockStation, canonical,
+                        placement.spacing(), 0, 0);
                 }
             });
         var shape = RoadLampCompiler.compile(placement.style());
@@ -107,7 +122,7 @@ public final class RoadLampPlanner {
     }
 
     private static void offer(Map<Slot, Sample> slots, ResolvedCrossSection section, Vec2d center, Vec2d left,
-                               double station, int spacing, int side, double phase) {
+                               double station, double sectionStation, int spacing, int side, double phase) {
         double scheduled = Math.round((station - phase) / spacing) * (double) spacing + phase;
         if (scheduled < 0.0) {
             return;
@@ -120,9 +135,29 @@ public final class RoadLampPlanner {
         }
         var slot = new Slot(target, side);
         Sample existing = slots.get(slot);
-        if (existing == null || error < existing.error()) {
-            slots.put(slot, new Sample(center, left, error, section));
+        Sample next = new Sample(center, left, error, sectionStation, section);
+        if (existing == null || preferLampSample(next, existing)) {
+            slots.put(slot, next);
         }
+    }
+
+    /**
+     * LF04: nearer sample wins; equal error prefers higher design section station (direction-stable).
+     */
+    static boolean preferLampSample(Sample next, Sample existing) {
+        if (existing == null) {
+            return true;
+        }
+        if (next.error() + 1e-12 < existing.error()) {
+            return true;
+        }
+        if (existing.error() + 1e-12 < next.error()) {
+            return false;
+        }
+        if (Math.abs(next.sectionStation() - existing.sectionStation()) <= 1e-9) {
+            return false;
+        }
+        return next.sectionStation() > existing.sectionStation();
     }
 
     /**
@@ -145,12 +180,28 @@ public final class RoadLampPlanner {
         return switch (side) {
             case 1 -> RoadDimensionUtils.maxLateralOffset(section.carriagewayWidth) + bandWidth - inset;
             case -1 -> RoadDimensionUtils.minLateralOffset(section.carriagewayWidth) - bandWidth + inset;
-            default -> 0;
+            // LF01: median lamps sit on the actual median column span, not geometric center 0.
+            default -> medianLateralOffset(section);
         };
     }
 
+    /** Midpoint of {@code [medianMinLateral, medianMaxLateral]}; {@code 0} when median is absent. */
+    public static int medianLateralOffset(ResolvedCrossSection section) {
+        if (section == null
+                || !section.includeMedian
+                || section.medianMaxLateral < section.medianMinLateral) {
+            return 0;
+        }
+        return (section.medianMinLateral + section.medianMaxLateral) / 2;
+    }
+
     public static RoadSolidLayer supportLayer(ResolvedCrossSection section, int side, int inset) {
-        if (side == 0) return section.includeMedian ? RoadSolidLayer.MEDIAN : null;
+        if (side == 0) {
+            return section.includeMedian
+                    && section.medianMaxLateral >= section.medianMinLateral
+                ? RoadSolidLayer.MEDIAN
+                : null;
+        }
         if (inset >= section.outerBandBlockCount()) return null;
         return section.surfaceBandAtLateral(lateralOffset(section, side, inset))
             .map(ResolvedCrossSection.SurfaceBandSpec::layer)
@@ -194,16 +245,36 @@ public final class RoadLampPlanner {
             xAxis ? 0 : Integer.signum(dz));
         var junction = ctx.request().junctionCorridor();
         var grade = ctx.request().gradeSeparation();
+        var foundationKey = new ColumnKey(column.getX(), column.getZ());
+        // LF03: foundation column local construction mode is authoritative (not whole-segment type).
+        var foundationClearance = ctx.corridorPlan().clearanceCell(foundationKey);
+        if (foundationClearance != null) {
+            var mode = foundationClearance.mode();
+            if (mode == RoadCorridorConstructionMode.TUNNEL
+                    || mode == RoadCorridorConstructionMode.PORTAL
+                    || mode == RoadCorridorConstructionMode.SHELTER) {
+                return null;
+            }
+            if (mode == RoadCorridorConstructionMode.BRIDGE && !placement.bridgeAllowed()) {
+                return null;
+            }
+        }
         for (var voxel : voxels) {
             var pos = voxel.position();
             var voxelColumn = new ColumnKey(pos.getX(), pos.getZ());
             if (pos.getY() < ctx.terrain().worldBottomY() || pos.getY() >= ctx.terrain().worldTopExclusiveY()
                     || !ctx.terrain().isChunkLoaded(pos.getX(), pos.getZ())) return null;
-            if (junction.worldFootprint().clearance().contains(voxelColumn)) return null;
-            var clearance = ctx.corridorPlan().clearanceCell(voxelColumn);
-            if (clearance != null && clearance.mode() != RoadCorridorConstructionMode.OPEN
-                    && !(clearance.mode() == RoadCorridorConstructionMode.BRIDGE && placement.bridgeAllowed())) {
+            // LF05: 2D junction exclusion applies to the foundation column only; overhang arms use 3D caps.
+            boolean foundationColumn = voxelColumn.equals(foundationKey);
+            if (foundationColumn && junction.worldFootprint().clearance().contains(voxelColumn)) {
                 return null;
+            }
+            if (foundationColumn) {
+                var clearance = ctx.corridorPlan().clearanceCell(voxelColumn);
+                if (clearance != null && clearance.mode() != RoadCorridorConstructionMode.OPEN
+                        && !(clearance.mode() == RoadCorridorConstructionMode.BRIDGE && placement.bridgeAllowed())) {
+                    return null;
+                }
             }
             Vec2d voxelPlan = projection.isValid()
                 ? projection.toCanvas(new Vec2d(pos.getX() + 0.5, pos.getZ() + 0.5)) : planPoint;

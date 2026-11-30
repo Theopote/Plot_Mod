@@ -491,6 +491,39 @@ class GuardrailMedianGeometryAcceptanceTest {
     }
 
     @Test
+    void gme01SameSampleDisableMustNotCancelLiveEnableOnSharedWorldColumn() {
+        // Simulate diagonal snap: enable at col 0 and disable at neighboring col map to same key.
+        // Production path uses liveColumns to skip self-tombstones; arbitration alone would drop enable.
+        var enable = new RoadCrossSectionBuilder.MedianColumnCandidate(
+            new Vec2d(0.35, 0.35), 64, 3, "minecraft:stone", 20.0, true);
+        var disable = new RoadCrossSectionBuilder.MedianColumnCandidate(
+            new Vec2d(-0.35, -0.35), 64, 0, null, 20.0, false);
+        assertTrue(
+            RoadCrossSectionBuilder.preferMedianCandidate(disable, enable),
+            "precondition: equal-station disable beats enable in arbitration");
+        // Diagonal road: live enable columns are recorded first; disable for other laterals that
+        // snap into the same BlockPos must be skipped (covered by generateMedianBlocks liveColumns).
+        // Integration: skewed edge keeps median stacks continuous.
+        RoadSystemConfig config = new RoadSystemConfig("gme01-diagonal");
+        config.setIncludeSlopeBatter(false);
+        config.setIncludeShoulder(false);
+        config.setIncludeSidewalk(false);
+        config.setIncludeBikeLane(false);
+        config.setPathSampleDistance(1.0);
+        RoadNetwork network = new RoadNetwork();
+        RoadNode a = network.createNode(new Vec2d(0, 0));
+        RoadNode b = network.createNode(new Vec2d(40, 24));
+        Road road = network.createRoad("diag-median");
+        road.setCrossSection(medianSection(3, CenterLineStyle.DOUBLE_SOLID, true).copy());
+        road.setDesignEntryNodeId(a.getId());
+        network.createEdge(a.getId(), b.getId(), List.of(a.getPosition(), b.getPosition()), road.getId());
+        RoadGenerationResult edge = preview(network, config, new FlatTerrainSampler(64));
+        long median = countLayer(edge, RoadSolidLayer.MEDIAN);
+        assertTrue(median >= 30,
+            "GME01: diagonal road must keep continuous median stacks, got " + median);
+    }
+
+    @Test
     void gmd01PreferMedianDisableBeatsEnableAtEqualStationRegardlessOfOrder() {
         var enable = new RoadCrossSectionBuilder.MedianColumnCandidate(
             new Vec2d(0, 0), 64, 3, "minecraft:stone", 20.0, true);

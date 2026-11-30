@@ -57,6 +57,7 @@ final class RoadLampDesignerWindow extends AbstractRoadFloatingEditor {
     private RoadLampPlacement placementDraft;
     private final RoadLampPreview preview = new RoadLampPreview();
     private RoadLampPlacement contextPlacement;
+    private String contextSectionKey;
     private List<RoadLampCompiler.Voxel> contextScene = List.of();
     private RoadLampStyle compiledStyle;
     private List<RoadLampCompiler.Voxel> compiled = List.of();
@@ -111,6 +112,7 @@ final class RoadLampDesignerWindow extends AbstractRoadFloatingEditor {
 
     private void resetDraft(StreetFurniture furniture) {
         contextPlacement = null;
+        contextSectionKey = null;
         placementDraft = furniture != null ? current(furniture) : null;
         draft = placementDraft != null ? RoadLampDraft.from(placementDraft.style()) : null;
         name.set(draft != null ? localizedStyleName(draft.name()) : "");
@@ -562,9 +564,13 @@ final class RoadLampDesignerWindow extends AbstractRoadFloatingEditor {
             compiledStyle = placement.style();
             compiled = RoadLampCompiler.compile(compiledStyle);
         }
-        if (contextView && !placement.equals(contextPlacement)) {
+        // LF02: refresh when placement OR effective cross-section display params change.
+        String sectionKey = contextSectionCacheKey(section);
+        if (contextView
+                && (!placement.equals(contextPlacement) || !sectionKey.equals(contextSectionKey))) {
             contextScene = sectionScene(section, placement);
             contextPlacement = placement;
+            contextSectionKey = sectionKey;
         }
         var scene = contextView ? contextScene : compiled;
         float height = Math.clamp(ImGui.getContentRegionAvailY() - 36f, 180f, 380f);
@@ -612,7 +618,7 @@ final class RoadLampDesignerWindow extends AbstractRoadFloatingEditor {
                 }
                 case MEDIAN -> {
                     if (section.includeMedian && section.medianMaxLateral >= section.medianMinLateral) {
-                        int medianX = (section.medianMinLateral + section.medianMaxLateral) / 2;
+                        int medianX = RoadLampPlanner.medianLateralOffset(section);
                         scene.addAll(RoadLampCompiler.position(
                             compiled, new BlockPos(medianX, section.medianHeight, z), 1, 0));
                     }
@@ -639,6 +645,23 @@ final class RoadLampDesignerWindow extends AbstractRoadFloatingEditor {
         if (RoadLampPlanner.supportLayer(section, side, placement.inset()) != null && Math.abs(x) <= 48) {
             scene.addAll(RoadLampCompiler.position(compiled, new BlockPos(x, 0, z), -side, 0));
         }
+    }
+
+    /** LF02: stable fingerprint of section params that affect the situational preview. */
+    static String contextSectionCacheKey(ResolvedCrossSection section) {
+        if (section == null) {
+            return "";
+        }
+        return section.carriagewayWidth
+            + "|" + section.includeShoulder + "|" + section.shoulderWidth
+            + "|" + section.includeSidewalk + "|" + section.sidewalkWidth
+            + "|" + section.includeBikeLane + "|" + section.bikeLaneWidth
+            + "|" + section.includeMedian + "|" + section.medianMinLateral
+            + "|" + section.medianMaxLateral + "|" + section.medianHeight
+            + "|" + String.valueOf(section.medianMaterial)
+            + "|" + String.valueOf(section.carriagewayMaterial != null
+                ? section.carriagewayMaterial.getPrimaryMaterial() : null)
+            + "|" + section.centerLineStyle;
     }
 
     private static StreetFurniture furniture(RoadNetwork network, String roadId) {
