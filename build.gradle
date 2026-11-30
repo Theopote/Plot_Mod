@@ -216,12 +216,30 @@ java {
 	targetCompatibility = JavaVersion.VERSION_21
 }
 
+def resolveTestMaxParallelForks() {
+	def fromProp = System.getProperty('plot.test.maxParallelForks')
+	if (fromProp != null && !fromProp.isBlank()) {
+		return Math.max(1, fromProp as Integer)
+	}
+	def fromEnv = System.getenv('PLOT_TEST_MAX_PARALLEL_FORKS')
+	if (fromEnv != null && !fromEnv.isBlank()) {
+		return Math.max(1, fromEnv as Integer)
+	}
+	// Half the cores, capped at 4: GitHub runners are typically 2–4 vCPU; local high-core boxes
+	// would OOM / thrash if every core got a Minecraft-classpath worker JVM.
+	return Math.min(4, Math.max(1, (int) (Runtime.runtime.availableProcessors() / 2)))
+}
+
 tasks.test {
 	useJUnitPlatform {
 		// Performance / scale benchmarks: exclude from default test + CI gate.
 		// Still reachable via ./gradlew benchmarkTest (and --tests filters keep this tag rule).
 		excludeTags 'benchmark'
 	}
+	maxParallelForks = resolveTestMaxParallelForks()
+	// Keep per-worker heap modest so several forks fit beside the Gradle JVM (CI uses -Xmx2G).
+	minHeapSize = '256m'
+	maxHeapSize = '1g'
 	// Phase F：片区基准 D03–D05 可选开启（仅 benchmarkTest / 显式跑该类时有意义）
 	systemProperty "plot.district.benchmark", System.getProperty("plot.district.benchmark", "")
 	// Road Stabilization：N04–N05 可选开启
@@ -234,6 +252,7 @@ tasks.test {
 	// Gradle 9.x 偶发：clean/首跑时 binary/in-progress-results-generic.bin 父目录尚未就绪。
 	doFirst {
 		file("${layout.buildDirectory.get().asFile}/test-results/test/binary").mkdirs()
+		logger.lifecycle("test maxParallelForks=${maxParallelForks}")
 	}
 }
 
