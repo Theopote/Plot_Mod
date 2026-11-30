@@ -131,24 +131,6 @@ public final class RoadGenerationIntegrityValidator {
             unsupportedPavement);
     }
 
-    public static void applyToResult(
-            RoadGenerationResult result,
-            RoadCorridorPlan plan,
-            RoadSolidModel solids,
-            TerrainSampler terrain) {
-        if (result == null) {
-            return;
-        }
-        applyReportToResult(result, validate(plan, solids, terrain));
-    }
-
-    public static void applyPlacementsToResult(
-            RoadGenerationResult result,
-            RoadCorridorPlan plan,
-            TerrainSampler terrain) {
-        applyPlacementsToResult(result, plan, terrain, null);
-    }
-
     public static void applyPlacementsToResult(
             RoadGenerationResult result,
             RoadCorridorPlan plan,
@@ -158,43 +140,6 @@ public final class RoadGenerationIntegrityValidator {
             return;
         }
         applyReportToResult(result, validatePlacements(plan, result, terrain, host));
-    }
-
-    /** 测试诊断：列出未清除的妨碍体坐标。 */
-    static List<String> describeUnclearedPlacements(
-            RoadCorridorPlan plan,
-            RoadGenerationResult result,
-            TerrainSampler terrain,
-            RoadCorridorPlanBuilder.PlanHost host) {
-        if (plan == null || result == null || terrain == null) {
-            return List.of();
-        }
-        PlacementIndex index = PlacementIndex.from(result);
-        List<String> lines = new ArrayList<>();
-        for (var entry : plan.clearanceEntries()) {
-            ColumnKey key = entry.getKey();
-            ClearanceCell cell = entry.getValue();
-            if (cell.mode() == RoadCorridorConstructionMode.TUNNEL) {
-                continue;
-            }
-            if (!terrain.isChunkLoaded(key.worldX(), key.worldZ())) {
-                continue;
-            }
-            for (int y : clearanceYsToValidate(plan, key, cell, host)) {
-                RoadBlockExpectation expectation = RoadBlockExpectation.clearance(key, y);
-                if (!RoadCorridorClearancePass.hasObstruction(terrain, key.worldX(), y, key.worldZ())) {
-                    continue;
-                }
-                if (!index.expectationResolved(expectation)) {
-                    BlockPos pos = columnPos(key, y);
-                    lines.add(pos + " mode=" + cell.mode() + " type=" + cell.constructionType()
-                        + " designY=" + cell.designSurfaceY() + " clearTop=" + cell.clearTopY()
-                        + " placed=" + result.placementRecords.getOrDefault(pos, null)
-                        + " layer=" + result.placementLayers.get(pos));
-                }
-            }
-        }
-        return lines;
     }
 
     public static void applyReportToResult(RoadGenerationResult result, IntegrityReport report) {
@@ -483,13 +428,6 @@ public final class RoadGenerationIntegrityValidator {
     private static int countUnclearedObstructions(
             RoadCorridorPlan plan,
             SolidIndex index,
-            TerrainSampler terrain) {
-        return countUnclearedObstructions(plan, index, terrain, null);
-    }
-
-    private static int countUnclearedObstructions(
-            RoadCorridorPlan plan,
-            PlacementIndex index,
             TerrainSampler terrain) {
         return countUnclearedObstructions(plan, index, terrain, null);
     }

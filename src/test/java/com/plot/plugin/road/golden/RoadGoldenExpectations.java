@@ -40,15 +40,16 @@ public final class RoadGoldenExpectations {
     public static final RoadGoldenMetrics R07 = new RoadGoldenMetrics(
         188, 28, 40, 0, 0, 42, 0, 40, 28, 228, 0, 0, List.of());
 
-    // Bridge/tunnel：行车道宽改为车道驱动打包后，桥面/支撑块数随派生半宽收敛。
+    // GM02：桥面承重层改按 bridgeDeckWidth（含外侧条带）铺装；护栏落在最外侧铺装列。
     public static final RoadGoldenMetrics R08 = new RoadGoldenMetrics(
-        217, 0, 7470, 0, 92, 1604, 0, 7470, 0, 1913, 1, 2, List.of());
+        217, 0, 7470, 0, 120, 1604, 0, 7470, 0, 1941, 1, 2, List.of());
 
     public static final RoadGoldenMetrics R09 = new RoadGoldenMetrics(
         406, 0, 4892, 0, 0, 2252, 0, 4892, 0, 2658, 0, 1, List.of());
 
+    // GM02：跨水桥承重层/护栏同口径扩宽。
     public static final RoadGoldenMetrics R10 = new RoadGoldenMetrics(
-        217, 0, 0, 0, 248, 0, 0, 0, 0, 465, 1, 0, List.of());
+        217, 0, 0, 0, 304, 0, 0, 0, 0, 521, 1, 0, List.of());
 
     // 立交：固定世界端点容差后桥面体素数略减（不再随长线段 5% 外扩进口投影）。
     public static final RoadGoldenMetrics R11 = new RoadGoldenMetrics(
