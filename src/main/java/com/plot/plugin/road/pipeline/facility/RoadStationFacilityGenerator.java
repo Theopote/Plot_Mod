@@ -2,10 +2,12 @@ package com.plot.plugin.road.pipeline.facility;
 
 import com.plot.api.geometry.Vec2d;
 import com.plot.api.world.ICoordinateService;
+import com.plot.core.command.BlockRecord;
 import com.plot.core.terrain.TerrainSampler;
 import com.plot.plugin.road.RoadConstructionType;
 import com.plot.plugin.road.RoadDimensionUtils;
 import com.plot.plugin.road.model.Road;
+import com.plot.plugin.road.model.facility.RoadFacilityKind;
 import com.plot.plugin.road.model.facility.RoadFacilitySide;
 import com.plot.plugin.road.model.facility.StationFacilityRun;
 import com.plot.plugin.road.model.facility.StationFacilityResolver;
@@ -16,6 +18,7 @@ import com.plot.plugin.road.pipeline.RoadPathStationSampler;
 import com.plot.plugin.road.pipeline.StationFacilityBuildContext;
 import com.plot.plugin.road.pipeline.construction.RoadConstructionClassifier;
 import com.plot.plugin.road.pipeline.corridor.ClearanceCell;
+import com.plot.plugin.road.pipeline.corridor.ClearancePurpose;
 import com.plot.plugin.road.pipeline.corridor.ColumnKey;
 import com.plot.plugin.road.pipeline.corridor.RoadCorridorConstructionMode;
 import com.plot.plugin.road.pipeline.corridor.RoadCorridorPlan;
@@ -26,15 +29,19 @@ import com.plot.plugin.road.pipeline.profile.BuildHeightProfile;
 import com.plot.plugin.road.pipeline.profile.DesignElevationSource;
 import com.plot.plugin.road.pipeline.profile.SegmentHeightInfo;
 import com.plot.plugin.road.solid.RoadGenerationResult;
+import com.plot.plugin.road.solid.RoadPlacementRecorder;
 import com.plot.plugin.road.solid.RoadSolidLayer;
+import com.plot.plugin.road.solid.RoadSolidMaterialPriority;
 import com.plot.plugin.road.solid.RoadSolidModel;
 import com.plot.plugin.road.solid.RoadSolidPrimitive;
 import com.plot.plugin.road.solid.RoadVoxelRasterizer;
 import net.minecraft.util.math.BlockPos;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeSet;
 
 /**
@@ -57,13 +64,11 @@ public final class RoadStationFacilityGenerator {
 
         List<RoadConstructionType> constructionTypes =
             ctx.detection() != null ? ctx.detection().constructionTypes() : null;
-        // LFD01: build one local support index for this facility pass (no per-candidate full scans).
-        StructuralSupportIndex supportIndex = StructuralSupportIndex.build(
-            ctx.solids(),
-            ctx.result(),
-            host.coordinateTransformer());
-        StructuralSupportLookup supportLookup = (planPoint, elevation) ->
-            supportIndex.hasSupport(planPoint, elevation, host::canvasToBlockPos);
+        // LFE01: retaining walls only — skip unused index for guardrail-only / no-wall edges.
+        StructuralSupportLookup supportLookup = needsRetainingWallSupport(stationContext)
+            ? lazySupportLookup(
+                ctx.solids(), ctx.result(), host.coordinateTransformer(), host::canvasToBlockPos)
+            : null;
         generateAlongStations(
             ctx.solids(),
             ctx.segments(),
@@ -565,6 +570,10 @@ public final class RoadStationFacilityGenerator {
         if (supportLookup != null && supportLookup.hasSupport(planPoint, supportY)) {
             return true;
         }
+        // LFE02: planned clearance / losing fill must not fall back to raw terrain.
+        if (supportLookup != null && supportLookup.isCleared(planPoint, supportY)) {
+            return false;
+        }
         // Natural land: solid terrain top exactly at supportY.
         if (terrain != null && terrain.sampleSurfaceY(planPoint) == supportY) {
             if (columnResolver != null) {
@@ -576,6 +585,58 @@ public final class RoadStationFacilityGenerator {
         }
         // Pure geometry harness without terrain/corridor.
         return terrain == null && corridorPlan == null;
+    }
+
+    /** True when this edge has at least one retaining-wall facility run overlapping it. */
+    static boolean needsRetainingWallSupport(StationFacilityBuildContext stationContext) {
+        if (stationContext == null || stationContext.road() == null) {
+            return false;
+        }
+        if (stationContext.network() != null && stationContext.edgeId() != null) {
+            var edge = stationContext.network().getEdge(stationContext.edgeId());
+            if (edge != null) {
+                return StationFacilityResolver.activeOnEdge(
+                        stationContext.network(), stationContext.road(), edge)
+                    .stream()
+                    .anyMatch(run -> run.getKind() == RoadFacilityKind.RETAINING_WALL);
+            }
+        }
+        double roadEnd = stationContext.roadEndStation();
+        double start = stationContext.segmentStartStation();
+        double end = stationContext.oriented() != null
+            ? stationContext.oriented().endStation()
+            : roadEnd;
+        return StationFacilityResolver.activeInRange(stationContext.road(), start, end, roadEnd)
+            .stream()
+            .anyMatch(run -> run.getKind() == RoadFacilityKind.RETAINING_WALL);
+    }
+
+    /** LFE01: build the index at most once, and only on the first support query. */
+    static StructuralSupportLookup lazySupportLookup(
+            RoadSolidModel solids,
+            RoadGenerationResult result,
+            ICoordinateService coordinates,
+            ColumnResolver columnResolver) {
+        return new StructuralSupportLookup() {
+            private StructuralSupportIndex index;
+
+            private StructuralSupportIndex index() {
+                if (index == null) {
+                    index = StructuralSupportIndex.build(solids, result, coordinates);
+                }
+                return index;
+            }
+
+            @Override
+            public boolean hasSupport(Vec2d planPoint, int elevation) {
+                return index().hasSupport(planPoint, elevation, columnResolver);
+            }
+
+            @Override
+            public boolean isCleared(Vec2d planPoint, int elevation) {
+                return index().isCleared(planPoint, elevation, columnResolver);
+            }
+        };
     }
 
     /** Prefer {@link StructuralSupportIndex#build} in production; kept for focused unit tests. */
@@ -650,15 +711,21 @@ public final class RoadStationFacilityGenerator {
     }
 
     /**
-     * LFD01/LFD02: one-shot index of effective structural support cells for a facility pass.
-     * Combines current solids with overflow-flushed placement records; rejects air/fluid materials.
+     * LFD01/LFE02: one-shot index of effective structural support cells for a facility pass.
+     * Applies the same placement competition as {@link RoadPlacementRecorder} so clearance air
+     * can defeat lower-priority fill before support evidence is published.
      */
     static final class StructuralSupportIndex {
         private final Map<BlockPos, String> materials;
+        private final Set<BlockPos> cleared;
         private final int primitiveScanCount;
 
-        private StructuralSupportIndex(Map<BlockPos, String> materials, int primitiveScanCount) {
+        private StructuralSupportIndex(
+                Map<BlockPos, String> materials,
+                Set<BlockPos> cleared,
+                int primitiveScanCount) {
             this.materials = materials;
+            this.cleared = cleared;
             this.primitiveScanCount = primitiveScanCount;
         }
 
@@ -666,30 +733,46 @@ public final class RoadStationFacilityGenerator {
                 RoadSolidModel solids,
                 RoadGenerationResult result,
                 ICoordinateService coordinates) {
-            Map<BlockPos, String> materials = new HashMap<>();
+            Map<BlockPos, BlockRecord> records = new HashMap<>();
+            Map<BlockPos, RoadSolidLayer> layers = new HashMap<>();
+            Map<BlockPos, Integer> materialPriorities = new HashMap<>();
+            Map<BlockPos, ClearancePurpose> purposes = new HashMap<>();
             int scanned = 0;
-            if (result != null) {
-                if (result.placementLayers != null) {
-                    for (var entry : result.placementLayers.entrySet()) {
-                        if (!isFillSupportLayer(entry.getValue())) {
-                            continue;
-                        }
-                        BlockPos pos = entry.getKey();
-                        var record = result.placementRecords != null
-                            ? result.placementRecords.get(pos) : null;
-                        String material = record != null ? record.newBlockId : null;
-                        if (!isValidSupportMaterial(material)) {
-                            continue;
-                        }
-                        materials.put(pos.toImmutable(), material);
+            if (result != null && result.placementRecords != null) {
+                for (var entry : result.placementRecords.entrySet()) {
+                    BlockPos pos = entry.getKey();
+                    BlockRecord record = entry.getValue();
+                    if (record == null || record.newBlockId == null) {
+                        continue;
                     }
+                    RoadSolidLayer layer = result.placementLayers != null
+                        ? result.placementLayers.get(pos) : null;
+                    if (layer == null) {
+                        continue;
+                    }
+                    int materialPriority = result.placementMaterialPriorities != null
+                        ? result.placementMaterialPriorities.getOrDefault(
+                            pos, RoadSolidMaterialPriority.DEFAULT)
+                        : RoadSolidMaterialPriority.DEFAULT;
+                    ClearancePurpose purpose = result.placementClearancePurposes != null
+                        ? result.placementClearancePurposes.get(pos) : null;
+                    RoadPlacementRecorder.recordByLayerPriority(
+                        records,
+                        layers,
+                        materialPriorities,
+                        purposes,
+                        pos,
+                        record.previousBlockId,
+                        record.newBlockId,
+                        layer,
+                        materialPriority,
+                        purpose);
                 }
             }
             if (solids != null) {
                 for (RoadSolidPrimitive primitive : solids.primitives()) {
                     scanned++;
-                    if (!isFillSupportLayer(primitive.layer())
-                            || !isValidSupportMaterial(primitive.materialId())) {
+                    if (primitive == null || primitive.materialId() == null || primitive.layer() == null) {
                         continue;
                     }
                     BlockPos pos = coordinates != null
@@ -699,23 +782,62 @@ public final class RoadStationFacilityGenerator {
                             (int) Math.round(primitive.planPoint().x),
                             primitive.elevation(),
                             (int) Math.round(primitive.planPoint().y));
-                    materials.put(pos.toImmutable(), primitive.materialId());
+                    RoadPlacementRecorder.recordByLayerPriority(
+                        records,
+                        layers,
+                        materialPriorities,
+                        purposes,
+                        pos,
+                        null,
+                        primitive.materialId(),
+                        primitive.layer(),
+                        primitive.materialPriority(),
+                        null);
                 }
             }
-            return new StructuralSupportIndex(Map.copyOf(materials), scanned);
+            Map<BlockPos, String> materials = new HashMap<>();
+            Set<BlockPos> cleared = new HashSet<>();
+            for (var entry : layers.entrySet()) {
+                BlockPos pos = entry.getKey().toImmutable();
+                BlockRecord record = records.get(entry.getKey());
+                String material = record != null ? record.newBlockId : null;
+                if (!isValidSupportMaterial(material)) {
+                    cleared.add(pos);
+                    continue;
+                }
+                if (isFillSupportLayer(entry.getValue())) {
+                    materials.put(pos, material);
+                }
+            }
+            return new StructuralSupportIndex(
+                Map.copyOf(materials), Set.copyOf(cleared), scanned);
         }
 
         boolean hasSupport(Vec2d planPoint, int elevation, ColumnResolver columnResolver) {
+            BlockPos key = supportKey(planPoint, elevation, columnResolver);
+            return key != null && materials.containsKey(key);
+        }
+
+        boolean isCleared(Vec2d planPoint, int elevation, ColumnResolver columnResolver) {
+            BlockPos key = supportKey(planPoint, elevation, columnResolver);
+            return key != null && cleared.contains(key);
+        }
+
+        private static BlockPos supportKey(
+                Vec2d planPoint, int elevation, ColumnResolver columnResolver) {
             if (planPoint == null || columnResolver == null) {
-                return false;
+                return null;
             }
             BlockPos column = columnResolver.canvasToBlockPos(planPoint);
-            return materials.containsKey(
-                new BlockPos(column.getX(), elevation, column.getZ()));
+            return new BlockPos(column.getX(), elevation, column.getZ());
         }
 
         int size() {
             return materials.size();
+        }
+
+        int clearedSize() {
+            return cleared.size();
         }
 
         int primitiveScanCount() {
@@ -803,9 +925,13 @@ public final class RoadStationFacilityGenerator {
         BlockPos canvasToBlockPos(Vec2d canvasPos);
     }
 
-    @FunctionalInterface
     interface StructuralSupportLookup {
         boolean hasSupport(Vec2d planPoint, int elevation);
+
+        /** Planned air/fluid (or other non-support) winner at this cell — do not use raw terrain. */
+        default boolean isCleared(Vec2d planPoint, int elevation) {
+            return false;
+        }
     }
 
     @FunctionalInterface

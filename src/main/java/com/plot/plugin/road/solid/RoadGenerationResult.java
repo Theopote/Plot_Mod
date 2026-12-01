@@ -138,6 +138,10 @@ public class RoadGenerationResult {
     public int railUnsupportedCount;
     /** 生成记录未覆盖轨下格（世界可能已有支撑）的铁轨数。 */
     public int railSupportUnknownCount;
+    /** 按实际轨向连接得到的连通分量数。 */
+    public int railComponentCount;
+    /** 端点相对、中间空一格的短缺口数。 */
+    public int railShortGapCount;
     /**
      * 可选：生成阶段写入的期望贯通轴线（世界 BlockPos → {@link com.plot.plugin.road.pipeline.marking.RoadRailShapeResolver.AxisHint}）。
      */
@@ -424,6 +428,8 @@ public class RoadGenerationResult {
         railShapeDiscontinuityCount += source.railShapeDiscontinuityCount;
         railUnsupportedCount += source.railUnsupportedCount;
         railSupportUnknownCount += source.railSupportUnknownCount;
+        railComponentCount += source.railComponentCount;
+        railShortGapCount += source.railShortGapCount;
         railAxisHints.putAll(source.railAxisHints);
         pathLength += source.pathLength;
         constructionTypes.addAll(source.constructionTypes);

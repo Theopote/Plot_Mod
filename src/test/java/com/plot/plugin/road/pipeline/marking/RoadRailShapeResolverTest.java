@@ -96,6 +96,25 @@ class RoadRailShapeResolverTest {
             RoadRailShapeResolver.SHAPE_NORTH_SOUTH,
             RoadRailShapeResolver.Cardinal.EAST,
             RoadRailShapeResolver.SHAPE_EAST_WEST));
+        assertFalse(RoadRailShapeResolver.mutuallyConnected(
+            RoadRailShapeResolver.SHAPE_EAST_WEST,
+            RoadRailShapeResolver.Cardinal.EAST,
+            RoadRailShapeResolver.SHAPE_EAST_WEST,
+            1),
+            "flat rails must not connect across a height step");
+        assertTrue(RoadRailShapeResolver.mutuallyConnected(
+            RoadRailShapeResolver.SHAPE_ASCENDING_EAST,
+            RoadRailShapeResolver.Cardinal.EAST,
+            RoadRailShapeResolver.SHAPE_EAST_WEST,
+            1));
+    }
+
+    @Test
+    void isRailBlockIdRejectsNameOnlyMatches() {
+        assertTrue(RoadRailShapeResolver.isRailBlockId("minecraft:rail"));
+        assertTrue(RoadRailShapeResolver.isRailBlockId("minecraft:powered_rail"));
+        assertFalse(RoadRailShapeResolver.isRailBlockId("minecraft:railroad_crossing"));
+        assertFalse(RoadRailShapeResolver.isRailBlockId("minecraft:white_concrete"));
     }
 
     @Test

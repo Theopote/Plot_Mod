@@ -7,7 +7,9 @@ import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.FallingBlock;
+import net.minecraft.block.LadderBlock;
 import net.minecraft.block.SlabBlock;
+import net.minecraft.block.VineBlock;
 import net.minecraft.registry.Registries;
 import net.minecraft.state.property.Properties;
 import net.minecraft.util.Identifier;
@@ -47,7 +49,9 @@ public final class RoadLampMaterialSafety {
         "minecraft:rail",
         "minecraft:powered_rail",
         "minecraft:detector_rail",
-        "minecraft:activator_rail");
+        "minecraft:activator_rail",
+        "minecraft:ladder",
+        "minecraft:vine");
 
     private static final Set<String> STRUCTURAL_GLOW = Set.of(
         "minecraft:sea_lantern",
@@ -73,13 +77,16 @@ public final class RoadLampMaterialSafety {
         if (STATIC_DENY.contains(id) || RoadConstructionMaterialPolicy.isGravityUnsafe(id)) {
             return false;
         }
-        if (looksNonStructural(id)) {
+        if (looksNonStructural(id) || looksAttachmentDependent(id)) {
             return false;
         }
         try {
+            if (!registryAvailable()) {
+                return BlockStateValidator.isValid(BlockSpec.of(id)) && isStructurallyPlausible(id);
+            }
             return isAllowedWithRegistry(id, slot);
         } catch (Throwable ignored) {
-            return BlockStateValidator.isValid(BlockSpec.of(id)) && isStructurallyPlausible(id, slot);
+            return BlockStateValidator.isValid(BlockSpec.of(id)) && isStructurallyPlausible(id);
         }
     }
 
@@ -89,7 +96,7 @@ public final class RoadLampMaterialSafety {
 
     private static boolean isAllowedSlab(String id) {
         if (STATIC_DENY.contains(id) || RoadConstructionMaterialPolicy.isGravityUnsafe(id)
-                || looksNonStructural(id)) {
+                || looksNonStructural(id) || looksAttachmentDependent(id)) {
             return false;
         }
         String top = id + "[type=top]";
@@ -126,26 +133,61 @@ public final class RoadLampMaterialSafety {
         if (block instanceof FallingBlock) {
             return false;
         }
+        if (isAttachmentDependent(block) || looksAttachmentDependent(id)) {
+            return false;
+        }
         if (isFenceLike(id) || isWallLike(id) || isGlassLike(id) || STRUCTURAL_GLOW.contains(id)) {
             return true;
         }
-        if (slot == Slot.TRIM) {
-            // Decorative full-ish blocks only — rails/plants already denied above.
-            return state.isOpaque() || isStructurallyPlausible(id, slot);
-        }
-        // Pole/beam: opaque solids, or other stable structural blocks (not render-opacity alone).
-        return state.isOpaque() || isStructurallyPlausible(id, slot);
+        // LFE03: stable full blocks only — no default-allow for non-opaque leftovers.
+        return state.isOpaque();
     }
 
-    private static boolean isStructurallyPlausible(String id, Slot slot) {
+    /**
+     * Registry-unavailable fallback: allow known structural families and common full blocks only.
+     * Never default-allow arbitrary leftover ids (ladders, doors, etc.).
+     */
+    private static boolean isStructurallyPlausible(String id) {
         if (isFenceLike(id) || isWallLike(id) || isGlassLike(id) || STRUCTURAL_GLOW.contains(id)) {
             return true;
         }
-        if (slot == Slot.TRIM) {
-            return !id.contains("rail");
+        return looksStableFullBlock(id);
+    }
+
+    private static boolean looksStableFullBlock(String id) {
+        if (id.contains("slab") || id.contains("stairs") || id.contains("pane")
+                || id.contains("door") || id.contains("trapdoor") || id.contains("fence_gate")) {
+            return false;
         }
-        // Without registry: allow common solid construction ids; reject attachment fluff.
-        return !looksNonStructural(id) && !id.contains("rail");
+        return id.contains("stone")
+            || id.contains("brick")
+            || id.contains("deepslate")
+            || id.contains("planks")
+            || id.contains("_wood")
+            || id.contains("_log")
+            || id.contains("copper")
+            || id.contains("concrete")
+            || id.contains("terracotta")
+            || id.contains("prismarine")
+            || id.contains("quartz")
+            || id.contains("blackstone")
+            || id.contains("basalt")
+            || id.contains("nether")
+            || id.contains("purpur")
+            || id.contains("andesite")
+            || id.contains("diorite")
+            || id.contains("granite")
+            || id.endsWith("_block")
+            || id.equals("minecraft:obsidian")
+            || id.equals("minecraft:crying_obsidian");
+    }
+
+    private static boolean registryAvailable() {
+        try {
+            return Registries.BLOCK.get(Identifier.of("minecraft:stone")) == Blocks.STONE;
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     private static boolean isFenceLike(String id) {
@@ -160,6 +202,27 @@ public final class RoadLampMaterialSafety {
 
     private static boolean isGlassLike(String id) {
         return id.contains("glass");
+    }
+
+    private static boolean isAttachmentDependent(Block block) {
+        return block instanceof LadderBlock || block instanceof VineBlock;
+    }
+
+    private static boolean looksAttachmentDependent(String id) {
+        if (STRUCTURAL_GLOW.contains(id) || isGlassLike(id) || isFenceLike(id) || isWallLike(id)) {
+            return false;
+        }
+        return id.contains("ladder")
+            || id.contains("vine")
+            || id.contains("lantern")
+            || id.contains("chain")
+            || id.contains("pointed_dripstone")
+            || id.contains("hanging_roots")
+            || id.contains("coral")
+            || id.endsWith("_door")
+            || id.endsWith("_trapdoor")
+            || id.endsWith("_gate")
+            || id.contains("fence_gate");
     }
 
     private static boolean looksNonStructural(String id) {

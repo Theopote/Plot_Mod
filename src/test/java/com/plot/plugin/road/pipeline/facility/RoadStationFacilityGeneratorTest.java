@@ -189,6 +189,38 @@ class RoadStationFacilityGeneratorTest {
             new net.minecraft.util.math.BlockPos(
                 (int) Math.round(point.x), 0, (int) Math.round(point.y));
         assertFalse(index.hasSupport(new Vec2d(0, 3), 71, columns));
+        assertTrue(index.isCleared(new Vec2d(0, 3), 71, columns));
+    }
+
+    @Test
+    void lfe02TunnelClearanceBeatsSubgradeFillInSupportIndex() {
+        RoadSolidModel solids = new RoadSolidModel();
+        solids.add(new Vec2d(0, 3), 71, RoadSolidLayer.SUBGRADE, "minecraft:dirt");
+        solids.add(new Vec2d(0, 3), 71, RoadSolidLayer.TUNNEL, "minecraft:air");
+        var index = RoadStationFacilityGenerator.StructuralSupportIndex.build(solids, null, null);
+        RoadStationFacilityGenerator.ColumnResolver columns = point ->
+            new net.minecraft.util.math.BlockPos(
+                (int) Math.round(point.x), 0, (int) Math.round(point.y));
+        assertFalse(index.hasSupport(new Vec2d(0, 3), 71, columns),
+            "TUNNEL air must defeat SUBGRADE dirt under placement competition");
+        assertTrue(index.isCleared(new Vec2d(0, 3), 71, columns));
+    }
+
+    @Test
+    void lfe01NeedsRetainingWallSupportOnlyForWallRuns() {
+        Road road = new Road("r1");
+        road.setStationFacilities(new RoadStationFacilities(List.of(
+            StationFacilityRun.of(0.0, 10.0, RoadFacilityKind.GUARDRAIL, RoadFacilitySide.LEFT))));
+        OrientedRoadSegment oriented = new OrientedRoadSegment("e1", true, "n0", "n1", 0.0, 10.0);
+        var ctx = new com.plot.plugin.road.pipeline.StationFacilityBuildContext(null, road, oriented);
+        assertFalse(RoadStationFacilityGenerator.needsRetainingWallSupport(ctx));
+
+        road.setStationFacilities(new RoadStationFacilities(List.of(
+            StationFacilityRun.of(0.0, 10.0, RoadFacilityKind.GUARDRAIL, RoadFacilitySide.LEFT),
+            new StationFacilityRun(
+                0.0, 10.0, RoadFacilityKind.RETAINING_WALL, RoadFacilitySide.RIGHT, null, 2.0))));
+        assertTrue(RoadStationFacilityGenerator.needsRetainingWallSupport(
+            new com.plot.plugin.road.pipeline.StationFacilityBuildContext(null, road, oriented)));
     }
 
     @Test

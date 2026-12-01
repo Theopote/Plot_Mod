@@ -162,6 +162,12 @@ class RoadLampCompilerTest {
             "minecraft:rail", RoadLampMaterialSafety.Slot.TRIM));
         assertFalse(RoadLampMaterialSafety.isAllowed(
             "minecraft:rail", RoadLampMaterialSafety.Slot.POLE));
+        assertFalse(RoadLampMaterialSafety.isAllowed(
+            "minecraft:ladder", RoadLampMaterialSafety.Slot.POLE));
+        assertFalse(RoadLampMaterialSafety.isAllowed(
+            "minecraft:ladder", RoadLampMaterialSafety.Slot.BEAM));
+        assertFalse(RoadLampMaterialSafety.isAllowed(
+            "minecraft:oak_door", RoadLampMaterialSafety.Slot.TRIM));
     }
 
     @Test

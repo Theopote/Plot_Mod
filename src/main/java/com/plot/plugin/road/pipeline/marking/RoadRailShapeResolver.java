@@ -79,11 +79,11 @@ public final class RoadRailShapeResolver {
             return false;
         }
         String id = BlockSpec.parse(blockIdOrSpec).blockId().toLowerCase(Locale.ROOT);
+        // RL07: exact vanilla rail families only — do not accept arbitrary "*rail*" names.
         return id.equals("minecraft:rail")
             || id.equals("minecraft:powered_rail")
             || id.equals("minecraft:detector_rail")
-            || id.equals("minecraft:activator_rail")
-            || id.endsWith("_rail");
+            || id.equals("minecraft:activator_rail");
     }
 
     public static String baseRailId(String materialOrSpec) {
@@ -241,10 +241,49 @@ public final class RoadRailShapeResolver {
 
     /** A→B 方向上两格 shape 是否互相伸出端点。 */
     public static boolean mutuallyConnected(String shapeA, Cardinal fromAtoB, String shapeB) {
+        return mutuallyConnected(shapeA, fromAtoB, shapeB, 0);
+    }
+
+    /**
+     * RL08: 水平轨不得仅凭朝向通过跨高度连接；{@code deltaY} 为 B 相对 A 的高差。
+     */
+    public static boolean mutuallyConnected(
+            String shapeA, Cardinal fromAtoB, String shapeB, int deltaY) {
         if (fromAtoB == null) {
             return false;
         }
-        return connectsToward(shapeA, fromAtoB) && connectsToward(shapeB, fromAtoB.opposite());
+        if (!connectsToward(shapeA, fromAtoB) || !connectsToward(shapeB, fromAtoB.opposite())) {
+            return false;
+        }
+        if (deltaY == 0) {
+            return true;
+        }
+        if (Math.abs(deltaY) != 1) {
+            return false;
+        }
+        // Lower cell must ascend toward the higher neighbor.
+        if (deltaY > 0) {
+            return isAscendingToward(shapeA, fromAtoB);
+        }
+        return isAscendingToward(shapeB, fromAtoB.opposite());
+    }
+
+    public static boolean isAscendingShape(String shapeOrSpec) {
+        String shape = shapeOf(shapeOrSpec);
+        return shape.startsWith("ascending_");
+    }
+
+    private static boolean isAscendingToward(String shapeOrSpec, Cardinal dir) {
+        if (dir == null) {
+            return false;
+        }
+        return switch (shapeOf(shapeOrSpec)) {
+            case SHAPE_ASCENDING_NORTH -> dir == Cardinal.NORTH;
+            case SHAPE_ASCENDING_SOUTH -> dir == Cardinal.SOUTH;
+            case SHAPE_ASCENDING_EAST -> dir == Cardinal.EAST;
+            case SHAPE_ASCENDING_WEST -> dir == Cardinal.WEST;
+            default -> false;
+        };
     }
 
     public static String shapeOf(String shapeOrSpec) {

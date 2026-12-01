@@ -124,6 +124,14 @@ public final class RoadLampGameTest {
         var lamp = RoadLampCompiler.position(RoadLampCompiler.compile(style), base, 1, 0);
         test.assertTrue(RoadLampCompiler.compiledHeadCount(lamp) == 4,
             Text.literal("expected 4 fixtures for twin+inward+outward"));
+        // LFE06: compiled result must retain custom pole/beam materials, not theme fallbacks.
+        long andesite = lamp.stream().filter(v -> v.block().contains("polished_andesite")).count();
+        long glass = lamp.stream().filter(v -> v.block().contains("glass")).count();
+        test.assertTrue(andesite > 0, Text.literal("expected polished_andesite pole voxels"));
+        test.assertTrue(glass > 0, Text.literal("expected glass beam voxels"));
+        boolean hangingLantern = lamp.stream().anyMatch(v ->
+            v.fixture() && v.block().contains("lantern") && v.block().contains("hanging=true"));
+        test.assertTrue(hangingLantern, Text.literal("expected hanging lantern fixture state"));
         Map<BlockPos, BlockArgumentParser.BlockResult> expected = new LinkedHashMap<>();
         for (var voxel : lamp) {
             var parsed = BlockArgumentParser.block(registry, voxel.block(), false);

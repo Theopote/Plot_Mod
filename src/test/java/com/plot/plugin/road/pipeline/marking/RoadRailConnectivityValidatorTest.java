@@ -89,6 +89,53 @@ class RoadRailConnectivityValidatorTest {
         assertFalse(report.hasIssues());
     }
 
+    @Test
+    void waterAndRailBelowAreNotValidSupport() {
+        RoadGenerationResult result = new RoadGenerationResult(0);
+        place(result, 0, 64, 0, "minecraft:water");
+        place(result, 1, 64, 0, "minecraft:rail");
+        place(result, 0, 65, 0, "minecraft:rail");
+        place(result, 1, 65, 0, "minecraft:rail");
+        RoadRailPlacementPass.apply(result);
+
+        var report = RoadRailConnectivityValidator.validate(result);
+        assertEquals(2, report.unsupportedRails());
+        assertTrue(report.hasIssues());
+    }
+
+    @Test
+    void twoSegmentsWithOneCellGapCountShortGapAndComponents() {
+        RoadGenerationResult result = new RoadGenerationResult(0);
+        for (int x = 0; x <= 2; x++) {
+            place(result, x, 64, 0, "minecraft:oak_planks");
+            place(result, x, 65, 0, "minecraft:rail");
+        }
+        for (int x = 4; x <= 6; x++) {
+            place(result, x, 64, 0, "minecraft:oak_planks");
+            place(result, x, 65, 0, "minecraft:rail");
+        }
+        RoadRailPlacementPass.apply(result);
+
+        var report = RoadRailConnectivityValidator.validate(result);
+        assertEquals(0, report.orphanRails());
+        assertEquals(2, report.componentCount());
+        assertTrue(report.shortGaps() >= 1, "gap at x=3 should be detected, gaps=" + report.shortGaps());
+        assertTrue(report.hasIssues());
+    }
+
+    @Test
+    void flatRailsAcrossHeightDoNotCountAsConnected() {
+        RoadGenerationResult result = new RoadGenerationResult(0);
+        place(result, 0, 64, 0, "minecraft:oak_planks");
+        place(result, 1, 65, 0, "minecraft:oak_planks");
+        place(result, 0, 65, 0, "minecraft:rail[shape=east_west]");
+        place(result, 1, 66, 0, "minecraft:rail[shape=east_west]");
+
+        var report = RoadRailConnectivityValidator.validate(result);
+        assertTrue(report.shapeDiscontinuities() >= 1 || report.componentCount() >= 2,
+            "flat rails at different heights must not pass slope connection");
+    }
+
     private static void place(RoadGenerationResult result, int x, int y, int z, String blockId) {
         BlockPos pos = new BlockPos(x, y, z);
         result.placementRecords.put(pos, new BlockRecord(pos, "minecraft:air", blockId));

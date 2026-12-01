@@ -7,18 +7,22 @@ import net.minecraft.util.math.BlockPos;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Queue;
 import java.util.Set;
 
 /**
  * 装饰性铁路交汇的轻量连通校验。
  * <ul>
  *   <li>孤立轨格：无四邻占用</li>
- *   <li>轨向不连续：邻格存在但 shape 未双向伸出</li>
- *   <li>已确认缺支撑：生成记录中下方为空气</li>
+ *   <li>轨向不连续：邻格存在但 shape 未双向伸出（含高差/ascending）</li>
+ *   <li>已确认缺支撑：生成记录中下方为空气/流体/植物/铁轨等非法道床</li>
  *   <li>支撑信息不足：生成记录未覆盖下方格（世界可能已有实体）</li>
+ *   <li>连通分量与短缺口：局部正确但整条运行线断裂</li>
  * </ul>
  */
 public final class RoadRailConnectivityValidator {
@@ -32,17 +36,20 @@ public final class RoadRailConnectivityValidator {
             int orphanRails,
             int shapeDiscontinuities,
             int unsupportedRails,
-            int supportUnknownRails) {
+            int supportUnknownRails,
+            int componentCount,
+            int shortGaps) {
         public boolean hasIssues() {
             return orphanRails > 0
                 || shapeDiscontinuities > 0
-                || unsupportedRails > 0;
+                || unsupportedRails > 0
+                || shortGaps > 0;
         }
     }
 
     public static Report validate(RoadGenerationResult result) {
         if (result == null || result.placementRecords.isEmpty()) {
-            return new Report(0, 0, 0, 0, 0);
+            return new Report(0, 0, 0, 0, 0, 0, 0);
         }
         Map<BlockPos, String> rails = new HashMap<>();
         Set<Long> solidCells = new HashSet<>();
@@ -58,14 +65,14 @@ public final class RoadRailConnectivityValidator {
             knownCells.add(key);
             if (RoadRailShapeResolver.isRailBlockId(record.newBlockId)) {
                 rails.put(pos, record.newBlockId);
-            } else if ("minecraft:air".equals(BlockSpec.parse(record.newBlockId).blockId())) {
+            } else if (isNonSupportMaterial(record.newBlockId)) {
                 airCells.add(key);
             } else {
                 solidCells.add(key);
             }
         }
         if (rails.isEmpty()) {
-            return new Report(0, 0, 0, 0, 0);
+            return new Report(0, 0, 0, 0, 0, 0, 0);
         }
 
         Set<Long> railCells = new HashSet<>();
@@ -93,10 +100,11 @@ public final class RoadRailConnectivityValidator {
                 pos, shapeSpec, neighbors, rails, countedDiscontinuityEdges);
 
             long supportKey = RoadRailPlacementPass.cellKey(pos.getX(), pos.getY() - 1, pos.getZ());
-            if (solidCells.contains(supportKey) || railCells.contains(supportKey)) {
+            // RL03: another rail under this rail is not a legal bed.
+            if (solidCells.contains(supportKey)) {
                 continue;
             }
-            if (airCells.contains(supportKey)) {
+            if (airCells.contains(supportKey) || railCells.contains(supportKey)) {
                 unsupported++;
             } else if (!knownCells.contains(supportKey)) {
                 supportUnknown++;
@@ -105,23 +113,121 @@ public final class RoadRailConnectivityValidator {
             }
         }
 
+        int components = countConnectedComponents(rails);
+        int shortGaps = countShortGaps(rails);
+
         result.railOrphanCount = orphans;
         result.railShapeDiscontinuityCount = discontinuities;
         result.railUnsupportedCount = unsupported;
         result.railSupportUnknownCount = supportUnknown;
         result.railBlockCount = rails.size();
+        result.railComponentCount = components;
+        result.railShortGapCount = shortGaps;
 
-        Report report = new Report(rails.size(), orphans, discontinuities, unsupported, supportUnknown);
-        if (report.hasIssues() || supportUnknown > 0) {
+        Report report = new Report(
+            rails.size(), orphans, discontinuities, unsupported, supportUnknown, components, shortGaps);
+        if (report.hasIssues() || supportUnknown > 0 || components > 1) {
             LOGGER.warn(
-                "铁路连通校验：{} 格铁轨，孤立 {}，轨向不连续 {}，确认缺支撑 {}，支撑未知 {}（装饰性交汇）",
+                "铁路连通校验：{} 格铁轨，孤立 {}，轨向不连续 {}，确认缺支撑 {}，支撑未知 {}，连通分量 {}，短缺口 {}（装饰性交汇）",
                 report.railCount(),
                 report.orphanRails(),
                 report.shapeDiscontinuities(),
                 report.unsupportedRails(),
-                report.supportUnknownRails());
+                report.supportUnknownRails(),
+                report.componentCount(),
+                report.shortGaps());
         }
         return report;
+    }
+
+    /** RL02: BFS over mutually-connected rail neighbors. */
+    private static int countConnectedComponents(Map<BlockPos, String> rails) {
+        Set<BlockPos> remaining = new HashSet<>(rails.keySet());
+        int components = 0;
+        while (!remaining.isEmpty()) {
+            components++;
+            BlockPos start = remaining.iterator().next();
+            Queue<BlockPos> queue = new ArrayDeque<>();
+            queue.add(start);
+            remaining.remove(start);
+            while (!queue.isEmpty()) {
+                BlockPos pos = queue.poll();
+                String shape = rails.get(pos);
+                for (RoadRailShapeResolver.Cardinal dir : RoadRailShapeResolver.Cardinal.values()) {
+                    for (int dy = -1; dy <= 1; dy++) {
+                        BlockPos next = neighbor(pos, dir, dy);
+                        if (!remaining.contains(next)) {
+                            continue;
+                        }
+                        String other = rails.get(next);
+                        if (other == null) {
+                            continue;
+                        }
+                        if (!RoadRailShapeResolver.mutuallyConnected(shape, dir, other, dy)) {
+                            continue;
+                        }
+                        remaining.remove(next);
+                        queue.add(next);
+                    }
+                }
+            }
+        }
+        return components;
+    }
+
+    /**
+     * RL02: detect 1-cell orthogonal gaps between rail ends that already face each other.
+     * Does not fail multi-line networks that are intentionally separate (gap &gt; 1).
+     */
+    private static int countShortGaps(Map<BlockPos, String> rails) {
+        Set<Long> counted = new HashSet<>();
+        int gaps = 0;
+        for (Map.Entry<BlockPos, String> entry : rails.entrySet()) {
+            BlockPos pos = entry.getKey();
+            String shape = entry.getValue();
+            for (RoadRailShapeResolver.Cardinal dir : RoadRailShapeResolver.Cardinal.values()) {
+                if (!RoadRailShapeResolver.connectsToward(shape, dir)) {
+                    continue;
+                }
+                // Already has a neighbor in this direction (any height) → not a gap.
+                boolean hasNeighbor = false;
+                for (int dy = -1; dy <= 1; dy++) {
+                    if (rails.containsKey(neighbor(pos, dir, dy))) {
+                        hasNeighbor = true;
+                        break;
+                    }
+                }
+                if (hasNeighbor) {
+                    continue;
+                }
+                BlockPos mid = neighbor(pos, dir, 0);
+                for (int dy = -1; dy <= 1; dy++) {
+                    BlockPos beyond = neighbor(mid, dir, dy);
+                    String other = rails.get(beyond);
+                    if (other == null) {
+                        continue;
+                    }
+                    if (!RoadRailShapeResolver.connectsToward(other, dir.opposite())) {
+                        continue;
+                    }
+                    long edge = edgeKey(pos, beyond);
+                    if (counted.add(edge)) {
+                        gaps++;
+                    }
+                    break;
+                }
+            }
+        }
+        return gaps;
+    }
+
+    private static BlockPos neighbor(BlockPos pos, RoadRailShapeResolver.Cardinal dir, int dy) {
+        return switch (dir) {
+            case NORTH -> new BlockPos(pos.getX(), pos.getY() + dy, pos.getZ() - 1);
+            case SOUTH -> new BlockPos(pos.getX(), pos.getY() + dy, pos.getZ() + 1);
+            case EAST -> new BlockPos(pos.getX() + 1, pos.getY() + dy, pos.getZ());
+            case WEST -> new BlockPos(pos.getX() - 1, pos.getY() + dy, pos.getZ());
+        };
     }
 
     private static int countShapeBreak(
@@ -161,13 +267,19 @@ public final class RoadRailConnectivityValidator {
         }
         BlockPos other = new BlockPos(pos.getX() + dx, pos.getY() + deltaY, pos.getZ() + dz);
         String otherSpec = rails.get(other);
+        int resolvedDelta = deltaY;
         if (otherSpec == null) {
-            // ±1 高差时可能键不同；再试同柱邻高
-            otherSpec = rails.get(new BlockPos(pos.getX() + dx, pos.getY() + 1, pos.getZ() + dz));
-            if (otherSpec == null) {
-                otherSpec = rails.get(new BlockPos(pos.getX() + dx, pos.getY() - 1, pos.getZ() + dz));
-            }
-            if (otherSpec == null) {
+            BlockPos up = new BlockPos(pos.getX() + dx, pos.getY() + 1, pos.getZ() + dz);
+            BlockPos down = new BlockPos(pos.getX() + dx, pos.getY() - 1, pos.getZ() + dz);
+            if (rails.containsKey(up)) {
+                other = up;
+                otherSpec = rails.get(up);
+                resolvedDelta = 1;
+            } else if (rails.containsKey(down)) {
+                other = down;
+                otherSpec = rails.get(down);
+                resolvedDelta = -1;
+            } else {
                 return 0;
             }
         }
@@ -175,7 +287,7 @@ public final class RoadRailConnectivityValidator {
         if (!countedEdges.add(edge)) {
             return 0;
         }
-        if (RoadRailShapeResolver.mutuallyConnected(shapeSpec, dir, otherSpec)) {
+        if (RoadRailShapeResolver.mutuallyConnected(shapeSpec, dir, otherSpec, resolvedDelta)) {
             return 0;
         }
         return 1;
@@ -189,5 +301,40 @@ public final class RoadRailConnectivityValidator {
 
     private static int count(boolean flag) {
         return flag ? 1 : 0;
+    }
+
+    /** RL03: air/fluid/plants/other non-bed materials. */
+    static boolean isNonSupportMaterial(String blockIdOrSpec) {
+        if (blockIdOrSpec == null || blockIdOrSpec.isBlank()) {
+            return true;
+        }
+        String id = BlockSpec.parse(blockIdOrSpec).blockId().toLowerCase(Locale.ROOT);
+        if (id.equals("minecraft:air")
+                || id.equals("minecraft:cave_air")
+                || id.equals("minecraft:void_air")
+                || id.equals("minecraft:water")
+                || id.equals("minecraft:lava")
+                || id.equals("minecraft:bubble_column")
+                || id.equals("minecraft:powder_snow")) {
+            return true;
+        }
+        return id.contains("grass")
+            || id.contains("fern")
+            || id.contains("flower")
+            || id.contains("sapling")
+            || id.contains("mushroom")
+            || id.contains("carpet")
+            || id.contains("torch")
+            || id.contains("banner")
+            || id.contains("sign")
+            || id.contains("button")
+            || id.contains("pressure_plate")
+            || id.contains("snow")
+            || id.equals("minecraft:tall_grass")
+            || id.equals("minecraft:short_grass")
+            || id.equals("minecraft:dead_bush")
+            || id.equals("minecraft:seagrass")
+            || id.equals("minecraft:kelp")
+            || id.equals("minecraft:kelp_plant");
     }
 }

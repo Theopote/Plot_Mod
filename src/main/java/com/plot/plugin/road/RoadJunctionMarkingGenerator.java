@@ -165,7 +165,8 @@ public final class RoadJunctionMarkingGenerator {
             if (stopCs.centerLineStyle == CenterLineStyle.RAIL) {
                 railApproaches.add(approach);
                 generateContinuedRailApproach(
-                    blocks, edge, node.getId(), junctionPolygon, junctionY, junctionRadius, stopCs, network);
+                    blocks, edge, node.getId(), junctionPolygon, junctionY, junctionRadius, stopCs,
+                    network, scale);
                 continue;
             }
             highwayApproaches.add(approach);
@@ -463,7 +464,8 @@ public final class RoadJunctionMarkingGenerator {
             int junctionY,
             double junctionRadius,
             ResolvedCrossSection crossSection,
-            RoadNetwork network) {
+            RoadNetwork network,
+            double unitsPerBlock) {
         List<Vec2d> centerline = RoadPlanGeometry.resolveEdgeCenterline(network, edge);
         List<Vec2d> outward = RoadJunctionGeometry.extractApproachCenterline(
             centerline, edge, nodeId, junctionRadius * 1.35);
@@ -472,7 +474,7 @@ public final class RoadJunctionMarkingGenerator {
         }
         List<Vec2d> inward = new ArrayList<>(outward);
         Collections.reverse(inward);
-        generateContinuedRails(blocks, inward, junctionPolygon, junctionY, crossSection);
+        generateContinuedRails(blocks, inward, junctionPolygon, junctionY, crossSection, unitsPerBlock);
     }
 
     private void generateContinuedMarkings(
@@ -609,17 +611,21 @@ public final class RoadJunctionMarkingGenerator {
             List<Vec2d> inward,
             List<Vec2d> junctionPolygon,
             int junctionY,
-            ResolvedCrossSection crossSection) {
+            ResolvedCrossSection crossSection,
+            double unitsPerBlock) {
         String railId = RoadMarkingGenerator.resolveRailBlockId(crossSection.markingMaterial);
         String sleeperId = RoadMarkingGenerator.RAIL_SLEEPER_MATERIAL;
+        double scale = unitsPerBlock > 1e-9 ? unitsPerBlock : 1.0;
         // 铁轨沿整段进口采样铺设（含广场外缘），保证与路段轨衔接；
         // 轨枕仅落在广场多边形内，避免广场外道床被木板覆盖。
-        for (int i = 0; i < inward.size(); i++) {
-            Vec2d point = inward.get(i);
+        // RL01/RL06: densify to orthogonal-connected samples and apply unitsPerBlock laterals.
+        List<Vec2d> path = densifyOrthogonal(inward, scale);
+        for (int i = 0; i < path.size(); i++) {
+            Vec2d point = path.get(i);
             boolean inPlaza = junctionPolygon == null
                 || junctionPolygon.size() < 3
                 || RoadGeometryUtils.pointInPolygon(point, junctionPolygon);
-            Vec2d tangent = sampleTangent(inward, i);
+            Vec2d tangent = sampleTangent(path, i);
             Vec2d lateral = tangent.perpendicular();
             if (lateral.lengthSquared() > 1e-12) {
                 lateral = lateral.normalize();
@@ -631,7 +637,7 @@ public final class RoadJunctionMarkingGenerator {
                      lat <= RoadMarkingGenerator.RAIL_SLEEPER_HALF_WIDTH;
                      lat++) {
                     blocks.getSolids().add(
-                        point.add(lateral.multiply(lat)),
+                        point.add(lateral.multiply(lat * scale)),
                         junctionY,
                         RoadSolidLayer.MARKING,
                         sleeperId);
@@ -644,6 +650,30 @@ public final class RoadJunctionMarkingGenerator {
                 railId,
                 RoadRailwayTurnout.PRIORITY_APPROACH_RAIL);
         }
+    }
+
+    /** Orthogonal densify so plaza rails never leave corner-only diagonal gaps. */
+    private static List<Vec2d> densifyOrthogonal(List<Vec2d> points, double unitsPerBlock) {
+        if (points == null || points.size() < 2) {
+            return points != null ? List.copyOf(points) : List.of();
+        }
+        List<Vec2d> dense = densifyPolyline(points, Math.max(1e-6, unitsPerBlock));
+        List<Vec2d> orthogonal = new ArrayList<>();
+        Vec2d prev = null;
+        for (Vec2d point : dense) {
+            if (prev == null) {
+                orthogonal.add(point);
+                prev = point;
+                continue;
+            }
+            List<Vec2d> bridge = com.plot.plugin.road.solid.RoadVoxelRasterizer
+                .sampleConnectedPlanPoints(prev, point);
+            for (int i = 1; i < bridge.size(); i++) {
+                orthogonal.add(bridge.get(i));
+            }
+            prev = point;
+        }
+        return orthogonal;
     }
 
     private static Vec2d sampleTangent(List<Vec2d> polyline, int index) {

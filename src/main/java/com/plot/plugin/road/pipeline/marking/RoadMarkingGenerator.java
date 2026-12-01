@@ -8,10 +8,14 @@ import com.plot.plugin.road.model.section.ResolvedCrossSection;
 import com.plot.plugin.road.pipeline.CrossSectionBuildContext;
 import com.plot.plugin.road.pipeline.RoadGenerationPipelineContext;
 import com.plot.plugin.road.pipeline.RoadPathStationSampler;
+import com.plot.plugin.road.pipeline.corridor.ColumnKey;
+import com.plot.plugin.road.pipeline.corridor.RoadCorridorPlan;
+import com.plot.plugin.road.pipeline.corridor.SurfaceCell;
 import com.plot.plugin.road.pipeline.profile.BuildHeightProfile;
 import com.plot.plugin.road.pipeline.profile.DesignElevationSource;
 import com.plot.plugin.road.solid.RoadSolidLayer;
 import com.plot.plugin.road.solid.RoadSolidModel;
+import com.plot.plugin.road.solid.RoadVoxelRasterizer;
 import net.minecraft.util.math.BlockPos;
 
 import java.util.ArrayList;
@@ -53,7 +57,8 @@ public final class RoadMarkingGenerator {
             ctx.buildProfile(),
             host::resolveBlockId,
             host::canvasToBlockPos,
-            host != null ? host.coordinateTransformer() : null);
+            host != null ? host.coordinateTransformer() : null,
+            ctx.corridorPlan());
     }
 
     private static void generateLaneMarkings(
@@ -66,10 +71,15 @@ public final class RoadMarkingGenerator {
             BuildHeightProfile buildProfile,
             MaterialResolver materialResolver,
             ColumnResolver columnResolver,
-            ICoordinateService coordinates) {
+            ICoordinateService coordinates,
+            RoadCorridorPlan corridorPlan) {
         double scale = unitsPerBlock > 1e-9 ? unitsPerBlock : 1.0;
         // MKD01: collect per world voxel, resolve nearest candidate in world space.
         Map<BlockPos, List<RoadMarkingDashResolver.Candidate>> candidates = new LinkedHashMap<>();
+        // RL01: previous rail sample for orthogonal bridging in world columns.
+        final BlockPos[] prevRailVoxel = {null};
+        final boolean[] prevRailValid = {false};
+
         RoadPathStationSampler.forEach(
             segments,
             heightInfos,
@@ -84,9 +94,13 @@ public final class RoadMarkingGenerator {
                 double chainageBlocks = chainage / scale;
                 ResolvedCrossSection crossSection = crossSections.resolve(chainage);
                 if (!crossSection.laneDividers && crossSection.centerLineStyle == CenterLineStyle.NONE) {
+                    prevRailValid[0] = false;
                     return;
                 }
                 boolean rail = crossSection.centerLineStyle == CenterLineStyle.RAIL;
+                if (!rail) {
+                    prevRailValid[0] = false;
+                }
                 String centerBlockId = materialResolver.resolve(
                     rail
                         ? resolveRailBlockId(crossSection.markingMaterial)
@@ -99,22 +113,90 @@ public final class RoadMarkingGenerator {
                     ? leftNormal.normalize()
                     : new Vec2d(0, 1);
                 int chainageBlock = (int) Math.floor(chainageBlocks);
+
+                int railCol = 0;
+                for (RoadMarkingPasses.Pass pass : RoadMarkingPasses.fromCrossSection(crossSection)) {
+                    if (pass.center()) {
+                        railCol = (int) Math.floor(pass.offset());
+                        break;
+                    }
+                }
+
+                // RL04: sleeper band centers on the actual rail column, not geometric 0 alone.
                 if (rail && Math.floorMod(chainageBlock, RAIL_SLEEPER_EVERY_BLOCKS) == 0) {
                     String sleeperId = materialResolver.resolve(RAIL_SLEEPER_MATERIAL);
                     for (int lat = -RAIL_SLEEPER_HALF_WIDTH; lat <= RAIL_SLEEPER_HALF_WIDTH; lat++) {
-                        Vec2d sleeperPoint = center.add(lateral.multiply(lat * unitsPerBlock));
-                        solids.add(sleeperPoint, targetY, RoadSolidLayer.MARKING, sleeperId);
+                        Vec2d sleeperPoint = center.add(
+                            lateral.multiply((railCol + lat) * unitsPerBlock));
+                        Integer sleeperY = resolveRailBedY(
+                            sleeperPoint, targetY, corridorPlan, columnResolver);
+                        if (sleeperY == null) {
+                            continue;
+                        }
+                        solids.add(sleeperPoint, sleeperY, RoadSolidLayer.MARKING, sleeperId);
                     }
                 }
-                int placeY = rail ? targetY + 1 : targetY;
+
+                int placeY = targetY;
+                if (rail) {
+                    Integer bedY = resolveRailBedY(center.add(lateral.multiply(railCol * unitsPerBlock)),
+                        targetY, corridorPlan, columnResolver);
+                    if (bedY == null) {
+                        prevRailValid[0] = false;
+                        return;
+                    }
+                    placeY = bedY + 1;
+                }
+
                 for (RoadMarkingPasses.Pass pass : RoadMarkingPasses.fromCrossSection(crossSection)) {
                     int col = (int) Math.floor(pass.offset());
                     Vec2d point = center.add(lateral.multiply(col * unitsPerBlock));
-                    BlockPos voxel = resolveVoxel(columnResolver, point, placeY);
+                    int y = rail && pass.center() ? placeY : (rail ? placeY : targetY);
+                    if (rail && !pass.center()) {
+                        // Dividers unused in RAIL mode; still keep legacy path if present.
+                        y = targetY;
+                    }
+                    BlockPos voxel = resolveVoxel(columnResolver, point, y);
                     String blockId = pass.center() ? centerBlockId : dividerBlockId;
                     candidates.computeIfAbsent(voxel, k -> new ArrayList<>()).add(
                         RoadMarkingDashResolver.candidate(
-                            point, placeY, chainageBlocks, !pass.solid(), pass.center(), blockId, coordinates));
+                            point, y, chainageBlocks, !pass.solid(), pass.center(), blockId, coordinates));
+                }
+
+                if (rail) {
+                    Vec2d railPoint = center.add(lateral.multiply(railCol * unitsPerBlock));
+                    BlockPos railVoxel = resolveVoxel(columnResolver, railPoint, placeY);
+                    // RL01: fill orthogonal world-column steps between consecutive rail samples.
+                    if (prevRailValid[0] && prevRailVoxel[0] != null) {
+                        BlockPos prev = prevRailVoxel[0];
+                        List<Vec2d> bridge = RoadVoxelRasterizer.sampleConnectedPlanPoints(
+                            new Vec2d(prev.getX(), prev.getZ()),
+                            new Vec2d(railVoxel.getX(), railVoxel.getZ()));
+                        int steps = bridge.size();
+                        for (int i = 1; i < steps - 1; i++) {
+                            Vec2d midCol = bridge.get(i);
+                            int wx = (int) Math.round(midCol.x);
+                            int wz = (int) Math.round(midCol.y);
+                            int midY = i * 2 < steps ? prev.getY() : placeY;
+                            if (corridorPlan != null && corridorPlan.surfaceMask() != null) {
+                                SurfaceCell cell = corridorPlan.surfaceMask()
+                                    .get(new ColumnKey(wx, wz));
+                                if (cell == null || Math.abs(cell.surfaceY() - targetY) > 1) {
+                                    continue;
+                                }
+                                midY = cell.surfaceY() + 1;
+                            }
+                            BlockPos voxel = new BlockPos(wx, midY, wz);
+                            Vec2d midPlan = columnResolver != null
+                                ? railPoint // approximate; dash resolver mainly needs uniqueness by BlockPos
+                                : new Vec2d(wx, wz);
+                            candidates.computeIfAbsent(voxel, k -> new ArrayList<>()).add(
+                                RoadMarkingDashResolver.candidate(
+                                    midPlan, midY, chainageBlocks, false, true, centerBlockId, coordinates));
+                        }
+                    }
+                    prevRailVoxel[0] = railVoxel;
+                    prevRailValid[0] = true;
                 }
             });
 
@@ -129,6 +211,32 @@ public final class RoadMarkingGenerator {
         }
     }
 
+    /**
+     * RL05: prefer corridor surface mask Y as rail bed; skip when pavement ownership is absent.
+     * Without a corridor plan (unit harness), fall back to design {@code targetY}.
+     */
+    private static Integer resolveRailBedY(
+            Vec2d planPoint,
+            int targetY,
+            RoadCorridorPlan corridorPlan,
+            ColumnResolver columnResolver) {
+        if (corridorPlan == null || columnResolver == null || corridorPlan.surfaceMask() == null) {
+            return targetY;
+        }
+        BlockPos column = columnResolver.toColumn(planPoint);
+        if (column == null) {
+            return null;
+        }
+        SurfaceCell cell = corridorPlan.surfaceMask().get(new ColumnKey(column.getX(), column.getZ()));
+        if (cell == null) {
+            return null;
+        }
+        if (Math.abs(cell.surfaceY() - targetY) > 1) {
+            return null;
+        }
+        return cell.surfaceY();
+    }
+
     private static BlockPos resolveVoxel(ColumnResolver columnResolver, Vec2d point, int y) {
         if (columnResolver != null && point != null) {
             BlockPos xz = columnResolver.toColumn(point);
@@ -141,11 +249,11 @@ public final class RoadMarkingGenerator {
         return new BlockPos(x, y, z);
     }
 
-    /** 铁轨方块：仅接受 *rail* 材质，其它（含主题标线色）回退为普通铁轨。 */
+    /** 铁轨方块：复用 {@link RoadRailShapeResolver#isRailBlockId}，拒绝仅名称包含 rail 的非铁轨。 */
     public static String resolveRailBlockId(String markingMaterial) {
         if (markingMaterial != null) {
             String id = markingMaterial.trim();
-            if (!id.isEmpty() && id.toLowerCase().contains("rail")) {
+            if (!id.isEmpty() && RoadRailShapeResolver.isRailBlockId(id)) {
                 return id;
             }
         }

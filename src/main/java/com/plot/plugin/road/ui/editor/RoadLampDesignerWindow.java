@@ -62,6 +62,8 @@ final class RoadLampDesignerWindow extends AbstractRoadFloatingEditor {
     private List<RoadLampCompiler.Voxel> contextScene = List.of();
     private RoadLampStyle compiledStyle;
     private List<RoadLampCompiler.Voxel> compiled = List.of();
+    /** LFE04: last style that failed compile — skip retry and keep last valid config. */
+    private RoadLampStyle failedCompileStyle;
     /** 参数区层级卡焦点；-1 表示无高亮 */
     private int hoveredOrFocusedLevelIndex = -1;
 
@@ -114,9 +116,13 @@ final class RoadLampDesignerWindow extends AbstractRoadFloatingEditor {
     private void resetDraft(StreetFurniture furniture) {
         contextPlacement = null;
         contextSectionKey = null;
+        failedCompileStyle = null;
         placementDraft = furniture != null ? current(furniture) : null;
         draft = placementDraft != null ? RoadLampDraft.from(placementDraft.style()) : null;
         name.set(draft != null ? localizedStyleName(draft.name()) : "");
+        if (placementDraft != null) {
+            ensureCompiled(placementDraft.style());
+        }
     }
 
     @Override
@@ -256,8 +262,7 @@ final class RoadLampDesignerWindow extends AbstractRoadFloatingEditor {
             active.style(), active.sides(), active.spacing(), active.inset(),
             active.junctionSetback(), enabled, active.bridgeAllowed());
         var resolved = draft.resolve(next);
-        if (resolved != null) {
-            furniture.setRoadLampPlacement(resolved);
+        if (resolved != null && commitPlacementIfCompiles(furniture, resolved)) {
             placementDraft = resolved;
             return;
         }
@@ -325,7 +330,7 @@ final class RoadLampDesignerWindow extends AbstractRoadFloatingEditor {
             style, placementDraft.sides(), placementDraft.spacing(), placementDraft.inset(),
             placementDraft.junctionSetback(), enabled, placementDraft.bridgeAllowed());
         if (next != null) {
-            furniture.setRoadLampPlacement(next);
+            commitPlacementIfCompiles(furniture, next);
         }
         name.set(localizedStyleName(style.name()));
     }
@@ -549,28 +554,23 @@ final class RoadLampDesignerWindow extends AbstractRoadFloatingEditor {
         var resolved = candidate.resolve(placementControls);
         if (resolved != null && (applyBox.value || !candidate.equals(draft) || !placementControls.equals(active)
                 || !resolved.equals(active))) {
-            furniture.setRoadLampPlacement(resolved);
+            // LFE04: commit config only after compile succeeds.
+            commitPlacementIfCompiles(furniture, resolved);
         }
         draft = candidate;
+        // Keep editing draft for UI; live furniture stays on last successful compile.
         placementDraft = resolved != null ? resolved : placementControls;
         if (resolved == null) {
             ImGui.textWrapped(draft.hasInvalidName() ? tr("name_required") : tr("level_error"));
+            ImGui.textWrapped(tr("preview_last_valid"));
+        } else if (failedCompileStyle != null && failedCompileStyle.equals(resolved.style())) {
             ImGui.textWrapped(tr("preview_last_valid"));
         }
     }
 
     private void renderPreview(RoadLampPlacement placement, ResolvedCrossSection section) {
         contextView = toggle("road_context", contextView);
-        if (!placement.style().equals(compiledStyle)) {
-            try {
-                List<RoadLampCompiler.Voxel> next = RoadLampCompiler.compile(placement.style());
-                compiledStyle = placement.style();
-                compiled = next;
-            } catch (RuntimeException ex) {
-                // LFD06: keep last valid preview when compile validation fails.
-                panelWarning(tr("compile_error"));
-            }
-        }
+        ensureCompiled(placement.style());
         // LF02/LFA04: refresh when placement OR effective cross-section display params change.
         // Skip section-key work when situational preview is off.
         if (contextView) {
@@ -772,9 +772,48 @@ final class RoadLampDesignerWindow extends AbstractRoadFloatingEditor {
         }
         var resolved = nextDraft.resolve(basePlacement);
         if (resolved != null) {
-            furniture.setRoadLampPlacement(resolved);
             placementDraft = resolved;
-            compiledStyle = null;
+            failedCompileStyle = null;
+            commitPlacementIfCompiles(furniture, resolved);
+        }
+    }
+
+    /**
+     * LFE04: transactional update — validate params already done via resolve; compile must succeed
+     * before mutating the road facility config. Failed styles are not retried every frame.
+     */
+    private boolean commitPlacementIfCompiles(StreetFurniture furniture, RoadLampPlacement resolved) {
+        if (furniture == null || resolved == null) {
+            return false;
+        }
+        if (!ensureCompiled(resolved.style())) {
+            return false;
+        }
+        furniture.setRoadLampPlacement(resolved);
+        return true;
+    }
+
+    /** @return true when {@code style} is compiled (or already cached as the last valid compile). */
+    private boolean ensureCompiled(RoadLampStyle style) {
+        if (style == null) {
+            return false;
+        }
+        if (style.equals(compiledStyle)) {
+            return true;
+        }
+        if (style.equals(failedCompileStyle)) {
+            return false;
+        }
+        try {
+            List<RoadLampCompiler.Voxel> next = RoadLampCompiler.compile(style);
+            compiledStyle = style;
+            compiled = next;
+            failedCompileStyle = null;
+            return true;
+        } catch (RuntimeException ex) {
+            failedCompileStyle = style;
+            panelWarning(tr("compile_error"));
+            return false;
         }
     }
 
