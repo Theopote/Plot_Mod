@@ -139,6 +139,13 @@ class RoadRailShapeResolverTest {
             RoadRailShapeResolver.materialForNeighbors(
                 "minecraft:powered_rail",
                 RoadRailShapeResolver.RailNeighbors.flat(true, true, false, false)));
+        // RLC06: tee keeps through straight — powered stays powered.
+        assertEquals(
+            "minecraft:powered_rail",
+            RoadRailShapeResolver.materialForNeighbors(
+                "minecraft:powered_rail",
+                RoadRailShapeResolver.RailNeighbors.flat(true, true, true, false),
+                RoadRailShapeResolver.AxisHint.NORTH_SOUTH));
     }
 
     @Test

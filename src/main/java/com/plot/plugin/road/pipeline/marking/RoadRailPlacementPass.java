@@ -17,6 +17,15 @@ public final class RoadRailPlacementPass {
     }
 
     public static void apply(RoadGenerationResult result) {
+        apply(result, true);
+    }
+
+    /**
+     * @param allowMaterialFallback when false (per-edge pass), keep the requested rail family and
+     *     only attach shapes it can legally express — so network aggregation can still recover
+     *     powered/detector/activator on through straights (RLC06).
+     */
+    public static void apply(RoadGenerationResult result, boolean allowMaterialFallback) {
         if (result == null || result.placementRecords.isEmpty()) {
             return;
         }
@@ -41,9 +50,20 @@ public final class RoadRailPlacementPass {
             BlockPos pos = entry.getKey();
             RoadRailShapeResolver.RailNeighbors neighbors = neighborsAt(pos, railCells);
             RoadRailShapeResolver.AxisHint hint = resolveHint(result, pos, neighbors);
-            // RLB03: straight-only rails become vanilla rail where a curve is required.
-            String material = RoadRailShapeResolver.materialForNeighbors(record.newBlockId, neighbors);
-            String shaped = RoadRailShapeResolver.resolvePlacement(material, neighbors, hint);
+            String material = allowMaterialFallback
+                ? RoadRailShapeResolver.materialForNeighbors(record.newBlockId, neighbors, hint)
+                : RoadRailShapeResolver.baseRailId(record.newBlockId);
+            if (!allowMaterialFallback
+                    && !RoadRailShapeResolver.supportsCurves(material)) {
+                String intended = RoadRailShapeResolver.resolveShape(
+                    "minecraft:rail", neighbors, hint);
+                if (RoadRailShapeResolver.isCurveShape(intended)) {
+                    // Defer curve material swap to aggregate; leave requested id untouched.
+                    continue;
+                }
+            }
+            String shaped = RoadRailShapeResolver.resolvePlacement(
+                allowMaterialFallback ? material : record.newBlockId, neighbors, hint);
             if (shaped != null && !shaped.equals(record.newBlockId)) {
                 rewritten.put(pos, new BlockRecord(pos, record.previousBlockId, shaped));
             }

@@ -232,14 +232,15 @@ public final class RoadGenerationPipeline {
             TunnelFinalVoxelValidator.applyReportToResult(
                 result, TunnelFinalVoxelValidator.validate(result, ctx.terrain()));
             RoadLampPlanner.plan(ctx, host);
-            // Resolve rail shapes on every edge result; network aggregation re-applies with full neighbors.
-            com.plot.plugin.road.pipeline.marking.RoadRailPlacementPass.apply(result);
+            boolean standalone = request.carriagewaySeedKey() == null
+                || "standalone".equals(request.carriagewaySeedKey());
+            // Network edges: shapes only (preserve powered family). Standalone: full material fallback.
+            com.plot.plugin.road.pipeline.marking.RoadRailPlacementPass.apply(result, standalone);
             if (request.carriagewaySeedKey() == null) {
                 RoadLampPlacementPass.apply(result, request.junctionCorridor().worldFootprint().clearance(),
                     pos -> projection != null ? projection.getSetBlockArgumentAt(pos) : null);
-                com.plot.plugin.road.pipeline.marking.RoadRailConnectivityValidator.validate(result);
-            } else if ("standalone".equals(request.carriagewaySeedKey())) {
-                // Path-point / package-private standalone builds use a non-null seed key.
+            }
+            if (standalone) {
                 com.plot.plugin.road.pipeline.marking.RoadRailConnectivityValidator.validate(result);
             }
             stage("surface-validate", stageStarted, edgeId);

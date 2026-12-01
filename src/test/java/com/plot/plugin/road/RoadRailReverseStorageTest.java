@@ -1,8 +1,8 @@
 package com.plot.plugin.road;
 
 import com.plot.api.geometry.Vec2d;
-import com.plot.core.command.BlockRecord;
 import com.plot.core.block.BlockSpec;
+import com.plot.core.command.BlockRecord;
 import com.plot.core.terrain.FlatTerrainSampler;
 import com.plot.plugin.config.RoadSystemConfig;
 import com.plot.plugin.road.model.section.CenterLineStyle;
@@ -44,15 +44,11 @@ class RoadRailReverseStorageTest {
             List.of(new Vec2d(12, 12), new Vec2d(0, 0)),
             new FlatTerrainSampler(64));
 
-        Map<Long, String> forwardRails = railColumnMaterials(forward);
-        Map<Long, String> reverseRails = railColumnMaterials(reverse);
+        Map<BlockPos, String> forwardRails = railMaterials(forward);
+        Map<BlockPos, String> reverseRails = railMaterials(reverse);
         assertFalse(forwardRails.isEmpty());
-        assertEquals(forwardRails.keySet(), reverseRails.keySet(),
-            "reverse storage must occupy the same world columns");
-        for (Map.Entry<Long, String> entry : forwardRails.entrySet()) {
-            assertEquals(entry.getValue(), reverseRails.get(entry.getKey()),
-                "material/shape mismatch at column key " + entry.getKey());
-        }
+        assertEquals(forwardRails, reverseRails,
+            "reverse storage must match full BlockPos, material and shape");
     }
 
     @Test
@@ -100,18 +96,14 @@ class RoadRailReverseStorageTest {
             "powered diagonal must fall back to vanilla rail on ortho corners");
     }
 
-    private static Map<Long, String> railColumnMaterials(RoadGenerationResult result) {
-        Map<Long, String> rails = new HashMap<>();
+    private static Map<BlockPos, String> railMaterials(RoadGenerationResult result) {
+        Map<BlockPos, String> rails = new HashMap<>();
         for (Map.Entry<BlockPos, BlockRecord> entry : result.placementRecords.entrySet()) {
             BlockRecord record = entry.getValue();
             if (record == null || !RoadRailShapeResolver.isRailBlockId(record.newBlockId)) {
                 continue;
             }
-            BlockPos pos = entry.getKey();
-            BlockSpec spec = BlockSpec.parse(record.newBlockId);
-            String shape = spec.property("shape");
-            rails.put(BlockPos.asLong(pos.getX(), 0, pos.getZ()),
-                spec.blockId() + "|" + (shape != null ? shape : ""));
+            rails.put(entry.getKey().toImmutable(), record.newBlockId);
         }
         return rails;
     }

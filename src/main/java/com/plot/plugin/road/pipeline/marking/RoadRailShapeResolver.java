@@ -97,15 +97,32 @@ public final class RoadRailShapeResolver {
 
     /** Prefer requested rail; fall back to vanilla rail when a curve is required. */
     public static String materialForNeighbors(String requested, RailNeighbors neighbors) {
+        return materialForNeighbors(requested, neighbors, AxisHint.NONE);
+    }
+
+    /**
+     * RLC06: fall back only when the <em>final</em> chosen shape is a curve — tee/cross through
+     * straights keep powered/detector/activator.
+     */
+    public static String materialForNeighbors(
+            String requested, RailNeighbors neighbors, AxisHint hint) {
         String id = requested == null || requested.isBlank() ? "minecraft:rail" : requested;
         if (supportsCurves(id) || neighbors == null) {
             return id;
         }
-        int arms = (neighbors.north() ? 1 : 0) + (neighbors.south() ? 1 : 0)
-            + (neighbors.east() ? 1 : 0) + (neighbors.west() ? 1 : 0);
-        boolean corner = arms >= 2
-            && ((neighbors.north() || neighbors.south()) && (neighbors.east() || neighbors.west()));
-        return corner ? "minecraft:rail" : id;
+        // Resolve as vanilla to learn the intended connection geometry.
+        String intended = resolveShape("minecraft:rail", neighbors, hint);
+        return isCurveShape(intended) ? "minecraft:rail" : id;
+    }
+
+    public static boolean isCurveShape(String shape) {
+        if (shape == null || shape.isBlank()) {
+            return false;
+        }
+        return shape.equals(SHAPE_NORTH_EAST)
+            || shape.equals(SHAPE_NORTH_WEST)
+            || shape.equals(SHAPE_SOUTH_EAST)
+            || shape.equals(SHAPE_SOUTH_WEST);
     }
 
     public static String baseRailId(String materialOrSpec) {
@@ -299,11 +316,6 @@ public final class RoadRailShapeResolver {
             case SHAPE_ASCENDING_WEST -> dir == Cardinal.WEST ? 1 : 0;
             default -> 0;
         };
-    }
-
-    public static boolean isAscendingShape(String shapeOrSpec) {
-        String shape = shapeOf(shapeOrSpec);
-        return shape.startsWith("ascending_");
     }
 
     public static String shapeOf(String shapeOrSpec) {

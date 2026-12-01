@@ -76,13 +76,18 @@ public final class RoadMarkingGenerator {
             com.plot.plugin.road.solid.RoadGenerationResult result) {
         double scale = unitsPerBlock > 1e-9 ? unitsPerBlock : 1.0;
         Map<BlockPos, List<RoadMarkingDashResolver.Candidate>> candidates = new LinkedHashMap<>();
-        // Ordered trajectory (visit order) + unique cells for placement.
+        // Construction trajectory (visit order) + unique cells for placement.
         List<RailCell> trajectory = new ArrayList<>();
         Map<BlockPos, RailCell> railCells = new LinkedHashMap<>();
+        // RLC02: design-expected runs split on user closing RAIL — independent of construction success.
+        List<List<BlockPos>> expectedRuns = new ArrayList<>();
+        List<BlockPos> currentExpected = new ArrayList<>();
         final BlockPos[] prevRailVoxel = {null};
+        final BlockPos[] prevDesignVoxel = {null};
         final boolean[] prevRailValid = {false};
         final String[] prevRailMaterial = {null};
         var snapshot = coordinates != null ? coordinates.captureProjection() : null;
+        String sleeperId = materialResolver.resolve(RAIL_SLEEPER_MATERIAL);
 
         List<Double> mandatoryLocals = crossSections.mandatoryGeometryLocals();
 
@@ -102,13 +107,14 @@ public final class RoadMarkingGenerator {
                 double chainageBlocks = chainage / scale;
                 ResolvedCrossSection crossSection = crossSections.resolve(chainage);
                 if (!crossSection.laneDividers && crossSection.centerLineStyle == CenterLineStyle.NONE) {
+                    closeExpectedRun(expectedRuns, currentExpected);
+                    flushSleeperSegment(
+                        solids, trajectory, sleeperId, corridorPlan, columnResolver, coordinates, snapshot);
                     prevRailValid[0] = false;
+                    prevDesignVoxel[0] = null;
                     return;
                 }
                 boolean rail = crossSection.centerLineStyle == CenterLineStyle.RAIL;
-                if (!rail) {
-                    prevRailValid[0] = false;
-                }
                 String centerBlockId = materialResolver.resolve(
                     rail
                         ? resolveRailBlockId(crossSection.markingMaterial)
@@ -128,6 +134,12 @@ public final class RoadMarkingGenerator {
                 }
 
                 if (!rail) {
+                    // RLC02: user closed RAIL — end design expected run; do not treat as construction gap.
+                    closeExpectedRun(expectedRuns, currentExpected);
+                    flushSleeperSegment(
+                        solids, trajectory, sleeperId, corridorPlan, columnResolver, coordinates, snapshot);
+                    prevRailValid[0] = false;
+                    prevDesignVoxel[0] = null;
                     for (RoadMarkingPasses.Pass pass : RoadMarkingPasses.fromCrossSection(crossSection)) {
                         int col = (int) Math.floor(pass.offset());
                         Vec2d point = center.add(lateral.multiply(col * unitsPerBlock));
@@ -142,16 +154,29 @@ public final class RoadMarkingGenerator {
                 }
 
                 Vec2d railPoint = center.add(lateral.multiply(railCol * unitsPerBlock));
+                // Design voxel always recorded while RAIL is active (construction may still fail).
+                BlockPos designVoxel = resolveVoxel(columnResolver, railPoint, targetY + 1);
+                if (prevDesignVoxel[0] != null) {
+                    List<BlockPos> designBridge =
+                        RoadRailWorldPath.orthogonalColumns(prevDesignVoxel[0], designVoxel);
+                    for (int i = 1; i < designBridge.size() - 1; i++) {
+                        BlockPos col = designBridge.get(i);
+                        appendExpected(currentExpected, new BlockPos(col.getX(), targetY + 1, col.getZ()));
+                    }
+                }
+                appendExpected(currentExpected, designVoxel);
+                prevDesignVoxel[0] = designVoxel;
+
                 Integer bedY = resolveRailBedY(railPoint, targetY, corridorPlan, columnResolver);
                 if (bedY == null) {
+                    // Construction missing — keep design expected; break construction bridging only.
                     prevRailValid[0] = false;
                     return;
                 }
                 int placeY = bedY + 1;
                 BlockPos railVoxel = resolveVoxel(columnResolver, railPoint, placeY);
-                appendRail(
-                    trajectory, railCells, railVoxel, railPoint, placeY, chainageBlocks, centerBlockId);
 
+                // RLC01: previous → all mid bridges → current sample.
                 if (prevRailValid[0] && prevRailVoxel[0] != null) {
                     BlockPos prev = prevRailVoxel[0];
                     List<BlockPos> bridge = RoadRailWorldPath.orthogonalColumns(prev, railVoxel);
@@ -181,10 +206,16 @@ public final class RoadMarkingGenerator {
                             trajectory, railCells, voxel, midPlan.get(), midY, chainageBlocks, material);
                     }
                 }
+                appendRail(
+                    trajectory, railCells, railVoxel, railPoint, placeY, chainageBlocks, centerBlockId);
                 prevRailVoxel[0] = railVoxel;
                 prevRailValid[0] = true;
                 prevRailMaterial[0] = centerBlockId;
             });
+
+        closeExpectedRun(expectedRuns, currentExpected);
+        flushSleeperSegment(
+            solids, trajectory, sleeperId, corridorPlan, columnResolver, coordinates, snapshot);
 
         // Ordinary (non-rail) marking candidates.
         for (Map.Entry<BlockPos, List<RoadMarkingDashResolver.Candidate>> entry : candidates.entrySet()) {
@@ -202,8 +233,7 @@ public final class RoadMarkingGenerator {
             solids.add(plan, entry.getKey().getY(), RoadSolidLayer.MARKING, chosen.materialId());
         }
 
-        // Place rails, then sleepers from ordered trajectory.
-        String sleeperId = materialResolver.resolve(RAIL_SLEEPER_MATERIAL);
+        // Place unique rail cells.
         for (RailCell cell : railCells.values()) {
             Vec2d plan = authoritativePlanPoint(
                 cell.voxel(), cell.planPoint(), columnResolver, coordinates, snapshot);
@@ -212,15 +242,46 @@ public final class RoadMarkingGenerator {
             }
             solids.add(plan, cell.voxel().getY(), RoadSolidLayer.MARKING, cell.materialId());
         }
-        placeSleepersForRails(
-            solids, trajectory, sleeperId, corridorPlan, columnResolver, coordinates, snapshot);
-        if (result != null && !trajectory.isEmpty()) {
-            List<BlockPos> run = new ArrayList<>(trajectory.size());
-            for (RailCell cell : trajectory) {
-                run.add(cell.voxel());
-            }
-            result.expectedRailRuns.add(List.copyOf(run));
+        if (result != null && !expectedRuns.isEmpty()) {
+            result.expectedRailRuns.addAll(expectedRuns);
         }
+    }
+
+    private static void closeExpectedRun(List<List<BlockPos>> runs, List<BlockPos> current) {
+        if (current == null || current.isEmpty()) {
+            return;
+        }
+        runs.add(List.copyOf(current));
+        current.clear();
+    }
+
+    private static void appendExpected(List<BlockPos> current, BlockPos voxel) {
+        if (voxel == null) {
+            return;
+        }
+        if (!current.isEmpty()) {
+            BlockPos last = current.getLast();
+            if (last.getX() == voxel.getX() && last.getY() == voxel.getY() && last.getZ() == voxel.getZ()) {
+                return;
+            }
+        }
+        current.add(voxel);
+    }
+
+    private static void flushSleeperSegment(
+            RoadSolidModel solids,
+            List<RailCell> trajectory,
+            String sleeperId,
+            RoadCorridorPlan corridorPlan,
+            ColumnResolver columnResolver,
+            ICoordinateService coordinates,
+            com.plot.api.world.WorldProjectionSnapshot snapshot) {
+        if (trajectory == null || trajectory.isEmpty()) {
+            return;
+        }
+        placeSleepersForRails(
+            solids, List.copyOf(trajectory), sleeperId, corridorPlan, columnResolver, coordinates, snapshot);
+        trajectory.clear();
     }
 
     private static void appendRail(
@@ -236,6 +297,16 @@ public final class RoadMarkingGenerator {
         RailCell existing = railCells.get(key);
         if (existing == null || chainageBlocks < existing.chainageBlocks()) {
             railCells.put(key, cell);
+        }
+        // Merge consecutive duplicate world cells; keep non-adjacent revisits.
+        if (!trajectory.isEmpty()) {
+            RailCell last = trajectory.getLast();
+            if (last.voxel().getX() == key.getX()
+                    && last.voxel().getY() == key.getY()
+                    && last.voxel().getZ() == key.getZ()) {
+                trajectory.set(trajectory.size() - 1, cell);
+                return;
+            }
         }
         trajectory.add(cell);
     }

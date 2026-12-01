@@ -52,8 +52,19 @@ public final class RoadRailConnectivityValidator {
     }
 
     public static Report validate(RoadGenerationResult result) {
-        if (result == null || result.placementRecords.isEmpty()) {
+        if (result == null) {
             return new Report(0, 0, 0, 0, 0, 0, 0, 0, 0);
+        }
+        boolean hasExpected = result.expectedRailRuns != null && !result.expectedRailRuns.isEmpty();
+        // RLC03: empty placement with expected rails is still a failure.
+        if (result.placementRecords.isEmpty()) {
+            int expectedBreaks = hasExpected ? countMissingExpectedRuns(result) : 0;
+            result.railExpectedRunBreakCount = expectedBreaks;
+            Report empty = new Report(0, 0, 0, 0, 0, 0, 0, 0, expectedBreaks);
+            if (empty.hasIssues()) {
+                LOGGER.warn("铁路连通校验：无放置记录，但有 {} 条预期铁路区间未落地", expectedBreaks);
+            }
+            return empty;
         }
         Map<BlockPos, String> rails = new HashMap<>();
         Set<Long> solidCells = new HashSet<>();
@@ -76,7 +87,14 @@ public final class RoadRailConnectivityValidator {
             }
         }
         if (rails.isEmpty()) {
-            return new Report(0, 0, 0, 0, 0, 0, 0, 0, 0);
+            int expectedBreaks = hasExpected ? countMissingExpectedRuns(result) : 0;
+            result.railBlockCount = 0;
+            result.railExpectedRunBreakCount = expectedBreaks;
+            Report emptyRails = new Report(0, 0, 0, 0, 0, 0, 0, 0, expectedBreaks);
+            if (emptyRails.hasIssues()) {
+                LOGGER.warn("铁路连通校验：预期铁路区间 {} 条全部未生成铁轨", expectedBreaks);
+            }
+            return emptyRails;
         }
 
         Set<Long> railCells = new HashSet<>();
@@ -117,11 +135,12 @@ public final class RoadRailConnectivityValidator {
             }
         }
 
-        int components = countConnectedComponents(rails);
+        // RLC07: one component assignment shared by stats and expected-run checks.
+        Map<BlockPos, Integer> componentIds = assignComponentIds(rails);
+        int components = componentIds.values().stream().mapToInt(Integer::intValue).max().orElse(-1) + 1;
         int shortGaps = countFacingGaps(rails, 1, 1);
-        // Geometric diagnostics only — RLB05 prefers expectedRailRuns for design continuity.
         int runBreaks = countFacingGaps(rails, 2, 8);
-        int expectedRunBreaks = countExpectedRunBreaks(result, rails);
+        int expectedRunBreaks = countExpectedRunBreaks(result, rails, componentIds);
 
         result.railOrphanCount = orphans;
         result.railShapeDiscontinuityCount = discontinuities;
@@ -152,61 +171,130 @@ public final class RoadRailConnectivityValidator {
         return report;
     }
 
-    /** RLB05: each recorded expected run must be mutually-connected end-to-end. */
-    private static int countExpectedRunBreaks(
-            RoadGenerationResult result, Map<BlockPos, String> rails) {
-        if (result == null || result.expectedRailRuns == null || result.expectedRailRuns.isEmpty()) {
-            return 0;
-        }
+    private static int countMissingExpectedRuns(RoadGenerationResult result) {
         int breaks = 0;
         for (java.util.List<BlockPos> run : result.expectedRailRuns) {
-            if (run == null || run.size() < 2) {
-                continue;
-            }
-            if (!isRunConnected(run, rails)) {
+            if (run != null && !run.isEmpty()) {
                 breaks++;
             }
         }
         return breaks;
     }
 
-    private static boolean isRunConnected(java.util.List<BlockPos> run, Map<BlockPos, String> rails) {
-        BlockPos start = resolvePresentRail(run.getFirst(), rails);
-        BlockPos end = resolvePresentRail(run.getLast(), rails);
-        if (start == null || end == null) {
+    /** RLC03/RLC07: occupancy + shared component membership for each design run. */
+    private static int countExpectedRunBreaks(
+            RoadGenerationResult result,
+            Map<BlockPos, String> rails,
+            Map<BlockPos, Integer> componentIds) {
+        if (result == null || result.expectedRailRuns == null || result.expectedRailRuns.isEmpty()) {
+            return 0;
+        }
+        int breaks = 0;
+        for (java.util.List<BlockPos> run : result.expectedRailRuns) {
+            if (run == null || run.isEmpty()) {
+                continue;
+            }
+            if (!isRunIntact(run, rails, componentIds)) {
+                breaks++;
+            }
+        }
+        return breaks;
+    }
+
+    private static boolean isRunIntact(
+            java.util.List<BlockPos> run,
+            Map<BlockPos, String> rails,
+            Map<BlockPos, Integer> componentIds) {
+        java.util.List<BlockPos> present = new java.util.ArrayList<>();
+        int missing = 0;
+        for (BlockPos pos : run) {
+            BlockPos resolved = resolvePresentRail(pos, rails);
+            if (resolved == null) {
+                missing++;
+            } else {
+                present.add(resolved);
+            }
+        }
+        // Require most design cells to land; total absence is always a break.
+        if (present.isEmpty()) {
             return false;
         }
-        if (start.equals(end)) {
-            return true;
+        if (missing > 0 && missing * 2 >= run.size()) {
+            return false;
         }
-        // End-to-end BFS over the full rail graph (RLB05).
-        java.util.Queue<BlockPos> queue = new java.util.ArrayDeque<>();
-        java.util.Set<BlockPos> seen = new java.util.HashSet<>();
-        queue.add(start);
-        seen.add(start);
-        while (!queue.isEmpty()) {
-            BlockPos pos = queue.poll();
-            if (pos.equals(end)) {
-                return true;
-            }
-            String shape = rails.get(pos);
-            for (RoadRailShapeResolver.Cardinal dir : RoadRailShapeResolver.Cardinal.values()) {
-                for (int dy = -1; dy <= 1; dy++) {
-                    BlockPos next = neighbor(pos, dir, dy);
-                    if (!rails.containsKey(next) || !seen.add(next)) {
-                        continue;
-                    }
-                    String other = rails.get(next);
-                    if (other != null
-                            && RoadRailShapeResolver.mutuallyConnected(shape, dir, other, dy)) {
-                        queue.add(next);
-                    } else {
-                        seen.remove(next);
-                    }
+        BlockPos start = present.getFirst();
+        BlockPos end = present.getLast();
+        Integer startId = componentIds.get(start);
+        Integer endId = componentIds.get(end);
+        if (startId == null || endId == null || !startId.equals(endId)) {
+            return false;
+        }
+        // RLC03: LOOP / closed run — start equals end still needs a real cycle (degree ≥ 2).
+        if (start.equals(end) && distinctColumns(run) > 1) {
+            return railDegree(start, rails) >= 2;
+        }
+        return true;
+    }
+
+    private static int distinctColumns(java.util.List<BlockPos> run) {
+        Set<Long> cols = new HashSet<>();
+        for (BlockPos pos : run) {
+            cols.add(BlockPos.asLong(pos.getX(), 0, pos.getZ()));
+        }
+        return cols.size();
+    }
+
+    private static int railDegree(BlockPos pos, Map<BlockPos, String> rails) {
+        String shape = rails.get(pos);
+        if (shape == null) {
+            return 0;
+        }
+        int degree = 0;
+        for (RoadRailShapeResolver.Cardinal dir : RoadRailShapeResolver.Cardinal.values()) {
+            for (int dy = -1; dy <= 1; dy++) {
+                BlockPos next = neighbor(pos, dir, dy);
+                String other = rails.get(next);
+                if (other != null && RoadRailShapeResolver.mutuallyConnected(shape, dir, other, dy)) {
+                    degree++;
+                    break;
                 }
             }
         }
-        return false;
+        return degree;
+    }
+
+    private static Map<BlockPos, Integer> assignComponentIds(Map<BlockPos, String> rails) {
+        Map<BlockPos, Integer> ids = new HashMap<>();
+        int nextId = 0;
+        for (BlockPos start : rails.keySet()) {
+            if (ids.containsKey(start)) {
+                continue;
+            }
+            Queue<BlockPos> queue = new ArrayDeque<>();
+            queue.add(start);
+            ids.put(start, nextId);
+            while (!queue.isEmpty()) {
+                BlockPos pos = queue.poll();
+                String shape = rails.get(pos);
+                for (RoadRailShapeResolver.Cardinal dir : RoadRailShapeResolver.Cardinal.values()) {
+                    for (int dy = -1; dy <= 1; dy++) {
+                        BlockPos next = neighbor(pos, dir, dy);
+                        if (ids.containsKey(next) || !rails.containsKey(next)) {
+                            continue;
+                        }
+                        String other = rails.get(next);
+                        if (other == null
+                                || !RoadRailShapeResolver.mutuallyConnected(shape, dir, other, dy)) {
+                            continue;
+                        }
+                        ids.put(next, nextId);
+                        queue.add(next);
+                    }
+                }
+            }
+            nextId++;
+        }
+        return ids;
     }
 
     private static BlockPos resolvePresentRail(BlockPos pos, Map<BlockPos, String> rails) {
