@@ -54,6 +54,7 @@
   "plugin.road.lamp.material_override_clear": "Clear",
   "plugin.road.lamp.material_override_invalid": "Invalid structural block — not applied",
   "plugin.road.lamp.material_override_fallback": "Using %s",
+  "plugin.road.lamp.compile_error": "Compile failed — keeping the last valid preview",
   "plugin.road.lamp.override_pole": "Pole",
   "plugin.road.lamp.override_beam": "Beam",
   "plugin.road.lamp.override_trim": "Base / trim",

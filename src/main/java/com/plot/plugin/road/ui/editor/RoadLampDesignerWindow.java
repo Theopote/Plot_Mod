@@ -562,8 +562,14 @@ final class RoadLampDesignerWindow extends AbstractRoadFloatingEditor {
     private void renderPreview(RoadLampPlacement placement, ResolvedCrossSection section) {
         contextView = toggle("road_context", contextView);
         if (!placement.style().equals(compiledStyle)) {
-            compiledStyle = placement.style();
-            compiled = RoadLampCompiler.compile(compiledStyle);
+            try {
+                List<RoadLampCompiler.Voxel> next = RoadLampCompiler.compile(placement.style());
+                compiledStyle = placement.style();
+                compiled = next;
+            } catch (RuntimeException ex) {
+                // LFD06: keep last valid preview when compile validation fails.
+                panelWarning(tr("compile_error"));
+            }
         }
         // LF02/LFA04: refresh when placement OR effective cross-section display params change.
         // Skip section-key work when situational preview is off.

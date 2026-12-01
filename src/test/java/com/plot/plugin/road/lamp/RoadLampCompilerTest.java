@@ -133,24 +133,35 @@ class RoadLampCompilerTest {
 
     @Test
     void lfc05GlowingBeamIsNotCountedAsFixture() {
+        assertTrue(RoadLampMaterialSafety.isAllowed(
+            "minecraft:sea_lantern", RoadLampMaterialSafety.Slot.BEAM));
         var overrides = RoadLampStyle.MaterialOverrides.NONE.withBeam("minecraft:sea_lantern");
         var style = new RoadLampStyle(
             "发光臂", 8, RoadLampStyle.Material.METAL, false,
             java.util.List.of(new RoadLampStyle.Level(
                 7, RoadLampStyle.Layout.OUTWARD, RoadLampStyle.Mount.TOP, 3, 1, RoadLampStyle.Light.LANTERN)),
             RoadLampStyle.Detail.NONE, overrides);
-        // sea_lantern may be sanitized away without registry; force compile with theme beam if so.
+        assertEquals("minecraft:sea_lantern", style.resolvedMaterials().beam());
         var voxels = RoadLampCompiler.compile(style);
         assertEquals(1, RoadLampCompiler.expectedHeadCount(style));
         assertEquals(1, RoadLampCompiler.compiledHeadCount(voxels));
-        long glowingNonFixtures = voxels.stream()
+        long glowingArms = voxels.stream()
             .filter(v -> !v.fixture() && v.block().contains("sea_lantern"))
             .count();
-        // If sea lantern survived as beam, those arm blocks must not be fixtures.
-        assertTrue(voxels.stream().filter(RoadLampCompiler.Voxel::fixture).count() == 1);
-        if (glowingNonFixtures > 0) {
-            assertTrue(glowingNonFixtures >= 1);
-        }
+        assertTrue(glowingArms >= 1, "compiled voxels must retain glowing beam blocks");
+        assertEquals(1, voxels.stream().filter(RoadLampCompiler.Voxel::fixture).count());
+    }
+
+    @Test
+    void lfd05GlassAllowedAndRailRejectedForStructuralSlots() {
+        assertTrue(RoadLampMaterialSafety.isAllowed(
+            "minecraft:glass", RoadLampMaterialSafety.Slot.POLE));
+        assertTrue(RoadLampMaterialSafety.isAllowed(
+            "minecraft:sea_lantern", RoadLampMaterialSafety.Slot.BEAM));
+        assertFalse(RoadLampMaterialSafety.isAllowed(
+            "minecraft:rail", RoadLampMaterialSafety.Slot.TRIM));
+        assertFalse(RoadLampMaterialSafety.isAllowed(
+            "minecraft:rail", RoadLampMaterialSafety.Slot.POLE));
     }
 
     @Test

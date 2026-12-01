@@ -23,11 +23,13 @@ import com.plot.plugin.road.solid.RoadGenerationResult;
 import com.plot.plugin.road.solid.RoadSolidLayer;
 import com.plot.plugin.road.solid.RoadSolidModel;
 import com.plot.core.terrain.FlatTerrainSampler;
+import com.plot.core.terrain.TerrainSampler;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RoadStationFacilityGeneratorTest {
@@ -121,6 +123,7 @@ class RoadStationFacilityGeneratorTest {
         solids.add(new Vec2d(0, 3), 71, RoadSolidLayer.SUBGRADE, "minecraft:dirt");
         RoadStationFacilityGenerator.ColumnResolver columns = point ->
             new net.minecraft.util.math.BlockPos((int) Math.floor(point.x), 0, (int) Math.floor(point.y));
+        var index = RoadStationFacilityGenerator.StructuralSupportIndex.build(solids, null, null);
         RoadStationFacilityGenerator.stackRetainingWall(
             solids,
             new Vec2d(0, 3),
@@ -130,8 +133,7 @@ class RoadStationFacilityGeneratorTest {
             new FlatTerrainSampler(64),
             plan,
             columns,
-            (point, y) -> RoadStationFacilityGenerator.hasStructuralSupportAt(
-                point, y, solids, null, columns, null));
+            (point, y) -> index.hasSupport(point, y, columns));
         var walls = solids.byLayer(RoadSolidLayer.RETAINING_WALL);
         assertEquals(3, walls.size());
         assertTrue(walls.stream().allMatch(v -> v.elevation() >= 72 && v.elevation() <= 74));
@@ -154,6 +156,116 @@ class RoadStationFacilityGeneratorTest {
                 (int) Math.floor(point.x), 0, (int) Math.floor(point.y)));
         assertEquals(0, solids.count(RoadSolidLayer.RETAINING_WALL),
             "corridor mode without edge pavement must not fall back to targetY");
+    }
+
+    @Test
+    void lfd01SupportIndexScansPrimitivesOnce() {
+        RoadSolidModel solids = new RoadSolidModel();
+        for (int i = 0; i < 4_000; i++) {
+            solids.add(new Vec2d(i, 0), 64, RoadSolidLayer.SUBGRADE, "minecraft:dirt");
+        }
+        var index = RoadStationFacilityGenerator.StructuralSupportIndex.build(solids, null, null);
+        assertEquals(4_000, index.primitiveScanCount());
+        assertEquals(4_000, index.size());
+        RoadStationFacilityGenerator.ColumnResolver columns = point ->
+            new net.minecraft.util.math.BlockPos(
+                (int) Math.round(point.x), 0, (int) Math.round(point.y));
+        int hits = 0;
+        for (int q = 0; q < 2_000; q++) {
+            if (index.hasSupport(new Vec2d(q, 0), 64, columns)) {
+                hits++;
+            }
+        }
+        assertEquals(2_000, hits);
+        assertEquals(4_000, index.primitiveScanCount(), "queries must not rescan primitives");
+    }
+
+    @Test
+    void lfd02AirSubgradeIsNotEffectiveSupport() {
+        RoadSolidModel solids = new RoadSolidModel();
+        solids.add(new Vec2d(0, 3), 71, RoadSolidLayer.SUBGRADE, "minecraft:air");
+        var index = RoadStationFacilityGenerator.StructuralSupportIndex.build(solids, null, null);
+        RoadStationFacilityGenerator.ColumnResolver columns = point ->
+            new net.minecraft.util.math.BlockPos(
+                (int) Math.round(point.x), 0, (int) Math.round(point.y));
+        assertFalse(index.hasSupport(new Vec2d(0, 3), 71, columns));
+    }
+
+    @Test
+    void lfd02FlushedPlacementRecordsCountAsSupport() {
+        var result = new RoadGenerationResult(10);
+        var pos = new net.minecraft.util.math.BlockPos(0, 71, 3);
+        result.placementLayers.put(pos, RoadSolidLayer.SUBGRADE);
+        result.recordPlacementOverride(pos, "minecraft:dirt", "minecraft:coarse_dirt");
+        var index = RoadStationFacilityGenerator.StructuralSupportIndex.build(null, result, null);
+        RoadStationFacilityGenerator.ColumnResolver columns = point ->
+            new net.minecraft.util.math.BlockPos(
+                (int) Math.round(point.x), 0, (int) Math.round(point.y));
+        assertTrue(index.hasSupport(new Vec2d(0, 3), 71, columns));
+    }
+
+    @Test
+    void lfd03WaterSurfaceRejectsTerrainSitWall() {
+        RoadSolidModel solids = new RoadSolidModel();
+        var plan = new com.plot.plugin.road.pipeline.corridor.RoadCorridorPlan();
+        plan.surfaceMask().put(
+            new com.plot.plugin.road.pipeline.corridor.ColumnKey(0, 3),
+            new com.plot.plugin.road.pipeline.corridor.SurfaceCell(
+                new Vec2d(0, 3), 70, RoadSolidLayer.ROAD, "minecraft:stone"));
+        TerrainSampler waterTerrain = new TerrainSampler() {
+            @Override
+            public int sampleSurfaceY(Vec2d planPoint) {
+                return 64;
+            }
+
+            @Override
+            public boolean isSolidBlock(int worldX, int y, int worldZ) {
+                return false;
+            }
+
+            @Override
+            public java.util.OptionalInt findExposedWaterSurface(Vec2d planPoint) {
+                return java.util.OptionalInt.of(64);
+            }
+        };
+        RoadStationFacilityGenerator.stackRetainingWall(
+            solids,
+            new Vec2d(0, 3),
+            70,
+            8,
+            "minecraft:cobblestone",
+            waterTerrain,
+            plan,
+            point -> new net.minecraft.util.math.BlockPos(
+                (int) Math.floor(point.x), 0, (int) Math.floor(point.y)),
+            (point, y) -> false);
+        assertEquals(0, solids.count(RoadSolidLayer.RETAINING_WALL),
+            "water at support elevation must not authorize a terrain-sit wall");
+    }
+
+    @Test
+    void lfd04ForeignPavementElevationSkipsFacilityEdge() {
+        RoadSolidModel solids = new RoadSolidModel();
+        var plan = new com.plot.plugin.road.pipeline.corridor.RoadCorridorPlan();
+        plan.surfaceMask().put(
+            new com.plot.plugin.road.pipeline.corridor.ColumnKey(0, 3),
+            new com.plot.plugin.road.pipeline.corridor.SurfaceCell(
+                new Vec2d(0, 3), 90, RoadSolidLayer.ROAD, "minecraft:stone"));
+        solids.add(new Vec2d(0, 3), 71, RoadSolidLayer.SUBGRADE, "minecraft:dirt");
+        RoadStationFacilityGenerator.ColumnResolver columns = point ->
+            new net.minecraft.util.math.BlockPos((int) Math.floor(point.x), 0, (int) Math.floor(point.y));
+        RoadStationFacilityGenerator.stackRetainingWall(
+            solids,
+            new Vec2d(0, 3),
+            75,
+            3,
+            "minecraft:cobblestone",
+            new FlatTerrainSampler(64),
+            plan,
+            columns,
+            (point, y) -> true);
+        assertEquals(0, solids.count(RoadSolidLayer.RETAINING_WALL),
+            "pavement far from station design Y must not own the facility edge");
     }
 
     @Test

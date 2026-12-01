@@ -32,7 +32,9 @@ import com.plot.plugin.road.solid.RoadSolidPrimitive;
 import com.plot.plugin.road.solid.RoadVoxelRasterizer;
 import net.minecraft.util.math.BlockPos;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.TreeSet;
 
 /**
@@ -55,13 +57,13 @@ public final class RoadStationFacilityGenerator {
 
         List<RoadConstructionType> constructionTypes =
             ctx.detection() != null ? ctx.detection().constructionTypes() : null;
-        StructuralSupportLookup supportLookup = (planPoint, elevation) -> hasStructuralSupportAt(
-            planPoint,
-            elevation,
+        // LFD01: build one local support index for this facility pass (no per-candidate full scans).
+        StructuralSupportIndex supportIndex = StructuralSupportIndex.build(
             ctx.solids(),
             ctx.result(),
-            host::canvasToBlockPos,
             host.coordinateTransformer());
+        StructuralSupportLookup supportLookup = (planPoint, elevation) ->
+            supportIndex.hasSupport(planPoint, elevation, host::canvasToBlockPos);
         generateAlongStations(
             ctx.solids(),
             ctx.segments(),
@@ -363,9 +365,10 @@ public final class RoadStationFacilityGenerator {
             RoadSolidLayer.GUARDRAIL,
             blockId,
             planPoint -> {
-                Integer surfaceY = resolveSurfaceY(planPoint, corridorPlan, columnResolver);
+                Integer surfaceY = resolveOwnedSurfaceY(
+                    planPoint, targetY, corridorPlan, columnResolver);
                 if (corridorPlan != null && columnResolver != null) {
-                    // Production: missing pavement skips (same rule as retaining walls).
+                    // Production: missing or foreign pavement skips.
                     if (surfaceY == null) {
                         return null;
                     }
@@ -450,8 +453,8 @@ public final class RoadStationFacilityGenerator {
         if (isProtectedEdge(planPoint, corridorPlan, columnResolver)) {
             return;
         }
-        Integer surfaceY = resolveSurfaceY(planPoint, corridorPlan, columnResolver);
-        // LFC02: when corridor authority is present, missing pavement skips — no targetY fallback.
+        Integer surfaceY = resolveOwnedSurfaceY(planPoint, targetY, corridorPlan, columnResolver);
+        // LFC02: when corridor authority is present, missing/foreign pavement skips — no targetY fallback.
         if (corridorPlan != null && columnResolver != null && surfaceY == null) {
             return;
         }
@@ -476,6 +479,11 @@ public final class RoadStationFacilityGenerator {
             return;
         }
         if (baseY > topY) {
+            return;
+        }
+        // LFD03: terrain-sit and embankment paths share the same final support validity check.
+        if (!hasValidSupportBelow(
+                planPoint, baseY, terrain, corridorPlan, columnResolver, supportLookup)) {
             return;
         }
         for (int y = baseY; y <= topY; y++) {
@@ -530,13 +538,47 @@ public final class RoadStationFacilityGenerator {
             return false;
         }
         int supportY = wallBaseY - 1;
+        return supportLookup != null && supportLookup.hasSupport(planPoint, supportY);
+    }
+
+    /**
+     * LFD03: support under {@code baseY} must be effective construction fill or solid natural ground,
+     * never water / cleared air / protected structure columns alone.
+     */
+    private static boolean hasValidSupportBelow(
+            Vec2d planPoint,
+            int baseY,
+            TerrainSampler terrain,
+            RoadCorridorPlan corridorPlan,
+            ColumnResolver columnResolver,
+            StructuralSupportLookup supportLookup) {
+        int supportY = baseY - 1;
+        if (isProtectedEdge(planPoint, corridorPlan, columnResolver)) {
+            return false;
+        }
+        if (terrain != null) {
+            var water = terrain.findExposedWaterSurface(planPoint);
+            if (water.isPresent() && water.getAsInt() >= supportY) {
+                return false;
+            }
+        }
         if (supportLookup != null && supportLookup.hasSupport(planPoint, supportY)) {
             return true;
         }
-        // No flushed/current structural evidence under the wall base.
-        return false;
+        // Natural land: solid terrain top exactly at supportY.
+        if (terrain != null && terrain.sampleSurfaceY(planPoint) == supportY) {
+            if (columnResolver != null) {
+                BlockPos column = columnResolver.canvasToBlockPos(planPoint);
+                return terrain.isSolidBlock(column.getX(), supportY, column.getZ());
+            }
+            return terrain.isSolidBlock(
+                (int) Math.round(planPoint.x), supportY, (int) Math.round(planPoint.y));
+        }
+        // Pure geometry harness without terrain/corridor.
+        return terrain == null && corridorPlan == null;
     }
 
+    /** Prefer {@link StructuralSupportIndex#build} in production; kept for focused unit tests. */
     static boolean hasStructuralSupportAt(
             Vec2d planPoint,
             int elevation,
@@ -547,30 +589,8 @@ public final class RoadStationFacilityGenerator {
         if (planPoint == null || columnResolver == null) {
             return false;
         }
-        BlockPos column = columnResolver.canvasToBlockPos(planPoint);
-        int worldX = column.getX();
-        int worldZ = column.getZ();
-        if (solids != null) {
-            for (RoadSolidPrimitive primitive : solids.primitives()) {
-                if (primitive.elevation() != elevation || !isFillSupportLayer(primitive.layer())) {
-                    continue;
-                }
-                BlockPos pos = coordinates != null
-                    ? RoadVoxelRasterizer.toBlockPos(primitive.planPoint(), elevation, coordinates)
-                    : new BlockPos(
-                        (int) Math.round(primitive.planPoint().x),
-                        elevation,
-                        (int) Math.round(primitive.planPoint().y));
-                if (pos.getX() == worldX && pos.getZ() == worldZ) {
-                    return true;
-                }
-            }
-        }
-        if (result != null && result.placementLayers != null) {
-            RoadSolidLayer layer = result.placementLayers.get(new BlockPos(worldX, elevation, worldZ));
-            return isFillSupportLayer(layer);
-        }
-        return false;
+        return StructuralSupportIndex.build(solids, result, coordinates)
+            .hasSupport(planPoint, elevation, columnResolver);
     }
 
     private static boolean isFillSupportLayer(RoadSolidLayer layer) {
@@ -583,6 +603,40 @@ public final class RoadStationFacilityGenerator {
             || layer == RoadSolidLayer.MEDIAN;
     }
 
+    private static boolean isValidSupportMaterial(String materialId) {
+        if (materialId == null || materialId.isBlank()) {
+            return false;
+        }
+        String id = materialId;
+        int bracket = id.indexOf('[');
+        if (bracket >= 0) {
+            id = id.substring(0, bracket);
+        }
+        id = id.toLowerCase(java.util.Locale.ROOT);
+        return !(id.equals("minecraft:air")
+            || id.equals("minecraft:cave_air")
+            || id.equals("minecraft:void_air")
+            || id.equals("minecraft:water")
+            || id.equals("minecraft:lava")
+            || id.equals("minecraft:bubble_column"));
+    }
+
+    /** LFD04: pavement must exist and match the current station design elevation. */
+    private static Integer resolveOwnedSurfaceY(
+            Vec2d planPoint,
+            int designY,
+            RoadCorridorPlan corridorPlan,
+            ColumnResolver columnResolver) {
+        Integer surfaceY = resolveSurfaceY(planPoint, corridorPlan, columnResolver);
+        if (surfaceY == null) {
+            return null;
+        }
+        if (Math.abs(surfaceY - designY) > 1) {
+            return null;
+        }
+        return surfaceY;
+    }
+
     private static Integer resolveSurfaceY(
             Vec2d planPoint,
             RoadCorridorPlan corridorPlan,
@@ -593,6 +647,80 @@ public final class RoadStationFacilityGenerator {
         BlockPos column = columnResolver.canvasToBlockPos(planPoint);
         SurfaceCell cell = corridorPlan.surfaceMask().get(new ColumnKey(column.getX(), column.getZ()));
         return cell != null ? cell.surfaceY() : null;
+    }
+
+    /**
+     * LFD01/LFD02: one-shot index of effective structural support cells for a facility pass.
+     * Combines current solids with overflow-flushed placement records; rejects air/fluid materials.
+     */
+    static final class StructuralSupportIndex {
+        private final Map<BlockPos, String> materials;
+        private final int primitiveScanCount;
+
+        private StructuralSupportIndex(Map<BlockPos, String> materials, int primitiveScanCount) {
+            this.materials = materials;
+            this.primitiveScanCount = primitiveScanCount;
+        }
+
+        static StructuralSupportIndex build(
+                RoadSolidModel solids,
+                RoadGenerationResult result,
+                ICoordinateService coordinates) {
+            Map<BlockPos, String> materials = new HashMap<>();
+            int scanned = 0;
+            if (result != null) {
+                if (result.placementLayers != null) {
+                    for (var entry : result.placementLayers.entrySet()) {
+                        if (!isFillSupportLayer(entry.getValue())) {
+                            continue;
+                        }
+                        BlockPos pos = entry.getKey();
+                        var record = result.placementRecords != null
+                            ? result.placementRecords.get(pos) : null;
+                        String material = record != null ? record.newBlockId : null;
+                        if (!isValidSupportMaterial(material)) {
+                            continue;
+                        }
+                        materials.put(pos.toImmutable(), material);
+                    }
+                }
+            }
+            if (solids != null) {
+                for (RoadSolidPrimitive primitive : solids.primitives()) {
+                    scanned++;
+                    if (!isFillSupportLayer(primitive.layer())
+                            || !isValidSupportMaterial(primitive.materialId())) {
+                        continue;
+                    }
+                    BlockPos pos = coordinates != null
+                        ? RoadVoxelRasterizer.toBlockPos(
+                            primitive.planPoint(), primitive.elevation(), coordinates)
+                        : new BlockPos(
+                            (int) Math.round(primitive.planPoint().x),
+                            primitive.elevation(),
+                            (int) Math.round(primitive.planPoint().y));
+                    materials.put(pos.toImmutable(), primitive.materialId());
+                }
+            }
+            return new StructuralSupportIndex(Map.copyOf(materials), scanned);
+        }
+
+        boolean hasSupport(Vec2d planPoint, int elevation, ColumnResolver columnResolver) {
+            if (planPoint == null || columnResolver == null) {
+                return false;
+            }
+            BlockPos column = columnResolver.canvasToBlockPos(planPoint);
+            return materials.containsKey(
+                new BlockPos(column.getX(), elevation, column.getZ()));
+        }
+
+        int size() {
+            return materials.size();
+        }
+
+        int primitiveScanCount() {
+            return primitiveScanCount;
+        }
     }
 
     private static boolean isProtectedEdge(

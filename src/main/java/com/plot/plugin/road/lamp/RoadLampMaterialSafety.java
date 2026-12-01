@@ -7,13 +7,16 @@ import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.FallingBlock;
+import net.minecraft.block.SlabBlock;
 import net.minecraft.registry.Registries;
+import net.minecraft.state.property.Properties;
 import net.minecraft.util.Identifier;
+
 import java.util.Locale;
 import java.util.Set;
 
 /**
- * LFC04: slot-aware structural material checks for lamp poles/arms/trim/slabs.
+ * Slot-aware structural material checks for lamp poles/arms/trim/slabs.
  * Prefers Minecraft registry/type rules over an unbounded string deny-list.
  */
 public final class RoadLampMaterialSafety {
@@ -40,7 +43,21 @@ public final class RoadLampMaterialSafety {
         "minecraft:damaged_anvil",
         "minecraft:dragon_egg",
         "minecraft:scaffolding",
-        "minecraft:powder_snow");
+        "minecraft:powder_snow",
+        "minecraft:rail",
+        "minecraft:powered_rail",
+        "minecraft:detector_rail",
+        "minecraft:activator_rail");
+
+    private static final Set<String> STRUCTURAL_GLOW = Set.of(
+        "minecraft:sea_lantern",
+        "minecraft:glowstone",
+        "minecraft:shroomlight",
+        "minecraft:ochre_froglight",
+        "minecraft:verdant_froglight",
+        "minecraft:pearlescent_froglight",
+        "minecraft:jack_o_lantern",
+        "minecraft:redstone_lamp");
 
     private RoadLampMaterialSafety() {
     }
@@ -56,10 +73,13 @@ public final class RoadLampMaterialSafety {
         if (STATIC_DENY.contains(id) || RoadConstructionMaterialPolicy.isGravityUnsafe(id)) {
             return false;
         }
+        if (looksNonStructural(id)) {
+            return false;
+        }
         try {
             return isAllowedWithRegistry(id, slot);
         } catch (Throwable ignored) {
-            return BlockStateValidator.isValid(BlockSpec.of(id)) && !looksNonStructural(id);
+            return BlockStateValidator.isValid(BlockSpec.of(id)) && isStructurallyPlausible(id, slot);
         }
     }
 
@@ -68,8 +88,8 @@ public final class RoadLampMaterialSafety {
     }
 
     private static boolean isAllowedSlab(String id) {
-        if (!id.contains("slab") || STATIC_DENY.contains(id)
-                || RoadConstructionMaterialPolicy.isGravityUnsafe(id)) {
+        if (STATIC_DENY.contains(id) || RoadConstructionMaterialPolicy.isGravityUnsafe(id)
+                || looksNonStructural(id)) {
             return false;
         }
         String top = id + "[type=top]";
@@ -83,7 +103,12 @@ public final class RoadLampMaterialSafety {
             if (block == null || block == Blocks.AIR) {
                 return false;
             }
-            return id.contains("slab");
+            BlockState state = block.getDefaultState();
+            if (block instanceof SlabBlock || state.contains(Properties.SLAB_TYPE)) {
+                return true;
+            }
+            // Registry present but not a slab type.
+            return false;
         } catch (Throwable ignored) {
             return id.contains("slab");
         }
@@ -98,24 +123,43 @@ public final class RoadLampMaterialSafety {
         if (state.isAir() || !state.getFluidState().isEmpty()) {
             return false;
         }
-        if (block instanceof FallingBlock || looksNonStructural(id)) {
+        if (block instanceof FallingBlock) {
             return false;
         }
-        if (isFenceLike(id) || isWallLike(id)) {
+        if (isFenceLike(id) || isWallLike(id) || isGlassLike(id) || STRUCTURAL_GLOW.contains(id)) {
             return true;
         }
-        if (slot == Slot.POLE || slot == Slot.BEAM) {
-            return state.isOpaque();
+        if (slot == Slot.TRIM) {
+            // Decorative full-ish blocks only — rails/plants already denied above.
+            return state.isOpaque() || isStructurallyPlausible(id, slot);
         }
-        return true;
+        // Pole/beam: opaque solids, or other stable structural blocks (not render-opacity alone).
+        return state.isOpaque() || isStructurallyPlausible(id, slot);
+    }
+
+    private static boolean isStructurallyPlausible(String id, Slot slot) {
+        if (isFenceLike(id) || isWallLike(id) || isGlassLike(id) || STRUCTURAL_GLOW.contains(id)) {
+            return true;
+        }
+        if (slot == Slot.TRIM) {
+            return !id.contains("rail");
+        }
+        // Without registry: allow common solid construction ids; reject attachment fluff.
+        return !looksNonStructural(id) && !id.contains("rail");
     }
 
     private static boolean isFenceLike(String id) {
-        return id.contains("fence") || id.contains("wall") || id.endsWith("_bars");
+        return (id.contains("fence") && !id.contains("gate"))
+            || id.endsWith("_bars")
+            || id.equals("minecraft:iron_bars");
     }
 
     private static boolean isWallLike(String id) {
-        return id.endsWith("_wall") || id.contains("iron_bars");
+        return id.endsWith("_wall");
+    }
+
+    private static boolean isGlassLike(String id) {
+        return id.contains("glass");
     }
 
     private static boolean looksNonStructural(String id) {
@@ -128,8 +172,8 @@ public final class RoadLampMaterialSafety {
             || id.contains("sapling")
             || id.contains("flower")
             || id.contains("mushroom")
-            || id.contains("carpet")
             || id.contains("candle")
+            || id.contains("rail")
             || id.equals("minecraft:anvil")
             || id.endsWith("_anvil")
             || id.equals("minecraft:dragon_egg");

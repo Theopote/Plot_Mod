@@ -129,12 +129,12 @@ public final class RoadLampCompiler {
         for (int i = 1; i <= reach; i++) {
             String beam = detail == RoadLampStyle.Detail.URBAN && i < reach
                 ? material.slabTop() : material.beam();
-            putLevel(blocks, levelOf, new BlockPos(i * dx, y, i * dz), beam, levelIndex);
+            putLevel(blocks, levelOf, fixtures, new BlockPos(i * dx, y, i * dz), beam, levelIndex);
             if (detail == RoadLampStyle.Detail.EAVES && level.mount() == RoadLampStyle.Mount.HOOD) {
                 var ridge = new BlockPos(i * dx, y + 1, i * dz);
-                putLevel(blocks, levelOf, ridge, material.beam(), levelIndex);
-                putLevelIfAbsent(blocks, levelOf, ridge.add(-dz, 0, dx), material.slabBottom(), levelIndex);
-                putLevelIfAbsent(blocks, levelOf, ridge.add(dz, 0, -dx), material.slabBottom(), levelIndex);
+                putLevel(blocks, levelOf, fixtures, ridge, material.beam(), levelIndex);
+                putLevelIfAbsent(blocks, levelOf, fixtures, ridge.add(-dz, 0, dx), material.slabBottom(), levelIndex);
+                putLevelIfAbsent(blocks, levelOf, fixtures, ridge.add(dz, 0, -dx), material.slabBottom(), levelIndex);
             }
         }
         BlockPos tip = new BlockPos(reach * dx, y, reach * dz);
@@ -142,42 +142,47 @@ public final class RoadLampCompiler {
             case TOP -> putFixture(blocks, levelOf, fixtures, tip.up(), level.light().block(false), levelIndex);
             case CHAIN -> {
                 for (int i = 1; i <= level.chain(); i++) {
-                    putLevel(blocks, levelOf, tip.down(i), "minecraft:iron_chain[axis=y]", levelIndex);
+                    putLevel(blocks, levelOf, fixtures, tip.down(i), "minecraft:iron_chain[axis=y]", levelIndex);
                 }
                 putFixture(blocks, levelOf, fixtures, tip.down(level.chain() + 1),
                     level.light().block(true), levelIndex);
                 if (detail == RoadLampStyle.Detail.TIMBER) {
-                    putLevelIfAbsent(blocks, levelOf, tip.add(dx, 0, dz), material.slabTop(), levelIndex);
+                    putLevelIfAbsent(blocks, levelOf, fixtures, tip.add(dx, 0, dz), material.slabTop(), levelIndex);
                     if (reach > 1) {
-                        putLevelIfAbsent(blocks, levelOf, new BlockPos(dx, y - 1, dz), material.trim(), levelIndex);
+                        putLevelIfAbsent(blocks, levelOf, fixtures,
+                            new BlockPos(dx, y - 1, dz), material.trim(), levelIndex);
                     }
                 }
             }
             case HOOD -> {
                 putFixture(blocks, levelOf, fixtures, tip.down(), level.light().block(true), levelIndex);
-                putLevel(blocks, levelOf, tip.up(), material.trim(), levelIndex);
-                putLevel(blocks, levelOf, tip.add(-dz, 0, dx), material.trim(), levelIndex);
-                putLevel(blocks, levelOf, tip.add(dz, 0, -dx), material.trim(), levelIndex);
+                putLevel(blocks, levelOf, fixtures, tip.up(), material.trim(), levelIndex);
+                putLevel(blocks, levelOf, fixtures, tip.add(-dz, 0, dx), material.trim(), levelIndex);
+                putLevel(blocks, levelOf, fixtures, tip.add(dz, 0, -dx), material.trim(), levelIndex);
             }
         }
     }
 
     private static void putFixture(Map<BlockPos, String> blocks, Map<BlockPos, Integer> levelOf,
                                    Set<BlockPos> fixtures, BlockPos pos, String block, int levelIndex) {
-        putLevel(blocks, levelOf, pos, block, levelIndex);
+        blocks.put(pos, block);
+        levelOf.put(pos, levelIndex);
         fixtures.add(pos);
     }
 
     private static void putLevel(Map<BlockPos, String> blocks, Map<BlockPos, Integer> levelOf,
-                                 BlockPos pos, String block, int levelIndex) {
+                                 Set<BlockPos> fixtures, BlockPos pos, String block, int levelIndex) {
         blocks.put(pos, block);
         levelOf.put(pos, levelIndex);
+        // LFD06: non-fixture writes clear stale fixture marks at the same cell.
+        fixtures.remove(pos);
     }
 
     private static void putLevelIfAbsent(Map<BlockPos, String> blocks, Map<BlockPos, Integer> levelOf,
-                                         BlockPos pos, String block, int levelIndex) {
+                                         Set<BlockPos> fixtures, BlockPos pos, String block, int levelIndex) {
         if (blocks.putIfAbsent(pos, block) == null) {
             levelOf.putIfAbsent(pos, levelIndex);
+            fixtures.remove(pos);
         }
     }
 

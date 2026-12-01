@@ -97,6 +97,54 @@ public final class RoadLampGameTest {
         });
     }
 
+    @GameTest(structure = "plot_lamp_test:lamp_yard")
+    public void multiLevelCustomMaterialsSurvivePlacement(TestContext test) throws CommandSyntaxException {
+        var world = test.getWorld();
+        var registry = world.getRegistryManager().getOrThrow(RegistryKeys.BLOCK);
+        var style = new RoadLampStyle(
+            "三层验收",
+            18,
+            RoadLampStyle.Material.METAL,
+            true,
+            java.util.List.of(
+                new RoadLampStyle.Level(5, RoadLampStyle.Layout.TWIN, RoadLampStyle.Mount.TOP, 2, 1,
+                    RoadLampStyle.Light.LANTERN),
+                new RoadLampStyle.Level(11, RoadLampStyle.Layout.INWARD, RoadLampStyle.Mount.HOOD, 2, 1,
+                    RoadLampStyle.Light.SEA),
+                new RoadLampStyle.Level(17, RoadLampStyle.Layout.OUTWARD, RoadLampStyle.Mount.CHAIN, 2, 2,
+                    RoadLampStyle.Light.LANTERN)),
+            RoadLampStyle.Detail.NONE,
+            RoadLampStyle.MaterialOverrides.NONE
+                .withPole("minecraft:polished_andesite")
+                .withBeam("minecraft:glass")
+                .withTrim("minecraft:smooth_stone")
+                .withSlab("minecraft:stone_slab"));
+        var base = new BlockPos(20, 2, 20);
+        test.setBlockState(base.down(), Blocks.STONE);
+        var lamp = RoadLampCompiler.position(RoadLampCompiler.compile(style), base, 1, 0);
+        test.assertTrue(RoadLampCompiler.compiledHeadCount(lamp) == 4,
+            Text.literal("expected 4 fixtures for twin+inward+outward"));
+        Map<BlockPos, BlockArgumentParser.BlockResult> expected = new LinkedHashMap<>();
+        for (var voxel : lamp) {
+            var parsed = BlockArgumentParser.block(registry, voxel.block(), false);
+            test.assertTrue(expected.putIfAbsent(voxel.position(), parsed) == null,
+                Text.literal("Overlapping voxel at " + voxel.position()));
+            var pos = test.getAbsolutePos(voxel.position());
+            test.assertTrue(world.setBlockState(pos, parsed.blockState(), Block.NOTIFY_ALL),
+                Text.literal("Failed to set " + voxel.block()));
+        }
+        test.runAtTick(5, () -> {
+            expected.forEach((pos, parsed) -> {
+                var actual = test.getBlockState(pos);
+                test.assertTrue(actual.isOf(parsed.blockState().getBlock()),
+                    Text.literal("Missing custom-material block at " + pos));
+                test.assertTrue(actual.canPlaceAt(world, test.getAbsolutePos(pos)),
+                    Text.literal("Unsupported " + actual + " at " + pos));
+            });
+            test.complete();
+        });
+    }
+
     private static BlockArgumentParser.BlockResult parseBlockArgument(TestContext test, String argument) {
         var registry = test.getWorld().getRegistryManager().getOrThrow(RegistryKeys.BLOCK);
         try {
