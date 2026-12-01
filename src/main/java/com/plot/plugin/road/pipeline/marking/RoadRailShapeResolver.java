@@ -239,51 +239,49 @@ public final class RoadRailShapeResolver {
         };
     }
 
-    /** A→B 方向上两格 shape 是否互相伸出端点。 */
+    /** A→B 方向上两格 shape 是否互相伸出端点（同高）。 */
     public static boolean mutuallyConnected(String shapeA, Cardinal fromAtoB, String shapeB) {
         return mutuallyConnected(shapeA, fromAtoB, shapeB, 0);
     }
 
     /**
-     * RL08: 水平轨不得仅凭朝向通过跨高度连接；{@code deltaY} 为 B 相对 A 的高差。
+     * RLA03: 连接端必须方向相对且端点高度一致。
+     * {@code blockDeltaY} = B.y - A.y（铁轨方块底座高差）。
      */
     public static boolean mutuallyConnected(
-            String shapeA, Cardinal fromAtoB, String shapeB, int deltaY) {
+            String shapeA, Cardinal fromAtoB, String shapeB, int blockDeltaY) {
         if (fromAtoB == null) {
             return false;
         }
         if (!connectsToward(shapeA, fromAtoB) || !connectsToward(shapeB, fromAtoB.opposite())) {
             return false;
         }
-        if (deltaY == 0) {
-            return true;
+        int heightA = connectionHeightOffset(shapeA, fromAtoB);
+        int heightB = connectionHeightOffset(shapeB, fromAtoB.opposite());
+        // Absolute connection elevations: A.y + heightA == B.y + heightB
+        return heightA == blockDeltaY + heightB;
+    }
+
+    /**
+     * Relative height of the rail connection tip in {@code dir}, above the rail block's base Y.
+     * Ascending rails rise +1 toward the climb direction and stay 0 on the low end.
+     */
+    public static int connectionHeightOffset(String shapeOrSpec, Cardinal dir) {
+        if (dir == null || !connectsToward(shapeOrSpec, dir)) {
+            return Integer.MIN_VALUE / 4;
         }
-        if (Math.abs(deltaY) != 1) {
-            return false;
-        }
-        // Lower cell must ascend toward the higher neighbor.
-        if (deltaY > 0) {
-            return isAscendingToward(shapeA, fromAtoB);
-        }
-        return isAscendingToward(shapeB, fromAtoB.opposite());
+        return switch (shapeOf(shapeOrSpec)) {
+            case SHAPE_ASCENDING_NORTH -> dir == Cardinal.NORTH ? 1 : 0;
+            case SHAPE_ASCENDING_SOUTH -> dir == Cardinal.SOUTH ? 1 : 0;
+            case SHAPE_ASCENDING_EAST -> dir == Cardinal.EAST ? 1 : 0;
+            case SHAPE_ASCENDING_WEST -> dir == Cardinal.WEST ? 1 : 0;
+            default -> 0;
+        };
     }
 
     public static boolean isAscendingShape(String shapeOrSpec) {
         String shape = shapeOf(shapeOrSpec);
         return shape.startsWith("ascending_");
-    }
-
-    private static boolean isAscendingToward(String shapeOrSpec, Cardinal dir) {
-        if (dir == null) {
-            return false;
-        }
-        return switch (shapeOf(shapeOrSpec)) {
-            case SHAPE_ASCENDING_NORTH -> dir == Cardinal.NORTH;
-            case SHAPE_ASCENDING_SOUTH -> dir == Cardinal.SOUTH;
-            case SHAPE_ASCENDING_EAST -> dir == Cardinal.EAST;
-            case SHAPE_ASCENDING_WEST -> dir == Cardinal.WEST;
-            default -> false;
-        };
     }
 
     public static String shapeOf(String shapeOrSpec) {

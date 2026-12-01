@@ -94,9 +94,9 @@ public final class RoadRailPlacementPass {
         return new DirScan(false, 0);
     }
 
-    /** 与 {@link RoadRailConnectivityValidator} 共用的铁轨格键。 */
+    /** 与 {@link RoadRailConnectivityValidator} 共用的铁轨格键（复用 Minecraft BlockPos 编码）。 */
     public static long cellKey(int x, int y, int z) {
-        return (((long) x) << 42) ^ (((long) (y + 512) & 0x3ffL) << 32) ^ (z & 0xffffffffL);
+        return BlockPos.asLong(x, y, z);
     }
 
     private record DirScan(boolean present, int deltaY) {

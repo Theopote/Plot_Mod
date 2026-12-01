@@ -142,6 +142,8 @@ public class RoadGenerationResult {
     public int railComponentCount;
     /** 端点相对、中间空一格的短缺口数。 */
     public int railShortGapCount;
+    /** 端点相对、中间空 2–8 格的运行断轨数（更长间隔视为独立线路）。 */
+    public int railRunBreakCount;
     /**
      * 可选：生成阶段写入的期望贯通轴线（世界 BlockPos → {@link com.plot.plugin.road.pipeline.marking.RoadRailShapeResolver.AxisHint}）。
      */
@@ -430,6 +432,7 @@ public class RoadGenerationResult {
         railSupportUnknownCount += source.railSupportUnknownCount;
         railComponentCount += source.railComponentCount;
         railShortGapCount += source.railShortGapCount;
+        railRunBreakCount += source.railRunBreakCount;
         railAxisHints.putAll(source.railAxisHints);
         pathLength += source.pathLength;
         constructionTypes.addAll(source.constructionTypes);

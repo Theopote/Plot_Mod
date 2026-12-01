@@ -15,7 +15,6 @@ import com.plot.plugin.road.pipeline.profile.BuildHeightProfile;
 import com.plot.plugin.road.pipeline.profile.DesignElevationSource;
 import com.plot.plugin.road.solid.RoadSolidLayer;
 import com.plot.plugin.road.solid.RoadSolidModel;
-import com.plot.plugin.road.solid.RoadVoxelRasterizer;
 import net.minecraft.util.math.BlockPos;
 
 import java.util.ArrayList;
@@ -74,13 +73,16 @@ public final class RoadMarkingGenerator {
             ICoordinateService coordinates,
             RoadCorridorPlan corridorPlan) {
         double scale = unitsPerBlock > 1e-9 ? unitsPerBlock : 1.0;
-        // MKD01: collect per world voxel, resolve nearest candidate in world space.
         Map<BlockPos, List<RoadMarkingDashResolver.Candidate>> candidates = new LinkedHashMap<>();
-        // RL01: previous rail sample for orthogonal bridging in world columns.
+        // RLA01/RLA06: collect valid rail world cells first; sleepers derived afterward.
+        Map<BlockPos, RailCell> railCells = new LinkedHashMap<>();
         final BlockPos[] prevRailVoxel = {null};
         final boolean[] prevRailValid = {false};
+        final String[] prevRailMaterial = {null};
 
-        RoadPathStationSampler.forEach(
+        List<Double> mandatoryLocals = crossSections.mandatoryGeometryLocals();
+
+        RoadPathStationSampler.forEachLocated(
             segments,
             heightInfos,
             crossSections.samplingOriented().forward(),
@@ -90,7 +92,9 @@ public final class RoadMarkingGenerator {
             buildProfile,
             null,
             null,
-            (center, leftNormal, targetY, chainage, segmentIndex) -> {
+            false,
+            mandatoryLocals != null ? mandatoryLocals : List.of(),
+            (center, leftNormal, targetY, chainage, segmentIndex, geometryLocal) -> {
                 double chainageBlocks = chainage / scale;
                 ResolvedCrossSection crossSection = crossSections.resolve(chainage);
                 if (!crossSection.laneDividers && crossSection.centerLineStyle == CenterLineStyle.NONE) {
@@ -107,12 +111,9 @@ public final class RoadMarkingGenerator {
                         : crossSection.markingMaterial);
                 String dividerBlockId = materialResolver.resolve(
                     ResolvedCrossSection.DEFAULT_MARKING_MATERIAL);
-                // GMA04: same +lateral axis as median / centerMarkingLateralRange (no * -1 mirror).
-                // Pass.offset is cursor+0.5 continuous; floor maps half-integers onto integer cell centers.
                 Vec2d lateral = leftNormal.lengthSquared() > 1e-12
                     ? leftNormal.normalize()
                     : new Vec2d(0, 1);
-                int chainageBlock = (int) Math.floor(chainageBlocks);
 
                 int railCol = 0;
                 for (RoadMarkingPasses.Pass pass : RoadMarkingPasses.fromCrossSection(crossSection)) {
@@ -122,84 +123,58 @@ public final class RoadMarkingGenerator {
                     }
                 }
 
-                // RL04: sleeper band centers on the actual rail column, not geometric 0 alone.
-                if (rail && Math.floorMod(chainageBlock, RAIL_SLEEPER_EVERY_BLOCKS) == 0) {
-                    String sleeperId = materialResolver.resolve(RAIL_SLEEPER_MATERIAL);
-                    for (int lat = -RAIL_SLEEPER_HALF_WIDTH; lat <= RAIL_SLEEPER_HALF_WIDTH; lat++) {
-                        Vec2d sleeperPoint = center.add(
-                            lateral.multiply((railCol + lat) * unitsPerBlock));
-                        Integer sleeperY = resolveRailBedY(
-                            sleeperPoint, targetY, corridorPlan, columnResolver);
-                        if (sleeperY == null) {
+                if (!rail) {
+                    for (RoadMarkingPasses.Pass pass : RoadMarkingPasses.fromCrossSection(crossSection)) {
+                        int col = (int) Math.floor(pass.offset());
+                        Vec2d point = center.add(lateral.multiply(col * unitsPerBlock));
+                        BlockPos voxel = resolveVoxel(columnResolver, point, targetY);
+                        String blockId = pass.center() ? centerBlockId : dividerBlockId;
+                        candidates.computeIfAbsent(voxel, k -> new ArrayList<>()).add(
+                            RoadMarkingDashResolver.candidate(
+                                point, targetY, chainageBlocks, !pass.solid(), pass.center(),
+                                blockId, coordinates));
+                    }
+                    return;
+                }
+
+                Vec2d railPoint = center.add(lateral.multiply(railCol * unitsPerBlock));
+                Integer bedY = resolveRailBedY(railPoint, targetY, corridorPlan, columnResolver);
+                if (bedY == null) {
+                    prevRailValid[0] = false;
+                    return;
+                }
+                int placeY = bedY + 1;
+                BlockPos railVoxel = resolveVoxel(columnResolver, railPoint, placeY);
+                putRailCell(railCells, railVoxel, railPoint, placeY, chainageBlocks, centerBlockId, coordinates);
+
+                if (prevRailValid[0] && prevRailVoxel[0] != null) {
+                    BlockPos prev = prevRailVoxel[0];
+                    List<BlockPos> bridge = RoadRailWorldPath.orthogonalColumns(prev, railVoxel);
+                    for (int i = 1; i < bridge.size() - 1; i++) {
+                        BlockPos col = bridge.get(i);
+                        int midY = resolveBridgeRailY(
+                            col.getX(), col.getZ(), prev.getY(), placeY, i, bridge.size(),
+                            targetY, corridorPlan);
+                        if (midY == Integer.MIN_VALUE) {
                             continue;
                         }
-                        solids.add(sleeperPoint, sleeperY, RoadSolidLayer.MARKING, sleeperId);
+                        BlockPos voxel = new BlockPos(col.getX(), midY, col.getZ());
+                        // RLA01: canvas representative must re-rasterize to this world column.
+                        Vec2d midPlan = RoadRailWorldPath.canvasForWorldColumn(
+                            col.getX(),
+                            col.getZ(),
+                            coordinates,
+                            point -> columnResolver != null ? columnResolver.toColumn(point) : null);
+                        String material = prevRailMaterial[0] != null ? prevRailMaterial[0] : centerBlockId;
+                        putRailCell(railCells, voxel, midPlan, midY, chainageBlocks, material, coordinates);
                     }
                 }
-
-                int placeY = targetY;
-                if (rail) {
-                    Integer bedY = resolveRailBedY(center.add(lateral.multiply(railCol * unitsPerBlock)),
-                        targetY, corridorPlan, columnResolver);
-                    if (bedY == null) {
-                        prevRailValid[0] = false;
-                        return;
-                    }
-                    placeY = bedY + 1;
-                }
-
-                for (RoadMarkingPasses.Pass pass : RoadMarkingPasses.fromCrossSection(crossSection)) {
-                    int col = (int) Math.floor(pass.offset());
-                    Vec2d point = center.add(lateral.multiply(col * unitsPerBlock));
-                    int y = rail && pass.center() ? placeY : (rail ? placeY : targetY);
-                    if (rail && !pass.center()) {
-                        // Dividers unused in RAIL mode; still keep legacy path if present.
-                        y = targetY;
-                    }
-                    BlockPos voxel = resolveVoxel(columnResolver, point, y);
-                    String blockId = pass.center() ? centerBlockId : dividerBlockId;
-                    candidates.computeIfAbsent(voxel, k -> new ArrayList<>()).add(
-                        RoadMarkingDashResolver.candidate(
-                            point, y, chainageBlocks, !pass.solid(), pass.center(), blockId, coordinates));
-                }
-
-                if (rail) {
-                    Vec2d railPoint = center.add(lateral.multiply(railCol * unitsPerBlock));
-                    BlockPos railVoxel = resolveVoxel(columnResolver, railPoint, placeY);
-                    // RL01: fill orthogonal world-column steps between consecutive rail samples.
-                    if (prevRailValid[0] && prevRailVoxel[0] != null) {
-                        BlockPos prev = prevRailVoxel[0];
-                        List<Vec2d> bridge = RoadVoxelRasterizer.sampleConnectedPlanPoints(
-                            new Vec2d(prev.getX(), prev.getZ()),
-                            new Vec2d(railVoxel.getX(), railVoxel.getZ()));
-                        int steps = bridge.size();
-                        for (int i = 1; i < steps - 1; i++) {
-                            Vec2d midCol = bridge.get(i);
-                            int wx = (int) Math.round(midCol.x);
-                            int wz = (int) Math.round(midCol.y);
-                            int midY = i * 2 < steps ? prev.getY() : placeY;
-                            if (corridorPlan != null && corridorPlan.surfaceMask() != null) {
-                                SurfaceCell cell = corridorPlan.surfaceMask()
-                                    .get(new ColumnKey(wx, wz));
-                                if (cell == null || Math.abs(cell.surfaceY() - targetY) > 1) {
-                                    continue;
-                                }
-                                midY = cell.surfaceY() + 1;
-                            }
-                            BlockPos voxel = new BlockPos(wx, midY, wz);
-                            Vec2d midPlan = columnResolver != null
-                                ? railPoint // approximate; dash resolver mainly needs uniqueness by BlockPos
-                                : new Vec2d(wx, wz);
-                            candidates.computeIfAbsent(voxel, k -> new ArrayList<>()).add(
-                                RoadMarkingDashResolver.candidate(
-                                    midPlan, midY, chainageBlocks, false, true, centerBlockId, coordinates));
-                        }
-                    }
-                    prevRailVoxel[0] = railVoxel;
-                    prevRailValid[0] = true;
-                }
+                prevRailVoxel[0] = railVoxel;
+                prevRailValid[0] = true;
+                prevRailMaterial[0] = centerBlockId;
             });
 
+        // Ordinary (non-rail) marking candidates.
         for (Map.Entry<BlockPos, List<RoadMarkingDashResolver.Candidate>> entry : candidates.entrySet()) {
             Optional<RoadMarkingDashResolver.Decision> decision =
                 RoadMarkingDashResolver.resolve(entry.getKey(), entry.getValue());
@@ -207,14 +182,178 @@ public final class RoadMarkingGenerator {
                 continue;
             }
             RoadMarkingDashResolver.Candidate chosen = decision.get().chosen();
-            solids.add(chosen.planPoint(), chosen.y(), RoadSolidLayer.MARKING, chosen.materialId());
+            Vec2d plan = authoritativePlanPoint(
+                entry.getKey(), chosen.planPoint(), columnResolver, coordinates);
+            solids.add(plan, entry.getKey().getY(), RoadSolidLayer.MARKING, chosen.materialId());
+        }
+
+        // RLA06: place rails, then sleepers only under valid rail cells.
+        String sleeperId = materialResolver.resolve(RAIL_SLEEPER_MATERIAL);
+        for (RailCell cell : railCells.values()) {
+            Vec2d plan = authoritativePlanPoint(
+                cell.voxel(), cell.planPoint(), columnResolver, coordinates);
+            solids.add(plan, cell.voxel().getY(), RoadSolidLayer.MARKING, cell.materialId());
+        }
+        placeSleepersForRails(
+            solids, railCells, sleeperId, unitsPerBlock, corridorPlan, columnResolver, coordinates);
+    }
+
+    private static void putRailCell(
+            Map<BlockPos, RailCell> railCells,
+            BlockPos voxel,
+            Vec2d planPoint,
+            int y,
+            double chainageBlocks,
+            String materialId,
+            ICoordinateService coordinates) {
+        BlockPos key = new BlockPos(voxel.getX(), y, voxel.getZ());
+        RailCell existing = railCells.get(key);
+        if (existing == null || chainageBlocks < existing.chainageBlocks()) {
+            railCells.put(key, new RailCell(key, planPoint, chainageBlocks, materialId));
         }
     }
 
+    private static void placeSleepersForRails(
+            RoadSolidModel solids,
+            Map<BlockPos, RailCell> railCells,
+            String sleeperId,
+            double unitsPerBlock,
+            RoadCorridorPlan corridorPlan,
+            ColumnResolver columnResolver,
+            ICoordinateService coordinates) {
+        if (railCells.isEmpty()) {
+            return;
+        }
+        // Group by world column; place sleeper band every RAIL_SLEEPER_EVERY_BLOCKS along sorted chainage.
+        List<RailCell> ordered = new ArrayList<>(railCells.values());
+        ordered.sort((a, b) -> Double.compare(a.chainageBlocks(), b.chainageBlocks()));
+        int lastSleeperBlock = Integer.MIN_VALUE;
+        for (RailCell cell : ordered) {
+            int chainageBlock = (int) Math.floor(cell.chainageBlocks());
+            if (Math.floorMod(chainageBlock, RAIL_SLEEPER_EVERY_BLOCKS) != 0) {
+                continue;
+            }
+            if (chainageBlock == lastSleeperBlock) {
+                continue;
+            }
+            lastSleeperBlock = chainageBlock;
+            int bedY = cell.voxel().getY() - 1;
+            // Estimate left normal from neighboring rail cells when possible; else axis-aligned.
+            Vec2d lateral = estimateLateral(ordered, cell);
+            for (int lat = -RAIL_SLEEPER_HALF_WIDTH; lat <= RAIL_SLEEPER_HALF_WIDTH; lat++) {
+                int wx = cell.voxel().getX();
+                int wz = cell.voxel().getZ();
+                if (lat != 0) {
+                    // Offset by world columns along approximate lateral (prefer N/S or E/W).
+                    if (Math.abs(lateral.x) >= Math.abs(lateral.y)) {
+                        wx += lat * (lateral.x >= 0 ? 1 : -1);
+                    } else {
+                        wz += lat * (lateral.y >= 0 ? 1 : -1);
+                    }
+                }
+                Integer ownedBed = resolveRailBedYAtColumn(wx, wz, bedY, corridorPlan);
+                if (corridorPlan != null && corridorPlan.surfaceMask() != null && ownedBed == null) {
+                    continue;
+                }
+                int sleeperY = ownedBed != null ? ownedBed : bedY;
+                Vec2d sleeperPlan = RoadRailWorldPath.canvasForWorldColumn(
+                    wx, wz, coordinates,
+                    point -> columnResolver != null ? columnResolver.toColumn(point) : null);
+                solids.add(sleeperPlan, sleeperY, RoadSolidLayer.MARKING, sleeperId);
+            }
+        }
+    }
+
+    private static Vec2d estimateLateral(List<RailCell> ordered, RailCell cell) {
+        int index = ordered.indexOf(cell);
+        BlockPos a = index > 0 ? ordered.get(index - 1).voxel() : null;
+        BlockPos b = index + 1 < ordered.size() ? ordered.get(index + 1).voxel() : null;
+        int dx = 0;
+        int dz = 0;
+        if (a != null && b != null) {
+            dx = b.getX() - a.getX();
+            dz = b.getZ() - a.getZ();
+        } else if (a != null) {
+            dx = cell.voxel().getX() - a.getX();
+            dz = cell.voxel().getZ() - a.getZ();
+        } else if (b != null) {
+            dx = b.getX() - cell.voxel().getX();
+            dz = b.getZ() - cell.voxel().getZ();
+        }
+        // Perpendicular to tangent (dx,dz) → (-dz, dx)
+        Vec2d lateral = new Vec2d(-dz, dx);
+        if (lateral.lengthSquared() < 1e-12) {
+            return new Vec2d(1, 0);
+        }
+        return lateral.normalize();
+    }
+
+    private static int resolveBridgeRailY(
+            int wx,
+            int wz,
+            int prevY,
+            int nextY,
+            int index,
+            int steps,
+            int targetY,
+            RoadCorridorPlan corridorPlan) {
+        if (corridorPlan != null && corridorPlan.surfaceMask() != null) {
+            SurfaceCell cell = corridorPlan.surfaceMask().get(new ColumnKey(wx, wz));
+            if (cell == null || Math.abs(cell.surfaceY() - targetY) > 1) {
+                return Integer.MIN_VALUE;
+            }
+            return cell.surfaceY() + 1;
+        }
+        return index * 2 < steps ? prevY : nextY;
+    }
+
+    private static Integer resolveRailBedYAtColumn(
+            int wx, int wz, int expectedBedY, RoadCorridorPlan corridorPlan) {
+        if (corridorPlan == null || corridorPlan.surfaceMask() == null) {
+            return expectedBedY;
+        }
+        SurfaceCell cell = corridorPlan.surfaceMask().get(new ColumnKey(wx, wz));
+        if (cell == null) {
+            return null;
+        }
+        if (Math.abs(cell.surfaceY() - expectedBedY) > 1) {
+            return null;
+        }
+        return cell.surfaceY();
+    }
+
     /**
-     * RL05: prefer corridor surface mask Y as rail bed; skip when pavement ownership is absent.
-     * Without a corridor plan (unit harness), fall back to design {@code targetY}.
+     * RLA01: ensure the plan point used for solids.round-trips to the candidate world column.
      */
+    static Vec2d authoritativePlanPoint(
+            BlockPos worldVoxel,
+            Vec2d candidatePlan,
+            ColumnResolver columnResolver,
+            ICoordinateService coordinates) {
+        if (worldVoxel == null) {
+            return candidatePlan;
+        }
+        if (candidatePlan != null && columnResolver != null) {
+            BlockPos landed = columnResolver.toColumn(candidatePlan);
+            if (landed != null
+                    && landed.getX() == worldVoxel.getX()
+                    && landed.getZ() == worldVoxel.getZ()) {
+                return candidatePlan;
+            }
+        } else if (candidatePlan != null && columnResolver == null) {
+            int x = (int) Math.round(candidatePlan.x);
+            int z = (int) Math.round(candidatePlan.y);
+            if (x == worldVoxel.getX() && z == worldVoxel.getZ()) {
+                return candidatePlan;
+            }
+        }
+        return RoadRailWorldPath.canvasForWorldColumn(
+            worldVoxel.getX(),
+            worldVoxel.getZ(),
+            coordinates,
+            point -> columnResolver != null ? columnResolver.toColumn(point) : null);
+    }
+
     private static Integer resolveRailBedY(
             Vec2d planPoint,
             int targetY,
@@ -258,6 +397,13 @@ public final class RoadMarkingGenerator {
             }
         }
         return "minecraft:rail";
+    }
+
+    private record RailCell(
+            BlockPos voxel,
+            Vec2d planPoint,
+            double chainageBlocks,
+            String materialId) {
     }
 
     @FunctionalInterface

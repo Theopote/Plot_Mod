@@ -20,6 +20,7 @@ import com.plot.plugin.road.pipeline.corridor.JunctionSurfaceExpectation;
 import com.plot.plugin.road.pipeline.corridor.JunctionWorldFootprint;
 import com.plot.plugin.road.pipeline.geometry.PathSegment;
 import com.plot.plugin.road.pipeline.geometry.PathSegmentGeometry;
+import com.plot.plugin.road.RoadMarkingPasses;
 import com.plot.plugin.road.pipeline.marking.RoadMarkingDashResolver;
 import com.plot.plugin.road.pipeline.marking.RoadMarkingGenerator;
 import com.plot.plugin.road.solid.RoadGenerationResult;
@@ -299,7 +300,18 @@ public final class RoadJunctionMarkingGenerator {
             double unitsPerBlock) {
         String railId = RoadMarkingGenerator.resolveRailBlockId(crossSection.markingMaterial);
         double scale = unitsPerBlock > 1e-9 ? unitsPerBlock : 1.0;
-        for (Vec2d point : densifyOrthogonal(inward, scale)) {
+        int railCol = railColumn(crossSection);
+        List<Vec2d> path = densifyOrthogonal(inward, scale);
+        for (int i = 0; i < path.size(); i++) {
+            Vec2d center = path.get(i);
+            Vec2d tangent = sampleTangent(path, i);
+            Vec2d lateral = tangent.perpendicular();
+            if (lateral.lengthSquared() > 1e-12) {
+                lateral = lateral.normalize();
+            } else {
+                lateral = new Vec2d(1, 0);
+            }
+            Vec2d point = center.add(lateral.multiply(railCol * scale));
             blocks.getSolids().add(
                 point,
                 elevatedDeckY,
@@ -381,8 +393,8 @@ public final class RoadJunctionMarkingGenerator {
                 RoadRailwayTurnout.PRIORITY_POWERED_DECOR);
         }
 
-        // 3) 探测轨标记在岔心外侧一格，避免占住汇合点破坏支线接入。
-        RoadRailwayTurnout.detectorMarkPosition(center, armA.outward(), armB.outward())
+        // 3) 探测轨标记在岔心外侧一世界格，避免占住汇合点破坏支线接入。
+        RoadRailwayTurnout.detectorMarkPosition(center, armA.outward(), armB.outward(), scale)
             .ifPresent(mark -> blocks.getSolids().add(
                 mark,
                 junctionY + 1,
@@ -624,15 +636,13 @@ public final class RoadJunctionMarkingGenerator {
         String railId = RoadMarkingGenerator.resolveRailBlockId(crossSection.markingMaterial);
         String sleeperId = RoadMarkingGenerator.RAIL_SLEEPER_MATERIAL;
         double scale = unitsPerBlock > 1e-9 ? unitsPerBlock : 1.0;
+        int railCol = railColumn(crossSection);
         // 铁轨沿整段进口采样铺设（含广场外缘），保证与路段轨衔接；
         // 轨枕仅落在广场多边形内，避免广场外道床被木板覆盖。
-        // RL01/RL06: densify to orthogonal-connected samples and apply unitsPerBlock laterals.
+        // RLA02/RLA07: world-space orthogonal densify + actual railCol offset.
         List<Vec2d> path = densifyOrthogonal(inward, scale);
         for (int i = 0; i < path.size(); i++) {
-            Vec2d point = path.get(i);
-            boolean inPlaza = junctionPolygon == null
-                || junctionPolygon.size() < 3
-                || RoadGeometryUtils.pointInPolygon(point, junctionPolygon);
+            Vec2d center = path.get(i);
             Vec2d tangent = sampleTangent(path, i);
             Vec2d lateral = tangent.perpendicular();
             if (lateral.lengthSquared() > 1e-12) {
@@ -640,6 +650,10 @@ public final class RoadJunctionMarkingGenerator {
             } else {
                 lateral = new Vec2d(1, 0);
             }
+            Vec2d point = center.add(lateral.multiply(railCol * scale));
+            boolean inPlaza = junctionPolygon == null
+                || junctionPolygon.size() < 3
+                || RoadGeometryUtils.pointInPolygon(point, junctionPolygon);
             if (inPlaza) {
                 for (int lat = -RoadMarkingGenerator.RAIL_SLEEPER_HALF_WIDTH;
                      lat <= RoadMarkingGenerator.RAIL_SLEEPER_HALF_WIDTH;
@@ -660,28 +674,25 @@ public final class RoadJunctionMarkingGenerator {
         }
     }
 
-    /** Orthogonal densify so plaza rails never leave corner-only diagonal gaps. */
-    private static List<Vec2d> densifyOrthogonal(List<Vec2d> points, double unitsPerBlock) {
+    private static int railColumn(ResolvedCrossSection crossSection) {
+        for (RoadMarkingPasses.Pass pass : RoadMarkingPasses.fromCrossSection(crossSection)) {
+            if (pass.center()) {
+                return (int) Math.floor(pass.offset());
+            }
+        }
+        return 0;
+    }
+
+    /** RLA02: densify in canvas, then orthogonalize on world block columns. */
+    private List<Vec2d> densifyOrthogonal(List<Vec2d> points, double unitsPerBlock) {
         if (points == null || points.size() < 2) {
             return points != null ? List.copyOf(points) : List.of();
         }
         List<Vec2d> dense = densifyPolyline(points, Math.max(1e-6, unitsPerBlock));
-        List<Vec2d> orthogonal = new ArrayList<>();
-        Vec2d prev = null;
-        for (Vec2d point : dense) {
-            if (prev == null) {
-                orthogonal.add(point);
-                prev = point;
-                continue;
-            }
-            List<Vec2d> bridge = com.plot.plugin.road.solid.RoadVoxelRasterizer
-                .sampleConnectedPlanPoints(prev, point);
-            for (int i = 1; i < bridge.size(); i++) {
-                orthogonal.add(bridge.get(i));
-            }
-            prev = point;
-        }
-        return orthogonal;
+        return com.plot.plugin.road.pipeline.marking.RoadRailWorldPath.densifyCanvasPathInWorldSpace(
+            dense,
+            generator.coordinateTransformer(),
+            point -> generator.toBlockPos(point, 0));
     }
 
     private static Vec2d sampleTangent(List<Vec2d> polyline, int index) {

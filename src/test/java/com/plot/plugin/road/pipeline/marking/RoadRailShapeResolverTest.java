@@ -106,7 +106,14 @@ class RoadRailShapeResolverTest {
             RoadRailShapeResolver.SHAPE_ASCENDING_EAST,
             RoadRailShapeResolver.Cardinal.EAST,
             RoadRailShapeResolver.SHAPE_EAST_WEST,
-            1));
+            1),
+            "ascending tip must meet flat rail at higher block");
+        assertFalse(RoadRailShapeResolver.mutuallyConnected(
+            RoadRailShapeResolver.SHAPE_ASCENDING_EAST,
+            RoadRailShapeResolver.Cardinal.EAST,
+            RoadRailShapeResolver.SHAPE_EAST_WEST,
+            0),
+            "ascending tip must not connect to same-Y flat rail");
     }
 
     @Test

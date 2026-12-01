@@ -136,6 +136,62 @@ class RoadRailConnectivityValidatorTest {
             "flat rails at different heights must not pass slope connection");
     }
 
+    @Test
+    void grassBlockAndSnowBlockRemainValidSupport() {
+        RoadGenerationResult result = new RoadGenerationResult(0);
+        place(result, 0, 64, 0, "minecraft:grass_block");
+        place(result, 1, 64, 0, "minecraft:snow_block");
+        place(result, 0, 65, 0, "minecraft:rail");
+        place(result, 1, 65, 0, "minecraft:rail");
+        RoadRailPlacementPass.apply(result);
+
+        var report = RoadRailConnectivityValidator.validate(result);
+        assertEquals(0, report.unsupportedRails());
+        assertFalse(RoadRailConnectivityValidator.isNonSupportMaterial("minecraft:grass_block"));
+        assertFalse(RoadRailConnectivityValidator.isNonSupportMaterial("minecraft:snow_block"));
+        assertTrue(RoadRailConnectivityValidator.isNonSupportMaterial("minecraft:short_grass"));
+        assertTrue(RoadRailConnectivityValidator.isNonSupportMaterial("minecraft:ladder"));
+    }
+
+    @Test
+    void threeCellFacingGapCountsAsRunBreakNotIndependentLines() {
+        RoadGenerationResult result = new RoadGenerationResult(0);
+        for (int x = 0; x <= 2; x++) {
+            place(result, x, 64, 0, "minecraft:oak_planks");
+            place(result, x, 65, 0, "minecraft:rail");
+        }
+        for (int x = 6; x <= 8; x++) {
+            place(result, x, 64, 0, "minecraft:oak_planks");
+            place(result, x, 65, 0, "minecraft:rail");
+        }
+        RoadRailPlacementPass.apply(result);
+
+        var report = RoadRailConnectivityValidator.validate(result);
+        assertEquals(0, report.shortGaps());
+        assertTrue(report.runBreaks() >= 1, "3-cell gap should be a run break, breaks=" + report.runBreaks());
+        assertTrue(report.hasIssues());
+    }
+
+    @Test
+    void distantIndependentLinesDoNotCountAsRunBreak() {
+        RoadGenerationResult result = new RoadGenerationResult(0);
+        for (int x = 0; x <= 2; x++) {
+            place(result, x, 64, 0, "minecraft:oak_planks");
+            place(result, x, 65, 0, "minecraft:rail");
+        }
+        for (int x = 20; x <= 22; x++) {
+            place(result, x, 64, 0, "minecraft:oak_planks");
+            place(result, x, 65, 0, "minecraft:rail");
+        }
+        RoadRailPlacementPass.apply(result);
+
+        var report = RoadRailConnectivityValidator.validate(result);
+        assertEquals(0, report.shortGaps());
+        assertEquals(0, report.runBreaks());
+        assertEquals(2, report.componentCount());
+        assertFalse(report.hasIssues());
+    }
+
     private static void place(RoadGenerationResult result, int x, int y, int z, String blockId) {
         BlockPos pos = new BlockPos(x, y, z);
         result.placementRecords.put(pos, new BlockRecord(pos, "minecraft:air", blockId));

@@ -749,7 +749,7 @@ public final class RoadStationFacilityGenerator {
                         primitive.materialId(),
                         primitive.layer(),
                         primitive.materialPriority(),
-                        null);
+                        primitive.clearancePurpose());
                 }
             }
             Map<BlockPos, String> materials = new HashMap<>();

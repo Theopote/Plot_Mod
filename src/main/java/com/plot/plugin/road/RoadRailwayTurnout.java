@@ -85,15 +85,24 @@ public final class RoadRailwayTurnout {
     }
 
     /**
-     * 探测轨标记位置：沿直股方向离开中心约 1 格（世界/画布单位），不占岔心汇合格。
+     * 探测轨标记位置：沿直股方向离开中心约 1 世界方块（画布距离 = unitsPerBlock），不占岔心汇合格。
      */
     public static Optional<Vec2d> detectorMarkPosition(
             Vec2d center,
             Vec2d throughOutwardA,
             Vec2d throughOutwardB) {
+        return detectorMarkPosition(center, throughOutwardA, throughOutwardB, 1.0);
+    }
+
+    public static Optional<Vec2d> detectorMarkPosition(
+            Vec2d center,
+            Vec2d throughOutwardA,
+            Vec2d throughOutwardB,
+            double unitsPerBlock) {
         if (center == null) {
             return Optional.empty();
         }
+        double scale = unitsPerBlock > 1e-9 ? unitsPerBlock : 1.0;
         Vec2d dir = null;
         if (throughOutwardA != null && throughOutwardA.lengthSquared() > 1e-12) {
             dir = throughOutwardA.normalize();
@@ -103,7 +112,7 @@ public final class RoadRailwayTurnout {
         if (dir == null) {
             return Optional.empty();
         }
-        return Optional.of(center.add(dir.multiply(1.0)));
+        return Optional.of(center.add(dir.multiply(scale)));
     }
 
     /**
