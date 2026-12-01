@@ -596,21 +596,6 @@ public final class RoadStationFacilityGenerator {
         };
     }
 
-    /** Prefer {@link StructuralSupportIndex#build} in production; kept for focused unit tests. */
-    static boolean hasStructuralSupportAt(
-            Vec2d planPoint,
-            int elevation,
-            RoadSolidModel solids,
-            RoadGenerationResult result,
-            ColumnResolver columnResolver,
-            ICoordinateService coordinates) {
-        if (planPoint == null || columnResolver == null) {
-            return false;
-        }
-        return StructuralSupportIndex.build(solids, result, coordinates)
-            .hasSupport(planPoint, elevation, columnResolver);
-    }
-
     private static boolean isFillSupportLayer(RoadSolidLayer layer) {
         return layer == RoadSolidLayer.SUBGRADE
             || layer == RoadSolidLayer.BRIDGE

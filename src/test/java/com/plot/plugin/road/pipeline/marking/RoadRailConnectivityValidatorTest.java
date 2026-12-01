@@ -192,6 +192,45 @@ class RoadRailConnectivityValidatorTest {
         assertFalse(report.hasIssues());
     }
 
+    @Test
+    void expectedRunBreaksWhenEndpointsAreDisconnected() {
+        RoadGenerationResult result = new RoadGenerationResult(0);
+        for (int x = 0; x <= 2; x++) {
+            place(result, x, 64, 0, "minecraft:oak_planks");
+            place(result, x, 65, 0, "minecraft:rail");
+        }
+        for (int x = 10; x <= 12; x++) {
+            place(result, x, 64, 0, "minecraft:oak_planks");
+            place(result, x, 65, 0, "minecraft:rail");
+        }
+        result.expectedRailRuns.add(java.util.List.of(
+            new BlockPos(0, 65, 0),
+            new BlockPos(12, 65, 0)));
+        RoadRailPlacementPass.apply(result);
+
+        var report = RoadRailConnectivityValidator.validate(result);
+        assertEquals(1, report.expectedRunBreaks());
+        assertTrue(report.hasIssues());
+    }
+
+    @Test
+    void expectedRunPassesWhenEndpointsShareConnectedComponent() {
+        RoadGenerationResult result = new RoadGenerationResult(0);
+        for (int x = 0; x <= 4; x++) {
+            place(result, x, 64, 0, "minecraft:oak_planks");
+            place(result, x, 65, 0, "minecraft:rail");
+        }
+        result.expectedRailRuns.add(java.util.List.of(
+            new BlockPos(0, 65, 0),
+            new BlockPos(2, 65, 0),
+            new BlockPos(4, 65, 0)));
+        RoadRailPlacementPass.apply(result);
+
+        var report = RoadRailConnectivityValidator.validate(result);
+        assertEquals(0, report.expectedRunBreaks());
+        assertFalse(report.hasIssues());
+    }
+
     private static void place(RoadGenerationResult result, int x, int y, int z, String blockId) {
         BlockPos pos = new BlockPos(x, y, z);
         result.placementRecords.put(pos, new BlockRecord(pos, "minecraft:air", blockId));

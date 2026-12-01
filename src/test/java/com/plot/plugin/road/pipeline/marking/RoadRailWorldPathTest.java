@@ -4,6 +4,8 @@ import com.plot.api.geometry.Vec2d;
 import net.minecraft.util.math.BlockPos;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -24,44 +26,56 @@ class RoadRailWorldPathTest {
         }
         assertTrue(keys.contains(BlockPos.asLong(0, 0, 0)));
         assertTrue(keys.contains(BlockPos.asLong(2, 0, 2)));
-        assertTrue(
-            keys.contains(BlockPos.asLong(1, 0, 0)) || keys.contains(BlockPos.asLong(0, 0, 1)),
-            "must insert an orthogonal mid column");
-        assertFalse(keys.contains(BlockPos.asLong(1, 0, 1)) && bridge.size() == 3,
-            "pure diagonal 3-step without ortho fill is invalid for rails");
         assertTrue(bridge.size() >= 4, "45° span of 2 must take at least 4 face-adjacent steps");
+        for (int i = 1; i < bridge.size(); i++) {
+            BlockPos a = bridge.get(i - 1);
+            BlockPos b = bridge.get(i);
+            int manhattan = Math.abs(a.getX() - b.getX()) + Math.abs(a.getZ() - b.getZ());
+            assertEquals(1, manhattan, "adjacent ortho steps must be face-neighbors");
+        }
+    }
+
+    @Test
+    void orthogonalColumnsAreDirectionIndependent() {
+        BlockPos a = new BlockPos(0, 0, 0);
+        BlockPos b = new BlockPos(1, 0, 1);
+        List<BlockPos> forward = RoadRailWorldPath.orthogonalColumns(a, b);
+        List<BlockPos> reverse = new ArrayList<>(RoadRailWorldPath.orthogonalColumns(b, a));
+        Collections.reverse(reverse);
+        assertEquals(forward.size(), reverse.size());
+        for (int i = 0; i < forward.size(); i++) {
+            assertEquals(forward.get(i).getX(), reverse.get(i).getX());
+            assertEquals(forward.get(i).getZ(), reverse.get(i).getZ());
+        }
     }
 
     @Test
     void densifyCanvasPathUsesWorldColumnsNotCanvasInts() {
-        // unitsPerBlock=0.25 style: canvas moves 0.25 per world block; a canvas diagonal of
-        // (0,0)->(0.5,0.5) is two world steps and needs world ortho, not canvas round-int ortho.
         java.util.function.Function<Vec2d, BlockPos> toBlock = point -> new BlockPos(
             (int) Math.round(point.x / 0.25),
             0,
             (int) Math.round(point.y / 0.25));
         List<Vec2d> canvas = List.of(new Vec2d(0, 0), new Vec2d(0.5, 0.5));
         List<Vec2d> dense = RoadRailWorldPath.densifyCanvasPathInWorldSpace(canvas, null, toBlock);
-        Set<Long> world = new HashSet<>();
-        for (Vec2d plan : dense) {
-            BlockPos col = toBlock.apply(plan);
-            world.add(BlockPos.asLong(col.getX(), 0, col.getZ()));
-        }
-        assertTrue(world.contains(BlockPos.asLong(0, 0, 0)));
-        assertTrue(world.contains(BlockPos.asLong(2, 0, 2)));
-        assertTrue(world.size() >= 4, "world ortho must fill intermediate columns, size=" + world.size());
-        // Every returned plan point must re-rasterize to its intended world column.
-        for (Vec2d plan : dense) {
-            BlockPos col = toBlock.apply(plan);
-            assertEquals(col.getX(), toBlock.apply(plan).getX());
-            assertEquals(col.getZ(), toBlock.apply(plan).getZ());
+        List<BlockPos> expected = RoadRailWorldPath.orthogonalColumns(
+            new BlockPos(0, 0, 0), new BlockPos(2, 0, 2));
+        assertEquals(expected.size(), dense.size(), "returned path length must match expected ortho");
+        for (int i = 0; i < dense.size(); i++) {
+            BlockPos landed = toBlock.apply(dense.get(i));
+            assertEquals(expected.get(i).getX(), landed.getX());
+            assertEquals(expected.get(i).getZ(), landed.getZ());
+            if (i > 0) {
+                BlockPos prev = toBlock.apply(dense.get(i - 1));
+                int manhattan = Math.abs(landed.getX() - prev.getX()) + Math.abs(landed.getZ() - prev.getZ());
+                assertEquals(1, manhattan);
+            }
         }
     }
 
     @Test
     void authoritativePlanPointDoesNotReuseForeignSample() {
         BlockPos mid = new BlockPos(1, 70, 0);
-        Vec2d wrongSample = new Vec2d(2, 0); // would land on column (2,0)
+        Vec2d wrongSample = new Vec2d(2, 0);
         Vec2d fixed = RoadMarkingGenerator.authoritativePlanPoint(
             mid,
             wrongSample,
@@ -69,5 +83,11 @@ class RoadRailWorldPathTest {
             null);
         assertEquals(1, (int) Math.round(fixed.x));
         assertEquals(0, (int) Math.round(fixed.y));
+    }
+
+    @Test
+    void canvasForWorldColumnRejectsUnresolvableTargets() {
+        java.util.function.Function<Vec2d, BlockPos> broken = point -> new BlockPos(99, 0, 99);
+        assertTrue(RoadRailWorldPath.canvasForWorldColumn(1, 2, null, broken).isEmpty());
     }
 }

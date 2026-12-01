@@ -23,6 +23,7 @@ import com.plot.plugin.road.pipeline.geometry.PathSegmentGeometry;
 import com.plot.plugin.road.RoadMarkingPasses;
 import com.plot.plugin.road.pipeline.marking.RoadMarkingDashResolver;
 import com.plot.plugin.road.pipeline.marking.RoadMarkingGenerator;
+import com.plot.plugin.road.pipeline.marking.RoadRailShapeResolver;
 import com.plot.plugin.road.solid.RoadGenerationResult;
 import com.plot.plugin.road.solid.RoadSolidLayer;
 import com.plot.plugin.road.station.RoadStationing;
@@ -266,16 +267,21 @@ public final class RoadJunctionMarkingGenerator {
             return;
         }
         int[] pair = through.get();
-        List<Vec2d> inwardA = extractInwardApproach(
-            railApproaches.get(pair[0]), node.getId(), network, junctionRadius);
-        List<Vec2d> inwardB = extractInwardApproach(
-            railApproaches.get(pair[1]), node.getId(), network, junctionRadius);
-        // RL06: densify in canvas unitsPerBlock, then orthogonalize for Minecraft connectivity.
+        ApproachGeometry armA = railApproaches.get(pair[0]);
+        ApproachGeometry armB = railApproaches.get(pair[1]);
+        ResolvedCrossSection csA = RoadModelUtils.resolveCrossSectionAtNode(
+            network, armA.edge(), node.getId(), generator.getConfig());
+        ResolvedCrossSection csB = RoadModelUtils.resolveCrossSectionAtNode(
+            network, armB.edge(), node.getId(), generator.getConfig());
+        List<Vec2d> offsetA = offsetContinuousRailPath(
+            extractInwardApproach(armA, node.getId(), network, junctionRadius), csA, scale);
+        List<Vec2d> offsetB = offsetContinuousRailPath(
+            extractInwardApproach(armB, node.getId(), network, junctionRadius), csB, scale);
+        Vec2d join = throughJoinPoint(offsetA, offsetB, center);
+        // RLB01: through path follows offset rail trajectories, then world-space ortho.
         List<Vec2d> throughPath = densifyOrthogonal(
-            RoadRailwayTurnout.densifyThroughPath(inwardA, inwardB, center, scale), scale);
-        ResolvedCrossSection railCs = RoadModelUtils.resolveCrossSectionAtNode(
-            network, railApproaches.get(pair[0]).edge(), node.getId(), generator.getConfig());
-        String railId = RoadMarkingGenerator.resolveRailBlockId(railCs.markingMaterial);
+            RoadRailwayTurnout.densifyThroughPath(offsetA, offsetB, join, scale), scale);
+        String railId = RoadMarkingGenerator.resolveRailBlockId(csA.markingMaterial);
         for (Vec2d point : throughPath) {
             blocks.getSolids().add(
                 point,
@@ -301,17 +307,19 @@ public final class RoadJunctionMarkingGenerator {
         String railId = RoadMarkingGenerator.resolveRailBlockId(crossSection.markingMaterial);
         double scale = unitsPerBlock > 1e-9 ? unitsPerBlock : 1.0;
         int railCol = railColumn(crossSection);
-        List<Vec2d> path = densifyOrthogonal(inward, scale);
+        List<Vec2d> dense = densifyPolyline(inward, Math.max(1e-6, scale));
+        if (dense.size() < 2) {
+            return;
+        }
+        Vec2d lateral = stableApproachLateral(dense);
+        List<Vec2d> offsetPath = new ArrayList<>(dense.size());
+        for (Vec2d center : dense) {
+            offsetPath.add(center.add(lateral.multiply(railCol * scale)));
+        }
+        List<Vec2d> path = densifyOrthogonal(offsetPath, scale);
         for (int i = 0; i < path.size(); i++) {
-            Vec2d center = path.get(i);
-            Vec2d tangent = sampleTangent(path, i);
-            Vec2d lateral = tangent.perpendicular();
-            if (lateral.lengthSquared() > 1e-12) {
-                lateral = lateral.normalize();
-            } else {
-                lateral = new Vec2d(1, 0);
-            }
-            Vec2d point = center.add(lateral.multiply(railCol * scale));
+            Vec2d point = path.get(i);
+            String placedRail = railMaterialForPathIndex(path, i, railId);
             blocks.getSolids().add(
                 point,
                 elevatedDeckY,
@@ -322,7 +330,7 @@ public final class RoadJunctionMarkingGenerator {
                 point,
                 elevatedDeckY + 1,
                 RoadSolidLayer.MARKING,
-                railId,
+                placedRail,
                 RoadRailwayTurnout.PRIORITY_APPROACH_RAIL);
         }
     }
@@ -356,10 +364,17 @@ public final class RoadJunctionMarkingGenerator {
         int[] pair = through.get();
         ApproachGeometry armA = railApproaches.get(pair[0]);
         ApproachGeometry armB = railApproaches.get(pair[1]);
-        List<Vec2d> inwardA = extractInwardApproach(armA, node.getId(), network, junctionRadius);
-        List<Vec2d> inwardB = extractInwardApproach(armB, node.getId(), network, junctionRadius);
+        ResolvedCrossSection csA = RoadModelUtils.resolveCrossSectionAtNode(
+            network, armA.edge(), node.getId(), generator.getConfig());
+        ResolvedCrossSection csB = RoadModelUtils.resolveCrossSectionAtNode(
+            network, armB.edge(), node.getId(), generator.getConfig());
+        List<Vec2d> offsetA = offsetContinuousRailPath(
+            extractInwardApproach(armA, node.getId(), network, junctionRadius), csA, scale);
+        List<Vec2d> offsetB = offsetContinuousRailPath(
+            extractInwardApproach(armB, node.getId(), network, junctionRadius), csB, scale);
+        Vec2d join = throughJoinPoint(offsetA, offsetB, center);
         List<Vec2d> throughPath = densifyOrthogonal(
-            RoadRailwayTurnout.densifyThroughPath(inwardA, inwardB, center, scale), scale);
+            RoadRailwayTurnout.densifyThroughPath(offsetA, offsetB, join, scale), scale);
 
         // 1) 直股连通骨架：普通铁轨贯穿岔心（装饰/可通行模式均保留）。
         for (Vec2d point : throughPath) {
@@ -637,23 +652,23 @@ public final class RoadJunctionMarkingGenerator {
         String sleeperId = RoadMarkingGenerator.RAIL_SLEEPER_MATERIAL;
         double scale = unitsPerBlock > 1e-9 ? unitsPerBlock : 1.0;
         int railCol = railColumn(crossSection);
-        // 铁轨沿整段进口采样铺设（含广场外缘），保证与路段轨衔接；
-        // 轨枕仅落在广场多边形内，避免广场外道床被木板覆盖。
-        // RLA02/RLA07: world-space orthogonal densify + actual railCol offset.
-        List<Vec2d> path = densifyOrthogonal(inward, scale);
+        // RLB01: offset the continuous design path first, then orthogonalize in world space.
+        List<Vec2d> dense = densifyPolyline(inward, Math.max(1e-6, scale));
+        if (dense.size() < 2) {
+            return;
+        }
+        Vec2d lateral = stableApproachLateral(dense);
+        List<Vec2d> offsetPath = new ArrayList<>(dense.size());
+        for (Vec2d center : dense) {
+            offsetPath.add(center.add(lateral.multiply(railCol * scale)));
+        }
+        List<Vec2d> path = densifyOrthogonal(offsetPath, scale);
         for (int i = 0; i < path.size(); i++) {
-            Vec2d center = path.get(i);
-            Vec2d tangent = sampleTangent(path, i);
-            Vec2d lateral = tangent.perpendicular();
-            if (lateral.lengthSquared() > 1e-12) {
-                lateral = lateral.normalize();
-            } else {
-                lateral = new Vec2d(1, 0);
-            }
-            Vec2d point = center.add(lateral.multiply(railCol * scale));
+            Vec2d point = path.get(i);
             boolean inPlaza = junctionPolygon == null
                 || junctionPolygon.size() < 3
                 || RoadGeometryUtils.pointInPolygon(point, junctionPolygon);
+            String placedRail = railMaterialForPathIndex(path, i, railId);
             if (inPlaza) {
                 for (int lat = -RoadMarkingGenerator.RAIL_SLEEPER_HALF_WIDTH;
                      lat <= RoadMarkingGenerator.RAIL_SLEEPER_HALF_WIDTH;
@@ -665,13 +680,80 @@ public final class RoadJunctionMarkingGenerator {
                         sleeperId);
                 }
             }
+            // RLB07: rails only where plaza ownership allows (same gate as sleepers for plaza).
+            if (!inPlaza && junctionPolygon != null && junctionPolygon.size() >= 3) {
+                continue;
+            }
             blocks.getSolids().add(
                 point,
                 junctionY + 1,
                 RoadSolidLayer.MARKING,
-                railId,
+                placedRail,
                 RoadRailwayTurnout.PRIORITY_APPROACH_RAIL);
         }
+    }
+
+    /** Stable signed lateral from overall approach direction (not stair-step normals). */
+    private static Vec2d stableApproachLateral(List<Vec2d> dense) {
+        Vec2d dir = dense.getLast().subtract(dense.getFirst());
+        Vec2d lateral = dir.perpendicular();
+        if (lateral.lengthSquared() > 1e-12) {
+            return lateral.normalize();
+        }
+        return new Vec2d(1, 0);
+    }
+
+    /** RLB01: apply railColumn on continuous geometry before orthogonalization. */
+    private static List<Vec2d> offsetContinuousRailPath(
+            List<Vec2d> inward,
+            ResolvedCrossSection crossSection,
+            double unitsPerBlock) {
+        double scale = unitsPerBlock > 1e-9 ? unitsPerBlock : 1.0;
+        List<Vec2d> dense = densifyPolyline(inward, Math.max(1e-6, scale));
+        if (dense.size() < 2) {
+            return dense;
+        }
+        Vec2d lateral = stableApproachLateral(dense);
+        int railCol = railColumn(crossSection);
+        List<Vec2d> offset = new ArrayList<>(dense.size());
+        for (Vec2d center : dense) {
+            offset.add(center.add(lateral.multiply(railCol * scale)));
+        }
+        return offset;
+    }
+
+    private static Vec2d throughJoinPoint(List<Vec2d> offsetA, List<Vec2d> offsetB, Vec2d center) {
+        if (offsetA != null && !offsetA.isEmpty() && offsetB != null && !offsetB.isEmpty()) {
+            Vec2d a = offsetA.getLast();
+            Vec2d b = offsetB.getLast();
+            return new Vec2d((a.x + b.x) * 0.5, (a.y + b.y) * 0.5);
+        }
+        return center;
+    }
+
+    /** RLB03: corners force vanilla rail so powered/detector/activator can stay continuous. */
+    private String railMaterialForPathIndex(List<Vec2d> path, int index, String requested) {
+        if (path == null || path.size() < 3 || index <= 0 || index >= path.size() - 1) {
+            return requested;
+        }
+        if (RoadRailShapeResolver.supportsCurves(requested)) {
+            return requested;
+        }
+        BlockPos prev = generatorBlockHint(path.get(index - 1));
+        BlockPos cur = generatorBlockHint(path.get(index));
+        BlockPos next = generatorBlockHint(path.get(index + 1));
+        int dx0 = Integer.signum(cur.getX() - prev.getX());
+        int dz0 = Integer.signum(cur.getZ() - prev.getZ());
+        int dx1 = Integer.signum(next.getX() - cur.getX());
+        int dz1 = Integer.signum(next.getZ() - cur.getZ());
+        if (dx0 != dx1 || dz0 != dz1) {
+            return "minecraft:rail";
+        }
+        return requested;
+    }
+
+    private BlockPos generatorBlockHint(Vec2d point) {
+        return generator.toBlockPos(point, 0);
     }
 
     private static int railColumn(ResolvedCrossSection crossSection) {
@@ -683,16 +765,19 @@ public final class RoadJunctionMarkingGenerator {
         return 0;
     }
 
-    /** RLA02: densify in canvas, then orthogonalize on world block columns. */
+    /** World-space orthogonal densify; assumes {@code points} already carry railCol offset. */
     private List<Vec2d> densifyOrthogonal(List<Vec2d> points, double unitsPerBlock) {
         if (points == null || points.size() < 2) {
             return points != null ? List.copyOf(points) : List.of();
         }
         List<Vec2d> dense = densifyPolyline(points, Math.max(1e-6, unitsPerBlock));
+        var coordinates = generator.coordinateTransformer();
+        var snapshot = coordinates != null ? coordinates.captureProjection() : null;
         return com.plot.plugin.road.pipeline.marking.RoadRailWorldPath.densifyCanvasPathInWorldSpace(
             dense,
-            generator.coordinateTransformer(),
-            point -> generator.toBlockPos(point, 0));
+            coordinates,
+            point -> generator.toBlockPos(point, 0),
+            snapshot);
     }
 
     private static Vec2d sampleTangent(List<Vec2d> polyline, int index) {

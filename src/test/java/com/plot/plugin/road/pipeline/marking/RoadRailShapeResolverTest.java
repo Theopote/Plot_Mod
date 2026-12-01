@@ -125,6 +125,23 @@ class RoadRailShapeResolverTest {
     }
 
     @Test
+    void straightOnlyRailsFallBackToVanillaOnCorners() {
+        assertTrue(RoadRailShapeResolver.supportsCurves("minecraft:rail"));
+        assertFalse(RoadRailShapeResolver.supportsCurves("minecraft:powered_rail"));
+        assertFalse(RoadRailShapeResolver.supportsCurves("minecraft:detector_rail"));
+        assertFalse(RoadRailShapeResolver.supportsCurves("minecraft:activator_rail"));
+        var corner = RoadRailShapeResolver.RailNeighbors.flat(true, false, true, false);
+        assertEquals(
+            "minecraft:rail",
+            RoadRailShapeResolver.materialForNeighbors("minecraft:powered_rail", corner));
+        assertEquals(
+            "minecraft:powered_rail",
+            RoadRailShapeResolver.materialForNeighbors(
+                "minecraft:powered_rail",
+                RoadRailShapeResolver.RailNeighbors.flat(true, true, false, false)));
+    }
+
+    @Test
     void threeWayPrefersThroughStraight() {
         assertEquals(
             RoadRailShapeResolver.SHAPE_NORTH_SOUTH,

@@ -5,7 +5,10 @@
   "name": "Plot Road Lamp GameTests",
   "environment": "server",
   "entrypoints": {
-    "fabric-gametest": ["com.plot.plugin.road.lamp.RoadLampGameTest"]
+    "fabric-gametest": [
+      "com.plot.plugin.road.lamp.RoadLampGameTest",
+      "com.plot.plugin.road.rail.RoadRailGameTest"
+    ]
   },
   "depends": {
     "plot": "*",

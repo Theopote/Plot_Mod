@@ -39,19 +39,21 @@ public final class RoadRailConnectivityValidator {
             int supportUnknownRails,
             int componentCount,
             int shortGaps,
-            int runBreaks) {
+            int runBreaks,
+            int expectedRunBreaks) {
         public boolean hasIssues() {
             return orphanRails > 0
                 || shapeDiscontinuities > 0
                 || unsupportedRails > 0
                 || shortGaps > 0
-                || runBreaks > 0;
+                || runBreaks > 0
+                || expectedRunBreaks > 0;
         }
     }
 
     public static Report validate(RoadGenerationResult result) {
         if (result == null || result.placementRecords.isEmpty()) {
-            return new Report(0, 0, 0, 0, 0, 0, 0, 0);
+            return new Report(0, 0, 0, 0, 0, 0, 0, 0, 0);
         }
         Map<BlockPos, String> rails = new HashMap<>();
         Set<Long> solidCells = new HashSet<>();
@@ -74,7 +76,7 @@ public final class RoadRailConnectivityValidator {
             }
         }
         if (rails.isEmpty()) {
-            return new Report(0, 0, 0, 0, 0, 0, 0, 0);
+            return new Report(0, 0, 0, 0, 0, 0, 0, 0, 0);
         }
 
         Set<Long> railCells = new HashSet<>();
@@ -117,9 +119,9 @@ public final class RoadRailConnectivityValidator {
 
         int components = countConnectedComponents(rails);
         int shortGaps = countFacingGaps(rails, 1, 1);
-        // RLA04: facing ends with 2–8 empty cells → unexpected break on an intended run.
-        // Longer separations are treated as independent designed lines.
+        // Geometric diagnostics only — RLB05 prefers expectedRailRuns for design continuity.
         int runBreaks = countFacingGaps(rails, 2, 8);
+        int expectedRunBreaks = countExpectedRunBreaks(result, rails);
 
         result.railOrphanCount = orphans;
         result.railShapeDiscontinuityCount = discontinuities;
@@ -129,13 +131,14 @@ public final class RoadRailConnectivityValidator {
         result.railComponentCount = components;
         result.railShortGapCount = shortGaps;
         result.railRunBreakCount = runBreaks;
+        result.railExpectedRunBreakCount = expectedRunBreaks;
 
         Report report = new Report(
             rails.size(), orphans, discontinuities, unsupported, supportUnknown,
-            components, shortGaps, runBreaks);
+            components, shortGaps, runBreaks, expectedRunBreaks);
         if (report.hasIssues() || supportUnknown > 0 || components > 1) {
             LOGGER.warn(
-                "铁路连通校验：{} 格铁轨，孤立 {}，轨向不连续 {}，确认缺支撑 {}，支撑未知 {}，连通分量 {}，短缺口 {}，运行断轨 {}（装饰性交汇）",
+                "铁路连通校验：{} 格铁轨，孤立 {}，轨向不连续 {}，确认缺支撑 {}，支撑未知 {}，连通分量 {}，短缺口 {}，运行断轨 {}，预期区间断轨 {}（装饰性交汇）",
                 report.railCount(),
                 report.orphanRails(),
                 report.shapeDiscontinuities(),
@@ -143,9 +146,82 @@ public final class RoadRailConnectivityValidator {
                 report.supportUnknownRails(),
                 report.componentCount(),
                 report.shortGaps(),
-                report.runBreaks());
+                report.runBreaks(),
+                report.expectedRunBreaks());
         }
         return report;
+    }
+
+    /** RLB05: each recorded expected run must be mutually-connected end-to-end. */
+    private static int countExpectedRunBreaks(
+            RoadGenerationResult result, Map<BlockPos, String> rails) {
+        if (result == null || result.expectedRailRuns == null || result.expectedRailRuns.isEmpty()) {
+            return 0;
+        }
+        int breaks = 0;
+        for (java.util.List<BlockPos> run : result.expectedRailRuns) {
+            if (run == null || run.size() < 2) {
+                continue;
+            }
+            if (!isRunConnected(run, rails)) {
+                breaks++;
+            }
+        }
+        return breaks;
+    }
+
+    private static boolean isRunConnected(java.util.List<BlockPos> run, Map<BlockPos, String> rails) {
+        BlockPos start = resolvePresentRail(run.getFirst(), rails);
+        BlockPos end = resolvePresentRail(run.getLast(), rails);
+        if (start == null || end == null) {
+            return false;
+        }
+        if (start.equals(end)) {
+            return true;
+        }
+        // End-to-end BFS over the full rail graph (RLB05).
+        java.util.Queue<BlockPos> queue = new java.util.ArrayDeque<>();
+        java.util.Set<BlockPos> seen = new java.util.HashSet<>();
+        queue.add(start);
+        seen.add(start);
+        while (!queue.isEmpty()) {
+            BlockPos pos = queue.poll();
+            if (pos.equals(end)) {
+                return true;
+            }
+            String shape = rails.get(pos);
+            for (RoadRailShapeResolver.Cardinal dir : RoadRailShapeResolver.Cardinal.values()) {
+                for (int dy = -1; dy <= 1; dy++) {
+                    BlockPos next = neighbor(pos, dir, dy);
+                    if (!rails.containsKey(next) || !seen.add(next)) {
+                        continue;
+                    }
+                    String other = rails.get(next);
+                    if (other != null
+                            && RoadRailShapeResolver.mutuallyConnected(shape, dir, other, dy)) {
+                        queue.add(next);
+                    } else {
+                        seen.remove(next);
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private static BlockPos resolvePresentRail(BlockPos pos, Map<BlockPos, String> rails) {
+        if (pos == null) {
+            return null;
+        }
+        if (rails.containsKey(pos)) {
+            return pos;
+        }
+        BlockPos up = new BlockPos(pos.getX(), pos.getY() + 1, pos.getZ());
+        if (rails.containsKey(up)) {
+            return up;
+        }
+        BlockPos down = new BlockPos(pos.getX(), pos.getY() - 1, pos.getZ());
+        return rails.containsKey(down) ? down : null;
     }
 
     /** RL02: BFS over mutually-connected rail neighbors. */

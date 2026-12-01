@@ -144,6 +144,12 @@ public class RoadGenerationResult {
     public int railShortGapCount;
     /** 端点相对、中间空 2–8 格的运行断轨数（更长间隔视为独立线路）。 */
     public int railRunBreakCount;
+    /** 设计预期连续的铁路区间中，最终未端到端连通的数量。 */
+    public int railExpectedRunBreakCount;
+    /**
+     * 生成阶段记录的预期连续铁轨世界格序列（有序）。用于区分独立线路与意外断轨。
+     */
+    public final java.util.List<java.util.List<BlockPos>> expectedRailRuns = new java.util.ArrayList<>();
     /**
      * 可选：生成阶段写入的期望贯通轴线（世界 BlockPos → {@link com.plot.plugin.road.pipeline.marking.RoadRailShapeResolver.AxisHint}）。
      */
@@ -433,6 +439,10 @@ public class RoadGenerationResult {
         railComponentCount += source.railComponentCount;
         railShortGapCount += source.railShortGapCount;
         railRunBreakCount += source.railRunBreakCount;
+        railExpectedRunBreakCount += source.railExpectedRunBreakCount;
+        if (source.expectedRailRuns != null && !source.expectedRailRuns.isEmpty()) {
+            expectedRailRuns.addAll(source.expectedRailRuns);
+        }
         railAxisHints.putAll(source.railAxisHints);
         pathLength += source.pathLength;
         constructionTypes.addAll(source.constructionTypes);

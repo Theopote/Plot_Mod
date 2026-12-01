@@ -41,7 +41,9 @@ public final class RoadRailPlacementPass {
             BlockPos pos = entry.getKey();
             RoadRailShapeResolver.RailNeighbors neighbors = neighborsAt(pos, railCells);
             RoadRailShapeResolver.AxisHint hint = resolveHint(result, pos, neighbors);
-            String shaped = RoadRailShapeResolver.resolvePlacement(record.newBlockId, neighbors, hint);
+            // RLB03: straight-only rails become vanilla rail where a curve is required.
+            String material = RoadRailShapeResolver.materialForNeighbors(record.newBlockId, neighbors);
+            String shaped = RoadRailShapeResolver.resolvePlacement(material, neighbors, hint);
             if (shaped != null && !shaped.equals(record.newBlockId)) {
                 rewritten.put(pos, new BlockRecord(pos, record.previousBlockId, shaped));
             }

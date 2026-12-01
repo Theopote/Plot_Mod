@@ -86,6 +86,28 @@ public final class RoadRailShapeResolver {
             || id.equals("minecraft:activator_rail");
     }
 
+    /** RLB03: powered/detector/activator cannot form curves. */
+    public static boolean supportsCurves(String blockIdOrSpec) {
+        if (!isRailBlockId(blockIdOrSpec)) {
+            return false;
+        }
+        String id = baseRailId(blockIdOrSpec).toLowerCase(Locale.ROOT);
+        return !STRAIGHT_ONLY.contains(id);
+    }
+
+    /** Prefer requested rail; fall back to vanilla rail when a curve is required. */
+    public static String materialForNeighbors(String requested, RailNeighbors neighbors) {
+        String id = requested == null || requested.isBlank() ? "minecraft:rail" : requested;
+        if (supportsCurves(id) || neighbors == null) {
+            return id;
+        }
+        int arms = (neighbors.north() ? 1 : 0) + (neighbors.south() ? 1 : 0)
+            + (neighbors.east() ? 1 : 0) + (neighbors.west() ? 1 : 0);
+        boolean corner = arms >= 2
+            && ((neighbors.north() || neighbors.south()) && (neighbors.east() || neighbors.west()));
+        return corner ? "minecraft:rail" : id;
+    }
+
     public static String baseRailId(String materialOrSpec) {
         return BlockSpec.parse(materialOrSpec == null ? "minecraft:rail" : materialOrSpec).blockId();
     }

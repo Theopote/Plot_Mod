@@ -232,9 +232,15 @@ public final class RoadGenerationPipeline {
             TunnelFinalVoxelValidator.applyReportToResult(
                 result, TunnelFinalVoxelValidator.validate(result, ctx.terrain()));
             RoadLampPlanner.plan(ctx, host);
+            // Resolve rail shapes on every edge result; network aggregation re-applies with full neighbors.
+            com.plot.plugin.road.pipeline.marking.RoadRailPlacementPass.apply(result);
             if (request.carriagewaySeedKey() == null) {
                 RoadLampPlacementPass.apply(result, request.junctionCorridor().worldFootprint().clearance(),
                     pos -> projection != null ? projection.getSetBlockArgumentAt(pos) : null);
+                com.plot.plugin.road.pipeline.marking.RoadRailConnectivityValidator.validate(result);
+            } else if ("standalone".equals(request.carriagewaySeedKey())) {
+                // Path-point / package-private standalone builds use a non-null seed key.
+                com.plot.plugin.road.pipeline.marking.RoadRailConnectivityValidator.validate(result);
             }
             stage("surface-validate", stageStarted, edgeId);
             stage("pipeline-total", pipelineStarted, edgeId);
