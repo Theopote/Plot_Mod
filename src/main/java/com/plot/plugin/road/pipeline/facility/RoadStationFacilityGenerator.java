@@ -152,55 +152,12 @@ public final class RoadStationFacilityGenerator {
             BuildHeightProfile buildProfile,
             MaterialResolver materialResolver,
             ElevationSnapper elevationSnapper,
-            List<RoadConstructionType> constructionTypes) {
-        generateAlongStations(
-            solids, segments, heightInfos, crossSections, stationContext, edgeLength, trim,
-            unitsPerBlock, designElevation, buildProfile, materialResolver, elevationSnapper,
-            constructionTypes, null);
-    }
-
-    static void generateAlongStations(
-            RoadSolidModel solids,
-            List<PathSegment> segments,
-            List<SegmentHeightInfo> heightInfos,
-            CrossSectionBuildContext crossSections,
-            StationFacilityBuildContext stationContext,
-            double edgeLength,
-            StationFacilityJunctionTrim.FacilityEndpointTrim trim,
-            double unitsPerBlock,
-            DesignElevationSource designElevation,
-            BuildHeightProfile buildProfile,
-            MaterialResolver materialResolver,
-            ElevationSnapper elevationSnapper,
             List<RoadConstructionType> constructionTypes,
             TerrainSampler terrain) {
         generateAlongStations(
             solids, segments, heightInfos, crossSections, stationContext, edgeLength, trim,
             unitsPerBlock, designElevation, buildProfile, materialResolver, elevationSnapper,
             constructionTypes, terrain, null, null, null);
-    }
-
-    static void generateAlongStations(
-            RoadSolidModel solids,
-            List<PathSegment> segments,
-            List<SegmentHeightInfo> heightInfos,
-            CrossSectionBuildContext crossSections,
-            StationFacilityBuildContext stationContext,
-            double edgeLength,
-            StationFacilityJunctionTrim.FacilityEndpointTrim trim,
-            double unitsPerBlock,
-            DesignElevationSource designElevation,
-            BuildHeightProfile buildProfile,
-            MaterialResolver materialResolver,
-            ElevationSnapper elevationSnapper,
-            List<RoadConstructionType> constructionTypes,
-            TerrainSampler terrain,
-            RoadCorridorPlan corridorPlan,
-            ColumnResolver columnResolver) {
-        generateAlongStations(
-            solids, segments, heightInfos, crossSections, stationContext, edgeLength, trim,
-            unitsPerBlock, designElevation, buildProfile, materialResolver, elevationSnapper,
-            constructionTypes, terrain, corridorPlan, columnResolver, null);
     }
 
     static void generateAlongStations(

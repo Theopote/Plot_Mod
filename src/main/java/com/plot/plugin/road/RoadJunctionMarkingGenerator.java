@@ -209,7 +209,7 @@ public final class RoadJunctionMarkingGenerator {
                 junctionY, turns, scale, index, reservedVoxels, sampleContexts.get(approach.edge().getId()));
         }
         placeRailwayTurnoutMarkers(
-            blocks, node, network, center, junctionY, junctionRadius, railApproaches);
+            blocks, node, network, center, junctionY, junctionRadius, railApproaches, scale);
     }
 
     /**
@@ -225,10 +225,11 @@ public final class RoadJunctionMarkingGenerator {
                 || elevatedEdges == null || elevatedEdges.isEmpty()) {
             return;
         }
+        double scale = canvasUnitsPerBlock(network, elevatedEdges);
         double junctionRadius = RoadJunctionGeometry.resolveEffectiveJunctionRadius(
             elevatedEdges,
-            nodeHardSurfaceHalfWidth(network, node, 1.0),
-            node.getEffectivePlazaRadius(RoadJunctionGeometry.DEFAULT_JUNCTION_RADIUS));
+            nodeHardSurfaceHalfWidth(network, node, scale),
+            node.getEffectivePlazaRadius(RoadJunctionGeometry.DEFAULT_JUNCTION_RADIUS) * scale);
         Vec2d center = node.getPosition();
         List<ApproachGeometry> railApproaches = new ArrayList<>();
         for (ApproachGeometry approach : buildApproachGeometries(node, elevatedEdges, network)) {
@@ -243,7 +244,7 @@ public final class RoadJunctionMarkingGenerator {
             if (inward.size() < 2) {
                 continue;
             }
-            placeElevatedRailStrip(blocks, inward, elevatedDeckY, crossSection);
+            placeElevatedRailStrip(blocks, inward, elevatedDeckY, crossSection, scale);
         }
         if (railApproaches.size() < 2) {
             return;
@@ -268,7 +269,9 @@ public final class RoadJunctionMarkingGenerator {
             railApproaches.get(pair[0]), node.getId(), network, junctionRadius);
         List<Vec2d> inwardB = extractInwardApproach(
             railApproaches.get(pair[1]), node.getId(), network, junctionRadius);
-        List<Vec2d> throughPath = RoadRailwayTurnout.densifyThroughPath(inwardA, inwardB, center, 0.5);
+        // RL06: densify in canvas unitsPerBlock, then orthogonalize for Minecraft connectivity.
+        List<Vec2d> throughPath = densifyOrthogonal(
+            RoadRailwayTurnout.densifyThroughPath(inwardA, inwardB, center, scale), scale);
         ResolvedCrossSection railCs = RoadModelUtils.resolveCrossSectionAtNode(
             network, railApproaches.get(pair[0]).edge(), node.getId(), generator.getConfig());
         String railId = RoadMarkingGenerator.resolveRailBlockId(railCs.markingMaterial);
@@ -292,9 +295,11 @@ public final class RoadJunctionMarkingGenerator {
             JunctionBlocks blocks,
             List<Vec2d> inward,
             int elevatedDeckY,
-            ResolvedCrossSection crossSection) {
+            ResolvedCrossSection crossSection,
+            double unitsPerBlock) {
         String railId = RoadMarkingGenerator.resolveRailBlockId(crossSection.markingMaterial);
-        for (Vec2d point : RoadRailwayTurnout.densifyPolyline(inward, 0.5)) {
+        double scale = unitsPerBlock > 1e-9 ? unitsPerBlock : 1.0;
+        for (Vec2d point : densifyOrthogonal(inward, scale)) {
             blocks.getSolids().add(
                 point,
                 elevatedDeckY,
@@ -321,10 +326,12 @@ public final class RoadJunctionMarkingGenerator {
             Vec2d center,
             int junctionY,
             double junctionRadius,
-            List<ApproachGeometry> railApproaches) {
+            List<ApproachGeometry> railApproaches,
+            double unitsPerBlock) {
         if (railApproaches.size() < 3) {
             return;
         }
+        double scale = unitsPerBlock > 1e-9 ? unitsPerBlock : 1.0;
 
         List<Vec2d> outwards = new ArrayList<>(railApproaches.size());
         for (ApproachGeometry approach : railApproaches) {
@@ -339,7 +346,8 @@ public final class RoadJunctionMarkingGenerator {
         ApproachGeometry armB = railApproaches.get(pair[1]);
         List<Vec2d> inwardA = extractInwardApproach(armA, node.getId(), network, junctionRadius);
         List<Vec2d> inwardB = extractInwardApproach(armB, node.getId(), network, junctionRadius);
-        List<Vec2d> throughPath = RoadRailwayTurnout.densifyThroughPath(inwardA, inwardB, center, 0.5);
+        List<Vec2d> throughPath = densifyOrthogonal(
+            RoadRailwayTurnout.densifyThroughPath(inwardA, inwardB, center, scale), scale);
 
         // 1) 直股连通骨架：普通铁轨贯穿岔心（装饰/可通行模式均保留）。
         for (Vec2d point : throughPath) {
