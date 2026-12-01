@@ -210,7 +210,7 @@ public final class RoadJunctionMarkingGenerator {
                 junctionY, turns, scale, index, reservedVoxels, sampleContexts.get(approach.edge().getId()));
         }
         placeRailwayTurnoutMarkers(
-            blocks, node, network, center, junctionY, junctionRadius, railApproaches, scale);
+            blocks, node, network, center, junctionY, junctionRadius, railApproaches, scale, index);
     }
 
     /**
@@ -347,7 +347,8 @@ public final class RoadJunctionMarkingGenerator {
             int junctionY,
             double junctionRadius,
             List<ApproachGeometry> railApproaches,
-            double unitsPerBlock) {
+            double unitsPerBlock,
+            MarkingSurfaceIndex surfaceIndex) {
         if (railApproaches.size() < 3) {
             return;
         }
@@ -379,16 +380,22 @@ public final class RoadJunctionMarkingGenerator {
         Vec2d join = throughJoinPoint(offsetA, offsetB, center);
         List<Vec2d> throughPath = densifyOrthogonal(
             RoadRailwayTurnout.densifyThroughPath(offsetA, offsetB, join, scale), scale);
+        String ownerEdgeId = armA.edge() != null ? armA.edge().getId() : null;
 
-        // 1) 直股连通骨架：普通铁轨贯穿岔心（装饰/可通行模式均保留）。
+        // 1) 直股连通骨架：普通铁轨贯穿岔心（装饰/可通行模式均保留）。RLD03: bed evidence required.
         for (Vec2d point : throughPath) {
             if (!RoadRailwayTurnout.inThroughPowerBand(point, center, junctionRadius)
                     && point.distanceSquared(center) > 1e-6) {
                 continue;
             }
+            Optional<Integer> bedY = resolveJunctionRailBedY(
+                point, junctionY, surfaceIndex, ownerEdgeId);
+            if (bedY.isEmpty()) {
+                continue;
+            }
             blocks.getSolids().add(
                 point,
-                junctionY + 1,
+                bedY.get() + 1,
                 RoadSolidLayer.MARKING,
                 "minecraft:rail",
                 RoadRailwayTurnout.PRIORITY_THROUGH_CONNECT);
@@ -404,9 +411,14 @@ public final class RoadJunctionMarkingGenerator {
             if (!RoadRailwayTurnout.inPoweredDecorBand(point, center, junctionRadius)) {
                 continue;
             }
+            Optional<Integer> bedY = resolveJunctionRailBedY(
+                point, junctionY, surfaceIndex, ownerEdgeId);
+            if (bedY.isEmpty()) {
+                continue;
+            }
             blocks.getSolids().add(
                 point,
-                junctionY + 1,
+                bedY.get() + 1,
                 RoadSolidLayer.MARKING,
                 "minecraft:powered_rail",
                 RoadRailwayTurnout.PRIORITY_POWERED_DECOR);
@@ -414,12 +426,39 @@ public final class RoadJunctionMarkingGenerator {
 
         // 3) 探测轨标记在岔心外侧一世界格，避免占住汇合点破坏支线接入。
         RoadRailwayTurnout.detectorMarkPosition(center, armA.outward(), armB.outward(), scale)
-            .ifPresent(mark -> blocks.getSolids().add(
-                mark,
-                junctionY + 1,
-                RoadSolidLayer.MARKING,
-                "minecraft:detector_rail",
-                RoadRailwayTurnout.PRIORITY_DETECTOR_MARK));
+            .ifPresent(mark -> {
+                Optional<Integer> bedY = resolveJunctionRailBedY(
+                    mark, junctionY, surfaceIndex, ownerEdgeId);
+                if (bedY.isEmpty()) {
+                    return;
+                }
+                blocks.getSolids().add(
+                    mark,
+                    bedY.get() + 1,
+                    RoadSolidLayer.MARKING,
+                    "minecraft:detector_rail",
+                    RoadRailwayTurnout.PRIORITY_DETECTOR_MARK);
+            });
+    }
+
+    /** RLD03: at-grade turnout rails require evidenced ROAD pavement; skip if missing. */
+    private Optional<Integer> resolveJunctionRailBedY(
+            Vec2d point,
+            int junctionY,
+            MarkingSurfaceIndex surfaceIndex,
+            String ownerEdgeId) {
+        if (point == null) {
+            return Optional.empty();
+        }
+        if (surfaceIndex == null) {
+            return Optional.of(junctionY);
+        }
+        Optional<MarkingSurface> bed = surfaceIndex.find(
+            worldColumn(point), SurfaceRule.ROAD_ONLY, junctionY, ownerEdgeId);
+        if (surfaceIndex.strict() && bed.isEmpty()) {
+            return Optional.empty();
+        }
+        return Optional.of(bed.map(MarkingSurface::y).orElse(junctionY));
     }
 
     private static List<Vec2d> extractInwardApproach(
@@ -779,29 +818,9 @@ public final class RoadJunctionMarkingGenerator {
         return center;
     }
 
-    /** RLB03: corners force vanilla rail so powered/detector/activator can stay continuous. */
+    /** RLD04: keep requested family through solids; PlacementPass performs curve fallback. */
     private String railMaterialForPathIndex(List<Vec2d> path, int index, String requested) {
-        if (path == null || path.size() < 3 || index <= 0 || index >= path.size() - 1) {
-            return requested;
-        }
-        if (RoadRailShapeResolver.supportsCurves(requested)) {
-            return requested;
-        }
-        BlockPos prev = generatorBlockHint(path.get(index - 1));
-        BlockPos cur = generatorBlockHint(path.get(index));
-        BlockPos next = generatorBlockHint(path.get(index + 1));
-        int dx0 = Integer.signum(cur.getX() - prev.getX());
-        int dz0 = Integer.signum(cur.getZ() - prev.getZ());
-        int dx1 = Integer.signum(next.getX() - cur.getX());
-        int dz1 = Integer.signum(next.getZ() - cur.getZ());
-        if (dx0 != dx1 || dz0 != dz1) {
-            return "minecraft:rail";
-        }
         return requested;
-    }
-
-    private BlockPos generatorBlockHint(Vec2d point) {
-        return generator.toBlockPos(point, 0);
     }
 
     private static int railColumn(ResolvedCrossSection crossSection) {

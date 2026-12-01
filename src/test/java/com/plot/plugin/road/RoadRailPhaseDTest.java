@@ -142,6 +142,53 @@ class RoadRailPhaseDTest {
     }
 
     @Test
+    void fortyPercentTerminalMissingFailsExpectedRun() {
+        RoadGenerationResult result = new RoadGenerationResult(0);
+        // Design 10 cells; only first 6 exist (40% missing) — RLD01 must fail.
+        java.util.List<BlockPos> expected = new java.util.ArrayList<>();
+        for (int x = 0; x < 10; x++) {
+            expected.add(new BlockPos(x, 65, 0));
+            if (x < 6) {
+                place(result, x, 64, 0, "minecraft:oak_planks");
+                place(result, x, 65, 0, "minecraft:rail");
+            }
+        }
+        result.expectedRailRuns.add(expected);
+        RoadRailPlacementPass.apply(result);
+        var report = RoadRailConnectivityValidator.validate(result);
+        assertEquals(1, report.expectedRunBreaks(),
+            "40% terminal missing must fail even when surviving rails are connected");
+        assertTrue(report.hasIssues());
+    }
+
+    @Test
+    void closedLoopGapFarFromStartFails() {
+        RoadGenerationResult result = new RoadGenerationResult(0);
+        // Ring around (1,1) missing only east cell (2,1); start at (0,1) still has two neighbors.
+        int[][] placed = {
+            {0, 0}, {1, 0}, {2, 0}, /* gap (2,1) */ {2, 2}, {1, 2}, {0, 2}, {0, 1}
+        };
+        for (int[] c : placed) {
+            place(result, c[0], 64, c[1], "minecraft:oak_planks");
+            place(result, c[0], 65, c[1], "minecraft:rail");
+        }
+        result.expectedRailRuns.add(List.of(
+            new BlockPos(0, 65, 1),
+            new BlockPos(0, 65, 0),
+            new BlockPos(1, 65, 0),
+            new BlockPos(2, 65, 0),
+            new BlockPos(2, 65, 1),
+            new BlockPos(2, 65, 2),
+            new BlockPos(1, 65, 2),
+            new BlockPos(0, 65, 2),
+            new BlockPos(0, 65, 1)));
+        RoadRailPlacementPass.apply(result);
+        var report = RoadRailConnectivityValidator.validate(result);
+        assertTrue(report.expectedRunBreaks() >= 1,
+            "loop gap far from start must fail despite start degree ≥ 2");
+    }
+
+    @Test
     void forwardReverseCompareFullBlockPos() {
         RoadSystemConfig config = railConfig("rail-rev-full");
         RoadGenerator generator = new RoadGenerator(

@@ -216,6 +216,87 @@ class FinalPlacementAcceptanceValidatorTest {
     }
 
     @Test
+    void illegalMaterialOnMarkingLayerStillBlocks() {
+        RoadGenerationResult aggregate = new RoadGenerationResult(0);
+        BlockPos pos = new BlockPos(5, 65, 0);
+        aggregate.recordExpectedRoadSurface(new ExpectedRoadSurface(
+            pos, "minecraft:stone", RoadSolidLayer.ROAD, "edge"));
+        // FV03: MARKING layer with dirt must not be authorized as paint/sleeper.
+        aggregate.recordPlacementOverride(pos, "minecraft:air", "minecraft:dirt");
+        aggregate.placementLayers.put(pos, RoadSolidLayer.MARKING);
+
+        FinalPlacementAcceptanceValidator.Report report =
+            FinalPlacementAcceptanceValidator.validate(aggregate);
+        assertTrue(report.wrongMaterialOrLayerCount() >= 1);
+        assertTrue(report.hasBlockingIssues());
+    }
+
+    @Test
+    void railOccupyingSurfaceExpectationIsNotAuthorizedOverlay() {
+        RoadGenerationResult aggregate = new RoadGenerationResult(0);
+        BlockPos pos = new BlockPos(5, 66, 0);
+        aggregate.recordExpectedRoadSurface(new ExpectedRoadSurface(
+            pos, "minecraft:stone", RoadSolidLayer.ROAD, "edge"));
+        aggregate.recordPlacementOverride(pos, "minecraft:air", "minecraft:rail");
+        aggregate.placementLayers.put(pos, RoadSolidLayer.MARKING);
+
+        FinalPlacementAcceptanceValidator.Report report =
+            FinalPlacementAcceptanceValidator.validate(aggregate);
+        assertTrue(report.wrongMaterialOrLayerCount() >= 1);
+        assertTrue(report.hasBlockingIssues());
+    }
+
+    @Test
+    void sleeperMarkingOverlayRemainsAuthorized() {
+        RoadGenerationResult aggregate = new RoadGenerationResult(0);
+        BlockPos pos = new BlockPos(5, 67, 0);
+        aggregate.recordExpectedRoadSurface(new ExpectedRoadSurface(
+            pos, "minecraft:stone", RoadSolidLayer.ROAD, "edge"));
+        aggregate.recordPlacementOverride(pos, "minecraft:air", "minecraft:oak_planks");
+        aggregate.placementLayers.put(pos, RoadSolidLayer.MARKING);
+
+        assertFalse(FinalPlacementAcceptanceValidator.validate(aggregate).hasBlockingIssues());
+    }
+
+    @Test
+    void seamRevokeRemapsExpectationToTargetWhenMissing() {
+        RoadGenerationResult aggregate = new RoadGenerationResult(0);
+        ColumnKey column = new ColumnKey(11, 11);
+        BlockPos stale = new BlockPos(11, 64, 11);
+        BlockPos target = new BlockPos(11, 66, 11);
+        aggregate.recordExpectedRoadSurface(new ExpectedRoadSurface(
+            stale, "minecraft:stone", RoadSolidLayer.ROAD, "edge"));
+        aggregate.recordPlacementOverride(target, "minecraft:air", "minecraft:stone");
+        aggregate.placementLayers.put(target, RoadSolidLayer.ROAD);
+
+        JunctionSeamReconciliationPass.revokeConflictingSurfaceExpectations(
+            aggregate, column, 66, Set.of());
+
+        assertFalse(aggregate.expectedRoadSurfaces.containsKey(stale));
+        assertTrue(aggregate.expectedRoadSurfaces.containsKey(target.toImmutable())
+            || aggregate.expectedRoadSurfaces.containsKey(target));
+        ExpectedRoadSurface remapped = aggregate.expectedRoadSurfaces.get(target.toImmutable());
+        if (remapped == null) {
+            remapped = aggregate.expectedRoadSurfaces.get(target);
+        }
+        assertEquals("minecraft:stone", remapped.materialId());
+        assertEquals(RoadSolidLayer.ROAD, remapped.layer());
+        assertFalse(FinalPlacementAcceptanceValidator.validate(aggregate).hasBlockingIssues());
+    }
+
+    @Test
+    void solidPlacementOverrideClearsStaleClearancePurpose() {
+        RoadGenerationResult aggregate = new RoadGenerationResult(0);
+        BlockPos pos = new BlockPos(12, 64, 0);
+        aggregate.placementClearancePurposes.put(pos, ClearancePurpose.GRADE_SEPARATION);
+
+        aggregate.recordPlacementOverride(pos, "minecraft:air", "minecraft:stone");
+
+        assertFalse(aggregate.placementClearancePurposes.containsKey(pos));
+        assertFalse(aggregate.placementClearancePurposes.containsKey(pos.toImmutable()));
+    }
+
+    @Test
     void legalGuardrailOverlayOnSidewalkDoesNotCountAsWrong() {
         RoadGenerationResult aggregate = new RoadGenerationResult(0);
         BlockPos pos = new BlockPos(6, 64, 0);

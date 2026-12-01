@@ -120,7 +120,8 @@ class RoadRailConnectivityValidatorTest {
         assertEquals(0, report.orphanRails());
         assertEquals(2, report.componentCount());
         assertTrue(report.shortGaps() >= 1, "gap at x=3 should be detected, gaps=" + report.shortGaps());
-        assertTrue(report.hasIssues());
+        assertTrue(report.hasGeometricGapAdvisory());
+        assertFalse(report.hasIssues(), "geometric short gap alone must not block as design break");
     }
 
     @Test
@@ -169,7 +170,8 @@ class RoadRailConnectivityValidatorTest {
         var report = RoadRailConnectivityValidator.validate(result);
         assertEquals(0, report.shortGaps());
         assertTrue(report.runBreaks() >= 1, "3-cell gap should be a run break, breaks=" + report.runBreaks());
-        assertTrue(report.hasIssues());
+        assertTrue(report.hasGeometricGapAdvisory());
+        assertFalse(report.hasIssues(), "geometric run break alone must not block as design break");
     }
 
     @Test
@@ -222,7 +224,9 @@ class RoadRailConnectivityValidatorTest {
         }
         result.expectedRailRuns.add(java.util.List.of(
             new BlockPos(0, 65, 0),
+            new BlockPos(1, 65, 0),
             new BlockPos(2, 65, 0),
+            new BlockPos(3, 65, 0),
             new BlockPos(4, 65, 0)));
         RoadRailPlacementPass.apply(result);
 

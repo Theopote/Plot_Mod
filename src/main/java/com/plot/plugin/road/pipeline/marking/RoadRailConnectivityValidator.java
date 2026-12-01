@@ -41,13 +41,19 @@ public final class RoadRailConnectivityValidator {
             int shortGaps,
             int runBreaks,
             int expectedRunBreaks) {
+        /**
+         * RLD06: shortGaps/runBreaks are geometric diagnostics only — user-closed RAIL gaps
+         * must not block as design breaks. expectedRunBreaks remain authoritative.
+         */
         public boolean hasIssues() {
             return orphanRails > 0
                 || shapeDiscontinuities > 0
                 || unsupportedRails > 0
-                || shortGaps > 0
-                || runBreaks > 0
                 || expectedRunBreaks > 0;
+        }
+
+        public boolean hasGeometricGapAdvisory() {
+            return shortGaps > 0 || runBreaks > 0;
         }
     }
 
@@ -201,39 +207,75 @@ public final class RoadRailConnectivityValidator {
         return breaks;
     }
 
+    /**
+     * RLD01/RLD02: every design cell must land (Y±1 allowed for authorized bed remap);
+     * consecutive design cells must be mutually connected, including loop closure.
+     */
     private static boolean isRunIntact(
             java.util.List<BlockPos> run,
             Map<BlockPos, String> rails,
             Map<BlockPos, Integer> componentIds) {
-        java.util.List<BlockPos> present = new java.util.ArrayList<>();
-        int missing = 0;
+        if (run == null || run.isEmpty()) {
+            return true;
+        }
+        java.util.List<BlockPos> resolved = new java.util.ArrayList<>(run.size());
         for (BlockPos pos : run) {
-            BlockPos resolved = resolvePresentRail(pos, rails);
-            if (resolved == null) {
-                missing++;
-            } else {
-                present.add(resolved);
+            BlockPos landed = resolvePresentRail(pos, rails);
+            if (landed == null) {
+                return false;
             }
+            resolved.add(landed);
         }
-        // Require most design cells to land; total absence is always a break.
-        if (present.isEmpty()) {
-            return false;
-        }
-        if (missing > 0 && missing * 2 >= run.size()) {
-            return false;
-        }
-        BlockPos start = present.getFirst();
-        BlockPos end = present.getLast();
-        Integer startId = componentIds.get(start);
-        Integer endId = componentIds.get(end);
+        // Design start/end (not surviving subset) must share one component.
+        Integer startId = componentIds.get(resolved.getFirst());
+        Integer endId = componentIds.get(resolved.getLast());
         if (startId == null || endId == null || !startId.equals(endId)) {
             return false;
         }
-        // RLC03: LOOP / closed run — start equals end still needs a real cycle (degree ≥ 2).
-        if (start.equals(end) && distinctColumns(run) > 1) {
-            return railDegree(start, rails) >= 2;
+        for (int i = 1; i < resolved.size(); i++) {
+            if (!adjacentMutuallyConnected(resolved.get(i - 1), resolved.get(i), rails)) {
+                return false;
+            }
+        }
+        // Closed design run: last cell must reconnect to first (not merely local degree≥2).
+        if (run.size() > 2
+                && sameColumn(run.getFirst(), run.getLast())
+                && distinctColumns(run) > 1) {
+            return adjacentMutuallyConnected(resolved.getLast(), resolved.getFirst(), rails);
         }
         return true;
+    }
+
+    private static boolean sameColumn(BlockPos a, BlockPos b) {
+        return a != null && b != null && a.getX() == b.getX() && a.getZ() == b.getZ();
+    }
+
+    private static boolean adjacentMutuallyConnected(
+            BlockPos a, BlockPos b, Map<BlockPos, String> rails) {
+        if (a == null || b == null || a.equals(b)) {
+            return a != null && a.equals(b);
+        }
+        int dx = b.getX() - a.getX();
+        int dy = b.getY() - a.getY();
+        int dz = b.getZ() - a.getZ();
+        if (Math.abs(dx) + Math.abs(dz) != 1 || Math.abs(dy) > 1) {
+            return false;
+        }
+        RoadRailShapeResolver.Cardinal dir;
+        if (dx == 1) {
+            dir = RoadRailShapeResolver.Cardinal.EAST;
+        } else if (dx == -1) {
+            dir = RoadRailShapeResolver.Cardinal.WEST;
+        } else if (dz == 1) {
+            dir = RoadRailShapeResolver.Cardinal.SOUTH;
+        } else {
+            dir = RoadRailShapeResolver.Cardinal.NORTH;
+        }
+        String shapeA = rails.get(a);
+        String shapeB = rails.get(b);
+        return shapeA != null
+            && shapeB != null
+            && RoadRailShapeResolver.mutuallyConnected(shapeA, dir, shapeB, dy);
     }
 
     private static int distinctColumns(java.util.List<BlockPos> run) {
@@ -242,25 +284,6 @@ public final class RoadRailConnectivityValidator {
             cols.add(BlockPos.asLong(pos.getX(), 0, pos.getZ()));
         }
         return cols.size();
-    }
-
-    private static int railDegree(BlockPos pos, Map<BlockPos, String> rails) {
-        String shape = rails.get(pos);
-        if (shape == null) {
-            return 0;
-        }
-        int degree = 0;
-        for (RoadRailShapeResolver.Cardinal dir : RoadRailShapeResolver.Cardinal.values()) {
-            for (int dy = -1; dy <= 1; dy++) {
-                BlockPos next = neighbor(pos, dir, dy);
-                String other = rails.get(next);
-                if (other != null && RoadRailShapeResolver.mutuallyConnected(shape, dir, other, dy)) {
-                    degree++;
-                    break;
-                }
-            }
-        }
-        return degree;
     }
 
     private static Map<BlockPos, Integer> assignComponentIds(Map<BlockPos, String> rails) {

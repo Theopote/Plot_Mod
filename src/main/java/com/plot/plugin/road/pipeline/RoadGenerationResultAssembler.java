@@ -66,8 +66,8 @@ public final class RoadGenerationResultAssembler {
         long tClear = System.nanoTime();
         com.plot.plugin.road.pipeline.corridor.UnderpassPavementSealPass.apply(aggregate);
         long tSeal = System.nanoTime();
+        // Shape pass first; connectivity after lamps so reports reflect final aggregate (FV05).
         RoadRailPlacementPass.apply(aggregate);
-        RoadRailConnectivityValidator.validate(aggregate);
         if (!aggregate.roadLampCandidates.isEmpty() && host != null) {
             var junctionColumns = new java.util.HashSet<ColumnKey>();
             if (junctionResults != null) {
@@ -82,6 +82,7 @@ public final class RoadGenerationResultAssembler {
         }
         // 合并阶段只做候选 scrub；这里再全表收一次，保证用途表不变量。
         aggregate.scrubStaleClearancePurposes();
+        RoadRailConnectivityValidator.validate(aggregate);
         long tRail = System.nanoTime();
         long acceptanceNanos = 0L;
         if (runFinalAcceptance) {

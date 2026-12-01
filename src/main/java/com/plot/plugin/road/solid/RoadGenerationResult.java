@@ -215,6 +215,11 @@ public class RoadGenerationResult {
 
     public void recordPlacementOverride(BlockPos pos, String previousBlockId, String newBlockId) {
         RoadPlacementRecorder.recordOverride(placementRecords, pos, previousBlockId, newBlockId);
+        // Solid fill replaces any prior clearance claim at this cell; stale purposes must not linger.
+        if (pos != null && newBlockId != null && !"minecraft:air".equals(newBlockId)) {
+            placementClearancePurposes.remove(pos.toImmutable());
+            placementClearancePurposes.remove(pos);
+        }
     }
 
     /**

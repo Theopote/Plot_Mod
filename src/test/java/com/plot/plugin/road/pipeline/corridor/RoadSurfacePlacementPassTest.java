@@ -242,6 +242,37 @@ class RoadSurfacePlacementPassTest {
     }
 
     @Test
+    void underpassPavementSealRestoresRailOccupyingCarriagewayExpectation() {
+        var result = new RoadGenerationResult(0);
+        BlockPos hole = new BlockPos(6, 64, 0);
+        result.recordExpectedRoadSurface(new ExpectedRoadSurface(
+            hole, "minecraft:stone_bricks", RoadSolidLayer.ROAD, "underpass"));
+        result.recordPlacementOverride(hole, "minecraft:air", "minecraft:rail");
+        result.placementLayers.put(hole, RoadSolidLayer.MARKING);
+
+        UnderpassPavementSealPass.apply(result);
+
+        assertEquals("minecraft:stone_bricks", result.placementRecords.get(hole).newBlockId,
+            "rail occupying carriageway expectation must be sealed back to pavement");
+        assertEquals(RoadSolidLayer.ROAD, result.placementLayers.get(hole));
+    }
+
+    @Test
+    void underpassPavementSealKeepsLegalPaintMarking() {
+        var result = new RoadGenerationResult(0);
+        BlockPos painted = new BlockPos(7, 64, 0);
+        result.recordExpectedRoadSurface(new ExpectedRoadSurface(
+            painted, "minecraft:stone_bricks", RoadSolidLayer.ROAD, "underpass"));
+        result.recordPlacementOverride(painted, "minecraft:air", "minecraft:white_concrete");
+        result.placementLayers.put(painted, RoadSolidLayer.MARKING);
+
+        UnderpassPavementSealPass.apply(result);
+
+        assertEquals("minecraft:white_concrete", result.placementRecords.get(painted).newBlockId);
+        assertEquals(RoadSolidLayer.MARKING, result.placementLayers.get(painted));
+    }
+
+    @Test
     void underpassPavementSealRestoresFromExpectedSurfacesWithoutClearanceHint() {
         var result = new RoadGenerationResult(0);
         BlockPos paved = new BlockPos(0, 64, 0);

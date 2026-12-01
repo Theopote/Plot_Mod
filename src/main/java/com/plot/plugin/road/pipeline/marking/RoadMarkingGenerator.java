@@ -169,7 +169,9 @@ public final class RoadMarkingGenerator {
 
                 Integer bedY = resolveRailBedY(railPoint, targetY, corridorPlan, columnResolver);
                 if (bedY == null) {
-                    // Construction missing — keep design expected; break construction bridging only.
+                    // Construction missing — keep design expected; end sleeper trajectory (RLD05).
+                    flushSleeperSegment(
+                        solids, trajectory, sleeperId, corridorPlan, columnResolver, coordinates, snapshot);
                     prevRailValid[0] = false;
                     return;
                 }
@@ -199,9 +201,10 @@ public final class RoadMarkingGenerator {
                         if (midPlan.isEmpty()) {
                             continue;
                         }
-                        String material = materialForBridgeCorner(
-                            prev, voxel, railVoxel,
-                            prevRailMaterial[0] != null ? prevRailMaterial[0] : centerBlockId);
+                        // RLD04: keep requested family; PlacementPass decides curve fallback.
+                        String material = prevRailMaterial[0] != null
+                            ? prevRailMaterial[0]
+                            : centerBlockId;
                         appendRail(
                             trajectory, railCells, voxel, midPlan.get(), midY, chainageBlocks, material);
                     }
@@ -309,21 +312,6 @@ public final class RoadMarkingGenerator {
             }
         }
         trajectory.add(cell);
-    }
-
-    private static String materialForBridgeCorner(
-            BlockPos prev, BlockPos mid, BlockPos next, String requested) {
-        if (RoadRailShapeResolver.supportsCurves(requested)) {
-            return requested;
-        }
-        int dx0 = Integer.signum(mid.getX() - prev.getX());
-        int dz0 = Integer.signum(mid.getZ() - prev.getZ());
-        int dx1 = Integer.signum(next.getX() - mid.getX());
-        int dz1 = Integer.signum(next.getZ() - mid.getZ());
-        if (dx0 != dx1 || dz0 != dz1) {
-            return "minecraft:rail";
-        }
-        return requested;
     }
 
     private static void placeSleepersForRails(

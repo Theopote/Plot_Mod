@@ -36,11 +36,10 @@ public final class UnderpassPavementSealPass {
                 && actualLayer == RoadSolidLayer.ROAD) {
             return;
         }
-        // 标线等合法覆盖：仅非空气标线跳过强制覆盖（空气+MARKING 元数据异常时仍须封口）。
+        // 合法标线/轨枕覆盖才跳过封口；任意 MARKING 标签或铁轨占面不得豁免。
         if (actual != null
-                && actualLayer == RoadSolidLayer.MARKING
-                && actual.newBlockId != null
-                && !"minecraft:air".equals(actual.newBlockId)) {
+                && FinalPlacementAcceptanceValidator.isAuthorizedSurfaceOverlay(
+                    actualLayer, expected.layer(), actual.newBlockId)) {
             return;
         }
         String previous = actual != null ? actual.previousBlockId : "minecraft:air";

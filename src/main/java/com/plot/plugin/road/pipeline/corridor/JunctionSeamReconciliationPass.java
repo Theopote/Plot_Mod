@@ -356,10 +356,36 @@ public final class JunctionSeamReconciliationPass {
         if (stale.isEmpty()) {
             return;
         }
+        // Prefer remapping one structural expectation to the reconciled targetY over pure delete,
+        // so authorized seam Y shifts keep a design anchor instead of scrubbing the column blank.
+        ExpectedRoadSurface remapCandidate = null;
+        for (BlockPos pos : stale) {
+            ExpectedRoadSurface existing = aggregate.expectedRoadSurfaces.get(pos);
+            if (existing == null) {
+                existing = aggregate.expectedRoadSurfaces.get(pos.toImmutable());
+            }
+            if (existing != null && existing.isStructuralSurface() && remapCandidate == null) {
+                remapCandidate = existing;
+            }
+        }
         for (BlockPos pos : stale) {
             BlockPos key = pos.toImmutable();
             aggregate.revokeSurfaceExpectation(key);
             columnExpectations.remove(key);
+            columnExpectations.remove(pos);
+        }
+        BlockPos atTarget = new BlockPos(column.worldX(), targetY, column.worldZ()).toImmutable();
+        boolean targetAlreadyExpected = aggregate.expectedRoadSurfaces.containsKey(atTarget);
+        if (!targetAlreadyExpected
+                && remapCandidate != null
+                && (preservedYs == null || !preservedYs.contains(targetY))) {
+            ExpectedRoadSurface remapped = new ExpectedRoadSurface(
+                atTarget,
+                remapCandidate.materialId(),
+                remapCandidate.layer(),
+                remapCandidate.roadId());
+            aggregate.recordExpectedRoadSurface(remapped);
+            columnExpectations.add(atTarget);
         }
         if (columnExpectations.isEmpty()) {
             expectedByColumn.remove(column);

@@ -19,8 +19,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * RLC08: apply Plot_Mod rail placement resolution, write the resulting block specs into the world,
- * then assert real Minecraft shapes / materials after neighbor updates.
+ * RLD07: PlacementPass output is written into Minecraft; after neighbor updates we check
+ * survival, canPlaceAt, and that world block specs still carry the resolved shape.
  */
 public final class RoadRailGameTest {
 
@@ -34,14 +34,56 @@ public final class RoadRailGameTest {
 
         test.runAtTick(5, () -> {
             int survived = 0;
-            for (BlockPos pos : placed.keySet()) {
+            int shapeMatches = 0;
+            for (Map.Entry<BlockPos, BlockArgumentParser.BlockResult> entry : placed.entrySet()) {
+                BlockPos pos = entry.getKey();
                 var actual = test.getBlockState(pos);
                 test.assertTrue(actual.isOf(Blocks.RAIL), Text.literal("Missing rail at " + pos));
                 test.assertTrue(actual.canPlaceAt(test.getWorld(), test.getAbsolutePos(pos)),
                     Text.literal("Unsupported rail at " + pos));
+                String expectedShape = BlockSpec.parse(
+                    BlockArgumentParser.stringifyBlockState(entry.getValue().blockState())).property("shape");
+                String actualShape = BlockSpec.parse(
+                    BlockArgumentParser.stringifyBlockState(actual)).property("shape");
+                if (expectedShape != null && expectedShape.equals(actualShape)) {
+                    shapeMatches++;
+                }
                 survived++;
             }
             test.assertTrue(survived >= 4, Text.literal("Expected rails to survive, got " + survived));
+            test.assertTrue(shapeMatches >= 3,
+                Text.literal("World shapes should match PlacementPass output, matched=" + shapeMatches));
+            test.complete();
+        });
+    }
+
+    @GameTest(structure = "plot_lamp_test:lamp_yard")
+    public void ascendingEastRampKeepsConnectedShapes(TestContext test) throws CommandSyntaxException {
+        RoadGenerationResult result = new RoadGenerationResult(0);
+        BlockPos lowBed = new BlockPos(0, 64, 0);
+        BlockPos highBed = new BlockPos(1, 65, 0);
+        BlockPos lowRail = lowBed.up();
+        BlockPos highRail = highBed.up();
+        result.placementRecords.put(lowBed, new BlockRecord(lowBed, "minecraft:air", "minecraft:stone"));
+        result.placementRecords.put(highBed, new BlockRecord(highBed, "minecraft:air", "minecraft:stone"));
+        result.placementRecords.put(lowRail, new BlockRecord(lowRail, "minecraft:air", "minecraft:rail"));
+        result.placementRecords.put(highRail, new BlockRecord(highRail, "minecraft:air", "minecraft:rail"));
+        RoadRailPlacementPass.apply(result, true);
+        Map<BlockPos, String> rails = railSpecs(result);
+        test.assertTrue(rails.values().stream().anyMatch(s -> s.contains("ascending")),
+            Text.literal("PlacementPass must emit ascending shape for height step"));
+        Map<BlockPos, BlockArgumentParser.BlockResult> placed =
+            writeRails(test, rails, new BlockPos(32, 1, 8));
+        test.runAtTick(5, () -> {
+            int survived = 0;
+            for (BlockPos pos : placed.keySet()) {
+                var actual = test.getBlockState(pos);
+                test.assertTrue(actual.isOf(Blocks.RAIL), Text.literal("Missing ramp rail at " + pos));
+                test.assertTrue(actual.canPlaceAt(test.getWorld(), test.getAbsolutePos(pos)),
+                    Text.literal("Unsupported ramp rail at " + pos));
+                survived++;
+            }
+            test.assertTrue(survived == 2, Text.literal("Both ramp rails must survive, got " + survived));
             test.complete();
         });
     }
