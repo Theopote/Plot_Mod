@@ -7,6 +7,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -23,14 +25,40 @@ class RoadLampPlannerStationSampleTest {
     }
 
     @Test
-    void lf04EqualErrorPrefersHigherSectionStation() {
+    void lfa06EqualErrorPrefersHigherPhysicalStationNotSectionStation() {
         var section = ResolvedCrossSection.fromConfig(new RoadSystemConfig("lamp-slot"));
-        var earlier = new RoadLampPlanner.Sample(new Vec2d(0, 0), new Vec2d(0, 1), 0.25, 10.0, section);
-        var later = new RoadLampPlanner.Sample(new Vec2d(1, 0), new Vec2d(0, 1), 0.25, 20.0, section);
-        assertTrue(RoadLampPlanner.preferLampSample(later, earlier));
-        assertFalse(RoadLampPlanner.preferLampSample(earlier, later));
-        var nearer = new RoadLampPlanner.Sample(new Vec2d(0, 0), new Vec2d(0, 1), 0.1, 5.0, section);
-        assertTrue(RoadLampPlanner.preferLampSample(nearer, later));
+        // Same physical station after LOOP seam move must not reshuffle via section station.
+        var earlierPhysical = new RoadLampPlanner.Sample(
+            new Vec2d(0, 0), new Vec2d(0, 1), 0.25, 10.0, 100.0, 64, section);
+        var laterPhysical = new RoadLampPlanner.Sample(
+            new Vec2d(1, 0), new Vec2d(0, 1), 0.25, 20.0, 5.0, 64, section);
+        assertTrue(RoadLampPlanner.preferLampSample(laterPhysical, earlierPhysical));
+        assertFalse(RoadLampPlanner.preferLampSample(earlierPhysical, laterPhysical));
+
+        var nearer = new RoadLampPlanner.Sample(
+            new Vec2d(0, 0), new Vec2d(0, 1), 0.1, 5.0, 0.0, 64, section);
+        assertTrue(RoadLampPlanner.preferLampSample(nearer, laterPhysical));
+    }
+
+    @Test
+    void lfa06EqualPhysicalUsesDeterministicCenterTiebreak() {
+        var section = ResolvedCrossSection.fromConfig(new RoadSystemConfig("lamp-bend"));
+        var leftBend = new RoadLampPlanner.Sample(
+            new Vec2d(0, 0), new Vec2d(-1, 0), 0.2, 12.0, 12.0, 64, section);
+        var rightBend = new RoadLampPlanner.Sample(
+            new Vec2d(1, 0), new Vec2d(0, 1), 0.2, 12.0, 12.0, 64, section);
+        assertTrue(RoadLampPlanner.preferLampSample(rightBend, leftBend));
+        assertFalse(RoadLampPlanner.preferLampSample(leftBend, rightBend));
+    }
+
+    @Test
+    void lfa05ExclusionPolygonsGateFoundationColumnOnly() {
+        List<List<Vec2d>> polygons = List.of(List.of(
+            new Vec2d(-1, -1), new Vec2d(1, -1), new Vec2d(1, 1), new Vec2d(-1, 1)));
+        Vec2d inside = new Vec2d(0, 0);
+        assertTrue(RoadLampPlanner.excludedByJunctionPolygon(true, inside, polygons));
+        assertFalse(RoadLampPlanner.excludedByJunctionPolygon(false, inside, polygons),
+            "high overhang arms must not be rejected by 2D exclusion polygons");
     }
 
     @ParameterizedTest

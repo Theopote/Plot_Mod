@@ -30,12 +30,14 @@ public final class RoadLampPlanner {
     private record Slot(double station, int side) {
     }
 
-    /** Package-visible for LF04 arbitration tests. */
+    /** Package-visible for LF04 / LFA06 / LFA07 arbitration tests. */
     record Sample(
             Vec2d center,
             Vec2d left,
             double error,
+            double physicalStation,
             double sectionStation,
+            int designY,
             ResolvedCrossSection section) {
     }
 
@@ -82,23 +84,23 @@ public final class RoadLampPlanner {
                 var section = crossSections.resolve(canonical);
                 double blockStation = station / scale;
                 switch (placement.sides()) {
-                    case LEFT -> offer(slots, section, center, roadLeft, blockStation, canonical,
+                    case LEFT -> offer(slots, section, center, roadLeft, blockStation, canonical, y,
                         placement.spacing(), 1, 0);
-                    case RIGHT -> offer(slots, section, center, roadLeft, blockStation, canonical,
+                    case RIGHT -> offer(slots, section, center, roadLeft, blockStation, canonical, y,
                         placement.spacing(), -1, 0);
                     case BOTH -> {
-                        offer(slots, section, center, roadLeft, blockStation, canonical,
+                        offer(slots, section, center, roadLeft, blockStation, canonical, y,
                             placement.spacing(), 1, 0);
-                        offer(slots, section, center, roadLeft, blockStation, canonical,
+                        offer(slots, section, center, roadLeft, blockStation, canonical, y,
                             placement.spacing(), -1, 0);
                     }
                     case STAGGERED -> {
-                        offer(slots, section, center, roadLeft, blockStation, canonical,
+                        offer(slots, section, center, roadLeft, blockStation, canonical, y,
                             placement.spacing(), 1, 0);
-                        offer(slots, section, center, roadLeft, blockStation, canonical,
+                        offer(slots, section, center, roadLeft, blockStation, canonical, y,
                             placement.spacing(), -1, placement.rightSidePhase());
                     }
-                    case MEDIAN -> offer(slots, section, center, roadLeft, blockStation, canonical,
+                    case MEDIAN -> offer(slots, section, center, roadLeft, blockStation, canonical, y,
                         placement.spacing(), 0, 0);
                 }
             });
@@ -122,7 +124,8 @@ public final class RoadLampPlanner {
     }
 
     private static void offer(Map<Slot, Sample> slots, ResolvedCrossSection section, Vec2d center, Vec2d left,
-                               double station, double sectionStation, int spacing, int side, double phase) {
+                               double station, double sectionStation, int designY, int spacing, int side,
+                               double phase) {
         double scheduled = Math.round((station - phase) / spacing) * (double) spacing + phase;
         if (scheduled < 0.0) {
             return;
@@ -135,14 +138,15 @@ public final class RoadLampPlanner {
         }
         var slot = new Slot(target, side);
         Sample existing = slots.get(slot);
-        Sample next = new Sample(center, left, error, sectionStation, section);
+        Sample next = new Sample(center, left, error, station, sectionStation, designY, section);
         if (existing == null || preferLampSample(next, existing)) {
             slots.put(slot, next);
         }
     }
 
     /**
-     * LF04: nearer sample wins; equal error prefers higher design section station (direction-stable).
+     * LF04/LFA06: nearer sample wins; equal error prefers higher physical station (LOOP-seam stable),
+     * then a deterministic center/left tiebreak so bend tangents do not depend on scan order.
      */
     static boolean preferLampSample(Sample next, Sample existing) {
         if (existing == null) {
@@ -154,10 +158,42 @@ public final class RoadLampPlanner {
         if (existing.error() + 1e-12 < next.error()) {
             return false;
         }
-        if (Math.abs(next.sectionStation() - existing.sectionStation()) <= 1e-9) {
+        int physical = Double.compare(next.physicalStation(), existing.physicalStation());
+        if (physical != 0) {
+            return physical > 0;
+        }
+        int cx = Double.compare(next.center().x, existing.center().x);
+        if (cx != 0) {
+            return cx > 0;
+        }
+        int cy = Double.compare(next.center().y, existing.center().y);
+        if (cy != 0) {
+            return cy > 0;
+        }
+        int lx = Double.compare(next.left().x, existing.left().x);
+        if (lx != 0) {
+            return lx > 0;
+        }
+        int ly = Double.compare(next.left().y, existing.left().y);
+        if (ly != 0) {
+            return ly > 0;
+        }
+        return false;
+    }
+
+    /**
+     * LFA05: 2D junction exclusion polygons apply to the foundation column only.
+     * High overhang arms still obey 3D deck/tunnel clearance caps.
+     */
+    static boolean excludedByJunctionPolygon(
+            boolean foundationColumn,
+            Vec2d voxelPlan,
+            java.util.Collection<? extends java.util.List<Vec2d>> exclusionPolygons) {
+        if (!foundationColumn || exclusionPolygons == null || exclusionPolygons.isEmpty()) {
             return false;
         }
-        return next.sectionStation() > existing.sectionStation();
+        return exclusionPolygons.stream()
+            .anyMatch(polygon -> RoadGeometryUtils.pointInPolygon(voxelPlan, polygon));
     }
 
     /**
@@ -223,6 +259,10 @@ public final class RoadLampPlanner {
         // Raised medians are emitted by the cross-section pass, above the main pavement mask.
         if (layer == RoadSolidLayer.MEDIAN) {
             if (surface == null) return null;
+            // LFA07: pavement under the median must belong to this station's design elevation.
+            if (Math.abs(surface.surfaceY() - sample.designY()) > 1) {
+                return null;
+            }
             for (int dy = section.medianHeight; dy >= 1; dy--) {
                 BlockPos median = new BlockPos(column.getX(), surface.surfaceY() + dy, column.getZ());
                 if (ctx.result().placementLayers.get(median) == RoadSolidLayer.MEDIAN) {
@@ -232,6 +272,10 @@ public final class RoadLampPlanner {
             }
         }
         if (surface == null || surface.layer() != layer || (layer != RoadSolidLayer.MEDIAN && surface.materialId() == null)) {
+            return null;
+        }
+        // LFA07: reject supports that belong to another overlapping road column.
+        if (layer != RoadSolidLayer.MEDIAN && Math.abs(surface.surfaceY() - sample.designY()) > 1) {
             return null;
         }
         var anchor = new BlockPos(column.getX(), surface.surfaceY() + 1, column.getZ());
@@ -264,7 +308,7 @@ public final class RoadLampPlanner {
             var voxelColumn = new ColumnKey(pos.getX(), pos.getZ());
             if (pos.getY() < ctx.terrain().worldBottomY() || pos.getY() >= ctx.terrain().worldTopExclusiveY()
                     || !ctx.terrain().isChunkLoaded(pos.getX(), pos.getZ())) return null;
-            // LF05: 2D junction exclusion applies to the foundation column only; overhang arms use 3D caps.
+            // LF05/LFA05: 2D junction exclusion applies to the foundation column only.
             boolean foundationColumn = voxelColumn.equals(foundationKey);
             if (foundationColumn && junction.worldFootprint().clearance().contains(voxelColumn)) {
                 return null;
@@ -279,7 +323,7 @@ public final class RoadLampPlanner {
             Vec2d voxelPlan = projection.isValid()
                 ? projection.toCanvas(new Vec2d(pos.getX() + 0.5, pos.getZ() + 0.5)) : planPoint;
             Integer deckCap = grade.maxOpenClearTopY(voxelPlan);
-            if (junction.exclusionPolygons().stream().anyMatch(polygon -> RoadGeometryUtils.pointInPolygon(voxelPlan, polygon))
+            if (excludedByJunctionPolygon(foundationColumn, voxelPlan, junction.exclusionPolygons())
                     || (deckCap != null && pos.getY() > deckCap)
                     || grade.protectsClearance(voxelPlan, pos.getY())) {
                 return null;

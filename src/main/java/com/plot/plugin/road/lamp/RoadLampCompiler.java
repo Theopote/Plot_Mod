@@ -32,6 +32,44 @@ public final class RoadLampCompiler {
         return voxels;
     }
 
+    /** Designer layout head count — must match {@link #compiledHeadCount(List)} for legal styles. */
+    public static int expectedHeadCount(RoadLampStyle style) {
+        return style.levels().stream().mapToInt(level -> switch (level.layout()) {
+            case SINGLE, INWARD, OUTWARD -> 1;
+            case TWIN -> 2;
+            case TRIPLE -> 3;
+            case CROSS -> 4;
+        }).sum();
+    }
+
+    /** LFB02: actual fixture voxels after compile (levelIndex ≥ 0 light-emitting heads). */
+    public static int compiledHeadCount(List<Voxel> voxels) {
+        int count = 0;
+        for (Voxel voxel : voxels) {
+            if (voxel.levelIndex() >= 0 && isFixtureBlock(voxel.block())) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static boolean isFixtureBlock(String block) {
+        if (block == null || block.isBlank()) {
+            return false;
+        }
+        String id = block;
+        int bracket = id.indexOf('[');
+        if (bracket >= 0) {
+            id = id.substring(0, bracket);
+        }
+        for (RoadLampStyle.Light light : RoadLampStyle.Light.values()) {
+            if (id.equals(light.blockId())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static List<Voxel> compileStructure(RoadLampStyle style) {
         Map<BlockPos, String> blocks = new LinkedHashMap<>();
         Map<BlockPos, Integer> levelOf = new HashMap<>();

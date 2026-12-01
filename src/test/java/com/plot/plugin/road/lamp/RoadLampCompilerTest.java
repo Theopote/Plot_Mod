@@ -77,6 +77,48 @@ class RoadLampCompilerTest {
         assertTrue(voxels.stream()
             .filter(v -> v.block().contains("lantern"))
             .allMatch(v -> v.levelIndex() >= 0));
+        assertEquals(RoadLampCompiler.expectedHeadCount(style), RoadLampCompiler.compiledHeadCount(voxels));
+        assertEquals(3, RoadLampCompiler.compiledHeadCount(voxels));
+    }
+
+    @Test
+    void lfb01InvalidSlabOverrideFallsBackBeforeCompile() {
+        var overrides = RoadLampStyle.MaterialOverrides.NONE.withSlab("minecraft:stone");
+        var style = new RoadLampStyle(
+            "坏半砖", 8, RoadLampStyle.Material.METAL, false,
+            java.util.List.of(new RoadLampStyle.Level(
+                7, RoadLampStyle.Layout.SINGLE, RoadLampStyle.Mount.TOP, 1, 1, RoadLampStyle.Light.LANTERN)),
+            RoadLampStyle.Detail.URBAN, overrides);
+        var parts = style.resolvedMaterials();
+        assertEquals(RoadLampStyle.Material.METAL.slabId(), parts.slab());
+        assertFalse(parts.slabTop().startsWith("minecraft:stone["));
+        for (var voxel : RoadLampCompiler.compile(style)) {
+            assertTrue(BlockStateValidator.isValid(BlockSpec.parse(voxel.block())), voxel.block());
+        }
+    }
+
+    @Test
+    void lfb01GravityBeamOverrideFallsBack() {
+        var overrides = RoadLampStyle.MaterialOverrides.NONE.withBeam("minecraft:sand");
+        var style = new RoadLampStyle(
+            "重力臂", 8, RoadLampStyle.Material.STONE, false,
+            java.util.List.of(new RoadLampStyle.Level(
+                7, RoadLampStyle.Layout.OUTWARD, RoadLampStyle.Mount.TOP, 2, 1, RoadLampStyle.Light.LANTERN)),
+            RoadLampStyle.Detail.NONE, overrides);
+        assertEquals(RoadLampStyle.Material.STONE.beamId(), style.resolvedMaterials().beam());
+    }
+
+    @Test
+    void lfb02TripleLevelHeadCountMatchesCompile() {
+        var style = new RoadLampStyle("三层", 18, RoadLampStyle.Material.COPPER, true, java.util.List.of(
+            new RoadLampStyle.Level(5, RoadLampStyle.Layout.TWIN, RoadLampStyle.Mount.TOP, 2, 1, RoadLampStyle.Light.LANTERN),
+            new RoadLampStyle.Level(11, RoadLampStyle.Layout.INWARD, RoadLampStyle.Mount.HOOD, 2, 1, RoadLampStyle.Light.SEA),
+            new RoadLampStyle.Level(17, RoadLampStyle.Layout.CROSS, RoadLampStyle.Mount.CHAIN, 2, 2, RoadLampStyle.Light.LANTERN)));
+        var voxels = RoadLampCompiler.compile(style);
+        assertEquals(RoadLampCompiler.expectedHeadCount(style), RoadLampCompiler.compiledHeadCount(voxels));
+        assertEquals(7, RoadLampCompiler.compiledHeadCount(voxels));
+        Set<BlockPos> positions = voxels.stream().map(RoadLampCompiler.Voxel::position).collect(Collectors.toSet());
+        assertEquals(voxels.size(), positions.size());
     }
 
     @Test

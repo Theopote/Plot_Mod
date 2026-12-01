@@ -291,6 +291,19 @@ class RoadLampPlacementTest {
     }
 
     @Test
+    void lfa05PlannerExclusionPolygonsDoNotRejectNonFoundationArms() {
+        List<List<com.plot.api.geometry.Vec2d>> polygons = List.of(List.of(
+            new com.plot.api.geometry.Vec2d(-0.5, -0.5),
+            new com.plot.api.geometry.Vec2d(0.5, -0.5),
+            new com.plot.api.geometry.Vec2d(0.5, 0.5),
+            new com.plot.api.geometry.Vec2d(-0.5, 0.5)));
+        var armPlan = new com.plot.api.geometry.Vec2d(0, 0);
+        assertFalse(RoadLampPlanner.excludedByJunctionPolygon(false, armPlan, polygons),
+            "planner must allow high arms over exclusion polygons when foundation is outside");
+        assertTrue(RoadLampPlanner.excludedByJunctionPolygon(true, armPlan, polygons));
+    }
+
+    @Test
     void aLateConflictRejectsWholeLampAndPreservesUndoBaseline() {
         var support = new BlockPos(2, 64, 2);
         var voxels = RoadLampCompiler.position(RoadLampCompiler.compile(STYLE), support.up(), 1, 0);

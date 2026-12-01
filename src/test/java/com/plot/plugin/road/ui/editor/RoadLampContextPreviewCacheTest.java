@@ -44,4 +44,36 @@ class RoadLampContextPreviewCacheTest {
             RoadLampDesignerWindow.contextSectionCacheKey(ResolvedCrossSection.resolve(base.copy(), config)),
             "identical section params must keep the same cache key");
     }
+
+    @Test
+    void lfa04ContextCacheKeyChangesWithOuterBandMaterials() {
+        RoadSystemConfig config = new RoadSystemConfig("lfa04");
+        config.setIncludeShoulder(true);
+        config.setShoulderWidth(1);
+        config.setIncludeSidewalk(true);
+        config.setSidewalkWidth(2);
+        RoadCrossSection base = new RoadCrossSection();
+        base.getCarriageway().setWidth(6);
+        base.getShoulder().setEnabled(true);
+        base.getShoulder().setWidth(1);
+        base.getSidewalk().setEnabled(true);
+        base.getSidewalk().setWidth(2);
+        ResolvedCrossSection a = ResolvedCrossSection.resolve(base, config);
+
+        RoadCrossSection shoulderMat = base.copy();
+        shoulderMat.getShoulder().setMaterial("minecraft:cobblestone");
+        ResolvedCrossSection b = ResolvedCrossSection.resolve(shoulderMat, config);
+        assertNotEquals(
+            RoadLampDesignerWindow.contextSectionCacheKey(a),
+            RoadLampDesignerWindow.contextSectionCacheKey(b),
+            "shoulder material must invalidate situational preview cache");
+
+        RoadCrossSection sidewalkMat = base.copy();
+        sidewalkMat.getSidewalk().setMaterial("minecraft:bricks");
+        ResolvedCrossSection c = ResolvedCrossSection.resolve(sidewalkMat, config);
+        assertNotEquals(
+            RoadLampDesignerWindow.contextSectionCacheKey(a),
+            RoadLampDesignerWindow.contextSectionCacheKey(c),
+            "sidewalk material must invalidate situational preview cache");
+    }
 }

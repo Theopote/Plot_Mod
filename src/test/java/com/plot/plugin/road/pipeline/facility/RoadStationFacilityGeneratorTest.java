@@ -39,31 +39,75 @@ class RoadStationFacilityGeneratorTest {
         road.setStationFacilities(new RoadStationFacilities(List.of(
             StationFacilityRun.of(0.0, 20.0, RoadFacilityKind.GUARDRAIL, RoadFacilitySide.LEFT),
             new StationFacilityRun(
-                0.0, 20.0, RoadFacilityKind.RETAINING_WALL, RoadFacilitySide.RIGHT, null, 2.0)
+                0.0, 20.0, RoadFacilityKind.RETAINING_WALL, RoadFacilitySide.RIGHT, null, 8.0)
         )));
 
         PathSegment segment = new PathSegment(new Vec2d(0, 0), new Vec2d(20, 0));
         List<PathSegment> segments = List.of(segment);
-        List<SegmentHeightInfo> heightInfos = List.of(new SegmentHeightInfo(segment, 64, 64, 64, 64, 0.0));
+        // Elevated deck over lower terrain so retaining walls have a real gap to cover.
+        List<SegmentHeightInfo> heightInfos = List.of(new SegmentHeightInfo(segment, 70, 70, 70, 70, 0.0));
 
         RoadStationFacilityGenerator.generateAlongStations(
             solids,
             segments,
             heightInfos,
             CrossSectionBuildContext.fixed(sectionWithoutExtras()),
-            road,
-            new OrientedRoadSegment("edge", true, null, null, 0.0, 20.0),
-            20.0,
+            new com.plot.plugin.road.pipeline.StationFacilityBuildContext(
+                null, road, new OrientedRoadSegment("edge", true, null, null, 0.0, 20.0)),
             20.0,
             StationFacilityJunctionTrim.FacilityEndpointTrim.NONE,
             1.0,
             DesignElevationSource.inactive(),
             BuildHeightProfile.inactive(),
             material -> material,
-            (center, targetY) -> targetY);
+            (center, targetY) -> targetY,
+            null,
+            new FlatTerrainSampler(64));
 
         assertTrue(solids.count(RoadSolidLayer.GUARDRAIL) > 0);
         assertTrue(solids.count(RoadSolidLayer.RETAINING_WALL) >= 4);
+        assertTrue(solids.byLayer(RoadSolidLayer.RETAINING_WALL).stream()
+            .allMatch(voxel -> voxel.elevation() < 70),
+            "LFA02: retaining wall must not occupy pavement Y");
+        assertTrue(solids.byLayer(RoadSolidLayer.RETAINING_WALL).stream()
+            .allMatch(voxel -> voxel.elevation() >= 65),
+            "LFA01: wall must sit on terrain without floating gap");
+        assertTrue(solids.byLayer(RoadSolidLayer.GUARDRAIL).stream()
+            .allMatch(voxel -> voxel.elevation() == 71),
+            "LFA03: guardrail sits on design surface Y+1 when corridor mask absent");
+    }
+
+    @Test
+    void lfa01ShortWallWithoutFillSupportIsSkipped() {
+        RoadSolidModel solids = new RoadSolidModel();
+        // Road 75, terrain 64, height 3 → would float 8 blocks without embankment evidence.
+        RoadStationFacilityGenerator.stackRetainingWall(
+            solids, new Vec2d(0, 3), 75, 3, "minecraft:cobblestone", new FlatTerrainSampler(64));
+        assertEquals(0, solids.count(RoadSolidLayer.RETAINING_WALL));
+    }
+
+    @Test
+    void lfa01WallWithFillSupportStopsUnderPavement() {
+        RoadSolidModel solids = new RoadSolidModel();
+        var plan = new com.plot.plugin.road.pipeline.corridor.RoadCorridorPlan();
+        plan.surfaceMask().put(
+            new com.plot.plugin.road.pipeline.corridor.ColumnKey(0, 3),
+            new com.plot.plugin.road.pipeline.corridor.SurfaceCell(
+                new Vec2d(0, 3), 75, RoadSolidLayer.ROAD, "minecraft:stone"));
+        RoadStationFacilityGenerator.stackRetainingWall(
+            solids,
+            new Vec2d(0, 3),
+            75,
+            3,
+            "minecraft:cobblestone",
+            new FlatTerrainSampler(64),
+            plan,
+            point -> new net.minecraft.util.math.BlockPos(
+                (int) Math.floor(point.x), 0, (int) Math.floor(point.y)));
+        var walls = solids.byLayer(RoadSolidLayer.RETAINING_WALL);
+        assertEquals(3, walls.size());
+        assertTrue(walls.stream().allMatch(v -> v.elevation() >= 72 && v.elevation() <= 74));
+        assertTrue(walls.stream().noneMatch(v -> v.elevation() == 75));
     }
 
     @Test

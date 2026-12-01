@@ -564,13 +564,15 @@ final class RoadLampDesignerWindow extends AbstractRoadFloatingEditor {
             compiledStyle = placement.style();
             compiled = RoadLampCompiler.compile(compiledStyle);
         }
-        // LF02: refresh when placement OR effective cross-section display params change.
-        String sectionKey = contextSectionCacheKey(section);
-        if (contextView
-                && (!placement.equals(contextPlacement) || !sectionKey.equals(contextSectionKey))) {
-            contextScene = sectionScene(section, placement);
-            contextPlacement = placement;
-            contextSectionKey = sectionKey;
+        // LF02/LFA04: refresh when placement OR effective cross-section display params change.
+        // Skip section-key work when situational preview is off.
+        if (contextView) {
+            String sectionKey = contextSectionCacheKey(section);
+            if (!placement.equals(contextPlacement) || !sectionKey.equals(contextSectionKey)) {
+                contextScene = sectionScene(section, placement);
+                contextPlacement = placement;
+                contextSectionKey = sectionKey;
+            }
         }
         var scene = contextView ? contextScene : compiled;
         float height = Math.clamp(ImGui.getContentRegionAvailY() - 36f, 180f, 380f);
@@ -647,21 +649,40 @@ final class RoadLampDesignerWindow extends AbstractRoadFloatingEditor {
         }
     }
 
-    /** LF02: stable fingerprint of section params that affect the situational preview. */
+    /**
+     * LF02/LFA04: immutable fingerprint of surface bands + materials that affect situational preview.
+     * Built from effective lateral bands so outer-band material edits invalidate the cache.
+     */
     static String contextSectionCacheKey(ResolvedCrossSection section) {
         if (section == null) {
             return "";
         }
-        return section.carriagewayWidth
-            + "|" + section.includeShoulder + "|" + section.shoulderWidth
-            + "|" + section.includeSidewalk + "|" + section.sidewalkWidth
-            + "|" + section.includeBikeLane + "|" + section.bikeLaneWidth
-            + "|" + section.includeMedian + "|" + section.medianMinLateral
-            + "|" + section.medianMaxLateral + "|" + section.medianHeight
-            + "|" + String.valueOf(section.medianMaterial)
-            + "|" + String.valueOf(section.carriagewayMaterial != null
+        StringBuilder key = new StringBuilder(160);
+        key.append(section.carriagewayWidth)
+            .append('|').append(section.includeShoulder).append('|').append(section.shoulderWidth)
+            .append('|').append(section.includeSidewalk).append('|').append(section.sidewalkWidth)
+            .append('|').append(section.includeBikeLane).append('|').append(section.bikeLaneWidth)
+            .append('|').append(section.includeMedian).append('|').append(section.medianMinLateral)
+            .append('|').append(section.medianMaxLateral).append('|').append(section.medianHeight)
+            .append('|').append(section.medianMaterial)
+            .append('|').append(section.shoulderMaterial)
+            .append('|').append(section.bikeLaneMaterial)
+            .append('|').append(section.sidewalkMaterial)
+            .append('|').append(section.carriagewayMaterial != null
                 ? section.carriagewayMaterial.getPrimaryMaterial() : null)
-            + "|" + section.centerLineStyle;
+            .append('|').append(section.centerLineStyle);
+        int minLat = RoadLampPlanner.lateralOffset(section, -1, 0);
+        int maxLat = RoadLampPlanner.lateralOffset(section, 1, 0);
+        for (int lat = Math.min(minLat, maxLat); lat <= Math.max(minLat, maxLat); lat++) {
+            var band = section.surfaceBandAtLateral(lat);
+            key.append('|').append(lat).append('=');
+            if (band.isPresent()) {
+                key.append(band.get().layer()).append(':').append(band.get().materialId());
+            } else {
+                key.append('-');
+            }
+        }
+        return key.toString();
     }
 
     private static StreetFurniture furniture(RoadNetwork network, String roadId) {
