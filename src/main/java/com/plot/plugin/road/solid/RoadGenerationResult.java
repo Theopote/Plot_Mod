@@ -6,6 +6,7 @@ import com.plot.core.command.BlockRecord;
 import com.plot.plugin.road.RoadConstructionType;
 import com.plot.plugin.road.pipeline.corridor.ClearancePurpose;
 import com.plot.plugin.road.pipeline.corridor.ExpectedRoadSurface;
+import com.plot.plugin.road.pipeline.corridor.SurfaceOverlayAuthorization;
 import com.plot.plugin.road.pipeline.profile.BuildHeightProfile;
 import com.plot.plugin.road.pipeline.profile.BuildHeightSample;
 import com.plot.plugin.road.profile.ConstructionRunChartMarker;
@@ -46,6 +47,11 @@ public class RoadGenerationResult {
      * 不得从 placementRecords 反推。
      */
     public final Map<BlockPos, ExpectedRoadSurface> expectedRoadSurfaces = new LinkedHashMap<>();
+    /**
+     * 设计授权的结构面覆盖（标线/轨枕/护栏）。仅设施规划落地写入，不得由终态方块反推。
+     */
+    public final Map<BlockPos, SurfaceOverlayAuthorization> surfaceOverlayAuthorizations =
+        new LinkedHashMap<>();
     /**
      * 计划隧道洞腔世界格（与最终 AIR 用途表脱钩；实体覆盖后仍保留）。
      */
@@ -189,6 +195,36 @@ public class RoadGenerationResult {
     }
 
     /**
+     * 记录设计授权的结构面覆盖。铁轨不得作为结构面覆盖授权。
+     */
+    public void recordSurfaceOverlayAuthorization(SurfaceOverlayAuthorization authorization) {
+        if (authorization == null || authorization.position() == null) {
+            return;
+        }
+        String material = SurfaceOverlayAuthorization.normalize(authorization.materialId());
+        if (com.plot.plugin.road.pipeline.marking.RoadRailShapeResolver.isRailBlockId(material)) {
+            return;
+        }
+        surfaceOverlayAuthorizations.put(authorization.position(), authorization);
+    }
+
+    public void revokeSurfaceOverlayAuthorization(BlockPos pos) {
+        if (pos == null) {
+            return;
+        }
+        surfaceOverlayAuthorizations.remove(pos);
+        surfaceOverlayAuthorizations.remove(pos.toImmutable());
+    }
+
+    public SurfaceOverlayAuthorization surfaceOverlayAuthorizationAt(BlockPos pos) {
+        if (pos == null) {
+            return null;
+        }
+        SurfaceOverlayAuthorization auth = surfaceOverlayAuthorizations.get(pos);
+        return auth != null ? auth : surfaceOverlayAuthorizations.get(pos.toImmutable());
+    }
+
+    /**
      * 合并净空空气胜出后：登记洞腔并清除残留 lining 期望。
      * 边坡开挖空气不登记洞腔（覆土保护路径另算）。
      */
@@ -223,9 +259,17 @@ public class RoadGenerationResult {
     }
 
     /**
-     * 撤销某格的生成落点（保留天然方块）。用于合并后剔除封闭洞顶以上的非法清障空气。
+     * 撤销某格的实际施工落点（保留天然方块与独立设计预期）。
+     * 用于覆土保护剔除非法清障空气；不得顺带 scrub 合法结构期望。
      */
     public void clearPlacement(BlockPos pos) {
+        clearPlacement(pos, false);
+    }
+
+    /**
+     * @param revokeDesignExpectations true 时同时清除设计期望（仅全量清空等授权路径）
+     */
+    public void clearPlacement(BlockPos pos, boolean revokeDesignExpectations) {
         if (pos == null) {
             return;
         }
@@ -235,9 +279,12 @@ public class RoadGenerationResult {
         placementMaterialPriorities.remove(key);
         placementClearancePurposes.remove(key);
         openRoadClearanceTops.remove(key);
-        expectedRoadSurfaces.remove(key);
-        expectedTunnelCavity.remove(key);
-        expectedTunnelLining.remove(key);
+        surfaceOverlayAuthorizations.remove(key);
+        if (revokeDesignExpectations) {
+            expectedRoadSurfaces.remove(key);
+            expectedTunnelCavity.remove(key);
+            expectedTunnelLining.remove(key);
+        }
         tunnelBlocks.remove(key);
         roadBlocks.remove(key);
         sidewalkBlocks.remove(key);
@@ -245,24 +292,24 @@ public class RoadGenerationResult {
         streetlightBlocks.remove(key);
     }
 
-    public void recordPlacementByLayerPriority(
+    public boolean recordPlacementByLayerPriority(
             BlockPos pos,
             String previousBlockId,
             String newBlockId,
             RoadSolidLayer layer,
             int materialPriority) {
-        recordPlacementByLayerPriority(
+        return recordPlacementByLayerPriority(
             pos, previousBlockId, newBlockId, layer, materialPriority, null);
     }
 
-    public void recordPlacementByLayerPriority(
+    public boolean recordPlacementByLayerPriority(
             BlockPos pos,
             String previousBlockId,
             String newBlockId,
             RoadSolidLayer layer,
             int materialPriority,
             ClearancePurpose clearancePurpose) {
-        RoadPlacementRecorder.recordByLayerPriority(
+        boolean won = RoadPlacementRecorder.recordByLayerPriority(
             placementRecords,
             placementLayers,
             placementMaterialPriorities,
@@ -273,23 +320,45 @@ public class RoadGenerationResult {
             layer,
             materialPriority,
             clearancePurpose);
-        // TUNNEL 层优先级高于 ROAD：净空空气可盖掉铺装。
-        // 仅授权净空用途可作废设计期望；边坡/未标注不得掩盖缺铺。
-        if (pos != null
-                && layer == RoadSolidLayer.TUNNEL
-                && "minecraft:air".equals(newBlockId)) {
-            BlockRecord won = placementRecords.get(pos.toImmutable());
-            if (won == null) {
-                won = placementRecords.get(pos);
+        if (!won || pos == null) {
+            return false;
+        }
+        // Only the winning clearance may revoke design expectations / adopt cavity.
+        if (layer == RoadSolidLayer.TUNNEL && "minecraft:air".equals(newBlockId)) {
+            BlockRecord wonRecord = placementRecords.get(pos.toImmutable());
+            if (wonRecord == null) {
+                wonRecord = placementRecords.get(pos);
             }
-            if (won != null && "minecraft:air".equals(won.newBlockId)
-                    && placementLayers.get(pos) == RoadSolidLayer.TUNNEL) {
-                if (ClearancePurpose.authorizesSurfaceExpectationRevoke(clearancePurpose)) {
+            RoadSolidLayer wonLayer = placementLayers.get(pos);
+            if (wonLayer == null) {
+                wonLayer = placementLayers.get(pos.toImmutable());
+            }
+            if (wonRecord != null
+                    && "minecraft:air".equals(wonRecord.newBlockId)
+                    && wonLayer == RoadSolidLayer.TUNNEL) {
+                ClearancePurpose wonPurpose = placementClearancePurposes.get(pos.toImmutable());
+                if (wonPurpose == null) {
+                    wonPurpose = placementClearancePurposes.get(pos);
+                }
+                if (ClearancePurpose.authorizesSurfaceExpectationRevoke(wonPurpose)) {
                     revokeSurfaceExpectation(pos);
                 }
-                adoptClearanceAsTunnelCavity(pos, clearancePurpose);
+                adoptClearanceAsTunnelCavity(pos, wonPurpose);
             }
         }
+        if ((layer == RoadSolidLayer.MARKING || layer == RoadSolidLayer.GUARDRAIL)
+                && newBlockId != null
+                && !"minecraft:air".equals(newBlockId)) {
+            recordSurfaceOverlayAuthorization(new SurfaceOverlayAuthorization(
+                pos,
+                layer,
+                newBlockId,
+                edgeId != null ? edgeId : ""));
+        } else if (layer != RoadSolidLayer.MARKING && layer != RoadSolidLayer.GUARDRAIL) {
+            // Structural/clearance win displaces prior overlay authorization at this cell.
+            revokeSurfaceOverlayAuthorization(pos);
+        }
+        return true;
     }
 
     public void mergeFrom(RoadGenerationResult source) {
@@ -411,6 +480,30 @@ public class RoadGenerationResult {
         for (Map.Entry<BlockPos, Integer> entry : source.placementMaterialPriorities.entrySet()) {
             placementMaterialPriorities.putIfAbsent(entry.getKey(), entry.getValue());
         }
+        // Overlay authorizations travel with winning MARKING/GUARDRAIL cells only.
+        for (Map.Entry<BlockPos, SurfaceOverlayAuthorization> entry
+                : source.surfaceOverlayAuthorizations.entrySet()) {
+            BlockPos pos = entry.getKey();
+            SurfaceOverlayAuthorization auth = entry.getValue();
+            if (auth == null || pos == null) {
+                continue;
+            }
+            RoadSolidLayer layer = placementLayers.get(pos);
+            if (layer == null) {
+                layer = placementLayers.get(pos.toImmutable());
+            }
+            BlockRecord record = placementRecords.get(pos);
+            if (record == null) {
+                record = placementRecords.get(pos.toImmutable());
+            }
+            if (layer == auth.overlayLayer()
+                    && record != null
+                    && auth.matchesMaterial(record.newBlockId)) {
+                surfaceOverlayAuthorizations.put(pos.toImmutable(), auth);
+            }
+        }
+        scrubStaleOverlayAuthorizations(source.placementRecords.keySet());
+        scrubStaleOverlayAuthorizations(source.surfaceOverlayAuthorizations.keySet());
         // 只 scrub 本源写入涉及的格：全表扫描会在逐边合并时变成 O(n²)，大型路网预览可卡数十分钟。
         scrubStaleClearancePurposes(source.placementRecords.keySet());
         if (!source.placementClearancePurposes.isEmpty()) {
@@ -555,6 +648,45 @@ public class RoadGenerationResult {
         if (stale != null) {
             for (BlockPos pos : stale) {
                 placementClearancePurposes.remove(pos);
+            }
+        }
+    }
+
+    /** Drop overlay authorizations that no longer match the winning placement. */
+    public void scrubStaleOverlayAuthorizations(java.util.Collection<BlockPos> candidates) {
+        if (candidates == null || candidates.isEmpty() || surfaceOverlayAuthorizations.isEmpty()) {
+            return;
+        }
+        ArrayList<BlockPos> stale = null;
+        for (BlockPos pos : candidates) {
+            if (pos == null) {
+                continue;
+            }
+            SurfaceOverlayAuthorization auth = surfaceOverlayAuthorizationAt(pos);
+            if (auth == null) {
+                continue;
+            }
+            RoadSolidLayer layer = placementLayers.get(pos);
+            if (layer == null) {
+                layer = placementLayers.get(pos.toImmutable());
+            }
+            BlockRecord record = placementRecords.get(pos);
+            if (record == null) {
+                record = placementRecords.get(pos.toImmutable());
+            }
+            if (layer != auth.overlayLayer()
+                    || record == null
+                    || "minecraft:air".equals(record.newBlockId)
+                    || !auth.matchesMaterial(record.newBlockId)) {
+                if (stale == null) {
+                    stale = new ArrayList<>();
+                }
+                stale.add(pos.toImmutable());
+            }
+        }
+        if (stale != null) {
+            for (BlockPos pos : stale) {
+                surfaceOverlayAuthorizations.remove(pos);
             }
         }
     }

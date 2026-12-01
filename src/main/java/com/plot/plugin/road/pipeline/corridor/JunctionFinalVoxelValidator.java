@@ -120,7 +120,8 @@ public final class JunctionFinalVoxelValidator {
             return;
         }
         RoadSolidLayer layer = aggregate.placementLayers.get(pos);
-        if (layer == RoadSolidLayer.MARKING) {
+        if (FinalPlacementAcceptanceValidator.isAuthorizedSurfaceOverlay(
+                aggregate, pos, layer, expected.layer(), actual.newBlockId)) {
             return;
         }
         if (layer != RoadSolidLayer.ROAD
@@ -202,7 +203,7 @@ public final class JunctionFinalVoxelValidator {
     }
 
     /**
-     * Exact expected layer, or MARKING overlay on a plaza surface expectation.
+     * Exact expected layer, or design-authorized overlay on a plaza surface expectation.
      * ROAD must not silently substitute for SIDEWALK/SHOULDER/etc.
      */
     static boolean hasSemanticSurface(
@@ -216,7 +217,10 @@ public final class JunctionFinalVoxelValidator {
         if (layer == expectedLayer) {
             return true;
         }
-        return layer == RoadSolidLayer.MARKING && isPlazaSurfaceLayer(expectedLayer);
+        BlockRecord actual = aggregate.placementRecords.get(pos);
+        String material = actual != null ? actual.newBlockId : null;
+        return FinalPlacementAcceptanceValidator.isAuthorizedSurfaceOverlay(
+            aggregate, pos, layer, expectedLayer, material);
     }
 
     private static boolean isPlazaSurfaceLayer(RoadSolidLayer layer) {

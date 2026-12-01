@@ -81,8 +81,8 @@ public final class FinalPlacementAcceptanceValidator {
                 continue;
             }
             RoadSolidLayer layer = aggregate.placementLayers.get(pos);
-            // FV03: overlay layer alone is insufficient — material must also be an authorized family.
-            if (isAuthorizedSurfaceOverlay(layer, expected.layer(), actual.newBlockId)) {
+            // FVA02: overlay must be design-authorized at this BlockPos (not a global material guess).
+            if (isAuthorizedSurfaceOverlay(aggregate, pos, layer, expected.layer(), actual.newBlockId)) {
                 continue;
             }
             if (layer != expected.layer()) {
@@ -216,7 +216,7 @@ public final class FinalPlacementAcceptanceValidator {
                 continue;
             }
             RoadSolidLayer layer = aggregate.placementLayers.get(pos);
-            if (isAuthorizedSurfaceOverlay(layer, expected.layer(), actual.newBlockId)) {
+            if (isAuthorizedSurfaceOverlay(aggregate, pos, layer, expected.layer(), actual.newBlockId)) {
                 continue;
             }
             if (layer != expected.layer()) {
@@ -231,64 +231,55 @@ public final class FinalPlacementAcceptanceValidator {
         return samples;
     }
 
-    static boolean isAuthorizedSurfaceOverlay(RoadSolidLayer actualLayer, RoadSolidLayer expectedLayer) {
-        return isAuthorizedSurfaceOverlay(actualLayer, expectedLayer, null);
-    }
-
     /**
-     * 标线/轨枕可覆盖结构路面期望位；护栏仅允许覆盖路侧边缘层。
-     * MARKING 还必须是合法标线或轨枕材质，禁止任意方块借图层豁免（FV03）。
-     * 铁轨占格在道床之上，不得作为结构面期望位的合法覆盖。
+     * 标线/轨枕/护栏覆盖是否合法：必须存在该世界格的设计覆盖授权，且图层/材质一致。
+     * 铁轨不得占据结构铺装期望位。不使用方块名白名单猜测用户材质。
      */
-    static boolean isAuthorizedSurfaceOverlay(
+    public static boolean isAuthorizedSurfaceOverlay(
+            RoadGenerationResult aggregate,
+            BlockPos pos,
             RoadSolidLayer actualLayer,
             RoadSolidLayer expectedLayer,
             String actualMaterialId) {
+        if (actualLayer == null || expectedLayer == null) {
+            return false;
+        }
+        if (actualMaterialId != null
+                && com.plot.plugin.road.pipeline.marking.RoadRailShapeResolver.isRailBlockId(
+                    SurfaceOverlayAuthorization.normalize(actualMaterialId))) {
+            return false;
+        }
+        if (!isOverlayLayerCompatible(actualLayer, expectedLayer)) {
+            return false;
+        }
+        if (aggregate == null || pos == null) {
+            return false;
+        }
+        SurfaceOverlayAuthorization auth = aggregate.surfaceOverlayAuthorizationAt(pos);
+        if (auth == null) {
+            return false;
+        }
+        if (auth.overlayLayer() != actualLayer) {
+            return false;
+        }
+        return auth.matchesMaterial(actualMaterialId);
+    }
+
+    static boolean isOverlayLayerCompatible(RoadSolidLayer actualLayer, RoadSolidLayer expectedLayer) {
         if (actualLayer == RoadSolidLayer.MARKING) {
-            boolean layerOk = expectedLayer == RoadSolidLayer.ROAD
+            return expectedLayer == RoadSolidLayer.ROAD
                 || expectedLayer == RoadSolidLayer.SIDEWALK
                 || expectedLayer == RoadSolidLayer.SHOULDER
                 || expectedLayer == RoadSolidLayer.BIKE_LANE
                 || expectedLayer == RoadSolidLayer.MEDIAN
                 || expectedLayer == RoadSolidLayer.BRIDGE;
-            return layerOk && isPlausibleMarkingMaterial(actualMaterialId);
         }
-        if (actualLayer != RoadSolidLayer.GUARDRAIL) {
-            return false;
+        if (actualLayer == RoadSolidLayer.GUARDRAIL) {
+            return expectedLayer == RoadSolidLayer.SIDEWALK
+                || expectedLayer == RoadSolidLayer.SHOULDER
+                || expectedLayer == RoadSolidLayer.BIKE_LANE
+                || expectedLayer == RoadSolidLayer.MEDIAN;
         }
-        return expectedLayer == RoadSolidLayer.SIDEWALK
-            || expectedLayer == RoadSolidLayer.SHOULDER
-            || expectedLayer == RoadSolidLayer.BIKE_LANE
-            || expectedLayer == RoadSolidLayer.MEDIAN;
-    }
-
-    /** FV03: MARKING overlay must look like paint or sleeper — not rail/dirt/grass/etc. */
-    static boolean isPlausibleMarkingMaterial(String materialId) {
-        if (materialId == null || materialId.isBlank()) {
-            // Legacy callers without material still use layer-only gate.
-            return true;
-        }
-        String id = materialId.trim().toLowerCase(java.util.Locale.ROOT);
-        int bracket = id.indexOf('[');
-        if (bracket >= 0) {
-            id = id.substring(0, bracket);
-        }
-        // Rails belong one block above the bed; occupying the surface expectation is not authorized.
-        if (com.plot.plugin.road.pipeline.marking.RoadRailShapeResolver.isRailBlockId(id)) {
-            return false;
-        }
-        if (id.equals("minecraft:oak_planks")
-                || id.equals(com.plot.plugin.road.pipeline.marking.RoadMarkingGenerator.RAIL_SLEEPER_MATERIAL)) {
-            return true;
-        }
-        return id.contains("concrete")
-            || id.contains("terracotta")
-            || id.contains("wool")
-            || id.contains("carpet")
-            || id.contains("glass")
-            || id.equals("minecraft:gold_block")
-            || id.equals("minecraft:yellow_concrete")
-            || id.equals("minecraft:white_concrete")
-            || id.equals("minecraft:black_concrete");
+        return false;
     }
 }

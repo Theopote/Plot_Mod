@@ -3,6 +3,7 @@ package com.plot.plugin.road.pipeline.corridor;
 import com.plot.api.geometry.Vec2d;
 import com.plot.plugin.road.solid.RoadGenerationResult;
 import com.plot.plugin.road.solid.RoadSolidLayer;
+import com.plot.plugin.road.solid.RoadSolidMaterialPriority;
 import com.plot.test.world.IdentityCoordinateService;
 import net.minecraft.util.math.BlockPos;
 import org.junit.jupiter.api.Test;
@@ -47,8 +48,9 @@ class JunctionSurfaceSemanticIntegrityTest {
         JunctionValidationManifest manifest = surfaceManifest(pos, RoadSolidLayer.ROAD);
 
         RoadGenerationResult aggregate = new RoadGenerationResult(0);
-        aggregate.recordPlacementOverride(pos, "minecraft:air", "minecraft:white_concrete");
-        aggregate.placementLayers.put(pos, RoadSolidLayer.MARKING);
+        aggregate.recordPlacementByLayerPriority(
+            pos, "minecraft:air", "minecraft:white_concrete",
+            RoadSolidLayer.MARKING, RoadSolidMaterialPriority.DEFAULT);
 
         JunctionFinalVoxelValidator.PostMergeReport report = validate(manifest, aggregate);
         assertEquals(0, report.missingSurfaceColumns());

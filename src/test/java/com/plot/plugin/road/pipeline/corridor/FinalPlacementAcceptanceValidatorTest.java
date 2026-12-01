@@ -209,19 +209,49 @@ class FinalPlacementAcceptanceValidatorTest {
         BlockPos pos = new BlockPos(5, 64, 0);
         aggregate.recordExpectedRoadSurface(new ExpectedRoadSurface(
             pos, "minecraft:stone", RoadSolidLayer.ROAD, "edge"));
-        aggregate.recordPlacementOverride(pos, "minecraft:air", "minecraft:white_concrete");
-        aggregate.placementLayers.put(pos, RoadSolidLayer.MARKING);
+        aggregate.recordPlacementByLayerPriority(
+            pos, "minecraft:air", "minecraft:white_concrete",
+            RoadSolidLayer.MARKING, RoadSolidMaterialPriority.DEFAULT);
 
         assertFalse(FinalPlacementAcceptanceValidator.validate(aggregate).hasBlockingIssues());
     }
 
     @Test
-    void illegalMaterialOnMarkingLayerStillBlocks() {
+    void userConfiguredQuartzMarkingWithAuthorizationPasses() {
+        RoadGenerationResult aggregate = new RoadGenerationResult(0);
+        BlockPos pos = new BlockPos(5, 64, 1);
+        aggregate.recordExpectedRoadSurface(new ExpectedRoadSurface(
+            pos, "minecraft:stone", RoadSolidLayer.ROAD, "edge"));
+        aggregate.recordPlacementByLayerPriority(
+            pos, "minecraft:air", "minecraft:smooth_quartz",
+            RoadSolidLayer.MARKING, RoadSolidMaterialPriority.DEFAULT);
+
+        assertFalse(FinalPlacementAcceptanceValidator.validate(aggregate).hasBlockingIssues(),
+            "user-selected marking materials must not be rejected by name whitelist");
+    }
+
+    @Test
+    void unauthorizedMarkingMaterialAtPositionBlocks() {
         RoadGenerationResult aggregate = new RoadGenerationResult(0);
         BlockPos pos = new BlockPos(5, 65, 0);
         aggregate.recordExpectedRoadSurface(new ExpectedRoadSurface(
             pos, "minecraft:stone", RoadSolidLayer.ROAD, "edge"));
-        // FV03: MARKING layer with dirt must not be authorized as paint/sleeper.
+        // Same paint material, but no design overlay authorization at this BlockPos.
+        aggregate.recordPlacementOverride(pos, "minecraft:air", "minecraft:white_concrete");
+        aggregate.placementLayers.put(pos, RoadSolidLayer.MARKING);
+
+        FinalPlacementAcceptanceValidator.Report report =
+            FinalPlacementAcceptanceValidator.validate(aggregate);
+        assertTrue(report.wrongMaterialOrLayerCount() >= 1);
+        assertTrue(report.hasBlockingIssues());
+    }
+
+    @Test
+    void illegalMaterialOnMarkingLayerStillBlocks() {
+        RoadGenerationResult aggregate = new RoadGenerationResult(0);
+        BlockPos pos = new BlockPos(5, 65, 1);
+        aggregate.recordExpectedRoadSurface(new ExpectedRoadSurface(
+            pos, "minecraft:stone", RoadSolidLayer.ROAD, "edge"));
         aggregate.recordPlacementOverride(pos, "minecraft:air", "minecraft:dirt");
         aggregate.placementLayers.put(pos, RoadSolidLayer.MARKING);
 
@@ -237,13 +267,16 @@ class FinalPlacementAcceptanceValidatorTest {
         BlockPos pos = new BlockPos(5, 66, 0);
         aggregate.recordExpectedRoadSurface(new ExpectedRoadSurface(
             pos, "minecraft:stone", RoadSolidLayer.ROAD, "edge"));
-        aggregate.recordPlacementOverride(pos, "minecraft:air", "minecraft:rail");
-        aggregate.placementLayers.put(pos, RoadSolidLayer.MARKING);
+        aggregate.recordPlacementByLayerPriority(
+            pos, "minecraft:air", "minecraft:rail",
+            RoadSolidLayer.MARKING, RoadSolidMaterialPriority.DEFAULT);
 
         FinalPlacementAcceptanceValidator.Report report =
             FinalPlacementAcceptanceValidator.validate(aggregate);
         assertTrue(report.wrongMaterialOrLayerCount() >= 1);
         assertTrue(report.hasBlockingIssues());
+        assertTrue(aggregate.surfaceOverlayAuthorizations.isEmpty(),
+            "rails must never create surface overlay authorizations");
     }
 
     @Test
@@ -252,10 +285,63 @@ class FinalPlacementAcceptanceValidatorTest {
         BlockPos pos = new BlockPos(5, 67, 0);
         aggregate.recordExpectedRoadSurface(new ExpectedRoadSurface(
             pos, "minecraft:stone", RoadSolidLayer.ROAD, "edge"));
-        aggregate.recordPlacementOverride(pos, "minecraft:air", "minecraft:oak_planks");
-        aggregate.placementLayers.put(pos, RoadSolidLayer.MARKING);
+        aggregate.recordPlacementByLayerPriority(
+            pos, "minecraft:air", "minecraft:oak_planks",
+            RoadSolidLayer.MARKING, RoadSolidMaterialPriority.DEFAULT);
 
         assertFalse(FinalPlacementAcceptanceValidator.validate(aggregate).hasBlockingIssues());
+    }
+
+    @Test
+    void multiExpectationSeamRemapPrefersCarriagewayOwnership() {
+        RoadGenerationResult aggregate = new RoadGenerationResult(0);
+        ColumnKey column = new ColumnKey(15, 15);
+        BlockPos sidewalk = new BlockPos(15, 64, 15);
+        BlockPos carriageway = new BlockPos(15, 65, 15);
+        BlockPos target = new BlockPos(15, 66, 15);
+        aggregate.recordExpectedRoadSurface(new ExpectedRoadSurface(
+            sidewalk, "minecraft:stone_bricks", RoadSolidLayer.SIDEWALK, "narrow"));
+        aggregate.recordExpectedRoadSurface(new ExpectedRoadSurface(
+            carriageway, "minecraft:black_concrete", RoadSolidLayer.ROAD, "wide"));
+
+        JunctionSeamReconciliationPass.revokeConflictingSurfaceExpectations(
+            aggregate,
+            column,
+            66,
+            Set.of(),
+            null,
+            Set.of(),
+            JunctionSeamReconciliationPass.indexExpectedSurfacesByColumn(aggregate),
+            "minecraft:black_concrete",
+            RoadSolidLayer.ROAD);
+
+        assertFalse(aggregate.expectedRoadSurfaces.containsKey(sidewalk));
+        assertFalse(aggregate.expectedRoadSurfaces.containsKey(carriageway));
+        ExpectedRoadSurface remapped = aggregate.expectedRoadSurfaces.get(target);
+        if (remapped == null) {
+            remapped = aggregate.expectedRoadSurfaces.get(target.toImmutable());
+        }
+        assertTrue(remapped != null);
+        assertEquals("minecraft:black_concrete", remapped.materialId());
+        assertEquals(RoadSolidLayer.ROAD, remapped.layer());
+        assertEquals("wide", remapped.roadId());
+    }
+
+    @Test
+    void preservedTargetYStillRemapsWhenExpectationMissing() {
+        RoadGenerationResult aggregate = new RoadGenerationResult(0);
+        ColumnKey column = new ColumnKey(16, 16);
+        BlockPos stale = new BlockPos(16, 64, 16);
+        BlockPos target = new BlockPos(16, 66, 16);
+        aggregate.recordExpectedRoadSurface(new ExpectedRoadSurface(
+            stale, "minecraft:stone", RoadSolidLayer.ROAD, "edge"));
+
+        JunctionSeamReconciliationPass.revokeConflictingSurfaceExpectations(
+            aggregate, column, 66, Set.of(66));
+
+        assertFalse(aggregate.expectedRoadSurfaces.containsKey(stale));
+        assertTrue(aggregate.expectedRoadSurfaces.containsKey(target)
+            || aggregate.expectedRoadSurfaces.containsKey(target.toImmutable()));
     }
 
     @Test
@@ -302,8 +388,9 @@ class FinalPlacementAcceptanceValidatorTest {
         BlockPos pos = new BlockPos(6, 64, 0);
         aggregate.recordExpectedRoadSurface(new ExpectedRoadSurface(
             pos, "minecraft:oak_planks", RoadSolidLayer.SIDEWALK, "edge"));
-        aggregate.recordPlacementOverride(pos, "minecraft:air", "minecraft:cobblestone_wall");
-        aggregate.placementLayers.put(pos, RoadSolidLayer.GUARDRAIL);
+        aggregate.recordPlacementByLayerPriority(
+            pos, "minecraft:air", "minecraft:cobblestone_wall",
+            RoadSolidLayer.GUARDRAIL, RoadSolidMaterialPriority.DEFAULT);
 
         assertFalse(FinalPlacementAcceptanceValidator.validate(aggregate).hasBlockingIssues(),
             "guardrail on sidewalk expectation must not block final placement");
@@ -315,8 +402,9 @@ class FinalPlacementAcceptanceValidatorTest {
         BlockPos pos = new BlockPos(7, 64, 0);
         aggregate.recordExpectedRoadSurface(new ExpectedRoadSurface(
             pos, "minecraft:gray_concrete", RoadSolidLayer.BIKE_LANE, "edge"));
-        aggregate.recordPlacementOverride(pos, "minecraft:air", "minecraft:iron_bars");
-        aggregate.placementLayers.put(pos, RoadSolidLayer.GUARDRAIL);
+        aggregate.recordPlacementByLayerPriority(
+            pos, "minecraft:air", "minecraft:iron_bars",
+            RoadSolidLayer.GUARDRAIL, RoadSolidMaterialPriority.DEFAULT);
 
         assertFalse(FinalPlacementAcceptanceValidator.validate(aggregate).hasBlockingIssues());
     }

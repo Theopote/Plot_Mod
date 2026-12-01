@@ -291,8 +291,17 @@ public final class JunctionSeamReconciliationPass {
         }
 
         // 设计 Y 已裁定后，作废同列非保留高度的期望；保护条件与实体剥离一致。
+        // Prefer carriageway / restored pavement material when remapping multi-expectation columns.
         revokeConflictingSurfaceExpectations(
-            aggregate, column, targetY, preservedYs, elevatedDeckY, protectedBlocks, expectedByColumn);
+            aggregate,
+            column,
+            targetY,
+            preservedYs,
+            elevatedDeckY,
+            protectedBlocks,
+            expectedByColumn,
+            savedPavementMaterial,
+            RoadSolidLayer.ROAD);
     }
 
     public static void revokeConflictingSurfaceExpectations(
@@ -302,7 +311,7 @@ public final class JunctionSeamReconciliationPass {
             Set<Integer> preservedYs) {
         revokeConflictingSurfaceExpectations(
             aggregate, column, targetY, preservedYs, null, Set.of(),
-            indexExpectedSurfacesByColumn(aggregate));
+            indexExpectedSurfacesByColumn(aggregate), null, RoadSolidLayer.ROAD);
     }
 
     public static void revokeConflictingSurfaceExpectations(
@@ -312,7 +321,8 @@ public final class JunctionSeamReconciliationPass {
             Set<Integer> preservedYs,
             Map<ColumnKey, List<BlockPos>> expectedByColumn) {
         revokeConflictingSurfaceExpectations(
-            aggregate, column, targetY, preservedYs, null, Set.of(), expectedByColumn);
+            aggregate, column, targetY, preservedYs, null, Set.of(), expectedByColumn,
+            null, RoadSolidLayer.ROAD);
     }
 
     /**
@@ -326,6 +336,25 @@ public final class JunctionSeamReconciliationPass {
             Integer elevatedDeckY,
             Set<BlockPos> protectedBlocks,
             Map<ColumnKey, List<BlockPos>> expectedByColumn) {
+        revokeConflictingSurfaceExpectations(
+            aggregate, column, targetY, preservedYs, elevatedDeckY, protectedBlocks,
+            expectedByColumn, null, RoadSolidLayer.ROAD);
+    }
+
+    /**
+     * @param preferredMaterial restored carriageway material when known (design ownership hint)
+     * @param preferredLayer preferred structural layer for remapping (usually ROAD)
+     */
+    public static void revokeConflictingSurfaceExpectations(
+            RoadGenerationResult aggregate,
+            ColumnKey column,
+            int targetY,
+            Set<Integer> preservedYs,
+            Integer elevatedDeckY,
+            Set<BlockPos> protectedBlocks,
+            Map<ColumnKey, List<BlockPos>> expectedByColumn,
+            String preferredMaterial,
+            RoadSolidLayer preferredLayer) {
         if (aggregate == null || aggregate.expectedRoadSurfaces == null || column == null) {
             return;
         }
@@ -356,18 +385,8 @@ public final class JunctionSeamReconciliationPass {
         if (stale.isEmpty()) {
             return;
         }
-        // Prefer remapping one structural expectation to the reconciled targetY over pure delete,
-        // so authorized seam Y shifts keep a design anchor instead of scrubbing the column blank.
-        ExpectedRoadSurface remapCandidate = null;
-        for (BlockPos pos : stale) {
-            ExpectedRoadSurface existing = aggregate.expectedRoadSurfaces.get(pos);
-            if (existing == null) {
-                existing = aggregate.expectedRoadSurfaces.get(pos.toImmutable());
-            }
-            if (existing != null && existing.isStructuralSurface() && remapCandidate == null) {
-                remapCandidate = existing;
-            }
-        }
+        ExpectedRoadSurface remapCandidate = selectRemapCandidate(
+            aggregate, stale, preferredMaterial, preferredLayer);
         for (BlockPos pos : stale) {
             BlockPos key = pos.toImmutable();
             aggregate.revokeSurfaceExpectation(key);
@@ -376,9 +395,8 @@ public final class JunctionSeamReconciliationPass {
         }
         BlockPos atTarget = new BlockPos(column.worldX(), targetY, column.worldZ()).toImmutable();
         boolean targetAlreadyExpected = aggregate.expectedRoadSurfaces.containsKey(atTarget);
-        if (!targetAlreadyExpected
-                && remapCandidate != null
-                && (preservedYs == null || !preservedYs.contains(targetY))) {
+        // Remap even when targetY is preserved: preserved means keep solids, not "no expectation".
+        if (!targetAlreadyExpected && remapCandidate != null) {
             ExpectedRoadSurface remapped = new ExpectedRoadSurface(
                 atTarget,
                 remapCandidate.materialId(),
@@ -390,6 +408,58 @@ public final class JunctionSeamReconciliationPass {
         if (columnExpectations.isEmpty()) {
             expectedByColumn.remove(column);
         }
+    }
+
+    /**
+     * Choose design ownership for seam remap: prefer preferred layer/material (carriageway),
+     * never arbitrary first structural hit.
+     */
+    static ExpectedRoadSurface selectRemapCandidate(
+            RoadGenerationResult aggregate,
+            List<BlockPos> stale,
+            String preferredMaterial,
+            RoadSolidLayer preferredLayer) {
+        ExpectedRoadSurface best = null;
+        int bestScore = Integer.MIN_VALUE;
+        RoadSolidLayer prefer = preferredLayer != null ? preferredLayer : RoadSolidLayer.ROAD;
+        for (BlockPos pos : stale) {
+            ExpectedRoadSurface existing = aggregate.expectedRoadSurfaces.get(pos);
+            if (existing == null) {
+                existing = aggregate.expectedRoadSurfaces.get(pos.toImmutable());
+            }
+            if (existing == null || !existing.isStructuralSurface()) {
+                continue;
+            }
+            int score = layerRemapScore(existing.layer(), prefer);
+            if (preferredMaterial != null
+                    && !preferredMaterial.isBlank()
+                    && preferredMaterial.equals(existing.materialId())) {
+                score += 50;
+            }
+            // Slight preference for higher Y (closer to junction plaza) among equals.
+            score += existing.position().getY();
+            if (score > bestScore) {
+                bestScore = score;
+                best = existing;
+            }
+        }
+        return best;
+    }
+
+    private static int layerRemapScore(RoadSolidLayer layer, RoadSolidLayer preferred) {
+        if (layer == preferred) {
+            return 100;
+        }
+        if (layer == RoadSolidLayer.ROAD || layer == RoadSolidLayer.BRIDGE) {
+            return 90;
+        }
+        if (layer == RoadSolidLayer.MEDIAN || layer == RoadSolidLayer.BIKE_LANE) {
+            return 40;
+        }
+        if (layer == RoadSolidLayer.SHOULDER || layer == RoadSolidLayer.SIDEWALK) {
+            return 20;
+        }
+        return 0;
     }
 
     public static String resolvePavementRestoreMaterial(

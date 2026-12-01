@@ -1101,13 +1101,49 @@ public class RoadNetworkGenerator {
         if (session.validationFinalIndex() == null) {
             session.setValidationFinalIndex(FinalPlacementIndex.build(aggregate));
             session.setValidationJunctionIndex(0);
+            session.setOverburdenStripComplete(false);
         }
         List<RoadNode> junctions = session.junctionNodes();
         Set<String> skipped = networkResult.getSkippedJunctionIds();
-        FinalPlacementIndex finalIndex = session.validationFinalIndex();
-        PlacementRecordColumnIndex index = session.validationColumnIndex();
         long started = System.nanoTime();
         int processed = 0;
+
+        // Phase A: strip unauthorized overburden for all junctions before shared index rebuild.
+        if (!session.overburdenStripComplete()) {
+            while (session.validationJunctionIndex() < junctions.size()) {
+                if (processed > 0 && System.nanoTime() - started >= budgetNanos) {
+                    return false;
+                }
+                RoadNode node = junctions.get(session.validationJunctionIndex());
+                session.setValidationJunctionIndex(session.validationJunctionIndex() + 1);
+                processed++;
+                if (node == null || node.getDegree() < 3 || skipped.contains(node.getId())) {
+                    continue;
+                }
+                JunctionBlocks junctionBlocks = networkResult.getJunctionResults().get(node.getId());
+                if (junctionBlocks == null) {
+                    continue;
+                }
+                int stripped = JunctionProtectedOverburdenValidator.stripUnauthorizedOverburdenAir(
+                    junctionBlocks, aggregate);
+                if (stripped > 0) {
+                    LOGGER.info(
+                        "路口 {} 已剔除封闭洞顶以上非法覆土空气 {} 格",
+                        node.getId(),
+                        stripped);
+                }
+            }
+            // One shared final index after all construction repairs in this VALIDATE strip pass.
+            session.setValidationFinalIndex(FinalPlacementIndex.build(aggregate));
+            session.setValidationJunctionIndex(0);
+            session.setOverburdenStripComplete(true);
+            if (System.nanoTime() - started >= budgetNanos) {
+                return false;
+            }
+        }
+
+        FinalPlacementIndex finalIndex = session.validationFinalIndex();
+        PlacementRecordColumnIndex index = session.validationColumnIndex();
         while (session.validationJunctionIndex() < junctions.size()) {
             if (processed > 0 && System.nanoTime() - started >= budgetNanos) {
                 return false;
@@ -1122,19 +1158,14 @@ public class RoadNetworkGenerator {
             if (skipped.contains(node.getId())) {
                 continue;
             }
-            FinalPlacementIndex updated = validateOneJunctionPostMerge(
+            validateOneJunctionPostMerge(
                 node, networkResult, aggregate, index, finalIndex, session.terrain());
-            if (updated != null && updated != finalIndex) {
-                finalIndex = updated;
-                session.setValidationFinalIndex(updated);
-            }
         }
         // 预览 MERGE 已跳过终态验收；此处记录 VALIDATE 真实耗时（隧道专项 + 索引 + 路面汇总）。
         long acceptanceStarted = System.nanoTime();
         TunnelFinalVoxelValidator.applyReportToResult(
             aggregate, TunnelFinalVoxelValidator.validate(aggregate, session.terrain()));
         // 路面终态汇总；隧道计数保持 TunnelFinalVoxelValidator 权威，不得被简化规则覆盖。
-        // strip 后 placement 可能变，重建一次索引再汇总。
         finalIndex = FinalPlacementIndex.build(aggregate);
         session.setValidationFinalIndex(finalIndex);
         FinalPlacementAcceptanceValidator.Report acceptance =
@@ -1157,10 +1188,7 @@ public class RoadNetworkGenerator {
         return true;
     }
 
-    /**
-     * @return index to keep using for subsequent VALIDATE junctions (rebuilt after strip)
-     */
-    private FinalPlacementIndex validateOneJunctionPostMerge(
+    private void validateOneJunctionPostMerge(
             RoadNode node,
             NetworkGenerationResult networkResult,
             RoadGenerationResult aggregate,
@@ -1173,18 +1201,7 @@ public class RoadNetworkGenerator {
             networkResult.recordMissingJunctionValidation(
                 node.getId(),
                 "expected junction has no generation/validation result");
-            return finalIndex;
-        }
-        int strippedOverburden = JunctionProtectedOverburdenValidator.stripUnauthorizedOverburdenAir(
-            junctionBlocks, aggregate);
-        FinalPlacementIndex indexForValidate = finalIndex;
-        if (strippedOverburden > 0) {
-            LOGGER.info(
-                "路口 {} 已剔除封闭洞顶以上非法覆土空气 {} 格",
-                node.getId(),
-                strippedOverburden);
-            // Strip mutates placementRecords; rebuild before junction post-merge checks.
-            indexForValidate = FinalPlacementIndex.build(aggregate);
+            return;
         }
 
         JunctionFinalVoxelValidator.PostMergeReport postMerge =
@@ -1192,7 +1209,7 @@ public class RoadNetworkGenerator {
                 junctionBlocks.validationManifest(),
                 aggregate,
                 index,
-                indexForValidate,
+                finalIndex,
                 roadGenerator.coordinateTransformer());
         networkResult.mergeJunctionReport(JunctionConstructionReport.empty(node.getId()).withPostMerge(
             postMerge.missingSurfaceColumns(),
@@ -1216,7 +1233,6 @@ public class RoadNetworkGenerator {
                     + " elevationMismatch=" + overburden.unexpectedSurfaceElevationCount()
                     + " missingLining=" + overburden.missingAuthorizedLiningCount());
         }
-        return indexForValidate;
     }
 
     private RoadGenerationResult aggregateNetworkResult(

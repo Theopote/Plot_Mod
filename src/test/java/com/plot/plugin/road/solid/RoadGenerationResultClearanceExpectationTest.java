@@ -171,6 +171,55 @@ class RoadGenerationResultClearanceExpectationTest {
         assertTrue(FinalPlacementAcceptanceValidator.applyToAggregate(aggregate).hasBlockingIssues());
     }
 
+    @Test
+    void losingClearanceCandidateCannotRevokeSurfaceExpectation() {
+        RoadGenerationResult result = new RoadGenerationResult(0);
+        BlockPos pos = new BlockPos(20, 64, 2);
+        result.recordExpectedRoadSurface(new ExpectedRoadSurface(
+            pos, "minecraft:stone", RoadSolidLayer.ROAD, "edge"));
+        // High-priority tunnel air with slope purpose wins and must not revoke.
+        result.recordPlacementByLayerPriority(
+            pos,
+            "minecraft:stone",
+            "minecraft:air",
+            RoadSolidLayer.TUNNEL,
+            100,
+            ClearancePurpose.SLOPE_EXCAVATION);
+        assertTrue(result.expectedRoadSurfaces.containsKey(pos));
+
+        // Losing TUNNEL_INTERIOR candidate must not revoke via its own purpose.
+        boolean won = result.recordPlacementByLayerPriority(
+            pos,
+            "minecraft:stone",
+            "minecraft:air",
+            RoadSolidLayer.TUNNEL,
+            10,
+            ClearancePurpose.TUNNEL_INTERIOR);
+
+        assertFalse(won);
+        assertTrue(result.expectedRoadSurfaces.containsKey(pos),
+            "losing clearance candidate must not revoke design expectation");
+        assertEquals(ClearancePurpose.SLOPE_EXCAVATION,
+            result.placementClearancePurposes.get(pos));
+    }
+
+    @Test
+    void clearPlacementKeepsIndependentSurfaceExpectation() {
+        RoadGenerationResult result = new RoadGenerationResult(0);
+        BlockPos pos = new BlockPos(21, 70, 2);
+        result.recordExpectedRoadSurface(new ExpectedRoadSurface(
+            pos, "minecraft:stone", RoadSolidLayer.ROAD, "edge"));
+        result.recordPlacementOverride(pos, "minecraft:stone", "minecraft:air");
+        result.placementLayers.put(pos, RoadSolidLayer.TUNNEL);
+        result.placementClearancePurposes.put(pos, ClearancePurpose.SLOPE_EXCAVATION);
+
+        result.clearPlacement(pos);
+
+        assertFalse(result.placementRecords.containsKey(pos));
+        assertTrue(result.expectedRoadSurfaces.containsKey(pos),
+            "overburden strip must not scrub independent design expectations");
+    }
+
     private static RoadGenerationResult expectationOnly(BlockPos pos) {
         RoadGenerationResult edge = new RoadGenerationResult(0);
         edge.recordExpectedRoadSurface(new ExpectedRoadSurface(

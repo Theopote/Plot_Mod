@@ -50,7 +50,7 @@ public final class RoadPlacementRecorder {
      * 按图层固定优先级写入：更高优先级层可覆盖较低优先级层，与 flush 批次无关。
      * 同层优先级时使用 materialPriority，再使用 newBlockId 字典序作为最终 tie-break。
      */
-    public static void recordByLayerPriority(
+    public static boolean recordByLayerPriority(
             Map<BlockPos, BlockRecord> placementRecords,
             Map<BlockPos, RoadSolidLayer> placementLayers,
             Map<BlockPos, Integer> placementMaterialPriorities,
@@ -59,7 +59,7 @@ public final class RoadPlacementRecorder {
             String newBlockId,
             RoadSolidLayer layer,
             int materialPriority) {
-        recordByLayerPriority(
+        return recordByLayerPriority(
             placementRecords,
             placementLayers,
             placementMaterialPriorities,
@@ -72,7 +72,11 @@ public final class RoadPlacementRecorder {
             null);
     }
 
-    public static void recordByLayerPriority(
+    /**
+     * @return true when this candidate wrote the winning block/layer (not a lost contest
+     *         or AIR↔AIR purpose-only refresh)
+     */
+    public static boolean recordByLayerPriority(
             Map<BlockPos, BlockRecord> placementRecords,
             Map<BlockPos, RoadSolidLayer> placementLayers,
             Map<BlockPos, Integer> placementMaterialPriorities,
@@ -85,7 +89,7 @@ public final class RoadPlacementRecorder {
             ClearancePurpose clearancePurpose) {
         if (placementRecords == null || placementLayers == null || placementMaterialPriorities == null
                 || pos == null || newBlockId == null || layer == null) {
-            return;
+            return false;
         }
         RoadSolidLayer existingLayer = placementLayers.get(pos);
         ClearancePurpose existingPurpose = placementClearancePurposes != null
@@ -99,19 +103,19 @@ public final class RoadPlacementRecorder {
             if (layerCompare < 0) {
                 if (!retainingWallOverridesClearanceAir(
                         layer, newBlockId, existingLayer, existingBlockId, existingPurpose)) {
-                    return;
+                    return false;
                 }
             } else if (layerCompare > 0) {
                 // 边坡开挖 AIR 不得抹掉挡墙；隧道/行车净空 AIR 可以。
                 if (slopeExcavationAirMustNotEraseRetaining(
                         layer, newBlockId, existingLayer, clearancePurpose)) {
-                    return;
+                    return false;
                 }
             } else {
                 int existingMaterialPriority = placementMaterialPriorities.getOrDefault(
                     pos, RoadSolidMaterialPriority.DEFAULT);
                 if (materialPriority < existingMaterialPriority) {
-                    return;
+                    return false;
                 }
                 if (materialPriority == existingMaterialPriority) {
                     if (existingBlockId != null && newBlockId.compareTo(existingBlockId) <= 0) {
@@ -124,7 +128,7 @@ public final class RoadPlacementRecorder {
                                 pos,
                                 ClearancePurpose.preferProtected(existingPurpose, clearancePurpose));
                         }
-                        return;
+                        return false;
                     }
                 }
             }
@@ -147,6 +151,7 @@ public final class RoadPlacementRecorder {
         } else {
             recordOverride(placementRecords, pos, previousBlockId, newBlockId);
         }
+        return true;
     }
 
     /** 截断挡墙落地：仅覆盖边坡开挖 AIR。 */

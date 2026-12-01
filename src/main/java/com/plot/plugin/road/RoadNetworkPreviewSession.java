@@ -46,6 +46,8 @@ public final class RoadNetworkPreviewSession {
     private int tunnelConnectivityIndex;
     /** 合并后校验的路口游标。 */
     private int validationJunctionIndex;
+    /** VALIDATE 子阶段：先集中覆土修复，再建共享终态索引，再逐路口验收。 */
+    private boolean overburdenStripComplete;
     private PlacementRecordColumnIndex validationColumnIndex;
     private FinalPlacementIndex validationFinalIndex;
     private AggregationStep aggregationStep = AggregationStep.PENDING;
@@ -160,6 +162,14 @@ public final class RoadNetworkPreviewSession {
         this.validationJunctionIndex = Math.max(0, validationJunctionIndex);
     }
 
+    boolean overburdenStripComplete() {
+        return overburdenStripComplete;
+    }
+
+    void setOverburdenStripComplete(boolean overburdenStripComplete) {
+        this.overburdenStripComplete = overburdenStripComplete;
+    }
+
     PlacementRecordColumnIndex validationColumnIndex() {
         return validationColumnIndex;
     }
@@ -196,7 +206,8 @@ public final class RoadNetworkPreviewSession {
     }
 
     public int validationWorkUnits() {
-        return Math.max(1, junctionNodes.size());
+        // Strip pass + check pass over the junction queue.
+        return Math.max(1, junctionNodes.size() * 2);
     }
 
     public int processedValidationWorkUnits() {
@@ -206,7 +217,11 @@ public final class RoadNetworkPreviewSession {
         if (aggregationStep != AggregationStep.VALIDATE) {
             return 0;
         }
-        return Math.min(validationWorkUnits(), validationJunctionIndex);
+        int half = Math.max(1, junctionNodes.size());
+        if (!overburdenStripComplete) {
+            return Math.min(half, validationJunctionIndex);
+        }
+        return half + Math.min(half, validationJunctionIndex);
     }
 
     public AggregationStep aggregationStep() {

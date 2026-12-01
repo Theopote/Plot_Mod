@@ -3,6 +3,7 @@ package com.plot.plugin.road.pipeline.corridor;
 import com.plot.api.geometry.Vec2d;
 import com.plot.plugin.road.solid.RoadGenerationResult;
 import com.plot.plugin.road.solid.RoadSolidLayer;
+import com.plot.plugin.road.solid.RoadSolidMaterialPriority;
 import com.plot.test.world.IdentityCoordinateService;
 import net.minecraft.util.math.BlockPos;
 import org.junit.jupiter.api.Test;
@@ -500,8 +501,9 @@ class JunctionFinalVoxelValidatorTest {
             0);
 
         RoadGenerationResult aggregate = new RoadGenerationResult(0);
-        aggregate.recordPlacementOverride(road, "minecraft:air", "minecraft:white_concrete");
-        aggregate.placementLayers.put(road, RoadSolidLayer.MARKING);
+        aggregate.recordPlacementByLayerPriority(
+            road, "minecraft:air", "minecraft:white_concrete",
+            RoadSolidLayer.MARKING, RoadSolidMaterialPriority.DEFAULT);
 
         JunctionFinalVoxelValidator.PostMergeReport report = JunctionFinalVoxelValidator.validateNode(
             manifest,
