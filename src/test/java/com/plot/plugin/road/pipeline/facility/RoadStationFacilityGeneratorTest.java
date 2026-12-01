@@ -87,7 +87,7 @@ class RoadStationFacilityGeneratorTest {
     }
 
     @Test
-    void lfa01WallWithFillSupportStopsUnderPavement() {
+    void lfc01SurfaceCellAloneDoesNotCountAsEmbankmentSupport() {
         RoadSolidModel solids = new RoadSolidModel();
         var plan = new com.plot.plugin.road.pipeline.corridor.RoadCorridorPlan();
         plan.surfaceMask().put(
@@ -103,11 +103,57 @@ class RoadStationFacilityGeneratorTest {
             new FlatTerrainSampler(64),
             plan,
             point -> new net.minecraft.util.math.BlockPos(
-                (int) Math.floor(point.x), 0, (int) Math.floor(point.y)));
+                (int) Math.floor(point.x), 0, (int) Math.floor(point.y)),
+            (point, y) -> false);
+        assertEquals(0, solids.count(RoadSolidLayer.RETAINING_WALL),
+            "pavement mask without subgrade must not authorize a floating short wall");
+    }
+
+    @Test
+    void lfc01WallWithStructuralFillStopsUnderPavement() {
+        RoadSolidModel solids = new RoadSolidModel();
+        var plan = new com.plot.plugin.road.pipeline.corridor.RoadCorridorPlan();
+        plan.surfaceMask().put(
+            new com.plot.plugin.road.pipeline.corridor.ColumnKey(0, 3),
+            new com.plot.plugin.road.pipeline.corridor.SurfaceCell(
+                new Vec2d(0, 3), 75, RoadSolidLayer.ROAD, "minecraft:stone"));
+        // Actual embankment under the future wall base (Y=71 supports wall 72–74).
+        solids.add(new Vec2d(0, 3), 71, RoadSolidLayer.SUBGRADE, "minecraft:dirt");
+        RoadStationFacilityGenerator.ColumnResolver columns = point ->
+            new net.minecraft.util.math.BlockPos((int) Math.floor(point.x), 0, (int) Math.floor(point.y));
+        RoadStationFacilityGenerator.stackRetainingWall(
+            solids,
+            new Vec2d(0, 3),
+            75,
+            3,
+            "minecraft:cobblestone",
+            new FlatTerrainSampler(64),
+            plan,
+            columns,
+            (point, y) -> RoadStationFacilityGenerator.hasStructuralSupportAt(
+                point, y, solids, null, columns, null));
         var walls = solids.byLayer(RoadSolidLayer.RETAINING_WALL);
         assertEquals(3, walls.size());
         assertTrue(walls.stream().allMatch(v -> v.elevation() >= 72 && v.elevation() <= 74));
         assertTrue(walls.stream().noneMatch(v -> v.elevation() == 75));
+    }
+
+    @Test
+    void lfc02MissingPavementSkipsRetainingWallInProduction() {
+        RoadSolidModel solids = new RoadSolidModel();
+        var plan = new com.plot.plugin.road.pipeline.corridor.RoadCorridorPlan();
+        RoadStationFacilityGenerator.stackRetainingWall(
+            solids,
+            new Vec2d(0, 3),
+            75,
+            8,
+            "minecraft:cobblestone",
+            new FlatTerrainSampler(64),
+            plan,
+            point -> new net.minecraft.util.math.BlockPos(
+                (int) Math.floor(point.x), 0, (int) Math.floor(point.y)));
+        assertEquals(0, solids.count(RoadSolidLayer.RETAINING_WALL),
+            "corridor mode without edge pavement must not fall back to targetY");
     }
 
     @Test

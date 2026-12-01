@@ -28,9 +28,6 @@ public final class RoadMarkingGenerator {
     public static final String RAIL_SLEEPER_MATERIAL = "minecraft:oak_planks";
     /** 每隔多少世界方块桩号铺一根轨枕。 */
     public static final int RAIL_SLEEPER_EVERY_BLOCKS = 2;
-    /** @deprecated use {@link #RAIL_SLEEPER_EVERY_BLOCKS}; kept for call-site compatibility. */
-    @Deprecated
-    public static final int RAIL_SLEEPER_EVERY_SAMPLES = RAIL_SLEEPER_EVERY_BLOCKS;
     /** 轨枕横向半宽（格）：中心 ± 该值，共 2n+1 格。 */
     public static final int RAIL_SLEEPER_HALF_WIDTH = 1;
 

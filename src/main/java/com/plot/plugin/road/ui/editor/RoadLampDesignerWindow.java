@@ -5,6 +5,7 @@ import com.plot.plugin.road.RoadMaterialUtils;
 import com.plot.plugin.road.RoadParameterLimits;
 import com.plot.plugin.road.lamp.RoadLampCompiler;
 import com.plot.plugin.road.lamp.RoadLampLibrary;
+import com.plot.plugin.road.lamp.RoadLampMaterialSafety;
 import com.plot.plugin.road.lamp.RoadLampPlacement;
 import com.plot.plugin.road.lamp.RoadLampPlanner;
 import com.plot.plugin.road.lamp.RoadLampPresets;
@@ -578,12 +579,8 @@ final class RoadLampDesignerWindow extends AbstractRoadFloatingEditor {
         float height = Math.clamp(ImGui.getContentRegionAvailY() - 36f, 180f, 380f);
         preview.render(scene, height, yaw, zoom, hoveredOrFocusedLevelIndex);
         int totalHeight = compiled.stream().mapToInt(voxel -> voxel.position().getY()).max().orElse(0) + 1;
-        int heads = compiledStyle.levels().stream().mapToInt(level -> switch (level.layout()) {
-            case SINGLE, INWARD, OUTWARD -> 1;
-            case TWIN -> 2;
-            case TRIPLE -> 3;
-            case CROSS -> 4;
-        }).sum();
+        // LFC05: show actual compiled fixture count, not layout enum arithmetic alone.
+        int heads = RoadLampCompiler.compiledHeadCount(compiled);
         ImGui.textWrapped(PlotI18n.tr(KEY + "structure_size", totalHeight, heads, compiled.size()));
     }
 
@@ -722,16 +719,16 @@ final class RoadLampDesignerWindow extends AbstractRoadFloatingEditor {
         }
         RoadUiWidgets.textWrappedColored(PluginUiColors.HINT_GRAY, tr("material_overrides_hint"));
         renderMaterialOverrideSlot(
-            "override_pole", current.pole(), theme.poleId(),
+            "override_pole", current.pole(), theme.poleId(), RoadLampMaterialSafety.Slot.POLE,
             id -> commitMaterialOverrides(furniture, o -> o.withPole(id)));
         renderMaterialOverrideSlot(
-            "override_beam", current.beam(), theme.beamId(),
+            "override_beam", current.beam(), theme.beamId(), RoadLampMaterialSafety.Slot.BEAM,
             id -> commitMaterialOverrides(furniture, o -> o.withBeam(id)));
         renderMaterialOverrideSlot(
-            "override_trim", current.trim(), theme.trimId(),
+            "override_trim", current.trim(), theme.trimId(), RoadLampMaterialSafety.Slot.TRIM,
             id -> commitMaterialOverrides(furniture, o -> o.withTrim(id)));
         renderMaterialOverrideSlot(
-            "override_slab", current.slab(), theme.slabId(),
+            "override_slab", current.slab(), theme.slabId(), RoadLampMaterialSafety.Slot.SLAB,
             id -> commitMaterialOverrides(furniture, o -> o.withSlab(id)));
         if (!current.isEmpty()
                 && ImGui.button(tr("material_overrides_clear_all") + "##lamp_mat_clear_all")) {
@@ -775,20 +772,42 @@ final class RoadLampDesignerWindow extends AbstractRoadFloatingEditor {
         }
     }
 
-    private static void renderMaterialOverrideSlot(
+    private void renderMaterialOverrideSlot(
             String key,
             String override,
             String themeFallback,
+            RoadLampMaterialSafety.Slot slot,
             java.util.function.Consumer<String> onPicked) {
         boolean hasOverride = override != null && !override.isBlank();
-        String effective = hasOverride ? override : themeFallback;
-        String display = hasOverride
-            ? RoadMaterialUtils.getDisplayName(effective)
-            : tr("material_override_inherit") + " · " + RoadMaterialUtils.getDisplayName(themeFallback);
+        // LFC07: display the material compile will actually use; reject invalid picks.
+        String sanitized = hasOverride
+            ? RoadLampMaterialSafety.sanitize(override, slot, themeFallback)
+            : themeFallback;
+        boolean fellBack = hasOverride && !Objects.equals(normalizeId(override), normalizeId(sanitized));
+        String display;
+        if (!hasOverride) {
+            display = tr("material_override_inherit") + " · " + RoadMaterialUtils.getDisplayName(themeFallback);
+        } else if (fellBack) {
+            display = RoadMaterialUtils.getDisplayName(sanitized)
+                + " · " + PlotI18n.tr(KEY + "material_override_fallback",
+                    RoadMaterialUtils.getDisplayName(sanitized));
+        } else {
+            display = RoadMaterialUtils.getDisplayName(sanitized);
+        }
         ImGui.text(tr(key));
         ImGui.sameLine();
         if (ImGui.button(display + "##" + key + "_pick", 0, 0)) {
-            UIUtils.openBlockPicker(effective, onPicked);
+            UIUtils.openBlockPicker(sanitized, picked -> {
+                if (picked == null || picked.isBlank()) {
+                    onPicked.accept(null);
+                    return;
+                }
+                if (!RoadLampMaterialSafety.isAllowed(picked, slot)) {
+                    panelWarning(tr("material_override_invalid"));
+                    return;
+                }
+                onPicked.accept(picked);
+            });
         }
         if (hasOverride) {
             ImGui.sameLine();
@@ -796,6 +815,18 @@ final class RoadLampDesignerWindow extends AbstractRoadFloatingEditor {
                 onPicked.accept(null);
             }
         }
+    }
+
+    private static String normalizeId(String id) {
+        if (id == null) {
+            return null;
+        }
+        String trimmed = id.strip();
+        int bracket = trimmed.indexOf('[');
+        if (bracket >= 0) {
+            trimmed = trimmed.substring(0, bracket).strip();
+        }
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
     private boolean toggle(String key, boolean value) {

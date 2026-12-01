@@ -223,14 +223,14 @@ class RoadMarkingPassesTest {
     }
 
     @Test
-    void railSleeperSpacingIsEvenSamples() {
-        assertEquals(2, com.plot.plugin.road.pipeline.marking.RoadMarkingGenerator.RAIL_SLEEPER_EVERY_SAMPLES);
+    void railSleeperSpacingIsEvenBlocks() {
+        assertEquals(2, com.plot.plugin.road.pipeline.marking.RoadMarkingGenerator.RAIL_SLEEPER_EVERY_BLOCKS);
         assertEquals(1, com.plot.plugin.road.pipeline.marking.RoadMarkingGenerator.RAIL_SLEEPER_HALF_WIDTH);
         assertEquals(
             "minecraft:oak_planks",
             com.plot.plugin.road.pipeline.marking.RoadMarkingGenerator.RAIL_SLEEPER_MATERIAL);
-        assertTrue(2 % com.plot.plugin.road.pipeline.marking.RoadMarkingGenerator.RAIL_SLEEPER_EVERY_SAMPLES == 0);
-        assertFalse(1 % com.plot.plugin.road.pipeline.marking.RoadMarkingGenerator.RAIL_SLEEPER_EVERY_SAMPLES == 0);
+        assertTrue(2 % com.plot.plugin.road.pipeline.marking.RoadMarkingGenerator.RAIL_SLEEPER_EVERY_BLOCKS == 0);
+        assertFalse(1 % com.plot.plugin.road.pipeline.marking.RoadMarkingGenerator.RAIL_SLEEPER_EVERY_BLOCKS == 0);
     }
 
     @Test

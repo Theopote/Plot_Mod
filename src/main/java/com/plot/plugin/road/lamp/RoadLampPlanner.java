@@ -320,8 +320,9 @@ public final class RoadLampPlanner {
                     return null;
                 }
             }
+            // LFC06: round-grid column representative point (no +0.5 edge bias).
             Vec2d voxelPlan = projection.isValid()
-                ? projection.toCanvas(new Vec2d(pos.getX() + 0.5, pos.getZ() + 0.5)) : planPoint;
+                ? projection.toCanvas(new Vec2d(pos.getX(), pos.getZ())) : planPoint;
             Integer deckCap = grade.maxOpenClearTopY(voxelPlan);
             if (excludedByJunctionPolygon(foundationColumn, voxelPlan, junction.exclusionPolygons())
                     || (deckCap != null && pos.getY() > deckCap)

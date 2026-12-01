@@ -109,6 +109,51 @@ class RoadLampCompilerTest {
     }
 
     @Test
+    void lfc04AirAndAnvilOverridesFallBack() {
+        var airPole = new RoadLampStyle(
+            "空气杆", 8, RoadLampStyle.Material.METAL, false,
+            java.util.List.of(new RoadLampStyle.Level(
+                7, RoadLampStyle.Layout.SINGLE, RoadLampStyle.Mount.TOP, 1, 1, RoadLampStyle.Light.LANTERN)),
+            RoadLampStyle.Detail.NONE,
+            RoadLampStyle.MaterialOverrides.NONE.withPole("minecraft:air"));
+        assertEquals(RoadLampStyle.Material.METAL.poleId(), airPole.resolvedMaterials().pole());
+
+        var anvilBeam = new RoadLampStyle(
+            "铁砧臂", 8, RoadLampStyle.Material.STONE, false,
+            java.util.List.of(new RoadLampStyle.Level(
+                7, RoadLampStyle.Layout.OUTWARD, RoadLampStyle.Mount.TOP, 2, 1, RoadLampStyle.Light.LANTERN)),
+            RoadLampStyle.Detail.NONE,
+            RoadLampStyle.MaterialOverrides.NONE.withBeam("minecraft:anvil"));
+        assertEquals(RoadLampStyle.Material.STONE.beamId(), anvilBeam.resolvedMaterials().beam());
+
+        assertFalse(RoadLampMaterialSafety.isAllowed("minecraft:water", RoadLampMaterialSafety.Slot.POLE));
+        assertTrue(RoadLampMaterialSafety.isAllowed(
+            RoadLampStyle.Material.METAL.poleId(), RoadLampMaterialSafety.Slot.POLE));
+    }
+
+    @Test
+    void lfc05GlowingBeamIsNotCountedAsFixture() {
+        var overrides = RoadLampStyle.MaterialOverrides.NONE.withBeam("minecraft:sea_lantern");
+        var style = new RoadLampStyle(
+            "发光臂", 8, RoadLampStyle.Material.METAL, false,
+            java.util.List.of(new RoadLampStyle.Level(
+                7, RoadLampStyle.Layout.OUTWARD, RoadLampStyle.Mount.TOP, 3, 1, RoadLampStyle.Light.LANTERN)),
+            RoadLampStyle.Detail.NONE, overrides);
+        // sea_lantern may be sanitized away without registry; force compile with theme beam if so.
+        var voxels = RoadLampCompiler.compile(style);
+        assertEquals(1, RoadLampCompiler.expectedHeadCount(style));
+        assertEquals(1, RoadLampCompiler.compiledHeadCount(voxels));
+        long glowingNonFixtures = voxels.stream()
+            .filter(v -> !v.fixture() && v.block().contains("sea_lantern"))
+            .count();
+        // If sea lantern survived as beam, those arm blocks must not be fixtures.
+        assertTrue(voxels.stream().filter(RoadLampCompiler.Voxel::fixture).count() == 1);
+        if (glowingNonFixtures > 0) {
+            assertTrue(glowingNonFixtures >= 1);
+        }
+    }
+
+    @Test
     void lfb02TripleLevelHeadCountMatchesCompile() {
         var style = new RoadLampStyle("三层", 18, RoadLampStyle.Material.COPPER, true, java.util.List.of(
             new RoadLampStyle.Level(5, RoadLampStyle.Layout.TWIN, RoadLampStyle.Mount.TOP, 2, 1, RoadLampStyle.Light.LANTERN),

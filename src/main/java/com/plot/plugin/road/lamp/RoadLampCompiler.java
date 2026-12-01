@@ -3,9 +3,11 @@ package com.plot.plugin.road.lamp;
 import net.minecraft.util.math.BlockPos;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /** The preset library, designer and road placement all consume this compiler's voxels. */
 public final class RoadLampCompiler {
@@ -17,10 +19,15 @@ public final class RoadLampCompiler {
 
     /**
      * @param levelIndex 所属灯具层（0-based）；杆身/底座等非层体素为 -1
+     * @param fixture    true 当且仅当该体素是 emitHead 写入的真实灯头（非发光灯臂）
      */
-    public record Voxel(BlockPos position, String block, int levelIndex) {
+    public record Voxel(BlockPos position, String block, int levelIndex, boolean fixture) {
+        public Voxel(BlockPos position, String block, int levelIndex) {
+            this(position, block, levelIndex, false);
+        }
+
         public Voxel(BlockPos position, String block) {
-            this(position, block, -1);
+            this(position, block, -1, false);
         }
     }
 
@@ -42,37 +49,21 @@ public final class RoadLampCompiler {
         }).sum();
     }
 
-    /** LFB02: actual fixture voxels after compile (levelIndex ≥ 0 light-emitting heads). */
+    /** LFC05: count voxels marked as real fixtures during emitHead. */
     public static int compiledHeadCount(List<Voxel> voxels) {
         int count = 0;
         for (Voxel voxel : voxels) {
-            if (voxel.levelIndex() >= 0 && isFixtureBlock(voxel.block())) {
+            if (voxel.fixture()) {
                 count++;
             }
         }
         return count;
     }
 
-    private static boolean isFixtureBlock(String block) {
-        if (block == null || block.isBlank()) {
-            return false;
-        }
-        String id = block;
-        int bracket = id.indexOf('[');
-        if (bracket >= 0) {
-            id = id.substring(0, bracket);
-        }
-        for (RoadLampStyle.Light light : RoadLampStyle.Light.values()) {
-            if (id.equals(light.blockId())) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     private static List<Voxel> compileStructure(RoadLampStyle style) {
         Map<BlockPos, String> blocks = new LinkedHashMap<>();
         Map<BlockPos, Integer> levelOf = new HashMap<>();
+        Set<BlockPos> fixtures = new HashSet<>();
         var material = style.resolvedMaterials();
         for (int y = 0; y < style.height(); y++) {
             blocks.put(new BlockPos(0, y, 0), material.pole());
@@ -95,29 +86,43 @@ public final class RoadLampCompiler {
                 blocks.putIfAbsent(new BlockPos(0, y + 1, 0), material.beam());
             }
             switch (level.layout()) {
-                case SINGLE -> emitHead(blocks, levelOf, level, material, style.detail(), 0, 0, levelIndex);
-                case INWARD -> emitHead(blocks, levelOf, level, material, style.detail(), 1, 0, levelIndex);
-                case OUTWARD -> emitHead(blocks, levelOf, level, material, style.detail(), -1, 0, levelIndex);
+                case SINGLE -> emitHead(blocks, levelOf, fixtures, level, material, style.detail(), 0, 0, levelIndex);
+                case INWARD -> emitHead(blocks, levelOf, fixtures, level, material, style.detail(), 1, 0, levelIndex);
+                case OUTWARD -> emitHead(blocks, levelOf, fixtures, level, material, style.detail(), -1, 0, levelIndex);
                 case TWIN, TRIPLE, CROSS -> {
-                    emitHead(blocks, levelOf, level, material, style.detail(), 1, 0, levelIndex);
-                    emitHead(blocks, levelOf, level, material, style.detail(), -1, 0, levelIndex);
+                    emitHead(blocks, levelOf, fixtures, level, material, style.detail(), 1, 0, levelIndex);
+                    emitHead(blocks, levelOf, fixtures, level, material, style.detail(), -1, 0, levelIndex);
                     if (level.layout() == RoadLampStyle.Layout.TRIPLE) {
-                        emitHead(blocks, levelOf, level, material, style.detail(), 0, 0, levelIndex);
+                        emitHead(blocks, levelOf, fixtures, level, material, style.detail(), 0, 0, levelIndex);
                     }
                     if (level.layout() == RoadLampStyle.Layout.CROSS) {
-                        emitHead(blocks, levelOf, level, material, style.detail(), 0, 1, levelIndex);
-                        emitHead(blocks, levelOf, level, material, style.detail(), 0, -1, levelIndex);
+                        emitHead(blocks, levelOf, fixtures, level, material, style.detail(), 0, 1, levelIndex);
+                        emitHead(blocks, levelOf, fixtures, level, material, style.detail(), 0, -1, levelIndex);
                     }
                 }
             }
         }
-        return blocks.entrySet().stream()
-            .map(entry -> new Voxel(entry.getKey(), entry.getValue(), levelOf.getOrDefault(entry.getKey(), -1)))
+        List<Voxel> voxels = blocks.entrySet().stream()
+            .map(entry -> new Voxel(
+                entry.getKey(),
+                entry.getValue(),
+                levelOf.getOrDefault(entry.getKey(), -1),
+                fixtures.contains(entry.getKey())))
             .toList();
+        // LFC05: production compile verifies fixture count against layout semantics.
+        int expected = expectedHeadCount(style);
+        int actual = compiledHeadCount(voxels);
+        if (expected != actual) {
+            throw new IllegalStateException(
+                "lamp fixture count mismatch for '" + style.name() + "': expected "
+                    + expected + " got " + actual);
+        }
+        return voxels;
     }
 
     private static void emitHead(Map<BlockPos, String> blocks, Map<BlockPos, Integer> levelOf,
-                                 RoadLampStyle.Level level, RoadLampStyle.MaterialParts material,
+                                 Set<BlockPos> fixtures, RoadLampStyle.Level level,
+                                 RoadLampStyle.MaterialParts material,
                                  RoadLampStyle.Detail detail, int dx, int dz, int levelIndex) {
         int reach = dx == 0 && dz == 0 ? 0 : level.reach();
         int y = level.y();
@@ -134,12 +139,13 @@ public final class RoadLampCompiler {
         }
         BlockPos tip = new BlockPos(reach * dx, y, reach * dz);
         switch (level.mount()) {
-            case TOP -> putLevel(blocks, levelOf, tip.up(), level.light().block(false), levelIndex);
+            case TOP -> putFixture(blocks, levelOf, fixtures, tip.up(), level.light().block(false), levelIndex);
             case CHAIN -> {
                 for (int i = 1; i <= level.chain(); i++) {
                     putLevel(blocks, levelOf, tip.down(i), "minecraft:iron_chain[axis=y]", levelIndex);
                 }
-                putLevel(blocks, levelOf, tip.down(level.chain() + 1), level.light().block(true), levelIndex);
+                putFixture(blocks, levelOf, fixtures, tip.down(level.chain() + 1),
+                    level.light().block(true), levelIndex);
                 if (detail == RoadLampStyle.Detail.TIMBER) {
                     putLevelIfAbsent(blocks, levelOf, tip.add(dx, 0, dz), material.slabTop(), levelIndex);
                     if (reach > 1) {
@@ -148,12 +154,18 @@ public final class RoadLampCompiler {
                 }
             }
             case HOOD -> {
-                putLevel(blocks, levelOf, tip.down(), level.light().block(true), levelIndex);
+                putFixture(blocks, levelOf, fixtures, tip.down(), level.light().block(true), levelIndex);
                 putLevel(blocks, levelOf, tip.up(), material.trim(), levelIndex);
                 putLevel(blocks, levelOf, tip.add(-dz, 0, dx), material.trim(), levelIndex);
                 putLevel(blocks, levelOf, tip.add(dz, 0, -dx), material.trim(), levelIndex);
             }
         }
+    }
+
+    private static void putFixture(Map<BlockPos, String> blocks, Map<BlockPos, Integer> levelOf,
+                                   Set<BlockPos> fixtures, BlockPos pos, String block, int levelIndex) {
+        putLevel(blocks, levelOf, pos, block, levelIndex);
+        fixtures.add(pos);
     }
 
     private static void putLevel(Map<BlockPos, String> blocks, Map<BlockPos, Integer> levelOf,
@@ -174,7 +186,7 @@ public final class RoadLampCompiler {
             BlockPos p = voxel.position();
             return new Voxel(anchor.add(
                 p.getX() * inwardX - p.getZ() * inwardZ, p.getY(),
-                p.getX() * inwardZ + p.getZ() * inwardX), voxel.block(), voxel.levelIndex());
+                p.getX() * inwardZ + p.getZ() * inwardX), voxel.block(), voxel.levelIndex(), voxel.fixture());
         }).toList();
     }
 }

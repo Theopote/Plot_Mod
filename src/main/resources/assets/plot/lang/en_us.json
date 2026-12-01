@@ -52,6 +52,8 @@
   "plugin.road.lamp.material_overrides_clear_all": "Clear all overrides",
   "plugin.road.lamp.material_override_inherit": "Inherit theme",
   "plugin.road.lamp.material_override_clear": "Clear",
+  "plugin.road.lamp.material_override_invalid": "Invalid structural block — not applied",
+  "plugin.road.lamp.material_override_fallback": "Using %s",
   "plugin.road.lamp.override_pole": "Pole",
   "plugin.road.lamp.override_beam": "Beam",
   "plugin.road.lamp.override_trim": "Base / trim",

@@ -1,11 +1,6 @@
 package com.plot.plugin.road.lamp;
 
-import com.plot.core.block.BlockSpec;
-import com.plot.core.block.BlockStateValidator;
-import com.plot.plugin.road.pipeline.construction.RoadConstructionMaterialPolicy;
-
 import java.util.List;
-import java.util.Locale;
 import java.util.Objects;
 
 /** Local +X points toward the carriageway. Y=0 is the first block above the pavement. */
@@ -352,10 +347,10 @@ public record RoadLampStyle(
         MaterialParts validatedAgainst(Material base) {
             Objects.requireNonNull(base);
             return new MaterialParts(
-                safeStructural(beam, base.beam),
-                safeStructural(pole, base.pole),
-                safeStructural(trim, base.trim),
-                safeSlab(slab, base.slab));
+                RoadLampMaterialSafety.sanitize(beam, RoadLampMaterialSafety.Slot.BEAM, base.beam),
+                RoadLampMaterialSafety.sanitize(pole, RoadLampMaterialSafety.Slot.POLE, base.pole),
+                RoadLampMaterialSafety.sanitize(trim, RoadLampMaterialSafety.Slot.TRIM, base.trim),
+                RoadLampMaterialSafety.sanitize(slab, RoadLampMaterialSafety.Slot.SLAB, base.slab));
         }
 
         String slabTop() {
@@ -364,37 +359,6 @@ public record RoadLampStyle(
 
         String slabBottom() {
             return slab + "[type=bottom]";
-        }
-
-        private static String safeStructural(String blockId, String fallback) {
-            if (blockId == null || blockId.isBlank()) {
-                return fallback;
-            }
-            String id = blockId.toLowerCase(Locale.ROOT);
-            if (RoadConstructionMaterialPolicy.isGravityUnsafe(id)) {
-                return fallback;
-            }
-            if (!BlockStateValidator.isValid(BlockSpec.of(id))) {
-                return fallback;
-            }
-            return blockId;
-        }
-
-        private static String safeSlab(String blockId, String fallback) {
-            if (blockId == null || blockId.isBlank()) {
-                return fallback;
-            }
-            String id = blockId.toLowerCase(Locale.ROOT);
-            if (RoadConstructionMaterialPolicy.isGravityUnsafe(id) || !id.contains("slab")) {
-                return fallback;
-            }
-            String top = id + "[type=top]";
-            String bottom = id + "[type=bottom]";
-            if (!BlockStateValidator.isValid(BlockSpec.parse(top))
-                    || !BlockStateValidator.isValid(BlockSpec.parse(bottom))) {
-                return fallback;
-            }
-            return blockId;
         }
     }
 

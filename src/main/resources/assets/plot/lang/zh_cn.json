@@ -52,6 +52,8 @@
   "plugin.road.lamp.material_overrides_clear_all": "清除全部覆盖",
   "plugin.road.lamp.material_override_inherit": "继承套装",
   "plugin.road.lamp.material_override_clear": "清除",
+  "plugin.road.lamp.material_override_invalid": "无效结构材质，未写入",
+  "plugin.road.lamp.material_override_fallback": "已回退为 %s",
   "plugin.road.lamp.override_pole": "杆身",
   "plugin.road.lamp.override_beam": "横臂",
   "plugin.road.lamp.override_trim": "底座/装饰",
