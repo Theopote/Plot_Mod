@@ -176,6 +176,56 @@ class JunctionProtectedOverburdenHardTest {
     }
 
     @Test
+    void cavityAloneInProtectedOverburdenIsDesignConflictNotLegalStrip() {
+        // FVD05: cavity membership without upper-road headroom cannot authorize overburden deletion.
+        var config = new RoadSystemConfig("cavity-overburden-conflict");
+        config.setSelectedMaterial("minecraft:stone");
+        var network = crossNetwork(true);
+        var junction = hub(network);
+        var blocks = generate(config, network, junction, surfaceAt(90), 64, tunnelEdges(network));
+        var aggregate = rasterize(blocks);
+        ColumnKey column = blocks.constructionContext().protectedCavityColumns().stream()
+            .filter(key -> blocks.constructionContext().rule(key).role()
+                == JunctionConstructionContext.ColumnRole.ENCLOSED_TUNNEL)
+            .findFirst().orElseThrow();
+        int roof = blocks.constructionContext().rule(column).cavityRoofY();
+        var punch = new net.minecraft.util.math.BlockPos(column.worldX(), roof + 2, column.worldZ());
+        aggregate.recordPlacementOverride(punch, "minecraft:stone", "minecraft:air");
+        aggregate.placementLayers.put(punch, RoadSolidLayer.TUNNEL);
+        aggregate.recordExpectedTunnelCavity(punch);
+
+        var before = JunctionProtectedOverburdenValidator.evaluate(blocks, aggregate, surfaceAt(90));
+        assertEquals(0, before.protectedOverburdenAirCount(),
+            "cavity claim is a design conflict, not a silent illegal punch");
+        assertEquals(1, before.clearanceDesignConflictCount());
+
+        assertEquals(0, JunctionProtectedOverburdenValidator.stripUnauthorizedOverburdenAir(blocks, aggregate),
+            "DESIGN_CONFLICT air must not be stripped as mere illegal overburden");
+        assertEquals("minecraft:air", aggregate.placementRecords.get(punch).newBlockId);
+    }
+
+    @Test
+    void sharedClearancePermissionsAreReusedAcrossJunctionStrips() {
+        // FVD06: strip phase shares one index; rebuild count must not scale with junction count.
+        JunctionProtectedOverburdenValidator.ClearancePermissions.resetBuildCountForTests();
+        var config = new RoadSystemConfig("shared-overburden-index");
+        config.setSelectedMaterial("minecraft:stone");
+        var network = crossNetwork(true);
+        var junction = hub(network);
+        var blocks = generate(config, network, junction, surfaceAt(90), 64, tunnelEdges(network));
+        var aggregate = rasterize(blocks);
+        var shared = JunctionProtectedOverburdenValidator.ClearancePermissions.build(aggregate);
+        assertEquals(1, JunctionProtectedOverburdenValidator.ClearancePermissions.buildCount());
+        for (int i = 0; i < 8; i++) {
+            JunctionProtectedOverburdenValidator.stripUnauthorizedOverburdenAir(blocks, aggregate, shared);
+            JunctionProtectedOverburdenValidator.evaluate(
+                blocks, aggregate, surfaceAt(90), null, null, shared);
+        }
+        assertEquals(1, JunctionProtectedOverburdenValidator.ClearancePermissions.buildCount(),
+            "shared permissions must not rebuild per junction");
+    }
+
+    @Test
     void missingLiningIgnoresAuthorizedCavityAir() {
         RoadSystemConfig config = new RoadSystemConfig("lining-cavity");
         config.setDefaultCornerRadius(6.0f);

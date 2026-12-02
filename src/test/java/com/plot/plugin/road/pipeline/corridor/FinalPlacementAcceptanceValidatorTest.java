@@ -11,6 +11,7 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FinalPlacementAcceptanceValidatorTest {
@@ -292,6 +293,34 @@ class FinalPlacementAcceptanceValidatorTest {
 
         assertFalse(FinalPlacementAcceptanceValidator.validate(aggregate).hasBlockingIssues(),
             "junction permit set must retarget to post-merge surface ownership/layer");
+    }
+
+    @Test
+    void junctionCredentialCannotRetargetOntoNonParticipantRoad() {
+        RoadGenerationResult aggregate = new RoadGenerationResult(0);
+        BlockPos pos = new BlockPos(5, 64, 6);
+        aggregate.recordExpectedRoadSurface(new ExpectedRoadSurface(
+            pos, "minecraft:stone", RoadSolidLayer.ROAD, "edge-c"));
+        aggregate.recordPlacementByLayerPriority(
+            pos,
+            "minecraft:air",
+            "minecraft:white_concrete",
+            RoadSolidLayer.MARKING,
+            RoadSolidMaterialPriority.DEFAULT,
+            null,
+            new SurfaceOverlayAuthorization(
+                pos,
+                RoadSolidLayer.MARKING,
+                "minecraft:white_concrete",
+                "junction:n1",
+                RoadSolidLayer.ROAD,
+                "edge-a",
+                java.util.Set.of("edge-a", "edge-b", "")));
+
+        assertTrue(FinalPlacementAcceptanceValidator.validate(aggregate).hasBlockingIssues(),
+            "non-participant Road C must not inherit junction A/B overlay rights");
+        assertNull(aggregate.surfaceOverlayAuthorizationAt(pos),
+            "retarget must drop — never widen permittedSurfaceOwners");
     }
 
     @Test

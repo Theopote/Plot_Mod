@@ -20,7 +20,7 @@ public final class UnderpassPavementSealPass {
             return;
         }
         for (ExpectedRoadSurface expected : result.expectedRoadSurfaces.values()) {
-            if (expected == null || !expected.isCarriageway()) {
+            if (expected == null || !expected.isStructuralSurface()) {
                 continue;
             }
             restoreIfNeeded(result, expected);
@@ -33,7 +33,7 @@ public final class UnderpassPavementSealPass {
         RoadSolidLayer actualLayer = result.placementLayers.get(pos);
         if (actual != null
                 && expected.materialId().equals(actual.newBlockId)
-                && actualLayer == RoadSolidLayer.ROAD) {
+                && actualLayer == expected.layer()) {
             return;
         }
         // 仅设计授权的标线/轨枕/护栏覆盖才跳过封口。
@@ -42,6 +42,12 @@ public final class UnderpassPavementSealPass {
                     result, pos, actualLayer, expected.layer(), actual.newBlockId)) {
             return;
         }
+        // Non-road structural hosts: only scrub unauthorized MARKING tips (keep GUARDRAIL etc.).
+        if (!expected.isCarriageway()) {
+            if (actualLayer != RoadSolidLayer.MARKING) {
+                return;
+            }
+        }
         String previous = actual != null ? actual.previousBlockId : "minecraft:air";
         if (previous == null || previous.isBlank()) {
             previous = "minecraft:air";
@@ -49,7 +55,9 @@ public final class UnderpassPavementSealPass {
         result.recordPlacementOverride(pos, previous, expected.materialId());
         result.placementLayers.put(pos, expected.layer());
         result.placementMaterialPriorities.put(pos, RoadSolidMaterialPriority.DEFAULT);
-        result.roadBlocks.add(pos);
+        if (expected.layer() == RoadSolidLayer.ROAD) {
+            result.roadBlocks.add(pos);
+        }
         // 封口路面取代隧道期望，避免 missingLining / unclearedCavity 假阳性。
         BlockPos key = pos.toImmutable();
         result.expectedTunnelLining.remove(key);

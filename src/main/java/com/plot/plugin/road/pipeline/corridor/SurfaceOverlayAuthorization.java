@@ -57,9 +57,9 @@ public record SurfaceOverlayAuthorization(
     }
 
     /**
-     * Cross-ownership guard: surface owner must remain inside the design-time permit set.
-     * Junction markings may target one approach edge while merge first-claim keeps another
-     * participant; {@link #permittedSurfaceOwners} is the authoritative multi-edge allow-list.
+     * Surface owner must remain inside the design-time permit set.
+     * Junction credentials may rebind among registered participants only — never via
+     * {@code junction:} prefix exemption or post-hoc permit expansion (FVD01).
      * <p>
      * Single-owner credentials keep an exact host-layer bind. Multi-edge junction permits may
      * retarget across overlay-compatible hosts after merge first-claim (ROAD/SHOULDER/SIDEWALK…).
@@ -70,10 +70,6 @@ public record SurfaceOverlayAuthorization(
             return false;
         }
         String surfaceOwner = expected.roadId() != null ? expected.roadId() : "";
-        // Junction-designed markings are footprint-scoped; first-claim surface owner may drift.
-        if (ownerId.startsWith("junction:")) {
-            return true;
-        }
         if (!permittedSurfaceOwners.isEmpty()) {
             return permittedSurfaceOwners.contains(surfaceOwner);
         }
@@ -82,7 +78,7 @@ public record SurfaceOverlayAuthorization(
 
     /**
      * Retarget layer/owner to the winning expected surface when that owner is still permitted
-     * and the host layer remains compatible with this credential.
+     * and the host layer remains compatible. Never widens {@link #permittedSurfaceOwners}.
      */
     public SurfaceOverlayAuthorization retargetedTo(ExpectedRoadSurface expected) {
         if (expected == null) {
@@ -95,20 +91,6 @@ public record SurfaceOverlayAuthorization(
         boolean ownerAllowed = !permittedSurfaceOwners.isEmpty()
             ? permittedSurfaceOwners.contains(surfaceOwner)
             : targetSurfaceOwnerId.equals(surfaceOwner);
-        // Junction footprint credentials may meet a first-claim owner outside the original
-        // participant snapshot (aggregate carrier / remapped edge); keep material bind.
-        if (!ownerAllowed && ownerId.startsWith("junction:") && compatibleExpectedSurfaceLayer(expected.layer())) {
-            java.util.LinkedHashSet<String> widened = new java.util.LinkedHashSet<>(permittedSurfaceOwners);
-            widened.add(surfaceOwner);
-            return new SurfaceOverlayAuthorization(
-                position,
-                overlayLayer,
-                materialId,
-                ownerId,
-                expected.layer(),
-                surfaceOwner,
-                widened);
-        }
         if (!ownerAllowed) {
             return null;
         }

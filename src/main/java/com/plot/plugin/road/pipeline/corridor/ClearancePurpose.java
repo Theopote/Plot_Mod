@@ -19,8 +19,8 @@ public enum ClearancePurpose {
     }
 
     /**
-     * 空气胜出时是否有权作废设计路面期望。
-     * 边坡开挖 / 未标注用途不得掩盖真实缺铺；隧道/行车/立交净空开口可撤销。
+     * 空气胜出时是否具备「候选」撤销设计路面期望的用途类别。
+     * FVD04：用途本身不是充分条件；调用方还必须存在明确设计洞腔等裁决依据。
      */
     public boolean authorizesSurfaceExpectationRevoke() {
         return this == TUNNEL_INTERIOR

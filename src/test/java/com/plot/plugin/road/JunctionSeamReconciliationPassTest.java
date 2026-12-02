@@ -653,6 +653,34 @@ class JunctionSeamReconciliationPassTest {
     }
 
     @Test
+    void roadCoreDoesNotRevokeMissingExpectationOutsideActualStripSet() {
+        // FVD03: a missing pavement expectation beyond the strip set must remain and block.
+        var fixture = overlapFixture(64, 64, false);
+        var field = fixture.lowBlocks().elevationField();
+        ColumnKey core = field.targetYByColumn().keySet().stream()
+            .filter(key -> field.footprint().elevationRole(key) == JunctionWorldFootprint.ElevationRole.ROAD_CORE)
+            .findFirst().orElseThrow();
+        int targetY = field.surfaceY(core);
+        BlockPos target = new BlockPos(core.worldX(), targetY, core.worldZ());
+        BlockPos obsolete = target.up(2);
+        BlockPos missingFar = target.up(10); // beyond UNDER_PAVEMENT_STRIP_DEPTH (8)
+        var aggregate = new RoadGenerationResult(0);
+        plant(aggregate, target, "minecraft:stone", RoadSolidLayer.ROAD);
+        plant(aggregate, obsolete, "minecraft:stone", RoadSolidLayer.ROAD);
+        aggregate.recordExpectedRoadSurface(new ExpectedRoadSurface(
+            obsolete, "minecraft:stone", RoadSolidLayer.ROAD, "core"));
+        aggregate.recordExpectedRoadSurface(new ExpectedRoadSurface(
+            missingFar, "minecraft:stone", RoadSolidLayer.ROAD, "core-far"));
+        // Seam only: seal/final may rematerialize unrelated columns; FVD03 asserts strip/migrate pairing.
+        JunctionSeamReconciliationPass.apply(aggregate, Map.of("core", fixture.lowBlocks()));
+        assertTrue(isAirOrMissing(aggregate, obsolete));
+        assertFalse(aggregate.expectedRoadSurfaces.containsKey(obsolete));
+        assertTrue(aggregate.expectedRoadSurfaces.containsKey(missingFar),
+            "expectation outside actual strip set must not be auto-revoked");
+        assertTrue(FinalPlacementAcceptanceValidator.validate(aggregate).hasBlockingIssues());
+    }
+
+    @Test
     void seamRemapSelectsClosestTargetElevationWithinSameOwnershipRank() {
         var aggregate = new RoadGenerationResult(0);
         ColumnKey key = new ColumnKey(1, 1);

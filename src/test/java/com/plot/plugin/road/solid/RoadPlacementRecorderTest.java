@@ -385,6 +385,43 @@ class RoadPlacementRecorderTest {
     }
 
     @Test
+    void mergeFromDoesNotAttachLosingCandidateOverlayAuthByMaterialMatch() {
+        // FVD02: same white_concrete material, different owners — loser must not overwrite winner auth.
+        BlockPos pos = new BlockPos(4, 64, 9);
+        RoadGenerationResult first = new RoadGenerationResult(0);
+        first.recordExpectedRoadSurface(new ExpectedRoadSurface(
+            pos, "minecraft:stone", RoadSolidLayer.ROAD, "edge-a"));
+        first.recordPlacementByLayerPriority(
+            pos, "minecraft:air", "minecraft:white_concrete",
+            RoadSolidLayer.MARKING, RoadSolidMaterialPriority.DEFAULT, null,
+            new com.plot.plugin.road.pipeline.corridor.SurfaceOverlayAuthorization(
+                pos, RoadSolidLayer.MARKING, "minecraft:white_concrete",
+                "edge-a", RoadSolidLayer.ROAD, "edge-a"));
+
+        RoadGenerationResult second = new RoadGenerationResult(0);
+        second.recordExpectedRoadSurface(new ExpectedRoadSurface(
+            pos, "minecraft:stone", RoadSolidLayer.ROAD, "edge-b"));
+        second.recordPlacementByLayerPriority(
+            pos, "minecraft:air", "minecraft:white_concrete",
+            RoadSolidLayer.MARKING, RoadSolidMaterialPriority.DEFAULT, null,
+            new com.plot.plugin.road.pipeline.corridor.SurfaceOverlayAuthorization(
+                pos, RoadSolidLayer.MARKING, "minecraft:white_concrete",
+                "edge-b", RoadSolidLayer.ROAD, "edge-b"));
+
+        RoadGenerationResult aggregate = new RoadGenerationResult(0);
+        aggregate.mergeFrom(first);
+        aggregate.mergeFrom(second);
+
+        assertEquals("edge-a", aggregate.surfaceOverlayAuthorizationAt(pos).ownerId());
+        assertEquals("edge-a", aggregate.expectedRoadSurfaces.get(pos).roadId());
+
+        RoadGenerationResult reverse = new RoadGenerationResult(0);
+        reverse.mergeFrom(second);
+        reverse.mergeFrom(first);
+        assertEquals("edge-b", reverse.surfaceOverlayAuthorizationAt(pos).ownerId());
+    }
+
+    @Test
     void mergeFromCopiesWinningClearanceRecordAndMetadataTogether() {
         RoadGenerationResult first = new RoadGenerationResult(0);
         RoadGenerationResult second = new RoadGenerationResult(0);

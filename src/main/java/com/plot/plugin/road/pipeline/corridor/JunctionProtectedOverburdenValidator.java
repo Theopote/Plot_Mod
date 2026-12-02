@@ -38,6 +38,13 @@ public final class JunctionProtectedOverburdenValidator {
     public static int stripUnauthorizedOverburdenAir(
             JunctionBlocks blocks,
             RoadGenerationResult aggregate) {
+        return stripUnauthorizedOverburdenAir(blocks, aggregate, null);
+    }
+
+    public static int stripUnauthorizedOverburdenAir(
+            JunctionBlocks blocks,
+            RoadGenerationResult aggregate,
+            ClearancePermissions sharedPermissions) {
         if (blocks == null || aggregate == null || aggregate.placementRecords == null) {
             return 0;
         }
@@ -46,7 +53,9 @@ public final class JunctionProtectedOverburdenValidator {
             return 0;
         }
         int stripped = 0;
-        ClearancePermissions permissions = new ClearancePermissions(aggregate);
+        ClearancePermissions permissions = sharedPermissions != null
+            ? sharedPermissions
+            : ClearancePermissions.build(aggregate);
         for (ColumnKey column : context.protectedCavityColumns()) {
             if (column == null) {
                 continue;
@@ -67,9 +76,8 @@ public final class JunctionProtectedOverburdenValidator {
                 if (record == null || !"minecraft:air".equals(record.newBlockId)) {
                     continue;
                 }
-                // FVB04: upper-road headroom / grade-separation / design cavity must not be
-                // scrubbed solely because a lower enclosed tunnel wants natural overburden.
-                if (permissions.classify(pos) != ClearancePermission.ILLEGAL) {
+                // FVB04/FVD05: classify with protected overburden bounds.
+                if (permissions.classify(pos, roofY, surfaceY) != ClearancePermission.ILLEGAL) {
                     continue;
                 }
                 aggregate.clearPlacement(pos);
@@ -100,6 +108,16 @@ public final class JunctionProtectedOverburdenValidator {
             TerrainSampler terrain,
             PlacementRecordColumnIndex sharedColumnIndex,
             FinalPlacementIndex sharedFinalIndex) {
+        return evaluate(blocks, aggregate, terrain, sharedColumnIndex, sharedFinalIndex, null);
+    }
+
+    public static Metrics evaluate(
+            JunctionBlocks blocks,
+            RoadGenerationResult aggregate,
+            TerrainSampler terrain,
+            PlacementRecordColumnIndex sharedColumnIndex,
+            FinalPlacementIndex sharedFinalIndex,
+            ClearancePermissions sharedPermissions) {
         if (blocks == null) {
             return new Metrics(0, 0, 0, 0);
         }
@@ -109,7 +127,9 @@ public final class JunctionProtectedOverburdenValidator {
         int elevationMismatch = 0;
         int missingLining = 0;
         int designConflicts = 0;
-        ClearancePermissions permissions = new ClearancePermissions(aggregate);
+        ClearancePermissions permissions = sharedPermissions != null
+            ? sharedPermissions
+            : ClearancePermissions.build(aggregate);
 
         // 一次索引路口 solids，避免对每个 (column,y) 全表扫描。
         ColumnSolidIndex solidIndex = ColumnSolidIndex.from(blocks);
@@ -145,7 +165,7 @@ public final class JunctionProtectedOverburdenValidator {
                             && "minecraft:air".equals(aggregate.placementRecords.get(pos).newBlockId)
                         : solidIndex.hasAir(column, y);
                     if (air) {
-                        ClearancePermission permission = permissions.classify(pos);
+                        ClearancePermission permission = permissions.classify(pos, roofY, surfaceY);
                         if (permission == ClearancePermission.ILLEGAL) {
                             overburdenAir++;
                         } else if (permission == ClearancePermission.DESIGN_CONFLICT) {
@@ -231,13 +251,20 @@ public final class JunctionProtectedOverburdenValidator {
 
     enum ClearancePermission { LEGAL, ILLEGAL, DESIGN_CONFLICT }
 
-    /** One three-dimensional permission model shared by stripping and final acceptance. */
-    private static final class ClearancePermissions {
+    /**
+     * One three-dimensional permission model shared by stripping and final acceptance.
+     * Built once per VALIDATE strip phase and rebuilt once before acceptance (FVD06).
+     */
+    public static final class ClearancePermissions {
+        private static int buildCount;
+
         private final RoadGenerationResult aggregate;
         private final Map<ColumnKey, java.util.List<Map.Entry<BlockPos, Integer>>> headrooms = new HashMap<>();
+        private final long buildNanos;
 
-        ClearancePermissions(RoadGenerationResult aggregate) {
+        private ClearancePermissions(RoadGenerationResult aggregate, long buildNanos) {
             this.aggregate = aggregate;
+            this.buildNanos = buildNanos;
             if (aggregate != null) {
                 for (var entry : aggregate.openRoadClearanceTops.entrySet()) {
                     ExpectedRoadSurface design = aggregate.expectedRoadSurfaces.get(entry.getKey());
@@ -250,24 +277,78 @@ public final class JunctionProtectedOverburdenValidator {
             }
         }
 
+        public static ClearancePermissions build(RoadGenerationResult aggregate) {
+            long started = System.nanoTime();
+            ClearancePermissions built = new ClearancePermissions(aggregate, System.nanoTime() - started);
+            buildCount++;
+            return built;
+        }
+
+        /** Test/metrics: how many times {@link #build} has been invoked in this JVM. */
+        public static int buildCount() {
+            return buildCount;
+        }
+
+        static void resetBuildCountForTests() {
+            buildCount = 0;
+        }
+
+        public long buildNanos() {
+            return buildNanos;
+        }
+
         ClearancePermission classify(BlockPos pos) {
-            if (aggregate == null) {
+            return classify(pos, null, Integer.MIN_VALUE);
+        }
+
+        /**
+         * @param protectedRoofY enclosed tunnel roof (exclusive lower bound of overburden), or null
+         * @param naturalSurfaceY natural surface inclusive upper bound when roof is present
+         */
+        ClearancePermission classify(BlockPos pos, Integer protectedRoofY, int naturalSurfaceY) {
+            if (aggregate == null || pos == null) {
                 return ClearancePermission.ILLEGAL;
             }
-            boolean hasDesign = aggregate.expectedTunnelCavity.contains(pos);
+            boolean inProtectedOverburden = protectedRoofY != null
+                && pos.getY() > protectedRoofY
+                && pos.getY() <= naturalSurfaceY;
+            boolean upperHeadroom = false;
             for (var room : headrooms.getOrDefault(new ColumnKey(pos.getX(), pos.getZ()), java.util.List.of())) {
                 if (pos.getY() > room.getKey().getY() && pos.getY() <= room.getValue()) {
-                    hasDesign = true;
+                    upperHeadroom = true;
                     break;
                 }
             }
-            if (!hasDesign) {
+            boolean cavityDesign = aggregate.expectedTunnelCavity.contains(pos)
+                || aggregate.expectedTunnelCavity.contains(pos.toImmutable());
+            ExpectedRoadSurface pavement = aggregate.expectedRoadSurfaces.get(pos);
+            if (pavement == null) {
+                pavement = aggregate.expectedRoadSurfaces.get(pos.toImmutable());
+            }
+            boolean structuralConflict = aggregate.expectedTunnelLining.contains(pos)
+                || aggregate.expectedTunnelLining.contains(pos.toImmutable())
+                || (pavement != null && pavement.isStructuralSurface());
+
+            if (inProtectedOverburden) {
+                // FVD05: legal upper-road excavation vs illegal roof punch vs true conflict.
+                if (upperHeadroom) {
+                    return structuralConflict
+                        ? ClearancePermission.DESIGN_CONFLICT
+                        : ClearancePermission.LEGAL;
+                }
+                // Global cavity membership alone must not authorize deleting required overburden.
+                if (cavityDesign) {
+                    return ClearancePermission.DESIGN_CONFLICT;
+                }
                 return ClearancePermission.ILLEGAL;
             }
-            ExpectedRoadSurface pavement = aggregate.expectedRoadSurfaces.get(pos);
-            return aggregate.expectedTunnelLining.contains(pos)
-                    || (pavement != null && pavement.isStructuralSurface())
-                ? ClearancePermission.DESIGN_CONFLICT : ClearancePermission.LEGAL;
+
+            if (!upperHeadroom && !cavityDesign) {
+                return ClearancePermission.ILLEGAL;
+            }
+            return structuralConflict
+                ? ClearancePermission.DESIGN_CONFLICT
+                : ClearancePermission.LEGAL;
         }
     }
 

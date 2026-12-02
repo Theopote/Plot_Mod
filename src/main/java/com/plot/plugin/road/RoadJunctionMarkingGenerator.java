@@ -91,24 +91,31 @@ public final class RoadJunctionMarkingGenerator {
         Set<String> permitted = Set.copyOf(participants);
         blocks.getSolids().setOverlayDesign(primitive -> {
             BlockPos pos = generator.toBlockPos(primitive.planPoint(), primitive.elevation());
+            String material = primitive.materialId() != null ? primitive.materialId()
+                : generator.pipelineHost().resolveBlockId(com.plot.plugin.road.pipeline.corridor.JunctionMaterialPolicy
+                    .resolveMarkingMaterial(node, network, generator.getConfig()));
+            if (material == null || material.isBlank()) {
+                return null;
+            }
             // Credential minting must follow the actual pavement host (incl. SHOULDER/SIDEWALK).
             // Placement rules may still use ROAD_ONLY/CROSSWALK_TRAVEL; auth cannot.
             var surface = surfaceIndex.find(new ColumnKey(pos.getX(), pos.getZ()),
                 SurfaceRule.OVERLAY_HOST, pos.getY(), null).orElse(null);
-            if (surface == null || surface.y() != pos.getY()) {
-                return null;
+            if (surface != null && surface.y() == pos.getY()) {
+                String target = surface.junctionAuthority() ? ""
+                    : surface.ownerEdgeIds().stream().sorted().findFirst().orElse("");
+                if (!permitted.contains(target)) {
+                    return null;
+                }
+                return new com.plot.plugin.road.pipeline.corridor.SurfaceOverlayAuthorization(
+                    pos, primitive.layer(), material, "junction:" + node.getId(),
+                    surface.layer(), target, permitted);
             }
-            String target = surface.junctionAuthority() ? ""
-                : surface.ownerEdgeIds().stream().sorted().findFirst().orElse("");
-            if (!permitted.contains(target)) {
-                return null;
-            }
-            String material = primitive.materialId() != null ? primitive.materialId()
-                : generator.pipelineHost().resolveBlockId(com.plot.plugin.road.pipeline.corridor.JunctionMaterialPolicy
-                    .resolveMarkingMaterial(node, network, generator.getConfig()));
+            // Host index miss (e.g. edge-first sidewalk claim not yet in junction evidence):
+            // bind to plaza carrier "" so retargetedTo may rebind among permitted participants only.
             return new com.plot.plugin.road.pipeline.corridor.SurfaceOverlayAuthorization(
                 pos, primitive.layer(), material, "junction:" + node.getId(),
-                surface.layer(), target, permitted);
+                com.plot.plugin.road.solid.RoadSolidLayer.ROAD, "", permitted);
         });
         generateStopLines(blocks, node, network, edges, junctionY, surfaceIndex);
         generateMarkings(blocks, node, network, edges, junctionPolygon, junctionY, surfaceIndex);

@@ -6,6 +6,7 @@ import com.plot.plugin.road.model.RoadEdge;
 import com.plot.plugin.road.model.RoadNetwork;
 import com.plot.plugin.road.model.RoadNode;
 import com.plot.plugin.road.pipeline.corridor.FinalPlacementIndex;
+import com.plot.plugin.road.pipeline.corridor.JunctionProtectedOverburdenValidator.ClearancePermissions;
 import com.plot.plugin.road.pipeline.corridor.PlacementRecordColumnIndex;
 import com.plot.plugin.road.profile.RoadProfileChartData;
 import com.plot.plugin.road.solid.RoadGenerationResult;
@@ -48,6 +49,8 @@ public final class RoadNetworkPreviewSession {
     private int validationJunctionIndex;
     /** VALIDATE 子阶段：先集中覆土修复，再建共享终态索引，再逐路口验收。 */
     private boolean overburdenStripComplete;
+    /** FVD06: shared once for the whole strip pass; rebuilt once before acceptance. */
+    private ClearancePermissions sharedClearancePermissions;
     private PlacementRecordColumnIndex validationColumnIndex;
     private FinalPlacementIndex validationFinalIndex;
     private AggregationStep aggregationStep = AggregationStep.PENDING;
@@ -168,6 +171,14 @@ public final class RoadNetworkPreviewSession {
 
     void setOverburdenStripComplete(boolean overburdenStripComplete) {
         this.overburdenStripComplete = overburdenStripComplete;
+    }
+
+    ClearancePermissions sharedClearancePermissions() {
+        return sharedClearancePermissions;
+    }
+
+    void setSharedClearancePermissions(ClearancePermissions sharedClearancePermissions) {
+        this.sharedClearancePermissions = sharedClearancePermissions;
     }
 
     PlacementRecordColumnIndex validationColumnIndex() {

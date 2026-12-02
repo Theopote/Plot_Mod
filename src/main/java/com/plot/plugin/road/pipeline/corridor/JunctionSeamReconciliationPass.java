@@ -218,18 +218,15 @@ public final class JunctionSeamReconciliationPass {
             }
         }
 
-        stripPavementAboveTarget(
+        Set<BlockPos> strippedAbove = stripPavementAboveTarget(
             aggregate, targetY, elevatedDeckY, protectedBlocks, preservedYs, solids);
 
         if (role == JunctionWorldFootprint.ElevationRole.ROAD_CORE) {
-            // ROAD_CORE only strips above target. Migrate precisely those expectations,
-            // leaving lower structural layers to their existing owners.
+            // FVD03: migrate only expectations at cells this strip actually cleared —
+            // never treat unrelated missing pavement above target as obsolete design.
             List<BlockPos> removed = new ArrayList<>();
             for (BlockPos pos : expectedByColumn.getOrDefault(column, List.of())) {
-                if (pos.getY() > targetY && !protectedBlocks.contains(pos)
-                        && (preservedYs == null || !preservedYs.contains(pos.getY()))
-                        && (elevatedDeckY == null || pos.getY() < elevatedDeckY - 1)
-                        && !hasPavementSolid(aggregate, column, pos.getY())) {
+                if (strippedAbove.contains(pos) || strippedAbove.contains(pos.toImmutable())) {
                     removed.add(pos);
                 }
             }
@@ -568,7 +565,8 @@ public final class JunctionSeamReconciliationPass {
             && aggregate.expectedTunnelLining.contains(pos);
     }
 
-    private static void stripPavementAboveTarget(
+    /** @return world cells actually cleared by this strip (FVD03 migration source of truth). */
+    private static Set<BlockPos> stripPavementAboveTarget(
             RoadGenerationResult aggregate,
             int targetY,
             Integer elevatedDeckY,
@@ -602,9 +600,12 @@ public final class JunctionSeamReconciliationPass {
                 extra.add(pos);
             }
         }
+        Set<BlockPos> stripped = new java.util.LinkedHashSet<>();
         for (BlockPos pos : extra) {
             clearLeftover(aggregate, pos);
+            stripped.add(pos.toImmutable());
         }
+        return stripped;
     }
 
     static boolean isStackedLeftoverLayer(RoadSolidLayer layer) {

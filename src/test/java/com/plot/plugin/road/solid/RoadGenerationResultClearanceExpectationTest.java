@@ -112,6 +112,29 @@ class RoadGenerationResultClearanceExpectationTest {
     }
 
     @Test
+    void mislabeledRoadHeadroomWithoutDesignCavityDoesNotRevokePavement() {
+        // FVD04: purpose alone is not a design adjudication.
+        RoadGenerationResult result = new RoadGenerationResult(0);
+        BlockPos pos = new BlockPos(8, 65, 2);
+        result.recordPlacementOverride(pos, "minecraft:air", "minecraft:stone");
+        result.placementLayers.put(pos, RoadSolidLayer.ROAD);
+        result.recordExpectedRoadSurface(new ExpectedRoadSurface(
+            pos, "minecraft:stone", RoadSolidLayer.ROAD, "edge"));
+
+        result.recordPlacementByLayerPriority(
+            pos,
+            "minecraft:stone",
+            "minecraft:air",
+            RoadSolidLayer.TUNNEL,
+            RoadSolidMaterialPriority.AIR,
+            ClearancePurpose.ROAD_HEADROOM);
+
+        assertTrue(result.expectedRoadSurfaces.containsKey(pos),
+            "mislabeled ROAD_HEADROOM without designed cavity must not hide missing pavement");
+        assertTrue(FinalPlacementAcceptanceValidator.applyToAggregate(result).hasBlockingIssues());
+    }
+
+    @Test
     void gradeSeparationAirMayRevokePavementExpectation() {
         RoadGenerationResult aggregate = new RoadGenerationResult(0);
         BlockPos pos = new BlockPos(9, 64, 2);
