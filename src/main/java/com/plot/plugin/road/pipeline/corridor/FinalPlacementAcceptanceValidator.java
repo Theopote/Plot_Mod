@@ -121,7 +121,40 @@ public final class FinalPlacementAcceptanceValidator {
         Report report = validate(aggregate, safeIndex);
         // 兼容门禁字段：合计路面严重项；分类以 Report 为准。
         aggregate.missingRoadSurfaceCount = report.blockingSurfaceDefectCount();
+        auditBridgeSupport(aggregate, safeIndex);
         return report;
+    }
+
+    private static void auditBridgeSupport(RoadGenerationResult result, FinalPlacementIndex index) {
+        result.missingFinalBridgeSupportCount = 0;
+        result.lowClearanceBridgeSupportExemptionCount = 0;
+        result.finalBridgeSupportConflictCount = 0;
+        for (var deck : result.expectedBridgeDeckSurfaces) {
+            var surface = deck.position();
+            if (!deck.equals(result.expectedRoadSurfaces.get(surface))) {
+                continue;
+            }
+            var bearing = surface.down();
+            var record = index.placements().recordAt(bearing);
+            var purpose = result.placementClearancePurposes.get(bearing);
+            var lower = bearing.down();
+            var lowerDesign = result.expectedRoadSurfaces.get(lower);
+            boolean lowerHeadroom = lowerDesign != null && !lowerDesign.roadId().equals(deck.roadId())
+                && result.openRoadClearanceTops.getOrDefault(lower, lower.getY()) >= bearing.getY();
+            boolean supported = record != null && RoadPavementSupportMaterials.isGeneratedStructuralSupport(
+                result.placementLayers.get(bearing), record.newBlockId);
+            var lowerRecord = lowerHeadroom ? index.placements().recordAt(lower) : null;
+            if (lowerRecord != null && !RoadPavementSupportMaterials.isAirId(lowerRecord.newBlockId)
+                    && record != null && RoadPavementSupportMaterials.isAirId(record.newBlockId)
+                    && (purpose == ClearancePurpose.ROAD_HEADROOM || purpose == ClearancePurpose.GRADE_SEPARATION)) {
+                // One voxel between two designed pavements is reserved for the lower road.
+                result.lowClearanceBridgeSupportExemptionCount++;
+            } else if (lowerHeadroom || purpose == ClearancePurpose.GRADE_SEPARATION) {
+                result.finalBridgeSupportConflictCount++;
+            } else if (!supported) {
+                result.missingFinalBridgeSupportCount++;
+            }
+        }
     }
 
     /**

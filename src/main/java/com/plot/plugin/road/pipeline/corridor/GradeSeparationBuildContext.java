@@ -48,7 +48,13 @@ public record GradeSeparationBuildContext(
     }
 
     public boolean elevatedApproachAt(Vec2d planPoint) {
-        return elevatedRoadEdge() && maxOpenClearTopY(planPoint) == null;
+        if (!elevatedRoadEdge() || maxOpenClearTopY(planPoint) != null) {
+            return false;
+        }
+        // Dedicated overpass edges retain their continuous deck. Mixed edges
+        // can return to ordinary road between their two junction approaches.
+        return lowerZones.isEmpty() || upperZones.stream().anyMatch(zone ->
+            isWithinDeckCapInfluence(planPoint, zone.polygon(), DECK_CAP_PLAN_MARGIN_BLOCKS));
     }
 
     public boolean blocksLowerApproachDeckSupport(Vec2d planPoint, int y) {

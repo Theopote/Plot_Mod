@@ -78,7 +78,8 @@ public final class RoadCrossSectionBuilder {
             designElevation,
             buildProfile,
             ctx.request().profileWaterCrossings(),
-            ctx.request().gradeSeparation());
+            ctx.request().gradeSeparation(),
+            ctx.corridorPlan());
 
         generateBridgeGuardrails(
             crossSectionHost,
@@ -246,6 +247,7 @@ public final class RoadCrossSectionBuilder {
                     clearance, elevatedDeckEdge, surfaceY, groundY, bridgeThreshold)) {
                 continue;
             }
+            deckColumns.add(entry.getKey());
             int underlayY = surfaceY - 1;
             // GMC01: use independent grade-sep elevated pavement (zone.floorY), matching
             // RoadSurfacePlacementPass clear-to = floorY - SUPPORT_DEPTH - 1. Do not short-circuit
@@ -253,7 +255,6 @@ public final class RoadCrossSectionBuilder {
             if (intrudesUnderpassBelowDeckSupport(gradeSeparation, planPoint, surfaceY, underlayY)) {
                 continue;
             }
-            deckColumns.add(entry.getKey());
             solids.add(planPoint, underlayY, RoadSolidLayer.BRIDGE, bridgeStructureBlockId);
         }
         corridorPlan.setBridgeDeckColumns(deckColumns);
@@ -568,12 +569,23 @@ public final class RoadCrossSectionBuilder {
             DesignElevationSource designElevation,
             BuildHeightProfile buildProfile,
             List<WaterCrossing> profileWaterCrossings,
-            com.plot.plugin.road.pipeline.corridor.GradeSeparationBuildContext gradeSeparation) {
+            GradeSeparationBuildContext gradeSeparation,
+            RoadCorridorPlan plan) {
         if (!host.generateBridgePillars()) {
             return;
         }
         BridgeStructureGenerator.generate(
             new BridgeStructureGenerator.Host() {
+                @Override
+                public boolean allowsStructureAt(Vec2d center) {
+                    if (plan == null || gradeSeparation == null
+                            || gradeSeparation.upperZones().isEmpty() || gradeSeparation.lowerZones().isEmpty()) {
+                        return true;
+                    }
+                    var pos = host.canvasToBlockPos(center);
+                    return plan.isBridgeDeckColumn(new ColumnKey(pos.getX(), pos.getZ()));
+                }
+
                 @Override
                 public String resolveBlockId(String material) {
                     return host.resolveBlockId(material);

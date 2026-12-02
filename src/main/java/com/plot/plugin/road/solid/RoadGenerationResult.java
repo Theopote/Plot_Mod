@@ -14,10 +14,12 @@ import com.plot.plugin.road.profile.WaterCrossingChartMarker;
 import net.minecraft.util.math.BlockPos;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * 道路生成落地结果：按层分类的 BlockPos 与放置记录（与几何生成解耦）。
@@ -130,6 +132,10 @@ public class RoadGenerationResult {
     public int structureInteriorSlopeCellCount;
     /** 开放走廊路面下方无地形/填方支撑（桥隧列不计）。 */
     public int unsupportedPavementCount;
+    public final Set<ExpectedRoadSurface> expectedBridgeDeckSurfaces = new HashSet<>();
+    public int missingFinalBridgeSupportCount;
+    public int lowClearanceBridgeSupportExemptionCount;
+    public int finalBridgeSupportConflictCount;
     /** 隧道洞腔计划为 AIR 但仍残留实体障碍。 */
     public int unclearedTunnelCavityCount;
     /** 隧道灯具缺少相邻衬砌安装面。 */
@@ -388,6 +394,7 @@ public class RoadGenerationResult {
         // 期望与 placement 同用 first-claim：已有受保护铺装时，不得被后到的异层期望覆盖
         //（否则验收会把「路肩期望 + 保留的车行道实体」判成层冲突假阳性）。
         mergeExpectedSurfacesRespectingExistingPlacements(source);
+        expectedBridgeDeckSurfaces.addAll(source.expectedBridgeDeckSurfaces);
         expectedTunnelCavity.addAll(source.expectedTunnelCavity);
         expectedTunnelLining.addAll(source.expectedTunnelLining);
         roadBlocks.addAll(source.roadBlocks);

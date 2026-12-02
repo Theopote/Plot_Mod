@@ -34,6 +34,7 @@ import net.minecraft.util.math.BlockPos;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.ArrayDeque;
 import java.util.HashSet;
@@ -67,12 +68,15 @@ class Phase2531BridgeFacilityJointAcceptanceTest {
         assertFalse(FinalPlacementAcceptanceValidator.hasBlockingIssues(result));
     }
 
-    @Test
-    void curvedBridgeKeepsContinuousGuardrailsWithOptInLamps() {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void curvedBridgeKeepsContinuousGuardrailsWithOptInLamps(boolean reverseBends) {
         // Same X-aligned arc + valley used by GuardrailMedianGeometryAcceptanceTest, plus opt-in lamps.
         RoadNetwork network = new RoadNetwork();
         Road road = network.createRoad("curve-bridge");
-        List<Vec2d> arc = List.of(
+        List<Vec2d> arc = reverseBends ? List.of(
+            new Vec2d(0, 0), new Vec2d(8, 0), new Vec2d(14, 2),
+            new Vec2d(20, 2), new Vec2d(26, 0), new Vec2d(30, 0)) : List.of(
             new Vec2d(0, 0),
             new Vec2d(8, 0),
             new Vec2d(16, 4),
@@ -129,10 +133,12 @@ class Phase2531BridgeFacilityJointAcceptanceTest {
         RoadNetwork network = new RoadNetwork();
         RoadNode start = network.createNode(new Vec2d(0, 0));
         RoadNode end = network.createNode(new Vec2d(60, 0));
+        start.setManualElevation(64.0, ManualElevationOrigin.USER);
+        end.setManualElevation(70.0, ManualElevationOrigin.USER);
         Road road = network.createRoad("bridge-step");
         // Match GMC04 STEP geometry; enable sidewalk + lamps as the joint facility under test.
         RoadCrossSection narrow = carriagewaySection(6, true);
-        RoadCrossSection wide = carriagewaySection(14, true);
+        RoadCrossSection wide = carriagewaySection(18, true);
         road.setCrossSection(narrow.copy());
         road.setIncludeBridgeGuardrail(true);
         road.setIncludeSidewalk(true);
@@ -302,20 +308,26 @@ class Phase2531BridgeFacilityJointAcceptanceTest {
             .filter(edge -> edge.getStartNodeId().equals(upperJunction.getId()) && edge.getRoadId().equals("ns"))
             .findFirst().orElseThrow();
         network.removeEdge(formerNorthEdge.getId());
-        var lowerJunction = network.createNode(new Vec2d(0, 40));
+        var lowerJunction = network.createNode(new Vec2d(0, 100));
         network.createEdge(upperJunction.getId(), lowerJunction.getId(),
             List.of(upperJunction.getPosition(), lowerJunction.getPosition()), "ns");
-        var north = network.createNode(new Vec2d(0, 65));
+        var north = network.createNode(new Vec2d(0, 125));
         network.createEdge(lowerJunction.getId(), north.getId(),
             List.of(lowerJunction.getPosition(), north.getPosition()), "ns");
         var crossing = network.createRoad("second-crossing");
         for (int x : new int[]{-25, 25}) {
-            var arm = network.createNode(new Vec2d(x, 40));
+            var arm = network.createNode(new Vec2d(x, 100));
             network.createEdge(arm.getId(), lowerJunction.getId(),
                 List.of(arm.getPosition(), lowerJunction.getPosition()), crossing.getId());
         }
         assertTrue(network.setNodeGradeSeparation(lowerJunction.getId(), true, crossing.getId(), 3.0));
 
+        var throughRoad = network.getRoad("ns");
+        throughRoad.setIncludeSidewalk(true);
+        throughRoad.setSidewalkWidth(3);
+        throughRoad.setIncludeBridgeGuardrail(true);
+        throughRoad.getCrossSection().getStreetFurniture().setRoadLampPlacement(
+            new RoadLampPlacement(STYLE, RoadLampPlacement.Sides.BOTH, 8, 1, 2, true, false));
         var preview = RoadGoldenHarness.run(fixture).preview();
         var mixedEdge = network.getEdges().values().stream().filter(edge ->
             edge.getStartNodeId().equals(upperJunction.getId()) && edge.getEndNodeId().equals(lowerJunction.getId()))
@@ -328,7 +340,18 @@ class Phase2531BridgeFacilityJointAcceptanceTest {
         assertTrue(pavement.stream().anyMatch(pos -> pos.getZ() <= 5 && pos.getY() > 70
             && geometry.placementLayers.get(pos.down()) == RoadSolidLayer.BRIDGE),
             "upper endpoint needs a generated local bearing layer");
-        var lowerApproach = pavement.stream().filter(pos -> pos.getZ() >= 37).toList();
+        var middle = pavement.stream().filter(pos -> pos.getZ() >= 45 && pos.getZ() <= 55).toList();
+        assertFalse(middle.isEmpty());
+        assertTrue(middle.stream().allMatch(pos -> Math.abs(pos.getY() - 70) <= 1
+            && geometry.placementLayers.get(pos.down()) != RoadSolidLayer.BRIDGE
+            && !geometry.expectedBridgeDeckSurfaces.contains(geometry.expectedRoadSurfaces.get(pos))),
+            () -> "middle must stay at grade without bridge deck work: " + middle);
+        assertTrue(geometry.placementLayers.entrySet().stream().noneMatch(entry ->
+            entry.getValue() == RoadSolidLayer.GUARDRAIL && entry.getKey().getZ() >= 45 && entry.getKey().getZ() <= 55));
+        assertTrue(preview.aggregate().acceptedRoadLamps.stream().anyMatch(lamp ->
+            lamp.foundation().roadId().equals(mixedEdge.getId()) && lamp.support().getZ() >= 40
+                && lamp.support().getZ() <= 60 && !lamp.bridgeDeck()));
+        var lowerApproach = pavement.stream().filter(pos -> pos.getZ() >= 97).toList();
         assertFalse(lowerApproach.isEmpty(), "mixed edge must reach the lower junction");
         assertTrue(lowerApproach.stream().allMatch(pos ->
             geometry.placementLayers.get(pos.down()) != RoadSolidLayer.BRIDGE),

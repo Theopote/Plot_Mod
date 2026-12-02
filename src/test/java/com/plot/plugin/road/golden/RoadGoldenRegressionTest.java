@@ -55,6 +55,19 @@ class RoadGoldenRegressionTest {
         }
     }
 
+    @Test
+    void finalBridgeAuditDistinguishesLostBearingFromLowClearanceException() {
+        var result = RoadGoldenHarness.run(RoadGoldenScenarioFactory.r11GradeSeparated()).preview().aggregate();
+        assertEquals(15, result.lowClearanceBridgeSupportExemptionCount);
+        var bearing = new BlockPos(0, 70, -5);
+        int before = result.missingFinalBridgeSupportCount;
+        result.placementRecords.remove(bearing);
+        result.placementLayers.remove(bearing);
+        com.plot.plugin.road.pipeline.corridor.FinalPlacementAcceptanceValidator.applyToAggregate(result);
+        assertEquals(before + 1, result.missingFinalBridgeSupportCount);
+        assertEquals(15, result.lowClearanceBridgeSupportExemptionCount);
+    }
+
     @ParameterizedTest(name = "{0}")
     @MethodSource("goldenCases")
     void regressionSnapshotMatchesExpected(RoadGoldenScenario scenario) {

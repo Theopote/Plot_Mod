@@ -42,8 +42,11 @@ public final class RoadSurfacePlacementPass {
             var cell = entry.getValue();
             if (cell.materialId() == null) continue;
             var pos = new BlockPos(entry.getKey().worldX(), cell.surfaceY(), entry.getKey().worldZ());
-            result.recordExpectedRoadSurface(new ExpectedRoadSurface(
-                pos, cell.materialId(), cell.layer(), result.edgeId));
+            var expected = new ExpectedRoadSurface(pos, cell.materialId(), cell.layer(), result.edgeId);
+            result.recordExpectedRoadSurface(expected);
+            if (plan.isBridgeDeckColumn(entry.getKey())) {
+                result.expectedBridgeDeckSurfaces.add(expected);
+            }
             var existing = result.placementRecords.get(pos);
             var clearance = plan.clearanceCell(entry.getKey());
             if (clearance != null && (clearance.mode() == RoadCorridorConstructionMode.OPEN

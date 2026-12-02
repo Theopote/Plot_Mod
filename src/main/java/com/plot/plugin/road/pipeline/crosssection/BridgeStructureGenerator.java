@@ -65,6 +65,10 @@ public final class BridgeStructureGenerator {
         String resolveBlockId(String material);
 
         int snapEndpointElevation(Vec2d center, int targetY);
+
+        default boolean allowsStructureAt(Vec2d center) {
+            return true;
+        }
     }
 
     static void generate(
@@ -501,6 +505,9 @@ public final class BridgeStructureGenerator {
             return;
         }
         Vec2d center = segment.start.lerp(segment.end, location.t());
+        if (!host.allowsStructureAt(center)) {
+            return;
+        }
         int deckY = host.snapEndpointElevation(center, resolvedY.getAsInt());
         Vec2d leftNormal = PathSegmentGeometry.chainLeftNormal(
             segment,
