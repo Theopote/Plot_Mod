@@ -6,6 +6,7 @@ import com.plot.plugin.road.golden.RoadGoldenScenarioFactory;
 import com.plot.plugin.road.model.RoadNetwork;
 import com.plot.plugin.road.pipeline.corridor.ClearancePurpose;
 import com.plot.plugin.road.pipeline.corridor.ColumnKey;
+import com.plot.plugin.road.pipeline.corridor.ExpectedRoadSurface;
 import com.plot.plugin.road.solid.RoadGenerationResult;
 import com.plot.plugin.road.solid.RoadSolidLayer;
 import net.minecraft.util.math.BlockPos;
@@ -283,7 +284,7 @@ class RoadLampPlacementTest {
         var result = new RoadGenerationResult(10);
         result.recordPlacementOverride(support, "minecraft:dirt", "minecraft:stone");
         result.placementLayers.put(support, RoadSolidLayer.SIDEWALK);
-        result.roadLampCandidates.add(new RoadLampPlanner.Candidate(support, RoadSolidLayer.SIDEWALK, voxels));
+        result.roadLampCandidates.add(sidewalkCandidate(result, support, voxels));
         // Junction excludes XZ=(0,0) which only the high arm occupies — foundation is clear.
         RoadLampPlacementPass.apply(result, Set.of(new ColumnKey(0, 0)), pos -> "minecraft:air");
         assertEquals(1, result.streetlightCount, "high arm over junction column must not reject whole lamp");
@@ -313,7 +314,7 @@ class RoadLampPlacementTest {
         var blocked = voxels.getLast().position();
         result.recordPlacementOverride(blocked, "minecraft:stone", "minecraft:air");
         result.placementClearancePurposes.put(blocked, ClearancePurpose.TUNNEL_INTERIOR);
-        var candidate = new RoadLampPlanner.Candidate(support, RoadSolidLayer.SIDEWALK, voxels);
+        var candidate = sidewalkCandidate(result, support, voxels);
         result.roadLampCandidates.add(candidate);
         RoadLampPlacementPass.apply(result, Set.of(), pos -> "minecraft:air");
         assertEquals(2, result.placementRecords.size());
@@ -348,11 +349,38 @@ class RoadLampPlacementTest {
         assertFalse(merged.placementRecords.containsKey(rightBase.up()));
     }
 
+    @Test
+    void nonBearingOrForeignSidewalkCancelsTheWholeLamp() {
+        var support = new BlockPos(2, 64, 2);
+        var voxels = RoadLampCompiler.position(RoadLampCompiler.compile(STYLE), support.up(), 1, 0);
+        var result = edgeWithLamp(support, voxels);
+        var lamp = result.roadLampCandidates.getFirst();
+
+        result.recordPlacementOverride(support, "minecraft:air", "minecraft:torch");
+        RoadLampPlacementPass.apply(result, Set.of(), pos -> "minecraft:air");
+        assertTrue(result.streetlightBlocks.isEmpty());
+
+        result.recordPlacementOverride(support, "minecraft:air", "minecraft:stone");
+        result.recordExpectedRoadSurface(new ExpectedRoadSurface(
+            support, "minecraft:stone", RoadSolidLayer.SIDEWALK, "other-edge"));
+        result.roadLampCandidates.add(lamp);
+        RoadLampPlacementPass.apply(result, Set.of(), pos -> "minecraft:air");
+        assertTrue(result.streetlightBlocks.isEmpty());
+        assertEquals(Set.of(support), result.placementRecords.keySet());
+    }
+
+    private static RoadLampPlanner.Candidate sidewalkCandidate(
+            RoadGenerationResult result, BlockPos base, List<RoadLampCompiler.Voxel> voxels) {
+        var foundation = new ExpectedRoadSurface(base, "minecraft:stone", RoadSolidLayer.SIDEWALK, "edge");
+        result.recordExpectedRoadSurface(foundation);
+        return new RoadLampPlanner.Candidate(foundation, false, voxels);
+    }
+
     private static RoadGenerationResult edgeWithLamp(BlockPos base, List<RoadLampCompiler.Voxel> voxels) {
         var edge = new RoadGenerationResult(10);
         edge.recordPlacementOverride(base, "minecraft:air", "minecraft:stone");
         edge.placementLayers.put(base, RoadSolidLayer.SIDEWALK);
-        edge.roadLampCandidates.add(new RoadLampPlanner.Candidate(base, RoadSolidLayer.SIDEWALK, voxels));
+        edge.roadLampCandidates.add(sidewalkCandidate(edge, base, voxels));
         return edge;
     }
 

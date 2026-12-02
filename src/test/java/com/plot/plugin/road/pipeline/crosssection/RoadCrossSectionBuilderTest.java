@@ -13,14 +13,17 @@ class RoadCrossSectionBuilderTest {
 
     @Test
     void classifiedBridgeGetsDeckUnderlayThroughAtGradeAbutment() {
-        assertTrue(RoadCrossSectionBuilder.shouldPlaceDeckUnderlay(70, 67),
+        ClearanceCell bridge = new ClearanceCell(
+            new Vec2d(0, 0), 70, 74,
+            RoadCorridorConstructionMode.BRIDGE, RoadConstructionType.BRIDGE, null, null);
+        assertTrue(RoadCrossSectionBuilder.needsBridgeDeckUnderlay(bridge, false, 70, 67, 3),
             "deep gap under a classified bridge must receive a deck slab");
-        assertTrue(RoadCrossSectionBuilder.shouldPlaceDeckUnderlay(70, 68));
-        assertTrue(RoadCrossSectionBuilder.shouldPlaceDeckUnderlay(70, 69),
+        assertTrue(RoadCrossSectionBuilder.needsBridgeDeckUnderlay(bridge, false, 70, 68, 3));
+        assertTrue(RoadCrossSectionBuilder.needsBridgeDeckUnderlay(bridge, false, 70, 69, 3),
             "1-block seat still needs generated slab — BRIDGE integrity rejects terrain");
-        assertTrue(RoadCrossSectionBuilder.shouldPlaceDeckUnderlay(70, 70),
+        assertTrue(RoadCrossSectionBuilder.needsBridgeDeckUnderlay(bridge, false, 70, 70, 3),
             "at-grade abutment still needs generated slab under pavement");
-        assertTrue(RoadCrossSectionBuilder.shouldPlaceDeckUnderlay(70, 71),
+        assertTrue(RoadCrossSectionBuilder.needsBridgeDeckUnderlay(bridge, false, 70, 71, 3),
             "cut abutment still needs generated slab — BRIDGE integrity rejects terrain");
     }
 

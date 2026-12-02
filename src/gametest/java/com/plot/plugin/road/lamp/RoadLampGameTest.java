@@ -1,6 +1,18 @@
 package com.plot.plugin.road.lamp;
 
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import com.plot.api.geometry.Vec2d;
+import com.plot.api.world.IBlockProjectionService;
+import com.plot.api.world.PlacementReadiness;
+import com.plot.api.world.SnapshotCoordinateService;
+import com.plot.core.terrain.TerrainSampler;
+import com.plot.plugin.config.RoadSystemConfig;
+import com.plot.plugin.road.RoadGenerator;
+import com.plot.plugin.road.model.ManualElevationOrigin;
+import com.plot.plugin.road.model.RoadNetwork;
+import com.plot.plugin.road.RoadNetworkGenerator;
+import com.plot.plugin.road.pipeline.corridor.ExpectedRoadSurface;
+import com.plot.plugin.road.terrain.RoadTerrainStyle;
 import com.plot.plugin.road.solid.RoadGenerationResult;
 import com.plot.plugin.road.solid.RoadSolidLayer;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
@@ -13,11 +25,111 @@ import net.minecraft.text.Text;
 import net.minecraft.util.math.BlockPos;
 
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 
 public final class RoadLampGameTest {
+    @GameTest(structure = "plot_lamp_test:lamp_yard")
+    public void generatedBridgeFacilitiesSurviveNeighborUpdates(TestContext test) throws CommandSyntaxException {
+        var world = test.getWorld();
+        var registry = world.getRegistryManager().getOrThrow(RegistryKeys.BLOCK);
+        TerrainSampler terrain = new TerrainSampler() {
+            @Override
+            public int sampleSurfaceY(Vec2d point) {
+                return point.x >= 16 && point.x <= 30 ? 2 : 8;
+            }
+
+            @Override
+            public boolean isSolidBlock(int x, int y, int z) {
+                return y <= sampleSurfaceY(new Vec2d(x, z));
+            }
+        };
+        for (int x = 4; x <= 43; x++) {
+            for (int z = 4; z <= 20; z++) {
+                int y = terrain.sampleSurfaceY(new Vec2d(x, z));
+                test.setBlockState(new BlockPos(x, y, z), Blocks.STONE);
+            }
+        }
+        IBlockProjectionService projection = new IBlockProjectionService() {
+            @Override
+            public PlacementReadiness checkWorldModificationReadiness() {
+                return PlacementReadiness.ok();
+            }
+
+            @Override
+            public String getBlockIdAt(BlockPos pos) {
+                return BlockArgumentParser.stringifyBlockState(test.getBlockState(pos));
+            }
+
+            @Override
+            public boolean setBlockAt(BlockPos pos, String blockId) {
+                throw new UnsupportedOperationException("Preview projection is read-only");
+            }
+        };
+        var network = new RoadNetwork();
+        var road = network.createRoad("facility-bridge");
+        road.setIncludeSidewalk(true);
+        road.setSidewalkWidth(3);
+        road.setIncludeBridgeGuardrail(true);
+        road.getCrossSection().getStreetFurniture().setRoadLampPlacement(new RoadLampPlacement(
+            RoadLampPresets.ALL.getFirst().style(), RoadLampPlacement.Sides.BOTH, 8, 1, 2, true, true));
+        var start = network.createNode(new Vec2d(8, 12));
+        var end = network.createNode(new Vec2d(38, 12));
+        start.setManualElevation(8.0, ManualElevationOrigin.USER);
+        end.setManualElevation(8.0, ManualElevationOrigin.USER);
+        network.createEdge(start.getId(), end.getId(), List.of(start.getPosition(), end.getPosition()), road.getId());
+        var config = new RoadSystemConfig("bridge-facilities-gametest");
+        config.setTerrainStyle(RoadTerrainStyle.SMOOTH);
+        config.setIncludeSlopeBatter(false);
+        config.setIncludeShoulder(false);
+        config.setIncludeBikeLane(false);
+        var generator = new RoadGenerator(config, SnapshotCoordinateService.uniformScale(1.0), projection);
+        var result = new RoadNetworkGenerator(generator).generatePreview(network, terrain).aggregate();
+        var deckLamps = result.acceptedRoadLamps.stream().filter(RoadLampPlanner.Candidate::bridgeDeck).toList();
+        test.assertTrue(!deckLamps.isEmpty(), Text.literal("Expected a complete lamp on the bridge deck"));
+
+        Map<BlockPos, BlockArgumentParser.BlockResult> expected = new LinkedHashMap<>();
+        for (var record : result.placementRecords.values().stream()
+                .sorted(Comparator.comparingInt(record -> record.pos.getY())).toList()) {
+            var parsed = BlockArgumentParser.block(registry, record.newBlockId, false);
+            world.setBlockState(test.getAbsolutePos(record.pos), parsed.blockState(), Block.NOTIFY_ALL);
+        }
+        for (var lamp : deckLamps) {
+            for (var voxel : lamp.voxels()) {
+                expected.put(voxel.position(), BlockArgumentParser.block(registry, voxel.block(), false));
+            }
+            var bearing = lamp.support().down();
+            test.assertTrue(result.placementLayers.get(bearing) == RoadSolidLayer.BRIDGE,
+                Text.literal("Missing planned bearing below deck lamp at " + bearing));
+            expected.put(bearing, BlockArgumentParser.block(
+                registry, result.placementRecords.get(bearing).newBlockId, false));
+        }
+        int railCount = 0;
+        for (var entry : result.placementLayers.entrySet()) {
+            if (entry.getValue() == RoadSolidLayer.GUARDRAIL) {
+                var pos = entry.getKey();
+                expected.put(pos, BlockArgumentParser.block(registry, result.placementRecords.get(pos).newBlockId, false));
+                railCount++;
+            }
+        }
+        test.assertTrue(railCount > 0, Text.literal("Expected guardrails on the generated bridge"));
+        test.runAtTick(5, () -> {
+            expected.forEach((pos, parsed) -> {
+                var actual = test.getBlockState(pos);
+                test.assertTrue(actual.isOf(parsed.blockState().getBlock())
+                        && parsed.properties().keySet().stream().allMatch(property ->
+                            actual.get(property).equals(parsed.blockState().get(property))),
+                    Text.literal("Bridge facility changed or vanished at " + pos));
+                test.assertTrue(actual.canPlaceAt(world, test.getAbsolutePos(pos)),
+                    Text.literal("Unsupported bridge facility at " + pos));
+            });
+            test.complete();
+        });
+    }
+
     @GameTest(structure = "plot_lamp_test:lamp_yard")
     public void allPresetsSurvivePlacementAndNeighborUpdates(TestContext test) throws CommandSyntaxException {
         var world = test.getWorld();
@@ -62,7 +174,9 @@ public final class RoadLampGameTest {
         var result = new RoadGenerationResult(20);
         result.recordPlacementOverride(support, "minecraft:dirt", "minecraft:stone");
         result.placementLayers.put(support, RoadSolidLayer.SIDEWALK);
-        result.roadLampCandidates.add(new RoadLampPlanner.Candidate(support, RoadSolidLayer.SIDEWALK, shape));
+        var foundation = new ExpectedRoadSurface(support, "minecraft:stone", RoadSolidLayer.SIDEWALK, "edge");
+        result.recordExpectedRoadSurface(foundation);
+        result.roadLampCandidates.add(new RoadLampPlanner.Candidate(foundation, false, shape));
         test.setBlockState(support, Blocks.DIRT);
         RoadLampPlacementPass.apply(result, Set.of(), pos ->
             BlockArgumentParser.stringifyBlockState(test.getBlockState(pos)));

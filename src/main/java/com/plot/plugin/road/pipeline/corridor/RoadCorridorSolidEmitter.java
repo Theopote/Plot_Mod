@@ -116,7 +116,7 @@ public final class RoadCorridorSolidEmitter {
         }
 
         // 立交上跨边：禁止开敞填方边坡/路基堆土（会掉进下层净空或成悬浮土堤）
-        boolean elevatedEdge = gradeSeparation != null && gradeSeparation.elevatedRoadEdge();
+        boolean elevatedEdge = gradeSeparation != null && gradeSeparation.elevatedApproachAt(planPoint);
         var waterSurface = terrain.findExposedWaterSurface(planPoint);
         boolean waterBlocksSlopeFill = RoadEarthworkPolicy.suppressFillOverWater(
             true, plan.allowsSlopeWaterFill(key), waterSurface);

@@ -3,6 +3,7 @@ package com.plot.plugin.road.lamp;
 import com.plot.core.block.BlockSpec;
 import com.plot.plugin.road.pipeline.corridor.ClearancePurpose;
 import com.plot.plugin.road.pipeline.corridor.ColumnKey;
+import com.plot.plugin.road.pipeline.corridor.RoadPavementSupportMaterials;
 import com.plot.plugin.road.solid.RoadGenerationResult;
 import com.plot.plugin.road.solid.RoadSolidLayer;
 import com.plot.plugin.road.solid.RoadSolidMaterialPriority;
@@ -28,8 +29,11 @@ public final class RoadLampPlacementPass {
             .computeIfAbsent(column(pos), ignored -> new ArrayList<>()).add(new Headroom(pos, top)));
         for (var lamp : result.roadLampCandidates) {
             var support = result.placementRecords.get(lamp.support());
-            if (support == null || isAir(support.newBlockId)
-                    || result.placementLayers.get(lamp.support()) != lamp.supportLayer()) {
+            var layer = result.placementLayers.get(lamp.support());
+            if (support == null || layer != lamp.supportLayer()
+                    || !lamp.foundation().equals(result.expectedRoadSurfaces.get(lamp.support()))
+                    || !RoadPavementSupportMaterials.isGeneratedStructuralSupport(layer, support.newBlockId)
+                    || !matches(support.newBlockId, lamp.foundation().materialId())) {
                 continue;
             }
 
@@ -72,6 +76,7 @@ public final class RoadLampPlacementPass {
                 result.placementClearancePurposes.remove(pos);
                 result.streetlightBlocks.add(pos);
             }
+            result.acceptedRoadLamps.add(lamp);
             result.streetlightCount++;
         }
         result.roadLampCandidates.clear();

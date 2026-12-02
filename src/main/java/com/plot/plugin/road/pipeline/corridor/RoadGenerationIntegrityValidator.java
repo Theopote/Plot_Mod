@@ -329,7 +329,7 @@ public final class RoadGenerationIntegrityValidator {
             if (!terrain.isChunkLoaded(key.worldX(), key.worldZ())) {
                 continue;
             }
-            if (hasPavementSupport(key, cell, clearance, index, terrain)) {
+            if (hasPavementSupport(key, cell, plan.isBridgeDeckColumn(key), index, terrain)) {
                 continue;
             }
             unsupported++;
@@ -352,7 +352,7 @@ public final class RoadGenerationIntegrityValidator {
             if (!terrain.isChunkLoaded(key.worldX(), key.worldZ())) {
                 continue;
             }
-            if (hasPavementSupport(key, cell, clearance, index, terrain)) {
+            if (hasPavementSupport(key, cell, plan.isBridgeDeckColumn(key), index, terrain)) {
                 continue;
             }
             unsupported++;
@@ -387,14 +387,10 @@ public final class RoadGenerationIntegrityValidator {
             || clearance.mode() == RoadCorridorConstructionMode.SHELTER;
     }
 
-    private static boolean isBridgeMode(ClearanceCell clearance) {
-        return clearance != null && clearance.mode() == RoadCorridorConstructionMode.BRIDGE;
-    }
-
     private static boolean hasPavementSupport(
             ColumnKey key,
             SurfaceCell cell,
-            ClearanceCell clearance,
+            boolean bridgeDeck,
             SolidIndex index,
             TerrainSampler terrain) {
         int belowY = cell.surfaceY() - 1;
@@ -403,7 +399,7 @@ public final class RoadGenerationIntegrityValidator {
             return index.hasStructuralSupport(key, belowY);
         }
         // 桥面板要求本列承重；局部漏板不得被邻列掩盖。
-        if (isBridgeMode(clearance)) {
+        if (bridgeDeck) {
             return false;
         }
         return terrain.isSolidBlock(key.worldX(), belowY, key.worldZ());
@@ -412,14 +408,14 @@ public final class RoadGenerationIntegrityValidator {
     private static boolean hasPavementSupport(
             ColumnKey key,
             SurfaceCell cell,
-            ClearanceCell clearance,
+            boolean bridgeDeck,
             PlacementIndex index,
             TerrainSampler terrain) {
         int belowY = cell.surfaceY() - 1;
         if (index.hasGeneratedOccupant(key, belowY)) {
             return index.hasStructuralSupport(key, belowY);
         }
-        if (isBridgeMode(clearance)) {
+        if (bridgeDeck) {
             return false;
         }
         return terrain.isSolidBlock(key.worldX(), belowY, key.worldZ());

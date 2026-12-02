@@ -18,12 +18,14 @@ import com.plot.plugin.road.solid.RoadSolidModel;
 import com.plot.core.terrain.TerrainSampler;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BridgeStructureGeneratorTest {
@@ -479,6 +481,35 @@ class BridgeStructureGeneratorTest {
             "long bridge pier should thicken by one block along the road axis");
         assertTrue(hasSupportColumn(solids, 24, 51));
         assertTrue(hasSupportColumn(solids, 25, 51));
+    }
+
+    @ParameterizedTest
+    @EnumSource(BridgePierStyle.class)
+    void conflictingHeavyPierIsSkippedAsAGroupButKeepsItsDeckCap(BridgePierStyle style) {
+        var segment = new PathSegment(new Vec2d(0, 0), new Vec2d(60, 0));
+        var heights = new SegmentHeightInfo(segment, 50, 50, 69, 69, 64, 64, 64, 64, 60.0);
+        var crossing = new WaterCrossing(0.0, 0.0, 60.0, 66.0,
+            0.0, 60.0, 60.0, 10.0, 14.0, 68, 68, 69, WaterCrossingStrategy.LONG_BRIDGE);
+        var config = new RoadSystemConfig("bridge-structure");
+        config.setRoadWidth(12);
+        var section = CrossSectionBuildContext.fixed(ResolvedCrossSection.fromConfig(config));
+        // Only the extra heavy-pier disk intersects this zone. Skipping individual
+        // blocks would still leave a disconnected stub above the protected volume.
+        var polygon = List.of(new Vec2d(12.75, -6), new Vec2d(14, -6),
+            new Vec2d(14, 6), new Vec2d(12.75, 6));
+        var grade = new GradeSeparationBuildContext(true, List.of(
+            new GradeSeparationBuildContext.ProtectedUnderpassZone(polygon, 56, 50)));
+        var solids = new RoadSolidModel();
+        BridgeStructureGenerator.generate(TEST_HOST, solids, List.of(RoadConstructionType.BRIDGE),
+            List.of(segment), List.of(heights), section, flatBed(50), 1.0,
+            DesignElevationSource.inactive(), BuildHeightProfile.inactive(), List.of(crossing),
+            grade, BridgeStructureGenerator.DEFAULT_PIER_SPACING_BLOCKS, BridgeStructureGenerator.PIER_MATERIAL, style, 1, 1);
+
+        assertFalse(solids.primitives().stream().anyMatch(p ->
+            p.planPoint().x >= 11 && p.planPoint().x <= 14 && "minecraft:stone_bricks".equals(p.materialId())));
+        assertTrue(solids.primitives().stream().anyMatch(p ->
+            Math.abs(p.planPoint().x - 12) < 1e-6 && p.elevation() == 63 && "minecraft:stone".equals(p.materialId())));
+        assertTrue(hasSupportColumn(solids, 24, 51), "unobstructed next pier must stay complete");
     }
 
     @Test

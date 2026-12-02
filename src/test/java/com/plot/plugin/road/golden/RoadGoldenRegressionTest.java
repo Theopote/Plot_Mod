@@ -1,6 +1,14 @@
 package com.plot.plugin.road.golden;
 
+import com.plot.plugin.road.pipeline.corridor.RoadPavementSupportMaterials;
+import com.plot.plugin.road.solid.RoadSolidLayer;
+import net.minecraft.util.math.BlockPos;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.util.stream.Stream;
@@ -12,6 +20,39 @@ class RoadGoldenRegressionTest {
 
     static Stream<RoadGoldenScenario> goldenCases() {
         return RoadGoldenScenarioFactory.all().stream();
+    }
+
+    @Test
+    void r11RampBearingLayerSurvivesAboveTheLowerRoadHeadroom() {
+        var run = RoadGoldenHarness.run(RoadGoldenScenarioFactory.r11GradeSeparated());
+        var result = run.preview().aggregate();
+        var upperEdges = run.network().getEdges().values().stream()
+            .filter(edge -> edge.getRoadId().equals("ns")).map(edge -> edge.getId()).toList();
+        // The 35 ramp voxels added in this scenario span five blocks across seven
+        // columns. Four rows bear the ramp. The inner three overlap the lower
+        // road with only two blocks between pavements, so its clearance wins.
+        for (int x = -2; x <= 2; x++) {
+            for (int z = -6; z <= 0; z++) {
+                BlockPos bearing = new BlockPos(x, z <= -4 ? 70 : 71, z);
+                var pavement = result.expectedRoadSurfaces.get(bearing.up());
+                assertNotNull(pavement, "missing ramp pavement at " + bearing.up());
+                assertTrue(upperEdges.contains(pavement.roadId()), "ramp pavement must belong to an upper edge");
+                assertEquals(RoadSolidLayer.ROAD, result.placementLayers.get(bearing.up()));
+                var finalRecord = result.placementRecords.get(bearing);
+                assertNotNull(finalRecord, "missing terminal placement at " + bearing);
+                if (z <= -3) {
+                    assertEquals(RoadSolidLayer.BRIDGE, result.placementLayers.get(bearing), "ramp bearing at " + bearing);
+                    assertTrue(RoadPavementSupportMaterials.isGeneratedStructuralSupport(
+                        RoadSolidLayer.BRIDGE, finalRecord.newBlockId));
+                } else {
+                    assertTrue(result.openRoadClearanceTops.getOrDefault(bearing.down(), 0) >= bearing.getY(),
+                        "expected the lower roadway's headroom at " + bearing);
+                    assertEquals(RoadSolidLayer.TUNNEL, result.placementLayers.get(bearing));
+                    assertTrue(RoadPavementSupportMaterials.isAirId(finalRecord.newBlockId),
+                        "bearing voxel must give way to lower clearance at " + bearing);
+                }
+            }
+        }
     }
 
     @ParameterizedTest(name = "{0}")

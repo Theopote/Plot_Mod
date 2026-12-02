@@ -8,6 +8,7 @@ import com.plot.plugin.road.model.section.ResolvedCrossSection;
 import com.plot.plugin.road.pipeline.RoadGenerationPipelineContext;
 import com.plot.plugin.road.pipeline.RoadPathStationSampler;
 import com.plot.plugin.road.pipeline.corridor.ColumnKey;
+import com.plot.plugin.road.pipeline.corridor.ExpectedRoadSurface;
 import com.plot.plugin.road.pipeline.corridor.RoadCorridorConstructionMode;
 import com.plot.plugin.road.pipeline.corridor.SurfaceCell;
 import com.plot.plugin.road.solid.RoadSolidLayer;
@@ -24,7 +25,14 @@ public final class RoadLampPlanner {
     private RoadLampPlanner() {
     }
 
-    public record Candidate(BlockPos support, RoadSolidLayer supportLayer, List<RoadLampCompiler.Voxel> voxels) {
+    public record Candidate(ExpectedRoadSurface foundation, boolean bridgeDeck, List<RoadLampCompiler.Voxel> voxels) {
+        public BlockPos support() {
+            return foundation.position();
+        }
+
+        public RoadSolidLayer supportLayer() {
+            return foundation.layer();
+        }
     }
 
     private record Slot(double station, int side) {
@@ -290,18 +298,12 @@ public final class RoadLampPlanner {
         var junction = ctx.request().junctionCorridor();
         var grade = ctx.request().gradeSeparation();
         var foundationKey = new ColumnKey(column.getX(), column.getZ());
-        // LF03: foundation column local construction mode is authoritative (not whole-segment type).
+        boolean bridgeDeck = ctx.corridorPlan().isBridgeDeckColumn(foundationKey);
         var foundationClearance = ctx.corridorPlan().clearanceCell(foundationKey);
-        if (foundationClearance != null) {
-            var mode = foundationClearance.mode();
-            if (mode == RoadCorridorConstructionMode.TUNNEL
-                    || mode == RoadCorridorConstructionMode.PORTAL
-                    || mode == RoadCorridorConstructionMode.SHELTER) {
-                return null;
-            }
-            if (mode == RoadCorridorConstructionMode.BRIDGE && !placement.bridgeAllowed()) {
-                return null;
-            }
+        if ((bridgeDeck && !placement.bridgeAllowed()) || (foundationClearance != null
+                && foundationClearance.mode() != RoadCorridorConstructionMode.OPEN
+                && foundationClearance.mode() != RoadCorridorConstructionMode.BRIDGE)) {
+            return null;
         }
         for (var voxel : voxels) {
             var pos = voxel.position();
@@ -313,13 +315,6 @@ public final class RoadLampPlanner {
             if (foundationColumn && junction.worldFootprint().clearance().contains(voxelColumn)) {
                 return null;
             }
-            if (foundationColumn) {
-                var clearance = ctx.corridorPlan().clearanceCell(voxelColumn);
-                if (clearance != null && clearance.mode() != RoadCorridorConstructionMode.OPEN
-                        && !(clearance.mode() == RoadCorridorConstructionMode.BRIDGE && placement.bridgeAllowed())) {
-                    return null;
-                }
-            }
             // LFC06: round-grid column representative point (no +0.5 edge bias).
             Vec2d voxelPlan = projection.isValid()
                 ? projection.toCanvas(new Vec2d(pos.getX(), pos.getZ())) : planPoint;
@@ -330,6 +325,13 @@ public final class RoadLampPlanner {
                 return null;
             }
         }
-        return new Candidate(anchor.down(), layer, voxels);
+        var support = anchor.down();
+        var foundation = ctx.result().expectedRoadSurfaces.get(support);
+        if (layer == RoadSolidLayer.MEDIAN) {
+            foundation = new ExpectedRoadSurface(
+                support, host.resolveBlockId(section.medianMaterial), layer, ctx.result().edgeId);
+            ctx.result().recordExpectedRoadSurface(foundation);
+        }
+        return foundation != null ? new Candidate(foundation, bridgeDeck, voxels) : null;
     }
 }

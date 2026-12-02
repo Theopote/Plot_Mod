@@ -13,8 +13,8 @@ import java.util.List;
  * </ul>
  */
 public record GradeSeparationBuildContext(
-        boolean elevatedRoadEdge,
-        List<ProtectedUnderpassZone> protectedZones) {
+        List<ProtectedUnderpassZone> upperZones,
+        List<ProtectedUnderpassZone> lowerZones) {
 
     /**
      * 斜交时上层桥面投影略超出锐角路口多边形；净空上限在保护多边形外再扩一圈裕量，
@@ -32,18 +32,43 @@ public record GradeSeparationBuildContext(
         }
     }
 
-    public static final GradeSeparationBuildContext NONE = new GradeSeparationBuildContext(false, List.of());
+    public static final GradeSeparationBuildContext NONE = new GradeSeparationBuildContext(List.of(), List.of());
+
+    public GradeSeparationBuildContext(boolean elevatedRoadEdge, List<ProtectedUnderpassZone> zones) {
+        this(elevatedRoadEdge ? zones : List.of(), elevatedRoadEdge ? List.of() : zones);
+    }
 
     public GradeSeparationBuildContext {
-        protectedZones = protectedZones != null ? List.copyOf(protectedZones) : List.of();
+        upperZones = upperZones != null ? List.copyOf(upperZones) : List.of();
+        lowerZones = lowerZones != null ? List.copyOf(lowerZones) : List.of();
+    }
+
+    public boolean elevatedRoadEdge() {
+        return !upperZones.isEmpty();
+    }
+
+    public boolean elevatedApproachAt(Vec2d planPoint) {
+        return elevatedRoadEdge() && maxOpenClearTopY(planPoint) == null;
+    }
+
+    public boolean blocksLowerApproachDeckSupport(Vec2d planPoint, int y) {
+        if (planPoint == null) {
+            return false;
+        }
+        for (var zone : lowerZones) {
+            if (y < zone.floorY() && RoadGeometryUtils.pointInPolygon(planPoint, zone.polygon())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Excavation may clear the gap; fill must preserve the whole underpass volume. */
     public boolean protectsClearance(Vec2d planPoint, int y) {
-        if (!elevatedRoadEdge || planPoint == null) {
+        if (planPoint == null) {
             return false;
         }
-        for (var zone : protectedZones) {
+        for (var zone : upperZones) {
             if (y <= zone.surfaceY() && RoadGeometryUtils.pointInPolygon(planPoint, zone.polygon())) {
                 return true;
             }
@@ -52,10 +77,10 @@ public record GradeSeparationBuildContext(
     }
 
     public boolean protects(Vec2d planPoint, int y) {
-        if (!elevatedRoadEdge || planPoint == null || protectedZones.isEmpty()) {
+        if (planPoint == null) {
             return false;
         }
-        for (ProtectedUnderpassZone zone : protectedZones) {
+        for (ProtectedUnderpassZone zone : upperZones) {
             if (y <= zone.floorY() && RoadGeometryUtils.pointInPolygon(planPoint, zone.polygon())) {
                 return true;
             }
@@ -72,11 +97,11 @@ public record GradeSeparationBuildContext(
      * columns on a long lower edge are unaffected.
      */
     public Integer maxOpenClearTopY(Vec2d planPoint) {
-        if (elevatedRoadEdge || protectedZones.isEmpty() || planPoint == null) {
+        if (planPoint == null) {
             return null;
         }
         Integer max = null;
-        for (ProtectedUnderpassZone zone : protectedZones) {
+        for (ProtectedUnderpassZone zone : lowerZones) {
             if (!isWithinDeckCapInfluence(planPoint, zone.polygon(), DECK_CAP_PLAN_MARGIN_BLOCKS)) {
                 continue;
             }

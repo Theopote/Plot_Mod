@@ -36,18 +36,14 @@ public final class GradeSeparationBuildContextFactory {
             elevatedRoadIdResolver, elevatedZones);
         collectElevatedZone(network, edge, network.getNode(edge.getEndNodeId()), networkNodeElevations, config,
             elevatedRoadIdResolver, elevatedZones);
-        if (!elevatedZones.isEmpty()) {
-            return new GradeSeparationBuildContext(true, elevatedZones);
-        }
         List<GradeSeparationBuildContext.ProtectedUnderpassZone> lowerZones = new ArrayList<>();
         collectLowerZone(network, edge, network.getNode(edge.getStartNodeId()), networkNodeElevations, config,
             elevatedRoadIdResolver, lowerZones);
         collectLowerZone(network, edge, network.getNode(edge.getEndNodeId()), networkNodeElevations, config,
             elevatedRoadIdResolver, lowerZones);
-        if (!lowerZones.isEmpty()) {
-            return new GradeSeparationBuildContext(false, lowerZones);
-        }
-        return GradeSeparationBuildContext.NONE;
+        return elevatedZones.isEmpty() && lowerZones.isEmpty()
+            ? GradeSeparationBuildContext.NONE
+            : new GradeSeparationBuildContext(elevatedZones, lowerZones);
     }
 
     @FunctionalInterface

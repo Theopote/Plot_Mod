@@ -564,7 +564,7 @@ public final class BridgeStructureGenerator {
                 solids, wallCenter, leftNormal, widthBlocks, deckY, terrain, pierBlockId, unitsPerBlock,
                 gradeSeparation);
             placeDeckSlab(
-                solids, wallCenter, leftNormal, widthBlocks, deckY - 1, deckSlabBlockId, unitsPerBlock);
+                solids, wallCenter, leftNormal, widthBlocks, deckY - 1, deckSlabBlockId, unitsPerBlock, gradeSeparation);
         }
     }
 
@@ -609,70 +609,23 @@ public final class BridgeStructureGenerator {
             ? leftNormal.normalize()
             : new Vec2d(0, 1);
         Vec2d forward = segmentForward(segment);
-        if (style == BridgePierStyle.DOUBLE) {
-            int[] centers = RoadDimensionUtils.doublePierCenters(offset, diameter);
-            placePierFootprint(
-                solids, center, normal, centers[0], diameter, deckY, terrain, pierBlockId, heavyPier,
-                forward, scale, gradeSeparation);
-            placePierFootprint(
-                solids, center, normal, centers[1], diameter, deckY, terrain, pierBlockId, heavyPier,
-                forward, scale, gradeSeparation);
-        } else {
-            placePierFootprint(
-                solids, center, normal, 0, diameter, deckY, terrain, pierBlockId, heavyPier,
-                forward, scale, gradeSeparation);
+        Set<Vec2d> footprint = new LinkedHashSet<>();
+        int[] centers = style == BridgePierStyle.DOUBLE
+            ? RoadDimensionUtils.doublePierCenters(offset, diameter) : new int[]{0};
+        for (int lateralCenter : centers) {
+            for (int[] cell : RoadDimensionUtils.pierCylinderDiskOffsets(diameter)) {
+                Vec2d point = center.add(normal.multiply((lateralCenter + cell[0]) * scale))
+                    .add(forward.multiply(cell[1] * scale));
+                footprint.add(point);
+                if (heavyPier) {
+                    footprint.add(point.add(forward.multiply(scale)));
+                }
+            }
         }
+        fillPierFootprint(solids, footprint, deckY, terrain, pierBlockId, gradeSeparation);
         int deckWidthBlocks = RoadCorridorWidth.bridgeDeckWidthBlocks(crossSection);
         placeDeckSlab(
-            solids, center, leftNormal, deckWidthBlocks, deckY - 1, deckSlabBlockId, unitsPerBlock);
-    }
-
-    private static void placePierFootprint(
-            RoadSolidModel solids,
-            Vec2d center,
-            Vec2d normal,
-            int centerLateralOffset,
-            int diameterBlocks,
-            int deckY,
-            TerrainSampler terrain,
-            String pierBlockId,
-            boolean heavyPier,
-            Vec2d forward,
-            double scale,
-            GradeSeparationBuildContext gradeSeparation) {
-        // 圆柱截面：横向 × 沿路近似圆盘，不再只铺成横向薄片。
-        placePierCylinderDisk(
-            solids, center, normal, forward, centerLateralOffset, diameterBlocks, 0,
-            deckY, terrain, pierBlockId, scale, gradeSeparation);
-        if (heavyPier) {
-            // 长桥加固：再沿路线方向叠一圈圆柱。
-            placePierCylinderDisk(
-                solids, center, normal, forward, centerLateralOffset, diameterBlocks, 1,
-                deckY, terrain, pierBlockId, scale, gradeSeparation);
-        }
-    }
-
-    private static void placePierCylinderDisk(
-            RoadSolidModel solids,
-            Vec2d center,
-            Vec2d normal,
-            Vec2d forward,
-            int centerLateralOffset,
-            int diameterBlocks,
-            int alongRoadShift,
-            int deckY,
-            TerrainSampler terrain,
-            String pierBlockId,
-            double scale,
-            GradeSeparationBuildContext gradeSeparation) {
-        for (int[] cell : RoadDimensionUtils.pierCylinderDiskOffsets(diameterBlocks)) {
-            int lateral = centerLateralOffset + cell[0];
-            int along = cell[1] + alongRoadShift;
-            Vec2d columnCenter = center
-                .add(normal.multiply(lateral * scale))
-                .add(forward.multiply(along * scale));
-            fillPierColumn(solids, columnCenter, deckY, terrain, pierBlockId, gradeSeparation);
-        }
+            solids, center, leftNormal, deckWidthBlocks, deckY - 1, deckSlabBlockId, unitsPerBlock, gradeSeparation);
     }
 
     private static void placeDeckSlab(
@@ -682,15 +635,13 @@ public final class BridgeStructureGenerator {
             int widthBlocks,
             int elevation,
             String blockId,
-            double unitsPerBlock) {
-        solids.addLateralStrip(
-            center,
-            leftNormal,
-            Math.max(1, widthBlocks),
-            elevation,
-            RoadSolidLayer.BRIDGE,
-            blockId,
-            unitsPerBlock);
+            double unitsPerBlock,
+            GradeSeparationBuildContext gradeSeparation) {
+        for (Vec2d point : lateralFootprint(center, leftNormal, Math.max(1, widthBlocks), unitsPerBlock)) {
+            if (!gradeSeparation.blocksLowerApproachDeckSupport(point, elevation)) {
+                solids.add(point, elevation, RoadSolidLayer.BRIDGE, blockId);
+            }
+        }
     }
 
     private static Vec2d segmentForward(PathSegment segment) {
@@ -698,25 +649,33 @@ public final class BridgeStructureGenerator {
         return delta.lengthSquared() > EPSILON ? delta.normalize() : new Vec2d(1, 0);
     }
 
-    private static void fillPierColumn(
+    private static void fillPierFootprint(
             RoadSolidModel solids,
-            Vec2d canvasPos,
+            Collection<Vec2d> footprint,
             int deckY,
             TerrainSampler terrain,
             String blockId,
             GradeSeparationBuildContext gradeSeparation) {
-        int groundY = terrain.sampleSurfaceY(canvasPos);
-        for (int y = groundY + 1; y < deckY; y++) {
-            if (gradeSeparation != null
-                    && (gradeSeparation.protects(canvasPos, y)
-                        || gradeSeparation.protects(
-                            new com.plot.api.geometry.Vec2d(
-                                Math.floor(canvasPos.x) + 0.5,
-                                Math.floor(canvasPos.y) + 0.5),
-                            y))) {
+        Map<Vec2d, Integer> bases = new LinkedHashMap<>();
+        for (Vec2d point : footprint) {
+            int firstY = terrain.sampleSurfaceY(point) + 1;
+            if (firstY >= deckY) {
                 continue;
             }
-            solids.add(canvasPos, y, RoadSolidLayer.BRIDGE, blockId);
+            // The protected volume extends downward, so the bottom voxel is sufficient
+            // to reject a column. Commit only once the entire pier group fits.
+            Vec2d sample = new Vec2d(Math.floor(point.x) + 0.5, Math.floor(point.y) + 0.5);
+            if (gradeSeparation != null
+                    && (gradeSeparation.protects(point, firstY) || gradeSeparation.protects(sample, firstY)
+                        || gradeSeparation.blocksLowerApproachDeckSupport(point, firstY))) {
+                return;
+            }
+            bases.put(point, firstY);
+        }
+        for (var column : bases.entrySet()) {
+            for (int y = column.getValue(); y < deckY; y++) {
+                solids.add(column.getKey(), y, RoadSolidLayer.BRIDGE, blockId);
+            }
         }
     }
 
@@ -730,16 +689,23 @@ public final class BridgeStructureGenerator {
             String blockId,
             double unitsPerBlock,
             GradeSeparationBuildContext gradeSeparation) {
+        fillPierFootprint(solids, lateralFootprint(center, leftNormal, widthBlocks, unitsPerBlock),
+            deckY, terrain, blockId, gradeSeparation);
+    }
+
+    private static List<Vec2d> lateralFootprint(
+            Vec2d center, Vec2d leftNormal, int widthBlocks, double unitsPerBlock) {
         double scale = unitsPerBlock > EPSILON ? unitsPerBlock : 1.0;
         Vec2d normal = leftNormal.lengthSquared() > EPSILON
             ? leftNormal.normalize()
             : new Vec2d(0, 1);
         int minOffset = RoadDimensionUtils.minLateralOffset(widthBlocks);
         int maxOffset = RoadDimensionUtils.maxLateralOffset(widthBlocks);
+        List<Vec2d> footprint = new ArrayList<>();
         for (int lateral = minOffset; lateral <= maxOffset; lateral++) {
-            Vec2d planPoint = center.add(normal.multiply(lateral * scale));
-            fillPierColumn(solids, planPoint, deckY, terrain, blockId, gradeSeparation);
+            footprint.add(center.add(normal.multiply(lateral * scale)));
         }
+        return footprint;
     }
 
     public static StationLocation locateStationOnPath(

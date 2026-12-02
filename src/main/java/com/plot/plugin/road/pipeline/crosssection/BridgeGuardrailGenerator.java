@@ -2,6 +2,7 @@ package com.plot.plugin.road.pipeline.crosssection;
 
 import com.plot.api.geometry.Vec2d;
 import com.plot.plugin.road.RoadConstructionType;
+import com.plot.plugin.road.RoadDimensionUtils;
 import com.plot.plugin.road.RoadParameterLimits;
 import com.plot.plugin.road.geometry.RoadCorridorWidth;
 import com.plot.plugin.road.model.section.ResolvedCrossSection;
@@ -9,10 +10,9 @@ import com.plot.plugin.road.pipeline.CrossSectionBuildContext;
 import com.plot.plugin.road.pipeline.RoadPathStationSampler;
 import com.plot.plugin.road.pipeline.construction.RoadConstructionClassifier;
 import com.plot.plugin.road.pipeline.construction.WaterCrossingConstructionResolver;
-import com.plot.plugin.road.pipeline.corridor.ClearanceCell;
 import com.plot.plugin.road.pipeline.corridor.ColumnKey;
-import com.plot.plugin.road.pipeline.corridor.RoadCorridorConstructionMode;
 import com.plot.plugin.road.pipeline.corridor.RoadCorridorPlan;
+import com.plot.plugin.road.pipeline.corridor.RoadPavementSupportMaterials;
 import com.plot.plugin.road.pipeline.corridor.SurfaceCell;
 import com.plot.plugin.road.pipeline.geometry.PathSegment;
 import com.plot.plugin.road.pipeline.profile.BuildHeightProfile;
@@ -23,7 +23,10 @@ import com.plot.plugin.road.solid.RoadSolidLayer;
 import com.plot.plugin.road.solid.RoadSolidModel;
 import net.minecraft.util.math.BlockPos;
 
+import java.util.ArrayDeque;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Places simple bridge guardrails along bridge deck edges (Minecraft fence style).
@@ -120,7 +123,9 @@ public final class BridgeGuardrailGenerator {
             String guardrailMaterial,
             int guardrailHeightBlocks,
             RoadCorridorPlan corridorPlan) {
-        if (constructionTypes.stream().noneMatch(RoadConstructionType::isBridgeFamily)) {
+        boolean hasDeck = corridorPlan != null ? corridorPlan.hasBridgeDeckColumns()
+            : constructionTypes.stream().anyMatch(RoadConstructionType::isBridgeFamily);
+        if (!hasDeck) {
             return;
         }
         String blockId = host.resolveBlockId(
@@ -129,6 +134,8 @@ public final class BridgeGuardrailGenerator {
                 : guardrailMaterial);
         int height = RoadParameterLimits.clampBridgeGuardrailHeightBlocks(guardrailHeightBlocks);
         double scale = unitsPerBlock > 1e-9 ? unitsPerBlock : 1.0;
+        var left = new RailSide(corridorPlan, solids, height, blockId);
+        var right = new RailSide(corridorPlan, solids, height, blockId);
         // GMA03: force-sample STEP/SMOOTH events like the corridor builder.
         RoadPathStationSampler.forEachLocated(
             segments,
@@ -143,147 +150,155 @@ public final class BridgeGuardrailGenerator {
             false,
             crossSections.mandatoryGeometryLocals(),
             (center, leftNormal, designY, chainage, segmentIndex, geometryLocal) -> {
-                if (!RoadConstructionClassifier.constructionTypeAt(
-                        constructionTypes, segmentIndex).isBridgeFamily()) {
+                boolean bridgeStation = RoadConstructionClassifier.constructionTypeAt(
+                    constructionTypes, segmentIndex).isBridgeFamily();
+                if ((corridorPlan == null && !bridgeStation)
+                        || (corridorPlan != null && !corridorPlan.isBridgeDeckColumn(column(host.canvasToBlockPos(center))))
+                        || !WaterCrossingConstructionResolver.isBridgeDeckStation(
+                            profileWaterCrossings, geometryLocal / scale)) {
+                    left.reset();
+                    right.reset();
                     return;
                 }
-                double worldStation = geometryLocal / scale;
-                if (!WaterCrossingConstructionResolver.isBridgeDeckStation(
-                        profileWaterCrossings, worldStation)) {
-                    return;
-                }
-                ResolvedCrossSection crossSection = crossSections.resolve(chainage);
-                placeGuardrails(
-                    host,
-                    solids,
-                    center,
-                    leftNormal,
-                    designY,
-                    crossSection,
-                    blockId,
-                    scale,
-                    height,
-                    corridorPlan);
+                ResolvedCrossSection section = crossSections.resolve(chainage);
+                int width = RoadCorridorWidth.bridgeDeckWidthBlocks(section);
+                Vec2d normal = leftNormal.lengthSquared() > 1e-12
+                    ? leftNormal.normalize() : new Vec2d(0, 1);
+                left.accept(findEdge(host, center, normal, designY, scale, corridorPlan,
+                    RoadDimensionUtils.maxLateralOffset(width)));
+                right.accept(findEdge(host, center, normal.multiply(-1), designY, scale, corridorPlan,
+                    Math.abs(RoadDimensionUtils.minLateralOffset(width))));
             });
     }
 
-    private static void placeGuardrails(
-            Host host,
-            RoadSolidModel solids,
-            Vec2d center,
-            Vec2d leftNormal,
-            int designDeckY,
-            ResolvedCrossSection crossSection,
-            String blockId,
-            double scale,
-            int heightBlocks,
-            RoadCorridorPlan corridorPlan) {
-        Vec2d normal = leftNormal.lengthSquared() > 1e-12
-            ? leftNormal.normalize()
-            : new Vec2d(0, 1);
-        int deckWidth = RoadCorridorWidth.bridgeDeckWidthBlocks(crossSection);
-        int maxLat = com.plot.plugin.road.RoadDimensionUtils.maxLateralOffset(deckWidth);
-        int minLat = com.plot.plugin.road.RoadDimensionUtils.minLateralOffset(deckWidth);
-        if (maxLat < minLat) {
-            return;
-        }
-        int searchPad = 2;
-        // GMA02: walk each side's local normal from the centerline and stop on the last hard
-        // bridge-deck column. Path sampling remains the candidate source; the mask supplies edge.
-        placeRayEdgeGuardrail(
-            host, solids, center, normal, maxLat, maxLat + searchPad,
-            designDeckY, heightBlocks, blockId, scale, corridorPlan);
-        placeRayEdgeGuardrail(
-            host, solids, center, normal.multiply(-1), Math.abs(minLat), Math.abs(minLat) + searchPad,
-            designDeckY, heightBlocks, blockId, scale, corridorPlan);
-    }
+    private record Edge(ColumnKey column, Vec2d point, int y, Vec2d outward) {}
 
-    private static void placeRayEdgeGuardrail(
-            Host host,
-            RoadSolidModel solids,
-            Vec2d center,
-            Vec2d outwardNormal,
-            int fallbackOuterSteps,
-            int searchSteps,
-            int designDeckY,
-            int heightBlocks,
-            String blockId,
-            double scale,
-            RoadCorridorPlan corridorPlan) {
-        Vec2d outward = outwardNormal.lengthSquared() > 1e-12
-            ? outwardNormal.normalize()
-            : new Vec2d(0, 1);
-        if (corridorPlan == null || corridorPlan.surfaceMask() == null) {
-            // Unit harness without corridor evidence: fall back to signed outer laterals.
-            Vec2d fallback = center.add(outward.multiply(Math.max(0, fallbackOuterSteps) * scale));
-            stackGuardrail(solids, fallback, designDeckY, heightBlocks, blockId);
-            return;
+    private static Edge findEdge(
+            Host host, Vec2d center, Vec2d outward, int designY, double scale,
+            RoadCorridorPlan plan, int outerSteps) {
+        if (plan == null) {
+            return new Edge(null, center.add(outward.multiply(outerSteps * scale)), designY, outward);
         }
-        Vec2d lastEdge = null;
-        int lastY = Integer.MIN_VALUE;
-        DeckRayOutcome leave = DeckRayOutcome.STILL_ON_DECK;
-        for (int step = 0; step <= searchSteps; step++) {
+        ColumnKey origin = column(host.canvasToBlockPos(center));
+        ColumnKey outside = column(host.canvasToBlockPos(center.add(outward.multiply(8 * scale))));
+        Vec2d worldOutward = new Vec2d(outside.worldX() - origin.worldX(), outside.worldZ() - origin.worldZ());
+        Edge last = null;
+        for (int step = 0; step <= outerSteps + 2; step++) {
             Vec2d point = center.add(outward.multiply(step * scale));
-            BlockPos column = host.canvasToBlockPos(point);
-            ColumnKey key = new ColumnKey(column.getX(), column.getZ());
-            SurfaceCell cell = corridorPlan.surfaceMask().get(key);
-            ClearanceCell clearance = corridorPlan.clearanceCell(key);
-            DeckColumnKind kind = classifyDeckColumn(cell, clearance, designDeckY);
-            if (kind == DeckColumnKind.VALID_DECK) {
-                lastEdge = point;
-                lastY = cell.surfaceY();
-                continue;
+            ColumnKey key = column(host.canvasToBlockPos(point));
+            SurfaceCell cell = plan.surfaceMask().get(key);
+            if (cell == null) {
+                return last;
             }
-            if (lastEdge != null) {
-                // GMC04: only empty outside counts as a true side edge; foreign modes skip.
-                leave = kind == DeckColumnKind.EMPTY_OUTSIDE
-                    ? DeckRayOutcome.LEFT_EMPTY
-                    : DeckRayOutcome.HIT_FOREIGN;
-                break;
+            if (!isSupportedDeck(plan, key, cell) || Math.abs(cell.surfaceY() - designY) > 1) {
+                return null;
             }
-            // Do not leap across empty/foreign pavement before the first hit on this ray.
-            if (step > 0) {
-                leave = DeckRayOutcome.HIT_FOREIGN;
-                break;
-            }
+            last = new Edge(key, cell.planPoint(), cell.surfaceY(), worldOutward);
         }
-        if (leave != DeckRayOutcome.LEFT_EMPTY || lastEdge == null || lastY == Integer.MIN_VALUE) {
-            return;
-        }
-        stackGuardrail(solids, lastEdge, lastY, heightBlocks, blockId);
+        return null;
     }
 
-    /** Ray leave outcome after leaving the last confirmed deck column. */
-    private enum DeckRayOutcome {
-        STILL_ON_DECK,
-        LEFT_EMPTY,
-        HIT_FOREIGN
+    private static ColumnKey column(BlockPos pos) {
+        return new ColumnKey(pos.getX(), pos.getZ());
     }
 
-    private enum DeckColumnKind {
-        VALID_DECK,
-        EMPTY_OUTSIDE,
-        FOREIGN
+    private static boolean isSupportedDeck(RoadCorridorPlan plan, ColumnKey key, SurfaceCell cell) {
+        return cell != null && plan.isBridgeDeckColumn(key) && isHardDeckLayer(cell.layer())
+            && RoadPavementSupportMaterials.isGeneratedStructuralSupport(cell.layer(), cell.materialId());
     }
 
-    /**
-     * GMC04: hard BRIDGE pavement near design deck Y is valid; bare empty is a true leave;
-     * OPEN / wrong-Y hard pavement / other modes are foreign (do not treat as deck edge).
-     */
-    private static DeckColumnKind classifyDeckColumn(
-            SurfaceCell cell,
-            ClearanceCell clearance,
-            int designDeckY) {
-        if (cell == null || !isHardDeckLayer(cell.layer())) {
-            return DeckColumnKind.EMPTY_OUTSIDE;
+    /** Connect consecutive rays on one side using the rasterized outline, including width steps. */
+    private static final class RailSide {
+        private static final int[][] NEIGHBORS = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        private static final int OUTLINE_SEARCH_MARGIN = 4;
+
+        private final RoadCorridorPlan plan;
+        private final RoadSolidModel solids;
+        private final int height;
+        private final String material;
+        private Edge previous;
+        private int missedRays;
+
+        private RailSide(RoadCorridorPlan plan, RoadSolidModel solids, int height, String material) {
+            this.plan = plan;
+            this.solids = solids;
+            this.height = height;
+            this.material = material;
         }
-        if (clearance != null && clearance.mode() != RoadCorridorConstructionMode.BRIDGE) {
-            return DeckColumnKind.FOREIGN;
+
+        private void reset() {
+            previous = null;
+            missedRays = 0;
         }
-        if (Math.abs(cell.surfaceY() - designDeckY) > 1) {
-            return DeckColumnKind.FOREIGN;
+
+        private void accept(Edge edge) {
+            if (edge == null) {
+                // A raster corner can hide the rim from a few consecutive rays while
+                // the deck under the centerline remains continuous.
+                if (++missedRays > 3) {
+                    reset();
+                }
+                return;
+            }
+            if (previous != null && edge.column() != null && !edge.column().equals(previous.column())) {
+                connect(previous, edge);
+            }
+            stackGuardrail(solids, edge.point(), edge.y(), height, material);
+            previous = edge;
+            missedRays = 0;
         }
-        return DeckColumnKind.VALID_DECK;
+
+        private void connect(Edge start, Edge end) {
+            ColumnKey first = start.column();
+            ColumnKey last = end.column();
+            int minX = Math.min(first.worldX(), last.worldX()) - OUTLINE_SEARCH_MARGIN;
+            int maxX = Math.max(first.worldX(), last.worldX()) + OUTLINE_SEARCH_MARGIN;
+            int minZ = Math.min(first.worldZ(), last.worldZ()) - OUTLINE_SEARCH_MARGIN;
+            int maxZ = Math.max(first.worldZ(), last.worldZ()) + OUTLINE_SEARCH_MARGIN;
+            Vec2d outward = start.outward().add(end.outward());
+            var queue = new ArrayDeque<ColumnKey>();
+            Map<ColumnKey, ColumnKey> previousColumn = new HashMap<>();
+            queue.add(first);
+            previousColumn.put(first, first);
+            while (!queue.isEmpty()) {
+                ColumnKey from = queue.remove();
+                if (from.equals(last)) {
+                    for (ColumnKey key = previousColumn.get(last); !key.equals(first); key = previousColumn.get(key)) {
+                        SurfaceCell cell = plan.surfaceMask().get(key);
+                        stackGuardrail(solids, cell.planPoint(), cell.surfaceY(), height, material);
+                    }
+                    return;
+                }
+                int y = plan.surfaceMask().get(from).surfaceY();
+                for (int[] step : NEIGHBORS) {
+                    int x = from.worldX() + step[0];
+                    int z = from.worldZ() + step[1];
+                    if (x < minX || x > maxX || z < minZ || z > maxZ) {
+                        continue;
+                    }
+                    ColumnKey key = new ColumnKey(x, z);
+                    SurfaceCell cell = plan.surfaceMask().get(key);
+                    if (!previousColumn.containsKey(key) && isSupportedDeck(plan, key, cell)
+                            && Math.abs(cell.surfaceY() - y) <= 1
+                            && (key.equals(last) || isSideBoundary(key, outward))) {
+                        previousColumn.put(key, from);
+                        queue.add(key);
+                    }
+                }
+            }
+        }
+
+        private boolean isSideBoundary(ColumnKey key, Vec2d outward) {
+            for (int dx = -1; dx <= 1; dx++) {
+                for (int dz = -1; dz <= 1; dz++) {
+                    if ((dx != 0 || dz != 0) && dx * outward.x + dz * outward.y >= 0
+                            && plan.surfaceMask().get(new ColumnKey(key.worldX() + dx, key.worldZ() + dz)) == null) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
     }
 
     private static void stackGuardrail(

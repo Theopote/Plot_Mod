@@ -2,6 +2,7 @@ package com.plot.plugin.road.pipeline.crosssection;
 
 import com.plot.api.geometry.Vec2d;
 import com.plot.plugin.road.RoadConstructionType;
+import com.plot.plugin.road.RoadGeometryUtils;
 import com.plot.plugin.road.model.section.ResolvedCrossSection;
 import com.plot.plugin.road.pipeline.CrossSectionBuildContext;
 import com.plot.plugin.road.pipeline.RoadEdgeBuildMetrics;
@@ -12,6 +13,7 @@ import com.plot.plugin.road.pipeline.corridor.ClearanceCell;
 import com.plot.plugin.road.pipeline.corridor.ColumnKey;
 import com.plot.plugin.road.pipeline.corridor.GradeSeparationBuildContext;
 import com.plot.plugin.road.pipeline.corridor.JunctionCorridorBuildContext;
+import com.plot.plugin.road.pipeline.corridor.JunctionTerrainClearance;
 import com.plot.plugin.road.pipeline.corridor.RoadCorridorConstructionMode;
 import com.plot.plugin.road.pipeline.corridor.RoadCorridorPlan;
 import com.plot.plugin.road.pipeline.corridor.SurfaceCell;
@@ -26,7 +28,9 @@ import com.plot.plugin.road.solid.RoadSolidModel;
 import com.plot.core.terrain.TerrainSampler;
 import net.minecraft.util.math.BlockPos;
 
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Builds cross-section layers not covered by {@link com.plot.plugin.road.pipeline.corridor.RoadCorridorPlanBuilder}:
@@ -226,8 +230,8 @@ public final class RoadCrossSectionBuilder {
             return;
         }
         String bridgeStructureBlockId = host.resolveBlockId(BridgeStructureGenerator.DECK_SLAB_MATERIAL);
-        boolean elevatedDeckEdge = gradeSeparation != null && gradeSeparation.elevatedRoadEdge();
         int bridgeThreshold = host.bridgeThreshold();
+        Set<ColumnKey> deckColumns = new HashSet<>();
         for (var entry : corridorPlan.surfaceMask().entries()) {
             SurfaceCell surface = entry.getValue();
             if (surface == null || !isHardDeckSurface(surface.layer())) {
@@ -237,6 +241,7 @@ public final class RoadCrossSectionBuilder {
             Vec2d planPoint = surface.planPoint();
             int surfaceY = surface.surfaceY();
             int groundY = terrain.sampleSurfaceY(planPoint);
+            boolean elevatedDeckEdge = gradeSeparation != null && gradeSeparation.elevatedApproachAt(planPoint);
             if (!needsBridgeDeckUnderlay(
                     clearance, elevatedDeckEdge, surfaceY, groundY, bridgeThreshold)) {
                 continue;
@@ -248,58 +253,32 @@ public final class RoadCrossSectionBuilder {
             if (intrudesUnderpassBelowDeckSupport(gradeSeparation, planPoint, surfaceY, underlayY)) {
                 continue;
             }
-            if (!shouldPlaceDeckUnderlay(surfaceY, groundY)) {
-                continue;
-            }
+            deckColumns.add(entry.getKey());
             solids.add(planPoint, underlayY, RoadSolidLayer.BRIDGE, bridgeStructureBlockId);
         }
+        corridorPlan.setBridgeDeckColumns(deckColumns);
     }
 
-    /**
-     * Blocks underlays that would sit in reserved underpass clearance.
-     * <p>
-     * Contract matches {@code RoadSurfacePlacementPass}: for a near-elevated surface
-     * ({@code |surfaceY - zone.floorY| <= 1}), support and clearance are keyed off the
-     * <em>actual</em> local deck Y ({@code clearTo = surfaceY - SUPPORT_DEPTH - 1}).
-     * Own elevated-edge pavement always uses local {@code surfaceY} (ramps inside the
-     * underpass polygon must still receive a bearing slab). Foreign surfaces on
-     * non-elevated edges still use {@code zone.floorY} as authority.
-     */
+    /** The upper approach may use its local bearing band. A lower approach has no such permit. */
     static boolean intrudesUnderpassBelowDeckSupport(
             GradeSeparationBuildContext gradeSeparation,
             Vec2d planPoint,
             int surfaceY,
             int underlayY) {
-        if (gradeSeparation == null || planPoint == null || gradeSeparation.protectedZones().isEmpty()) {
+        if (gradeSeparation == null || planPoint == null) {
             return false;
         }
-        int supportDepth =
-            com.plot.plugin.road.pipeline.corridor.JunctionTerrainClearance.ELEVATED_DECK_SUPPORT_DEPTH;
-        boolean elevatedOwnEdge = gradeSeparation.elevatedRoadEdge();
-        boolean intrudesAnyZone = false;
-        for (GradeSeparationBuildContext.ProtectedUnderpassZone zone : gradeSeparation.protectedZones()) {
-            if (!com.plot.plugin.road.RoadGeometryUtils.pointInPolygon(planPoint, zone.polygon())) {
-                continue;
-            }
-            int elevatedAuthorityY = zone.floorY();
-            boolean nearElevatedSurface = Math.abs(surfaceY - elevatedAuthorityY) <= 1;
-            if (elevatedOwnEdge || nearElevatedSurface) {
-                // Actual deck authority — same as final seal/clear using elevatedPavementY.
-                int supportBottom = surfaceY - supportDepth;
-                if (underlayY >= supportBottom && underlayY < surfaceY) {
-                    continue; // necessary support for this local deck
-                }
-                if (underlayY < supportBottom) {
-                    intrudesAnyZone = true;
-                }
-                continue;
-            }
-            // Foreign pavement inside the protected polygon — keep zone.floorY clearance.
-            if (underlayY < elevatedAuthorityY) {
-                intrudesAnyZone = true;
+        if (gradeSeparation.blocksLowerApproachDeckSupport(planPoint, underlayY)) {
+            return true;
+        }
+        int supportBottom = surfaceY - JunctionTerrainClearance.ELEVATED_DECK_SUPPORT_DEPTH;
+        for (var zone : gradeSeparation.upperZones()) {
+            if (RoadGeometryUtils.pointInPolygon(planPoint, zone.polygon())
+                    && underlayY < supportBottom) {
+                return true;
             }
         }
-        return intrudesAnyZone;
+        return false;
     }
 
     private static boolean isHardDeckSurface(RoadSolidLayer layer) {
@@ -337,18 +316,6 @@ public final class RoadCrossSectionBuilder {
         }
         // Elevated edges disable open fill — still need a continuous deck slab under hard pavement.
         return elevatedDeckEdge;
-    }
-
-    /**
-     * 桥段已判定为桥时铺桥面板（含 1 格空隙、同标高桥台与切入岸坡的桥台）。
-     * BRIDGE 支撑校验不认原地形，岸坡桥台也必须有本次生成的承重层。
-     */
-    static boolean shouldPlaceDeckUnderlay(int targetY, int groundY) {
-        // Signature keeps (targetY, groundY) for call-site readability. Once
-        // needsBridgeDeckUnderlay already qualified the column, cut abutments
-        // (groundY > targetY) still need a generated slab — BRIDGE integrity
-        // rejects terrain fallback.
-        return true;
     }
 
     private static void generateMedianBlocks(
