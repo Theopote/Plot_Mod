@@ -52,9 +52,9 @@ public final class RoadGoldenExpectations {
     public static final RoadGoldenMetrics R10 = new RoadGoldenMetrics(
         217, 0, 0, 0, 283, 0, 0, 0, 0, 500, 1, 0, List.of());
 
-    // GMB02：保留 surfaceMask 驱动；必要桥面承重层不再被 protects() 误杀。
+    // GMB02 + elevated-ramp underlay: own-edge ramps seat local bearing slabs (212/677).
     public static final RoadGoldenMetrics R11 = new RoadGoldenMetrics(
-        420, 0, 0, 0, 177, 0, 0, 0, 0, 647, 1, 0, List.of());
+        420, 0, 0, 0, 212, 0, 0, 0, 0, 677, 1, 0, List.of());
 
     public static final RoadGoldenMetrics R12 = new RoadGoldenMetrics(
         370, 0, 0, 0, 0, 0, 0, 0, 0, 334, 0, 0, List.of());
