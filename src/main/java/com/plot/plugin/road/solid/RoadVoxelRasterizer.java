@@ -257,8 +257,10 @@ public final class RoadVoxelRasterizer {
             result.recordPlacementOverride(pos, projectionHandler.getBlockIdAt(pos), blockId);
             result.placementLayers.put(pos, primitive.layer());
             result.placementMaterialPriorities.put(pos, primitive.materialPriority());
+            // Junction plaza is a shared footprint: empty roadId is the carrier id used by
+            // junction overlay permits (""), not whatever edgeId lingered on the aggregate.
             result.recordExpectedRoadSurface(new ExpectedRoadSurface(
-                pos, blockId, primitive.layer(), result.edgeId != null ? result.edgeId : ""));
+                pos, blockId, primitive.layer(), ""));
             // 广场面层取代边隧道期望，避免 missingLining / unclearedCavity 假阳性。
             result.expectedTunnelLining.remove(pos.toImmutable());
             result.expectedTunnelCavity.remove(pos.toImmutable());

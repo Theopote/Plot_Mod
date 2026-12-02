@@ -246,12 +246,6 @@ public final class RoadSolidModel {
             planPoint, elevation, layer, materialId, materialPriority, clearancePurpose));
     }
 
-    public void addSpan(Vec2d left, Vec2d right, int elevation, RoadSolidLayer layer, String materialId) {
-        for (Vec2d point : RoadVoxelRasterizer.sampleSpanPoints(left, right)) {
-            add(point, elevation, layer, materialId);
-        }
-    }
-
     /**
      * 沿法线方向铺设固定方块宽度的条带，横向步进按画布/世界缩放补偿。
      *

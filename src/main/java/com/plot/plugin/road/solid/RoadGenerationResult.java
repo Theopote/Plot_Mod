@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 道路生成落地结果：按层分类的 BlockPos 与放置记录（与几何生成解耦）。
@@ -350,10 +351,24 @@ public class RoadGenerationResult {
             }
         }
         // A winner can activate a pre-existing planner credential, never create one.
-        revokeSurfaceOverlayAuthorization(pos);
         if (authorization != null && authorization.position().equals(pos)
                 && authorization.overlayLayer() == layer && authorization.matchesMaterial(newBlockId)) {
-            recordSurfaceOverlayAuthorization(authorization);
+            revokeSurfaceOverlayAuthorization(pos);
+            SurfaceOverlayAuthorization adapted = adaptOverlayAuthorization(authorization, pos);
+            recordSurfaceOverlayAuthorization(adapted != null ? adapted : authorization);
+        } else {
+            SurfaceOverlayAuthorization existing = surfaceOverlayAuthorizationAt(pos);
+            if (existing == null
+                    || existing.overlayLayer() != layer
+                    || !existing.matchesMaterial(newBlockId)) {
+                revokeSurfaceOverlayAuthorization(pos);
+            } else {
+                SurfaceOverlayAuthorization adapted = adaptOverlayAuthorization(existing, pos);
+                if (adapted != null) {
+                    recordSurfaceOverlayAuthorization(adapted);
+                }
+                // else keep the existing design credential for acceptance.
+            }
         }
         return true;
     }
@@ -450,7 +465,7 @@ public class RoadGenerationResult {
                 SurfaceOverlayAuthorization incomingAuthorization = source.surfaceOverlayAuthorizationAt(pos);
                 if (incomingAuthorization != null && incomingAuthorization.overlayLayer() == incomingLayer
                         && incomingAuthorization.matchesMaterial(incoming.newBlockId)) {
-                    recordSurfaceOverlayAuthorization(incomingAuthorization);
+                    recordSurfaceOverlayAuthorization(adaptOverlayAuthorization(incomingAuthorization, pos));
                 }
                 if (replaceWithClearance) {
                     // 净空空气已取代铺装/衬砌：仅授权用途可作废路面期望。
@@ -502,11 +517,20 @@ public class RoadGenerationResult {
             if (record == null) {
                 record = placementRecords.get(pos.toImmutable());
             }
+            BlockRecord sourceRecord = source.placementRecords.get(pos);
+            if (sourceRecord == null) {
+                sourceRecord = source.placementRecords.get(pos.toImmutable());
+            }
+            // Content match: merge overrides allocate a new BlockRecord instance.
+            boolean samePlacement = record != null && sourceRecord != null
+                && Objects.equals(record.newBlockId, sourceRecord.newBlockId);
             if (layer == auth.overlayLayer()
-                    && record != null
-                    && record == source.placementRecords.get(pos)
+                    && samePlacement
                     && auth.matchesMaterial(record.newBlockId)) {
-                surfaceOverlayAuthorizations.put(pos.toImmutable(), auth);
+                SurfaceOverlayAuthorization adapted = adaptOverlayAuthorization(auth, pos);
+                if (adapted != null) {
+                    surfaceOverlayAuthorizations.put(pos.toImmutable(), adapted);
+                }
             }
         }
         scrubStaleOverlayAuthorizations(source.placementRecords.keySet());
@@ -657,6 +681,26 @@ public class RoadGenerationResult {
                 placementClearancePurposes.remove(pos);
             }
         }
+    }
+
+    /**
+     * Align overlay credentials with the winning expected surface after first-claim merge.
+     * Returns null when the winning surface owner is outside the design-time permit set.
+     */
+    private SurfaceOverlayAuthorization adaptOverlayAuthorization(
+            SurfaceOverlayAuthorization authorization,
+            BlockPos pos) {
+        if (authorization == null || pos == null) {
+            return authorization;
+        }
+        ExpectedRoadSurface expected = expectedRoadSurfaces.get(pos);
+        if (expected == null) {
+            expected = expectedRoadSurfaces.get(pos.toImmutable());
+        }
+        if (expected == null) {
+            return authorization;
+        }
+        return authorization.retargetedTo(expected);
     }
 
     /** Drop overlay authorizations that no longer match the winning placement. */

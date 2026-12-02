@@ -268,6 +268,58 @@ class FinalPlacementAcceptanceValidatorTest {
     }
 
     @Test
+    void junctionPermittedOwnerSurvivesPostMergeSurfaceClaim() {
+        RoadGenerationResult aggregate = new RoadGenerationResult(0);
+        BlockPos pos = new BlockPos(5, 64, 4);
+        // Merge first-claim kept edge-b / SHOULDER while marking credential targeted edge-a / ROAD.
+        aggregate.recordExpectedRoadSurface(new ExpectedRoadSurface(
+            pos, "minecraft:stone", RoadSolidLayer.SHOULDER, "edge-b"));
+        aggregate.recordPlacementByLayerPriority(
+            pos,
+            "minecraft:air",
+            "minecraft:white_concrete",
+            RoadSolidLayer.MARKING,
+            RoadSolidMaterialPriority.DEFAULT,
+            null,
+            new SurfaceOverlayAuthorization(
+                pos,
+                RoadSolidLayer.MARKING,
+                "minecraft:white_concrete",
+                "junction:n1",
+                RoadSolidLayer.ROAD,
+                "edge-a",
+                java.util.Set.of("edge-a", "edge-b", "")));
+
+        assertFalse(FinalPlacementAcceptanceValidator.validate(aggregate).hasBlockingIssues(),
+            "junction permit set must retarget to post-merge surface ownership/layer");
+    }
+
+    @Test
+    void sidewalkCredentialCannotRetargetOntoCarriagewayExpectation() {
+        RoadGenerationResult aggregate = new RoadGenerationResult(0);
+        BlockPos pos = new BlockPos(5, 64, 5);
+        aggregate.recordExpectedRoadSurface(new ExpectedRoadSurface(
+            pos, "minecraft:stone", RoadSolidLayer.ROAD, "edge-b"));
+        aggregate.recordPlacementByLayerPriority(
+            pos,
+            "minecraft:air",
+            "minecraft:white_concrete",
+            RoadSolidLayer.MARKING,
+            RoadSolidMaterialPriority.DEFAULT,
+            null,
+            new SurfaceOverlayAuthorization(
+                pos,
+                RoadSolidLayer.MARKING,
+                "minecraft:white_concrete",
+                "edge-b",
+                RoadSolidLayer.SIDEWALK,
+                "edge-b"));
+
+        assertTrue(FinalPlacementAcceptanceValidator.validate(aggregate).hasBlockingIssues(),
+            "SIDEWALK-hosted credential must not authorize ROAD expectation");
+    }
+
+    @Test
     void unauthorizedMarkingMaterialAtPositionBlocks() {
         RoadGenerationResult aggregate = new RoadGenerationResult(0);
         BlockPos pos = new BlockPos(5, 65, 0);

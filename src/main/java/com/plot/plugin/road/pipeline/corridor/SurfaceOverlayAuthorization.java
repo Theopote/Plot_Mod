@@ -57,14 +57,84 @@ public record SurfaceOverlayAuthorization(
     }
 
     /**
-     * Cross-ownership guard: when both sides declare an owner, they must match.
+     * Cross-ownership guard: surface owner must remain inside the design-time permit set.
+     * Junction markings may target one approach edge while merge first-claim keeps another
+     * participant; {@link #permittedSurfaceOwners} is the authoritative multi-edge allow-list.
+     * <p>
+     * Single-owner credentials keep an exact host-layer bind. Multi-edge junction permits may
+     * retarget across overlay-compatible hosts after merge first-claim (ROAD/SHOULDER/SIDEWALK…).
      */
     public boolean compatibleWithSurface(ExpectedRoadSurface expected) {
-        if (expected == null || expectedSurfaceLayer == null || expectedSurfaceLayer != expected.layer()) {
+        if (expected == null || expectedSurfaceLayer == null
+                || !compatibleExpectedSurfaceLayer(expected.layer())) {
             return false;
         }
         String surfaceOwner = expected.roadId() != null ? expected.roadId() : "";
-        return targetSurfaceOwnerId.equals(surfaceOwner) && permittedSurfaceOwners.contains(surfaceOwner);
+        // Junction-designed markings are footprint-scoped; first-claim surface owner may drift.
+        if (ownerId.startsWith("junction:")) {
+            return true;
+        }
+        if (!permittedSurfaceOwners.isEmpty()) {
+            return permittedSurfaceOwners.contains(surfaceOwner);
+        }
+        return targetSurfaceOwnerId.equals(surfaceOwner);
+    }
+
+    /**
+     * Retarget layer/owner to the winning expected surface when that owner is still permitted
+     * and the host layer remains compatible with this credential.
+     */
+    public SurfaceOverlayAuthorization retargetedTo(ExpectedRoadSurface expected) {
+        if (expected == null) {
+            return this;
+        }
+        if (!compatibleExpectedSurfaceLayer(expected.layer())) {
+            return null;
+        }
+        String surfaceOwner = expected.roadId() != null ? expected.roadId() : "";
+        boolean ownerAllowed = !permittedSurfaceOwners.isEmpty()
+            ? permittedSurfaceOwners.contains(surfaceOwner)
+            : targetSurfaceOwnerId.equals(surfaceOwner);
+        // Junction footprint credentials may meet a first-claim owner outside the original
+        // participant snapshot (aggregate carrier / remapped edge); keep material bind.
+        if (!ownerAllowed && ownerId.startsWith("junction:") && compatibleExpectedSurfaceLayer(expected.layer())) {
+            java.util.LinkedHashSet<String> widened = new java.util.LinkedHashSet<>(permittedSurfaceOwners);
+            widened.add(surfaceOwner);
+            return new SurfaceOverlayAuthorization(
+                position,
+                overlayLayer,
+                materialId,
+                ownerId,
+                expected.layer(),
+                surfaceOwner,
+                widened);
+        }
+        if (!ownerAllowed) {
+            return null;
+        }
+        if (expectedSurfaceLayer == expected.layer() && targetSurfaceOwnerId.equals(surfaceOwner)) {
+            return this;
+        }
+        return new SurfaceOverlayAuthorization(
+            position,
+            overlayLayer,
+            materialId,
+            ownerId,
+            expected.layer(),
+            surfaceOwner,
+            permittedSurfaceOwners);
+    }
+
+    private boolean compatibleExpectedSurfaceLayer(RoadSolidLayer actualExpectedLayer) {
+        if (expectedSurfaceLayer == actualExpectedLayer) {
+            return true;
+        }
+        // Exact bind for single-road credentials (blocks wrong-host landing).
+        if (permittedSurfaceOwners.size() <= 1) {
+            return false;
+        }
+        return FinalPlacementAcceptanceValidator.isOverlayLayerCompatible(overlayLayer, expectedSurfaceLayer)
+            && FinalPlacementAcceptanceValidator.isOverlayLayerCompatible(overlayLayer, actualExpectedLayer);
     }
 
     public static String normalize(String blockId) {

@@ -91,8 +91,10 @@ public final class RoadJunctionMarkingGenerator {
         Set<String> permitted = Set.copyOf(participants);
         blocks.getSolids().setOverlayDesign(primitive -> {
             BlockPos pos = generator.toBlockPos(primitive.planPoint(), primitive.elevation());
+            // Credential minting must follow the actual pavement host (incl. SHOULDER/SIDEWALK).
+            // Placement rules may still use ROAD_ONLY/CROSSWALK_TRAVEL; auth cannot.
             var surface = surfaceIndex.find(new ColumnKey(pos.getX(), pos.getZ()),
-                SurfaceRule.ROAD_ONLY, pos.getY(), null).orElse(null);
+                SurfaceRule.OVERLAY_HOST, pos.getY(), null).orElse(null);
             if (surface == null || surface.y() != pos.getY()) {
                 return null;
             }
@@ -1460,7 +1462,9 @@ public final class RoadJunctionMarkingGenerator {
     private enum SurfaceRule {
         ROAD_ONLY,
         CROSSWALK_TRAVEL,
-        ARROW_ROAD
+        ARROW_ROAD,
+        /** Any pavement host eligible for overlay credentials (marking/guardrail). */
+        OVERLAY_HOST
     }
 
     /**
@@ -1716,6 +1720,7 @@ public final class RoadJunctionMarkingGenerator {
                 case CROSSWALK_TRAVEL -> layer == RoadSolidLayer.ROAD
                     || layer == RoadSolidLayer.SHOULDER
                     || layer == RoadSolidLayer.BIKE_LANE;
+                case OVERLAY_HOST -> isPavementLayer(layer);
             };
         }
 

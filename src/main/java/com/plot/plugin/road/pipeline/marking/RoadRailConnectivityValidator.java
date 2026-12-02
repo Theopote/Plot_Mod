@@ -348,41 +348,6 @@ public final class RoadRailConnectivityValidator {
         return rails.containsKey(down) ? down : null;
     }
 
-    /** RL02: BFS over mutually-connected rail neighbors. */
-    private static int countConnectedComponents(Map<BlockPos, String> rails) {
-        Set<BlockPos> remaining = new HashSet<>(rails.keySet());
-        int components = 0;
-        while (!remaining.isEmpty()) {
-            components++;
-            BlockPos start = remaining.iterator().next();
-            Queue<BlockPos> queue = new ArrayDeque<>();
-            queue.add(start);
-            remaining.remove(start);
-            while (!queue.isEmpty()) {
-                BlockPos pos = queue.poll();
-                String shape = rails.get(pos);
-                for (RoadRailShapeResolver.Cardinal dir : RoadRailShapeResolver.Cardinal.values()) {
-                    for (int dy = -1; dy <= 1; dy++) {
-                        BlockPos next = neighbor(pos, dir, dy);
-                        if (!remaining.contains(next)) {
-                            continue;
-                        }
-                        String other = rails.get(next);
-                        if (other == null) {
-                            continue;
-                        }
-                        if (!RoadRailShapeResolver.mutuallyConnected(shape, dir, other, dy)) {
-                            continue;
-                        }
-                        remaining.remove(next);
-                        queue.add(next);
-                    }
-                }
-            }
-        }
-        return components;
-    }
-
     /**
      * Detect facing rail ends separated by {@code [minEmpty, maxEmpty]} empty orthogonal cells.
      * Independent designed lines (larger separation) are ignored.

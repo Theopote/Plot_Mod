@@ -269,7 +269,8 @@ public final class FinalPlacementAcceptanceValidator {
         if (expected == null) {
             expected = aggregate.expectedRoadSurfaces.get(pos.toImmutable());
         }
-        return auth.expectedSurfaceLayer() == expectedLayer && auth.compatibleWithSurface(expected);
+        // compatibleWithSurface already allows carriageway host drift after merge first-claim.
+        return auth.compatibleWithSurface(expected);
     }
 
     static boolean isOverlayLayerCompatible(RoadSolidLayer actualLayer, RoadSolidLayer expectedLayer) {

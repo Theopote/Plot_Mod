@@ -271,10 +271,6 @@ public final class JunctionProtectedOverburdenValidator {
         }
     }
 
-    static boolean isProtectedUpperDesignClearance(RoadGenerationResult aggregate, BlockPos pos) {
-        return pos != null && new ClearancePermissions(aggregate).classify(pos) != ClearancePermission.ILLEGAL;
-    }
-
     private static long columnKey(int x, int z) {
         return (((long) x) << 32) ^ (z & 0xffffffffL);
     }
