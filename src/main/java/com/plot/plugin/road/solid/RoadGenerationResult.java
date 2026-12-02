@@ -136,6 +136,9 @@ public class RoadGenerationResult {
     public int missingFinalBridgeSupportCount;
     public int lowClearanceBridgeSupportExemptionCount;
     public int finalBridgeSupportConflictCount;
+    public int finalMedianMismatchCount;
+    public int unsupportedFinalMedianColumnCount;
+    public int finalMedianClearanceConflictCount;
     /** 隧道洞腔计划为 AIR 但仍残留实体障碍。 */
     public int unclearedTunnelCavityCount;
     /** 隧道灯具缺少相邻衬砌安装面。 */

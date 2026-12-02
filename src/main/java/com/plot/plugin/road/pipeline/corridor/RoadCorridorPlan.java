@@ -6,6 +6,7 @@ import java.util.*;
 
 /** 单次 edge 构建的不可变施工计划（mask + envelope）。 */
 public final class RoadCorridorPlan {
+    private final Map<ColumnKey, ExpectedRoadSurface> medianTops = new HashMap<>();
     private Set<ColumnKey> bridgeDeckColumns;
     private final RoadSurfaceMask surfaceMask = new RoadSurfaceMask();
     private final Map<ColumnKey, ClearanceCell> clearanceCells = new LinkedHashMap<>();
@@ -47,6 +48,14 @@ public final class RoadCorridorPlan {
     /** Resolved once by the cross-section pass, including OPEN overhangs and ramps. */
     public void setBridgeDeckColumns(Set<ColumnKey> columns) {
         bridgeDeckColumns = Set.copyOf(columns);
+    }
+
+    public void setMedianTop(ColumnKey key, ExpectedRoadSurface top) {
+        medianTops.put(key, top);
+    }
+
+    public ExpectedRoadSurface medianTop(ColumnKey key) {
+        return medianTops.get(key);
     }
 
     public boolean hasBridgeDeckColumns() {

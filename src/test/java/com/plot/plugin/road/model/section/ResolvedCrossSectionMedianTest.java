@@ -10,6 +10,36 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ResolvedCrossSectionMedianTest {
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(ints = {2, 3, 4, 5})
+    void smoothTransitionsPlaceCenterMarkingsInResolvedMedianColumns(int lanes) {
+        var from = new RoadCrossSection();
+        var to = new RoadCrossSection();
+        for (var section : java.util.List.of(from, to)) {
+            var style = section == from ? CenterLineStyle.SINGLE_DASHED : CenterLineStyle.DOUBLE_SOLID;
+            var carriageway = section.getCarriageway();
+            carriageway.setLaneCount(lanes);
+            for (int lane = 0; lane < lanes; lane++) {
+                carriageway.setLaneWidthAt(lane, 2 + lane + (section == from ? 0 : 3));
+            }
+            section.getMedian().setEnabled(true);
+            section.getMarkings().setCenterLineStyle(style);
+            section.getMarkings().setLaneDividers(true);
+            carriageway.syncDerivedWidth(style, true, 0);
+        }
+        var first = ResolvedCrossSection.resolve(from, bareDefaults());
+        var last = ResolvedCrossSection.resolve(to, bareDefaults());
+        for (int step = 1; step < 10; step++) {
+            var resolved = ResolvedCrossSection.lerpContinuous(first, last, step / 10.0);
+            var center = com.plot.plugin.road.RoadMarkingPasses.fromCrossSection(resolved).stream()
+                .filter(com.plot.plugin.road.RoadMarkingPasses.Pass::center)
+                .map(pass -> (int) Math.floor(pass.offset())).toList();
+            assertTrue(resolved.includeMedian);
+            assertEquals(java.util.stream.IntStream.rangeClosed(resolved.medianMinLateral,
+                resolved.medianMaxLateral).boxed().toList(), center);
+        }
+    }
+
     @Test
     void highwayLikeWidthKeepsMedianOutOfLaneWidths() {
         RoadSystemConfig defaults = bareDefaults();

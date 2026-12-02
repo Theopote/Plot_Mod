@@ -6,7 +6,7 @@ import java.util.List;
 
 /**
  * 横断面几何辅助：中央隔离带叠在中央标线占格之上，不占用行车道宽、不落在行驶路面。
- * 宽度由中央标线派生（单黄/铁轨 1、双黄 2，上限 2）；仅有同向白线时不可启用。
+ * 宽度由中央标线派生（单黄 1、双黄 2，上限 2）；仅有同向白线时不可启用。
  */
 public final class CrossSectionGeometryRules {
     /** 隔离带最大占格：与双黄中央标线一致。 */
@@ -25,7 +25,7 @@ public final class CrossSectionGeometryRules {
             boolean laneDividers,
             int laneCount) {
         int lanes = Math.max(1, laneCount);
-        if (lanes <= 1) {
+        if (lanes <= 1 || centerStyle == CenterLineStyle.RAIL) {
             return 0;
         }
         int centerBlocks = CarriagewayWidthRules.centerLineBlocks(centerStyle);

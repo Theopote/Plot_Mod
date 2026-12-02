@@ -143,11 +143,21 @@ public final class RoadMarkingGenerator {
                     for (RoadMarkingPasses.Pass pass : RoadMarkingPasses.fromCrossSection(crossSection)) {
                         int col = (int) Math.floor(pass.offset());
                         Vec2d point = center.add(lateral.multiply(col * unitsPerBlock));
-                        BlockPos voxel = resolveVoxel(columnResolver, point, targetY);
+                        Integer actualY = resolveRailBedY(point, targetY, corridorPlan, columnResolver);
+                        if (actualY == null) {
+                            continue;
+                        }
+                        BlockPos voxel = resolveVoxel(columnResolver, point, actualY);
+                        if (corridorPlan != null && columnResolver != null) {
+                            SurfaceCell pavement = corridorPlan.surfaceMask().get(new ColumnKey(voxel.getX(), voxel.getZ()));
+                            if (pavement == null || pavement.layer() != RoadSolidLayer.ROAD) {
+                                continue;
+                            }
+                        }
                         String blockId = pass.center() ? centerBlockId : dividerBlockId;
                         candidates.computeIfAbsent(voxel, k -> new ArrayList<>()).add(
                             RoadMarkingDashResolver.candidate(
-                                point, targetY, chainageBlocks, !pass.solid(), pass.center(),
+                                point, actualY, chainageBlocks, !pass.solid(), pass.center(),
                                 blockId, coordinates));
                     }
                     return;

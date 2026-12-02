@@ -323,6 +323,9 @@ class Phase2531BridgeFacilityJointAcceptanceTest {
         assertTrue(network.setNodeGradeSeparation(lowerJunction.getId(), true, crossing.getId(), 3.0));
 
         var throughRoad = network.getRoad("ns");
+        throughRoad.setLaneCount(2);
+        throughRoad.setCenterLineStyle(CenterLineStyle.DOUBLE_SOLID);
+        throughRoad.getCrossSection().setMedian(new Median(true, 2, 1, "minecraft:stone_bricks"));
         throughRoad.setIncludeSidewalk(true);
         throughRoad.setSidewalkWidth(3);
         throughRoad.setIncludeBridgeGuardrail(true);
@@ -351,6 +354,13 @@ class Phase2531BridgeFacilityJointAcceptanceTest {
         assertTrue(preview.aggregate().acceptedRoadLamps.stream().anyMatch(lamp ->
             lamp.foundation().roadId().equals(mixedEdge.getId()) && lamp.support().getZ() >= 40
                 && lamp.support().getZ() <= 60 && !lamp.bridgeDeck()));
+        assertTrue(geometry.expectedRoadSurfaces.values().stream().anyMatch(cell ->
+            cell.layer() == RoadSolidLayer.MEDIAN && cell.position().getZ() <= 5));
+        assertTrue(geometry.expectedRoadSurfaces.values().stream().anyMatch(cell ->
+            cell.layer() == RoadSolidLayer.MEDIAN && cell.position().getZ() >= 45 && cell.position().getZ() <= 55));
+        assertTrue(preview.aggregate().expectedRoadSurfaces.values().stream().noneMatch(cell ->
+            cell.layer() == RoadSolidLayer.MEDIAN && cell.roadId().equals(mixedEdge.getId())
+                && cell.position().getZ() == 100 && cell.position().getY() <= 71));
         var lowerApproach = pavement.stream().filter(pos -> pos.getZ() >= 97).toList();
         assertFalse(lowerApproach.isEmpty(), "mixed edge must reach the lower junction");
         assertTrue(lowerApproach.stream().allMatch(pos ->

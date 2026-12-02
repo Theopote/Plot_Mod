@@ -11,6 +11,8 @@ import com.plot.plugin.road.pipeline.RoadGenerationPipelineContext;
 import com.plot.plugin.road.pipeline.construction.ConstructionDetection;
 import com.plot.plugin.road.pipeline.corridor.ClearanceCell;
 import com.plot.plugin.road.pipeline.corridor.ColumnKey;
+import com.plot.plugin.road.pipeline.corridor.ExpectedRoadSurface;
+import com.plot.plugin.road.solid.RoadGenerationResult;
 import com.plot.plugin.road.pipeline.corridor.GradeSeparationBuildContext;
 import com.plot.plugin.road.pipeline.corridor.JunctionCorridorBuildContext;
 import com.plot.plugin.road.pipeline.corridor.JunctionTerrainClearance;
@@ -97,6 +99,7 @@ public final class RoadCrossSectionBuilder {
         generateMedianBlocks(
             crossSectionHost,
             solids,
+            ctx.result(),
             segments,
             heightInfos,
             crossSections,
@@ -322,6 +325,7 @@ public final class RoadCrossSectionBuilder {
     private static void generateMedianBlocks(
             CrossSectionHost host,
             RoadSolidModel solids,
+            RoadGenerationResult result,
             List<PathSegment> segments,
             List<SegmentHeightInfo> heightInfos,
             CrossSectionBuildContext crossSections,
@@ -333,7 +337,6 @@ public final class RoadCrossSectionBuilder {
             GradeSeparationBuildContext gradeSeparation) {
         StationFacilityJunctionTrim.FacilityEndpointTrim endpointTrim =
             junctionCorridor != null ? junctionCorridor.endpointTrim() : null;
-        boolean elevatedContinuous = gradeSeparation != null && gradeSeparation.elevatedRoadEdge();
         double loopLength = crossSections.canonicalRoadLength();
         boolean loopRoad = crossSections.isLoopTopology();
         // GMD01: two-phase — collect enable/disable offers for every sample, then arbitrate.
@@ -375,7 +378,7 @@ public final class RoadCrossSectionBuilder {
                         maybeCollectMedianOffer(
                             offers, liveColumns, true, center, lateral, col, unitsPerBlock, host,
                             corridorPlan, targetY, sectionStation, height, blockId, true,
-                            junctionCorridor, elevatedContinuous);
+                            junctionCorridor, gradeSeparation);
                     }
                 }
                 // Always collect disable offers for center laterals this section does not own
@@ -389,7 +392,7 @@ public final class RoadCrossSectionBuilder {
                     maybeCollectMedianOffer(
                         offers, liveColumns, false, center, lateral, col, unitsPerBlock, host,
                         corridorPlan, targetY, sectionStation, 0, null, false,
-                        junctionCorridor, elevatedContinuous);
+                        junctionCorridor, gradeSeparation);
                 }
             });
         java.util.Map<ColumnKey, MedianColumnCandidate> winners = new java.util.LinkedHashMap<>();
@@ -404,11 +407,19 @@ public final class RoadCrossSectionBuilder {
                 winners.put(entry.getKey(), best);
             }
         }
-        for (MedianColumnCandidate candidate : winners.values()) {
+        for (var entry : winners.entrySet()) {
+            MedianColumnCandidate candidate = entry.getValue();
             if (!candidate.enabled() || candidate.height() <= 0 || candidate.blockId() == null) {
                 continue;
             }
             for (int dy = 1; dy <= candidate.height(); dy++) {
+                var key = entry.getKey();
+                var pos = new BlockPos(key.worldX(), candidate.surfaceY() + dy, key.worldZ());
+                var expected = new ExpectedRoadSurface(pos, candidate.blockId(), RoadSolidLayer.MEDIAN, result.edgeId);
+                result.recordExpectedRoadSurface(expected);
+                if (corridorPlan != null && dy == candidate.height()) {
+                    corridorPlan.setMedianTop(key, expected);
+                }
                 solids.add(
                     candidate.point(),
                     candidate.surfaceY() + dy,
@@ -442,7 +453,7 @@ public final class RoadCrossSectionBuilder {
             String blockId,
             boolean enabled,
             JunctionCorridorBuildContext junctionCorridor,
-            boolean elevatedContinuous) {
+            GradeSeparationBuildContext gradeSeparation) {
         Vec2d point = center.add(lateral.multiply(col * unitsPerBlock));
         BlockPos column = host.canvasToBlockPos(point);
         ColumnKey key = new ColumnKey(column.getX(), column.getZ());
@@ -453,7 +464,8 @@ public final class RoadCrossSectionBuilder {
         if (junctionCorridor != null
                 && junctionCorridor.hasColumnMask()
                 && junctionCorridor.worldFootprint().paveColumns().contains(key)
-                && !isElevatedDeckColumn(corridorPlan, key, elevatedContinuous)) {
+                && !(gradeSeparation != null && gradeSeparation.elevatedApproachAt(point)
+                    && corridorPlan != null && corridorPlan.isBridgeDeckColumn(key))) {
             return;
         }
         int surfaceY = resolveMedianSurfaceY(corridorPlan, key, targetY);
@@ -510,33 +522,6 @@ public final class RoadCrossSectionBuilder {
             String blockId,
             double sectionStation,
             boolean enabled) {
-    }
-
-    /**
-     * Elevated continuous edges keep median on elevated hard-deck columns even when the lower
-     * plaza footprint overlaps the same XZ. Matches underlay policy: elevated edges may be OPEN
-     * or BRIDGE, not BRIDGE-only.
-     */
-    private static boolean isElevatedDeckColumn(
-            RoadCorridorPlan corridorPlan,
-            ColumnKey key,
-            boolean elevatedContinuous) {
-        if (!elevatedContinuous || corridorPlan == null) {
-            return false;
-        }
-        SurfaceCell surface = corridorPlan.surfaceMask() != null
-            ? corridorPlan.surfaceMask().get(key)
-            : null;
-        if (surface == null || surface.layer() != RoadSolidLayer.ROAD) {
-            return false;
-        }
-        ClearanceCell clearance = corridorPlan.clearanceCell(key);
-        if (clearance == null) {
-            return true;
-        }
-        RoadCorridorConstructionMode mode = clearance.mode();
-        return mode == RoadCorridorConstructionMode.BRIDGE
-            || mode == RoadCorridorConstructionMode.OPEN;
     }
 
     /**

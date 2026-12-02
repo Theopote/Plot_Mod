@@ -67,7 +67,8 @@ public final class FinalPlacementAcceptanceValidator {
         int wrongElevation = 0;
         int wrongMaterialOrLayer = 0;
         for (ExpectedRoadSurface expected : aggregate.expectedRoadSurfaces.values()) {
-            if (expected == null || !expected.isStructuralSurface() || expected.position() == null) {
+            if (expected == null || !expected.isStructuralSurface() || expected.layer() == RoadSolidLayer.MEDIAN
+                    || expected.position() == null) {
                 continue;
             }
             BlockPos pos = expected.position();
@@ -122,7 +123,53 @@ public final class FinalPlacementAcceptanceValidator {
         // 兼容门禁字段：合计路面严重项；分类以 Report 为准。
         aggregate.missingRoadSurfaceCount = report.blockingSurfaceDefectCount();
         auditBridgeSupport(aggregate, safeIndex);
+        auditMedian(aggregate, safeIndex);
         return report;
+    }
+
+    private static void auditMedian(RoadGenerationResult result, FinalPlacementIndex index) {
+        result.finalMedianMismatchCount = 0;
+        result.unsupportedFinalMedianColumnCount = 0;
+        result.finalMedianClearanceConflictCount = 0;
+        for (var median : result.expectedRoadSurfaces.values()) {
+            if (median.layer() != RoadSolidLayer.MEDIAN) {
+                continue;
+            }
+            var pos = median.position();
+            var actual = index.placements().recordAt(pos);
+            if (actual == null || result.placementLayers.get(pos) != RoadSolidLayer.MEDIAN
+                    || !median.materialId().equals(actual.newBlockId)) {
+                result.finalMedianMismatchCount++;
+            }
+            var belowDesign = result.expectedRoadSurfaces.get(pos.down());
+            if (belowDesign == null || belowDesign.layer() != RoadSolidLayer.MEDIAN
+                    || !belowDesign.roadId().equals(median.roadId())) {
+                var base = index.placements().recordAt(pos.down());
+                var layer = result.placementLayers.get(pos.down());
+                boolean pavement = layer == RoadSolidLayer.ROAD || layer == RoadSolidLayer.MARKING;
+                if (base == null || !pavement || RoadPavementSupportMaterials.isNonLoadBearingId(base.newBlockId)) {
+                    result.unsupportedFinalMedianColumnCount++;
+                }
+            }
+        }
+        for (var entry : result.placementLayers.entrySet()) {
+            if (entry.getValue() != RoadSolidLayer.MEDIAN) {
+                continue;
+            }
+            var pos = entry.getKey();
+            var expected = result.expectedRoadSurfaces.get(pos);
+            if (expected == null || expected.layer() != RoadSolidLayer.MEDIAN) {
+                result.finalMedianMismatchCount++;
+                continue;
+            }
+            var column = new ColumnKey(pos.getX(), pos.getZ());
+            if (result.expectedTunnelCavity.contains(pos)
+                    || index.expectedSurfacesInColumn(column).stream().anyMatch(surface ->
+                        !surface.roadId().equals(expected.roadId()) && surface.position().getY() < pos.getY()
+                        && result.openRoadClearanceTops.getOrDefault(surface.position(), Integer.MIN_VALUE) >= pos.getY())) {
+                result.finalMedianClearanceConflictCount++;
+            }
+        }
     }
 
     private static void auditBridgeSupport(RoadGenerationResult result, FinalPlacementIndex index) {
@@ -144,7 +191,12 @@ public final class FinalPlacementAcceptanceValidator {
             boolean supported = record != null && RoadPavementSupportMaterials.isGeneratedStructuralSupport(
                 result.placementLayers.get(bearing), record.newBlockId);
             var lowerRecord = lowerHeadroom ? index.placements().recordAt(lower) : null;
-            if (lowerRecord != null && !RoadPavementSupportMaterials.isAirId(lowerRecord.newBlockId)
+            var lowerLayer = result.placementLayers.get(lower);
+            boolean validLowerPavement = lowerRecord != null && lowerDesign.layer() != RoadSolidLayer.MEDIAN
+                && !RoadPavementSupportMaterials.isNonLoadBearingId(lowerRecord.newBlockId)
+                && (lowerLayer == lowerDesign.layer() && lowerDesign.materialId().equals(lowerRecord.newBlockId)
+                    || isAuthorizedSurfaceOverlay(result, lower, lowerLayer, lowerDesign.layer(), lowerRecord.newBlockId));
+            if (validLowerPavement
                     && record != null && RoadPavementSupportMaterials.isAirId(record.newBlockId)
                     && (purpose == ClearancePurpose.ROAD_HEADROOM || purpose == ClearancePurpose.GRADE_SEPARATION)) {
                 // One voxel between two designed pavements is reserved for the lower road.

@@ -13,13 +13,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class CrossSectionGeometryRulesTest {
 
     @Test
-    void derivedMedianWidthFollowsCenterLineOnly() {
+    void derivedMedianWidthFollowsPavedCenterMarkings() {
         assertEquals(2, CrossSectionGeometryRules.derivedMedianWidth(
             CenterLineStyle.DOUBLE_SOLID, false, 2));
         assertEquals(1, CrossSectionGeometryRules.derivedMedianWidth(
             CenterLineStyle.SINGLE_DASHED, false, 2));
-        assertEquals(1, CrossSectionGeometryRules.derivedMedianWidth(
+        assertEquals(0, CrossSectionGeometryRules.derivedMedianWidth(
             CenterLineStyle.RAIL, true, 2));
+        assertFalse(CrossSectionGeometryRules.canEnableMedian(CenterLineStyle.RAIL, true, 2));
         // 仅有同向白线、无中央标线时不可启用
         assertEquals(0, CrossSectionGeometryRules.derivedMedianWidth(
             CenterLineStyle.NONE, true, 2));

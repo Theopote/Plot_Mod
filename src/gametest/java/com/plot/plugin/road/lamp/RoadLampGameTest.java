@@ -34,6 +34,15 @@ import java.util.Set;
 public final class RoadLampGameTest {
     @GameTest(structure = "plot_lamp_test:lamp_yard")
     public void generatedBridgeFacilitiesSurviveNeighborUpdates(TestContext test) throws CommandSyntaxException {
+        generatedBridgeFacilities(test, false);
+    }
+
+    @GameTest(structure = "plot_lamp_test:lamp_yard")
+    public void generatedMedianAndFullLampsSurviveNeighborUpdates(TestContext test) throws CommandSyntaxException {
+        generatedBridgeFacilities(test, true);
+    }
+
+    private void generatedBridgeFacilities(TestContext test, boolean median) throws CommandSyntaxException {
         var world = test.getWorld();
         var registry = world.getRegistryManager().getOrThrow(RegistryKeys.BLOCK);
         TerrainSampler terrain = new TerrainSampler() {
@@ -74,8 +83,16 @@ public final class RoadLampGameTest {
         road.setIncludeSidewalk(true);
         road.setSidewalkWidth(3);
         road.setIncludeBridgeGuardrail(true);
+        if (median) {
+            road.setLaneCount(2);
+            road.setCenterLineStyle(com.plot.plugin.road.model.section.CenterLineStyle.DOUBLE_SOLID);
+            road.getCrossSection().setMedian(new com.plot.plugin.road.model.section.Median(
+                true, 2, 3, "minecraft:stone_bricks"));
+        }
         road.getCrossSection().getStreetFurniture().setRoadLampPlacement(new RoadLampPlacement(
-            RoadLampPresets.ALL.getFirst().style(), RoadLampPlacement.Sides.BOTH, 8, 1, 2, true, true));
+            RoadLampPresets.ALL.getFirst().style(),
+            median ? RoadLampPlacement.Sides.MEDIAN : RoadLampPlacement.Sides.BOTH,
+            8, median ? 0 : 1, 2, true, true));
         var start = network.createNode(new Vec2d(8, 12));
         var end = network.createNode(new Vec2d(38, 12));
         start.setManualElevation(8.0, ManualElevationOrigin.USER);
@@ -102,8 +119,18 @@ public final class RoadLampGameTest {
                 expected.put(voxel.position(), BlockArgumentParser.block(registry, voxel.block(), false));
             }
             var bearing = lamp.support().down();
-            test.assertTrue(result.placementLayers.get(bearing) == RoadSolidLayer.BRIDGE,
-                Text.literal("Missing planned bearing below deck lamp at " + bearing));
+            if (median) {
+                for (int dy = 0; dy < 3; dy++) {
+                    var block = lamp.support().down(dy);
+                    test.assertTrue(result.placementLayers.get(block) == RoadSolidLayer.MEDIAN,
+                        Text.literal("Missing designed median below lamp at " + block));
+                    expected.put(block, BlockArgumentParser.block(
+                        registry, result.placementRecords.get(block).newBlockId, false));
+                }
+            } else {
+                test.assertTrue(result.placementLayers.get(bearing) == RoadSolidLayer.BRIDGE,
+                    Text.literal("Missing planned bearing below deck lamp at " + bearing));
+            }
             expected.put(bearing, BlockArgumentParser.block(
                 registry, result.placementRecords.get(bearing).newBlockId, false));
         }

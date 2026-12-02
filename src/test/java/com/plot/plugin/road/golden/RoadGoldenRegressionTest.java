@@ -68,6 +68,17 @@ class RoadGoldenRegressionTest {
         assertEquals(15, result.lowClearanceBridgeSupportExemptionCount);
     }
 
+    @Test
+    void lowClearanceExceptionRequiresValidLowerPavement() {
+        var result = RoadGoldenHarness.run(RoadGoldenScenarioFactory.r11GradeSeparated()).preview().aggregate();
+        var lower = new BlockPos(0, 70, -1);
+        var actual = result.placementRecords.get(lower);
+        result.recordPlacementOverride(lower, actual.previousBlockId, "minecraft:torch");
+        com.plot.plugin.road.pipeline.corridor.FinalPlacementAcceptanceValidator.applyToAggregate(result);
+        assertEquals(14, result.lowClearanceBridgeSupportExemptionCount);
+        assertTrue(result.finalBridgeSupportConflictCount > 0);
+    }
+
     @ParameterizedTest(name = "{0}")
     @MethodSource("goldenCases")
     void regressionSnapshotMatchesExpected(RoadGoldenScenario scenario) {

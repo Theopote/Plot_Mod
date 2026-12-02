@@ -694,9 +694,12 @@ public final class ResolvedCrossSection {
 
         int carriagewayWidth = interpolateCarriagewayWidth(from, to, t);
         int laneOnlyWidth = carriagewayWidth;
-        List<Integer> laneWidths = scaleLaneWidths(discrete.laneWidths, laneOnlyWidth);
-        List<Double> laneDividerOffsets = scaleOffsets(
-            discrete.laneDividerOffsets, discrete.laneOnlyWidth, laneOnlyWidth);
+        int markingWidth = CarriagewayWidthRules.derivedCarriagewayWidth(
+            discrete.laneWidths, discrete.centerLineStyle, discrete.laneDividers, 0)
+            - discrete.laneWidths.stream().mapToInt(Integer::intValue).sum();
+        List<Integer> laneWidths = scaleLaneWidths(discrete.laneWidths, laneOnlyWidth - markingWidth);
+        List<Double> laneDividerOffsets = LaneGroup.resolveLaneDividerOffsets(
+            laneWidths, discrete.centerLineStyle, discrete.laneDividers);
         int medianWidth = CrossSectionGeometryRules.derivedMedianWidth(
             discrete.centerLineStyle, discrete.laneDividers, discrete.laneCount);
         boolean includeMedian = discrete.includeMedian && medianWidth > 0;
@@ -847,7 +850,8 @@ public final class ResolvedCrossSection {
             if (i == source.size() - 1) {
                 w = Math.max(1, safeTarget - used);
             } else {
-                w = Math.max(1, (int) Math.round(raw * (double) safeTarget / sum));
+                w = Math.clamp((int) Math.round(raw * (double) safeTarget / sum),
+                    1, safeTarget - used - (source.size() - i - 1));
                 used += w;
             }
             scaled.add(w);
@@ -855,20 +859,4 @@ public final class ResolvedCrossSection {
         return List.copyOf(scaled);
     }
 
-    private static List<Double> scaleOffsets(List<Double> offsets, int fromWidth, int toWidth) {
-        if (offsets == null || offsets.isEmpty()) {
-            return List.of();
-        }
-        if (fromWidth <= 0 || fromWidth == toWidth) {
-            return List.copyOf(offsets);
-        }
-        double scale = (double) toWidth / fromWidth;
-        List<Double> scaled = new ArrayList<>(offsets.size());
-        for (Double offset : offsets) {
-            if (offset != null) {
-                scaled.add(offset * scale);
-            }
-        }
-        return List.copyOf(scaled);
-    }
 }

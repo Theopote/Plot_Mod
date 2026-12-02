@@ -303,7 +303,11 @@ public class LaneGroup {
     public List<Double> resolveLaneDividerOffsets(
             CenterLineStyle centerStyle,
             boolean laneDividers) {
-        List<Integer> laneWidths = resolveLaneWidths();
+        return resolveLaneDividerOffsets(resolveLaneWidths(), centerStyle, laneDividers);
+    }
+
+    static List<Double> resolveLaneDividerOffsets(
+            List<Integer> laneWidths, CenterLineStyle centerStyle, boolean laneDividers) {
         int lanes = laneWidths.size();
         // 单车道无分隔占格 / 中央标线列。
         if (lanes <= 1) {

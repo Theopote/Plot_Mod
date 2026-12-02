@@ -264,29 +264,16 @@ public final class RoadLampPlanner {
         BlockPos column = host.canvasToBlockPos(planPoint);
         var key = new ColumnKey(column.getX(), column.getZ());
         SurfaceCell surface = ctx.corridorPlan().surfaceMask().get(key);
-        // Raised medians are emitted by the cross-section pass, above the main pavement mask.
-        if (layer == RoadSolidLayer.MEDIAN) {
-            if (surface == null) return null;
-            // LFA07: pavement under the median must belong to this station's design elevation.
-            if (Math.abs(surface.surfaceY() - sample.designY()) > 1) {
-                return null;
-            }
-            for (int dy = section.medianHeight; dy >= 1; dy--) {
-                BlockPos median = new BlockPos(column.getX(), surface.surfaceY() + dy, column.getZ());
-                if (ctx.result().placementLayers.get(median) == RoadSolidLayer.MEDIAN) {
-                    surface = new SurfaceCell(planPoint, median.getY(), RoadSolidLayer.MEDIAN, null);
-                    break;
-                }
-            }
-        }
-        if (surface == null || surface.layer() != layer || (layer != RoadSolidLayer.MEDIAN && surface.materialId() == null)) {
+        if (surface == null || Math.abs(surface.surfaceY() - sample.designY()) > 1) {
             return null;
         }
-        // LFA07: reject supports that belong to another overlapping road column.
-        if (layer != RoadSolidLayer.MEDIAN && Math.abs(surface.surfaceY() - sample.designY()) > 1) {
+        var pavement = new BlockPos(column.getX(), surface.surfaceY(), column.getZ());
+        var foundation = layer == RoadSolidLayer.MEDIAN
+            ? ctx.corridorPlan().medianTop(key) : ctx.result().expectedRoadSurfaces.get(pavement);
+        if (foundation == null || foundation.layer() != layer) {
             return null;
         }
-        var anchor = new BlockPos(column.getX(), surface.surfaceY() + 1, column.getZ());
+        var anchor = foundation.position().up();
         Vec2d inwardPoint = planPoint.add(sample.left().multiply((side == 1 ? -1 : 1) * scale * 8));
         BlockPos inward = host.canvasToBlockPos(inwardPoint);
         int dx = inward.getX() - column.getX();
@@ -325,13 +312,6 @@ public final class RoadLampPlanner {
                 return null;
             }
         }
-        var support = anchor.down();
-        var foundation = ctx.result().expectedRoadSurfaces.get(support);
-        if (layer == RoadSolidLayer.MEDIAN) {
-            foundation = new ExpectedRoadSurface(
-                support, host.resolveBlockId(section.medianMaterial), layer, ctx.result().edgeId);
-            ctx.result().recordExpectedRoadSurface(foundation);
-        }
-        return foundation != null ? new Candidate(foundation, bridgeDeck, voxels) : null;
+        return new Candidate(foundation, bridgeDeck, voxels);
     }
 }
