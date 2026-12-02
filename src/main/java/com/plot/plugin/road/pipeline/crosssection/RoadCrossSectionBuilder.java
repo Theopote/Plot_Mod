@@ -261,7 +261,9 @@ public final class RoadCrossSectionBuilder {
      * Contract matches {@code RoadSurfacePlacementPass}: for a near-elevated surface
      * ({@code |surfaceY - zone.floorY| <= 1}), support and clearance are keyed off the
      * <em>actual</em> local deck Y ({@code clearTo = surfaceY - SUPPORT_DEPTH - 1}).
-     * Foreign surfaces inside the zone still use {@code zone.floorY} as authority.
+     * Own elevated-edge pavement always uses local {@code surfaceY} (ramps inside the
+     * underpass polygon must still receive a bearing slab). Foreign surfaces on
+     * non-elevated edges still use {@code zone.floorY} as authority.
      */
     static boolean intrudesUnderpassBelowDeckSupport(
             GradeSeparationBuildContext gradeSeparation,
@@ -273,6 +275,7 @@ public final class RoadCrossSectionBuilder {
         }
         int supportDepth =
             com.plot.plugin.road.pipeline.corridor.JunctionTerrainClearance.ELEVATED_DECK_SUPPORT_DEPTH;
+        boolean elevatedOwnEdge = gradeSeparation.elevatedRoadEdge();
         boolean intrudesAnyZone = false;
         for (GradeSeparationBuildContext.ProtectedUnderpassZone zone : gradeSeparation.protectedZones()) {
             if (!com.plot.plugin.road.RoadGeometryUtils.pointInPolygon(planPoint, zone.polygon())) {
@@ -280,7 +283,7 @@ public final class RoadCrossSectionBuilder {
             }
             int elevatedAuthorityY = zone.floorY();
             boolean nearElevatedSurface = Math.abs(surfaceY - elevatedAuthorityY) <= 1;
-            if (nearElevatedSurface) {
+            if (elevatedOwnEdge || nearElevatedSurface) {
                 // Actual deck authority — same as final seal/clear using elevatedPavementY.
                 int supportBottom = surfaceY - supportDepth;
                 if (underlayY >= supportBottom && underlayY < surfaceY) {
@@ -337,11 +340,15 @@ public final class RoadCrossSectionBuilder {
     }
 
     /**
-     * 桥段已判定为桥时铺桥面板（含 1 格空隙与同标高桥台）。
+     * 桥段已判定为桥时铺桥面板（含 1 格空隙、同标高桥台与切入岸坡的桥台）。
      * BRIDGE 支撑校验不认原地形，岸坡桥台也必须有本次生成的承重层。
      */
     static boolean shouldPlaceDeckUnderlay(int targetY, int groundY) {
-        return groundY <= targetY;
+        // Signature keeps (targetY, groundY) for call-site readability. Once
+        // needsBridgeDeckUnderlay already qualified the column, cut abutments
+        // (groundY > targetY) still need a generated slab — BRIDGE integrity
+        // rejects terrain fallback.
+        return true;
     }
 
     private static void generateMedianBlocks(

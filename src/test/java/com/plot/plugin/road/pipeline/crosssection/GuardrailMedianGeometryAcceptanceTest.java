@@ -531,12 +531,25 @@ class GuardrailMedianGeometryAcceptanceTest {
         assertTrue(
             RoadCrossSectionBuilder.intrudesUnderpassBelowDeckSupport(ctx, onDeck, 76, 73),
             "underlay deeper than support band must be blocked");
-        assertTrue(
+        // Elevated own-edge ramps inside the underpass polygon use local surfaceY authority
+        // (crest floorY must not starve ramp bearing slabs).
+        assertFalse(
             RoadCrossSectionBuilder.intrudesUnderpassBelowDeckSupport(ctx, onDeck, 74, 73),
-            "foreign surface (|Δ|>1) underlay below floorY blocked");
+            "elevated ramp support at surfaceY-1 must be allowed even when |ΔfloorY|>1");
+        assertFalse(
+            RoadCrossSectionBuilder.intrudesUnderpassBelowDeckSupport(ctx, onDeck, 72, 71),
+            "deeper elevated ramp still seats local underlay");
+        assertTrue(
+            RoadCrossSectionBuilder.intrudesUnderpassBelowDeckSupport(ctx, onDeck, 72, 70),
+            "elevated ramp underlay deeper than local support band must be blocked");
         assertFalse(
             RoadCrossSectionBuilder.intrudesUnderpassBelowDeckSupport(ctx, new Vec2d(10, 10), 76, 75),
             "outside protected polygon must not trigger");
+        GradeSeparationBuildContext lowerCtx = new GradeSeparationBuildContext(
+            false, List.of(new GradeSeparationBuildContext.ProtectedUnderpassZone(polygon, 76, 70)));
+        assertTrue(
+            RoadCrossSectionBuilder.intrudesUnderpassBelowDeckSupport(lowerCtx, onDeck, 74, 73),
+            "non-elevated foreign surface underlay below zone.floorY stays blocked");
     }
 
     @Test

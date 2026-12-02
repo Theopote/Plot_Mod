@@ -20,8 +20,8 @@ class RoadCrossSectionBuilderTest {
             "1-block seat still needs generated slab — BRIDGE integrity rejects terrain");
         assertTrue(RoadCrossSectionBuilder.shouldPlaceDeckUnderlay(70, 70),
             "at-grade abutment still needs generated slab under pavement");
-        assertFalse(RoadCrossSectionBuilder.shouldPlaceDeckUnderlay(70, 71),
-            "cut above deck is not an underlay seat");
+        assertTrue(RoadCrossSectionBuilder.shouldPlaceDeckUnderlay(70, 71),
+            "cut abutment still needs generated slab — BRIDGE integrity rejects terrain");
     }
 
     @Test
