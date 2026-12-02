@@ -189,27 +189,21 @@ public final class RoadCorridorGeometryBuilder {
                 && outer.get(offsetNext).subtract(outer.get(i)).dot(direction) > 0;
         }
         if (!valid) {
-            // FVB07: when the strict inner ring fails, a valid outer alone is legal hole collapse.
-            if (PolygonValidator.isStrictRing(outer) && strictlyContains(outer, ring)) {
-                warnings.add("inner_hole_collapsed");
-                return new RoadCorridorGeometry(
-                    centerline, leftPoints, rightPoints, List.of(outer), true, warnings, sampleWidths);
-            }
-            Area stripUnion = variableClosedStripUnion(ring, widths);
-            List<List<Vec2d>> collapsed = new ArrayList<>();
-            appendAreaContours(stripUnion, collapsed);
-            if (!collapsed.isEmpty()
-                    && PolygonValidator.isStrictRing(collapsed.getFirst())
-                    && PolygonBoolean.contains(collapsed.getFirst(), ring.getFirst())) {
-                warnings.add("inner_hole_collapsed");
-                return new RoadCorridorGeometry(
-                    centerline,
-                    leftPoints,
-                    rightPoints,
-                    List.of(collapsed.getFirst()),
-                    true,
-                    warnings,
-                    sampleWidths);
+            Area union = variableClosedStripUnion(ring, widths, seamWidth);
+            List<List<Vec2d>> contours = new ArrayList<>();
+            appendAreaContours(union, contours);
+            contours.sort(java.util.Comparator.comparingDouble(
+                (List<Vec2d> contour) -> PolygonUtils.absoluteArea(contour)).reversed());
+            if (!contours.isEmpty()) {
+                List<String> solvedWarnings = new ArrayList<>(warnings);
+                if (contours.size() == 1) {
+                    solvedWarnings.add("inner_hole_collapsed");
+                }
+                RoadCorridorGeometry solved = new RoadCorridorGeometry(
+                    centerline, leftPoints, rightPoints, contours, true, solvedWarnings, sampleWidths);
+                if (!toRegionGeometry(solved).isEmpty()) {
+                    return solved;
+                }
             }
             warnings.add("variable_closed_offset_failed");
             return new RoadCorridorGeometry(
@@ -219,33 +213,47 @@ public final class RoadCorridorGeometryBuilder {
             List.of(outer, inner), true, warnings, sampleWidths);
     }
 
-    /** Union of per-edge corridor strips for variable-width closed rings (hole-collapse fallback). */
-    private static Area variableClosedStripUnion(List<Vec2d> ring, List<Double> widths) {
-        Path2D.Double strips = new Path2D.Double(Path2D.WIND_NON_ZERO);
+    /** Union actual edge strips and bounded corner joins, preserving every interior contour. */
+    private static Area variableClosedStripUnion(List<Vec2d> ring, List<Double> widths, Double seamWidth) {
+        Area union = new Area();
+        List<Vec2d> normals = new ArrayList<>();
         int n = ring.size();
         for (int i = 0; i < n; i++) {
             int next = (i + 1) % n;
             Vec2d a = ring.get(i);
             Vec2d b = ring.get(next);
             Vec2d edge = b.subtract(a);
-            double len = edge.length();
-            if (len <= PolygonUtils.DEFAULT_EPSILON) {
-                continue;
-            }
-            Vec2d normal = new Vec2d(-edge.y, edge.x).multiply(1.0 / len);
-            double w0 = Math.max(0.0, widths.get(i));
-            double w1 = Math.max(0.0, widths.get(next));
-            Vec2d aL = a.add(normal.multiply(w0));
-            Vec2d aR = a.add(normal.multiply(-w0));
-            Vec2d bL = b.add(normal.multiply(w1));
-            Vec2d bR = b.add(normal.multiply(-w1));
-            strips.moveTo(aL.x, aL.y);
-            strips.lineTo(bL.x, bL.y);
-            strips.lineTo(bR.x, bR.y);
-            strips.lineTo(aR.x, aR.y);
-            strips.closePath();
+            Vec2d normal = new Vec2d(-edge.y, edge.x).multiply(1.0 / edge.length());
+            normals.add(normal);
+            double w0 = widths.get(i);
+            double w1 = next == 0 && seamWidth != null ? seamWidth : widths.get(next);
+            union.add(new Area(pathOf(List.of(a.add(normal.multiply(w0)), b.add(normal.multiply(w1)),
+                b.subtract(normal.multiply(w1)), a.subtract(normal.multiply(w0))))));
         }
-        return new Area(strips);
+        for (int i = 0; i < n; i++) {
+            Vec2d vertex = ring.get(i);
+            Vec2d inNormal = normals.get((i + n - 1) % n);
+            Vec2d outNormal = normals.get(i);
+            double incoming = i == 0 && seamWidth != null ? seamWidth : widths.get(i);
+            double outgoing = widths.get(i);
+            double denominator = 1.0 + inNormal.dot(outNormal);
+            Vec2d sum = inNormal.add(outNormal);
+            double factor = denominator > PolygonUtils.DEFAULT_EPSILON
+                    && sum.length() <= PolygonUtils.DEFAULT_MITER_LIMIT * denominator
+                ? 1.0 / denominator : 0.5;
+            for (int side : new int[]{-1, 1}) {
+                Vec2d in = vertex.add(inNormal.multiply(side * incoming));
+                Vec2d joinIn = vertex.add(sum.multiply(side * incoming * factor));
+                Vec2d joinOut = vertex.add(sum.multiply(side * outgoing * factor));
+                Vec2d out = vertex.add(outNormal.multiply(side * outgoing));
+                // Separate triangles keep union semantics even across a STEP seam.
+                for (List<Vec2d> triangle : List.of(List.of(vertex, in, joinIn),
+                        List.of(vertex, joinIn, joinOut), List.of(vertex, joinOut, out))) {
+                    union.add(new Area(pathOf(triangle)));
+                }
+            }
+        }
+        return union;
     }
 
     private static boolean strictlyContains(List<Vec2d> outer, List<Vec2d> inner) {
@@ -279,7 +287,10 @@ public final class RoadCorridorGeometryBuilder {
         if (!validHoles(outer, holes)) {
             return RegionGeometry.empty();
         }
-        RegionGeometry region = RegionGeometry.of(outer, holes);
+        // RegionGeometry.area subtracts absolute hole areas from the signed outer.
+        // Export a consistent outer winding for either centerline direction.
+        List<Vec2d> exportOuter = PolygonNormalizer.normalizeWinding(outer, PolygonUtils.Winding.COUNTER_CLOCKWISE);
+        RegionGeometry region = RegionGeometry.of(exportOuter, holes);
         List<List<Vec2d>> normalized = region.holes();
         if (normalized.size() != holes.size()
                 || (!normalized.equals(holes) && !validHoles(outer, normalized))) {

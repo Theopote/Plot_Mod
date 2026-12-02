@@ -7,6 +7,8 @@ import net.minecraft.util.math.BlockPos;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 class TunnelFinalVoxelValidatorTest {
 
@@ -270,7 +272,9 @@ class TunnelFinalVoxelValidatorTest {
 
         RoadGenerationResult aggregate = new RoadGenerationResult(0);
         aggregate.mergeFrom(tunnelEdge);
-        // Plaza/surface ownership replaces shell — occupied cell, not a lining hole.
+        // A planned plaza surface can replace shell.
+        aggregate.recordExpectedRoadSurface(new ExpectedRoadSurface(
+            lining, "minecraft:oak_planks", RoadSolidLayer.ROAD, "plaza"));
         aggregate.recordPlacementOverride(lining, "minecraft:stone_bricks", "minecraft:oak_planks");
         aggregate.placementLayers.put(lining, RoadSolidLayer.ROAD);
         aggregate.placementMaterialPriorities.put(lining, RoadSolidMaterialPriority.DEFAULT);
@@ -278,6 +282,35 @@ class TunnelFinalVoxelValidatorTest {
         TunnelFinalVoxelValidator.Report report = TunnelFinalVoxelValidator.validate(aggregate, null);
         assertEquals(0, report.missingTunnelLiningCount(),
             "non-air plaza overwrite must not inflate missingTunnelLiningCount");
+    }
+
+    @Test
+    void clearanceCompetitionCannotRevokeIndependentLiningDesign() {
+        for (ClearancePurpose purpose : java.util.List.of(
+                ClearancePurpose.SLOPE_EXCAVATION, ClearancePurpose.TUNNEL_INTERIOR)) {
+            RoadGenerationResult result = new RoadGenerationResult(0);
+            BlockPos pos = new BlockPos(3, 68, 1);
+            result.recordExpectedTunnelLining(pos);
+            result.recordPlacementByLayerPriority(pos, "minecraft:stone_bricks", "minecraft:air",
+                RoadSolidLayer.TUNNEL, RoadSolidMaterialPriority.CLEARANCE, purpose);
+            assertTrue(result.expectedTunnelLining.contains(pos));
+            assertFalse(result.expectedTunnelCavity.contains(pos));
+            assertEquals(1, TunnelFinalVoxelValidator.validate(result, null).missingTunnelLiningCount());
+        }
+    }
+
+    @Test
+    void roadLayerAloneCannotReplaceLiningButDesignedConnectionCan() {
+        RoadGenerationResult result = new RoadGenerationResult(0);
+        BlockPos pos = new BlockPos(3, 68, 1);
+        result.recordExpectedTunnelLining(pos);
+        result.recordPlacementByLayerPriority(pos, "minecraft:stone_bricks", "minecraft:stone",
+            RoadSolidLayer.ROAD, RoadSolidMaterialPriority.DEFAULT);
+        assertEquals(1, TunnelFinalVoxelValidator.validate(result, null).missingTunnelLiningCount());
+        result.recordExpectedTunnelCavity(pos);
+        result.recordPlacementByLayerPriority(pos, "minecraft:stone", "minecraft:air",
+            RoadSolidLayer.TUNNEL, RoadSolidMaterialPriority.CLEARANCE, ClearancePurpose.TUNNEL_INTERIOR);
+        assertEquals(0, TunnelFinalVoxelValidator.validate(result, null).missingTunnelLiningCount());
     }
 
     @Test

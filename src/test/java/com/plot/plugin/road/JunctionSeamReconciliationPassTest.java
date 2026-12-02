@@ -630,6 +630,40 @@ class JunctionSeamReconciliationPassTest {
             "upper missing with lower complete must still block build");
     }
 
+    @Test
+    void roadCoreCleanupMigratesExpectationBeforeUnderpassSealRuns() {
+        var fixture = overlapFixture(64, 64, false);
+        var field = fixture.lowBlocks().elevationField();
+        ColumnKey core = field.targetYByColumn().keySet().stream()
+            .filter(key -> field.footprint().elevationRole(key) == JunctionWorldFootprint.ElevationRole.ROAD_CORE)
+            .findFirst().orElseThrow();
+        int targetY = field.surfaceY(core);
+        BlockPos target = new BlockPos(core.worldX(), targetY, core.worldZ());
+        BlockPos obsolete = target.up(2);
+        var aggregate = new RoadGenerationResult(0);
+        plant(aggregate, target, "minecraft:stone", RoadSolidLayer.ROAD);
+        plant(aggregate, obsolete, "minecraft:stone", RoadSolidLayer.ROAD);
+        aggregate.recordExpectedRoadSurface(new ExpectedRoadSurface(
+            obsolete, "minecraft:stone", RoadSolidLayer.ROAD, "core"));
+        runSeamSealFinal(aggregate, Map.of("core", fixture.lowBlocks()), null);
+        assertTrue(isAirOrMissing(aggregate, obsolete));
+        assertFalse(aggregate.expectedRoadSurfaces.containsKey(obsolete));
+        assertTrue(aggregate.expectedRoadSurfaces.containsKey(target));
+        assertFalse(FinalPlacementAcceptanceValidator.hasBlockingIssues(aggregate));
+    }
+
+    @Test
+    void seamRemapSelectsClosestTargetElevationWithinSameOwnershipRank() {
+        var aggregate = new RoadGenerationResult(0);
+        ColumnKey key = new ColumnKey(1, 1);
+        aggregate.recordExpectedRoadSurface(new ExpectedRoadSurface(
+            new BlockPos(1, 64, 1), "minecraft:stone", RoadSolidLayer.ROAD, "near"));
+        aggregate.recordExpectedRoadSurface(new ExpectedRoadSurface(
+            new BlockPos(1, 80, 1), "minecraft:stone", RoadSolidLayer.ROAD, "far"));
+        JunctionSeamReconciliationPass.revokeConflictingSurfaceExpectations(aggregate, key, 65, java.util.Set.of());
+        assertEquals("near", aggregate.expectedRoadSurfaces.get(new BlockPos(1, 65, 1)).roadId());
+    }
+
     private static void runSeamSealFinal(
             RoadGenerationResult aggregate,
             Map<String, JunctionBlocks> junctions,

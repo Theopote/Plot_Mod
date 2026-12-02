@@ -41,6 +41,7 @@ public final class RoadRailPlacementPass {
         if (railCells.isEmpty()) {
             return;
         }
+        RoadRailDesignAdjacency design = new RoadRailDesignAdjacency(result.expectedRailRuns, railCells);
         Map<BlockPos, BlockRecord> rewritten = new HashMap<>();
         for (Map.Entry<BlockPos, BlockRecord> entry : result.placementRecords.entrySet()) {
             BlockRecord record = entry.getValue();
@@ -48,7 +49,7 @@ public final class RoadRailPlacementPass {
                 continue;
             }
             BlockPos pos = entry.getKey();
-            RoadRailShapeResolver.RailNeighbors neighbors = neighborsAt(pos, railCells);
+            RoadRailShapeResolver.RailNeighbors neighbors = design.neighborsAt(pos, railCells);
             RoadRailShapeResolver.AxisHint hint = resolveHint(result, pos, neighbors);
             String material = allowMaterialFallback
                 ? RoadRailShapeResolver.materialForNeighbors(record.newBlockId, neighbors, hint)

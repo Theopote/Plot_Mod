@@ -2,13 +2,75 @@ package com.plot.plugin.road.solid;
 
 import com.plot.api.geometry.Vec2d;
 import org.junit.jupiter.api.Test;
+import com.plot.plugin.road.pipeline.corridor.ExpectedRoadSurface;
+import com.plot.plugin.road.pipeline.corridor.SurfaceOverlayAuthorization;
+import com.plot.plugin.road.pipeline.corridor.FinalPlacementAcceptanceValidator;
+import net.minecraft.util.math.BlockPos;
 
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RoadVoxelRasterizerTest {
+    @Test
+    void losingOverlayCandidatesCannotChangeWinningCredentialsAcrossFlushAndMerge() {
+        BlockPos pos = new BlockPos(4, 64, 0);
+        for (boolean reverse : List.of(false, true)) {
+            RoadGenerationResult result = new RoadGenerationResult(0);
+            result.recordExpectedRoadSurface(new ExpectedRoadSurface(pos, "minecraft:stone", RoadSolidLayer.ROAD, "A"));
+            RoadSolidModel winner = overlay(pos, "minecraft:white_concrete", 20, "A", "A", RoadSolidLayer.ROAD);
+            RoadSolidModel loser = overlay(pos, "minecraft:yellow_concrete", 10, "B", "B", RoadSolidLayer.ROAD);
+            for (RoadSolidModel model : reverse ? List.of(loser, winner) : List.of(winner, loser)) {
+                RoadVoxelRasterizer.flushEdgeSolids(result, model,
+                    com.plot.test.world.IdentityCoordinateService.INSTANCE,
+                    com.plot.infrastructure.event.block.BlockProjectionHandler.getInstance());
+            }
+            assertEquals("minecraft:white_concrete", result.placementRecords.get(pos).newBlockId);
+            assertEquals("A", result.surfaceOverlayAuthorizationAt(pos).ownerId());
+            assertFalse(FinalPlacementAcceptanceValidator.validate(result).hasBlockingIssues());
+
+            var competing = new RoadGenerationResult(0);
+            RoadVoxelRasterizer.flushEdgeSolids(competing,
+                overlay(pos, "minecraft:white_concrete", 20, "B", "B", RoadSolidLayer.ROAD),
+                com.plot.test.world.IdentityCoordinateService.INSTANCE,
+                com.plot.infrastructure.event.block.BlockProjectionHandler.getInstance());
+            result.mergeFrom(competing);
+            assertEquals("A", result.surfaceOverlayAuthorizationAt(pos).ownerId(),
+                "same material from a different owner lost first claim");
+        }
+    }
+
+    @Test
+    void plannerCannotAcquireAnotherRoadOrWrongLayerByLandingOnIt() {
+        BlockPos pos = new BlockPos(4, 64, 0);
+        for (SurfaceOverlayAuthorization authorization : List.of(
+                new SurfaceOverlayAuthorization(pos, RoadSolidLayer.MARKING, "minecraft:smooth_quartz",
+                    "A", RoadSolidLayer.ROAD, "B"),
+                new SurfaceOverlayAuthorization(pos, RoadSolidLayer.MARKING, "minecraft:smooth_quartz",
+                    "B", RoadSolidLayer.SIDEWALK, "B"))) {
+            var result = new RoadGenerationResult(0);
+            result.recordExpectedRoadSurface(new ExpectedRoadSurface(pos, "minecraft:stone", RoadSolidLayer.ROAD, "B"));
+            var model = new RoadSolidModel();
+            model.setOverlayDesign(ignored -> authorization);
+            model.add(new Vec2d(4, 0), 64, RoadSolidLayer.MARKING, "minecraft:smooth_quartz");
+            RoadVoxelRasterizer.flushEdgeSolids(result, model,
+                com.plot.test.world.IdentityCoordinateService.INSTANCE,
+                com.plot.infrastructure.event.block.BlockProjectionHandler.getInstance());
+            assertTrue(FinalPlacementAcceptanceValidator.validate(result).hasBlockingIssues());
+        }
+    }
+
+    private static RoadSolidModel overlay(BlockPos pos, String material, int priority,
+                                          String owner, String target, RoadSolidLayer expected) {
+        var model = new RoadSolidModel();
+        model.setOverlayDesign(primitive -> new SurfaceOverlayAuthorization(
+            pos, primitive.layer(), primitive.materialId(), owner, expected, target));
+        model.add(new Vec2d(pos.getX(), pos.getZ()), pos.getY(), RoadSolidLayer.MARKING, material, priority);
+        return model;
+    }
+
     @Test
     void lowerJunctionStructuresCannotReplaceProtectedUpperDeckSupport() {
         for (var layer : List.of(RoadSolidLayer.TUNNEL, RoadSolidLayer.SUBGRADE, RoadSolidLayer.BRIDGE)) {

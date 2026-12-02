@@ -83,6 +83,31 @@ public final class RoadJunctionMarkingGenerator {
         }
         MarkingSurfaceIndex surfaceIndex = MarkingSurfaceIndex.build(
             blocks, generator, edgeResults, edges, true);
+        Set<String> participants = new HashSet<>();
+        for (RoadEdge edge : edges) {
+            participants.add(edge.getId());
+        }
+        participants.add(""); // Authored plaza surface is represented by the junction carrier.
+        Set<String> permitted = Set.copyOf(participants);
+        blocks.getSolids().setOverlayDesign(primitive -> {
+            BlockPos pos = generator.toBlockPos(primitive.planPoint(), primitive.elevation());
+            var surface = surfaceIndex.find(new ColumnKey(pos.getX(), pos.getZ()),
+                SurfaceRule.ROAD_ONLY, pos.getY(), null).orElse(null);
+            if (surface == null || surface.y() != pos.getY()) {
+                return null;
+            }
+            String target = surface.junctionAuthority() ? ""
+                : surface.ownerEdgeIds().stream().sorted().findFirst().orElse("");
+            if (!permitted.contains(target)) {
+                return null;
+            }
+            String material = primitive.materialId() != null ? primitive.materialId()
+                : generator.pipelineHost().resolveBlockId(com.plot.plugin.road.pipeline.corridor.JunctionMaterialPolicy
+                    .resolveMarkingMaterial(node, network, generator.getConfig()));
+            return new com.plot.plugin.road.pipeline.corridor.SurfaceOverlayAuthorization(
+                pos, primitive.layer(), material, "junction:" + node.getId(),
+                surface.layer(), target, permitted);
+        });
         generateStopLines(blocks, node, network, edges, junctionY, surfaceIndex);
         generateMarkings(blocks, node, network, edges, junctionPolygon, junctionY, surfaceIndex);
     }

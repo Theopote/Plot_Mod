@@ -54,11 +54,11 @@ class RoadRailShapeResolverTest {
             RoadRailShapeResolver.SHAPE_ASCENDING_EAST,
             RoadRailShapeResolver.resolveShape("minecraft:rail", eastUp));
 
-        RoadRailShapeResolver.RailNeighbors westDownMeansAscendEast =
+        RoadRailShapeResolver.RailNeighbors westDownMeetsFlatEastWest =
             new RoadRailShapeResolver.RailNeighbors(false, false, true, true, 0, 0, 0, -1);
         assertEquals(
-            RoadRailShapeResolver.SHAPE_ASCENDING_EAST,
-            RoadRailShapeResolver.resolveShape("minecraft:rail", westDownMeansAscendEast));
+            RoadRailShapeResolver.SHAPE_EAST_WEST,
+            RoadRailShapeResolver.resolveShape("minecraft:rail", westDownMeetsFlatEastWest));
     }
 
     @Test

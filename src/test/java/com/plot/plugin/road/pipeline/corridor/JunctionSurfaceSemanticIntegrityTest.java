@@ -50,11 +50,10 @@ class JunctionSurfaceSemanticIntegrityTest {
         RoadGenerationResult aggregate = new RoadGenerationResult(0);
         aggregate.recordExpectedRoadSurface(new ExpectedRoadSurface(
             pos, "minecraft:stone", RoadSolidLayer.ROAD, "n1"));
-        aggregate.authorizeDesignedSurfaceOverlay(
-            pos, RoadSolidLayer.MARKING, "minecraft:white_concrete", "n1");
         aggregate.recordPlacementByLayerPriority(
-            pos, "minecraft:air", "minecraft:white_concrete",
-            RoadSolidLayer.MARKING, RoadSolidMaterialPriority.DEFAULT);
+            pos, "minecraft:air", "minecraft:white_concrete", RoadSolidLayer.MARKING, RoadSolidMaterialPriority.DEFAULT, null,
+            new com.plot.plugin.road.pipeline.corridor.SurfaceOverlayAuthorization(
+                pos, RoadSolidLayer.MARKING, "minecraft:white_concrete", "n1", RoadSolidLayer.ROAD, "n1"));
 
         JunctionFinalVoxelValidator.PostMergeReport report = validate(manifest, aggregate);
         assertEquals(0, report.missingSurfaceColumns());

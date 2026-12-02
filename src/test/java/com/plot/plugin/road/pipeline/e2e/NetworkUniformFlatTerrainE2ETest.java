@@ -54,7 +54,8 @@ class NetworkUniformFlatTerrainE2ETest {
 
         assertAllNodeElevations(preview, UNIFORM_Y);
         assertDesignPavementYs(aggregate, UNIFORM_Y);
-        assertEquals(0, aggregate.missingRoadSurfaceCount);
+        assertEquals(0, aggregate.missingRoadSurfaceCount, () ->
+            com.plot.plugin.road.pipeline.corridor.FinalPlacementAcceptanceValidator.sampleSurfaceDefects(aggregate, 12).toString());
         assertEquals(0, aggregate.unsupportedPavementCount);
     }
 
@@ -69,7 +70,8 @@ class NetworkUniformFlatTerrainE2ETest {
 
         assertAllNodeElevations(preview, UNIFORM_Y);
         assertDesignPavementYs(aggregate, UNIFORM_Y);
-        assertEquals(0, aggregate.missingRoadSurfaceCount);
+        assertEquals(0, aggregate.missingRoadSurfaceCount, () ->
+            com.plot.plugin.road.pipeline.corridor.FinalPlacementAcceptanceValidator.sampleSurfaceDefects(aggregate, 12).toString());
         assertEquals(0, aggregate.unsupportedPavementCount,
             "cut pavement must rest on terrain/subgrade after clearance");
         assertTrue(aggregate.cutVolume > 0, "hill above uniform Y must produce cut/clearance");
@@ -91,7 +93,8 @@ class NetworkUniformFlatTerrainE2ETest {
 
         assertAllNodeElevations(preview, UNIFORM_Y);
         assertDesignPavementYs(aggregate, UNIFORM_Y);
-        assertEquals(0, aggregate.missingRoadSurfaceCount);
+        assertEquals(0, aggregate.missingRoadSurfaceCount, () ->
+            com.plot.plugin.road.pipeline.corridor.FinalPlacementAcceptanceValidator.sampleSurfaceDefects(aggregate, 12).toString());
         assertEquals(0, aggregate.unsupportedPavementCount,
             "gully pavement must not float unsupported");
         assertTrue(
@@ -122,7 +125,8 @@ class NetworkUniformFlatTerrainE2ETest {
 
         assertAllNodeElevations(preview, UNIFORM_Y);
         assertDesignPavementYs(aggregate, UNIFORM_Y);
-        assertEquals(0, aggregate.missingRoadSurfaceCount);
+        assertEquals(0, aggregate.missingRoadSurfaceCount, () ->
+            com.plot.plugin.road.pipeline.corridor.FinalPlacementAcceptanceValidator.sampleSurfaceDefects(aggregate, 12).toString());
         assertEquals(0, aggregate.unsupportedPavementCount);
         assertTrue(aggregate.cutVolume > 0);
     }
@@ -145,7 +149,8 @@ class NetworkUniformFlatTerrainE2ETest {
 
         assertAllNodeElevations(preview, y);
         assertDesignPavementYs(aggregate, y);
-        assertEquals(0, aggregate.missingRoadSurfaceCount);
+        assertEquals(0, aggregate.missingRoadSurfaceCount, () ->
+            com.plot.plugin.road.pipeline.corridor.FinalPlacementAcceptanceValidator.sampleSurfaceDefects(aggregate, 12).toString());
         assertEquals(0, aggregate.unsupportedPavementCount);
 
         RoadNode plaza = network.getNodes().values().stream()
@@ -179,7 +184,8 @@ class NetworkUniformFlatTerrainE2ETest {
 
         assertAllNodeElevations(preview, y);
         assertDesignPavementYs(aggregate, y);
-        assertEquals(0, aggregate.missingRoadSurfaceCount);
+        assertEquals(0, aggregate.missingRoadSurfaceCount, () ->
+            com.plot.plugin.road.pipeline.corridor.FinalPlacementAcceptanceValidator.sampleSurfaceDefects(aggregate, 12).toString());
         assertEquals(0, aggregate.unsupportedPavementCount);
         assertTrue(
             aggregate.constructionTypes.contains(RoadConstructionType.BRIDGE) || aggregate.bridgeLength > 0,
@@ -205,7 +211,8 @@ class NetworkUniformFlatTerrainE2ETest {
 
         assertAllNodeElevations(preview, y);
         assertDesignPavementYs(aggregate, y);
-        assertEquals(0, aggregate.missingRoadSurfaceCount);
+        assertEquals(0, aggregate.missingRoadSurfaceCount, () ->
+            com.plot.plugin.road.pipeline.corridor.FinalPlacementAcceptanceValidator.sampleSurfaceDefects(aggregate, 12).toString());
         assertEquals(0, aggregate.unsupportedPavementCount);
         assertTrue(
             aggregate.fillVolume > 0
@@ -239,7 +246,8 @@ class NetworkUniformFlatTerrainE2ETest {
         RoadGenerationResult aggregate = preview.aggregate();
         assertAllNodeElevations(preview, UNIFORM_Y);
         assertDesignPavementYs(aggregate, UNIFORM_Y);
-        assertEquals(0, aggregate.missingRoadSurfaceCount);
+        assertEquals(0, aggregate.missingRoadSurfaceCount, () ->
+            com.plot.plugin.road.pipeline.corridor.FinalPlacementAcceptanceValidator.sampleSurfaceDefects(aggregate, 12).toString());
         assertEquals(0, aggregate.unsupportedPavementCount);
         assertTrue(aggregate.placementRecords.size() > 100, "grid must produce merged placements");
         assertTrue(elapsedMs < 20_000L, "medium grid preview should finish <20s, took=" + elapsedMs);

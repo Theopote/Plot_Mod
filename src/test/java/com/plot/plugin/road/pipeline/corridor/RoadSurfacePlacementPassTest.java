@@ -263,11 +263,10 @@ class RoadSurfacePlacementPassTest {
         BlockPos painted = new BlockPos(7, 64, 0);
         result.recordExpectedRoadSurface(new ExpectedRoadSurface(
             painted, "minecraft:stone_bricks", RoadSolidLayer.ROAD, "underpass"));
-        result.authorizeDesignedSurfaceOverlay(
-            painted, RoadSolidLayer.MARKING, "minecraft:white_concrete", "underpass");
         result.recordPlacementByLayerPriority(
-            painted, "minecraft:air", "minecraft:white_concrete",
-            RoadSolidLayer.MARKING, RoadSolidMaterialPriority.DEFAULT);
+            painted, "minecraft:air", "minecraft:white_concrete", RoadSolidLayer.MARKING, RoadSolidMaterialPriority.DEFAULT, null,
+            new com.plot.plugin.road.pipeline.corridor.SurfaceOverlayAuthorization(
+                painted, RoadSolidLayer.MARKING, "minecraft:white_concrete", "underpass", RoadSolidLayer.ROAD, "underpass"));
 
         UnderpassPavementSealPass.apply(result);
 

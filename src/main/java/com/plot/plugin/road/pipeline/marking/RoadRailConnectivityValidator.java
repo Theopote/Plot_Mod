@@ -121,12 +121,12 @@ public final class RoadRailConnectivityValidator {
         int supportUnknown = 0;
         Set<Long> countedDiscontinuityEdges = new HashSet<>();
         // FVB06: when design runs exist, only designed adjacencies count as required connections.
-        Set<Long> designedEdges = hasExpected ? buildDesignedEdges(result.expectedRailRuns) : Set.of();
+        RoadRailDesignAdjacency design = new RoadRailDesignAdjacency(result.expectedRailRuns, railCells);
 
         for (Map.Entry<BlockPos, String> entry : rails.entrySet()) {
             BlockPos pos = entry.getKey();
             String shapeSpec = entry.getValue();
-            var neighbors = RoadRailPlacementPass.neighborsAt(pos, railCells);
+            var neighbors = design.neighborsAt(pos, railCells);
             int degree = count(neighbors.north()) + count(neighbors.south())
                 + count(neighbors.east()) + count(neighbors.west());
             if (degree == 0 && rails.size() > 1) {
@@ -134,7 +134,7 @@ public final class RoadRailConnectivityValidator {
             }
 
             discontinuities += countShapeBreak(
-                pos, shapeSpec, neighbors, rails, countedDiscontinuityEdges, designedEdges, hasExpected);
+                pos, shapeSpec, neighbors, rails, countedDiscontinuityEdges);
 
             long supportKey = RoadRailPlacementPass.cellKey(pos.getX(), pos.getY() - 1, pos.getZ());
             // RL03: another rail under this rail is not a legal bed.
@@ -143,7 +143,11 @@ public final class RoadRailConnectivityValidator {
             }
             if (airCells.contains(supportKey) || railCells.contains(supportKey)) {
                 unsupported++;
-            } else if (!knownCells.contains(supportKey) || unknownSupportCells.contains(supportKey)) {
+            } else if (unknownSupportCells.contains(supportKey)) {
+                // Explicit construction material cannot be treated as unverified terrain.
+                supportUnknown++;
+                unsupported++;
+            } else if (!knownCells.contains(supportKey)) {
                 supportUnknown++;
             } else {
                 unsupported++;
@@ -458,22 +462,20 @@ public final class RoadRailConnectivityValidator {
             String shapeSpec,
             RoadRailShapeResolver.RailNeighbors neighbors,
             Map<BlockPos, String> rails,
-            Set<Long> countedEdges,
-            Set<Long> designedEdges,
-            boolean restrictToDesign) {
+            Set<Long> countedEdges) {
         int breaks = 0;
         breaks += checkPair(
             pos, shapeSpec, neighbors.north(), 0, -1, neighbors.northDeltaY(),
-            RoadRailShapeResolver.Cardinal.NORTH, rails, countedEdges, designedEdges, restrictToDesign);
+            RoadRailShapeResolver.Cardinal.NORTH, rails, countedEdges);
         breaks += checkPair(
             pos, shapeSpec, neighbors.south(), 0, 1, neighbors.southDeltaY(),
-            RoadRailShapeResolver.Cardinal.SOUTH, rails, countedEdges, designedEdges, restrictToDesign);
+            RoadRailShapeResolver.Cardinal.SOUTH, rails, countedEdges);
         breaks += checkPair(
             pos, shapeSpec, neighbors.east(), 1, 0, neighbors.eastDeltaY(),
-            RoadRailShapeResolver.Cardinal.EAST, rails, countedEdges, designedEdges, restrictToDesign);
+            RoadRailShapeResolver.Cardinal.EAST, rails, countedEdges);
         breaks += checkPair(
             pos, shapeSpec, neighbors.west(), -1, 0, neighbors.westDeltaY(),
-            RoadRailShapeResolver.Cardinal.WEST, rails, countedEdges, designedEdges, restrictToDesign);
+            RoadRailShapeResolver.Cardinal.WEST, rails, countedEdges);
         return breaks;
     }
 
@@ -486,9 +488,7 @@ public final class RoadRailConnectivityValidator {
             int deltaY,
             RoadRailShapeResolver.Cardinal dir,
             Map<BlockPos, String> rails,
-            Set<Long> countedEdges,
-            Set<Long> designedEdges,
-            boolean restrictToDesign) {
+            Set<Long> countedEdges) {
         if (!present) {
             return 0;
         }
@@ -511,10 +511,6 @@ public final class RoadRailConnectivityValidator {
             }
         }
         long edge = edgeKey(pos, other);
-        if (restrictToDesign && (designedEdges == null || !designedEdges.contains(edge))) {
-            // Parallel tracks may touch spatially without a design connection.
-            return 0;
-        }
         if (!countedEdges.add(edge)) {
             return 0;
         }
@@ -522,34 +518,6 @@ public final class RoadRailConnectivityValidator {
             return 0;
         }
         return 1;
-    }
-
-    static Set<Long> buildDesignedEdges(java.util.List<java.util.List<BlockPos>> expectedRuns) {
-        Set<Long> edges = new HashSet<>();
-        if (expectedRuns == null) {
-            return edges;
-        }
-        for (java.util.List<BlockPos> run : expectedRuns) {
-            if (run == null || run.size() < 2) {
-                continue;
-            }
-            for (int i = 0; i < run.size() - 1; i++) {
-                BlockPos a = run.get(i);
-                BlockPos b = run.get(i + 1);
-                if (a == null || b == null) {
-                    continue;
-                }
-                edges.add(edgeKey(a, b));
-            }
-            // Closed loops often repeat first as last; if not, still no forced wrap here —
-            // isRunIntact handles loop closure separately.
-            BlockPos first = run.getFirst();
-            BlockPos last = run.getLast();
-            if (first != null && last != null && first.equals(last) && run.size() > 2) {
-                // already covered by consecutive pairs including duplicate end
-            }
-        }
-        return edges;
     }
 
     private static long edgeKey(BlockPos a, BlockPos b) {
@@ -590,21 +558,9 @@ public final class RoadRailConnectivityValidator {
         return kind;
     }
 
-    private static volatile Boolean minecraftBootstrapped;
-
     private static boolean isMinecraftBootstrapped() {
-        Boolean cached = minecraftBootstrapped;
-        if (cached != null) {
-            return cached;
-        }
-        try {
-            net.minecraft.registry.Registries.BLOCK.getIds();
-            minecraftBootstrapped = Boolean.TRUE;
-            return true;
-        } catch (Throwable ignored) {
-            minecraftBootstrapped = Boolean.FALSE;
-            return false;
-        }
+        // Reading Registries during unit-test startup can poison its static initializer.
+        return net.minecraft.Bootstrap.LOAD_TIME.get() >= 0;
     }
 
     private static SupportKind classifySupportUncached(String blockIdOrSpec) {
@@ -612,22 +568,11 @@ public final class RoadRailConnectivityValidator {
             return SupportKind.NON_SUPPORT;
         }
         BlockSpec spec = BlockSpec.parse(blockIdOrSpec);
-        String type = spec.property("type");
-        // Bottom slabs never provide a full top face for rails.
-        if (type != null && type.equalsIgnoreCase("bottom") && spec.blockId().contains("slab")) {
+        if (!BlockSpec.parse(blockIdOrSpec).toSetBlockArgument().equals(blockIdOrSpec.trim().toLowerCase(Locale.ROOT))) {
             return SupportKind.NON_SUPPORT;
         }
-        if (type != null && type.equalsIgnoreCase("top") && spec.blockId().contains("slab")) {
-            return SupportKind.SOLID;
-        }
-        // Unit tests run without Bootstrap — keep blacklist-complement SOLID, but never invent
-        // support for unknown custom ids outside minecraft/ when BlockState is unavailable.
         if (!isMinecraftBootstrapped()) {
-            String id = spec.blockId().toLowerCase(Locale.ROOT);
-            if (id.startsWith("minecraft:")) {
-                return SupportKind.SOLID;
-            }
-            return SupportKind.UNKNOWN;
+            return knownVanillaSupportWithoutRegistry(spec);
         }
         try {
             String id = spec.blockId();
@@ -640,12 +585,12 @@ public final class RoadRailConnectivityValidator {
             }
             net.minecraft.block.Block block = net.minecraft.registry.Registries.BLOCK.get(identifier);
             net.minecraft.block.BlockState state = block.getDefaultState();
-            for (var property : state.getProperties()) {
-                String value = spec.property(property.getName());
-                if (value == null) {
-                    continue;
+            for (var entry : spec.properties().entrySet()) {
+                var property = block.getStateManager().getProperty(entry.getKey());
+                if (property == null || property.parse(entry.getValue()).isEmpty()) {
+                    return SupportKind.NON_SUPPORT;
                 }
-                state = applyProperty(state, property, value);
+                state = applyProperty(state, property, entry.getValue());
             }
             net.minecraft.util.shape.VoxelShape shape = state.getCollisionShape(
                 net.minecraft.world.EmptyBlockView.INSTANCE, BlockPos.ORIGIN);
@@ -659,6 +604,28 @@ public final class RoadRailConnectivityValidator {
         }
     }
 
+    private static SupportKind knownVanillaSupportWithoutRegistry(BlockSpec spec) {
+        if (!spec.hasProperties() && Set.of(
+                "minecraft:stone", "minecraft:cobblestone", "minecraft:stone_bricks",
+                "minecraft:smooth_stone", "minecraft:andesite", "minecraft:diorite", "minecraft:granite",
+                "minecraft:deepslate", "minecraft:cobbled_deepslate", "minecraft:polished_deepslate",
+                "minecraft:dirt", "minecraft:grass_block", "minecraft:snow_block", "minecraft:gravel",
+                "minecraft:bricks", "minecraft:oak_planks", "minecraft:spruce_planks",
+                "minecraft:black_concrete", "minecraft:gray_concrete", "minecraft:light_gray_concrete",
+                "minecraft:white_concrete", "minecraft:yellow_concrete", "minecraft:red_concrete",
+                "minecraft:blue_concrete", "minecraft:green_concrete").contains(spec.blockId())) {
+            return SupportKind.SOLID;
+        }
+        if (spec.blockId().equals("minecraft:stone_slab") && spec.properties().size() == 1) {
+            return switch (String.valueOf(spec.property("type"))) {
+                case "top", "double" -> SupportKind.SOLID;
+                case "bottom" -> SupportKind.NON_SUPPORT;
+                default -> SupportKind.NON_SUPPORT;
+            };
+        }
+        return SupportKind.UNKNOWN;
+    }
+
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static net.minecraft.block.BlockState applyProperty(
             net.minecraft.block.BlockState state,
@@ -669,7 +636,7 @@ public final class RoadRailConnectivityValidator {
         }
         var parsed = property.parse(value);
         if (parsed.isEmpty()) {
-            return state;
+            throw new IllegalArgumentException("Invalid block property " + property.getName() + "=" + value);
         }
         return state.with(property, (Comparable) parsed.get());
     }

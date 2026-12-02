@@ -4,6 +4,7 @@ import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.plot.core.block.BlockSpec;
 import com.plot.core.command.BlockRecord;
 import com.plot.plugin.road.pipeline.marking.RoadRailPlacementPass;
+import com.plot.plugin.road.pipeline.marking.RoadRailConnectivityValidator;
 import com.plot.plugin.road.pipeline.marking.RoadRailShapeResolver;
 import com.plot.plugin.road.solid.RoadGenerationResult;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
@@ -135,6 +136,22 @@ public final class RoadRailGameTest {
             test.assertTrue(powered + vanilla >= 4, Text.literal("Too few rails survived"));
             test.complete();
         });
+    }
+
+    @GameTest(structure = "plot_lamp_test:lamp_yard")
+    public void railSupportUsesRealBlockStateAndRejectsInvalidConstruction(TestContext test) {
+        for (String support : java.util.List.of("minecraft:stone", "minecraft:stone_slab[type=top]",
+                "minecraft:stone_slab[type=bottom]", "minecraft:stone_slab[type=invalid]",
+                "minecraft:stone[unknown=true]", "custom:looks_like_slab[type=top]")) {
+            var result = new RoadGenerationResult(0);
+            BlockPos rail = new BlockPos(0, 65, 0);
+            result.recordPlacementOverride(rail, "minecraft:air", "minecraft:rail[shape=east_west]");
+            result.recordPlacementOverride(rail.down(), "minecraft:air", support);
+            var report = RoadRailConnectivityValidator.validate(result);
+            boolean valid = support.equals("minecraft:stone") || support.equals("minecraft:stone_slab[type=top]");
+            test.assertTrue(report.hasIssues() != valid, Text.literal("Support classification: " + support));
+        }
+        test.complete();
     }
 
     private static RoadGenerationResult stairDiagonal(String material) {

@@ -209,35 +209,6 @@ public class RoadGenerationResult {
         surfaceOverlayAuthorizations.put(authorization.position(), authorization);
     }
 
-    /**
-     * 设施规划阶段签发覆盖授权：绑定目标结构面图层与道路归属。
-     */
-    public void authorizeDesignedSurfaceOverlay(
-            BlockPos pos,
-            RoadSolidLayer overlayLayer,
-            String materialId,
-            String facilityOwnerId) {
-        if (pos == null || overlayLayer == null || materialId == null || materialId.isBlank()) {
-            return;
-        }
-        if (overlayLayer != RoadSolidLayer.MARKING && overlayLayer != RoadSolidLayer.GUARDRAIL) {
-            return;
-        }
-        ExpectedRoadSurface surface = expectedRoadSurfaces.get(pos);
-        if (surface == null) {
-            surface = expectedRoadSurfaces.get(pos.toImmutable());
-        }
-        RoadSolidLayer expectedLayer = surface != null ? surface.layer() : null;
-        String targetOwner = surface != null && surface.roadId() != null ? surface.roadId() : "";
-        recordSurfaceOverlayAuthorization(new SurfaceOverlayAuthorization(
-            pos,
-            overlayLayer,
-            materialId,
-            facilityOwnerId != null ? facilityOwnerId : (edgeId != null ? edgeId : ""),
-            expectedLayer,
-            targetOwner));
-    }
-
     public void revokeSurfaceOverlayAuthorization(BlockPos pos) {
         if (pos == null) {
             return;
@@ -262,16 +233,10 @@ public class RoadGenerationResult {
         if (pos == null) {
             return;
         }
-        BlockPos key = pos.toImmutable();
-        expectedTunnelLining.remove(key);
-        if (purpose == ClearancePurpose.SLOPE_EXCAVATION) {
-            return;
-        }
-        if (purpose == ClearancePurpose.TUNNEL_INTERIOR
-                || purpose == ClearancePurpose.GRADE_SEPARATION
-                || purpose == ClearancePurpose.ROAD_HEADROOM
-                || purpose == null) {
-            expectedTunnelCavity.add(key);
+        // Construction cannot create or revoke tunnel design. Only a previously
+        // planned cavity may supersede lining at this location.
+        if (purpose != ClearancePurpose.SLOPE_EXCAVATION && expectedTunnelCavity.contains(pos)) {
+            expectedTunnelLining.remove(pos.toImmutable());
         }
     }
 
@@ -339,6 +304,14 @@ public class RoadGenerationResult {
             RoadSolidLayer layer,
             int materialPriority,
             ClearancePurpose clearancePurpose) {
+        return recordPlacementByLayerPriority(pos, previousBlockId, newBlockId, layer,
+            materialPriority, clearancePurpose, null);
+    }
+
+    public boolean recordPlacementByLayerPriority(
+            BlockPos pos, String previousBlockId, String newBlockId, RoadSolidLayer layer,
+            int materialPriority, ClearancePurpose clearancePurpose,
+            SurfaceOverlayAuthorization authorization) {
         boolean won = RoadPlacementRecorder.recordByLayerPriority(
             placementRecords,
             placementLayers,
@@ -376,10 +349,11 @@ public class RoadGenerationResult {
                 adoptClearanceAsTunnelCavity(pos, wonPurpose);
             }
         }
-        // FVB01: placement competition must not mint design overlay authorizations.
-        if (layer != RoadSolidLayer.MARKING && layer != RoadSolidLayer.GUARDRAIL) {
-            // Structural/clearance win displaces prior overlay authorization at this cell.
-            revokeSurfaceOverlayAuthorization(pos);
+        // A winner can activate a pre-existing planner credential, never create one.
+        revokeSurfaceOverlayAuthorization(pos);
+        if (authorization != null && authorization.position().equals(pos)
+                && authorization.overlayLayer() == layer && authorization.matchesMaterial(newBlockId)) {
+            recordSurfaceOverlayAuthorization(authorization);
         }
         return true;
     }
@@ -472,6 +446,12 @@ public class RoadGenerationResult {
                     pos, RoadSolidMaterialPriority.DEFAULT));
                 // 用途只描述最终获胜的 AIR；实体方块覆盖后必须清除。
                 syncClearancePurposeAfterMerge(pos, incomingAir, existingPurpose, incomingPurpose);
+                revokeSurfaceOverlayAuthorization(pos);
+                SurfaceOverlayAuthorization incomingAuthorization = source.surfaceOverlayAuthorizationAt(pos);
+                if (incomingAuthorization != null && incomingAuthorization.overlayLayer() == incomingLayer
+                        && incomingAuthorization.matchesMaterial(incoming.newBlockId)) {
+                    recordSurfaceOverlayAuthorization(incomingAuthorization);
+                }
                 if (replaceWithClearance) {
                     // 净空空气已取代铺装/衬砌：仅授权用途可作废路面期望。
                     if (ClearancePurpose.authorizesSurfaceExpectationRevoke(incomingPurpose)) {
@@ -480,8 +460,11 @@ public class RoadGenerationResult {
                     adoptClearanceAsTunnelCavity(pos, incomingPurpose);
                 } else if (replaceWithSurface || replaceWithDeckSupport) {
                     // 铺装/底板胜出：该格不再是隧道衬砌或洞腔设计位。
-                    expectedTunnelLining.remove(pos.toImmutable());
-                    expectedTunnelCavity.remove(pos.toImmutable());
+                    ExpectedRoadSurface design = expectedRoadSurfaces.get(pos);
+                    if (design != null && design.isStructuralSurface()) {
+                        expectedTunnelLining.remove(pos.toImmutable());
+                        expectedTunnelCavity.remove(pos.toImmutable());
+                    }
                 }
             } else if (!placementRecords.containsKey(pos)) {
                 placementRecords.put(pos, incoming);
@@ -521,6 +504,7 @@ public class RoadGenerationResult {
             }
             if (layer == auth.overlayLayer()
                     && record != null
+                    && record == source.placementRecords.get(pos)
                     && auth.matchesMaterial(record.newBlockId)) {
                 surfaceOverlayAuthorizations.put(pos.toImmutable(), auth);
             }

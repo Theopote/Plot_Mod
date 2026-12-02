@@ -4,6 +4,7 @@ import com.plot.plugin.road.solid.RoadSolidLayer;
 import net.minecraft.util.math.BlockPos;
 
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * 设计阶段授权的结构铺装覆盖：合法标线/轨枕/护栏可替换指定世界格的结构面期望。
@@ -16,7 +17,14 @@ public record SurfaceOverlayAuthorization(
         String materialId,
         String ownerId,
         RoadSolidLayer expectedSurfaceLayer,
-        String targetSurfaceOwnerId) {
+        String targetSurfaceOwnerId,
+        Set<String> permittedSurfaceOwners) {
+
+    public SurfaceOverlayAuthorization(BlockPos position, RoadSolidLayer overlayLayer, String materialId,
+            String ownerId, RoadSolidLayer expectedSurfaceLayer, String targetSurfaceOwnerId) {
+        this(position, overlayLayer, materialId, ownerId, expectedSurfaceLayer, targetSurfaceOwnerId,
+            Set.of(ownerId != null ? ownerId : ""));
+    }
 
     public SurfaceOverlayAuthorization {
         Objects.requireNonNull(position, "position");
@@ -28,6 +36,7 @@ public record SurfaceOverlayAuthorization(
             throw new IllegalArgumentException("materialId blank");
         }
         position = position.toImmutable();
+        permittedSurfaceOwners = Set.copyOf(permittedSurfaceOwners);
     }
 
     /** Backward-compatible factory without explicit surface ownership. */
@@ -51,16 +60,11 @@ public record SurfaceOverlayAuthorization(
      * Cross-ownership guard: when both sides declare an owner, they must match.
      */
     public boolean compatibleWithSurface(ExpectedRoadSurface expected) {
-        if (expected == null) {
-            return true;
-        }
-        String surfaceOwner = expected.roadId() != null ? expected.roadId() : "";
-        if (!targetSurfaceOwnerId.isBlank()
-                && !surfaceOwner.isBlank()
-                && !targetSurfaceOwnerId.equals(surfaceOwner)) {
+        if (expected == null || expectedSurfaceLayer == null || expectedSurfaceLayer != expected.layer()) {
             return false;
         }
-        return true;
+        String surfaceOwner = expected.roadId() != null ? expected.roadId() : "";
+        return targetSurfaceOwnerId.equals(surfaceOwner) && permittedSurfaceOwners.contains(surfaceOwner);
     }
 
     public static String normalize(String blockId) {

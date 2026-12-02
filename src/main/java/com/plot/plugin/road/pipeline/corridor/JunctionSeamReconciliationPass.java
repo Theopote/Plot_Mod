@@ -222,6 +222,30 @@ public final class JunctionSeamReconciliationPass {
             aggregate, targetY, elevatedDeckY, protectedBlocks, preservedYs, solids);
 
         if (role == JunctionWorldFootprint.ElevationRole.ROAD_CORE) {
+            // ROAD_CORE only strips above target. Migrate precisely those expectations,
+            // leaving lower structural layers to their existing owners.
+            List<BlockPos> removed = new ArrayList<>();
+            for (BlockPos pos : expectedByColumn.getOrDefault(column, List.of())) {
+                if (pos.getY() > targetY && !protectedBlocks.contains(pos)
+                        && (preservedYs == null || !preservedYs.contains(pos.getY()))
+                        && (elevatedDeckY == null || pos.getY() < elevatedDeckY - 1)
+                        && !hasPavementSolid(aggregate, column, pos.getY())) {
+                    removed.add(pos);
+                }
+            }
+            if (!removed.isEmpty()) {
+                List<BlockPos> survivors = new ArrayList<>(expectedByColumn.getOrDefault(column, List.of()));
+                survivors.removeAll(removed);
+                Map<ColumnKey, List<BlockPos>> changed = new HashMap<>();
+                changed.put(column, removed);
+                revokeConflictingSurfaceExpectations(aggregate, column, targetY, preservedYs,
+                    elevatedDeckY, protectedBlocks, changed, savedPavementMaterial, RoadSolidLayer.ROAD);
+                BlockPos target = new BlockPos(column.worldX(), targetY, column.worldZ());
+                if (aggregate.expectedRoadSurfaces.containsKey(target) && !survivors.contains(target)) {
+                    survivors.add(target);
+                }
+                expectedByColumn.put(column, survivors);
+            }
             return;
         }
 
@@ -386,7 +410,7 @@ public final class JunctionSeamReconciliationPass {
             return;
         }
         ExpectedRoadSurface remapCandidate = selectRemapCandidate(
-            aggregate, stale, preferredMaterial, preferredLayer);
+            aggregate, stale, preferredMaterial, preferredLayer, targetY);
         for (BlockPos pos : stale) {
             BlockPos key = pos.toImmutable();
             aggregate.revokeSurfaceExpectation(key);
@@ -418,7 +442,8 @@ public final class JunctionSeamReconciliationPass {
             RoadGenerationResult aggregate,
             List<BlockPos> stale,
             String preferredMaterial,
-            RoadSolidLayer preferredLayer) {
+            RoadSolidLayer preferredLayer,
+            int targetY) {
         ExpectedRoadSurface best = null;
         RoadSolidLayer prefer = preferredLayer != null ? preferredLayer : RoadSolidLayer.ROAD;
         for (BlockPos pos : stale) {
@@ -429,7 +454,7 @@ public final class JunctionSeamReconciliationPass {
             if (existing == null || !existing.isStructuralSurface()) {
                 continue;
             }
-            if (best == null || compareRemapCandidates(existing, best, preferredMaterial, prefer) < 0) {
+            if (best == null || compareRemapCandidates(existing, best, preferredMaterial, prefer, targetY) < 0) {
                 best = existing;
             }
         }
@@ -437,15 +462,15 @@ public final class JunctionSeamReconciliationPass {
     }
 
     /**
-     * FVB08: lexicographic compare — ownership/layer, material, |ΔY| to prefer higher toward
-     * plaza without absolute-Y weight blowups, then stable roadId/material/pos.
+     * Lexicographic compare: layer, material, distance to target elevation, then stable identity.
      * @return negative if a is better than b
      */
     static int compareRemapCandidates(
             ExpectedRoadSurface a,
             ExpectedRoadSurface b,
             String preferredMaterial,
-            RoadSolidLayer preferredLayer) {
+            RoadSolidLayer preferredLayer,
+            int targetY) {
         int layerCmp = Integer.compare(
             layerRemapRank(b.layer(), preferredLayer),
             layerRemapRank(a.layer(), preferredLayer));
@@ -461,8 +486,8 @@ public final class JunctionSeamReconciliationPass {
         if (aMat != bMat) {
             return aMat ? -1 : 1;
         }
-        // Prefer higher Y (closer to typical plaza) without mixing into layer score.
-        int yCmp = Integer.compare(b.position().getY(), a.position().getY());
+        int yCmp = Long.compare(Math.abs((long) a.position().getY() - targetY),
+            Math.abs((long) b.position().getY() - targetY));
         if (yCmp != 0) {
             return yCmp;
         }

@@ -241,7 +241,7 @@ public final class TunnelFinalVoxelValidator {
 
     /**
      * Plaza/pavement/bridge substitute for lining requires design basis:
-     * structural ExpectedRoadSurface, or a structural surface layer placement.
+     * structural ExpectedRoadSurface at the replacement position.
      */
     private static boolean hasDesignBasisForLiningSubstitute(RoadGenerationResult result, BlockPos pos) {
         if (result.expectedRoadSurfaces != null) {
@@ -253,16 +253,7 @@ public final class TunnelFinalVoxelValidator {
                 return true;
             }
         }
-        RoadSolidLayer layer = result.placementLayers.get(pos);
-        if (layer == null) {
-            layer = result.placementLayers.get(pos.toImmutable());
-        }
-        return layer == RoadSolidLayer.ROAD
-            || layer == RoadSolidLayer.BRIDGE
-            || layer == RoadSolidLayer.SIDEWALK
-            || layer == RoadSolidLayer.SHOULDER
-            || layer == RoadSolidLayer.BIKE_LANE
-            || layer == RoadSolidLayer.MEDIAN;
+        return false;
     }
 
     /**

@@ -269,7 +269,7 @@ public final class FinalPlacementAcceptanceValidator {
         if (expected == null) {
             expected = aggregate.expectedRoadSurfaces.get(pos.toImmutable());
         }
-        return expected == null || auth.compatibleWithSurface(expected);
+        return auth.expectedSurfaceLayer() == expectedLayer && auth.compatibleWithSurface(expected);
     }
 
     static boolean isOverlayLayerCompatible(RoadSolidLayer actualLayer, RoadSolidLayer expectedLayer) {

@@ -2,6 +2,7 @@ package com.plot.plugin.road.solid;
 
 import com.plot.api.geometry.Vec2d;
 import com.plot.plugin.road.pipeline.corridor.ClearancePurpose;
+import com.plot.plugin.road.pipeline.corridor.SurfaceOverlayAuthorization;
 
 /**
  * 平面坐标 + 标高 + 层类型 + 材质（体素蓝图，不含 BlockPos）。
@@ -12,7 +13,12 @@ public record RoadSolidPrimitive(
         RoadSolidLayer layer,
         String materialId,
         int materialPriority,
-        ClearancePurpose clearancePurpose) {
+        ClearancePurpose clearancePurpose,
+        SurfaceOverlayAuthorization overlayAuthorization) {
+    public RoadSolidPrimitive(Vec2d planPoint, int elevation, RoadSolidLayer layer, String materialId,
+            int materialPriority, ClearancePurpose clearancePurpose) {
+        this(planPoint, elevation, layer, materialId, materialPriority, clearancePurpose, null);
+    }
     public RoadSolidPrimitive(Vec2d planPoint, int elevation, RoadSolidLayer layer) {
         this(planPoint, elevation, layer, null, RoadSolidMaterialPriority.DEFAULT, null);
     }

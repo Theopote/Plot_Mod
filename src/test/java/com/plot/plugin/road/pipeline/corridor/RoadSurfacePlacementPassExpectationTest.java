@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class RoadSurfacePlacementPassExpectationTest {
 
     @Test
-    void clearShaftColumnAdoptsGradeSeparationCavity() {
+    void shaftClearanceCannotInventTunnelCavityOrRemoveLiningDesign() {
         RoadGenerationResult result = new RoadGenerationResult(0);
         BlockPos surface = new BlockPos(0, 64, 0);
         BlockPos subgrade = new BlockPos(0, 66, 0);
@@ -35,8 +35,9 @@ class RoadSurfacePlacementPassExpectationTest {
         RoadSurfacePlacementPass.clearIntrudingFill(result);
 
         assertTrue("minecraft:air".equals(result.placementRecords.get(subgrade).newBlockId));
-        assertFalse(result.expectedTunnelLining.contains(subgrade));
-        assertTrue(result.expectedTunnelCavity.contains(subgrade));
+        assertTrue(result.expectedTunnelLining.contains(subgrade));
+        assertFalse(result.expectedTunnelCavity.contains(subgrade));
+        assertTrue(TunnelFinalVoxelValidator.validate(result, null).missingTunnelLiningCount() > 0);
         assertTrue(result.placementClearancePurposes.isEmpty()
                 || result.placementClearancePurposes.get(subgrade) == null
                 || result.placementClearancePurposes.get(subgrade) == ClearancePurpose.GRADE_SEPARATION

@@ -12,6 +12,21 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class RoadRailConnectivityValidatorTest {
 
     @Test
+    void unresolvedConstructionSupportBlocksButUnknownTerrainRemainsAdvisory() {
+        BlockPos rail = new BlockPos(0, 65, 0);
+        var result = new com.plot.plugin.road.solid.RoadGenerationResult(0);
+        result.recordPlacementOverride(rail, "minecraft:air", "minecraft:rail[shape=east_west]");
+        assertFalse(RoadRailConnectivityValidator.validate(result).hasIssues());
+        result.recordPlacementOverride(rail.down(), "minecraft:air", "custom:looks_like_slab[type=top]");
+        assertTrue(RoadRailConnectivityValidator.validate(result).hasIssues());
+        assertEquals(RoadRailConnectivityValidator.SupportKind.UNKNOWN,
+            RoadRailConnectivityValidator.classifySupport("minecraft:made_up_support", new java.util.HashMap<>()));
+        assertTrue(RoadRailConnectivityValidator.classifySupport(
+            "minecraft:stone_slab[type=nonsense]", new java.util.HashMap<>())
+            != RoadRailConnectivityValidator.SupportKind.SOLID);
+    }
+
+    @Test
     void connectedRunWithSupportsHasNoIssues() {
         RoadGenerationResult result = new RoadGenerationResult(0);
         place(result, 0, 64, 0, "minecraft:oak_planks");

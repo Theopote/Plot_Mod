@@ -503,11 +503,10 @@ class JunctionFinalVoxelValidatorTest {
         RoadGenerationResult aggregate = new RoadGenerationResult(0);
         aggregate.recordExpectedRoadSurface(new ExpectedRoadSurface(
             road, "minecraft:stone", RoadSolidLayer.ROAD, "n1"));
-        aggregate.authorizeDesignedSurfaceOverlay(
-            road, RoadSolidLayer.MARKING, "minecraft:white_concrete", "n1");
         aggregate.recordPlacementByLayerPriority(
-            road, "minecraft:air", "minecraft:white_concrete",
-            RoadSolidLayer.MARKING, RoadSolidMaterialPriority.DEFAULT);
+            road, "minecraft:air", "minecraft:white_concrete", RoadSolidLayer.MARKING, RoadSolidMaterialPriority.DEFAULT, null,
+            new com.plot.plugin.road.pipeline.corridor.SurfaceOverlayAuthorization(
+                road, RoadSolidLayer.MARKING, "minecraft:white_concrete", "n1", RoadSolidLayer.ROAD, "n1"));
 
         JunctionFinalVoxelValidator.PostMergeReport report = JunctionFinalVoxelValidator.validateNode(
             manifest,

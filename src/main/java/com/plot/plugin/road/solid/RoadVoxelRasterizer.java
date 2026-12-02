@@ -216,15 +216,13 @@ public final class RoadVoxelRasterizer {
         if (primitive.materialId() == null) {
             return;
         }
-        // FVB01: design overlay auth is issued by facility rasterization, not by competition wins.
-        authorizeOverlayIfDesigned(result, pos, primitive.layer(), primitive.materialId());
         result.recordPlacementByLayerPriority(
             pos,
             projectionHandler.getBlockIdAt(pos),
             primitive.materialId(),
             primitive.layer(),
             primitive.materialPriority(),
-            primitive.clearancePurpose());
+            primitive.clearancePurpose(), primitive.overlayAuthorization());
     }
 
     private static void writeJunctionPlacementRecord(
@@ -273,30 +271,13 @@ public final class RoadVoxelRasterizer {
                     || primitive.layer() == RoadSolidLayer.TUNNEL
                     || primitive.layer() == RoadSolidLayer.SUBGRADE
                     || primitive.layer() == RoadSolidLayer.BRIDGE)) return;
-        authorizeOverlayIfDesigned(result, pos, primitive.layer(), blockId);
         result.recordPlacementByLayerPriority(
             pos,
             projectionHandler.getBlockIdAt(pos),
             blockId,
             primitive.layer(),
             primitive.materialPriority(),
-            primitive.clearancePurpose());
-    }
-
-    /** Facility design path: MARKING/GUARDRAIL get independent overlay authorizations. */
-    private static void authorizeOverlayIfDesigned(
-            RoadGenerationResult result,
-            BlockPos pos,
-            RoadSolidLayer layer,
-            String materialId) {
-        if (result == null || pos == null || layer == null || materialId == null) {
-            return;
-        }
-        if (layer != RoadSolidLayer.MARKING && layer != RoadSolidLayer.GUARDRAIL) {
-            return;
-        }
-        result.authorizeDesignedSurfaceOverlay(
-            pos, layer, materialId, result.edgeId != null ? result.edgeId : "");
+            primitive.clearancePurpose(), primitive.overlayAuthorization());
     }
 
     private static boolean isJunctionPlazaSurface(RoadSolidLayer layer) {

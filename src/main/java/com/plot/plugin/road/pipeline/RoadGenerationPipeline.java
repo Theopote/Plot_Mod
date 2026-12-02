@@ -155,6 +155,7 @@ public final class RoadGenerationPipeline {
         long pipelineStarted = System.nanoTime();
         try {
             ctx.initBuildState(host.maxDedupKeys());
+            ctx.result().edgeId = edgeId;
             ctx.solids().setCoordinateService(host.coordinateTransformer());
             ctx.solids().setOverflowHandler(model -> {
                 host.flushEdgeSolids(ctx.result(), model);
@@ -209,6 +210,15 @@ public final class RoadGenerationPipeline {
                 host.resolveBlockId(host.config().getFillSlopeMaterial()),
                 ctx.request().gradeSeparation());
             stageStarted = stage("solid-emit", stageStarted, edgeId);
+            ctx.solids().setOverlayDesign(primitive -> {
+                var pos = host.canvasToBlockPos(primitive.planPoint()).withY(primitive.elevation());
+                var cell = plan.surfaceMask().get(new com.plot.plugin.road.pipeline.corridor.ColumnKey(pos.getX(), pos.getZ()));
+                if (cell == null || cell.surfaceY() != pos.getY() || primitive.materialId() == null) {
+                    return null;
+                }
+                return new com.plot.plugin.road.pipeline.corridor.SurfaceOverlayAuthorization(
+                    pos, primitive.layer(), primitive.materialId(), edgeId, cell.layer(), edgeId);
+            });
             RoadCrossSectionBuilder.build(ctx, host);
             stageStarted = stage("cross-section", stageStarted, edgeId);
             RoadMarkingGenerator.generate(ctx, host);

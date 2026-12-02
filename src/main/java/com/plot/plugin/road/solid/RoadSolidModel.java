@@ -4,6 +4,7 @@ import com.plot.api.geometry.Vec2d;
 import com.plot.api.world.ICoordinateService;
 import com.plot.plugin.road.RoadDimensionUtils;
 import com.plot.plugin.road.pipeline.corridor.ClearancePurpose;
+import com.plot.plugin.road.pipeline.corridor.SurfaceOverlayAuthorization;
 import net.minecraft.util.math.BlockPos;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -48,6 +49,13 @@ public final class RoadSolidModel {
     private int droppedDueToLimit;
     private int overflowFlushCount;
     private boolean limitLogged;
+    private java.util.function.Function<RoadSolidPrimitive, SurfaceOverlayAuthorization> overlayDesign;
+
+    /** Planning scope supplied by the edge or junction facility planner. */
+    public void setOverlayDesign(
+            java.util.function.Function<RoadSolidPrimitive, SurfaceOverlayAuthorization> overlayDesign) {
+        this.overlayDesign = overlayDesign;
+    }
 
     public RoadSolidModel() {
         this(DEFAULT_MAX_DEDUP_KEYS);
@@ -74,6 +82,14 @@ public final class RoadSolidModel {
     public boolean add(RoadSolidPrimitive primitive) {
         if (primitive == null) {
             return false;
+        }
+        if (primitive.overlayAuthorization() == null && overlayDesign != null
+                && (primitive.layer() == RoadSolidLayer.MARKING || primitive.layer() == RoadSolidLayer.GUARDRAIL)
+                && !com.plot.plugin.road.pipeline.marking.RoadRailShapeResolver.isRailBlockId(primitive.materialId())) {
+            SurfaceOverlayAuthorization authorization = overlayDesign.apply(primitive);
+            primitive = new RoadSolidPrimitive(primitive.planPoint(), primitive.elevation(), primitive.layer(),
+                primitive.materialId() != null || authorization == null ? primitive.materialId() : authorization.materialId(),
+                primitive.materialPriority(), primitive.clearancePurpose(), authorization);
         }
         rememberTunnelExpectation(primitive);
 
@@ -113,7 +129,7 @@ public final class RoadSolidModel {
                         primitive.layer(),
                         primitive.materialId(),
                         primitive.materialPriority(),
-                        purpose));
+                        purpose, primitive.overlayAuthorization()));
                 return true;
             }
             if (primitive.materialPriority() == existing.materialPriority()
@@ -127,7 +143,7 @@ public final class RoadSolidModel {
                         existing.layer(),
                         existing.materialId(),
                         existing.materialPriority(),
-                        merged));
+                        merged, existing.overlayAuthorization()));
                     return true;
                 }
             }

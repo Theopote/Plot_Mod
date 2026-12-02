@@ -1229,12 +1229,14 @@ public class RoadNetworkGenerator {
                 junctionBlocks, aggregate, terrain, index, finalIndex);
         if (overburden.protectedOverburdenAirCount() > 0
                 || overburden.unexpectedSurfaceElevationCount() > 0
-                || overburden.missingAuthorizedLiningCount() > 0) {
+                || overburden.missingAuthorizedLiningCount() > 0
+                || overburden.clearanceDesignConflictCount() > 0) {
             networkResult.recordProtectedOverburdenViolation(
                 node.getId(),
                 "overburdenAir=" + overburden.protectedOverburdenAirCount()
                     + " elevationMismatch=" + overburden.unexpectedSurfaceElevationCount()
-                    + " missingLining=" + overburden.missingAuthorizedLiningCount());
+                    + " missingLining=" + overburden.missingAuthorizedLiningCount()
+                    + " clearanceDesignConflict=" + overburden.clearanceDesignConflictCount());
         }
     }
 

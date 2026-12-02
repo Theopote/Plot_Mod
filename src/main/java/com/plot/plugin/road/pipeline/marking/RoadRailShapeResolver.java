@@ -341,19 +341,21 @@ public final class RoadRailShapeResolver {
                 && n.eastDeltaY() == 0 && n.westDeltaY() == 0) {
             return null;
         }
+        // Only the lower rail rises toward a higher neighbor. A high rail with
+        // a lower neighbor can remain flat at a slope-to-level transition.
         if (allowEw) {
-            if (n.eastDeltaY() == 1 || n.westDeltaY() == -1) {
+            if (n.eastDeltaY() == 1) {
                 return SHAPE_ASCENDING_EAST;
             }
-            if (n.westDeltaY() == 1 || n.eastDeltaY() == -1) {
+            if (n.westDeltaY() == 1) {
                 return SHAPE_ASCENDING_WEST;
             }
         }
         if (allowNs) {
-            if (n.northDeltaY() == 1 || n.southDeltaY() == -1) {
+            if (n.northDeltaY() == 1) {
                 return SHAPE_ASCENDING_NORTH;
             }
-            if (n.southDeltaY() == 1 || n.northDeltaY() == -1) {
+            if (n.southDeltaY() == 1) {
                 return SHAPE_ASCENDING_SOUTH;
             }
         }

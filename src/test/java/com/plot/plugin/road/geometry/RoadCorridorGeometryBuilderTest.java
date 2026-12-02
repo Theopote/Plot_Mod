@@ -609,6 +609,53 @@ class RoadCorridorGeometryBuilderTest {
                 + loopGeom.warnings());
     }
 
+    @Test
+    void localWideningNeverFillsUnreachedInteriorAndIsReversalInvariant() {
+        List<Vec2d> ring = List.of(new Vec2d(0, 0), new Vec2d(50, 0),
+            new Vec2d(50, 40), new Vec2d(0, 40));
+        List<Double> widths = List.of(2.0, 24.0, 2.0, 2.0);
+        var forward = RoadCorridorGeometryBuilder.toRegionGeometry(
+            RoadCorridorGeometryBuilder.build(ring, widths, true));
+        var reverse = RoadCorridorGeometryBuilder.toRegionGeometry(
+            RoadCorridorGeometryBuilder.build(ring.reversed(), widths.reversed(), true));
+        assertFalse(forward.isEmpty());
+        assertFalse(reverse.isEmpty());
+        assertFalse(forward.contains(new Vec2d(10, 25)), "protected block interior");
+        assertFalse(reverse.contains(new Vec2d(10, 25)));
+        assertEquals(forward.area(), reverse.area(), 1e-6);
+        assertTrue(forward.area() < 3000, "union must preserve unbuilt interior");
+        for (int x = -25; x <= 75; x++) {
+            for (int z = -25; z <= 65; z++) {
+                assertEquals(forward.contains(new Vec2d(x + 0.25, z + 0.25)),
+                    reverse.contains(new Vec2d(x + 0.25, z + 0.25)));
+            }
+        }
+    }
+
+    @Test
+    void variableUnionPreservesSplitHolesAndOnlyConfirmsActualFullCollapse() {
+        List<Vec2d> dumbbell = List.of(
+            new Vec2d(0, 0), new Vec2d(10, 0), new Vec2d(10, 4), new Vec2d(20, 4),
+            new Vec2d(20, 0), new Vec2d(30, 0), new Vec2d(30, 10), new Vec2d(20, 10),
+            new Vec2d(20, 6), new Vec2d(10, 6), new Vec2d(10, 10), new Vec2d(0, 10));
+        var widths = java.util.stream.IntStream.range(0, dumbbell.size())
+            .mapToObj(i -> i == 0 ? 2.1 : 2.0).toList();
+        var split = RoadCorridorGeometryBuilder.toRegionGeometry(
+            RoadCorridorGeometryBuilder.build(dumbbell, widths, true));
+        assertFalse(split.isEmpty());
+        assertEquals(2, split.holes().size());
+        assertFalse(split.contains(new Vec2d(5, 5)));
+        assertFalse(split.contains(new Vec2d(25, 5)));
+        assertTrue(split.contains(new Vec2d(15, 5)));
+        var collapsed = RoadCorridorGeometryBuilder.build(rectangle(20, 10),
+            List.of(6.0, 7.0, 6.0, 7.0), true);
+        var region = RoadCorridorGeometryBuilder.toRegionGeometry(collapsed);
+        assertFalse(region.isEmpty());
+        assertTrue(region.holes().isEmpty());
+        assertTrue(region.contains(new Vec2d(10, 5)));
+        assertTrue(collapsed.warnings().contains("inner_hole_collapsed"));
+    }
+
     private static int sideSign(Vec2d a, Vec2d b, Vec2d p) {
         double cross = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
         return cross > 1e-6 ? 1 : cross < -1e-6 ? -1 : 0;

@@ -25,6 +25,7 @@ class RoadGenerationResultClearanceExpectationTest {
         base.recordExpectedTunnelLining(pos);
 
         RoadGenerationResult clearance = new RoadGenerationResult(0);
+        clearance.recordExpectedTunnelCavity(pos);
         clearance.recordPlacementByLayerPriority(
             pos,
             "minecraft:stone_bricks",
@@ -50,6 +51,7 @@ class RoadGenerationResultClearanceExpectationTest {
         result.recordExpectedRoadSurface(new ExpectedRoadSurface(
             pos, "minecraft:stone", RoadSolidLayer.ROAD, "edge"));
 
+        result.recordExpectedTunnelCavity(pos);
         result.recordPlacementByLayerPriority(
             pos,
             "minecraft:stone",
@@ -117,6 +119,7 @@ class RoadGenerationResultClearanceExpectationTest {
             pos, "minecraft:stone", RoadSolidLayer.ROAD, "edge"));
 
         RoadGenerationResult clearance = new RoadGenerationResult(0);
+        clearance.recordExpectedTunnelCavity(pos);
         clearance.recordPlacementByLayerPriority(
             pos,
             "minecraft:stone",
@@ -229,6 +232,8 @@ class RoadGenerationResultClearanceExpectationTest {
 
     private static RoadGenerationResult authorizedTunnelClearance(BlockPos pos) {
         RoadGenerationResult clearance = new RoadGenerationResult(0);
+        clearance.recordExpectedTunnelCavity(pos);
+        clearance.recordExpectedTunnelCavity(pos);
         clearance.recordPlacementByLayerPriority(
             pos,
             "minecraft:stone",

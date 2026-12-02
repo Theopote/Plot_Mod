@@ -14,6 +14,7 @@ import com.plot.plugin.road.model.RoadNetwork;
 import com.plot.plugin.road.model.RoadNode;
 import com.plot.plugin.road.solid.RoadGenerationResult;
 import com.plot.plugin.road.solid.RoadSolidModel;
+import com.plot.plugin.road.solid.RoadSolidLayer;
 import com.plot.plugin.road.solid.RoadSolidPrimitive;
 import com.plot.plugin.road.tunnel.TunnelStyle;
 import com.plot.test.world.IdentityCoordinateService;
@@ -140,6 +141,38 @@ class JunctionProtectedOverburdenHardTest {
         assertNull(aggregate.placementRecords.get(punch));
         assertEquals(0, JunctionProtectedOverburdenValidator.evaluate(
             blocks, aggregate, surfaceAt(surfaceY)).protectedOverburdenAirCount());
+    }
+
+    @Test
+    void upperHeadroomAndDesignConflictsUseSameRuleBeforeAndAfterStrip() {
+        var config = new RoadSystemConfig("upper-overburden");
+        config.setSelectedMaterial("minecraft:stone");
+        var network = crossNetwork(true);
+        var junction = hub(network);
+        var blocks = generate(config, network, junction, surfaceAt(90), 64, tunnelEdges(network));
+        var aggregate = rasterize(blocks);
+        ColumnKey column = blocks.constructionContext().protectedCavityColumns().stream()
+            .filter(key -> blocks.constructionContext().rule(key).role()
+                == JunctionConstructionContext.ColumnRole.ENCLOSED_TUNNEL)
+            .findFirst().orElseThrow();
+        int roof = blocks.constructionContext().rule(column).cavityRoofY();
+        var surface = new net.minecraft.util.math.BlockPos(column.worldX(), roof + 3, column.worldZ());
+        var headroom = surface.up();
+        aggregate.recordExpectedRoadSurface(new ExpectedRoadSurface(
+            surface, "minecraft:stone", RoadSolidLayer.ROAD, "upper"));
+        aggregate.openRoadClearanceTops.put(surface, surface.getY() + 3);
+        aggregate.recordPlacementOverride(headroom, "minecraft:stone", "minecraft:air");
+        aggregate.placementClearancePurposes.put(headroom, ClearancePurpose.ROAD_HEADROOM);
+        assertEquals(0, JunctionProtectedOverburdenValidator.stripUnauthorizedOverburdenAir(blocks, aggregate));
+        var valid = JunctionProtectedOverburdenValidator.evaluate(blocks, aggregate, surfaceAt(90));
+        assertEquals(0, valid.protectedOverburdenAirCount());
+        assertEquals(0, valid.clearanceDesignConflictCount());
+        aggregate.recordExpectedTunnelLining(headroom);
+        assertEquals(0, JunctionProtectedOverburdenValidator.stripUnauthorizedOverburdenAir(blocks, aggregate));
+        var conflict = JunctionProtectedOverburdenValidator.evaluate(blocks, aggregate, surfaceAt(90));
+        assertEquals(0, conflict.protectedOverburdenAirCount());
+        assertEquals(1, conflict.clearanceDesignConflictCount());
+        assertTrue(aggregate.expectedTunnelLining.contains(headroom));
     }
 
     @Test
