@@ -126,18 +126,17 @@ class TunnelFinalVoxelValidatorTest {
     }
 
     @Test
-    void missingLiningIgnoresTunnelLayerAirEvenWithoutCavityExpectation() {
+    void missingLiningCountsUnauthorizedTunnelAirWithoutCavityExpectation() {
         RoadGenerationResult result = new RoadGenerationResult(0);
         BlockPos opened = new BlockPos(19, 67, 0);
         result.recordExpectedTunnelLining(opened);
-        result.recordPlacementByLayerPriority(
-            opened, "minecraft:stone", "minecraft:air",
-            RoadSolidLayer.TUNNEL, RoadSolidMaterialPriority.AIR,
-            ClearancePurpose.TUNNEL_INTERIOR);
+        // Placement without ClearancePurpose: no cavity adoption, bare TUNNEL air (FVB03).
+        result.recordPlacementOverride(opened, "minecraft:stone", "minecraft:air");
+        result.placementLayers.put(opened, RoadSolidLayer.TUNNEL);
 
         TunnelFinalVoxelValidator.Report report = TunnelFinalVoxelValidator.validate(result, null);
-        assertEquals(0, report.missingTunnelLiningCount(),
-            "TUNNEL-layer air is authorized clearance, not lining loss");
+        assertEquals(1, report.missingTunnelLiningCount(),
+            "TUNNEL-layer air without design cavity must count as lining hole");
     }
 
     @Test

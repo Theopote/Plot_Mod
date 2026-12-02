@@ -235,6 +235,39 @@ class RoadRailConnectivityValidatorTest {
         assertFalse(report.hasIssues());
     }
 
+    @Test
+    void parallelDesignedRunsDoNotRequireLateralConnection() {
+        RoadGenerationResult result = new RoadGenerationResult(0);
+        for (int x = 0; x <= 2; x++) {
+            place(result, x, 64, 0, "minecraft:oak_planks");
+            place(result, x, 64, 1, "minecraft:oak_planks");
+            place(result, x, 65, 0, "minecraft:rail[shape=east_west]");
+            place(result, x, 65, 1, "minecraft:rail[shape=east_west]");
+        }
+        result.expectedRailRuns.add(java.util.List.of(
+            new BlockPos(0, 65, 0), new BlockPos(1, 65, 0), new BlockPos(2, 65, 0)));
+        result.expectedRailRuns.add(java.util.List.of(
+            new BlockPos(0, 65, 1), new BlockPos(1, 65, 1), new BlockPos(2, 65, 1)));
+
+        var report = RoadRailConnectivityValidator.validate(result);
+        assertEquals(0, report.shapeDiscontinuities(),
+            "adjacent parallel tracks must not count as broken rails");
+        assertEquals(0, report.expectedRunBreaks());
+        assertFalse(report.hasIssues());
+    }
+
+    @Test
+    void bottomSlabIsNotValidRailSupport() {
+        assertEquals(
+            RoadRailConnectivityValidator.SupportKind.NON_SUPPORT,
+            RoadRailConnectivityValidator.classifySupport(
+                "minecraft:stone_slab[type=bottom]", new java.util.HashMap<>()));
+        assertEquals(
+            RoadRailConnectivityValidator.SupportKind.SOLID,
+            RoadRailConnectivityValidator.classifySupport(
+                "minecraft:stone_slab[type=top]", new java.util.HashMap<>()));
+    }
+
     private static void place(RoadGenerationResult result, int x, int y, int z, String blockId) {
         BlockPos pos = new BlockPos(x, y, z);
         result.placementRecords.put(pos, new BlockRecord(pos, "minecraft:air", blockId));

@@ -48,6 +48,10 @@ class JunctionSurfaceSemanticIntegrityTest {
         JunctionValidationManifest manifest = surfaceManifest(pos, RoadSolidLayer.ROAD);
 
         RoadGenerationResult aggregate = new RoadGenerationResult(0);
+        aggregate.recordExpectedRoadSurface(new ExpectedRoadSurface(
+            pos, "minecraft:stone", RoadSolidLayer.ROAD, "n1"));
+        aggregate.authorizeDesignedSurfaceOverlay(
+            pos, RoadSolidLayer.MARKING, "minecraft:white_concrete", "n1");
         aggregate.recordPlacementByLayerPriority(
             pos, "minecraft:air", "minecraft:white_concrete",
             RoadSolidLayer.MARKING, RoadSolidMaterialPriority.DEFAULT);

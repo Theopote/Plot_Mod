@@ -196,6 +196,7 @@ public class RoadGenerationResult {
 
     /**
      * 记录设计授权的结构面覆盖。铁轨不得作为结构面覆盖授权。
+     * 仅设施规划路径可调用；图层竞争胜出不得签发。
      */
     public void recordSurfaceOverlayAuthorization(SurfaceOverlayAuthorization authorization) {
         if (authorization == null || authorization.position() == null) {
@@ -206,6 +207,35 @@ public class RoadGenerationResult {
             return;
         }
         surfaceOverlayAuthorizations.put(authorization.position(), authorization);
+    }
+
+    /**
+     * 设施规划阶段签发覆盖授权：绑定目标结构面图层与道路归属。
+     */
+    public void authorizeDesignedSurfaceOverlay(
+            BlockPos pos,
+            RoadSolidLayer overlayLayer,
+            String materialId,
+            String facilityOwnerId) {
+        if (pos == null || overlayLayer == null || materialId == null || materialId.isBlank()) {
+            return;
+        }
+        if (overlayLayer != RoadSolidLayer.MARKING && overlayLayer != RoadSolidLayer.GUARDRAIL) {
+            return;
+        }
+        ExpectedRoadSurface surface = expectedRoadSurfaces.get(pos);
+        if (surface == null) {
+            surface = expectedRoadSurfaces.get(pos.toImmutable());
+        }
+        RoadSolidLayer expectedLayer = surface != null ? surface.layer() : null;
+        String targetOwner = surface != null && surface.roadId() != null ? surface.roadId() : "";
+        recordSurfaceOverlayAuthorization(new SurfaceOverlayAuthorization(
+            pos,
+            overlayLayer,
+            materialId,
+            facilityOwnerId != null ? facilityOwnerId : (edgeId != null ? edgeId : ""),
+            expectedLayer,
+            targetOwner));
     }
 
     public void revokeSurfaceOverlayAuthorization(BlockPos pos) {
@@ -346,15 +376,8 @@ public class RoadGenerationResult {
                 adoptClearanceAsTunnelCavity(pos, wonPurpose);
             }
         }
-        if ((layer == RoadSolidLayer.MARKING || layer == RoadSolidLayer.GUARDRAIL)
-                && newBlockId != null
-                && !"minecraft:air".equals(newBlockId)) {
-            recordSurfaceOverlayAuthorization(new SurfaceOverlayAuthorization(
-                pos,
-                layer,
-                newBlockId,
-                edgeId != null ? edgeId : ""));
-        } else if (layer != RoadSolidLayer.MARKING && layer != RoadSolidLayer.GUARDRAIL) {
+        // FVB01: placement competition must not mint design overlay authorizations.
+        if (layer != RoadSolidLayer.MARKING && layer != RoadSolidLayer.GUARDRAIL) {
             // Structural/clearance win displaces prior overlay authorization at this cell.
             revokeSurfaceOverlayAuthorization(pos);
         }

@@ -1098,9 +1098,9 @@ public class RoadNetworkGenerator {
             aggregate = aggregateNetworkResult(profileNetwork, networkResult);
             session.setPendingAggregate(aggregate);
         }
-        if (session.validationFinalIndex() == null) {
-            session.setValidationFinalIndex(FinalPlacementIndex.build(aggregate));
-            session.setValidationJunctionIndex(0);
+        // FVB10: do not build FinalPlacementIndex before overburden strip — strip mutates placements.
+        if (!session.overburdenStripComplete() && session.validationJunctionIndex() == 0
+                && session.validationFinalIndex() == null) {
             session.setOverburdenStripComplete(false);
         }
         List<RoadNode> junctions = session.junctionNodes();
@@ -1143,6 +1143,10 @@ public class RoadNetworkGenerator {
         }
 
         FinalPlacementIndex finalIndex = session.validationFinalIndex();
+        if (finalIndex == null) {
+            finalIndex = FinalPlacementIndex.build(aggregate);
+            session.setValidationFinalIndex(finalIndex);
+        }
         PlacementRecordColumnIndex index = session.validationColumnIndex();
         while (session.validationJunctionIndex() < junctions.size()) {
             if (processed > 0 && System.nanoTime() - started >= budgetNanos) {
@@ -1165,9 +1169,7 @@ public class RoadNetworkGenerator {
         long acceptanceStarted = System.nanoTime();
         TunnelFinalVoxelValidator.applyReportToResult(
             aggregate, TunnelFinalVoxelValidator.validate(aggregate, session.terrain()));
-        // 路面终态汇总；隧道计数保持 TunnelFinalVoxelValidator 权威，不得被简化规则覆盖。
-        finalIndex = FinalPlacementIndex.build(aggregate);
-        session.setValidationFinalIndex(finalIndex);
+        // Tunnel specialist updates counts only — reuse post-strip index (FVB10).
         FinalPlacementAcceptanceValidator.Report acceptance =
             FinalPlacementAcceptanceValidator.applyToAggregate(aggregate, finalIndex);
         aggregate.assembleAcceptanceNanos = System.nanoTime() - acceptanceStarted;
@@ -1223,7 +1225,8 @@ public class RoadNetworkGenerator {
             networkResult.getJunctionReports().get(node.getId()));
 
         JunctionProtectedOverburdenValidator.Metrics overburden =
-            JunctionProtectedOverburdenValidator.evaluate(junctionBlocks, aggregate, terrain, index);
+            JunctionProtectedOverburdenValidator.evaluate(
+                junctionBlocks, aggregate, terrain, index, finalIndex);
         if (overburden.protectedOverburdenAirCount() > 0
                 || overburden.unexpectedSurfaceElevationCount() > 0
                 || overburden.missingAuthorizedLiningCount() > 0) {

@@ -203,12 +203,12 @@ public final class TunnelFinalVoxelValidator {
     }
 
     /**
-     * 仅统计「空洞」：无落点或未授权空气。
+     * 仅统计「空洞」：无落点或未授权空气/无设计依据的顶替。
      * <p>
-     * 与 {@link JunctionProtectedOverburdenValidator#countMissingLiningInJunctionScope} 对齐——
-     * 任意非空气实体（含广场 ROAD 顶替）不算衬砌空洞；授权洞腔 / TUNNEL 空气也不算。
+     * FVB03：普通 TUNNEL 图层空气不再自动豁免；非空气顶替必须有明确设计依据。
      */
-    private static boolean isMissingLiningHole(RoadGenerationResult result, BlockPos pos) {
+    /** Package-visible for junction-scoped lining counts (FVB03 shared rule). */
+    static boolean isMissingLiningHole(RoadGenerationResult result, BlockPos pos) {
         if (result == null || pos == null) {
             return false;
         }
@@ -221,8 +221,8 @@ public final class TunnelFinalVoxelValidator {
         BlockRecord record = result.placementRecords.get(pos);
         if (record != null
                 && record.newBlockId != null
-                && !"minecraft:air".equals(record.newBlockId)) {
-            // 被其它实体占据（广场面层/底板等设计顶替），不是 lining 空洞。
+                && !"minecraft:air".equals(record.newBlockId)
+                && hasDesignBasisForLiningSubstitute(result, pos)) {
             return false;
         }
         return true;
@@ -230,21 +230,39 @@ public final class TunnelFinalVoxelValidator {
 
     /**
      * 连通清障把走廊衬砌合法打开为洞腔后，{@code expectedTunnelLining} 可能仍残留；
-     * 与 {@link JunctionProtectedOverburdenValidator#countMissingLiningInJunctionScope} 同口径，
-     * 不得把授权洞腔空气当成衬砌丢失拦建造。
+     * 仅设计洞腔期望可豁免，不得凭 TUNNEL 空气图层放行。
      */
     private static boolean isAuthorizedLiningAbsence(RoadGenerationResult result, BlockPos pos) {
         if (result == null || pos == null) {
             return false;
         }
-        if (result.expectedTunnelCavity != null && result.expectedTunnelCavity.contains(pos)) {
-            return true;
+        return result.expectedTunnelCavity != null && result.expectedTunnelCavity.contains(pos);
+    }
+
+    /**
+     * Plaza/pavement/bridge substitute for lining requires design basis:
+     * structural ExpectedRoadSurface, or a structural surface layer placement.
+     */
+    private static boolean hasDesignBasisForLiningSubstitute(RoadGenerationResult result, BlockPos pos) {
+        if (result.expectedRoadSurfaces != null) {
+            ExpectedRoadSurface surface = result.expectedRoadSurfaces.get(pos);
+            if (surface == null) {
+                surface = result.expectedRoadSurfaces.get(pos.toImmutable());
+            }
+            if (surface != null && surface.isStructuralSurface()) {
+                return true;
+            }
         }
-        BlockRecord record = result.placementRecords.get(pos);
-        if (record == null || !"minecraft:air".equals(record.newBlockId)) {
-            return false;
+        RoadSolidLayer layer = result.placementLayers.get(pos);
+        if (layer == null) {
+            layer = result.placementLayers.get(pos.toImmutable());
         }
-        return result.placementLayers.get(pos) == RoadSolidLayer.TUNNEL;
+        return layer == RoadSolidLayer.ROAD
+            || layer == RoadSolidLayer.BRIDGE
+            || layer == RoadSolidLayer.SIDEWALK
+            || layer == RoadSolidLayer.SHOULDER
+            || layer == RoadSolidLayer.BIKE_LANE
+            || layer == RoadSolidLayer.MEDIAN;
     }
 
     /**

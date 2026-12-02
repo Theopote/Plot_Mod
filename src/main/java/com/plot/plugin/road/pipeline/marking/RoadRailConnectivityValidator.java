@@ -75,7 +75,9 @@ public final class RoadRailConnectivityValidator {
         Map<BlockPos, String> rails = new HashMap<>();
         Set<Long> solidCells = new HashSet<>();
         Set<Long> airCells = new HashSet<>();
+        Set<Long> unknownSupportCells = new HashSet<>();
         Set<Long> knownCells = new HashSet<>();
+        Map<String, SupportKind> supportCache = new HashMap<>();
         for (Map.Entry<BlockPos, BlockRecord> entry : result.placementRecords.entrySet()) {
             BlockRecord record = entry.getValue();
             if (record == null || record.newBlockId == null) {
@@ -86,10 +88,15 @@ public final class RoadRailConnectivityValidator {
             knownCells.add(key);
             if (RoadRailShapeResolver.isRailBlockId(record.newBlockId)) {
                 rails.put(pos, record.newBlockId);
-            } else if (isNonSupportMaterial(record.newBlockId)) {
-                airCells.add(key);
             } else {
-                solidCells.add(key);
+                SupportKind kind = classifySupport(record.newBlockId, supportCache);
+                if (kind == SupportKind.SOLID) {
+                    solidCells.add(key);
+                } else if (kind == SupportKind.NON_SUPPORT) {
+                    airCells.add(key);
+                } else {
+                    unknownSupportCells.add(key);
+                }
             }
         }
         if (rails.isEmpty()) {
@@ -113,6 +120,8 @@ public final class RoadRailConnectivityValidator {
         int unsupported = 0;
         int supportUnknown = 0;
         Set<Long> countedDiscontinuityEdges = new HashSet<>();
+        // FVB06: when design runs exist, only designed adjacencies count as required connections.
+        Set<Long> designedEdges = hasExpected ? buildDesignedEdges(result.expectedRailRuns) : Set.of();
 
         for (Map.Entry<BlockPos, String> entry : rails.entrySet()) {
             BlockPos pos = entry.getKey();
@@ -125,7 +134,7 @@ public final class RoadRailConnectivityValidator {
             }
 
             discontinuities += countShapeBreak(
-                pos, shapeSpec, neighbors, rails, countedDiscontinuityEdges);
+                pos, shapeSpec, neighbors, rails, countedDiscontinuityEdges, designedEdges, hasExpected);
 
             long supportKey = RoadRailPlacementPass.cellKey(pos.getX(), pos.getY() - 1, pos.getZ());
             // RL03: another rail under this rail is not a legal bed.
@@ -134,7 +143,7 @@ public final class RoadRailConnectivityValidator {
             }
             if (airCells.contains(supportKey) || railCells.contains(supportKey)) {
                 unsupported++;
-            } else if (!knownCells.contains(supportKey)) {
+            } else if (!knownCells.contains(supportKey) || unknownSupportCells.contains(supportKey)) {
                 supportUnknown++;
             } else {
                 unsupported++;
@@ -449,20 +458,22 @@ public final class RoadRailConnectivityValidator {
             String shapeSpec,
             RoadRailShapeResolver.RailNeighbors neighbors,
             Map<BlockPos, String> rails,
-            Set<Long> countedEdges) {
+            Set<Long> countedEdges,
+            Set<Long> designedEdges,
+            boolean restrictToDesign) {
         int breaks = 0;
         breaks += checkPair(
             pos, shapeSpec, neighbors.north(), 0, -1, neighbors.northDeltaY(),
-            RoadRailShapeResolver.Cardinal.NORTH, rails, countedEdges);
+            RoadRailShapeResolver.Cardinal.NORTH, rails, countedEdges, designedEdges, restrictToDesign);
         breaks += checkPair(
             pos, shapeSpec, neighbors.south(), 0, 1, neighbors.southDeltaY(),
-            RoadRailShapeResolver.Cardinal.SOUTH, rails, countedEdges);
+            RoadRailShapeResolver.Cardinal.SOUTH, rails, countedEdges, designedEdges, restrictToDesign);
         breaks += checkPair(
             pos, shapeSpec, neighbors.east(), 1, 0, neighbors.eastDeltaY(),
-            RoadRailShapeResolver.Cardinal.EAST, rails, countedEdges);
+            RoadRailShapeResolver.Cardinal.EAST, rails, countedEdges, designedEdges, restrictToDesign);
         breaks += checkPair(
             pos, shapeSpec, neighbors.west(), -1, 0, neighbors.westDeltaY(),
-            RoadRailShapeResolver.Cardinal.WEST, rails, countedEdges);
+            RoadRailShapeResolver.Cardinal.WEST, rails, countedEdges, designedEdges, restrictToDesign);
         return breaks;
     }
 
@@ -475,7 +486,9 @@ public final class RoadRailConnectivityValidator {
             int deltaY,
             RoadRailShapeResolver.Cardinal dir,
             Map<BlockPos, String> rails,
-            Set<Long> countedEdges) {
+            Set<Long> countedEdges,
+            Set<Long> designedEdges,
+            boolean restrictToDesign) {
         if (!present) {
             return 0;
         }
@@ -498,6 +511,10 @@ public final class RoadRailConnectivityValidator {
             }
         }
         long edge = edgeKey(pos, other);
+        if (restrictToDesign && (designedEdges == null || !designedEdges.contains(edge))) {
+            // Parallel tracks may touch spatially without a design connection.
+            return 0;
+        }
         if (!countedEdges.add(edge)) {
             return 0;
         }
@@ -505,6 +522,34 @@ public final class RoadRailConnectivityValidator {
             return 0;
         }
         return 1;
+    }
+
+    static Set<Long> buildDesignedEdges(java.util.List<java.util.List<BlockPos>> expectedRuns) {
+        Set<Long> edges = new HashSet<>();
+        if (expectedRuns == null) {
+            return edges;
+        }
+        for (java.util.List<BlockPos> run : expectedRuns) {
+            if (run == null || run.size() < 2) {
+                continue;
+            }
+            for (int i = 0; i < run.size() - 1; i++) {
+                BlockPos a = run.get(i);
+                BlockPos b = run.get(i + 1);
+                if (a == null || b == null) {
+                    continue;
+                }
+                edges.add(edgeKey(a, b));
+            }
+            // Closed loops often repeat first as last; if not, still no forced wrap here —
+            // isRunIntact handles loop closure separately.
+            BlockPos first = run.getFirst();
+            BlockPos last = run.getLast();
+            if (first != null && last != null && first.equals(last) && run.size() > 2) {
+                // already covered by consecutive pairs including duplicate end
+            }
+        }
+        return edges;
     }
 
     private static long edgeKey(BlockPos a, BlockPos b) {
@@ -515,6 +560,118 @@ public final class RoadRailConnectivityValidator {
 
     private static int count(boolean flag) {
         return flag ? 1 : 0;
+    }
+
+    enum SupportKind {
+        SOLID,
+        NON_SUPPORT,
+        UNKNOWN
+    }
+
+    /**
+     * FVB05: classify rail-bed support using BlockState when possible.
+     * Unknown / unresolved blocks are UNKNOWN (not silently solid).
+     */
+    static SupportKind classifySupport(String blockIdOrSpec, Map<String, SupportKind> cache) {
+        if (blockIdOrSpec == null || blockIdOrSpec.isBlank()) {
+            return SupportKind.NON_SUPPORT;
+        }
+        String cacheKey = blockIdOrSpec.trim().toLowerCase(Locale.ROOT);
+        if (cache != null) {
+            SupportKind cached = cache.get(cacheKey);
+            if (cached != null) {
+                return cached;
+            }
+        }
+        SupportKind kind = classifySupportUncached(blockIdOrSpec);
+        if (cache != null) {
+            cache.put(cacheKey, kind);
+        }
+        return kind;
+    }
+
+    private static volatile Boolean minecraftBootstrapped;
+
+    private static boolean isMinecraftBootstrapped() {
+        Boolean cached = minecraftBootstrapped;
+        if (cached != null) {
+            return cached;
+        }
+        try {
+            net.minecraft.registry.Registries.BLOCK.getIds();
+            minecraftBootstrapped = Boolean.TRUE;
+            return true;
+        } catch (Throwable ignored) {
+            minecraftBootstrapped = Boolean.FALSE;
+            return false;
+        }
+    }
+
+    private static SupportKind classifySupportUncached(String blockIdOrSpec) {
+        if (isNonSupportMaterial(blockIdOrSpec)) {
+            return SupportKind.NON_SUPPORT;
+        }
+        BlockSpec spec = BlockSpec.parse(blockIdOrSpec);
+        String type = spec.property("type");
+        // Bottom slabs never provide a full top face for rails.
+        if (type != null && type.equalsIgnoreCase("bottom") && spec.blockId().contains("slab")) {
+            return SupportKind.NON_SUPPORT;
+        }
+        if (type != null && type.equalsIgnoreCase("top") && spec.blockId().contains("slab")) {
+            return SupportKind.SOLID;
+        }
+        // Unit tests run without Bootstrap — keep blacklist-complement SOLID, but never invent
+        // support for unknown custom ids outside minecraft/ when BlockState is unavailable.
+        if (!isMinecraftBootstrapped()) {
+            String id = spec.blockId().toLowerCase(Locale.ROOT);
+            if (id.startsWith("minecraft:")) {
+                return SupportKind.SOLID;
+            }
+            return SupportKind.UNKNOWN;
+        }
+        try {
+            String id = spec.blockId();
+            int colon = id.indexOf(':');
+            String namespace = colon > 0 ? id.substring(0, colon) : "minecraft";
+            String path = colon > 0 ? id.substring(colon + 1) : id;
+            net.minecraft.util.Identifier identifier = net.minecraft.util.Identifier.of(namespace, path);
+            if (!net.minecraft.registry.Registries.BLOCK.containsId(identifier)) {
+                return SupportKind.UNKNOWN;
+            }
+            net.minecraft.block.Block block = net.minecraft.registry.Registries.BLOCK.get(identifier);
+            net.minecraft.block.BlockState state = block.getDefaultState();
+            for (var property : state.getProperties()) {
+                String value = spec.property(property.getName());
+                if (value == null) {
+                    continue;
+                }
+                state = applyProperty(state, property, value);
+            }
+            net.minecraft.util.shape.VoxelShape shape = state.getCollisionShape(
+                net.minecraft.world.EmptyBlockView.INSTANCE, BlockPos.ORIGIN);
+            if (net.minecraft.block.Block.isFaceFullSquare(shape, net.minecraft.util.math.Direction.UP)
+                    || net.minecraft.block.Block.isShapeFullCube(shape)) {
+                return SupportKind.SOLID;
+            }
+            return SupportKind.NON_SUPPORT;
+        } catch (Throwable ex) {
+            return SupportKind.UNKNOWN;
+        }
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static net.minecraft.block.BlockState applyProperty(
+            net.minecraft.block.BlockState state,
+            net.minecraft.state.property.Property property,
+            String value) {
+        if (state == null || property == null || value == null || value.isBlank()) {
+            return state;
+        }
+        var parsed = property.parse(value);
+        if (parsed.isEmpty()) {
+            return state;
+        }
+        return state.with(property, (Comparable) parsed.get());
     }
 
     /**

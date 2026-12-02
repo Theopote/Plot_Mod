@@ -420,7 +420,6 @@ public final class JunctionSeamReconciliationPass {
             String preferredMaterial,
             RoadSolidLayer preferredLayer) {
         ExpectedRoadSurface best = null;
-        int bestScore = Integer.MIN_VALUE;
         RoadSolidLayer prefer = preferredLayer != null ? preferredLayer : RoadSolidLayer.ROAD;
         for (BlockPos pos : stale) {
             ExpectedRoadSurface existing = aggregate.expectedRoadSurfaces.get(pos);
@@ -430,34 +429,66 @@ public final class JunctionSeamReconciliationPass {
             if (existing == null || !existing.isStructuralSurface()) {
                 continue;
             }
-            int score = layerRemapScore(existing.layer(), prefer);
-            if (preferredMaterial != null
-                    && !preferredMaterial.isBlank()
-                    && preferredMaterial.equals(existing.materialId())) {
-                score += 50;
-            }
-            // Slight preference for higher Y (closer to junction plaza) among equals.
-            score += existing.position().getY();
-            if (score > bestScore) {
-                bestScore = score;
+            if (best == null || compareRemapCandidates(existing, best, preferredMaterial, prefer) < 0) {
                 best = existing;
             }
         }
         return best;
     }
 
-    private static int layerRemapScore(RoadSolidLayer layer, RoadSolidLayer preferred) {
+    /**
+     * FVB08: lexicographic compare — ownership/layer, material, |ΔY| to prefer higher toward
+     * plaza without absolute-Y weight blowups, then stable roadId/material/pos.
+     * @return negative if a is better than b
+     */
+    static int compareRemapCandidates(
+            ExpectedRoadSurface a,
+            ExpectedRoadSurface b,
+            String preferredMaterial,
+            RoadSolidLayer preferredLayer) {
+        int layerCmp = Integer.compare(
+            layerRemapRank(b.layer(), preferredLayer),
+            layerRemapRank(a.layer(), preferredLayer));
+        if (layerCmp != 0) {
+            return layerCmp;
+        }
+        boolean aMat = preferredMaterial != null
+            && !preferredMaterial.isBlank()
+            && preferredMaterial.equals(a.materialId());
+        boolean bMat = preferredMaterial != null
+            && !preferredMaterial.isBlank()
+            && preferredMaterial.equals(b.materialId());
+        if (aMat != bMat) {
+            return aMat ? -1 : 1;
+        }
+        // Prefer higher Y (closer to typical plaza) without mixing into layer score.
+        int yCmp = Integer.compare(b.position().getY(), a.position().getY());
+        if (yCmp != 0) {
+            return yCmp;
+        }
+        int roadCmp = String.valueOf(a.roadId()).compareTo(String.valueOf(b.roadId()));
+        if (roadCmp != 0) {
+            return roadCmp;
+        }
+        int matCmp = String.valueOf(a.materialId()).compareTo(String.valueOf(b.materialId()));
+        if (matCmp != 0) {
+            return matCmp;
+        }
+        return Integer.compare(a.position().getX(), b.position().getX());
+    }
+
+    private static int layerRemapRank(RoadSolidLayer layer, RoadSolidLayer preferred) {
         if (layer == preferred) {
-            return 100;
+            return 4;
         }
         if (layer == RoadSolidLayer.ROAD || layer == RoadSolidLayer.BRIDGE) {
-            return 90;
+            return 3;
         }
         if (layer == RoadSolidLayer.MEDIAN || layer == RoadSolidLayer.BIKE_LANE) {
-            return 40;
+            return 2;
         }
         if (layer == RoadSolidLayer.SHOULDER || layer == RoadSolidLayer.SIDEWALK) {
-            return 20;
+            return 1;
         }
         return 0;
     }
@@ -573,15 +604,18 @@ public final class JunctionSeamReconciliationPass {
         return isStackedLeftoverLayer(layer);
     }
 
+    /**
+     * Clear leftover solids only. Design expectations are remapped/revoked later by
+     * {@link #revokeConflictingSurfaceExpectations} so FVB02 remap still sees sources.
+     */
     private static void clearLeftover(RoadGenerationResult aggregate, BlockPos pos) {
         BlockRecord existing = aggregate.placementRecords.get(pos);
         String previous = existing != null ? existing.previousBlockId : "minecraft:stone";
         aggregate.recordPlacementOverride(pos, previous, "minecraft:air");
         aggregate.placementLayers.put(pos, RoadSolidLayer.TUNNEL);
         aggregate.placementMaterialPriorities.put(pos, RoadSolidMaterialPriority.CLEARANCE);
-        // 同步作废设计期望，避免 UnderpassPavementSealPass 把已清层再铺回来。
-        aggregate.revokeSurfaceExpectation(pos);
-        // 接缝清场空气即授权洞腔，清除残留 lining 期望。
+        // Do not revokeSurfaceExpectation here — that erased remap sources before migration.
+        // Cavity adoption still clears lining expectation at this cleared cell.
         aggregate.adoptClearanceAsTunnelCavity(pos, ClearancePurpose.TUNNEL_INTERIOR);
     }
 

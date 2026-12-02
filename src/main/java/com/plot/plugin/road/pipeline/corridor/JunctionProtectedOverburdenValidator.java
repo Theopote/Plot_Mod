@@ -65,6 +65,11 @@ public final class JunctionProtectedOverburdenValidator {
                 if (record == null || !"minecraft:air".equals(record.newBlockId)) {
                     continue;
                 }
+                // FVB04: upper-road headroom / grade-separation / design cavity must not be
+                // scrubbed solely because a lower enclosed tunnel wants natural overburden.
+                if (isProtectedUpperDesignClearance(aggregate, pos)) {
+                    continue;
+                }
                 aggregate.clearPlacement(pos);
                 stripped++;
             }
@@ -76,7 +81,7 @@ public final class JunctionProtectedOverburdenValidator {
             JunctionBlocks blocks,
             RoadGenerationResult aggregate,
             TerrainSampler terrain) {
-        return evaluate(blocks, aggregate, terrain, null);
+        return evaluate(blocks, aggregate, terrain, null, null);
     }
 
     public static Metrics evaluate(
@@ -84,6 +89,15 @@ public final class JunctionProtectedOverburdenValidator {
             RoadGenerationResult aggregate,
             TerrainSampler terrain,
             PlacementRecordColumnIndex sharedColumnIndex) {
+        return evaluate(blocks, aggregate, terrain, sharedColumnIndex, null);
+    }
+
+    public static Metrics evaluate(
+            JunctionBlocks blocks,
+            RoadGenerationResult aggregate,
+            TerrainSampler terrain,
+            PlacementRecordColumnIndex sharedColumnIndex,
+            FinalPlacementIndex sharedFinalIndex) {
         if (blocks == null) {
             return new Metrics(0, 0, 0);
         }
@@ -97,7 +111,9 @@ public final class JunctionProtectedOverburdenValidator {
         ColumnSolidIndex solidIndex = ColumnSolidIndex.from(blocks);
         PlacementRecordColumnIndex columnIndex = sharedColumnIndex != null
             ? sharedColumnIndex
-            : PlacementRecordColumnIndex.build(aggregate);
+            : (sharedFinalIndex != null
+                ? sharedFinalIndex.placements()
+                : PlacementRecordColumnIndex.build(aggregate));
 
         if (context != null && terrain != null) {
             for (ColumnKey column : context.protectedCavityColumns()) {
@@ -141,9 +157,8 @@ public final class JunctionProtectedOverburdenValidator {
             }
         }
 
-        // 衬砌缺失只统计本路口范围内的期望格，禁止把全网 expectedTunnelLining
-        // 重复算进每个路口（否则每个路口 missingLining 相同并误阻断建造）。
-        missingLining = countMissingLiningInJunctionScope(blocks, aggregate);
+        // 衬砌缺失只统计本路口范围内的期望格；优先复用共享 FinalPlacementIndex 列桶（FVB09）。
+        missingLining = countMissingLiningInJunctionScope(blocks, aggregate, sharedFinalIndex);
 
         return new Metrics(overburdenAir, elevationMismatch, missingLining);
     }
@@ -157,16 +172,23 @@ public final class JunctionProtectedOverburdenValidator {
     static int countMissingLiningInJunctionScope(
             JunctionBlocks blocks,
             RoadGenerationResult aggregate) {
+        return countMissingLiningInJunctionScope(blocks, aggregate, null);
+    }
+
+    static int countMissingLiningInJunctionScope(
+            JunctionBlocks blocks,
+            RoadGenerationResult aggregate,
+            FinalPlacementIndex sharedIndex) {
         if (blocks == null || aggregate == null || aggregate.expectedTunnelLining == null
                 || aggregate.expectedTunnelLining.isEmpty()) {
             return 0;
         }
-        Set<Long> scopedColumns = new HashSet<>();
+        Set<ColumnKey> scopedColumns = new HashSet<>();
         JunctionConstructionContext context = blocks.constructionContext();
         if (context != null) {
             for (ColumnKey column : context.protectedCavityColumns()) {
                 if (column != null) {
-                    scopedColumns.add(columnKey(column.worldX(), column.worldZ()));
+                    scopedColumns.add(column);
                 }
             }
         }
@@ -174,40 +196,50 @@ public final class JunctionProtectedOverburdenValidator {
         if (manifest != null && manifest.expectedProtectedBlocks() != null) {
             for (BlockPos pos : manifest.expectedProtectedBlocks()) {
                 if (pos != null) {
-                    scopedColumns.add(columnKey(pos.getX(), pos.getZ()));
+                    scopedColumns.add(new ColumnKey(pos.getX(), pos.getZ()));
                 }
             }
         }
         if (scopedColumns.isEmpty()) {
             return 0;
         }
-        Set<BlockPos> authorizedCavity = aggregate.expectedTunnelCavity != null
-            ? aggregate.expectedTunnelCavity
-            : Set.of();
+        FinalPlacementIndex index = sharedIndex != null ? sharedIndex : FinalPlacementIndex.build(aggregate);
         int missing = 0;
-        for (BlockPos pos : aggregate.expectedTunnelLining) {
-            if (pos == null || !scopedColumns.contains(columnKey(pos.getX(), pos.getZ()))) {
-                continue;
+        for (ColumnKey column : scopedColumns) {
+            for (BlockPos pos : index.expectedLiningInColumn(column)) {
+                if (TunnelFinalVoxelValidator.isMissingLiningHole(aggregate, pos)) {
+                    missing++;
+                }
             }
-            if (authorizedCavity.contains(pos)) {
-                continue;
-            }
-            BlockRecord record = aggregate.placementRecords.get(pos);
-            if (record == null) {
-                missing++;
-                continue;
-            }
-            if (!"minecraft:air".equals(record.newBlockId)) {
-                continue;
-            }
-            // 隧道层空气 = 洞腔/连通清障，不是「授权衬砌丢失」。
-            RoadSolidLayer layer = aggregate.placementLayers.get(pos);
-            if (layer == RoadSolidLayer.TUNNEL) {
-                continue;
-            }
-            missing++;
         }
         return missing;
+    }
+
+    /**
+     * Upper-road design clearance that must survive lower-tunnel overburden strip.
+     */
+    static boolean isProtectedUpperDesignClearance(RoadGenerationResult aggregate, BlockPos pos) {
+        if (aggregate == null || pos == null) {
+            return false;
+        }
+        if (aggregate.expectedTunnelCavity != null
+                && (aggregate.expectedTunnelCavity.contains(pos)
+                    || aggregate.expectedTunnelCavity.contains(pos.toImmutable()))) {
+            return true;
+        }
+        ClearancePurpose purpose = aggregate.placementClearancePurposes.get(pos);
+        if (purpose == null) {
+            purpose = aggregate.placementClearancePurposes.get(pos.toImmutable());
+        }
+        if (purpose == ClearancePurpose.ROAD_HEADROOM
+                || purpose == ClearancePurpose.GRADE_SEPARATION) {
+            return true;
+        }
+        ExpectedRoadSurface surface = aggregate.expectedRoadSurfaces.get(pos);
+        if (surface == null) {
+            surface = aggregate.expectedRoadSurfaces.get(pos.toImmutable());
+        }
+        return surface != null && surface.isStructuralSurface();
     }
 
     private static long columnKey(int x, int z) {

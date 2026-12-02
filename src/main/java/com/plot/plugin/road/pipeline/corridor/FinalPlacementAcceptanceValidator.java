@@ -262,7 +262,14 @@ public final class FinalPlacementAcceptanceValidator {
         if (auth.overlayLayer() != actualLayer) {
             return false;
         }
-        return auth.matchesMaterial(actualMaterialId);
+        if (!auth.matchesMaterial(actualMaterialId)) {
+            return false;
+        }
+        ExpectedRoadSurface expected = aggregate.expectedRoadSurfaces.get(pos);
+        if (expected == null) {
+            expected = aggregate.expectedRoadSurfaces.get(pos.toImmutable());
+        }
+        return expected == null || auth.compatibleWithSurface(expected);
     }
 
     static boolean isOverlayLayerCompatible(RoadSolidLayer actualLayer, RoadSolidLayer expectedLayer) {

@@ -189,10 +189,63 @@ public final class RoadCorridorGeometryBuilder {
                 && outer.get(offsetNext).subtract(outer.get(i)).dot(direction) > 0;
         }
         if (!valid) {
+            // FVB07: when the strict inner ring fails, a valid outer alone is legal hole collapse.
+            if (PolygonValidator.isStrictRing(outer) && strictlyContains(outer, ring)) {
+                warnings.add("inner_hole_collapsed");
+                return new RoadCorridorGeometry(
+                    centerline, leftPoints, rightPoints, List.of(outer), true, warnings, sampleWidths);
+            }
+            Area stripUnion = variableClosedStripUnion(ring, widths);
+            List<List<Vec2d>> collapsed = new ArrayList<>();
+            appendAreaContours(stripUnion, collapsed);
+            if (!collapsed.isEmpty()
+                    && PolygonValidator.isStrictRing(collapsed.getFirst())
+                    && PolygonBoolean.contains(collapsed.getFirst(), ring.getFirst())) {
+                warnings.add("inner_hole_collapsed");
+                return new RoadCorridorGeometry(
+                    centerline,
+                    leftPoints,
+                    rightPoints,
+                    List.of(collapsed.getFirst()),
+                    true,
+                    warnings,
+                    sampleWidths);
+            }
             warnings.add("variable_closed_offset_failed");
+            return new RoadCorridorGeometry(
+                centerline, leftPoints, rightPoints, List.of(), true, warnings, sampleWidths);
         }
         return new RoadCorridorGeometry(centerline, leftPoints, rightPoints,
-            valid ? List.of(outer, inner) : List.of(), true, warnings, sampleWidths);
+            List.of(outer, inner), true, warnings, sampleWidths);
+    }
+
+    /** Union of per-edge corridor strips for variable-width closed rings (hole-collapse fallback). */
+    private static Area variableClosedStripUnion(List<Vec2d> ring, List<Double> widths) {
+        Path2D.Double strips = new Path2D.Double(Path2D.WIND_NON_ZERO);
+        int n = ring.size();
+        for (int i = 0; i < n; i++) {
+            int next = (i + 1) % n;
+            Vec2d a = ring.get(i);
+            Vec2d b = ring.get(next);
+            Vec2d edge = b.subtract(a);
+            double len = edge.length();
+            if (len <= PolygonUtils.DEFAULT_EPSILON) {
+                continue;
+            }
+            Vec2d normal = new Vec2d(-edge.y, edge.x).multiply(1.0 / len);
+            double w0 = Math.max(0.0, widths.get(i));
+            double w1 = Math.max(0.0, widths.get(next));
+            Vec2d aL = a.add(normal.multiply(w0));
+            Vec2d aR = a.add(normal.multiply(-w0));
+            Vec2d bL = b.add(normal.multiply(w1));
+            Vec2d bR = b.add(normal.multiply(-w1));
+            strips.moveTo(aL.x, aL.y);
+            strips.lineTo(bL.x, bL.y);
+            strips.lineTo(bR.x, bR.y);
+            strips.lineTo(aR.x, aR.y);
+            strips.closePath();
+        }
+        return new Area(strips);
     }
 
     private static boolean strictlyContains(List<Vec2d> outer, List<Vec2d> inner) {

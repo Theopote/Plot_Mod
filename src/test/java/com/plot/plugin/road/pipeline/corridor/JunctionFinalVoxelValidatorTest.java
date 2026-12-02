@@ -501,6 +501,10 @@ class JunctionFinalVoxelValidatorTest {
             0);
 
         RoadGenerationResult aggregate = new RoadGenerationResult(0);
+        aggregate.recordExpectedRoadSurface(new ExpectedRoadSurface(
+            road, "minecraft:stone", RoadSolidLayer.ROAD, "n1"));
+        aggregate.authorizeDesignedSurfaceOverlay(
+            road, RoadSolidLayer.MARKING, "minecraft:white_concrete", "n1");
         aggregate.recordPlacementByLayerPriority(
             road, "minecraft:air", "minecraft:white_concrete",
             RoadSolidLayer.MARKING, RoadSolidMaterialPriority.DEFAULT);
