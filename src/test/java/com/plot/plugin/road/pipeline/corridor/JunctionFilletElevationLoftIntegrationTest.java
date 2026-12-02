@@ -101,6 +101,32 @@ class JunctionFilletElevationLoftIntegrationTest {
         assertTrue(yN <= 66, "north curb must not absorb east pollution Y=90; yN=" + yN);
         assertTrue(yE >= 66, "east curb must not absorb north pollution Y=40; yE=" + yE);
         assertEquals(64, loft.surfaceY(new Vec2d(0, 0)), "core/outside gore stays junctionY");
+        // Switch only the overlay on every approach anchor. Raised tracks and
+        // foreign marking material at the same XZ must never establish a road Y.
+        for (var entry : edgeResults.entrySet()) {
+            var result = entry.getValue();
+            for (var pos : List.copyOf(result.placementRecords.keySet())) {
+                result.recordExpectedRoadSurface(new ExpectedRoadSurface(
+                    pos, "minecraft:stone", RoadSolidLayer.ROAD, entry.getKey()));
+                result.recordPlacementOverride(pos, "minecraft:air", "minecraft:yellow_concrete");
+                result.placementLayers.put(pos, RoadSolidLayer.MARKING);
+                result.recordSurfaceOverlayAuthorization(new SurfaceOverlayAuthorization(
+                    pos, RoadSolidLayer.MARKING, "minecraft:yellow_concrete", entry.getKey(),
+                    RoadSolidLayer.ROAD, entry.getKey()));
+                result.recordPlacementOverride(pos.up(2), "minecraft:air", "minecraft:rail");
+                result.placementLayers.put(pos.up(2), RoadSolidLayer.MARKING);
+            }
+        }
+        var marked = JunctionFilletElevationLoft.build(
+            List.of(fillet), edgeResults, List.copyOf(network.getEdges().values()), network, columns, 64);
+        for (double x = 1.75; x <= 6.5; x += 0.25) {
+            for (double z = 1.75; z <= 6.5; z += 0.25) {
+                var point = new Vec2d(x, z);
+                assertEquals(loft.isFilletGore(point), marked.isFilletGore(point));
+                assertEquals(loft.surfaceY(point), marked.surfaceY(point), () -> "overlay at " + point);
+            }
+        }
+
     }
 
     @Test

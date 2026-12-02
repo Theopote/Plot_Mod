@@ -18,6 +18,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class NetworkGenerationIntegrityResultTest {
 
     @Test
+    void legitimateBridgeExemptionsDoNotProduceWarnings() {
+        var network = new RoadNetworkGenerator.NetworkGenerationResult();
+        var aggregate = new com.plot.plugin.road.solid.RoadGenerationResult(0);
+        aggregate.lowClearanceBridgeSupportExemptionCount = 15;
+        network.recordFinalPlacementAcceptance(
+            com.plot.plugin.road.pipeline.corridor.FinalPlacementAcceptanceValidator.Report.CLEAN, aggregate, null);
+        assertTrue(network.getWarnings().isEmpty());
+        assertEquals(15, aggregate.lowClearanceBridgeSupportExemptionCount);
+    }
+
+    @Test
     void publishesSupportAndClearanceDiagnosticsWithoutBlockingHealthyPavement() {
         var network = new RoadNetworkGenerator.NetworkGenerationResult();
         var aggregate = new com.plot.plugin.road.solid.RoadGenerationResult(0);
@@ -27,7 +38,7 @@ class NetworkGenerationIntegrityResultTest {
         network.recordFinalPlacementAcceptance(
             com.plot.plugin.road.pipeline.corridor.FinalPlacementAcceptanceValidator.Report.CLEAN, aggregate, null);
         assertTrue(network.getWarnings().stream().anyMatch(warning ->
-            warning.startsWith("facilitySupport:") && warning.contains("bridgeExemptions=15")));
+            warning.startsWith("facilitySupport:") && warning.contains("medianMismatches=2")));
         assertTrue(network.getWarnings().stream().anyMatch(warning ->
             warning.startsWith("facilityClearanceConflict:") && warning.contains("medianCells=1")));
         assertFalse(network.hasFinalPlacementAcceptanceFailure());

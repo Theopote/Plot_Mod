@@ -854,11 +854,15 @@ public final class JunctionFilletElevationLoft {
                 }
                 RoadSolidLayer layer = result.placementLayers != null
                     ? result.placementLayers.get(pos) : null;
-                if (layer != RoadSolidLayer.ROAD) {
+                var record = result.placementRecords.get(pos);
+                if (record == null || RoadPavementSupportMaterials.isNonLoadBearingId(record.newBlockId)) {
                     continue;
                 }
-                if (entry.getValue() instanceof com.plot.core.command.BlockRecord record
-                        && "minecraft:air".equals(record.newBlockId)) {
+                if (layer != RoadSolidLayer.ROAD
+                        && !(layer == RoadSolidLayer.MARKING
+                            && !com.plot.plugin.road.pipeline.marking.RoadRailShapeResolver.isRailBlockId(record.newBlockId)
+                            && FinalPlacementAcceptanceValidator.isAuthorizedSurfaceOverlay(
+                                result, pos, layer, RoadSolidLayer.ROAD, record.newBlockId))) {
                     continue;
                 }
                 ColumnKey key = new ColumnKey(pos.getX(), pos.getZ());

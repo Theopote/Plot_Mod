@@ -741,6 +741,11 @@ class RoadJunctionMarkingGeneratorTest {
                     pos,
                     "minecraft:air",
                     centerMark ? "minecraft:white_concrete" : "minecraft:stone");
+                if (centerMark) {
+                    result.recordSurfaceOverlayAuthorization(
+                        new com.plot.plugin.road.pipeline.corridor.SurfaceOverlayAuthorization(
+                            pos, RoadSolidLayer.MARKING, "minecraft:white_concrete", edgeId, RoadSolidLayer.ROAD, edgeId));
+                }
             }
         }
         return result;
@@ -852,8 +857,11 @@ class RoadJunctionMarkingGeneratorTest {
     }
 
     /** MKD03/05: ROAD under MARKING stays valid when placementRecords exist; full laterals per approach. */
-    @Test
-    void stopLineStillCompleteWhenApproachAlreadyHasCenterMarking() {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+        "authorized", "minecraft:white_concrete", "minecraft:torch", "minecraft:water", "minecraft:rail"
+    })
+    void stopLineRequiresAuthorizedLoadBearingCenterMarking(String centerMaterial) {
         RoadSystemConfig config = new RoadSystemConfig("mkd03-marking-overlay");
         config.setRoadWidth(6);
         RoadGenerator generator = new RoadGenerator(
@@ -893,18 +901,29 @@ class RoadJunctionMarkingGeneratorTest {
         edgeResults.put(edges.get(1).getId(), approachPavementResult(edges.get(1).getId(), 1, 0, roadMin, roadMax));
         edgeResults.put(edges.get(2).getId(), approachPavementResult(edges.get(2).getId(), 0, -1, roadMin, roadMax));
 
+        boolean authorized = centerMaterial.equals("authorized");
+        if (!authorized) {
+            for (var result : edgeResults.values()) {
+                result.placementLayers.forEach((pos, layer) -> {
+                    if (layer == RoadSolidLayer.MARKING) {
+                        result.revokeSurfaceOverlayAuthorization(pos);
+                        result.recordPlacementOverride(pos, "minecraft:air", centerMaterial);
+                    }
+                });
+            }
+        }
+
         JunctionBlocks blocks = new JunctionBlocks();
         markingGenerator.generateJunctionMarkings(
             blocks, junction, network, edges, List.of(), 64, edgeResults);
         for (int[] dir : new int[][] {{0, 1}, {1, 0}, {0, -1}}) {
             var laterals = stopLateralsOnApproach(blocks, generator, dir[0], dir[1]);
             assertEquals(
-                expected.size(),
+                expected.size() - (authorized ? 0 : 1),
                 laterals.size(),
                 "approach (" + dir[0] + "," + dir[1] + ") stop must cover full carriageway width");
-            assertTrue(
-                laterals.contains(0),
-                "approach (" + dir[0] + "," + dir[1] + ") center MARKING overlay must still host stop");
+            assertEquals(authorized, laterals.contains(0),
+                "only a valid center overlay may host the stop line");
         }
     }
 

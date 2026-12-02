@@ -158,12 +158,11 @@ public class RoadNetworkGenerator {
             }
             if (aggregate != null) {
                 if (aggregate.finalMedianMismatchCount > 0 || aggregate.unsupportedFinalMedianColumnCount > 0
-                        || aggregate.missingFinalBridgeSupportCount > 0 || aggregate.lowClearanceBridgeSupportExemptionCount > 0) {
+                        || aggregate.missingFinalBridgeSupportCount > 0) {
                     warnings.add("facilitySupport:"
                         + " medianMismatches=" + aggregate.finalMedianMismatchCount
                         + " medianUnsupportedColumns=" + aggregate.unsupportedFinalMedianColumnCount
-                        + " bridgeMissingSupport=" + aggregate.missingFinalBridgeSupportCount
-                        + " bridgeExemptions=" + aggregate.lowClearanceBridgeSupportExemptionCount);
+                        + " bridgeMissingSupport=" + aggregate.missingFinalBridgeSupportCount);
                 }
                 if (aggregate.finalMedianClearanceConflictCount > 0 || aggregate.finalBridgeSupportConflictCount > 0) {
                     warnings.add("facilityClearanceConflict:"
