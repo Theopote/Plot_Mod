@@ -23,6 +23,27 @@ class RoadLampPlacementTest {
         new RoadLampPlacement(STYLE, RoadLampPlacement.Sides.BOTH, 8, 0, 2, true, false);
 
     @Test
+    void medianLampRejectsAnIntactTopAboveAMissingMiddle() {
+        var result = new RoadGenerationResult(0);
+        var base = new BlockPos(0, 64, 0);
+        for (int dy = 0; dy <= 3; dy++) {
+            var pos = base.up(dy);
+            var layer = dy == 0 ? RoadSolidLayer.ROAD : RoadSolidLayer.MEDIAN;
+            result.recordExpectedRoadSurface(new ExpectedRoadSurface(pos, "minecraft:stone", layer, "edge"));
+            if (dy != 2) {
+                result.recordPlacementOverride(pos, "minecraft:air", "minecraft:stone");
+                result.placementLayers.put(pos, layer);
+            }
+        }
+        var top = base.up(3);
+        var voxels = RoadLampCompiler.position(RoadLampCompiler.compile(STYLE), top.up(), 1, 0);
+        result.roadLampCandidates.add(new RoadLampPlanner.Candidate(result.expectedRoadSurfaces.get(top), false, voxels));
+        RoadLampPlacementPass.apply(result, Set.of(), pos -> "minecraft:air");
+        assertTrue(result.acceptedRoadLamps.isEmpty());
+        assertTrue(result.streetlightBlocks.isEmpty());
+    }
+
+    @Test
     void supportsStraightCurvedAndSlopedPavement() {
         for (var scenario : List.of(RoadGoldenScenarioFactory.r01StraightFlat(),
                 RoadGoldenScenarioFactory.r02Curved(), RoadGoldenScenarioFactory.r06Sloped())) {

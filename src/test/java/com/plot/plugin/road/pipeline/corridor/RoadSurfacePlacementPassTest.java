@@ -14,6 +14,35 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class RoadSurfacePlacementPassTest {
     @Test
+    void pavementIndexExcludesMedianAndRaisedTrackButKeepsMarkingAndUpperRoad() {
+        for (int height = 1; height <= 3; height++) {
+            var result = new RoadGenerationResult(0);
+            for (int y = 0; y <= height; y++) {
+                var pos = new BlockPos(0, 64 + y, 0);
+                result.recordPlacementOverride(pos, "minecraft:air", "minecraft:stone");
+                result.placementLayers.put(pos, y == 0 ? RoadSolidLayer.MARKING : RoadSolidLayer.MEDIAN);
+            }
+            var rail = new BlockPos(0, 65 + height, 0);
+            result.recordPlacementOverride(rail, "minecraft:air", "minecraft:rail[shape=north_south]");
+            result.placementLayers.put(rail, RoadSolidLayer.MARKING);
+            var upper = new BlockPos(0, 74, 0);
+            result.recordPlacementOverride(upper, "minecraft:air", "minecraft:stone");
+            result.placementLayers.put(upper, RoadSolidLayer.ROAD);
+            assertEquals(java.util.Set.of(64, 74),
+                RoadSurfacePlacementPass.buildPavementYIndex(result).get(new ColumnKey(0, 0)));
+        }
+    }
+
+    @Test
+    void medianOnlyStaleExpectationCannotBecomeASeamPavement() {
+        var result = new RoadGenerationResult(0);
+        var pos = new BlockPos(0, 65, 0);
+        result.recordExpectedRoadSurface(new ExpectedRoadSurface(pos, "minecraft:stone", RoadSolidLayer.MEDIAN, "edge"));
+        assertNull(JunctionSeamReconciliationPass.selectRemapCandidate(
+            result, List.of(pos), "minecraft:stone", RoadSolidLayer.ROAD, 64));
+    }
+
+    @Test
     void stackedRoadCleanupPreservesTunnelRoofAndMountainAboveIt() {
         var result = new RoadGenerationResult(0);
         for (int y : new int[]{64, 80}) {

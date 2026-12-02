@@ -31,6 +31,8 @@ import com.plot.plugin.road.style.RoadStyleCatalog;
 import com.plot.test.world.IdentityCoordinateService;
 import net.minecraft.util.math.BlockPos;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.util.HashMap;
 import java.util.HashSet;
@@ -43,6 +45,7 @@ import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -260,18 +263,36 @@ class GuardrailMedianGeometryAcceptanceTest {
         assertEquals(0, interiorRails, "GMB01: guardrails must not sit in deck interior");
     }
 
-    @Test
-    void atGradeJunctionMedianDoesNotOccupyPlazaFootprint() {
-        RoadGoldenScenario scenario = RoadGoldenScenarioFactory.r04CrossJunction();
+    @ParameterizedTest
+    @CsvSource({"false,20", "false,60", "true,60"})
+    void atGradeJunctionMedianDoesNotOccupyPlazaFootprint(boolean tJunction, int length) {
+        RoadGoldenScenario scenario = tJunction
+            ? RoadGoldenScenarioFactory.r03TJunction() : RoadGoldenScenarioFactory.r04CrossJunction();
+        RoadNetwork network = scenario.network();
+        if (length > 20) {
+            network = new RoadNetwork();
+            var center = network.createNode(new Vec2d(0, 0));
+            List<Vec2d> directions = List.of(new Vec2d(0, length), new Vec2d(length, 0),
+                new Vec2d(0, -length), new Vec2d(-length, 0));
+            for (var point : directions.subList(0, tJunction ? 3 : 4)) {
+                var end = network.createNode(point);
+                var arm = network.createRoad("arm-" + point);
+                network.createEdge(center.getId(), end.getId(), List.of(center.getPosition(), point), arm.getId());
+            }
+        }
         RoadSystemConfig config = scenario.config();
         config.setIncludeMedian(true);
-        for (Road road : scenario.network().getRoads().values()) {
+        for (Road road : network.getRoads().values()) {
             RoadStyleCatalog.highway().applyTo(road);
             road.setIncludeMedian(true);
+            road.getCrossSection().getStreetFurniture().setRoadLampPlacement(
+                new com.plot.plugin.road.lamp.RoadLampPlacement(
+                    com.plot.plugin.road.lamp.RoadLampPresets.ALL.getFirst().style(),
+                    com.plot.plugin.road.lamp.RoadLampPlacement.Sides.MEDIAN, 8, 0, 2, true, false));
         }
 
         RoadBenchmarkHarness.PreviewRun run = RoadBenchmarkHarness.generatePreview(
-            scenario.network(),
+            network,
             new RoadGenerator(config, IdentityCoordinateService.INSTANCE, BlockProjectionHandler.getInstance()),
             scenario.terrain());
 
@@ -286,6 +307,12 @@ class GuardrailMedianGeometryAcceptanceTest {
             }
         }
         assertEquals(0, medianInPlaza, "GMB04: at-grade plaza must stay clear of median");
+        if (length > 20) {
+            assertTrue(run.aggregate().placementLayers.containsValue(RoadSolidLayer.MEDIAN));
+            assertFalse(run.aggregate().acceptedRoadLamps.isEmpty());
+        }
+        assertTrue(run.aggregate().acceptedRoadLamps.stream().noneMatch(lamp ->
+            Math.abs(lamp.support().getX()) <= 6 && Math.abs(lamp.support().getZ()) <= 6));
     }
 
     @Test
@@ -691,6 +718,10 @@ class GuardrailMedianGeometryAcceptanceTest {
         Road road = network.createRoad("loop-median");
         // 0-side / baseline: short median. L-side event at station 100: tall median.
         road.setCrossSection(medianSection(1, CenterLineStyle.SINGLE_DASHED, true).copy());
+        road.getCrossSection().getStreetFurniture().setRoadLampPlacement(
+            new com.plot.plugin.road.lamp.RoadLampPlacement(
+                com.plot.plugin.road.lamp.RoadLampPresets.ALL.getFirst().style(),
+                com.plot.plugin.road.lamp.RoadLampPlacement.Sides.MEDIAN, 8, 0, 2, true, false));
         road.setDesignEntryNodeId(a.getId());
         road.setTopologyMode(com.plot.plugin.road.model.RoadTopologyMode.LOOP);
         road.setVariableCrossSections(new RoadVariableCrossSections(
@@ -729,6 +760,21 @@ class GuardrailMedianGeometryAcceptanceTest {
         assertFalse(west.isEmpty(), "L-side must place median west of seam");
         assertEquals(1, east.size(), "LOOP_ZERO side median height should be 1, got " + east);
         assertEquals(3, west.size(), "L-side median height should be 3, got " + west);
+        var aggregate = run.aggregate();
+        var seamLamps = aggregate.acceptedRoadLamps.stream()
+            .filter(lamp -> Math.abs(lamp.support().getZ()) <= 2
+                && lamp.support().getX() >= 8 && lamp.support().getX() <= 32).toList();
+        assertTrue(seamLamps.stream().anyMatch(lamp -> lamp.support().getX() < 20));
+        assertTrue(seamLamps.stream().anyMatch(lamp -> lamp.support().getX() > 20));
+        for (var lamp : seamLamps) {
+            var base = com.plot.plugin.road.pipeline.corridor.MedianSupport.pavementBelow(aggregate, lamp.foundation());
+            assertNotNull(base);
+            assertTrue(lamp.voxels().stream().allMatch(voxel ->
+                aggregate.placementRecords.get(voxel.position()).newBlockId.equals(voxel.block())));
+        }
+        assertTrue(aggregate.placementLayers.entrySet().stream().anyMatch(entry ->
+            entry.getValue() == RoadSolidLayer.MARKING && Math.abs(entry.getKey().getZ()) <= 2
+            && Math.abs(entry.getKey().getX() - 20) <= 3));
     }
 
     @Test

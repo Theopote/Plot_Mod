@@ -18,6 +18,22 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class NetworkGenerationIntegrityResultTest {
 
     @Test
+    void publishesSupportAndClearanceDiagnosticsWithoutBlockingHealthyPavement() {
+        var network = new RoadNetworkGenerator.NetworkGenerationResult();
+        var aggregate = new com.plot.plugin.road.solid.RoadGenerationResult(0);
+        aggregate.finalMedianMismatchCount = 2;
+        aggregate.finalMedianClearanceConflictCount = 1;
+        aggregate.lowClearanceBridgeSupportExemptionCount = 15;
+        network.recordFinalPlacementAcceptance(
+            com.plot.plugin.road.pipeline.corridor.FinalPlacementAcceptanceValidator.Report.CLEAN, aggregate, null);
+        assertTrue(network.getWarnings().stream().anyMatch(warning ->
+            warning.startsWith("facilitySupport:") && warning.contains("bridgeExemptions=15")));
+        assertTrue(network.getWarnings().stream().anyMatch(warning ->
+            warning.startsWith("facilityClearanceConflict:") && warning.contains("medianCells=1")));
+        assertFalse(network.hasFinalPlacementAcceptanceFailure());
+    }
+
+    @Test
     void crossingMaterializationFailureMarksPartialFailure() {
         var result = new RoadNetworkGenerator.NetworkGenerationResult();
         assertFalse(result.hasPartialFailure());

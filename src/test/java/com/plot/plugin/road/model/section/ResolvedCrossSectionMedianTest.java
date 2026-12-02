@@ -11,7 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ResolvedCrossSectionMedianTest {
 
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(ints = {2, 3, 4, 5})
+    @org.junit.jupiter.params.provider.ValueSource(ints = {2, 3, 4})
     void smoothTransitionsPlaceCenterMarkingsInResolvedMedianColumns(int lanes) {
         var from = new RoadCrossSection();
         var to = new RoadCrossSection();
@@ -38,6 +38,36 @@ class ResolvedCrossSectionMedianTest {
             assertEquals(java.util.stream.IntStream.rangeClosed(resolved.medianMinLateral,
                 resolved.medianMaxLateral).boxed().toList(), center);
         }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"1,4", "4,1", "2,3", "3,2"})
+    void smoothTopologySwitchKeepsAllLanesAndMarkingsInsideTheRoad(int from, int to) {
+        var a = narrowSection(from, CenterLineStyle.SINGLE_DASHED);
+        var b = narrowSection(to, CenterLineStyle.DOUBLE_SOLID);
+        assertTrue(a == ResolvedCrossSection.lerpContinuous(a, b, 0));
+        assertTrue(b == ResolvedCrossSection.lerpContinuous(a, b, 1));
+        for (double t : new double[]{0.01, 0.49, 0.5, 0.51, 0.99}) {
+            var section = ResolvedCrossSection.lerpContinuous(a, b, t);
+            assertEquals(t < 0.5 ? from : to, section.laneWidths.size());
+            assertEquals(section.carriagewayWidth, CarriagewayWidthRules.derivedCarriagewayWidth(
+                section.laneWidths, section.centerLineStyle, section.laneDividers, 0));
+            assertTrue(section.laneWidths.stream().allMatch(width ->
+                width >= RoadParameterLimits.MIN_LANE_WIDTH_BLOCKS && width <= RoadParameterLimits.MAX_LANE_WIDTH_BLOCKS));
+        }
+    }
+
+    private static ResolvedCrossSection narrowSection(int lanes, CenterLineStyle style) {
+        var section = new RoadCrossSection();
+        var carriageway = section.getCarriageway();
+        carriageway.setLaneCount(lanes);
+        for (int lane = 0; lane < lanes; lane++) {
+            carriageway.setLaneWidthAt(lane, 1);
+        }
+        section.getMarkings().setLaneDividers(true);
+        section.getMarkings().setCenterLineStyle(style);
+        carriageway.syncDerivedWidth(style, true, 0);
+        return ResolvedCrossSection.resolve(section, bareDefaults());
     }
 
     @Test

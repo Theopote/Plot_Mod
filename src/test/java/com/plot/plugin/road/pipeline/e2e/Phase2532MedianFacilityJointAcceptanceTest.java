@@ -79,6 +79,10 @@ class Phase2532MedianFacilityJointAcceptanceTest {
         assertTrue(roadside.acceptedRoadLamps.stream().allMatch(lamp ->
             lamp.supportLayer() == RoadSolidLayer.SIDEWALK || lamp.supportLayer() == RoadSolidLayer.SHOULDER));
         assertFalse(roadside.expectedRailRuns.isEmpty());
+        assertTrue(roadside.railBlockCount > 1);
+        assertEquals(1, roadside.railComponentCount);
+        assertEquals(0, roadside.railRunBreakCount);
+        assertEquals(0, roadside.railExpectedRunBreakCount);
     }
 
     @org.junit.jupiter.params.ParameterizedTest
@@ -94,7 +98,10 @@ class Phase2532MedianFacilityJointAcceptanceTest {
         high.getStreetFurniture().setRoadLampPlacement(new RoadLampPlacement(
             RoadLampPresets.ALL.getFirst().style(), RoadLampPlacement.Sides.MEDIAN, 8, 0, 2, true, false));
         var low = high.copy();
-        low.setMedian(new Median(true, 2, 1, "minecraft:stone_bricks"));
+        low.getCarriageway().setLaneWidthAt(0, 4);
+        low.getCarriageway().setLaneWidthAt(1, 6);
+        low.getCarriageway().syncDerivedWidth(CenterLineStyle.DOUBLE_SOLID, false, 0);
+        low.setMedian(new Median(true, 2, 1, "minecraft:polished_andesite"));
         var edge = fixture.network().getEdges().values().iterator().next();
         road.setDesignEntryNodeId(edge.getStartNodeId());
         road.setVariableCrossSections(new com.plot.plugin.road.model.section.RoadVariableCrossSections(
@@ -110,6 +117,9 @@ class Phase2532MedianFacilityJointAcceptanceTest {
                 pos = pos.down();
             }
             heights.add(height);
+            if (height == 1 && lamp.support().getX() >= 16) {
+                assertEquals("minecraft:polished_andesite", lamp.foundation().materialId());
+            }
             for (var voxel : lamp.voxels()) {
                 assertEquals(voxel.block(), result.placementRecords.get(voxel.position()).newBlockId);
             }

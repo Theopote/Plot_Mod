@@ -415,7 +415,8 @@ public final class JunctionSeamReconciliationPass {
             columnExpectations.remove(pos);
         }
         BlockPos atTarget = new BlockPos(column.worldX(), targetY, column.worldZ()).toImmutable();
-        boolean targetAlreadyExpected = aggregate.expectedRoadSurfaces.containsKey(atTarget);
+        var targetDesign = aggregate.expectedRoadSurfaces.get(atTarget);
+        boolean targetAlreadyExpected = targetDesign != null && targetDesign.layer() != RoadSolidLayer.MEDIAN;
         // Remap even when targetY is preserved: preserved means keep solids, not "no expectation".
         if (!targetAlreadyExpected && remapCandidate != null) {
             ExpectedRoadSurface remapped = new ExpectedRoadSurface(
@@ -448,7 +449,7 @@ public final class JunctionSeamReconciliationPass {
             if (existing == null) {
                 existing = aggregate.expectedRoadSurfaces.get(pos.toImmutable());
             }
-            if (existing == null || !existing.isStructuralSurface()) {
+            if (existing == null || !existing.isStructuralSurface() || existing.layer() == RoadSolidLayer.MEDIAN) {
                 continue;
             }
             if (best == null || compareRemapCandidates(existing, best, preferredMaterial, prefer, targetY) < 0) {

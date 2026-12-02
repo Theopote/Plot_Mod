@@ -308,12 +308,16 @@ public final class RoadSurfacePlacementPass {
             return index;
         }
         for (var entry : result.placementLayers.entrySet()) {
-            if (!isElevatedPavementLayer(entry.getValue())) {
+            if (entry.getValue() == RoadSolidLayer.MEDIAN || !isElevatedPavementLayer(entry.getValue())) {
                 continue;
             }
             BlockPos pos = entry.getKey();
             var record = result.placementRecords.get(pos);
             if (record == null || "minecraft:air".equals(record.newBlockId)) {
+                continue;
+            }
+            if (entry.getValue() == RoadSolidLayer.MARKING
+                    && com.plot.plugin.road.pipeline.marking.RoadRailShapeResolver.isRailBlockId(record.newBlockId)) {
                 continue;
             }
             index.computeIfAbsent(new ColumnKey(pos.getX(), pos.getZ()), ignored -> new TreeSet<>())

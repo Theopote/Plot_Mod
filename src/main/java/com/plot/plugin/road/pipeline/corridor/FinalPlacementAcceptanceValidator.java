@@ -141,17 +141,8 @@ public final class FinalPlacementAcceptanceValidator {
                     || !median.materialId().equals(actual.newBlockId)) {
                 result.finalMedianMismatchCount++;
             }
-            var belowDesign = result.expectedRoadSurfaces.get(pos.down());
-            if (belowDesign == null || belowDesign.layer() != RoadSolidLayer.MEDIAN
-                    || !belowDesign.roadId().equals(median.roadId())) {
-                var base = index.placements().recordAt(pos.down());
-                var layer = result.placementLayers.get(pos.down());
-                boolean pavement = layer == RoadSolidLayer.ROAD || layer == RoadSolidLayer.MARKING;
-                if (base == null || !pavement || RoadPavementSupportMaterials.isNonLoadBearingId(base.newBlockId)) {
-                    result.unsupportedFinalMedianColumnCount++;
-                }
-            }
         }
+        var unsupported = new java.util.HashSet<ColumnKey>();
         for (var entry : result.placementLayers.entrySet()) {
             if (entry.getValue() != RoadSolidLayer.MEDIAN) {
                 continue;
@@ -160,16 +151,21 @@ public final class FinalPlacementAcceptanceValidator {
             var expected = result.expectedRoadSurfaces.get(pos);
             if (expected == null || expected.layer() != RoadSolidLayer.MEDIAN) {
                 result.finalMedianMismatchCount++;
-                continue;
+                expected = null;
             }
             var column = new ColumnKey(pos.getX(), pos.getZ());
-            if (result.expectedTunnelCavity.contains(pos)
+            var base = expected != null ? MedianSupport.pavementBelow(result, expected) : null;
+            if (expected != null && base == null) {
+                unsupported.add(column);
+            }
+            if (result.expectedTunnelCavity.contains(pos) || result.expectedTunnelLining.contains(pos)
                     || index.expectedSurfacesInColumn(column).stream().anyMatch(surface ->
-                        !surface.roadId().equals(expected.roadId()) && surface.position().getY() < pos.getY()
+                        !surface.position().equals(base) && surface.position().getY() < pos.getY()
                         && result.openRoadClearanceTops.getOrDefault(surface.position(), Integer.MIN_VALUE) >= pos.getY())) {
                 result.finalMedianClearanceConflictCount++;
             }
         }
+        result.unsupportedFinalMedianColumnCount = unsupported.size();
     }
 
     private static void auditBridgeSupport(RoadGenerationResult result, FinalPlacementIndex index) {

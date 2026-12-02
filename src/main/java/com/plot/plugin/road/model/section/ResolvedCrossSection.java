@@ -692,11 +692,15 @@ public final class ResolvedCrossSection {
         }
         ResolvedCrossSection discrete = t < 0.5 ? from : to;
 
-        int carriagewayWidth = interpolateCarriagewayWidth(from, to, t);
-        int laneOnlyWidth = carriagewayWidth;
         int markingWidth = CarriagewayWidthRules.derivedCarriagewayWidth(
             discrete.laneWidths, discrete.centerLineStyle, discrete.laneDividers, 0)
             - discrete.laneWidths.stream().mapToInt(Integer::intValue).sum();
+        int interpolatedWidth = interpolateCarriagewayWidth(from, to, t);
+        // Single-lane sections also represent legacy undivided roads with an authored total width.
+        int carriagewayWidth = discrete.laneCount == 1 ? interpolatedWidth : Math.clamp(interpolatedWidth,
+            markingWidth + discrete.laneCount * RoadParameterLimits.MIN_LANE_WIDTH_BLOCKS,
+            markingWidth + discrete.laneCount * RoadParameterLimits.MAX_LANE_WIDTH_BLOCKS);
+        int laneOnlyWidth = carriagewayWidth;
         List<Integer> laneWidths = scaleLaneWidths(discrete.laneWidths, laneOnlyWidth - markingWidth);
         List<Double> laneDividerOffsets = LaneGroup.resolveLaneDividerOffsets(
             laneWidths, discrete.centerLineStyle, discrete.laneDividers);
@@ -850,8 +854,12 @@ public final class ResolvedCrossSection {
             if (i == source.size() - 1) {
                 w = Math.max(1, safeTarget - used);
             } else {
+                int remainingLanes = source.size() - i - 1;
+                int min = RoadParameterLimits.MIN_LANE_WIDTH_BLOCKS;
+                int max = RoadParameterLimits.MAX_LANE_WIDTH_BLOCKS;
                 w = Math.clamp((int) Math.round(raw * (double) safeTarget / sum),
-                    1, safeTarget - used - (source.size() - i - 1));
+                    Math.max(min, safeTarget - used - remainingLanes * max),
+                    Math.min(max, safeTarget - used - remainingLanes * min));
                 used += w;
             }
             scaled.add(w);

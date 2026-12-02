@@ -16,6 +16,41 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FinalPlacementAcceptanceValidatorTest {
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(ints = {0, 1, 2, 3})
+    void auditDetectsARealBreakBelowAnIntactMedianVoxel(int missingY) {
+        var result = new RoadGenerationResult(0);
+        for (int y = 0; y <= 3; y++) {
+            var pos = new BlockPos(1, y, 0);
+            var layer = y == 0 ? RoadSolidLayer.ROAD : RoadSolidLayer.MEDIAN;
+            result.recordExpectedRoadSurface(new ExpectedRoadSurface(pos, "minecraft:stone", layer, "edge"));
+            if (y != missingY) {
+                result.recordPlacementOverride(pos, "minecraft:air", "minecraft:stone");
+                result.placementLayers.put(pos, layer);
+            }
+        }
+        FinalPlacementAcceptanceValidator.applyToAggregate(result);
+        assertEquals(missingY == 0 ? 0 : 1, result.finalMedianMismatchCount);
+        assertEquals(missingY == 3 ? 0 : 1, result.unsupportedFinalMedianColumnCount);
+    }
+
+    @Test
+    void unexpectedMedianStillReportsHeadroomAndTunnelConflicts() {
+        var result = new RoadGenerationResult(0);
+        var base = new BlockPos(1, 64, 0);
+        result.recordExpectedRoadSurface(new ExpectedRoadSurface(base, "minecraft:stone", RoadSolidLayer.ROAD, "lower"));
+        result.openRoadClearanceTops.put(base, 67);
+        for (var pos : java.util.List.of(base.up(), base.east().up(), base.west().up())) {
+            result.recordPlacementOverride(pos, "minecraft:air", "minecraft:stone");
+            result.placementLayers.put(pos, RoadSolidLayer.MEDIAN);
+        }
+        result.expectedTunnelCavity.add(base.east().up());
+        result.expectedTunnelLining.add(base.west().up());
+        FinalPlacementAcceptanceValidator.applyToAggregate(result);
+        assertEquals(3, result.finalMedianMismatchCount);
+        assertEquals(3, result.finalMedianClearanceConflictCount);
+    }
+
     @Test
     void mergeRepairClearsStaleEdgeMissingCount() {
         RoadGenerationResult aggregate = new RoadGenerationResult(0);

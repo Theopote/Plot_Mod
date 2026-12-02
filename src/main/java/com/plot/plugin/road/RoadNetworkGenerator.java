@@ -156,6 +156,21 @@ public class RoadNetworkGenerator {
                 warnings.add("finalPlacementFloatingLights=" + report.floatingTunnelLightCount()
                     + " (advisory, does not block build)");
             }
+            if (aggregate != null) {
+                if (aggregate.finalMedianMismatchCount > 0 || aggregate.unsupportedFinalMedianColumnCount > 0
+                        || aggregate.missingFinalBridgeSupportCount > 0 || aggregate.lowClearanceBridgeSupportExemptionCount > 0) {
+                    warnings.add("facilitySupport:"
+                        + " medianMismatches=" + aggregate.finalMedianMismatchCount
+                        + " medianUnsupportedColumns=" + aggregate.unsupportedFinalMedianColumnCount
+                        + " bridgeMissingSupport=" + aggregate.missingFinalBridgeSupportCount
+                        + " bridgeExemptions=" + aggregate.lowClearanceBridgeSupportExemptionCount);
+                }
+                if (aggregate.finalMedianClearanceConflictCount > 0 || aggregate.finalBridgeSupportConflictCount > 0) {
+                    warnings.add("facilityClearanceConflict:"
+                        + " medianCells=" + aggregate.finalMedianClearanceConflictCount
+                        + " bridgeCells=" + aggregate.finalBridgeSupportConflictCount);
+                }
+            }
             if (!report.hasBlockingIssues()) {
                 // 干净报告必须清旗，避免热重载/重复汇总残留误拦。
                 finalPlacementAcceptanceFailed = false;

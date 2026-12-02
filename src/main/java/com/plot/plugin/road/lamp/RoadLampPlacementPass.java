@@ -3,6 +3,7 @@ package com.plot.plugin.road.lamp;
 import com.plot.core.block.BlockSpec;
 import com.plot.plugin.road.pipeline.corridor.ClearancePurpose;
 import com.plot.plugin.road.pipeline.corridor.ColumnKey;
+import com.plot.plugin.road.pipeline.corridor.MedianSupport;
 import com.plot.plugin.road.pipeline.corridor.RoadPavementSupportMaterials;
 import com.plot.plugin.road.solid.RoadGenerationResult;
 import com.plot.plugin.road.solid.RoadSolidLayer;
@@ -30,10 +31,13 @@ public final class RoadLampPlacementPass {
         for (var lamp : result.roadLampCandidates) {
             var support = result.placementRecords.get(lamp.support());
             var layer = result.placementLayers.get(lamp.support());
+            BlockPos pavementBase = layer == RoadSolidLayer.MEDIAN
+                ? MedianSupport.pavementBelow(result, lamp.foundation()) : lamp.support();
             if (support == null || layer != lamp.supportLayer()
                     || !lamp.foundation().equals(result.expectedRoadSurfaces.get(lamp.support()))
                     || !RoadPavementSupportMaterials.isGeneratedStructuralSupport(layer, support.newBlockId)
-                    || !matches(support.newBlockId, lamp.foundation().materialId())) {
+                    || !matches(support.newBlockId, lamp.foundation().materialId())
+                    || pavementBase == null) {
                 continue;
             }
 
@@ -51,9 +55,7 @@ public final class RoadLampPlacementPass {
                 var purpose = result.placementClearancePurposes.get(pos);
                 if (purpose != null && (purpose != ClearancePurpose.ROAD_HEADROOM || !foundationColumn)) break;
                 if (reserved.getOrDefault(key, List.of()).stream().anyMatch(clearance ->
-                        clearance.contains(pos) && !lamp.support().equals(clearance.surface())
-                            && !(foundationColumn && lamp.supportLayer() == RoadSolidLayer.MEDIAN
-                                && clearance.surface().getY() < lamp.support().getY()))) break;
+                        clearance.contains(pos) && !pavementBase.equals(clearance.surface()))) break;
                 if (existing != null) {
                     if (!isAir(existing.newBlockId)
                             || (purpose == null && !isAir(existing.previousBlockId)
