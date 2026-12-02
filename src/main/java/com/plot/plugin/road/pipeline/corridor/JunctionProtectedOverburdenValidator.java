@@ -256,15 +256,25 @@ public final class JunctionProtectedOverburdenValidator {
      * Built once per VALIDATE strip phase and rebuilt once before acceptance (FVD06).
      */
     public static final class ClearancePermissions {
-        private static int buildCount;
+        private static final java.util.concurrent.atomic.AtomicInteger BUILD_COUNT =
+            new java.util.concurrent.atomic.AtomicInteger();
 
         private final RoadGenerationResult aggregate;
         private final Map<ColumnKey, java.util.List<Map.Entry<BlockPos, Integer>>> headrooms = new HashMap<>();
         private final long buildNanos;
 
-        private ClearancePermissions(RoadGenerationResult aggregate, long buildNanos) {
+        private ClearancePermissions(
+                RoadGenerationResult aggregate,
+                Map<ColumnKey, java.util.List<Map.Entry<BlockPos, Integer>>> headrooms,
+                long buildNanos) {
             this.aggregate = aggregate;
+            this.headrooms.putAll(headrooms);
             this.buildNanos = buildNanos;
+        }
+
+        public static ClearancePermissions build(RoadGenerationResult aggregate) {
+            long started = System.nanoTime();
+            Map<ColumnKey, java.util.List<Map.Entry<BlockPos, Integer>>> headrooms = new HashMap<>();
             if (aggregate != null) {
                 for (var entry : aggregate.openRoadClearanceTops.entrySet()) {
                     ExpectedRoadSurface design = aggregate.expectedRoadSurfaces.get(entry.getKey());
@@ -275,22 +285,18 @@ public final class JunctionProtectedOverburdenValidator {
                     }
                 }
             }
-        }
-
-        public static ClearancePermissions build(RoadGenerationResult aggregate) {
-            long started = System.nanoTime();
-            ClearancePermissions built = new ClearancePermissions(aggregate, System.nanoTime() - started);
-            buildCount++;
-            return built;
+            long elapsed = System.nanoTime() - started;
+            BUILD_COUNT.incrementAndGet();
+            return new ClearancePermissions(aggregate, headrooms, elapsed);
         }
 
         /** Test/metrics: how many times {@link #build} has been invoked in this JVM. */
         public static int buildCount() {
-            return buildCount;
+            return BUILD_COUNT.get();
         }
 
         static void resetBuildCountForTests() {
-            buildCount = 0;
+            BUILD_COUNT.set(0);
         }
 
         public long buildNanos() {

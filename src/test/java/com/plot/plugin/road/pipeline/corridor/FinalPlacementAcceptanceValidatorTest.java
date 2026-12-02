@@ -324,6 +324,41 @@ class FinalPlacementAcceptanceValidatorTest {
     }
 
     @Test
+    void hostIndexMissPlazaCarrierFallbackStillRejectsNonParticipant() {
+        // Phase 2.5.2 wrap-up: host-miss fallback binds to plaza "" only — never widens permits.
+        BlockPos pos = new BlockPos(5, 64, 7);
+        java.util.Set<String> permitted = java.util.Set.of("edge-a", "edge-b", "");
+        SurfaceOverlayAuthorization fallback = new SurfaceOverlayAuthorization(
+            pos,
+            RoadSolidLayer.MARKING,
+            "minecraft:white_concrete",
+            "junction:n1",
+            RoadSolidLayer.ROAD,
+            "",
+            permitted);
+
+        ExpectedRoadSurface participant = new ExpectedRoadSurface(
+            pos, "minecraft:stone", RoadSolidLayer.SIDEWALK, "edge-b");
+        SurfaceOverlayAuthorization retargeted = fallback.retargetedTo(participant);
+        assertTrue(retargeted != null && retargeted.compatibleWithSurface(participant),
+            "plaza-carrier fallback may rebind among design-time participants");
+        assertEquals(permitted, retargeted.permittedSurfaceOwners());
+
+        ExpectedRoadSurface outsider = new ExpectedRoadSurface(
+            pos, "minecraft:stone", RoadSolidLayer.SIDEWALK, "edge-c");
+        assertNull(fallback.retargetedTo(outsider),
+            "host-miss fallback must not authorize non-participant Road C");
+
+        RoadGenerationResult aggregate = new RoadGenerationResult(0);
+        aggregate.recordExpectedRoadSurface(outsider);
+        aggregate.recordPlacementByLayerPriority(
+            pos, "minecraft:air", "minecraft:white_concrete",
+            RoadSolidLayer.MARKING, RoadSolidMaterialPriority.DEFAULT, null, fallback);
+        assertNull(aggregate.surfaceOverlayAuthorizationAt(pos));
+        assertTrue(FinalPlacementAcceptanceValidator.validate(aggregate).hasBlockingIssues());
+    }
+
+    @Test
     void sidewalkCredentialCannotRetargetOntoCarriagewayExpectation() {
         RoadGenerationResult aggregate = new RoadGenerationResult(0);
         BlockPos pos = new BlockPos(5, 64, 5);

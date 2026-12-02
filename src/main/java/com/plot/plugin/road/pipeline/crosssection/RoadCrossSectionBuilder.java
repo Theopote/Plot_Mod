@@ -227,17 +227,20 @@ public final class RoadCrossSectionBuilder {
         }
         String bridgeStructureBlockId = host.resolveBlockId(BridgeStructureGenerator.DECK_SLAB_MATERIAL);
         boolean elevatedDeckEdge = gradeSeparation != null && gradeSeparation.elevatedRoadEdge();
+        int bridgeThreshold = host.bridgeThreshold();
         for (var entry : corridorPlan.surfaceMask().entries()) {
             SurfaceCell surface = entry.getValue();
             if (surface == null || !isHardDeckSurface(surface.layer())) {
                 continue;
             }
             ClearanceCell clearance = corridorPlan.clearanceCell(entry.getKey());
-            if (!needsBridgeDeckUnderlay(clearance, elevatedDeckEdge)) {
-                continue;
-            }
             Vec2d planPoint = surface.planPoint();
             int surfaceY = surface.surfaceY();
+            int groundY = terrain.sampleSurfaceY(planPoint);
+            if (!needsBridgeDeckUnderlay(
+                    clearance, elevatedDeckEdge, surfaceY, groundY, bridgeThreshold)) {
+                continue;
+            }
             int underlayY = surfaceY - 1;
             // GMC01: use independent grade-sep elevated pavement (zone.floorY), matching
             // RoadSurfacePlacementPass clear-to = floorY - SUPPORT_DEPTH - 1. Do not short-circuit
@@ -245,7 +248,7 @@ public final class RoadCrossSectionBuilder {
             if (intrudesUnderpassBelowDeckSupport(gradeSeparation, planPoint, surfaceY, underlayY)) {
                 continue;
             }
-            if (!shouldPlaceDeckUnderlay(surfaceY, terrain.sampleSurfaceY(planPoint))) {
+            if (!shouldPlaceDeckUnderlay(surfaceY, groundY)) {
                 continue;
             }
             solids.add(planPoint, underlayY, RoadSolidLayer.BRIDGE, bridgeStructureBlockId);
@@ -303,7 +306,13 @@ public final class RoadCrossSectionBuilder {
             || layer == RoadSolidLayer.BIKE_LANE;
     }
 
-    private static boolean needsBridgeDeckUnderlay(ClearanceCell clearance, boolean elevatedDeckEdge) {
+    /** Package-visible for unit coverage of OPEN void wedges on curved bridges. */
+    static boolean needsBridgeDeckUnderlay(
+            ClearanceCell clearance,
+            boolean elevatedDeckEdge,
+            int surfaceY,
+            int groundY,
+            int bridgeThreshold) {
         if (clearance != null) {
             RoadCorridorConstructionMode mode = clearance.mode();
             if (mode == RoadCorridorConstructionMode.TUNNEL
@@ -312,6 +321,14 @@ public final class RoadCrossSectionBuilder {
                 return false;
             }
             if (mode == RoadCorridorConstructionMode.BRIDGE) {
+                return true;
+            }
+            // Curve / abutment wedges can retain OPEN+ROAD clearance while spanning a
+            // bridge-scale void (SolidEmitter refuses open fill past bridgeThreshold).
+            // Seat the same deck underlay those columns would get if classified BRIDGE.
+            if (mode == RoadCorridorConstructionMode.OPEN
+                    && !com.plot.plugin.road.pipeline.construction.RoadEarthworkPolicy
+                        .allowsOpenFillHeight(surfaceY, groundY, bridgeThreshold)) {
                 return true;
             }
         }

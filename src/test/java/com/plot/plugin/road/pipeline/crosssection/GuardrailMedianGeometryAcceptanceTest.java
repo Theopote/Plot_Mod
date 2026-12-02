@@ -138,6 +138,55 @@ class GuardrailMedianGeometryAcceptanceTest {
     }
 
     @Test
+    void curvedBridgeWithSidewalkKeepsSupportedOuterBands() {
+        // Phase 2.5.3.1: curve/abutment wedges can keep OPEN+ROAD clearance while spanning the
+        // valley — outer sidewalk must still receive deck underlay (same arc+valley as below).
+        RoadSystemConfig config = bridgeConfig(5);
+        config.setIncludeBridgeGuardrail(true);
+        config.setIncludeSidewalk(true);
+        RoadNetwork network = new RoadNetwork();
+        Road road = network.createRoad("curve-bridge-sidewalk");
+        road.setIncludeBridgeGuardrail(true);
+        road.setIncludeSidewalk(true);
+        road.setSidewalkWidth(3);
+        List<Vec2d> arc = List.of(
+            new Vec2d(0, 0),
+            new Vec2d(8, 0),
+            new Vec2d(16, 4),
+            new Vec2d(24, 4),
+            new Vec2d(30, 0));
+        RoadNode start = network.createNode(arc.getFirst());
+        RoadNode end = network.createNode(arc.getLast());
+        network.createEdge(start.getId(), end.getId(), arc, road.getId());
+
+        RoadGenerationResult edge = preview(network, config, valleyTerrain());
+
+        int floating = 0;
+        int sidewalkChecked = 0;
+        for (Map.Entry<BlockPos, RoadSolidLayer> entry : edge.placementLayers.entrySet()) {
+            RoadSolidLayer layer = entry.getValue();
+            if (!isHardDeck(layer)) {
+                continue;
+            }
+            BlockPos pos = entry.getKey();
+            if (pos.getX() < 8 || pos.getX() > 22) {
+                continue;
+            }
+            if (layer == RoadSolidLayer.SIDEWALK) {
+                sidewalkChecked++;
+            }
+            if (!hasStructuralSupportBelow(edge, pos)) {
+                floating++;
+            }
+        }
+        assertTrue(sidewalkChecked > 0, "precondition: curved bridge sidewalk present over valley");
+        assertEquals(0, floating,
+            "curved bridge hard deck (incl. sidewalk) must stay supported over valley");
+        assertEquals(0, edge.unsupportedPavementCount,
+            "OPEN wedge columns over bridge-scale void must still get deck underlay");
+    }
+
+    @Test
     void curvedBridgeGuardrailsStayContinuousOnBothSides() {
         RoadSystemConfig config = bridgeConfig(5);
         config.setIncludeBridgeGuardrail(true);

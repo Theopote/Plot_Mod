@@ -216,6 +216,7 @@ class JunctionProtectedOverburdenHardTest {
         var aggregate = rasterize(blocks);
         var shared = JunctionProtectedOverburdenValidator.ClearancePermissions.build(aggregate);
         assertEquals(1, JunctionProtectedOverburdenValidator.ClearancePermissions.buildCount());
+        assertTrue(shared.buildNanos() >= 0L, "buildNanos must record after index construction");
         for (int i = 0; i < 8; i++) {
             JunctionProtectedOverburdenValidator.stripUnauthorizedOverburdenAir(blocks, aggregate, shared);
             JunctionProtectedOverburdenValidator.evaluate(

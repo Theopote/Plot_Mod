@@ -1,5 +1,9 @@
 package com.plot.plugin.road.pipeline.crosssection;
 
+import com.plot.api.geometry.Vec2d;
+import com.plot.plugin.road.RoadConstructionType;
+import com.plot.plugin.road.pipeline.corridor.ClearanceCell;
+import com.plot.plugin.road.pipeline.corridor.RoadCorridorConstructionMode;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -18,5 +22,18 @@ class RoadCrossSectionBuilderTest {
             "at-grade abutment still needs generated slab under pavement");
         assertFalse(RoadCrossSectionBuilder.shouldPlaceDeckUnderlay(70, 71),
             "cut above deck is not an underlay seat");
+    }
+
+    @Test
+    void openClearanceOverBridgeScaleVoidStillNeedsDeckUnderlay() {
+        ClearanceCell openRoad = new ClearanceCell(
+            new Vec2d(8, -4), 56, 60,
+            RoadCorridorConstructionMode.OPEN, RoadConstructionType.ROAD, null, null);
+        assertTrue(RoadCrossSectionBuilder.needsBridgeDeckUnderlay(
+                openRoad, false, 56, 50, 3),
+            "OPEN wedge over valley past bridgeThreshold must still seat a deck slab");
+        assertFalse(RoadCrossSectionBuilder.needsBridgeDeckUnderlay(
+                openRoad, false, 56, 54, 3),
+            "OPEN with fillable gap stays on subgrade path — no forced bridge underlay");
     }
 }
