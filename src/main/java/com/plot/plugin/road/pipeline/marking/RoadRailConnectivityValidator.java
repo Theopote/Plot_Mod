@@ -120,8 +120,9 @@ public final class RoadRailConnectivityValidator {
         int unsupported = 0;
         int supportUnknown = 0;
         Set<Long> countedDiscontinuityEdges = new HashSet<>();
-        // FVB06: when design runs exist, only designed adjacencies count as required connections.
-        RoadRailDesignAdjacency design = new RoadRailDesignAdjacency(result.expectedRailRuns, railCells);
+        // FVB06/RFA01: when design runs exist, only designed adjacencies count as required connections,
+        // and Y±1 landing remaps require authorized bed evidence shared with PlacementPass.
+        RoadRailDesignAdjacency design = new RoadRailDesignAdjacency(result, railCells, solidCells);
 
         for (Map.Entry<BlockPos, String> entry : rails.entrySet()) {
             BlockPos pos = entry.getKey();
@@ -159,7 +160,7 @@ public final class RoadRailConnectivityValidator {
         int components = componentIds.values().stream().mapToInt(Integer::intValue).max().orElse(-1) + 1;
         int shortGaps = countFacingGaps(rails, 1, 1);
         int runBreaks = countFacingGaps(rails, 2, 8);
-        int expectedRunBreaks = countExpectedRunBreaks(result, rails, componentIds);
+        int expectedRunBreaks = countExpectedRunBreaks(result, rails, componentIds, design);
 
         result.railOrphanCount = orphans;
         result.railShapeDiscontinuityCount = discontinuities;
@@ -200,20 +201,22 @@ public final class RoadRailConnectivityValidator {
         return breaks;
     }
 
-    /** RLC03/RLC07: occupancy + shared component membership for each design run. */
+    /** RLC03/RLC07/RFA01: occupancy + shared component membership for each design run. */
     private static int countExpectedRunBreaks(
             RoadGenerationResult result,
             Map<BlockPos, String> rails,
-            Map<BlockPos, Integer> componentIds) {
+            Map<BlockPos, Integer> componentIds,
+            RoadRailDesignAdjacency design) {
         if (result == null || result.expectedRailRuns == null || result.expectedRailRuns.isEmpty()) {
             return 0;
         }
         int breaks = 0;
-        for (java.util.List<BlockPos> run : result.expectedRailRuns) {
+        for (int runIndex = 0; runIndex < result.expectedRailRuns.size(); runIndex++) {
+            java.util.List<BlockPos> run = result.expectedRailRuns.get(runIndex);
             if (run == null || run.isEmpty()) {
                 continue;
             }
-            if (!isRunIntact(run, rails, componentIds)) {
+            if (!isRunIntact(runIndex, run, rails, componentIds, design)) {
                 breaks++;
             }
         }
@@ -221,19 +224,21 @@ public final class RoadRailConnectivityValidator {
     }
 
     /**
-     * RLD01/RLD02: every design cell must land (Y±1 allowed for authorized bed remap);
+     * RLD01/RLD02/RFA01: every design cell must land (Y±1 allowed only for authorized bed remap);
      * consecutive design cells must be mutually connected, including loop closure.
      */
     private static boolean isRunIntact(
+            int runIndex,
             java.util.List<BlockPos> run,
             Map<BlockPos, String> rails,
-            Map<BlockPos, Integer> componentIds) {
+            Map<BlockPos, Integer> componentIds,
+            RoadRailDesignAdjacency design) {
         if (run == null || run.isEmpty()) {
             return true;
         }
         java.util.List<BlockPos> resolved = new java.util.ArrayList<>(run.size());
         for (BlockPos pos : run) {
-            BlockPos landed = resolvePresentRail(pos, rails);
+            BlockPos landed = design.resolveLanding(runIndex, pos);
             if (landed == null) {
                 return false;
             }
@@ -331,21 +336,6 @@ public final class RoadRailConnectivityValidator {
             nextId++;
         }
         return ids;
-    }
-
-    private static BlockPos resolvePresentRail(BlockPos pos, Map<BlockPos, String> rails) {
-        if (pos == null) {
-            return null;
-        }
-        if (rails.containsKey(pos)) {
-            return pos;
-        }
-        BlockPos up = new BlockPos(pos.getX(), pos.getY() + 1, pos.getZ());
-        if (rails.containsKey(up)) {
-            return up;
-        }
-        BlockPos down = new BlockPos(pos.getX(), pos.getY() - 1, pos.getZ());
-        return rails.containsKey(down) ? down : null;
     }
 
     /**

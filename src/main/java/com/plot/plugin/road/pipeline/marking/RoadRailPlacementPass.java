@@ -41,7 +41,7 @@ public final class RoadRailPlacementPass {
         if (railCells.isEmpty()) {
             return;
         }
-        RoadRailDesignAdjacency design = new RoadRailDesignAdjacency(result.expectedRailRuns, railCells);
+        RoadRailDesignAdjacency design = new RoadRailDesignAdjacency(result, railCells);
         Map<BlockPos, BlockRecord> rewritten = new HashMap<>();
         for (Map.Entry<BlockPos, BlockRecord> entry : result.placementRecords.entrySet()) {
             BlockRecord record = entry.getValue();

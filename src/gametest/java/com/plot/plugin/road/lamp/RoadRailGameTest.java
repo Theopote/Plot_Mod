@@ -1,12 +1,25 @@
 package com.plot.plugin.road.lamp;
 
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import com.plot.api.geometry.Vec2d;
+import com.plot.api.world.IBlockProjectionService;
+import com.plot.api.world.PlacementReadiness;
+import com.plot.api.world.SnapshotCoordinateService;
 import com.plot.core.block.BlockSpec;
 import com.plot.core.command.BlockRecord;
+import com.plot.core.terrain.TerrainSampler;
+import com.plot.plugin.config.RoadSystemConfig;
+import com.plot.plugin.road.RoadGenerator;
+import com.plot.plugin.road.RoadNetworkGenerator;
+import com.plot.plugin.road.model.ManualElevationOrigin;
+import com.plot.plugin.road.model.RoadNetwork;
+import com.plot.plugin.road.model.section.CenterLineStyle;
+import com.plot.plugin.road.pipeline.marking.RoadMarkingGenerator;
 import com.plot.plugin.road.pipeline.marking.RoadRailPlacementPass;
 import com.plot.plugin.road.pipeline.marking.RoadRailConnectivityValidator;
 import com.plot.plugin.road.pipeline.marking.RoadRailShapeResolver;
 import com.plot.plugin.road.solid.RoadGenerationResult;
+import com.plot.plugin.road.terrain.RoadTerrainStyle;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.block.Block;
 import net.minecraft.block.Blocks;
@@ -16,7 +29,9 @@ import net.minecraft.test.TestContext;
 import net.minecraft.text.Text;
 import net.minecraft.util.math.BlockPos;
 
+import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -152,6 +167,256 @@ public final class RoadRailGameTest {
             test.assertTrue(report.hasIssues() != valid, Text.literal("Support classification: " + support));
         }
         test.complete();
+    }
+
+    /**
+     * RFA04: Full production pipeline railway with diagonal/curve, slope, and bridge valley
+     * written into a real Minecraft world and verified after neighbor updates.
+     */
+    @GameTest(structure = "plot_lamp_test:lamp_yard")
+    public void realPipelineSlopedDiagonalBridgeRailwaySurvivesNeighborUpdates(TestContext test)
+            throws CommandSyntaxException {
+        var world = test.getWorld();
+        var registry = world.getRegistryManager().getOrThrow(RegistryKeys.BLOCK);
+
+        // Valley in x in [18..26] (ground y=1), approaches at y=4, east end rises to y=7.
+        TerrainSampler valleyTerrain = new TerrainSampler() {
+            @Override
+            public int sampleSurfaceY(Vec2d point) {
+                if (point.x >= 18.0 && point.x <= 26.0) {
+                    return 1;
+                }
+                return point.x > 30.0 ? 7 : 4;
+            }
+
+            @Override
+            public boolean isSolidBlock(int x, int y, int z) {
+                int top = (x >= 18 && x <= 26) ? 1 : (x > 30 ? 7 : 4);
+                return y <= top;
+            }
+        };
+        for (int x = 2; x <= 42; x++) {
+            int top = (x >= 18 && x <= 26) ? 1 : (x > 30 ? 7 : 4);
+            for (int z = 2; z <= 24; z++) {
+                for (int y = 1; y <= top; y++) {
+                    test.setBlockState(new BlockPos(x, y, z), Blocks.STONE.getDefaultState());
+                }
+            }
+        }
+
+        IBlockProjectionService projection = readOnlyProjection(test);
+        var network = new RoadNetwork();
+        var road = network.createRoad("rail-bridge-slope-gametest");
+        road.setWidth(5);
+        road.setIncludeSidewalk(false);
+        road.setCenterLineStyle(CenterLineStyle.RAIL);
+        road.setMarkingMaterial("minecraft:rail");
+        var n0 = network.createNode(new Vec2d(6, 7));
+        var n1 = network.createNode(new Vec2d(38, 17));
+        n0.setManualElevation(4.0, ManualElevationOrigin.USER);
+        n1.setManualElevation(7.0, ManualElevationOrigin.USER);
+        network.createEdge(
+            n0.getId(), n1.getId(),
+            List.of(new Vec2d(6, 7), new Vec2d(16, 9), new Vec2d(28, 14), new Vec2d(38, 17)),
+            road.getId());
+
+        var config = new RoadSystemConfig("rail-bridge-slope-gametest");
+        config.setTerrainStyle(RoadTerrainStyle.SMOOTH);
+        config.setIncludeSlopeBatter(false);
+        config.setIncludeShoulder(false);
+        config.setIncludeBikeLane(false);
+
+        var generator = new RoadGenerator(config, SnapshotCoordinateService.uniformScale(1.0), projection);
+        RoadGenerationResult result = new RoadNetworkGenerator(generator)
+            .generatePreview(network, valleyTerrain)
+            .aggregate();
+
+        test.assertTrue(!result.expectedRailRuns.isEmpty(), Text.literal("Expected rail runs must be recorded"));
+        test.assertTrue(result.railBlockCount >= 20, Text.literal("Expected >=20 rails, got " + result.railBlockCount));
+        test.assertTrue(result.railExpectedRunBreakCount == 0,
+            Text.literal("Expected 0 run breaks, got " + result.railExpectedRunBreakCount));
+        test.assertTrue(result.railOrphanCount == 0 && result.railUnsupportedCount == 0
+                && result.railShapeDiscontinuityCount == 0,
+            Text.literal("Pipeline rail report has issues: orphan=" + result.railOrphanCount
+                + " unsupported=" + result.railUnsupportedCount
+                + " disc=" + result.railShapeDiscontinuityCount));
+
+        Map<BlockPos, String> rails = railSpecs(result);
+        List<BlockPos> sleepers = result.placementRecords.values().stream()
+            .filter(r -> RoadMarkingGenerator.RAIL_SLEEPER_MATERIAL.equals(r.newBlockId))
+            .map(r -> r.pos.toImmutable())
+            .toList();
+        test.assertTrue(!sleepers.isEmpty(), Text.literal("Expected sleepers to be placed along railway"));
+
+        applyPipelineRecordsToWorld(test, result, registry);
+
+        test.runAtTick(10, () -> {
+            int shapeMatches = 0;
+            for (Map.Entry<BlockPos, String> entry : rails.entrySet()) {
+                BlockPos pos = entry.getKey();
+                var actual = test.getBlockState(pos);
+                test.assertTrue(actual.isOf(Blocks.RAIL),
+                    Text.literal("Pipeline rail missing after neighbor update at " + pos + ", got " + actual));
+                test.assertTrue(actual.canPlaceAt(world, test.getAbsolutePos(pos)),
+                    Text.literal("Pipeline rail fails canPlaceAt at " + pos));
+                String expectedShape = BlockSpec.parse(entry.getValue()).property("shape");
+                String actualShape = BlockSpec.parse(
+                    BlockArgumentParser.stringifyBlockState(actual)).property("shape");
+                if (expectedShape != null && expectedShape.equals(actualShape)) {
+                    shapeMatches++;
+                }
+            }
+            for (BlockPos sleeper : sleepers) {
+                test.assertTrue(test.getBlockState(sleeper).isOf(Blocks.OAK_PLANKS),
+                    Text.literal("Sleeper missing at " + sleeper));
+            }
+            test.assertTrue(shapeMatches == rails.size(),
+                Text.literal("All pipeline rail shapes must match world state: " + shapeMatches + "/" + rails.size()));
+            test.complete();
+        });
+    }
+
+    /**
+     * RFA04: Full production pipeline powered-rail diagonal/curve must fall back to vanilla rail
+     * on curves while keeping powered rail on straights, and survive Minecraft neighbor updates.
+     */
+    @GameTest(structure = "plot_lamp_test:lamp_yard")
+    public void realPipelinePoweredCurveRailwayFallbackSurvivesNeighborUpdates(TestContext test)
+            throws CommandSyntaxException {
+        var world = test.getWorld();
+        var registry = world.getRegistryManager().getOrThrow(RegistryKeys.BLOCK);
+
+        TerrainSampler flat = new TerrainSampler() {
+            @Override
+            public int sampleSurfaceY(Vec2d point) {
+                return 4;
+            }
+
+            @Override
+            public boolean isSolidBlock(int x, int y, int z) {
+                return y <= 4;
+            }
+        };
+        for (int x = 2; x <= 40; x++) {
+            for (int z = 2; z <= 24; z++) {
+                for (int y = 1; y <= 4; y++) {
+                    test.setBlockState(new BlockPos(x, y, z), Blocks.STONE.getDefaultState());
+                }
+            }
+        }
+
+        IBlockProjectionService projection = readOnlyProjection(test);
+        var network = new RoadNetwork();
+        var road = network.createRoad("powered-curve-rail-gametest");
+        road.setWidth(5);
+        road.setIncludeSidewalk(false);
+        road.setCenterLineStyle(CenterLineStyle.RAIL);
+        road.setMarkingMaterial("minecraft:powered_rail");
+        var n0 = network.createNode(new Vec2d(6, 8));
+        var n1 = network.createNode(new Vec2d(34, 18));
+        n0.setManualElevation(4.0, ManualElevationOrigin.USER);
+        n1.setManualElevation(4.0, ManualElevationOrigin.USER);
+        network.createEdge(
+            n0.getId(), n1.getId(),
+            List.of(new Vec2d(6, 8), new Vec2d(18, 8), new Vec2d(24, 14), new Vec2d(34, 18)),
+            road.getId());
+
+        var config = new RoadSystemConfig("powered-curve-rail-gametest");
+        config.setTerrainStyle(RoadTerrainStyle.SMOOTH);
+        config.setIncludeSlopeBatter(false);
+        config.setIncludeShoulder(false);
+        config.setIncludeBikeLane(false);
+
+        var generator = new RoadGenerator(config, SnapshotCoordinateService.uniformScale(1.0), projection);
+        RoadGenerationResult result = new RoadNetworkGenerator(generator)
+            .generatePreview(network, flat)
+            .aggregate();
+
+        test.assertTrue(result.railExpectedRunBreakCount == 0 && result.railShapeDiscontinuityCount == 0
+                && result.railUnsupportedCount == 0,
+            Text.literal("Powered curve pipeline rail report has issues"));
+
+        Map<BlockPos, String> rails = railSpecs(result);
+        applyPipelineRecordsToWorld(test, result, registry);
+
+        test.runAtTick(10, () -> {
+            int vanillaCurves = 0;
+            int poweredStraights = 0;
+            for (Map.Entry<BlockPos, String> entry : rails.entrySet()) {
+                BlockPos pos = entry.getKey();
+                var actual = test.getBlockState(pos);
+                test.assertTrue(actual.isOf(Blocks.RAIL) || actual.isOf(Blocks.POWERED_RAIL),
+                    Text.literal("Unexpected block at rail pos " + pos + ": " + actual));
+                test.assertTrue(actual.canPlaceAt(world, test.getAbsolutePos(pos)),
+                    Text.literal("Powered/fallback rail fails canPlaceAt at " + pos));
+                String expectedShape = BlockSpec.parse(entry.getValue()).property("shape");
+                String actualShape = BlockSpec.parse(
+                    BlockArgumentParser.stringifyBlockState(actual)).property("shape");
+                test.assertTrue(expectedShape != null && expectedShape.equals(actualShape),
+                    Text.literal("Shape mismatch at " + pos + ": expected=" + expectedShape + " actual=" + actualShape));
+                if (actual.isOf(Blocks.RAIL)) {
+                    vanillaCurves++;
+                } else if (actual.isOf(Blocks.POWERED_RAIL)) {
+                    poweredStraights++;
+                }
+            }
+            test.assertTrue(vanillaCurves > 0, Text.literal("Expected vanilla rail curve fallbacks"));
+            test.assertTrue(poweredStraights > 0, Text.literal("Expected powered rails on straight segments"));
+            test.complete();
+        });
+    }
+
+    private static IBlockProjectionService readOnlyProjection(TestContext test) {
+        return new IBlockProjectionService() {
+            @Override
+            public PlacementReadiness checkWorldModificationReadiness() {
+                return PlacementReadiness.ok();
+            }
+
+            @Override
+            public String getBlockIdAt(BlockPos pos) {
+                return BlockArgumentParser.stringifyBlockState(test.getBlockState(pos));
+            }
+
+            @Override
+            public boolean setBlockAt(BlockPos pos, String blockId) {
+                throw new UnsupportedOperationException("Preview projection is read-only");
+            }
+        };
+    }
+
+    private static void applyPipelineRecordsToWorld(
+            TestContext test,
+            RoadGenerationResult result,
+            net.minecraft.registry.RegistryWrapper.Impl<Block> registry) throws CommandSyntaxException {
+        var world = test.getWorld();
+        List<BlockRecord> structural = result.placementRecords.values().stream()
+            .filter(r -> r != null && r.newBlockId != null
+                && !"minecraft:air".equals(r.newBlockId)
+                && !RoadRailShapeResolver.isRailBlockId(r.newBlockId))
+            .sorted(Comparator.comparingInt(r -> r.pos.getY()))
+            .toList();
+        List<BlockRecord> airRecords = result.placementRecords.values().stream()
+            .filter(r -> r != null && "minecraft:air".equals(r.newBlockId))
+            .sorted(Comparator.comparingInt(r -> r.pos.getY()))
+            .toList();
+        List<BlockRecord> railRecords = result.placementRecords.values().stream()
+            .filter(r -> r != null && RoadRailShapeResolver.isRailBlockId(r.newBlockId))
+            .sorted(Comparator.comparingInt(r -> r.pos.getY()))
+            .toList();
+
+        for (BlockRecord record : structural) {
+            var parsed = BlockArgumentParser.block(registry, record.newBlockId, false);
+            world.setBlockState(test.getAbsolutePos(record.pos), parsed.blockState(), Block.NOTIFY_ALL);
+        }
+        for (BlockRecord record : airRecords) {
+            var parsed = BlockArgumentParser.block(registry, record.newBlockId, false);
+            world.setBlockState(test.getAbsolutePos(record.pos), parsed.blockState(), Block.NOTIFY_ALL);
+        }
+        for (BlockRecord record : railRecords) {
+            var parsed = BlockArgumentParser.block(registry, record.newBlockId, false);
+            world.setBlockState(test.getAbsolutePos(record.pos), parsed.blockState(), Block.NOTIFY_ALL);
+        }
     }
 
     private static RoadGenerationResult stairDiagonal(String material) {
