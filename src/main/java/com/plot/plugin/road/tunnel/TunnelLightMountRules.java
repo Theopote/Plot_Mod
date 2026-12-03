@@ -26,6 +26,63 @@ public final class TunnelLightMountRules {
         return isLanternId(BlockSpec.parse(blockIdOrSpec).blockId().toLowerCase(Locale.ROOT));
     }
 
+    public static boolean isWallAttached(String blockIdOrSpec) {
+        if (blockIdOrSpec == null || blockIdOrSpec.isBlank()) {
+            return false;
+        }
+        return isWallAttachedId(BlockSpec.parse(blockIdOrSpec).blockId().toLowerCase(Locale.ROOT));
+    }
+
+    /**
+     * TFB04: resolve explicit BlockState properties for lanterns (hanging=true/false) and
+     * wall torches (facing=north/south/east/west) from the actual world-space solid mounts,
+     * so placed blocks satisfy Minecraft {@code canPlaceAt} without relying on default states.
+     * Returns {@code null} when a wall-attached or lantern fixture has no matching world mount.
+     */
+    public static String resolvePlacedLightMaterial(
+            String blockIdOrSpec,
+            BlockPos pos,
+            Predicate<BlockPos> isSolidMount) {
+        if (blockIdOrSpec == null || blockIdOrSpec.isBlank() || pos == null || isSolidMount == null) {
+            return blockIdOrSpec;
+        }
+        BlockSpec spec = BlockSpec.parse(blockIdOrSpec);
+        String id = spec.blockId().toLowerCase(Locale.ROOT);
+        if (isLanternId(id)) {
+            String hanging = spec.property("hanging");
+            if (hanging != null && !hanging.isBlank()) {
+                return hasValidWorldMount(blockIdOrSpec, pos, isSolidMount) ? blockIdOrSpec : null;
+            }
+            if (isSolidMount.test(pos.up())) {
+                return id + "[hanging=true]";
+            }
+            if (isSolidMount.test(pos.down())) {
+                return id + "[hanging=false]";
+            }
+            return null;
+        }
+        if (isWallAttachedId(id)) {
+            String facing = spec.property("facing");
+            if (facing != null && !facing.isBlank()) {
+                return hasValidWorldMount(blockIdOrSpec, pos, isSolidMount) ? blockIdOrSpec : null;
+            }
+            if (isSolidMount.test(pos.south())) {
+                return id + "[facing=north]";
+            }
+            if (isSolidMount.test(pos.north())) {
+                return id + "[facing=south]";
+            }
+            if (isSolidMount.test(pos.west())) {
+                return id + "[facing=east]";
+            }
+            if (isSolidMount.test(pos.east())) {
+                return id + "[facing=west]";
+            }
+            return null;
+        }
+        return blockIdOrSpec;
+    }
+
     private static boolean isLanternId(String id) {
         if (id.equals("minecraft:lantern") || id.equals("minecraft:soul_lantern")) {
             return true;
@@ -123,7 +180,10 @@ public final class TunnelLightMountRules {
             if (resolvedMount == TunnelLightMount.EMBEDDED && !hasLiningAt.test(lateral, y)) {
                 return false;
             }
-            String hanging = spec.property("hanging");
+            String hanging = null;
+            if (spec != null) {
+                hanging = spec.property("hanging");
+            }
             if ("true".equalsIgnoreCase(hanging)) {
                 return hasLiningAt.test(lateral, y + 1);
             }

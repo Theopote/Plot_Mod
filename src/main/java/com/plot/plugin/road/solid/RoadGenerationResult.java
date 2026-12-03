@@ -18,7 +18,6 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -65,16 +64,25 @@ public class RoadGenerationResult {
      */
     public final java.util.Set<BlockPos> expectedTunnelLining = new java.util.LinkedHashSet<>();
     /**
-     * TFA01/TFA03: 合法嵌入式隧道灯具替代衬砌的设计依据（记录原设计衬砌材质，供终态校验与失效回退）。
+     * TFB03: 合法嵌入式隧道灯具替代衬砌的设计依据（绑定归属、灯具材质与原衬砌材质）。
      */
-    public final java.util.Map<BlockPos, String> embeddedTunnelLightFallbackLining = new java.util.LinkedHashMap<>();
+    public final java.util.Map<BlockPos, com.plot.plugin.road.tunnel.EmbeddedTunnelLightDesign> embeddedTunnelLightDesigns =
+        new java.util.LinkedHashMap<>();
     /**
-     * TFA04: 隧道期望的来源边归属，用于区分同道路/同路口合法整合与互不相干独立道路的三维空间冲突。
+     * TFA04/TFB02: 隧道期望的来源边归属，用于区分同道路/同路口合法整合与互不相干独立道路的三维空间冲突。
      */
     public final java.util.Map<BlockPos, java.util.Set<String>> expectedTunnelCavityOwners = new java.util.HashMap<>();
     public final java.util.Map<BlockPos, java.util.Set<String>> expectedTunnelLiningOwners = new java.util.HashMap<>();
-    /** 同道路/同层共享路口边关系判定（由聚合器注入）。 */
-    public transient java.util.function.BiPredicate<String, String> sameTopologyScope;
+    /** TFB01: 路口广场每个铺装格对应的同层参与边 ID 集合（不再将空 roadId 当作全局授权）。 */
+    public final java.util.Map<BlockPos, java.util.Set<String>> junctionPlazaParticipantEdges = new java.util.HashMap<>();
+
+    @FunctionalInterface
+    public interface TunnelTopologyScope {
+        boolean sharesLocalAtGradeScope(BlockPos pos, String surfaceEdgeId, String tunnelEdgeId);
+    }
+
+    /** 同道路/局部同层共享路口边关系判定（由聚合器注入）。 */
+    public transient TunnelTopologyScope sameTopologyScope;
     /**
      * Aggregate-network stage timings in nanoseconds (0 when not recorded).
      * Used for large-network profiling; safe to ignore in normal gameplay paths.
@@ -215,39 +223,132 @@ public class RoadGenerationResult {
         }
     }
 
+    public void recordJunctionPlazaParticipants(BlockPos pos, java.util.Set<String> participantEdgeIds) {
+        if (pos == null || participantEdgeIds == null || participantEdgeIds.isEmpty()) {
+            return;
+        }
+        junctionPlazaParticipantEdges
+            .computeIfAbsent(pos.toImmutable(), k -> new java.util.LinkedHashSet<>())
+            .addAll(participantEdgeIds);
+    }
+
     /**
-     * TFA04: 判断某路面设计是否允许撤销/替代指定位置的隧道期望。
-     * 共享路口广场（owner 为空）、无归属信息、同边/同道路/同层共享路口允许整合；
-     * 互不相干的独立道路不得静默撤销对方隧道期望，以保留真实三维空间冲突。
+     * TFB01/TFB02: 多所有者精确撤销——仅移除已获授权的隧道所有者声明；
+     * 只有当该位置全部所有者均已获授权移除后，才从 expectedTunnelCavity / expectedTunnelLining 移除该格。
+     * 从而确保道路 A 的合法铺装整合不会连带抹除独立隧道 B 的空间冲突期望。
      */
-    public boolean canSurfaceSupersedeTunnelExpectation(BlockPos pos, String surfaceOwnerId, boolean cavity) {
-        if (pos == null || surfaceOwnerId == null || surfaceOwnerId.isBlank()) {
+    public boolean revokeTunnelExpectationIfAuthorized(
+            BlockPos pos,
+            String surfaceOwnerId,
+            java.util.Set<String> explicitJunctionParticipants,
+            boolean cavity) {
+        if (pos == null) {
+            return false;
+        }
+        BlockPos key = pos.toImmutable();
+        var expectedSet = cavity ? expectedTunnelCavity : expectedTunnelLining;
+        if (!expectedSet.contains(key)) {
             return true;
         }
         var ownerMap = cavity ? expectedTunnelCavityOwners : expectedTunnelLiningOwners;
-        var owners = ownerMap.get(pos);
-        if (owners == null) {
-            owners = ownerMap.get(pos.toImmutable());
-        }
+        var owners = ownerMap.get(key);
         if (owners == null || owners.isEmpty()) {
-            return true;
-        }
-        if (owners.contains(surfaceOwnerId)) {
-            return true;
-        }
-        if (sameTopologyScope != null) {
-            for (String tunnelOwner : owners) {
-                if (sameTopologyScope.test(surfaceOwnerId, tunnelOwner)) {
-                    return true;
-                }
+            expectedSet.remove(key);
+            ownerMap.remove(key);
+            if (!cavity) {
+                embeddedTunnelLightDesigns.remove(key);
             }
+            return true;
+        }
+        java.util.Set<String> participants = resolveParticipantsForSurface(key, surfaceOwnerId, explicitJunctionParticipants);
+        owners.removeIf(tunnelOwner -> isSingleTunnelOwnerAuthorized(key, surfaceOwnerId, participants, tunnelOwner));
+        if (owners.isEmpty()) {
+            expectedSet.remove(key);
+            ownerMap.remove(key);
+            if (!cavity) {
+                embeddedTunnelLightDesigns.remove(key);
+            }
+            return true;
         }
         return false;
     }
 
-    public void recordEmbeddedTunnelLight(BlockPos pos, String fallbackLiningMaterial) {
-        if (pos != null && fallbackLiningMaterial != null && !fallbackLiningMaterial.isBlank()) {
-            embeddedTunnelLightFallbackLining.put(pos.toImmutable(), fallbackLiningMaterial);
+    public boolean revokeTunnelExpectationIfAuthorized(BlockPos pos, String surfaceOwnerId, boolean cavity) {
+        return revokeTunnelExpectationIfAuthorized(pos, surfaceOwnerId, null, cavity);
+    }
+
+    /**
+     * TFB01/TFB02: 判断某路面设计是否获授权替代指定位置的全部隧道期望（要求全部现存所有者均匹配，
+     * 不再采用“任意一个所有者匹配即放行”或“空 owner 全局放行”）。
+     */
+    public boolean canSurfaceSupersedeTunnelExpectation(BlockPos pos, String surfaceOwnerId, boolean cavity) {
+        if (pos == null) {
+            return false;
+        }
+        BlockPos key = pos.toImmutable();
+        var ownerMap = cavity ? expectedTunnelCavityOwners : expectedTunnelLiningOwners;
+        var owners = ownerMap.get(key);
+        if (owners == null || owners.isEmpty()) {
+            return true;
+        }
+        java.util.Set<String> participants = resolveParticipantsForSurface(key, surfaceOwnerId, null);
+        for (String tunnelOwner : owners) {
+            if (!isSingleTunnelOwnerAuthorized(key, surfaceOwnerId, participants, tunnelOwner)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private java.util.Set<String> resolveParticipantsForSurface(
+            BlockPos key,
+            String surfaceOwnerId,
+            java.util.Set<String> explicitJunctionParticipants) {
+        if (explicitJunctionParticipants != null && !explicitJunctionParticipants.isEmpty()) {
+            return explicitJunctionParticipants;
+        }
+        if (surfaceOwnerId == null || surfaceOwnerId.isBlank()) {
+            return junctionPlazaParticipantEdges.get(key);
+        }
+        return null;
+    }
+
+    private boolean isSingleTunnelOwnerAuthorized(
+            BlockPos pos,
+            String surfaceOwnerId,
+            java.util.Set<String> junctionParticipants,
+            String tunnelOwner) {
+        if (tunnelOwner == null || tunnelOwner.isBlank()) {
+            return true;
+        }
+        if (junctionParticipants != null && !junctionParticipants.isEmpty()) {
+            if (junctionParticipants.contains(tunnelOwner)) {
+                return true;
+            }
+            if (sameTopologyScope != null) {
+                for (String participant : junctionParticipants) {
+                    if (sameTopologyScope.sharesLocalAtGradeScope(pos, participant, tunnelOwner)) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+        if (surfaceOwnerId == null || surfaceOwnerId.isBlank()) {
+            return false;
+        }
+        if (surfaceOwnerId.equals(tunnelOwner)) {
+            return true;
+        }
+        return sameTopologyScope != null
+            && sameTopologyScope.sharesLocalAtGradeScope(pos, surfaceOwnerId, tunnelOwner);
+    }
+
+    public void recordEmbeddedTunnelLight(
+            BlockPos pos,
+            com.plot.plugin.road.tunnel.EmbeddedTunnelLightDesign design) {
+        if (pos != null && design != null && !design.lightMaterial().isBlank()) {
+            embeddedTunnelLightDesigns.put(pos.toImmutable(), design);
         }
     }
 
@@ -455,7 +556,16 @@ public class RoadGenerationResult {
         expectedBridgeDeckSurfaces.addAll(source.expectedBridgeDeckSurfaces);
         expectedTunnelCavity.addAll(source.expectedTunnelCavity);
         expectedTunnelLining.addAll(source.expectedTunnelLining);
-        embeddedTunnelLightFallbackLining.putAll(source.embeddedTunnelLightFallbackLining);
+        // TFB03: only carry forward embedded light designs whose lining expectation is still live.
+        for (var entry : source.embeddedTunnelLightDesigns.entrySet()) {
+            if (entry.getKey() != null && entry.getValue() != null
+                    && source.expectedTunnelLining.contains(entry.getKey())) {
+                embeddedTunnelLightDesigns.put(entry.getKey().toImmutable(), entry.getValue());
+            }
+        }
+        for (var entry : source.junctionPlazaParticipantEdges.entrySet()) {
+            recordJunctionPlazaParticipants(entry.getKey(), entry.getValue());
+        }
         mergeTunnelOwners(expectedTunnelCavityOwners, source.expectedTunnelCavityOwners,
             source.expectedTunnelCavity, source.edgeId);
         mergeTunnelOwners(expectedTunnelLiningOwners, source.expectedTunnelLiningOwners,
@@ -548,10 +658,10 @@ public class RoadGenerationResult {
                 syncClearancePurposeAfterMerge(pos, incomingAir, existingPurpose, incomingPurpose);
                 revokeSurfaceOverlayAuthorization(pos);
                 SurfaceOverlayAuthorization incomingAuthorization = source.surfaceOverlayAuthorizationAt(pos);
-                if (incomingAuthorization != null && incomingAuthorization.overlayLayer() == incomingLayer
+                if (incoming != null && incomingAuthorization != null && incomingAuthorization.overlayLayer() == incomingLayer
                         && incomingAuthorization.matchesMaterial(incoming.newBlockId)) {
                     SurfaceOverlayAuthorization adapted =
-                        adaptOverlayAuthorization(incomingAuthorization, pos);
+                            adaptOverlayAuthorization(incomingAuthorization, pos);
                     if (adapted != null) {
                         recordSurfaceOverlayAuthorization(adapted);
                     }
@@ -564,16 +674,12 @@ public class RoadGenerationResult {
                     }
                     adoptClearanceAsTunnelCavity(pos, incomingPurpose);
                 } else if (replaceWithSurface || replaceWithDeckSupport) {
-                    // 铺装/底板胜出：仅同道路/同路口合法整合才撤销隧道期望，独立道路冲突保留待检。
+                    // TFB02: 铺装/底板胜出时按多所有者精确撤销，仅移除获授权的声明，保留独立道路冲突。
                     ExpectedRoadSurface design = expectedRoadSurfaces.get(pos);
                     if (design != null && design.isStructuralSurface()) {
                         BlockPos key = pos.toImmutable();
-                        if (canSurfaceSupersedeTunnelExpectation(key, design.roadId(), false)) {
-                            expectedTunnelLining.remove(key);
-                        }
-                        if (canSurfaceSupersedeTunnelExpectation(key, design.roadId(), true)) {
-                            expectedTunnelCavity.remove(key);
-                        }
+                        revokeTunnelExpectationIfAuthorized(key, design.roadId(), false);
+                        revokeTunnelExpectationIfAuthorized(key, design.roadId(), true);
                     }
                 }
             } else if (!placementRecords.containsKey(pos)) {
@@ -599,6 +705,13 @@ public class RoadGenerationResult {
                         revokeSurfaceExpectation(pos);
                     }
                     adoptClearanceAsTunnelCavity(pos, incomingPurpose);
+                } else if (layer != null && layer != RoadSolidLayer.TUNNEL) {
+                    ExpectedRoadSurface design = expectedRoadSurfaces.get(pos);
+                    if (design != null && design.isStructuralSurface()) {
+                        BlockPos key = pos.toImmutable();
+                        revokeTunnelExpectationIfAuthorized(key, design.roadId(), false);
+                        revokeTunnelExpectationIfAuthorized(key, design.roadId(), true);
+                    }
                 }
             }
         }
@@ -902,15 +1015,22 @@ public class RoadGenerationResult {
             java.util.Map<BlockPos, java.util.Set<String>> sourceOwners,
             java.util.Set<BlockPos> sourcePositions,
             String sourceEdgeId) {
+        if (sourcePositions == null || sourcePositions.isEmpty()) {
+            return;
+        }
+        // TFB02: only merge owners for positions that still hold a live expectation in sourcePositions,
+        // preventing stale revoked owners from leaking back during mergeFrom.
         if (sourceOwners != null) {
             for (var entry : sourceOwners.entrySet()) {
-                if (entry.getKey() != null && entry.getValue() != null && !entry.getValue().isEmpty()) {
-                    target.computeIfAbsent(entry.getKey().toImmutable(), k -> new java.util.LinkedHashSet<>())
+                BlockPos key = entry.getKey() != null ? entry.getKey().toImmutable() : null;
+                if (key != null && sourcePositions.contains(key)
+                        && entry.getValue() != null && !entry.getValue().isEmpty()) {
+                    target.computeIfAbsent(key, k -> new java.util.LinkedHashSet<>())
                         .addAll(entry.getValue());
                 }
             }
         }
-        if (sourceEdgeId != null && !sourceEdgeId.isBlank() && sourcePositions != null) {
+        if (sourceEdgeId != null && !sourceEdgeId.isBlank()) {
             for (BlockPos pos : sourcePositions) {
                 if (pos == null) {
                     continue;

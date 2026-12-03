@@ -124,7 +124,7 @@ public final class RoadVoxelRasterizer {
         for (BlockPos pos : solids.expectedTunnelLiningPositions()) {
             result.recordExpectedTunnelLining(pos);
         }
-        for (var entry : solids.embeddedTunnelLightFallbackLining().entrySet()) {
+        for (var entry : solids.embeddedTunnelLightDesigns().entrySet()) {
             result.recordEmbeddedTunnelLight(entry.getKey(), entry.getValue());
         }
     }
@@ -151,11 +151,31 @@ public final class RoadVoxelRasterizer {
             IBlockProjectionService projectionHandler,
             String roadBlockId,
             String sidewalkBlockId,
-            String markingBlockId, Set<BlockPos> upperPlacements) {
+            String markingBlockId,
+            Set<BlockPos> upperPlacements) {
+        flushJunctionSolids(result, solids, transformer, projectionHandler,
+            roadBlockId, sidewalkBlockId, markingBlockId, upperPlacements, Set.of());
+    }
+
+    /**
+     * TFB01: accepts the junction's at-grade participant edge IDs so plaza pavement only
+     * supersedes tunnel expectations owned by participating approaches, never unrelated tunnels.
+     */
+    public static void flushJunctionSolids(
+            RoadGenerationResult result,
+            RoadSolidModel solids,
+            ICoordinateService transformer,
+            IBlockProjectionService projectionHandler,
+            String roadBlockId,
+            String sidewalkBlockId,
+            String markingBlockId,
+            Set<BlockPos> upperPlacements,
+            Set<String> participantEdgeIds) {
         if (result == null || solids == null || solids.isEmpty()) {
             return;
         }
         java.util.Objects.requireNonNull(projectionHandler, "projectionHandler");
+        Set<String> safeParticipants = participantEdgeIds != null ? participantEdgeIds : Set.of();
 
         Set<BlockPos> protectedPlacements = new LinkedHashSet<>(upperPlacements);
         for (var primitive : solids.primitives()) {
@@ -166,7 +186,7 @@ public final class RoadVoxelRasterizer {
         flushSolidsByLayer(result, solids, transformer, projectionHandler,
             (res, prim, trans, handler) ->
                 writeJunctionPlacementRecord(res, prim, trans, handler,
-                    roadBlockId, sidewalkBlockId, markingBlockId, protectedPlacements));
+                    roadBlockId, sidewalkBlockId, markingBlockId, protectedPlacements, safeParticipants));
     }
 
     /**
@@ -235,7 +255,9 @@ public final class RoadVoxelRasterizer {
             IBlockProjectionService projectionHandler,
             String roadBlockId,
             String sidewalkBlockId,
-            String markingBlockId, Set<BlockPos> protectedPlacements) {
+            String markingBlockId,
+            Set<BlockPos> protectedPlacements,
+            Set<String> participantEdgeIds) {
         // MKC04: explicit MARKING material on the primitive outranks the junction-wide default.
         String blockId = null;
         if (primitive.layer() == RoadSolidLayer.MARKING
@@ -264,9 +286,12 @@ public final class RoadVoxelRasterizer {
             // junction overlay permits (""), not whatever edgeId lingered on the aggregate.
             result.recordExpectedRoadSurface(new ExpectedRoadSurface(
                 pos, blockId, primitive.layer(), ""));
-            // 广场面层取代边隧道期望，避免 missingLining / unclearedCavity 假阳性。
-            result.expectedTunnelLining.remove(pos.toImmutable());
-            result.expectedTunnelCavity.remove(pos.toImmutable());
+            // TFB01: record participating edges and only revoke tunnel expectations belonging
+            // to participating approaches — never silently erase unrelated independent tunnels.
+            BlockPos key = pos.toImmutable();
+            result.recordJunctionPlazaParticipants(key, participantEdgeIds);
+            result.revokeTunnelExpectationIfAuthorized(key, "", participantEdgeIds, false);
+            result.revokeTunnelExpectationIfAuthorized(key, "", participantEdgeIds, true);
             return;
         }
         // A sloping upper deck can be below the node's nominal clearance plane.

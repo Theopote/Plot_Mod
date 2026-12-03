@@ -294,11 +294,18 @@ public final class TunnelFinalVoxelValidator {
         if (result == null || pos == null) {
             return false;
         }
-        if (result.embeddedTunnelLightFallbackLining != null
-                && (result.embeddedTunnelLightFallbackLining.containsKey(pos)
-                    || result.embeddedTunnelLightFallbackLining.containsKey(pos.toImmutable()))
-                && isTunnelDecorativeLightPlacement(result, pos)) {
-            return true;
+        if (result.embeddedTunnelLightDesigns != null) {
+            var design = result.embeddedTunnelLightDesigns.get(pos);
+            if (design == null) {
+                design = result.embeddedTunnelLightDesigns.get(pos.toImmutable());
+            }
+            BlockRecord record = result.placementRecords.get(pos);
+            if (design != null
+                    && isTunnelDecorativeLightPlacement(result, pos)
+                    && record != null
+                    && design.matchesPlacedMaterial(record.newBlockId)) {
+                return true;
+            }
         }
         ExpectedRoadSurface surface = expectedRoadSurfaceAt(result, pos);
         if (surface != null && surface.isStructuralSurface()
@@ -350,17 +357,20 @@ public final class TunnelFinalVoxelValidator {
             if (hasValidLightMount(result, pos, record.newBlockId)) {
                 continue;
             }
-            String fallbackLining = result.embeddedTunnelLightFallbackLining != null
-                ? result.embeddedTunnelLightFallbackLining.remove(pos)
+            var design = result.embeddedTunnelLightDesigns != null
+                ? result.embeddedTunnelLightDesigns.remove(pos)
                 : null;
-            if (fallbackLining != null && !fallbackLining.isBlank()
+            boolean legallyOpenedCavity = result.expectedTunnelCavity != null
+                && result.expectedTunnelCavity.contains(pos);
+            if (design != null
+                    && !legallyOpenedCavity
                     && result.expectedTunnelLining != null
                     && result.expectedTunnelLining.contains(pos)) {
                 String prev = record.previousBlockId != null ? record.previousBlockId : "minecraft:air";
-                result.recordPlacementOverride(pos, prev, fallbackLining);
+                result.recordPlacementOverride(pos, prev, design.fallbackLiningMaterial());
                 result.placementLayers.put(pos, RoadSolidLayer.TUNNEL);
                 result.placementMaterialPriorities.put(pos, RoadSolidMaterialPriority.STRUCTURAL);
-            } else if (result.expectedTunnelCavity != null && result.expectedTunnelCavity.contains(pos)) {
+            } else if (legallyOpenedCavity) {
                 String prev = record.previousBlockId != null ? record.previousBlockId : "minecraft:air";
                 result.recordPlacementOverride(pos, prev, "minecraft:air");
                 result.placementLayers.put(pos, RoadSolidLayer.TUNNEL);

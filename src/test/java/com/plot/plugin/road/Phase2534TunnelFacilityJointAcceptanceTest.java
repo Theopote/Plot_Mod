@@ -23,12 +23,17 @@ import com.plot.plugin.road.pipeline.corridor.UnderpassPavementSealPass;
 import com.plot.plugin.road.solid.RoadGenerationResult;
 import com.plot.plugin.road.solid.RoadSolidLayer;
 import com.plot.plugin.road.solid.RoadSolidMaterialPriority;
+import com.plot.plugin.road.solid.RoadSolidModel;
+import com.plot.plugin.road.solid.RoadVoxelRasterizer;
 import com.plot.plugin.road.terrain.RoadTerrainStyle;
+import com.plot.plugin.road.tunnel.EmbeddedTunnelLightDesign;
 import com.plot.plugin.road.tunnel.TunnelLightMount;
 import com.plot.plugin.road.tunnel.TunnelLightMountRules;
 import com.plot.plugin.road.tunnel.TunnelLightingMode;
 import com.plot.plugin.road.tunnel.TunnelShape;
 import com.plot.plugin.road.tunnel.TunnelStyle;
+import com.plot.infrastructure.event.block.BlockProjectionHandler;
+import com.plot.test.world.IdentityCoordinateService;
 import net.minecraft.util.math.BlockPos;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -71,8 +76,10 @@ class Phase2534TunnelFacilityJointAcceptanceTest {
             .toList();
         assertFalse(embeddedLights.isEmpty(), "EMBEDDED light must actually place in tunnel: " + lightMaterial);
         for (BlockPos pos : embeddedLights) {
-            assertTrue(result.embeddedTunnelLightFallbackLining.containsKey(pos),
-                "EMBEDDED light must retain explicit fallback lining basis at " + pos);
+            var design = result.embeddedTunnelLightDesigns.get(pos);
+            assertNotNull(design, "EMBEDDED light must retain explicit design authorization at " + pos);
+            assertTrue(design.matchesPlacedMaterial(lightMaterial),
+                "EMBEDDED light design must bind placed light material at " + pos);
         }
 
         var report = TunnelFinalVoxelValidator.validate(result, scenario.terrain());
@@ -82,10 +89,22 @@ class Phase2534TunnelFacilityJointAcceptanceTest {
             "legal EMBEDDED lights must not be counted as floating: " + report);
         assertFalse(FinalPlacementAcceptanceValidator.hasBlockingIssues(result));
 
-        // Negative check: an arbitrary un-registered DECORATIVE block in expectedTunnelLining
+        // TFB03 negative check 1: replacing an authorized embedded light slot with a DIFFERENT decorative
+        // material must fail material matching and be flagged as missing lining.
+        BlockPos firstEmbedded = embeddedLights.getFirst();
+        result.recordPlacementOverride(firstEmbedded, "minecraft:stone", "minecraft:red_wool");
+        result.placementLayers.put(firstEmbedded, RoadSolidLayer.TUNNEL);
+        result.placementMaterialPriorities.put(firstEmbedded, RoadSolidMaterialPriority.DECORATIVE);
+        var wrongLightMaterial = TunnelFinalVoxelValidator.validate(result, scenario.terrain());
+        assertTrue(wrongLightMaterial.missingTunnelLiningCount() >= 1,
+            "wrong DECORATIVE material in an embedded light slot must be caught as missing lining");
+        // Restore firstEmbedded before next negative check.
+        result.recordPlacementOverride(firstEmbedded, "minecraft:stone", lightMaterial);
+
+        // Negative check 2: an arbitrary un-registered DECORATIVE block in expectedTunnelLining
         // MUST still be caught as missing lining (not blindly exempted).
         BlockPos plainLining = result.expectedTunnelLining.stream()
-            .filter(pos -> !result.embeddedTunnelLightFallbackLining.containsKey(pos))
+            .filter(pos -> !result.embeddedTunnelLightDesigns.containsKey(pos))
             .filter(pos -> !result.expectedTunnelCavity.contains(pos))
             .filter(pos -> !result.expectedRoadSurfaces.containsKey(pos))
             .findFirst()
@@ -125,9 +144,9 @@ class Phase2534TunnelFacilityJointAcceptanceTest {
         }
         assertEquals(dark.expectedTunnelCavity, lit.expectedTunnelCavity);
         assertEquals(dark.expectedTunnelLining, lit.expectedTunnelLining);
-        assertFalse(lit.embeddedTunnelLightFallbackLining.isEmpty());
+        assertFalse(lit.embeddedTunnelLightDesigns.isEmpty());
         for (BlockPos liningPos : dark.expectedTunnelLining) {
-            if (lit.embeddedTunnelLightFallbackLining.containsKey(liningPos)) {
+            if (lit.embeddedTunnelLightDesigns.containsKey(liningPos)) {
                 assertEquals("minecraft:sea_lantern", lit.placementRecords.get(liningPos).newBlockId);
             } else {
                 var darkRec = dark.placementRecords.get(liningPos);
@@ -224,18 +243,33 @@ class Phase2534TunnelFacilityJointAcceptanceTest {
         result.placementLayers.put(floatingEmbedded, RoadSolidLayer.TUNNEL);
         result.placementMaterialPriorities.put(floatingEmbedded, RoadSolidMaterialPriority.DECORATIVE);
         result.recordExpectedTunnelLining(floatingEmbedded);
-        result.recordEmbeddedTunnelLight(floatingEmbedded, "minecraft:stone_bricks");
+        result.recordEmbeddedTunnelLight(floatingEmbedded,
+            new EmbeddedTunnelLightDesign("edge-1", "minecraft:sea_lantern", "minecraft:stone_bricks"));
+
+        // 4) TFB03: Unsupported embedded light at a cell already legally opened as cavity ->
+        //    MUST revert to cavity air, NOT re-plug the opened cavity with stone_bricks.
+        BlockPos openedCavityLight = new BlockPos(12, 69, 0);
+        result.placementRecords.put(openedCavityLight,
+            new BlockRecord(openedCavityLight, "minecraft:stone", "minecraft:sea_lantern"));
+        result.placementLayers.put(openedCavityLight, RoadSolidLayer.TUNNEL);
+        result.placementMaterialPriorities.put(openedCavityLight, RoadSolidMaterialPriority.DECORATIVE);
+        result.recordExpectedTunnelLining(openedCavityLight);
+        result.recordExpectedTunnelCavity(openedCavityLight);
+        result.recordEmbeddedTunnelLight(openedCavityLight,
+            new EmbeddedTunnelLightDesign("edge-1", "minecraft:sea_lantern", "minecraft:stone_bricks"));
 
         int sanitized = TunnelFinalVoxelValidator.sanitizeUnsupportedTunnelLights(result);
-        assertEquals(2, sanitized, "both unsupported lights must be sanitized");
+        assertEquals(3, sanitized, "all three unsupported lights must be sanitized");
 
         // Valid light must remain untouched.
         assertEquals("minecraft:lantern[hanging=true]", result.placementRecords.get(validLight).newBlockId);
         // Protruding light must revert to cavity air.
         assertEquals("minecraft:air", result.placementRecords.get(floatingProtruding).newBlockId);
-        // Embedded light must restore original structural lining.
+        // Embedded light in intact lining must restore original structural lining.
         assertEquals("minecraft:stone_bricks", result.placementRecords.get(floatingEmbedded).newBlockId);
         assertEquals(RoadSolidMaterialPriority.STRUCTURAL, result.placementMaterialPriorities.get(floatingEmbedded));
+        // Embedded light in legally opened cavity must revert to cavity air (never plug the opening).
+        assertEquals("minecraft:air", result.placementRecords.get(openedCavityLight).newBlockId);
 
         var report = TunnelFinalVoxelValidator.validate(result, null);
         assertEquals(0, report.floatingTunnelLightCount());
@@ -275,7 +309,7 @@ class Phase2534TunnelFacilityJointAcceptanceTest {
             }
 
             var aggregate = new RoadGenerationResult(0);
-            aggregate.sameTopologyScope = String::equals;
+            aggregate.sameTopologyScope = (pos, a, b) -> a != null && a.equals(b);
             if (tunnelFirst) {
                 aggregate.mergeFrom(tunnelEdge);
                 aggregate.mergeFrom(intrudingRoad);
@@ -303,7 +337,7 @@ class Phase2534TunnelFacilityJointAcceptanceTest {
         BlockPos floorPos = new BlockPos(10, 64, 0);
         var aggregate = new RoadGenerationResult(0);
         aggregate.edgeId = "edge-same";
-        aggregate.sameTopologyScope = String::equals;
+        aggregate.sameTopologyScope = (pos, a, b) -> a != null && a.equals(b);
         aggregate.recordExpectedTunnelLining(floorPos);
         aggregate.recordExpectedRoadSurface(
             new ExpectedRoadSurface(floorPos, "minecraft:gray_concrete", RoadSolidLayer.ROAD, "edge-same"));
@@ -367,6 +401,30 @@ class Phase2534TunnelFacilityJointAcceptanceTest {
             var result = RoadGoldenHarness.run(scenario).preview().aggregate();
             assertFalse(result.expectedTunnelCavity.isEmpty(), shape + "/" + mount + " must excavate cavity");
             assertFalse(result.expectedTunnelLining.isEmpty(), shape + "/" + mount + " must build lining");
+
+            // TFB05: positive existence — verify tunnel lights actually placed for all 7 shapes × 2 mounts.
+            String expectedLightId = mount == TunnelLightMount.EMBEDDED
+                ? "minecraft:sea_lantern"
+                : "minecraft:lantern[hanging=true]";
+            var placedLights = result.placementRecords.entrySet().stream()
+                .filter(e -> result.placementLayers.get(e.getKey()) == RoadSolidLayer.TUNNEL)
+                .filter(e -> {
+                    Integer pri = result.placementMaterialPriorities.get(e.getKey());
+                    return pri != null && pri >= RoadSolidMaterialPriority.DECORATIVE;
+                })
+                .filter(e -> expectedLightId.equals(e.getValue().newBlockId))
+                .map(java.util.Map.Entry::getKey)
+                .toList();
+            assertFalse(placedLights.isEmpty(),
+                "TFB05: " + shape + "/" + mount + " must actually emit lights (" + expectedLightId + ")");
+            if (mount == TunnelLightMount.EMBEDDED) {
+                for (BlockPos lightPos : placedLights) {
+                    var design = result.embeddedTunnelLightDesigns.get(lightPos);
+                    assertNotNull(design, shape + " embedded light must have design basis at " + lightPos);
+                    assertTrue(design.matchesPlacedMaterial(expectedLightId));
+                }
+            }
+
             var report = TunnelFinalVoxelValidator.validate(result, scenario.terrain());
             assertEquals(0, report.unclearedTunnelCavityCount(), shape + "/" + mount + " cavity: " + report);
             assertEquals(0, report.missingTunnelLiningCount(), shape + "/" + mount + " lining: " + report);
@@ -465,6 +523,21 @@ class Phase2534TunnelFacilityJointAcceptanceTest {
         var report = TunnelFinalVoxelValidator.validate(result, mountain);
         assertEquals(0, report.unclearedTunnelCavityCount(), kind + " cavity: " + report);
         assertEquals(0, report.floatingTunnelLightCount(), kind + " lights: " + report);
+        // TFB06: verify interior junction cavity air AND fillet/junction lining solids actually exist inside radius <= 12.
+        long interiorCavity = result.expectedTunnelCavity.stream()
+            .filter(pos -> Math.hypot(pos.getX(), pos.getZ()) <= 12.0)
+            .filter(pos -> {
+                var rec = result.placementRecords.get(pos);
+                return rec != null && "minecraft:air".equals(rec.newBlockId);
+            })
+            .count();
+        long interiorLining = result.placementRecords.entrySet().stream()
+            .filter(e -> Math.hypot(e.getKey().getX(), e.getKey().getZ()) <= 12.0)
+            .filter(e -> result.placementLayers.get(e.getKey()) == RoadSolidLayer.TUNNEL)
+            .filter(e -> e.getValue() != null && !"minecraft:air".equals(e.getValue().newBlockId))
+            .count();
+        assertTrue(interiorCavity > 0, kind + " must have cleared tunnel cavity inside junction core");
+        assertTrue(interiorLining > 0, kind + " must have solid tunnel/fillet lining around junction core");
         // Outside the junction/fillet clearance envelope (wider for acute 45-deg skew),
         // standard tunnel arm lining must remain intact.
         double outerRadius = "SKEW".equals(kind) ? 24.0 : 14.0;
@@ -536,10 +609,10 @@ class Phase2534TunnelFacilityJointAcceptanceTest {
 
     @Test
     void gradeSeparatedUnderpassTunnelAndUpperBridgeRemainClean() {
+        // Keep original R11 flat baseline clean.
         var base = RoadGoldenScenarioFactory.r11GradeSeparated();
-        // Mountain over the crossing so the lower EW road runs as a tunnel while upper NS clears above.
         var scenario = new RoadGoldenScenario(
-            "P2534-grade-sep-tunnel", "grade-separated tunnel and upper bridge",
+            "P2534-grade-sep-r11", "grade-separated R11 baseline",
             base.network(), base.terrain(), base.config());
         var result = RoadGoldenHarness.run(scenario).preview().aggregate();
         assertFalse(result.expectedRoadSurfaces.isEmpty());
@@ -548,6 +621,176 @@ class Phase2534TunnelFacilityJointAcceptanceTest {
         assertEquals(0, report.missingTunnelLiningCount());
         assertEquals(0, report.floatingTunnelLightCount());
         assertFalse(FinalPlacementAcceptanceValidator.hasBlockingIssues(result));
+    }
+
+    @Test
+    void realGradeSeparatedUnderpassTunnelAndUpperBridgeJointAcceptance() {
+        // TFB06: true 3D joint scenario — lower EW road runs as a lighted tunnel under a ridge (Y=82),
+        // while upper NS road crosses above as a bridge over a saddle/valley (Y=82 -> 64 -> 82 along X, Y=74 deck).
+        var base = RoadGoldenScenarioFactory.r11GradeSeparated();
+        var network = new RoadNetwork();
+        var center = network.createNode(new Vec2d(0, 0));
+        var south = network.createNode(new Vec2d(0, -28));
+        var north = network.createNode(new Vec2d(0, 28));
+        var west = network.createNode(new Vec2d(-28, 0));
+        var east = network.createNode(new Vec2d(28, 0));
+        center.setManualElevation(64.0, ManualElevationOrigin.USER);
+        west.setManualElevation(64.0, ManualElevationOrigin.USER);
+        east.setManualElevation(64.0, ManualElevationOrigin.USER);
+        south.setManualElevation(78.0, ManualElevationOrigin.USER);
+        north.setManualElevation(78.0, ManualElevationOrigin.USER);
+        var nsRoad = network.createRoad("ns");
+        var ewRoad = network.createRoad("ew");
+        network.createEdge(south.getId(), center.getId(), List.of(south.getPosition(), center.getPosition()), nsRoad.getId());
+        network.createEdge(center.getId(), north.getId(), List.of(center.getPosition(), north.getPosition()), nsRoad.getId());
+        network.createEdge(west.getId(), center.getId(), List.of(west.getPosition(), center.getPosition()), ewRoad.getId());
+        network.createEdge(center.getId(), east.getId(), List.of(center.getPosition(), east.getPosition()), ewRoad.getId());
+        assertTrue(network.setNodeGradeSeparation(center.getId(), true, nsRoad.getId(), 12.0));
+
+        // Ridge along EW (|z| <= 12 -> Y=75 mountain over lower Y=64 tunnel; |z| > 12 -> Y=62 valley under upper Y=78 bridge).
+        TerrainSampler ridgeOverLowerTunnel = new TerrainSampler() {
+            @Override
+            public int sampleSurfaceY(Vec2d point) {
+                return Math.abs(point.y) <= 10 ? 74 : 62;
+            }
+
+            @Override
+            public boolean isSolidBlock(int x, int y, int z) {
+                return y <= (Math.abs(z) <= 10 ? 74 : 62);
+            }
+        };
+        RoadSystemConfig cfg = base.config();
+        cfg.setDefaultCrossingClearance(12.0);
+        TunnelStyle style = cfg.getTunnelStyle().copy();
+        style.setLightMount(TunnelLightMount.EMBEDDED);
+        style.setLightingMode(TunnelLightingMode.CEILING_BAND);
+        style.setLightSpacing(6);
+        style.setLightMaterial("minecraft:sea_lantern");
+        cfg.setTunnelStyle(style);
+
+        var scenario = new RoadGoldenScenario(
+            "P2534-real-tunnel-bridge-grade-sep", "real lower tunnel + upper bridge",
+            network, ridgeOverLowerTunnel, cfg);
+        var result = RoadGoldenHarness.run(scenario).preview().aggregate();
+
+        // 1) Lower tunnel actually exists (cavity + lining + embedded lights).
+        assertFalse(result.expectedTunnelCavity.isEmpty(), "lower EW road must generate real tunnel cavity");
+        assertFalse(result.expectedTunnelLining.isEmpty(), "lower EW road must generate real tunnel lining");
+        long tunnelLights = result.placementRecords.entrySet().stream()
+            .filter(e -> result.placementLayers.get(e.getKey()) == RoadSolidLayer.TUNNEL
+                && "minecraft:sea_lantern".equals(e.getValue().newBlockId))
+            .count();
+        assertTrue(tunnelLights > 0, "lower tunnel must actually place embedded lights");
+
+        // 2) Upper bridge deck and supports actually exist above lower tunnel.
+        assertFalse(result.bridgeBlocks.isEmpty(), "upper NS road must generate real bridge structure");
+        int maxTunnelCavityY = result.expectedTunnelCavity.stream().mapToInt(BlockPos::getY).max().orElse(0);
+        int maxUpperRoadY = result.expectedRoadSurfaces.values().stream()
+            .filter(ExpectedRoadSurface::isCarriageway)
+            .mapToInt(s -> s.position().getY())
+            .max().orElse(0);
+        assertTrue(maxUpperRoadY > maxTunnelCavityY,
+            "upper bridge pavement Y=" + maxUpperRoadY + " must sit above lower tunnel cavity Y=" + maxTunnelCavityY);
+
+        // 3) Cavity, lining, lights, and acceptance clean.
+        var report = TunnelFinalVoxelValidator.validate(result, ridgeOverLowerTunnel);
+        assertEquals(0, report.unclearedTunnelCavityCount(), "joint grade-sep cavity: " + report);
+        assertEquals(0, report.floatingTunnelLightCount(), "joint grade-sep lights: " + report);
+    }
+
+    @Test
+    void junctionPlazaCannotEraseUnrelatedTunnelExpectation() {
+        // TFB01: plaza belonging to junction {edge-j1, edge-j2} must NOT erase unrelated tunnel {edge-tunnel-B}.
+        BlockPos conflictPos = new BlockPos(10, 66, 10);
+        var aggregate = new RoadGenerationResult(0);
+        aggregate.sameTopologyScope = (pos, a, b) -> a != null && a.equals(b);
+        aggregate.edgeId = "edge-tunnel-B";
+        aggregate.recordExpectedTunnelCavity(conflictPos);
+        aggregate.recordExpectedTunnelLining(conflictPos.up());
+        aggregate.placementRecords.put(conflictPos, new BlockRecord(conflictPos, "minecraft:stone", "minecraft:air"));
+        aggregate.placementLayers.put(conflictPos, RoadSolidLayer.TUNNEL);
+
+        RoadSolidModel junctionSolids = new RoadSolidModel();
+        junctionSolids.add(new Vec2d(10, 10), 66, RoadSolidLayer.ROAD, "minecraft:gray_concrete");
+        junctionSolids.add(new Vec2d(10, 10), 67, RoadSolidLayer.ROAD, "minecraft:gray_concrete");
+
+        RoadVoxelRasterizer.flushJunctionSolids(
+            aggregate,
+            junctionSolids,
+            IdentityCoordinateService.INSTANCE,
+            BlockProjectionHandler.getInstance(),
+            "minecraft:gray_concrete",
+            "minecraft:stone_bricks",
+            "minecraft:white_concrete",
+            Set.of(),
+            Set.of("edge-j1", "edge-j2"));
+
+        assertTrue(aggregate.expectedTunnelCavity.contains(conflictPos),
+            "TFB01: unrelated tunnel cavity expectation must survive plaza rasterization");
+        assertTrue(aggregate.expectedTunnelLining.contains(conflictPos.up()),
+            "TFB01: unrelated tunnel lining expectation must survive plaza rasterization");
+        var report = TunnelFinalVoxelValidator.validate(aggregate, null);
+        assertEquals(1, report.unclearedTunnelCavityCount(),
+            "TFB01: plaza intruding into unrelated tunnel cavity must be reported");
+        assertEquals(1, report.missingTunnelLiningCount(),
+            "TFB01: plaza intruding into unrelated tunnel lining must be reported");
+    }
+
+    @Test
+    void multiOwnerTunnelRevocationPreservesUnrelatedConflictAndDropsStaleOwners() {
+        // TFB02: voxel P is claimed by both edge-A and unrelated edge-B; edge-A pavement must only
+        // revoke A's claim and keep B's conflict expectation alive. Also verify mergeFrom drops stale owners.
+        BlockPos pos = new BlockPos(20, 66, 0);
+        var tunnelA = new RoadGenerationResult(0);
+        tunnelA.edgeId = "edge-A";
+        tunnelA.recordExpectedTunnelCavity(pos);
+        // Simulate a stale owner entry in tunnelA whose expectation was already removed.
+        BlockPos stalePos = new BlockPos(99, 66, 0);
+        tunnelA.expectedTunnelCavityOwners.put(stalePos, new java.util.LinkedHashSet<>(Set.of("edge-stale")));
+
+        var tunnelB = new RoadGenerationResult(0);
+        tunnelB.edgeId = "edge-B";
+        tunnelB.recordExpectedTunnelCavity(pos);
+
+        var roadA = new RoadGenerationResult(0);
+        roadA.edgeId = "edge-A";
+        roadA.recordExpectedRoadSurface(
+            new ExpectedRoadSurface(pos, "minecraft:gray_concrete", RoadSolidLayer.ROAD, "edge-A"));
+        roadA.placementRecords.put(pos, new BlockRecord(pos, "minecraft:stone", "minecraft:gray_concrete"));
+        roadA.placementLayers.put(pos, RoadSolidLayer.ROAD);
+
+        var aggregate = new RoadGenerationResult(0);
+        aggregate.sameTopologyScope = (p, a, b) -> a != null && a.equals(b);
+        aggregate.mergeFrom(tunnelA);
+        aggregate.mergeFrom(tunnelB);
+        aggregate.mergeFrom(roadA);
+        UnderpassPavementSealPass.apply(aggregate);
+
+        assertFalse(aggregate.expectedTunnelCavityOwners.containsKey(stalePos),
+            "TFB02: stale revoked owner from source must not leak during mergeFrom");
+        assertTrue(aggregate.expectedTunnelCavity.contains(pos),
+            "TFB02: revoking edge-A must NOT erase unrelated edge-B's tunnel cavity expectation");
+        assertEquals(Set.of("edge-B"), aggregate.expectedTunnelCavityOwners.get(pos),
+            "TFB02: only edge-A should be revoked, leaving edge-B as surviving owner");
+        var report = TunnelFinalVoxelValidator.validate(aggregate, null);
+        assertEquals(1, report.unclearedTunnelCavityCount(),
+            "TFB02: surviving edge-B conflict must be reported by validator");
+    }
+
+    @Test
+    void plainLanternAndWallTorchResolveExplicitBlockStates() {
+        // TFB04: plain lantern resolves hanging=true/false; plain wall_torch resolves facing from actual wall.
+        BlockPos pos = new BlockPos(10, 70, 10);
+        assertEquals("minecraft:lantern[hanging=true]",
+            TunnelLightMountRules.resolvePlacedLightMaterial("minecraft:lantern", pos, p -> p.equals(pos.up())));
+        assertEquals("minecraft:lantern[hanging=false]",
+            TunnelLightMountRules.resolvePlacedLightMaterial("minecraft:lantern", pos, p -> p.equals(pos.down())));
+        assertNull(
+            TunnelLightMountRules.resolvePlacedLightMaterial("minecraft:lantern", pos, p -> p.equals(pos.east())));
+        assertEquals("minecraft:wall_torch[facing=east]",
+            TunnelLightMountRules.resolvePlacedLightMaterial("minecraft:wall_torch", pos, p -> p.equals(pos.west())));
+        assertEquals("minecraft:wall_torch[facing=north]",
+            TunnelLightMountRules.resolvePlacedLightMaterial("minecraft:wall_torch", pos, p -> p.equals(pos.south())));
     }
 
     // -------------------------------------------------------------------------

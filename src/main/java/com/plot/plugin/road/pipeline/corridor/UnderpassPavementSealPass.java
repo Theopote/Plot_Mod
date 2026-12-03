@@ -58,14 +58,10 @@ public final class UnderpassPavementSealPass {
         if (expected.layer() == RoadSolidLayer.ROAD) {
             result.roadBlocks.add(pos);
         }
-        // TFA04: 仅同道路/同路口合法封口才撤销隧道期望；互不相干的独立道路冲突保留待检。
+        // TFA04/TFB02: 多所有者精确撤销——仅移除获授权的声明，保留互不相干独立道路的冲突期望。
         BlockPos key = pos.toImmutable();
-        if (result.canSurfaceSupersedeTunnelExpectation(key, expected.roadId(), false)) {
-            result.expectedTunnelLining.remove(key);
-        }
-        if (result.canSurfaceSupersedeTunnelExpectation(key, expected.roadId(), true)) {
-            result.expectedTunnelCavity.remove(key);
-        }
+        result.revokeTunnelExpectationIfAuthorized(key, expected.roadId(), false);
+        result.revokeTunnelExpectationIfAuthorized(key, expected.roadId(), true);
         // 保留已有净空顶；若无记录则不强行猜测，避免误清桥下非道路区。
     }
 }

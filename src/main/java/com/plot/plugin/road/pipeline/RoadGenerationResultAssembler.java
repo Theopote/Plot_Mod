@@ -44,7 +44,8 @@ public final class RoadGenerationResultAssembler {
             boolean runFinalAcceptance) {
         RoadGenerationResult aggregate = new RoadGenerationResult(0);
         if (network != null) {
-            aggregate.sameTopologyScope = (edgeA, edgeB) -> sharesSameGradeTopology(network, edgeA, edgeB);
+            aggregate.sameTopologyScope = (pos, edgeA, edgeB) ->
+                sharesSameGradeTopology(network, host, pos, edgeA, edgeB);
         }
         long t0 = System.nanoTime();
         if (edgeResults != null) {
@@ -116,6 +117,7 @@ public final class RoadGenerationResultAssembler {
             return;
         }
         RoadSystemConfig config = host.config();
+        java.util.Set<String> participantEdgeIds = collectAtGradeParticipantEdgeIds(node, network);
         mergeJunction(
             target,
             junction,
@@ -123,7 +125,27 @@ public final class RoadGenerationResultAssembler {
             host.projectionHandler(),
             host.resolveBlockId(resolveJunctionMaterial(node, network, config, false)),
             host.resolveBlockId(resolveJunctionMaterial(node, network, config, true)),
-            host.resolveBlockId(resolveJunctionMarkingMaterial(node, network, config)));
+            host.resolveBlockId(resolveJunctionMarkingMaterial(node, network, config)),
+            participantEdgeIds);
+    }
+
+    private static java.util.Set<String> collectAtGradeParticipantEdgeIds(RoadNode node, RoadNetwork network) {
+        if (node == null || network == null) {
+            return java.util.Set.of();
+        }
+        java.util.Set<String> participants = new java.util.LinkedHashSet<>();
+        for (String edgeId : node.getConnectedEdgeIds()) {
+            RoadEdge edge = network.getEdge(edgeId);
+            if (edge == null) {
+                continue;
+            }
+            if ((node.isGradeSeparated() || node.isStackGradeSeparated())
+                    && isElevatedJunctionEdge(node, edge, null)) {
+                continue;
+            }
+            participants.add(edgeId);
+        }
+        return participants;
     }
 
     public static void mergeResult(RoadGenerationResult target, RoadGenerationResult source) {
@@ -140,6 +162,19 @@ public final class RoadGenerationResultAssembler {
             String roadBlockId,
             String sidewalkBlockId,
             String markingBlockId) {
+        mergeJunction(target, junction, coordinateTransformer, projectionHandler,
+            roadBlockId, sidewalkBlockId, markingBlockId, java.util.Set.of());
+    }
+
+    public static void mergeJunction(
+            RoadGenerationResult target,
+            JunctionBlocks junction,
+            ICoordinateService coordinateTransformer,
+            IBlockProjectionService projectionHandler,
+            String roadBlockId,
+            String sidewalkBlockId,
+            String markingBlockId,
+            java.util.Set<String> participantEdgeIds) {
         if (target == null || junction == null) {
             return;
         }
@@ -152,7 +187,8 @@ public final class RoadGenerationResultAssembler {
             sidewalkBlockId,
             markingBlockId,
             junction.validationManifest() != null
-                ? new java.util.HashSet<>(junction.validationManifest().expectedProtectedBlocks()) : java.util.Set.of());
+                ? new java.util.HashSet<>(junction.validationManifest().expectedProtectedBlocks()) : java.util.Set.of(),
+            participantEdgeIds);
     }
 
     public static void mergeJunctionBlocks(
@@ -248,10 +284,16 @@ public final class RoadGenerationResultAssembler {
     }
 
     /**
-     * TFA04: returns true when two edges belong to the same road or meet at a shared
-     * at-grade junction node (not two unrelated independent roads colliding in 3D).
+     * TFB02: returns true when two edges belong to the same road, or meet at a shared
+     * at-grade junction node AND {@code pos} lies within that shared junction's local envelope
+     * (preventing distant 3D collisions between two roads from inheriting an unrelated junction permit).
      */
-    private static boolean sharesSameGradeTopology(RoadNetwork network, String edgeIdA, String edgeIdB) {
+    private static boolean sharesSameGradeTopology(
+            RoadNetwork network,
+            RoadGenerationPipelineHost host,
+            net.minecraft.util.math.BlockPos pos,
+            String edgeIdA,
+            String edgeIdB) {
         if (edgeIdA == null || edgeIdB == null) {
             return false;
         }
@@ -279,9 +321,31 @@ public final class RoadGenerationResultAssembler {
         if (sharedNode == null) {
             return true;
         }
-        // If one edge is upper and the other is lower at a grade-separated node, they are distinct levels.
-        boolean aUpper = isElevatedJunctionEdge(sharedNode, a, null);
-        boolean bUpper = isElevatedJunctionEdge(sharedNode, b, null);
-        return aUpper == bUpper;
+        // TFB02: AUTO or explicit grade-separated node separates upper and lower roads.
+        if (sharedNode.isGradeSeparated() || sharedNode.isStackGradeSeparated()) {
+            if (sharedNode.isGradeSeparated()
+                    && (sharedNode.getElevatedRoadId() == null || sharedNode.getElevatedRoadId().isBlank())) {
+                // Unpinned AUTO grade separation: distinct roads are on separate vertical levels.
+                return false;
+            }
+            boolean aUpper = isElevatedJunctionEdge(sharedNode, a, null);
+            boolean bUpper = isElevatedJunctionEdge(sharedNode, b, null);
+            if (aUpper != bUpper) {
+                return false;
+            }
+        }
+        // TFB02: restrict shared-node permit to the local junction area around sharedNode.
+        if (pos != null && sharedNode.getPosition() != null && host != null && host.coordinateTransformer() != null) {
+            net.minecraft.util.math.BlockPos nodeWorld = RoadVoxelRasterizer.toBlockPos(
+                sharedNode.getPosition(), pos.getY(), host.coordinateTransformer());
+            double dx = pos.getX() - nodeWorld.getX();
+            double dz = pos.getZ() - nodeWorld.getZ();
+            double localRadius = Math.max(
+                20.0,
+                sharedNode.getEffectivePlazaRadius(com.plot.plugin.road.RoadJunctionGeometry.DEFAULT_JUNCTION_RADIUS)
+                    + 12.0);
+            return !(dx * dx + dz * dz > localRadius * localRadius);
+        }
+        return true;
     }
 }

@@ -548,12 +548,30 @@ public final class TunnelStructureGenerator {
             if (!hasMount) {
                 continue;
             }
+            Vec2d point = center.add(normal.multiply(light.lateral() * scale));
+            // TFB04: resolve explicit BlockState (lantern hanging=true/false, wall_torch facing=...)
+            // from the actual world-space lining neighbors.
+            String placedMaterial = lightMaterial;
+            if (com.plot.plugin.road.tunnel.TunnelLightMountRules.isLantern(lightMaterial)
+                    || com.plot.plugin.road.tunnel.TunnelLightMountRules.isWallAttached(lightMaterial)) {
+                int wx = columnResolver.worldX(point);
+                int wz = columnResolver.worldZ(point);
+                net.minecraft.util.math.BlockPos worldPos = new net.minecraft.util.math.BlockPos(wx, light.y(), wz);
+                placedMaterial = com.plot.plugin.road.tunnel.TunnelLightMountRules.resolvePlacedLightMaterial(
+                    lightMaterial,
+                    worldPos,
+                    neighbor -> worldLiningExistsAt(
+                        neighbor.getX(), neighbor.getY(), neighbor.getZ(),
+                        useDirectLiningLookup, solids, liningVoxels, terrain, point));
+                if (placedMaterial == null) {
+                    continue;
+                }
+            }
             if (mount == TunnelLightMount.EMBEDDED) {
-                Vec2d point = center.add(normal.multiply(light.lateral() * scale));
-                solids.recordEmbeddedTunnelLight(point, light.y(), fallbackLining);
+                solids.recordEmbeddedTunnelLight(point, light.y(), "", placedMaterial, fallbackLining);
             }
             placeLightBlock(
-                solids, center, normal, light.lateral(), light.y(), scale, lightMaterial);
+                solids, center, normal, light.lateral(), light.y(), scale, placedMaterial);
         }
     }
 
@@ -592,6 +610,24 @@ public final class TunnelStructureGenerator {
             light.y(),
             (lat, y) -> liningWouldExist(
                 mask, lat, y, terrain, center, normal, scale, columnResolver, liningVoxels));
+    }
+
+    private static boolean worldLiningExistsAt(
+            int worldX,
+            int y,
+            int worldZ,
+            boolean useDirectLiningLookup,
+            RoadSolidModel solids,
+            Set<Long> liningVoxels,
+            TerrainSampler terrain,
+            Vec2d fallbackPoint) {
+        if (useDirectLiningLookup && solids != null && solids.hasExpectedTunnelLiningAt(worldX, y, worldZ)) {
+            return true;
+        }
+        if (liningVoxels != null && liningVoxels.contains(packVoxelKey(worldX, y, worldZ))) {
+            return true;
+        }
+        return shouldPlaceLining(terrain, worldX, y, worldZ, fallbackPoint);
     }
 
     private static boolean liningWouldExistDirect(

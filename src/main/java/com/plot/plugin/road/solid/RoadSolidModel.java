@@ -2,7 +2,6 @@ package com.plot.plugin.road.solid;
 
 import com.plot.api.geometry.Vec2d;
 import com.plot.api.world.ICoordinateService;
-import com.plot.plugin.road.RoadDimensionUtils;
 import com.plot.plugin.road.pipeline.corridor.ClearancePurpose;
 import com.plot.plugin.road.pipeline.corridor.SurfaceOverlayAuthorization;
 import net.minecraft.util.math.BlockPos;
@@ -45,10 +44,11 @@ public final class RoadSolidModel {
     private final Set<BlockPos> expectedTunnelCavity = new LinkedHashSet<>();
     private final Set<BlockPos> expectedTunnelLining = new LinkedHashSet<>();
     /**
-     * TFA01/TFA03: design basis for EMBEDDED tunnel lights replacing an inner-face lining cell,
-     * mapped to the original structural lining material for safe restoration if support is lost.
+     * TFB03: explicit design basis for EMBEDDED tunnel lights replacing an inner-face lining cell,
+     * binding owner, authorized light material, and fallback structural lining material.
      */
-    private final Map<BlockPos, String> embeddedTunnelLightFallbackLining = new java.util.LinkedHashMap<>();
+    private final Map<BlockPos, com.plot.plugin.road.tunnel.EmbeddedTunnelLightDesign> embeddedTunnelLightDesigns =
+        new java.util.LinkedHashMap<>();
     private OverflowHandler overflowHandler;
     private ICoordinateService coordinateService;
     private int droppedDueToLimit;
@@ -220,17 +220,26 @@ public final class RoadSolidModel {
         return expectedTunnelLining.contains(new BlockPos(worldX, y, worldZ));
     }
 
-    public void recordEmbeddedTunnelLight(Vec2d planPoint, int elevation, String fallbackLiningMaterial) {
-        if (planPoint == null || fallbackLiningMaterial == null || fallbackLiningMaterial.isBlank()) {
+    public void recordEmbeddedTunnelLight(
+            Vec2d planPoint,
+            int elevation,
+            String ownerId,
+            String lightMaterial,
+            String fallbackLiningMaterial) {
+        if (planPoint == null || lightMaterial == null || lightMaterial.isBlank()
+                || fallbackLiningMaterial == null || fallbackLiningMaterial.isBlank()) {
             return;
         }
         BlockPos pos = expectationBlockPos(new RoadSolidPrimitive(
             planPoint, elevation, RoadSolidLayer.TUNNEL, fallbackLiningMaterial));
-        embeddedTunnelLightFallbackLining.put(pos.toImmutable(), fallbackLiningMaterial);
+        embeddedTunnelLightDesigns.put(
+            pos.toImmutable(),
+            new com.plot.plugin.road.tunnel.EmbeddedTunnelLightDesign(
+                ownerId, lightMaterial, fallbackLiningMaterial));
     }
 
-    public Map<BlockPos, String> embeddedTunnelLightFallbackLining() {
-        return Collections.unmodifiableMap(embeddedTunnelLightFallbackLining);
+    public Map<BlockPos, com.plot.plugin.road.tunnel.EmbeddedTunnelLightDesign> embeddedTunnelLightDesigns() {
+        return Collections.unmodifiableMap(embeddedTunnelLightDesigns);
     }
 
     private void flushOverflowChunk() {
@@ -271,33 +280,6 @@ public final class RoadSolidModel {
             ClearancePurpose clearancePurpose) {
         return add(new RoadSolidPrimitive(
             planPoint, elevation, layer, materialId, materialPriority, clearancePurpose));
-    }
-
-    /**
-     * 沿法线方向铺设固定方块宽度的条带，横向步进按画布/世界缩放补偿。
-     *
-     * @param canvasUnitsPerBlock 1 个世界方块对应的画布坐标长度；1.0 表示画布单位已与方块对齐
-     */
-    public void addLateralStrip(
-            Vec2d center,
-            Vec2d leftNormal,
-            int widthBlocks,
-            int elevation,
-            RoadSolidLayer layer,
-            String materialId,
-            double canvasUnitsPerBlock) {
-        if (center == null || leftNormal == null || widthBlocks <= 0) {
-            return;
-        }
-        double scale = canvasUnitsPerBlock > 1e-9 ? canvasUnitsPerBlock : 1.0;
-        Vec2d normal = leftNormal.lengthSquared() > 1e-12
-            ? leftNormal.normalize()
-            : new Vec2d(0, 1);
-        int minOffset = RoadDimensionUtils.minLateralOffset(widthBlocks);
-        int maxOffset = RoadDimensionUtils.maxLateralOffset(widthBlocks);
-        for (int lateral = minOffset; lateral <= maxOffset; lateral++) {
-            add(center.add(normal.multiply(lateral * scale)), elevation, layer, materialId);
-        }
     }
 
     public List<RoadSolidPrimitive> primitives() {
