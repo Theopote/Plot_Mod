@@ -179,24 +179,30 @@ public final class RoadRailGameTest {
         var world = test.getWorld();
         var registry = world.getRegistryManager().getOrThrow(RegistryKeys.BLOCK);
 
-        // Valley in x in [18..28] (ground y=1), west approach at y=4, east bank at y=6.
+        // Smooth ramp terrain for x in [6..16] (4->6), valley y=1 in [20..26], plateau y=6 elsewhere.
         TerrainSampler valleyTerrain = new TerrainSampler() {
             @Override
             public int sampleSurfaceY(Vec2d point) {
-                if (point.x >= 18.0 && point.x <= 28.0) {
+                if (point.x >= 20.0 && point.x <= 26.0) {
                     return 1;
                 }
-                return point.x > 28.0 ? 6 : 4;
+                if (point.x <= 6.0) {
+                    return 4;
+                }
+                if (point.x < 16.0) {
+                    return (int) Math.round(4.0 + 2.0 * (point.x - 6.0) / 10.0);
+                }
+                return 6;
             }
 
             @Override
             public boolean isSolidBlock(int x, int y, int z) {
-                int top = (x >= 18 && x <= 28) ? 1 : (x > 28 ? 6 : 4);
+                int top = sampleSurfaceY(new Vec2d(x, z));
                 return y <= top;
             }
         };
         for (int x = 2; x <= 42; x++) {
-            int top = (x >= 18 && x <= 28) ? 1 : (x > 28 ? 6 : 4);
+            int top = valleyTerrain.sampleSurfaceY(new Vec2d(x, 8));
             for (int z = 2; z <= 24; z++) {
                 for (int y = 1; y <= top; y++) {
                     test.setBlockState(new BlockPos(x, y, z), Blocks.STONE.getDefaultState());
@@ -211,18 +217,19 @@ public final class RoadRailGameTest {
         road.setIncludeSidewalk(false);
         road.setCenterLineStyle(CenterLineStyle.RAIL);
         road.setMarkingMaterial("minecraft:rail");
-        // Straight sloped ramp (6,8)->(16,8) climbing 4->6, then bridge/diagonal (16,8)->(28,8)->(36,16) at y=6.
+        // Straight sloped ramp (6,8)->(16,8) climbing 4->6, straight bridge (16,8)->(30,8) over valley,
+        // then diagonal curve (30,8)->(38,16) at y=6.
         var n0 = network.createNode(new Vec2d(6, 8));
         var n1 = network.createNode(new Vec2d(16, 8));
-        var n2 = network.createNode(new Vec2d(36, 16));
+        var n2 = network.createNode(new Vec2d(30, 8));
+        var n3 = network.createNode(new Vec2d(38, 16));
         n0.setManualElevation(4.0, ManualElevationOrigin.USER);
         n1.setManualElevation(6.0, ManualElevationOrigin.USER);
         n2.setManualElevation(6.0, ManualElevationOrigin.USER);
+        n3.setManualElevation(6.0, ManualElevationOrigin.USER);
         network.createEdge(n0.getId(), n1.getId(), List.of(n0.getPosition(), n1.getPosition()), road.getId());
-        network.createEdge(
-            n1.getId(), n2.getId(),
-            List.of(new Vec2d(16, 8), new Vec2d(28, 8), new Vec2d(36, 16)),
-            road.getId());
+        network.createEdge(n1.getId(), n2.getId(), List.of(n1.getPosition(), n2.getPosition()), road.getId());
+        network.createEdge(n2.getId(), n3.getId(), List.of(n2.getPosition(), n3.getPosition()), road.getId());
 
         var config = new RoadSystemConfig("rail-bridge-slope-gametest");
         config.setTerrainStyle(RoadTerrainStyle.SMOOTH);
@@ -238,7 +245,10 @@ public final class RoadRailGameTest {
         test.assertTrue(!result.expectedRailRuns.isEmpty(), Text.literal("Expected rail runs must be recorded"));
         test.assertTrue(result.railBlockCount >= 20, Text.literal("Expected >=20 rails, got " + result.railBlockCount));
         test.assertTrue(result.railExpectedRunBreakCount == 0,
-            Text.literal("Expected 0 run breaks, got " + result.railExpectedRunBreakCount));
+            Text.literal("Expected 0 run breaks, got " + result.railExpectedRunBreakCount
+                + " runs=" + result.expectedRailRuns
+                + " specs14_18=" + railSpecs(result).entrySet().stream()
+                    .filter(e -> e.getKey().getX() >= 14 && e.getKey().getX() <= 18).toList()));
         test.assertTrue(result.railOrphanCount == 0 && result.railUnsupportedCount == 0
                 && result.railShapeDiscontinuityCount == 0,
             Text.literal("Pipeline rail report has issues: orphan=" + result.railOrphanCount

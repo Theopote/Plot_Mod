@@ -597,6 +597,13 @@ public final class JunctionSeamReconciliationPass {
                 continue;
             }
             RoadSolidLayer layer = aggregate.placementLayers.get(pos);
+            // RFA05: A rail seated directly on targetY (pos.y == targetY + 1) is an authorized
+            // track on top of the reconciled junction roadbed, not stacked leftover pavement.
+            if (pos.getY() == targetY + 1
+                    && layer == RoadSolidLayer.MARKING
+                    && com.plot.plugin.road.pipeline.marking.RoadRailShapeResolver.isRailBlockId(record.newBlockId)) {
+                continue;
+            }
             if (isStackedPavementLayer(layer)) {
                 extra.add(pos);
             }

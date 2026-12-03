@@ -20,6 +20,8 @@ import java.util.Set;
 final class RoadRailDesignAdjacency {
     private final Map<BlockPos, Set<BlockPos>> neighbors = new HashMap<>();
     private final Map<BlockPos, Set<Integer>> exactDesignRunsByPos = new HashMap<>();
+    private final Map<BlockPos, Set<Integer>> exactDesignEndpointsByPos = new HashMap<>();
+    private final List<List<BlockPos>> runs;
     private final Set<Long> rails;
     private final RoadGenerationResult result;
     private final Set<Long> solidCells;
@@ -39,6 +41,7 @@ final class RoadRailDesignAdjacency {
             Set<Long> rails,
             RoadGenerationResult result,
             Set<Long> solidCells) {
+        this.runs = runs != null ? runs : List.of();
         this.rails = rails != null ? rails : Set.of();
         this.result = result;
         this.solidCells = solidCells;
@@ -48,7 +51,7 @@ final class RoadRailDesignAdjacency {
         }
         for (int runIndex = 0; runIndex < runs.size(); runIndex++) {
             List<BlockPos> run = runs.get(runIndex);
-            if (run == null) {
+            if (run == null || run.isEmpty()) {
                 continue;
             }
             for (BlockPos pos : run) {
@@ -57,6 +60,16 @@ final class RoadRailDesignAdjacency {
                         .computeIfAbsent(pos.toImmutable(), ignored -> new HashSet<>())
                         .add(runIndex);
                 }
+            }
+            if (run.getFirst() != null) {
+                exactDesignEndpointsByPos
+                    .computeIfAbsent(run.getFirst().toImmutable(), ignored -> new HashSet<>())
+                    .add(runIndex);
+            }
+            if (run.getLast() != null) {
+                exactDesignEndpointsByPos
+                    .computeIfAbsent(run.getLast().toImmutable(), ignored -> new HashSet<>())
+                    .add(runIndex);
             }
         }
         for (int runIndex = 0; runIndex < runs.size(); runIndex++) {
@@ -81,9 +94,15 @@ final class RoadRailDesignAdjacency {
         if (!authored) {
             return RoadRailPlacementPass.neighborsAt(pos, railCells);
         }
+        Set<BlockPos> designed = neighbors.get(pos);
+        // Junction turnout / continuation rails not listed in edge expectedRailRuns fall back
+        // to physical rail neighbors so they still resolve shapes and do not appear as orphans.
+        if (designed == null || designed.isEmpty()) {
+            return RoadRailPlacementPass.neighborsAt(pos, railCells);
+        }
         int[] elevations = new int[4];
         boolean[] present = new boolean[4];
-        for (BlockPos neighbor : neighbors.getOrDefault(pos, Set.of())) {
+        for (BlockPos neighbor : designed) {
             int dx = neighbor.getX() - pos.getX();
             int dz = neighbor.getZ() - pos.getZ();
             int direction = dz < 0 ? 0 : dz > 0 ? 1 : dx > 0 ? 2 : 3;
@@ -115,14 +134,45 @@ final class RoadRailDesignAdjacency {
             if (!rails.contains(candidate.asLong())) {
                 continue;
             }
-            if (isClaimedExactByOtherRun(candidate, runIndex)) {
+            boolean sharedEndpoint = isSharedEndpointJoin(exact, candidate, runIndex);
+            if (isClaimedExactByOtherRun(candidate, runIndex) && !sharedEndpoint) {
                 continue;
             }
-            if (isAuthorizedBedRemap(exact, candidate)) {
+            if (isAuthorizedBedRemap(exact, candidate, sharedEndpoint)) {
                 return candidate;
             }
         }
         return null;
+    }
+
+    /**
+     * Two consecutive edges meeting at a sloped degree-2 vertex can have endpoints at the same XZ
+     * column differing by 1 block in design Y before bed reconciliation; allow them to join at the
+     * single reconciled endpoint rail while still blocking mid-run / stacked-railway borrowing.
+     */
+    private boolean isSharedEndpointJoin(BlockPos exact, BlockPos candidate, int runIndex) {
+        if (runIndex < 0 || runIndex >= runs.size()) {
+            return false;
+        }
+        List<BlockPos> run = runs.get(runIndex);
+        if (run == null || run.isEmpty()) {
+            return false;
+        }
+        boolean isOwnEndpoint = sameColumn(exact, run.getFirst()) || sameColumn(exact, run.getLast());
+        if (!isOwnEndpoint) {
+            return false;
+        }
+        Set<Integer> owners = exactDesignRunsByPos.get(candidate);
+        Set<Integer> endpointOwners = exactDesignEndpointsByPos.get(candidate);
+        if (owners == null || endpointOwners == null) {
+            return false;
+        }
+        for (int owner : owners) {
+            if (owner != runIndex && !endpointOwners.contains(owner)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private boolean isClaimedExactByOtherRun(BlockPos candidate, int runIndex) {
@@ -138,7 +188,7 @@ final class RoadRailDesignAdjacency {
         return false;
     }
 
-    private boolean isAuthorizedBedRemap(BlockPos designPos, BlockPos candidate) {
+    private boolean isAuthorizedBedRemap(BlockPos designPos, BlockPos candidate, boolean sharedEndpoint) {
         BlockPos designBed = designPos.down();
         BlockPos candidateBed = candidate.down();
         if (result != null && result.expectedRoadSurfaces != null && !result.expectedRoadSurfaces.isEmpty()) {
@@ -146,9 +196,11 @@ final class RoadRailDesignAdjacency {
             if (candidateSurface == null || !candidateSurface.isCarriageway()) {
                 return false;
             }
-            ExpectedRoadSurface designSurface = lookupExpectedSurface(result, designBed);
-            if (designSurface != null && designSurface.isCarriageway()) {
-                return false;
+            if (!sharedEndpoint) {
+                ExpectedRoadSurface designSurface = lookupExpectedSurface(result, designBed);
+                if (designSurface != null && designSurface.isCarriageway()) {
+                    return false;
+                }
             }
             return hasValidSupportIfKnown(candidateBed);
         }
@@ -183,6 +235,10 @@ final class RoadRailDesignAdjacency {
             }
         }
         return true;
+    }
+
+    private static boolean sameColumn(BlockPos a, BlockPos b) {
+        return a != null && b != null && a.getX() == b.getX() && a.getZ() == b.getZ();
     }
 
     private static ExpectedRoadSurface lookupExpectedSurface(RoadGenerationResult result, BlockPos pos) {

@@ -1001,6 +1001,117 @@ class Phase2534TunnelFacilityJointAcceptanceTest {
     }
 
     // -------------------------------------------------------------------------
+    // Targeted Tunnel Residual Regression Tests (Phase 2.5.3.5)
+    // -------------------------------------------------------------------------
+
+    @Test
+    void nonLocalSpatialOverlapOfSameRoadIdDoesNotShareAtGradeTopologyPermit() {
+        RoadNetwork network = new RoadNetwork();
+        Road spiral = network.createRoad("same-road-spiral");
+        RoadNode n0 = network.createNode(new Vec2d(0, 0));
+        RoadNode n1 = network.createNode(new Vec2d(20, 0));
+        RoadNode n2 = network.createNode(new Vec2d(20, 20));
+        RoadNode n3 = network.createNode(new Vec2d(10, -10));
+        RoadNode n4 = network.createNode(new Vec2d(10, 10));
+        for (RoadNode n : List.of(n0, n1, n2, n3, n4)) {
+            n.setManualElevation(64.0, ManualElevationOrigin.USER);
+        }
+        var edgeLower = network.createEdge(n0.getId(), n1.getId(), List.of(n0.getPosition(), n1.getPosition()), spiral.getId());
+        network.createEdge(n1.getId(), n2.getId(), List.of(n1.getPosition(), n2.getPosition()), spiral.getId());
+        var edgeUpper = network.createEdge(n3.getId(), n4.getId(), List.of(n3.getPosition(), n4.getPosition()), spiral.getId());
+
+        RoadSystemConfig config = RoadGoldenScenarioFactory.r01StraightFlat().config();
+        RoadGenerator generator = new RoadGenerator(
+            config, IdentityCoordinateService.INSTANCE, BlockProjectionHandler.getInstance());
+        var aggregate = com.plot.plugin.road.pipeline.RoadGenerationResultAssembler.aggregateNetwork(
+            network, List.of(), java.util.Map.of(), generator.pipelineHost(), false);
+
+        BlockPos overlapPos = new BlockPos(10, 66, 0);
+        assertFalse(aggregate.sameTopologyScope.sharesLocalAtGradeScope(overlapPos, edgeLower.getId(), edgeUpper.getId()),
+            "Non-adjacent edges of the same roadId must NOT gain a blanket same-grade permit for 3D overlap");
+    }
+
+    @Test
+    void autoGradeSeparationExcludesResolvedElevatedRoadFromAtGradeParticipants() {
+        RoadNetwork network = new RoadNetwork();
+        Road lower = network.createRoad("auto-lower");
+        Road upper = network.createRoad("auto-upper");
+        RoadNode center = network.createNode(new Vec2d(0, 0));
+        center.setManualElevation(64.0, ManualElevationOrigin.USER);
+        center.setGradeSeparated(true);
+        // AUTO mode: elevatedRoadId starts null; simulate resolved pin before junction merge.
+        center.setElevatedRoadId(upper.getId());
+
+        RoadNode w = network.createNode(new Vec2d(-20, 0));
+        RoadNode e = network.createNode(new Vec2d(20, 0));
+        RoadNode n = network.createNode(new Vec2d(0, -20));
+        RoadNode s = network.createNode(new Vec2d(0, 20));
+        w.setManualElevation(64.0, ManualElevationOrigin.USER);
+        e.setManualElevation(64.0, ManualElevationOrigin.USER);
+        n.setManualElevation(72.0, ManualElevationOrigin.USER);
+        s.setManualElevation(72.0, ManualElevationOrigin.USER);
+        var lowerEdge = network.createEdge(w.getId(), center.getId(), List.of(w.getPosition(), center.getPosition()), lower.getId());
+        network.createEdge(center.getId(), e.getId(), List.of(center.getPosition(), e.getPosition()), lower.getId());
+        var upperEdge = network.createEdge(n.getId(), center.getId(), List.of(n.getPosition(), center.getPosition()), upper.getId());
+        network.createEdge(center.getId(), s.getId(), List.of(center.getPosition(), s.getPosition()), upper.getId());
+
+        RoadSystemConfig config = RoadGoldenScenarioFactory.r01StraightFlat().config();
+        RoadGenerator generator = new RoadGenerator(
+            config, IdentityCoordinateService.INSTANCE, BlockProjectionHandler.getInstance());
+        var aggregate = com.plot.plugin.road.pipeline.RoadGenerationResultAssembler.aggregateNetwork(
+            network, List.of(), java.util.Map.of(), generator.pipelineHost(), false);
+
+        assertFalse(aggregate.sameTopologyScope.sharesLocalAtGradeScope(
+                new BlockPos(0, 66, 0), lowerEdge.getId(), upperEdge.getId()),
+            "Resolved AUTO grade-separated upper and lower edges must not share at-grade tunnel permit");
+    }
+
+    @Test
+    void productionTunnelExpectationsAlwaysCarryNonEmptyOwnership() {
+        var scenario = straightMountainTunnel("P2535-owner-audit", 36, 86, 64, null);
+        var result = RoadGoldenHarness.run(scenario).preview().aggregate();
+        assertFalse(result.expectedTunnelCavity.isEmpty());
+        assertFalse(result.expectedTunnelLining.isEmpty());
+        for (BlockPos pos : result.expectedTunnelCavity) {
+            var owners = result.expectedTunnelCavityOwners.get(pos);
+            assertTrue(owners != null && !owners.isEmpty(),
+                "Every production expectedTunnelCavity voxel must carry non-empty ownership at " + pos);
+        }
+        for (BlockPos pos : result.expectedTunnelLining) {
+            var owners = result.expectedTunnelLiningOwners.get(pos);
+            assertTrue(owners != null && !owners.isEmpty(),
+                "Every production expectedTunnelLining voxel must carry non-empty ownership at " + pos);
+        }
+    }
+
+    @Test
+    void embeddedLightLiningRestorationPreservesIndependentCoOwnerLining() {
+        RoadGenerationResult result = new RoadGenerationResult(0);
+        BlockPos pos = new BlockPos(10, 68, 0);
+        // Two independent tunnels declare lining at pos; edgeA also places an embedded light with no valid support.
+        result.edgeId = "edge-A";
+        result.recordExpectedTunnelLining(pos);
+        result.edgeId = "edge-B";
+        result.recordExpectedTunnelLining(pos);
+        result.recordEmbeddedTunnelLight(pos, new com.plot.plugin.road.tunnel.EmbeddedTunnelLightDesign(
+            "edge-A", "minecraft:sea_lantern", "minecraft:stone_bricks"));
+        result.recordPlacementOverride(pos, "minecraft:stone", "minecraft:sea_lantern");
+        result.placementLayers.put(pos, RoadSolidLayer.TUNNEL);
+        result.placementMaterialPriorities.put(pos, RoadSolidMaterialPriority.DECORATIVE);
+        // No adjacent solid tunnel structure around pos -> embedded light is unsupported and must be restored.
+
+        TunnelFinalVoxelValidator.sanitizeUnsupportedTunnelLights(result);
+
+        assertEquals("minecraft:stone_bricks", result.placementRecords.get(pos).newBlockId,
+            "Invalidated embedded light must restore fallback lining material");
+        assertTrue(result.expectedTunnelLining.contains(pos),
+            "Lining expectation must remain active after restoration");
+        var remainingOwners = result.expectedTunnelLiningOwners.get(pos);
+        assertTrue(remainingOwners != null && remainingOwners.contains("edge-B"),
+            "Restoring edge-A embedded light must preserve independent co-owner edge-B");
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
 

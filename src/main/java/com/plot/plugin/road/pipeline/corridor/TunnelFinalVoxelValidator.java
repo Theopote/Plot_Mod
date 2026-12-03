@@ -169,6 +169,15 @@ public final class TunnelFinalVoxelValidator {
             return !RoadPavementSupportMaterials.isNonLoadBearingId(record.newBlockId)
                 && !RoadRailShapeResolver.isRailBlockId(record.newBlockId);
         }
+        if (layer == RoadSolidLayer.MARKING
+                && RoadRailShapeResolver.isRailBlockId(record.newBlockId)) {
+            // RFA05: A rail seated directly on this tunnel's own carriageway floor is a legal
+            // cavity-floor facility; floating or cross-road rails remain cavity obstructions.
+            ExpectedRoadSurface bed = expectedRoadSurfaceAt(result, pos.down());
+            return bed != null
+                && bed.isCarriageway()
+                && result.canSurfaceSupersedeTunnelExpectation(pos, bed.roadId(), true);
+        }
         if (layer == RoadSolidLayer.ROAD
                 || layer == RoadSolidLayer.SIDEWALK
                 || layer == RoadSolidLayer.SHOULDER

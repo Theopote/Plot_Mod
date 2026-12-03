@@ -54,6 +54,7 @@ public final class RoadMarkingGenerator {
             ctx.unitsPerBlock(),
             ctx.request().designElevation(),
             ctx.buildProfile(),
+            host != null ? host::snapEndpointElevation : null,
             host::resolveBlockId,
             host::canvasToBlockPos,
             host != null ? host.coordinateTransformer() : null,
@@ -69,6 +70,7 @@ public final class RoadMarkingGenerator {
             double unitsPerBlock,
             DesignElevationSource designElevation,
             BuildHeightProfile buildProfile,
+            RoadPathStationSampler.ElevationSnapper elevationSnapper,
             MaterialResolver materialResolver,
             ColumnResolver columnResolver,
             ICoordinateService coordinates,
@@ -99,7 +101,7 @@ public final class RoadMarkingGenerator {
             unitsPerBlock,
             designElevation,
             buildProfile,
-            null,
+            elevationSnapper,
             null,
             false,
             mandatoryLocals != null ? mandatoryLocals : List.of(),
@@ -359,7 +361,7 @@ public final class RoadMarkingGenerator {
         int lastSleeperBlock = Integer.MIN_VALUE;
         for (int i = 0; i < ordered.size(); i++) {
             RailCell cell = ordered.get(i);
-            int chainageBlock = (int) Math.floor(cell.chainageBlocks());
+            int chainageBlock = (int) Math.round(cell.chainageBlocks());
             if (Math.floorMod(chainageBlock, RAIL_SLEEPER_EVERY_BLOCKS) != 0) {
                 continue;
             }

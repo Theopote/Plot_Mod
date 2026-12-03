@@ -306,9 +306,6 @@ public final class RoadGenerationResultAssembler {
         if (a == null || b == null) {
             return false;
         }
-        if (a.getRoadId() != null && a.getRoadId().equals(b.getRoadId())) {
-            return true;
-        }
         String sharedNodeId = null;
         if (a.getStartNodeId().equals(b.getStartNodeId()) || a.getStartNodeId().equals(b.getEndNodeId())) {
             sharedNodeId = a.getStartNodeId();
