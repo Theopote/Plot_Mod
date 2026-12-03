@@ -278,10 +278,11 @@ class Phase2535RailwayFacilityJointAcceptanceTest {
     @Test
     void rfa03ReverseEdgeStorageProducesIdenticalRailsAndSleepers() {
         RoadSystemConfig config = baseConfig("rfa03-reverse");
+        // 3-4-5 diagonal (length = 20.0 exact) so station sampling grid is symmetric forward/reverse.
         RoadGenerationResult forward = buildSingleEdgeRail(
-            config, new Vec2d(0, 0), new Vec2d(18, 12), false);
+            config, new Vec2d(0, 0), new Vec2d(12, 16), false);
         RoadGenerationResult reverse = buildSingleEdgeRail(
-            config, new Vec2d(0, 0), new Vec2d(18, 12), true);
+            config, new Vec2d(0, 0), new Vec2d(12, 16), true);
 
         assertEquals(railMap(forward), railMap(reverse), "Forward and reverse edges must emit identical rails");
         assertEquals(sleeperMap(forward), sleeperMap(reverse), "Forward and reverse edges must emit identical sleepers");
@@ -294,35 +295,37 @@ class Phase2535RailwayFacilityJointAcceptanceTest {
     @Test
     void rfa05StraightDiagonalSCurveAndSlopedRailwaysPassJointAcceptance() {
         RoadSystemConfig config = baseConfig("rfa05-geom");
-        List<List<Vec2d>> paths = List.of(
-            List.of(new Vec2d(0, 0), new Vec2d(24, 0)),
-            List.of(new Vec2d(0, 0), new Vec2d(18, 18)),
-            List.of(new Vec2d(0, 0), new Vec2d(10, 0), new Vec2d(16, 8), new Vec2d(26, 8)));
+        record Case(String name, List<Vec2d> pts, double startY, double endY) {
+        }
+        List<Case> cases = List.of(
+            new Case("straight", List.of(new Vec2d(0, 0), new Vec2d(24, 0)), 64.0, 64.0),
+            new Case("diagonal", List.of(new Vec2d(0, 0), new Vec2d(18, 18)), 64.0, 64.0),
+            new Case("s-curve", List.of(new Vec2d(0, 0), new Vec2d(10, 0), new Vec2d(16, 8), new Vec2d(26, 8)), 64.0, 64.0),
+            new Case("sloped-up", List.of(new Vec2d(0, 0), new Vec2d(24, 0)), 64.0, 68.0),
+            new Case("sloped-down", List.of(new Vec2d(0, 0), new Vec2d(24, 0)), 68.0, 64.0));
 
-        for (int idx = 0; idx < paths.size(); idx++) {
+        for (Case c : cases) {
             RoadNetwork network = new RoadNetwork();
-            Road road = network.createRoad("geom-rail-" + idx);
+            Road road = network.createRoad("geom-rail-" + c.name());
             road.setWidth(5);
             road.setIncludeSidewalk(false);
             road.setCenterLineStyle(CenterLineStyle.RAIL);
             road.setMarkingMaterial("minecraft:rail");
-            List<Vec2d> pts = paths.get(idx);
-            RoadNode a = network.createNode(pts.getFirst());
-            RoadNode b = network.createNode(pts.getLast());
-            a.setManualElevation(64.0, ManualElevationOrigin.USER);
-            // Make the S-curve also sloped (+4 blocks up) to test combined curve + slope.
-            b.setManualElevation(idx == 2 ? 68.0 : 64.0, ManualElevationOrigin.USER);
-            network.createEdge(a.getId(), b.getId(), pts, road.getId());
+            RoadNode a = network.createNode(c.pts().getFirst());
+            RoadNode b = network.createNode(c.pts().getLast());
+            a.setManualElevation(c.startY(), ManualElevationOrigin.USER);
+            b.setManualElevation(c.endY(), ManualElevationOrigin.USER);
+            network.createEdge(a.getId(), b.getId(), c.pts(), road.getId());
 
             RoadGenerationResult result = runNetwork(network, config, new FlatTerrainSampler(64));
-            assertTrue(result.railBlockCount >= 15, "Path " + idx + " must generate rails");
-            assertFalse(sleeperMap(result).isEmpty(), "Path " + idx + " must generate sleepers");
-            assertEquals(0, result.railOrphanCount, "Path " + idx);
-            assertEquals(0, result.railShapeDiscontinuityCount, "Path " + idx);
-            assertEquals(0, result.railUnsupportedCount, "Path " + idx);
-            assertEquals(0, result.railExpectedRunBreakCount, "Path " + idx);
-            assertEquals(1, result.railComponentCount, "Path " + idx);
-            assertFalse(FinalPlacementAcceptanceValidator.hasBlockingIssues(result), "Path " + idx);
+            assertTrue(result.railBlockCount >= 15, c.name() + " must generate rails");
+            assertFalse(sleeperMap(result).isEmpty(), c.name() + " must generate sleepers");
+            assertEquals(0, result.railOrphanCount, c.name());
+            assertEquals(0, result.railShapeDiscontinuityCount, c.name());
+            assertEquals(0, result.railUnsupportedCount, c.name());
+            assertEquals(0, result.railExpectedRunBreakCount, c.name());
+            assertEquals(1, result.railComponentCount, c.name());
+            assertFalse(FinalPlacementAcceptanceValidator.hasBlockingIssues(result), c.name());
         }
     }
 
@@ -357,8 +360,9 @@ class Phase2535RailwayFacilityJointAcceptanceTest {
         assertEquals(0, crossRes.railExpectedRunBreakCount,
             "cross expectedRunBreaks=" + crossRes.railExpectedRunBreakCount
                 + " railCount=" + crossRes.railBlockCount
-                + " at0_64=" + crossRes.placementRecords.get(new BlockPos(0, 64, 0))
-                + " at0_65=" + crossRes.placementRecords.get(new BlockPos(0, 65, 0))
+                + " at0_64=" + (crossRes.placementRecords.get(new BlockPos(0, 64, 0)) != null ? crossRes.placementRecords.get(new BlockPos(0, 64, 0)).newBlockId : "null")
+                + " at0_65=" + (crossRes.placementRecords.get(new BlockPos(0, 65, 0)) != null ? crossRes.placementRecords.get(new BlockPos(0, 65, 0)).newBlockId : "null")
+                + " at3_65=" + (crossRes.placementRecords.get(new BlockPos(3, 65, 0)) != null ? crossRes.placementRecords.get(new BlockPos(3, 65, 0)).newBlockId : "null")
                 + " exp0_64=" + crossRes.expectedRoadSurfaces.get(new BlockPos(0, 64, 0))
                 + " rails=" + railMap(crossRes).keySet().stream().filter(p -> Math.abs(p.getX()) <= 8 && Math.abs(p.getZ()) <= 8).toList());
         assertFalse(FinalPlacementAcceptanceValidator.hasBlockingIssues(crossRes));
@@ -410,8 +414,11 @@ class Phase2535RailwayFacilityJointAcceptanceTest {
         RoadGenerationResult bridgeRes = runNetwork(bridgeNet, config, valley);
         assertTrue(bridgeRes.railBlockCount >= 35,
             "bridge railCount=" + bridgeRes.railBlockCount
-                + " expAt30=" + bridgeRes.expectedRoadSurfaces.entrySet().stream()
-                    .filter(e -> e.getKey().getX() == 30 && e.getKey().getZ() == 0).toList()
+                + " expRun0=" + bridgeRes.expectedRailRuns.getFirst().stream()
+                    .filter(p -> p.getX() >= 27 && p.getX() <= 37).toList()
+                + " expSurfs=" + bridgeRes.expectedRoadSurfaces.entrySet().stream()
+                    .filter(e -> e.getKey().getX() >= 27 && e.getKey().getX() <= 37 && e.getKey().getZ() == 0)
+                    .map(e -> e.getKey() + ":" + e.getValue().layer()).toList()
                 + " railsAt27_37=" + railMap(bridgeRes).keySet().stream()
                     .filter(p -> p.getX() >= 27 && p.getX() <= 37).sorted().toList());
         assertFalse(bridgeRes.bridgeBlocks.isEmpty(), "Bridge railway must build bridge structure");

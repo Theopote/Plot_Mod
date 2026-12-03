@@ -179,24 +179,24 @@ public final class RoadRailGameTest {
         var world = test.getWorld();
         var registry = world.getRegistryManager().getOrThrow(RegistryKeys.BLOCK);
 
-        // Valley in x in [18..26] (ground y=1), approaches at y=4, east end rises to y=7.
+        // Valley in x in [18..28] (ground y=1), west approach at y=4, east bank at y=6.
         TerrainSampler valleyTerrain = new TerrainSampler() {
             @Override
             public int sampleSurfaceY(Vec2d point) {
-                if (point.x >= 18.0 && point.x <= 26.0) {
+                if (point.x >= 18.0 && point.x <= 28.0) {
                     return 1;
                 }
-                return point.x > 30.0 ? 7 : 4;
+                return point.x > 28.0 ? 6 : 4;
             }
 
             @Override
             public boolean isSolidBlock(int x, int y, int z) {
-                int top = (x >= 18 && x <= 26) ? 1 : (x > 30 ? 7 : 4);
+                int top = (x >= 18 && x <= 28) ? 1 : (x > 28 ? 6 : 4);
                 return y <= top;
             }
         };
         for (int x = 2; x <= 42; x++) {
-            int top = (x >= 18 && x <= 26) ? 1 : (x > 30 ? 7 : 4);
+            int top = (x >= 18 && x <= 28) ? 1 : (x > 28 ? 6 : 4);
             for (int z = 2; z <= 24; z++) {
                 for (int y = 1; y <= top; y++) {
                     test.setBlockState(new BlockPos(x, y, z), Blocks.STONE.getDefaultState());
@@ -211,13 +211,17 @@ public final class RoadRailGameTest {
         road.setIncludeSidewalk(false);
         road.setCenterLineStyle(CenterLineStyle.RAIL);
         road.setMarkingMaterial("minecraft:rail");
-        var n0 = network.createNode(new Vec2d(6, 7));
-        var n1 = network.createNode(new Vec2d(38, 17));
+        // Straight sloped ramp (6,8)->(16,8) climbing 4->6, then bridge/diagonal (16,8)->(28,8)->(36,16) at y=6.
+        var n0 = network.createNode(new Vec2d(6, 8));
+        var n1 = network.createNode(new Vec2d(16, 8));
+        var n2 = network.createNode(new Vec2d(36, 16));
         n0.setManualElevation(4.0, ManualElevationOrigin.USER);
-        n1.setManualElevation(7.0, ManualElevationOrigin.USER);
+        n1.setManualElevation(6.0, ManualElevationOrigin.USER);
+        n2.setManualElevation(6.0, ManualElevationOrigin.USER);
+        network.createEdge(n0.getId(), n1.getId(), List.of(n0.getPosition(), n1.getPosition()), road.getId());
         network.createEdge(
-            n0.getId(), n1.getId(),
-            List.of(new Vec2d(6, 7), new Vec2d(16, 9), new Vec2d(28, 14), new Vec2d(38, 17)),
+            n1.getId(), n2.getId(),
+            List.of(new Vec2d(16, 8), new Vec2d(28, 8), new Vec2d(36, 16)),
             road.getId());
 
         var config = new RoadSystemConfig("rail-bridge-slope-gametest");

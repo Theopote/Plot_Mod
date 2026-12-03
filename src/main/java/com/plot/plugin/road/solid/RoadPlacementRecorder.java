@@ -99,16 +99,18 @@ public final class RoadPlacementRecorder {
             int layerCompare = RoadSolidLayerPriority.compare(layer, existingLayer);
             BlockRecord existingRecord = placementRecords.get(pos);
             String existingBlockId = existingRecord != null ? existingRecord.newBlockId : null;
-            // 截断挡墙仅可覆盖边坡开挖 AIR，不得侵入隧道/行车净空。
+            // 截断挡墙仅可覆盖边坡开挖 AIR，不得侵入隧道/行车净空；铁轨合法落于行车/隧道净空底面。
             if (layerCompare < 0) {
                 if (!retainingWallOverridesClearanceAir(
-                        layer, newBlockId, existingLayer, existingBlockId, existingPurpose)) {
+                        layer, newBlockId, existingLayer, existingBlockId, existingPurpose)
+                        && !railOverridesClearanceAir(layer, newBlockId, existingLayer, existingBlockId)) {
                     return false;
                 }
             } else if (layerCompare > 0) {
-                // 边坡开挖 AIR 不得抹掉挡墙；隧道/行车净空 AIR 可以。
+                // 边坡开挖 AIR 不得抹掉挡墙；净空 AIR 不得抹掉合法铁轨。
                 if (slopeExcavationAirMustNotEraseRetaining(
-                        layer, newBlockId, existingLayer, clearancePurpose)) {
+                        layer, newBlockId, existingLayer, clearancePurpose)
+                        || clearanceAirMustNotEraseRail(layer, newBlockId, existingLayer, existingBlockId)) {
                     return false;
                 }
             } else {
@@ -182,6 +184,30 @@ public final class RoadPlacementRecorder {
             return false;
         }
         return incomingPurpose == null || incomingPurpose.allowsRetainingWallOverride();
+    }
+
+    /** 铁轨位于路面之上（surfaceY + 1），合法占据清障/隧道净空底面 AIR。 */
+    static boolean railOverridesClearanceAir(
+            RoadSolidLayer incomingLayer,
+            String incomingBlockId,
+            RoadSolidLayer existingLayer,
+            String existingBlockId) {
+        return incomingLayer == RoadSolidLayer.MARKING
+            && com.plot.plugin.road.pipeline.marking.RoadRailShapeResolver.isRailBlockId(incomingBlockId)
+            && existingLayer == RoadSolidLayer.TUNNEL
+            && isAirBlockId(existingBlockId);
+    }
+
+    /** 净空清障 AIR 不得抹掉已落盘的铁轨。 */
+    static boolean clearanceAirMustNotEraseRail(
+            RoadSolidLayer incomingLayer,
+            String incomingBlockId,
+            RoadSolidLayer existingLayer,
+            String existingBlockId) {
+        return incomingLayer == RoadSolidLayer.TUNNEL
+            && isAirBlockId(incomingBlockId)
+            && existingLayer == RoadSolidLayer.MARKING
+            && com.plot.plugin.road.pipeline.marking.RoadRailShapeResolver.isRailBlockId(existingBlockId);
     }
 
     private static boolean isAirBlockId(String blockId) {
