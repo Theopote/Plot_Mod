@@ -410,7 +410,10 @@ class Phase2535RailwayFacilityJointAcceptanceTest {
         RoadGenerationResult bridgeRes = runNetwork(bridgeNet, config, valley);
         assertTrue(bridgeRes.railBlockCount >= 35,
             "bridge railCount=" + bridgeRes.railBlockCount
-                + " railsX=" + railMap(bridgeRes).keySet().stream().map(BlockPos::getX).sorted().toList());
+                + " expAt30=" + bridgeRes.expectedRoadSurfaces.entrySet().stream()
+                    .filter(e -> e.getKey().getX() == 30 && e.getKey().getZ() == 0).toList()
+                + " railsAt27_37=" + railMap(bridgeRes).keySet().stream()
+                    .filter(p -> p.getX() >= 27 && p.getX() <= 37).sorted().toList());
         assertFalse(bridgeRes.bridgeBlocks.isEmpty(), "Bridge railway must build bridge structure");
         assertEquals(0, bridgeRes.railExpectedRunBreakCount);
         assertEquals(0, bridgeRes.railUnsupportedCount);

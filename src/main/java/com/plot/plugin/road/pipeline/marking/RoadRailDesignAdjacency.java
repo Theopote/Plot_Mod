@@ -26,10 +26,6 @@ final class RoadRailDesignAdjacency {
     private final Map<String, RoadRailConnectivityValidator.SupportKind> supportCache = new HashMap<>();
     private final boolean authored;
 
-    RoadRailDesignAdjacency(List<List<BlockPos>> runs, Set<Long> rails) {
-        this(runs, rails, null, null);
-    }
-
     RoadRailDesignAdjacency(RoadGenerationResult result, Set<Long> rails) {
         this(result != null ? result.expectedRailRuns : null, rails, result, null);
     }
