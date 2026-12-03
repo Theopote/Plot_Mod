@@ -138,6 +138,7 @@ $env:PLOT_ROAD_BENCHMARK = "full"
 | 2026-09-24 | `ced58f28` | ROAD-FINAL-07 | 首版 baseline（N01–N05 + J01–J05）；`./gradlew roadBenchmarkBaseline` |
 | 2026-12-03 | `1d1d8a79` | Phase 2.6.1 | 修正 `previewMs`/`edgeGenMs`/`junctionGenMs` 口径，扩展 G/C/M/F/U 与 PFA03–PFA05 实测基线，输出 TXT/CSV/JSON（标准档不含 N04/N05/G03） |
 | 2026-12-03 | Phase 2.6.2.1 | Phase 2.6.2.1 | PFB01 单边 14 阶段剖析 + JFR + A–F 对照实验 + 3 项低风险定点优化 + PFB02–PFB04 基准修正；`edgeGenMs` 提升 9.8×–75.4× |
+| 2026-12-03 | Phase 2.6.2.2 | Phase 2.6.2.2 | 消除 `JunctionFilletElevationLoft` 与 `MarkingSurfaceIndex` 的 $O(J \times E \times P)$ 全网边扫描并延迟非冲突列中心线距离计算；`G02 juncGenMs` 1389.70 → 89.04 ms（15.6×），`G02` 总预览 445.31 ms |
 
 ---
 
@@ -321,6 +322,31 @@ $env:PLOT_ROAD_BENCHMARK = "full"
 1. **#1 路口生成 `juncGenMs`**：在 `G02` 上占总预览 **87.5%**（1,389.70 / 1,588.40 ms），在预热后的 `PFA05-G02` 中仍占 203.80 ms（15/25 帧超 8 ms，而 `EDGES` 已全部降至 0/23 帧超标）。
 2. **#2 隧道结构与宽可变断面**：`M03` 中 `TunnelStructureGenerator`（33.54 ms）与 `C04_SMOOTH` 中 `corridor-plan`（68.94 ms）。
 3. **#3 大链式路网准备与聚合**：`N03` 中 `prepMs`（151.12 ms）、`N02` 中 `cross-section`（132.25 ms）与 `mergeMs`（46–56 ms）。
+
+---
+
+## Phase 2.6.2.2 路口生成性能优化（2026-12-03）
+
+### 1. 实测定位与定点优化（零行为变化）
+
+JFR 采样显示 `JunctionFilletElevationLoft.build` / `indexRoadSurfaceYByEdge` 为路口生成头号热点：
+1. **`JunctionFilletElevationLoft.indexRoadSurfaceYByEdge`**：原先对每个路口遍历全网 `edgeResults.entrySet()` 的所有 `placementRecords`（$O(J \times E \times P)$，10×10 网格中 96 路口 × 180 边 = 17,280 次边扫描）。现仅索引本路口相连边 `connectedEdges`（3–4 条），并在活跃 `RoadStationingReadCache` 会话内按 `(edgeId, resultIdentity)` 记忆化单边路面标高表（每条边全会话仅扫 1 次）。
+2. **`JunctionFilletElevationLoft.mergeApproachRoadY`**：原先对每条连接边的每一列都调用 `distanceColumnToCenterline`（按 0.5 步长全段采样）。现改为仅当同一 `ColumnKey` 存在 $\ge 2$ 条竞争进口边时才计算中心线距离，单边独占列直接采用其标高（数学严格等价）。
+3. **`RoadJunctionMarkingGenerator.MarkingSurfaceIndex.build`**：相连边集合非空时直接按 `edgeId` 查表 `edgeResults.get(edgeId)`（$O(\text{deg})$ 替代 $O(E)$ 全网遍历）。
+
+### 2. 优化前后同环境实测对照
+
+| 场景 | 指标 | 2.6.1 基线 | 2.6.2.1 优化后 | **2.6.2.2 优化后** | 相对 2.6.2.1 加速 | placements |
+|------|------|-----------:|---------------:|-------------------:|------------------:|-----------:|
+| **G02** (10×10, 96 路口) | `juncGenMs` | 4035.17 ms | 1389.70 ms | **89.04 ms** | **15.6×**（累计 45.3×） | 5756 → 5756 |
+| **G02** (10×10, 96 路口) | `previewMs` | 13386.65 ms | 1588.40 ms | **445.31 ms** | **3.6×**（累计 30.1×） | 5756 → 5756 |
+| **PFA05-G02** (8ms 预算) | `JUNCTIONS` total / p50 / over8ms | 4570.37 / 47.40 / 96 帧 | 203.80 / 8.31 / 15 帧 | **126.24 / 4.15 / 4 帧** | **1.6×**（超标降 73%） | 5756 → 5756 |
+| **PFA05-G01** (8ms 预算) | `JUNCTIONS` total / p50 / over8ms | 827.33 / 43.57 / 21 帧 | 31.53 / 5.79 / 0 帧 | **21.89 / 4.12 / 0 帧** | **1.4×**（0 帧超标） | 1301 → 1301 |
+
+### 3. 下一阶段（Phase 2.6.2.3 / 2.6.2.4）热点
+
+- **Phase 2.6.2.3（准备与聚合）**：`N03` `prepMs`（151–194 ms）、`G02` `prepMs`（146 ms）、`N03` `mergeMs`（46–73 ms）与 `PFA05-G02` `AGG_MERGE`（17–33 ms）。
+- **Phase 2.6.2.4（铁路授权与路径投影索引）**：消除已量化的 $O(N^2)$ 铁路授权扫描（5,000 格 1,250 万次访问）与 `projectOntoSegmentsLocal` 90%–98% 窗口外遍历。
 
 ---
 

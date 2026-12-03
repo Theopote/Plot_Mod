@@ -1905,7 +1905,7 @@ public final class RoadJunctionMarkingGenerator {
             }
 
             if (edgeResults != null) {
-                Set<String> edgeIds = new HashSet<>();
+                Set<String> edgeIds = new LinkedHashSet<>();
                 if (edges != null) {
                     for (RoadEdge edge : edges) {
                         if (edge != null && edge.getId() != null) {
@@ -1913,14 +1913,20 @@ public final class RoadJunctionMarkingGenerator {
                         }
                     }
                 }
-                for (Map.Entry<String, RoadGenerationResult> entry : edgeResults.entrySet()) {
-                    if (entry.getKey() == null || entry.getValue() == null) {
-                        continue;
+                if (!edgeIds.isEmpty()) {
+                    for (String edgeId : edgeIds) {
+                        RoadGenerationResult result = edgeResults.get(edgeId);
+                        if (result != null) {
+                            ingestEdgeResult(byColumn, denied, edgeId, result);
+                        }
                     }
-                    if (!edgeIds.isEmpty() && !edgeIds.contains(entry.getKey())) {
-                        continue;
+                } else {
+                    for (Map.Entry<String, RoadGenerationResult> entry : edgeResults.entrySet()) {
+                        if (entry.getKey() == null || entry.getValue() == null) {
+                            continue;
+                        }
+                        ingestEdgeResult(byColumn, denied, entry.getKey(), entry.getValue());
                     }
-                    ingestEdgeResult(byColumn, denied, entry.getKey(), entry.getValue());
                 }
             }
             return new MarkingSurfaceIndex(byColumn, strict, denied);

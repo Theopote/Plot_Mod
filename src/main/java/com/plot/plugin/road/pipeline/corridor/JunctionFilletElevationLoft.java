@@ -76,7 +76,7 @@ public final class JunctionFilletElevationLoft {
             int junctionY) {
         Vec2d junctionPlan = inferJunctionPlan(edges, network);
         double pinMinDist = resolveApproachPinMinDist(edges, network);
-        Map<String, Map<ColumnKey, Integer>> roadYByEdge = indexRoadSurfaceYByEdge(edgeResults);
+        Map<String, Map<ColumnKey, Integer>> roadYByEdge = indexRoadSurfaceYByEdge(edgeResults, edges, network);
         Function<RoadEdge, List<Vec2d>> centerlines = RoadJunctionCenterlineResolver.cachedForGeneration(network);
         // 同列多进口：按最近中心线归属（与横断面材质归属一致），禁止盲目 Math::min。
         Map<ColumnKey, Integer> mergedRoadY = mergeApproachRoadY(roadYByEdge, edges, centerlines, columns);
@@ -313,7 +313,11 @@ public final class JunctionFilletElevationLoft {
         if (roadYByEdge == null || edges == null) {
             return merged;
         }
-        Map<ColumnKey, List<ApproachYCandidate>> candidates = new HashMap<>();
+        // Fast path: defer distanceColumnToCenterline until a column actually has >= 2 competing edges.
+        record RawOffer(String edgeId, int y, List<Vec2d> centerline) {
+        }
+        Map<ColumnKey, RawOffer> singleOffers = new HashMap<>();
+        Map<ColumnKey, List<RawOffer>> contestedOffers = null;
         for (RoadEdge edge : edges) {
             if (edge == null || edge.getId() == null) {
                 continue;
@@ -324,19 +328,48 @@ public final class JunctionFilletElevationLoft {
             }
             List<Vec2d> centerline = centerlines != null ? centerlines.apply(edge) : null;
             for (Map.Entry<ColumnKey, Integer> entry : perEdge.entrySet()) {
-                if (entry.getKey() == null || entry.getValue() == null) {
+                ColumnKey key = entry.getKey();
+                Integer y = entry.getValue();
+                if (key == null || y == null) {
                     continue;
                 }
-                ColumnKey key = entry.getKey();
-                double dist = distanceColumnToCenterline(key, centerline, columns);
-                candidates.computeIfAbsent(key, ignored -> new ArrayList<>())
-                    .add(new ApproachYCandidate(edge.getId(), entry.getValue(), dist));
+                RawOffer offer = new RawOffer(edge.getId(), y, centerline);
+                if (contestedOffers != null && contestedOffers.containsKey(key)) {
+                    contestedOffers.get(key).add(offer);
+                } else {
+                    RawOffer prev = singleOffers.putIfAbsent(key, offer);
+                    if (prev != null) {
+                        if (contestedOffers == null) {
+                            contestedOffers = new HashMap<>();
+                        }
+                        List<RawOffer> list = new ArrayList<>(4);
+                        list.add(prev);
+                        list.add(offer);
+                        contestedOffers.put(key, list);
+                    }
+                }
             }
         }
-        for (Map.Entry<ColumnKey, List<ApproachYCandidate>> entry : candidates.entrySet()) {
-            ApproachYCandidate chosen = selectApproachYOwner(entry.getValue());
-            if (chosen != null) {
-                merged.put(entry.getKey(), chosen.y());
+        for (Map.Entry<ColumnKey, RawOffer> entry : singleOffers.entrySet()) {
+            ColumnKey key = entry.getKey();
+            if (contestedOffers != null && contestedOffers.containsKey(key)) {
+                continue;
+            }
+            merged.put(key, entry.getValue().y());
+        }
+        if (contestedOffers != null) {
+            for (Map.Entry<ColumnKey, List<RawOffer>> entry : contestedOffers.entrySet()) {
+                ColumnKey key = entry.getKey();
+                List<RawOffer> offers = entry.getValue();
+                List<ApproachYCandidate> resolved = new ArrayList<>(offers.size());
+                for (RawOffer offer : offers) {
+                    double dist = distanceColumnToCenterline(key, offer.centerline(), columns);
+                    resolved.add(new ApproachYCandidate(offer.edgeId(), offer.y(), dist));
+                }
+                ApproachYCandidate chosen = selectApproachYOwner(resolved);
+                if (chosen != null) {
+                    merged.put(key, chosen.y());
+                }
             }
         }
         return merged;
@@ -834,10 +867,38 @@ public final class JunctionFilletElevationLoft {
         return result.buildProfile.elevationAtWorldStation(proj.station);
     }
 
+    private record EdgeSurfaceYCacheKey(String edgeId, int resultIdentity) {
+    }
+
     private static Map<String, Map<ColumnKey, Integer>> indexRoadSurfaceYByEdge(
-            Map<String, RoadGenerationResult> edgeResults) {
+            Map<String, RoadGenerationResult> edgeResults,
+            List<RoadEdge> connectedEdges,
+            RoadNetwork network) {
         Map<String, Map<ColumnKey, Integer>> byEdge = new HashMap<>();
-        if (edgeResults == null) {
+        if (edgeResults == null || edgeResults.isEmpty()) {
+            return byEdge;
+        }
+        var sessionCache = com.plot.plugin.road.station.RoadStationingReadCache.activeFor(network);
+        if (connectedEdges != null && !connectedEdges.isEmpty()) {
+            for (RoadEdge edge : connectedEdges) {
+                if (edge == null || edge.getId() == null) {
+                    continue;
+                }
+                String edgeId = edge.getId();
+                if (byEdge.containsKey(edgeId)) {
+                    continue;
+                }
+                RoadGenerationResult result = edgeResults.get(edgeId);
+                if (result == null || result.placementRecords == null) {
+                    continue;
+                }
+                Map<ColumnKey, Integer> roadY = sessionCache != null
+                    ? sessionCache.sessionObject(
+                        new EdgeSurfaceYCacheKey(edgeId, System.identityHashCode(result)),
+                        () -> indexRoadSurfaceYForSingleEdge(result))
+                    : indexRoadSurfaceYForSingleEdge(result);
+                byEdge.put(edgeId, roadY);
+            }
             return byEdge;
         }
         for (Map.Entry<String, RoadGenerationResult> edgeEntry : edgeResults.entrySet()) {
@@ -846,32 +907,34 @@ public final class JunctionFilletElevationLoft {
             if (edgeId == null || result == null || result.placementRecords == null) {
                 continue;
             }
-            Map<ColumnKey, Integer> roadY = byEdge.computeIfAbsent(edgeId, ignored -> new HashMap<>());
-            for (Map.Entry<BlockPos, ?> entry : result.placementRecords.entrySet()) {
-                BlockPos pos = entry.getKey();
-                if (pos == null) {
-                    continue;
-                }
-                RoadSolidLayer layer = result.placementLayers != null
-                    ? result.placementLayers.get(pos) : null;
-                var record = result.placementRecords.get(pos);
-                if (record == null || RoadPavementSupportMaterials.isNonLoadBearingId(record.newBlockId)) {
-                    continue;
-                }
-                if (layer != RoadSolidLayer.ROAD
-                        && !(layer == RoadSolidLayer.MARKING
-                            && result.expectedRoadSurfaces.get(pos) != null
-                            && result.expectedRoadSurfaces.get(pos).isCarriageway()
-                            && !com.plot.plugin.road.pipeline.marking.RoadRailShapeResolver.isRailBlockId(record.newBlockId)
-                            && FinalPlacementAcceptanceValidator.isAuthorizedSurfaceOverlay(
-                                result, pos, layer, RoadSolidLayer.ROAD, record.newBlockId))) {
-                    continue;
-                }
-                ColumnKey key = new ColumnKey(pos.getX(), pos.getZ());
-                roadY.merge(key, pos.getY(), Math::max);
-            }
+            byEdge.put(edgeId, indexRoadSurfaceYForSingleEdge(result));
         }
         return byEdge;
+    }
+
+    private static Map<ColumnKey, Integer> indexRoadSurfaceYForSingleEdge(RoadGenerationResult result) {
+        Map<ColumnKey, Integer> roadY = new HashMap<>();
+        for (var entry : result.placementRecords.entrySet()) {
+            BlockPos pos = entry.getKey();
+            var record = entry.getValue();
+            if (pos == null || record == null || RoadPavementSupportMaterials.isNonLoadBearingId(record.newBlockId)) {
+                continue;
+            }
+            RoadSolidLayer layer = result.placementLayers != null
+                ? result.placementLayers.get(pos) : null;
+            if (layer != RoadSolidLayer.ROAD
+                    && !(layer == RoadSolidLayer.MARKING
+                        && result.expectedRoadSurfaces.get(pos) != null
+                        && result.expectedRoadSurfaces.get(pos).isCarriageway()
+                        && !com.plot.plugin.road.pipeline.marking.RoadRailShapeResolver.isRailBlockId(record.newBlockId)
+                        && FinalPlacementAcceptanceValidator.isAuthorizedSurfaceOverlay(
+                            result, pos, layer, RoadSolidLayer.ROAD, record.newBlockId))) {
+                continue;
+            }
+            ColumnKey key = new ColumnKey(pos.getX(), pos.getZ());
+            roadY.merge(key, pos.getY(), Math::max);
+        }
+        return roadY;
     }
 
     private static Projection projectToPolyline(Vec2d point, List<Vec2d> polyline) {
