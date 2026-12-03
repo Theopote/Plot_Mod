@@ -125,7 +125,7 @@ public class RoadJunctionGenerator {
         if (elevatedDeckY != null) {
             List<RoadEdge> elevatedEdges = collectElevatedJunctionEdges(node, network, terrain);
             markingGenerator.generateElevatedRailwayContinuation(
-                blocks, node, network, elevatedEdges, elevatedDeckY);
+                blocks, node, network, elevatedEdges, elevatedDeckY, edgeResults);
         }
         return blocks;
     }
