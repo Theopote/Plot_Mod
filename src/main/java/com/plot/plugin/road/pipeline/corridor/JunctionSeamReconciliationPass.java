@@ -617,7 +617,29 @@ public final class JunctionSeamReconciliationPass {
         return stripped;
     }
 
-    private static boolean isAuthorizedRailAt(RoadGenerationResult aggregate, BlockPos pos) {
+    /** 性能基准探针开关（默认关闭，不改变任何授权语义）。 */
+    private static volatile boolean railAuthProbeEnabled = false;
+    private static long railAuthProbeQueries = 0L;
+    private static long railAuthProbeRunEntriesVisited = 0L;
+
+    public static void resetRailAuthProbe(boolean enabled) {
+        railAuthProbeQueries = 0L;
+        railAuthProbeRunEntriesVisited = 0L;
+        railAuthProbeEnabled = enabled;
+    }
+
+    public static long railAuthProbeQueries() {
+        return railAuthProbeQueries;
+    }
+
+    public static long railAuthProbeRunEntriesVisited() {
+        return railAuthProbeRunEntriesVisited;
+    }
+
+    public static boolean isAuthorizedRailAt(RoadGenerationResult aggregate, BlockPos pos) {
+        if (railAuthProbeEnabled) {
+            railAuthProbeQueries++;
+        }
         if (aggregate == null || pos == null) {
             return false;
         }
@@ -633,6 +655,9 @@ public final class JunctionSeamReconciliationPass {
                 continue;
             }
             for (BlockPos designPos : run) {
+                if (railAuthProbeEnabled) {
+                    railAuthProbeRunEntriesVisited++;
+                }
                 if (designPos != null
                         && designPos.getX() == key.getX()
                         && designPos.getZ() == key.getZ()

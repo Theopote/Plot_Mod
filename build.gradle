@@ -361,12 +361,16 @@ tasks.named('check') {
 }
 
 tasks.register("roadBenchmarkBaseline", JavaExec) {
-	description = "Run N01–N05 / J01–J05 benchmarks; writes build/road-benchmark-baseline.txt"
+	description = "Run Phase 2.6.1 road benchmark suite (N/J/G/C/M/F/U + PFA03-PFA05); writes build/road-benchmark-baseline.{txt,csv,json}"
 	group = "plot"
 	dependsOn compileTestJava, classes
 	classpath = sourceSets.test.runtimeClasspath
 	mainClass = "com.plot.plugin.road.benchmark.RoadBenchmarkBaselineRunner"
 	workingDir = layout.projectDirectory.asFile
+	systemProperty "plot.road.benchmark.skipHeavy", System.getProperty("plot.road.benchmark.skipHeavy", "false")
+	if (System.getProperty("plot.road.benchmark.maxEdges") != null) {
+		systemProperty "plot.road.benchmark.maxEdges", System.getProperty("plot.road.benchmark.maxEdges")
+	}
 }
 
 tasks.register("roadGoldenAcceptance", Test) {

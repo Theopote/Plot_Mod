@@ -578,11 +578,46 @@ public final class RoadMarkingGenerator {
         return crossSections.resolve(localChainage).centerLineStyle == CenterLineStyle.RAIL;
     }
 
-    private static double projectOntoSegmentsLocal(
+    /** 路径投影性能基准探针（默认关闭，不改变几何与放置结果）。 */
+    private static volatile boolean projectionProbeEnabled = false;
+    private static long projectionProbeCalls = 0L;
+    private static long projectionProbeSegmentsTraversed = 0L;
+    private static long projectionProbeSegmentsInWindow = 0L;
+    private static long projectionProbeNanos = 0L;
+
+    public record ProjectionProbeSnapshot(
+            long calls,
+            long segmentsTraversed,
+            long segmentsInWindow,
+            long elapsedNanos) {
+    }
+
+    public static void resetProjectionProbe(boolean enabled) {
+        projectionProbeCalls = 0L;
+        projectionProbeSegmentsTraversed = 0L;
+        projectionProbeSegmentsInWindow = 0L;
+        projectionProbeNanos = 0L;
+        projectionProbeEnabled = enabled;
+    }
+
+    public static ProjectionProbeSnapshot snapshotProjectionProbe() {
+        return new ProjectionProbeSnapshot(
+            projectionProbeCalls,
+            projectionProbeSegmentsTraversed,
+            projectionProbeSegmentsInWindow,
+            projectionProbeNanos);
+    }
+
+    public static double projectOntoSegmentsLocal(
             Vec2d planPoint,
             List<com.plot.plugin.road.pipeline.geometry.PathSegment> segments,
             double hintGeometryLocal,
             double scale) {
+        boolean probe = projectionProbeEnabled;
+        long probeStarted = probe ? System.nanoTime() : 0L;
+        if (probe) {
+            projectionProbeCalls++;
+        }
         double window = Double.isFinite(hintGeometryLocal) ? Math.max(8.0, 12.0 * scale) : Double.POSITIVE_INFINITY;
         double bestDistSq = Double.POSITIVE_INFINITY;
         double bestLocal = Double.NaN;
@@ -590,6 +625,9 @@ public final class RoadMarkingGenerator {
         for (com.plot.plugin.road.pipeline.geometry.PathSegment seg : segments) {
             if (seg == null || seg.start == null || seg.end == null) {
                 continue;
+            }
+            if (probe) {
+                projectionProbeSegmentsTraversed++;
             }
             Vec2d ab = seg.end.subtract(seg.start);
             double lenSq = ab.lengthSquared();
@@ -600,6 +638,9 @@ public final class RoadMarkingGenerator {
             if (Double.isFinite(window) && (segEnd < hintGeometryLocal - window || segStart > hintGeometryLocal + window)) {
                 continue;
             }
+            if (probe) {
+                projectionProbeSegmentsInWindow++;
+            }
             double t = lenSq > 1e-12
                 ? Math.max(0.0, Math.min(1.0, planPoint.subtract(seg.start).dot(ab) / lenSq))
                 : 0.0;
@@ -609,6 +650,9 @@ public final class RoadMarkingGenerator {
                 bestDistSq = distSq;
                 bestLocal = segStart + t * segLen;
             }
+        }
+        if (probe) {
+            projectionProbeNanos += Math.max(0L, System.nanoTime() - probeStarted);
         }
         return bestLocal;
     }

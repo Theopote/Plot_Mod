@@ -57,6 +57,66 @@ public final class RoadNetworkPreviewSession {
     private Map<String, RoadProfileChartData> pendingRoadProfiles = Map.of();
     private RoadGenerationResult pendingAggregate;
     private RoadNetworkGenerator.PreviewResult completedPreview;
+    private long beginSessionNanos;
+    private long prepareSessionNanos;
+    private long edgeGenerationNanos;
+    private long junctionGenerationNanos;
+    private long tunnelConnectivityNanos;
+    private long profileAssembleNanos;
+    private long mergeTotalNanos;
+    private long validateTotalNanos;
+
+    /**
+     * 预览各阶段真实耗时分解（纳秒）。
+     * <p>
+     * 顶层 8 个阶段（begin / prepare / edges / junctions / tunnelConnectivity / profileAssemble /
+     * mergeTotal / validateTotal）互不重叠，不重复统计父阶段与子阶段；
+     * merge 子阶段与 validateAcceptance 仅作为对应父阶段的内部细项展示。
+     */
+    public record StageTimings(
+            long totalPreviewNanos,
+            long beginSessionNanos,
+            long prepareSessionNanos,
+            long edgeGenerationNanos,
+            long junctionGenerationNanos,
+            long tunnelConnectivityNanos,
+            long profileAssembleNanos,
+            long mergeTotalNanos,
+            long validateTotalNanos,
+            long mergeEdgesNanos,
+            long mergeJunctionsNanos,
+            long mergeSeamNanos,
+            long mergeClearIntrudingFillNanos,
+            long mergeUnderpassSealNanos,
+            long mergeRailPassNanos,
+            long validateAcceptanceNanos) {
+
+        public static StageTimings empty() {
+            return new StageTimings(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+        }
+
+        /** 顶层互斥阶段总和（不含父阶段 totalPreviewNanos，不含 merge/validate 内部子阶段）。 */
+        public long topLevelStageSumNanos() {
+            return beginSessionNanos
+                + prepareSessionNanos
+                + edgeGenerationNanos
+                + junctionGenerationNanos
+                + tunnelConnectivityNanos
+                + profileAssembleNanos
+                + mergeTotalNanos
+                + validateTotalNanos;
+        }
+
+        /** mergeTotalNanos 内部子阶段之和。 */
+        public long mergeSubStageSumNanos() {
+            return mergeEdgesNanos
+                + mergeJunctionsNanos
+                + mergeSeamNanos
+                + mergeClearIntrudingFillNanos
+                + mergeUnderpassSealNanos
+                + mergeRailPassNanos;
+        }
+    }
 
     RoadNetworkPreviewSession(
             RoadNetwork sourceNetwork,
@@ -112,7 +172,7 @@ public final class RoadNetworkPreviewSession {
         return networkResult.getNodeElevations();
     }
 
-    boolean isPrepared() {
+    public boolean isPrepared() {
         return prepared;
     }
 
@@ -120,7 +180,7 @@ public final class RoadNetworkPreviewSession {
         prepared = true;
     }
 
-    boolean isTunnelConnectivityApplied() {
+    public boolean isTunnelConnectivityApplied() {
         return tunnelConnectivityApplied;
     }
 
@@ -265,6 +325,79 @@ public final class RoadNetworkPreviewSession {
 
     void setCompletedPreview(RoadNetworkGenerator.PreviewResult completedPreview) {
         this.completedPreview = completedPreview;
+    }
+
+    void recordBeginSessionNanos(long nanos) {
+        this.beginSessionNanos += Math.max(0L, nanos);
+    }
+
+    void recordPrepareSessionNanos(long nanos) {
+        this.prepareSessionNanos += Math.max(0L, nanos);
+    }
+
+    void recordEdgeGenerationNanos(long nanos) {
+        this.edgeGenerationNanos += Math.max(0L, nanos);
+    }
+
+    void recordJunctionGenerationNanos(long nanos) {
+        this.junctionGenerationNanos += Math.max(0L, nanos);
+    }
+
+    void recordTunnelConnectivityNanos(long nanos) {
+        this.tunnelConnectivityNanos += Math.max(0L, nanos);
+    }
+
+    void recordProfileAssembleNanos(long nanos) {
+        this.profileAssembleNanos += Math.max(0L, nanos);
+    }
+
+    void recordMergeTotalNanos(long nanos) {
+        this.mergeTotalNanos += Math.max(0L, nanos);
+    }
+
+    void recordValidateTotalNanos(long nanos) {
+        this.validateTotalNanos += Math.max(0L, nanos);
+    }
+
+    public StageTimings stageTimings() {
+        return stageTimings(beginSessionNanos
+            + prepareSessionNanos
+            + edgeGenerationNanos
+            + junctionGenerationNanos
+            + tunnelConnectivityNanos
+            + profileAssembleNanos
+            + mergeTotalNanos
+            + validateTotalNanos);
+    }
+
+    public StageTimings stageTimings(long totalPreviewNanos) {
+        RoadGenerationResult aggregate = completedPreview != null
+            ? completedPreview.aggregate()
+            : pendingAggregate;
+        long mergeEdges = aggregate != null ? aggregate.assembleMergeEdgesNanos : 0L;
+        long mergeJunctions = aggregate != null ? aggregate.assembleMergeJunctionsNanos : 0L;
+        long mergeSeam = aggregate != null ? aggregate.assembleSeamNanos : 0L;
+        long mergeClear = aggregate != null ? aggregate.assembleClearIntrudingFillNanos : 0L;
+        long mergeSeal = aggregate != null ? aggregate.assembleUnderpassSealNanos : 0L;
+        long mergeRail = aggregate != null ? aggregate.assembleRailPassNanos : 0L;
+        long validateAcceptance = aggregate != null ? aggregate.assembleAcceptanceNanos : 0L;
+        return new StageTimings(
+            Math.max(0L, totalPreviewNanos),
+            beginSessionNanos,
+            prepareSessionNanos,
+            edgeGenerationNanos,
+            junctionGenerationNanos,
+            tunnelConnectivityNanos,
+            profileAssembleNanos,
+            mergeTotalNanos,
+            validateTotalNanos,
+            mergeEdges,
+            mergeJunctions,
+            mergeSeam,
+            mergeClear,
+            mergeSeal,
+            mergeRail,
+            validateAcceptance);
     }
 
     public int totalWorkUnits() {

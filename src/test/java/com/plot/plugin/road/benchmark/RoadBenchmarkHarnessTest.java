@@ -44,4 +44,51 @@ class RoadBenchmarkHarnessTest {
         assertEquals(0.0, edge.getCenterlinePoints().getFirst().y, 1e-6,
             "benchmark preview must use snapshot path and not write derived centerline to live network");
     }
+
+    @Test
+    void stageTimingsSeparateJunctionFromPreviewWithoutDoubleCounting() {
+        RoadNetwork chain = RoadNetworkBenchmarkFactory.chainNetwork(12);
+        RoadBenchmarkResult chainResult = RoadBenchmarkHarness.runScenario(
+            "T-CHAIN",
+            "TEST",
+            "no-junction-chain",
+            () -> chain,
+            new FlatTerrainSampler(64),
+            RoadBenchmarkHarness.benchmarkConfig(),
+            1,
+            3);
+        var chainTimings = chainResult.stageTimings();
+        org.junit.jupiter.api.Assertions.assertEquals(0, chainResult.junctionCount(),
+            "chain network has no degree>=3 junctions");
+        org.junit.jupiter.api.Assertions.assertTrue(
+            chainTimings.junctionGenerationNanos() < chainTimings.edgeGenerationNanos(),
+            "junctionGenerationNanos must not inherit total preview time on a chain network");
+        org.junit.jupiter.api.Assertions.assertTrue(
+            chainTimings.topLevelStageSumNanos() <= chainTimings.totalPreviewNanos(),
+            "top-level stage sum must not exceed parent totalPreviewNanos (no double counting)");
+        org.junit.jupiter.api.Assertions.assertTrue(
+            chainTimings.mergeSubStageSumNanos() <= chainTimings.mergeTotalNanos(),
+            "merge sub-stage sum must not exceed mergeTotalNanos");
+
+        RoadNetwork grid = RoadNetworkBenchmarkFactory.gridNetwork(3, 3);
+        RoadBenchmarkResult gridResult = RoadBenchmarkHarness.runScenario(
+            "T-GRID",
+            "TEST",
+            "3x3-grid",
+            () -> grid,
+            new FlatTerrainSampler(64),
+            RoadBenchmarkHarness.benchmarkConfig(),
+            1,
+            3);
+        var gridTimings = gridResult.stageTimings();
+        org.junit.jupiter.api.Assertions.assertTrue(gridResult.junctionCount() > 0);
+        org.junit.jupiter.api.Assertions.assertTrue(gridTimings.edgeGenerationNanos() > 0L);
+        org.junit.jupiter.api.Assertions.assertTrue(gridTimings.junctionGenerationNanos() > 0L);
+        org.junit.jupiter.api.Assertions.assertTrue(
+            gridTimings.junctionGenerationNanos() < gridTimings.totalPreviewNanos(),
+            "junctionGenerationNanos must measure junction stage only, not total preview");
+        org.junit.jupiter.api.Assertions.assertTrue(
+            gridTimings.topLevelStageSumNanos() <= gridTimings.totalPreviewNanos(),
+            "top-level stage sum must not double-count parent totalPreviewNanos");
+    }
 }

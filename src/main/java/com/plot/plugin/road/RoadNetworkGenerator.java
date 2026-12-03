@@ -473,6 +473,7 @@ public class RoadNetworkGenerator {
      * 仅物化 registry 中已注册的 Crossing，不修改 live 路网拓扑。
      */
     public RoadNetworkPreviewSession beginPreviewSession(RoadNetwork network, TerrainSampler terrain) {
+        long beginStarted = System.nanoTime();
         if (network == null || terrain == null || network.getEdges().isEmpty()) {
             return RoadNetworkPreviewSession.empty(network);
         }
@@ -488,13 +489,15 @@ public class RoadNetworkGenerator {
                 workingCopy,
                 new ArrayList<>(workingCopy.getEdges().values()));
             List<RoadNode> junctionNodes = RoadNetworkPreviewSession.collectJunctionNodes(workingCopy);
-            return new RoadNetworkPreviewSession(
+            RoadNetworkPreviewSession session = new RoadNetworkPreviewSession(
                 network,
                 workingCopy,
                 networkResult,
                 terrain,
                 edges,
                 junctionNodes);
+            session.recordBeginSessionNanos(System.nanoTime() - beginStarted);
+            return session;
         }
         // workingCopy 已与 live 隔离，就地物化，避免二次 snapshot。
         SnapshotMaterialization materialization =
@@ -505,13 +508,15 @@ public class RoadNetworkGenerator {
             generationNetwork,
             new ArrayList<>(generationNetwork.getEdges().values()));
         List<RoadNode> junctionNodes = RoadNetworkPreviewSession.collectJunctionNodes(generationNetwork);
-        return new RoadNetworkPreviewSession(
+        RoadNetworkPreviewSession session = new RoadNetworkPreviewSession(
             network,
             generationNetwork,
             networkResult,
             terrain,
             edges,
             junctionNodes);
+        session.recordBeginSessionNanos(System.nanoTime() - beginStarted);
+        return session;
     }
 
     public RoadNetworkPreviewSession beginPreviewSession(RoadNetwork network, World world) {
@@ -540,6 +545,7 @@ public class RoadNetworkGenerator {
         if (session == null || !session.isValid() || session.isPrepared()) {
             return;
         }
+        long prepareStarted = System.nanoTime();
         RoadNetwork generationNetwork = session.generationNetwork();
         Set<String> confirmedProfiles = new LinkedHashSet<>();
         for (var road : generationNetwork.getRoads().values()) {
@@ -616,6 +622,7 @@ public class RoadNetworkGenerator {
             }
             session.markPrepared();
         }
+        session.recordPrepareSessionNanos(System.nanoTime() - prepareStarted);
     }
 
     /** @return 本帧处理的边数 */
@@ -658,6 +665,7 @@ public class RoadNetworkGenerator {
             }
         }
         session.advanceEdges(processed);
+        session.recordEdgeGenerationNanos(System.nanoTime() - started);
         return processed;
     }
 
@@ -725,6 +733,7 @@ public class RoadNetworkGenerator {
             }
         }
         session.advanceJunctions(processed);
+        session.recordJunctionGenerationNanos(System.nanoTime() - started);
         return processed;
     }
 
@@ -736,8 +745,10 @@ public class RoadNetworkGenerator {
         if (session == null || !session.isPrepared() || session.isTunnelConnectivityApplied()) {
             return;
         }
+        long tunnelStarted = System.nanoTime();
         applyTunnelJunctionConnectivity(session);
         session.markTunnelConnectivityApplied();
+        session.recordTunnelConnectivityNanos(System.nanoTime() - tunnelStarted);
     }
 
     /**
@@ -760,6 +771,7 @@ public class RoadNetworkGenerator {
         if (session.tunnelPassStage() == 0) {
             while (session.tunnelShellIndex() < junctions.size()) {
                 if (processed > 0 && System.nanoTime() - started >= budgetNanos) {
+                    session.recordTunnelConnectivityNanos(System.nanoTime() - started);
                     return false;
                 }
                 RoadNode node = junctions.get(session.tunnelShellIndex());
@@ -780,6 +792,7 @@ public class RoadNetworkGenerator {
         if (session.tunnelPassStage() == 1) {
             while (session.tunnelConnectivityIndex() < junctions.size()) {
                 if (processed > 0 && System.nanoTime() - started >= budgetNanos) {
+                    session.recordTunnelConnectivityNanos(System.nanoTime() - started);
                     return false;
                 }
                 RoadNode node = junctions.get(session.tunnelConnectivityIndex());
@@ -797,6 +810,7 @@ public class RoadNetworkGenerator {
             }
             session.markTunnelConnectivityApplied();
         }
+        session.recordTunnelConnectivityNanos(System.nanoTime() - started);
         return true;
     }
 
@@ -819,10 +833,12 @@ public class RoadNetworkGenerator {
             switch (session.aggregationStep()) {
                 case PENDING, PROFILES -> {
                     applyPreviewSessionTunnelConnectivity(session);
+                    long profilesStarted = System.nanoTime();
                     Map<String, RoadProfileChartData> roadProfiles = RoadProfileSamplingAssembler.assembleAll(
                         session.generationNetwork(),
                         session.networkResult().getEdgeResults(),
                         roadGenerator.getConfig());
+                    session.recordProfileAssembleNanos(System.nanoTime() - profilesStarted);
                     session.setPendingRoadProfiles(roadProfiles);
                     session.setAggregationStep(RoadNetworkPreviewSession.AggregationStep.MERGE);
                     return false;
@@ -832,6 +848,8 @@ public class RoadNetworkGenerator {
                     // 预览 MERGE 跳过终态验收；VALIDATE（隧道专项后）再权威执行，避免重复扫期望表。
                     RoadGenerationResult aggregate = aggregateNetworkResult(
                         session.generationNetwork(), session.networkResult(), false);
+                    long mergeElapsed = System.nanoTime() - mergeStarted;
+                    session.recordMergeTotalNanos(mergeElapsed);
                     session.setPendingAggregate(aggregate);
                     LOGGER.info(
                         "预览汇总合并完成 placements={} mergeEdgesMs={} mergeJunctionsMs={} seamMs={} clearMs={} sealMs={} railMs={} totalMs={}",
@@ -842,12 +860,15 @@ public class RoadNetworkGenerator {
                         aggregate.assembleClearIntrudingFillNanos / 1_000_000L,
                         aggregate.assembleUnderpassSealNanos / 1_000_000L,
                         aggregate.assembleRailPassNanos / 1_000_000L,
-                        (System.nanoTime() - mergeStarted) / 1_000_000L);
+                        mergeElapsed / 1_000_000L);
                     session.setAggregationStep(RoadNetworkPreviewSession.AggregationStep.VALIDATE);
                     return false;
                 }
                 case VALIDATE -> {
-                    return tickPreviewSessionValidation(session, budgetNanos);
+                    long validateStarted = System.nanoTime();
+                    boolean done = tickPreviewSessionValidation(session, budgetNanos);
+                    session.recordValidateTotalNanos(System.nanoTime() - validateStarted);
+                    return done;
                 }
                 case DONE -> {
                     return true;
@@ -929,13 +950,24 @@ public class RoadNetworkGenerator {
      * 无 World 的预览入口（基准 / Golden / 单元测试）。
      */
     public PreviewResult generatePreview(RoadNetwork network, TerrainSampler terrain) {
+        return generatePreviewTimed(network, terrain).preview();
+    }
+
+    /**
+     * 无 World 的带分阶段耗时统计的预览入口（供性能基准与诊断使用，不改变生成行为）。
+     */
+    public TimedPreviewResult generatePreviewTimed(RoadNetwork network, TerrainSampler terrain) {
+        long totalStarted = System.nanoTime();
         RoadNetworkPreviewSession session = beginPreviewSession(network, terrain);
         if (!session.isValid()) {
-            return emptyPreviewResult();
+            long totalNanos = System.nanoTime() - totalStarted;
+            return new TimedPreviewResult(emptyPreviewResult(), session.stageTimings(totalNanos));
         }
         preparePreviewSession(session);
         runPreviewSessionToCompletion(session);
-        return buildPreviewResult(session);
+        PreviewResult preview = buildPreviewResult(session);
+        long totalNanos = System.nanoTime() - totalStarted;
+        return new TimedPreviewResult(preview, session.stageTimings(totalNanos));
     }
 
     /**
@@ -1013,6 +1045,11 @@ public class RoadNetworkGenerator {
             Map<String, Integer> nodeElevations,
             NetworkGenerationResult networkResult,
             Map<String, RoadProfileChartData> roadProfiles) {
+    }
+
+    public record TimedPreviewResult(
+            PreviewResult preview,
+            RoadNetworkPreviewSession.StageTimings stageTimings) {
     }
 
     /** 仅纵断面采样结果，不含建造预览聚合。 */

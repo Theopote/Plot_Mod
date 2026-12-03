@@ -234,7 +234,29 @@ public final class TunnelFinalVoxelValidator {
             && !RoadRailShapeResolver.isRailBlockId(record.newBlockId);
     }
 
-    private static boolean hasAuthorizedRailDesignForCavity(RoadGenerationResult result, BlockPos pos) {
+    /** 性能基准探针开关（默认关闭，不改变任何授权语义）。 */
+    private static volatile boolean railAuthProbeEnabled = false;
+    private static long railAuthProbeQueries = 0L;
+    private static long railAuthProbeRunEntriesVisited = 0L;
+
+    public static void resetRailAuthProbe(boolean enabled) {
+        railAuthProbeQueries = 0L;
+        railAuthProbeRunEntriesVisited = 0L;
+        railAuthProbeEnabled = enabled;
+    }
+
+    public static long railAuthProbeQueries() {
+        return railAuthProbeQueries;
+    }
+
+    public static long railAuthProbeRunEntriesVisited() {
+        return railAuthProbeRunEntriesVisited;
+    }
+
+    public static boolean hasAuthorizedRailDesignForCavity(RoadGenerationResult result, BlockPos pos) {
+        if (railAuthProbeEnabled) {
+            railAuthProbeQueries++;
+        }
         if (result == null || pos == null) {
             return false;
         }
@@ -252,6 +274,9 @@ public final class TunnelFinalVoxelValidator {
             }
             boolean matchesPos = false;
             for (BlockPos designPos : run) {
+                if (railAuthProbeEnabled) {
+                    railAuthProbeRunEntriesVisited++;
+                }
                 if (designPos == null) {
                     continue;
                 }
