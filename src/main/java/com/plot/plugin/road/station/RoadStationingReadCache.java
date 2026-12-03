@@ -23,6 +23,8 @@ public final class RoadStationingReadCache {
     private final Map<String, StationDomainMap> domainMaps = new HashMap<>();
     private final Map<String, Double> seamOffsets = new HashMap<>();
     private final Map<String, Integer> haSampleScanCount = new HashMap<>();
+    /** 仅在当前预览会话快照内有效的派生对象缓存（如路口排除几何），随会话结束自动销毁。 */
+    private final Map<Object, Object> sessionObjects = new HashMap<>();
 
     public RoadStationingReadCache(RoadNetwork frozenNetwork) {
         network = frozenNetwork;
@@ -82,6 +84,19 @@ public final class RoadStationingReadCache {
     /** Test/diagnostic: how many times HA seam sampling ran for a road in this snapshot. */
     public int haSampleScanCount(String roadId) {
         return haSampleScanCount.getOrDefault(roadId, 0);
+    }
+
+    @SuppressWarnings("unchecked")
+    public <T> T sessionObject(Object key, Supplier<T> build) {
+        Object existing = sessionObjects.get(key);
+        if (existing != null) {
+            return (T) existing;
+        }
+        T built = build.get();
+        if (built != null) {
+            sessionObjects.put(key, built);
+        }
+        return built;
     }
 
     public Scope activate() {

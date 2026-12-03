@@ -136,7 +136,8 @@ $env:PLOT_ROAD_BENCHMARK = "full"
 | 日期 | Git | 记录人 | 说明 |
 |------|-----|--------|------|
 | 2026-09-24 | `ced58f28` | ROAD-FINAL-07 | 首版 baseline（N01–N05 + J01–J05）；`./gradlew roadBenchmarkBaseline` |
-| 2026-12-03 | `0db84fb8` (+Phase 2.6.1) | Phase 2.6.1 | 修正 `previewMs`/`edgeGenMs`/`junctionGenMs` 口径，扩展 G/C/M/F/U 与 PFA03–PFA05 实测基线，输出 TXT/CSV/JSON |
+| 2026-12-03 | `1d1d8a79` | Phase 2.6.1 | 修正 `previewMs`/`edgeGenMs`/`junctionGenMs` 口径，扩展 G/C/M/F/U 与 PFA03–PFA05 实测基线，输出 TXT/CSV/JSON（标准档不含 N04/N05/G03） |
+| 2026-12-03 | Phase 2.6.2.1 | Phase 2.6.2.1 | PFB01 单边 14 阶段剖析 + JFR + A–F 对照实验 + 3 项低风险定点优化 + PFB02–PFB04 基准修正；`edgeGenMs` 提升 9.8×–75.4× |
 
 ---
 
@@ -266,6 +267,60 @@ $env:PLOT_ROAD_BENCHMARK = "full"
    - 实测：5,000 铁轨格即产生 **1,250 万次**遍历（单次 25–27 ms）；虽在小型路网中占比不高，但随规模平方增长，Phase 2.6.2 应以位置索引（按 `(x,z)` / `y±1` 桶）降为 $O(1)$ 并严守 RFC01–RFC04 回归断言。
 5. **#5 路径投影线性扫描 `RoadMarkingGenerator.projectOntoSegmentsLocal`（90%–98% 为窗口外无效遍历）**
    - 实测：1,000 段路径产生 100 万次遍历（仅 2.0% 在窗口内，耗时 21.75 ms）；在 120 m 实际道路（`F02`/`C04S`）上当前仅占 0.12–0.28 ms，应作为低风险前缀和二分优化项，**排在 #1–#3 核心瓶颈之后**。
+
+---
+
+## Phase 2.6.2.1 单边生成剖析与定点优化（2026-12-03 / 基于 `1d1d8a79`）
+
+### 1. PFB01 剖析、A–F 对照实验与 JFR 证据
+
+- **环境**：Windows 11 10.0 (`amd64`), 24 cores, JDK 22.0.2, `-Xmx 16344 MB`，标准档未执行重型 `N04`/`N05`/`G03`（`skipHeavy=true`）。
+- **单边内部耗时（优化前）**：在 `N01`/`N02`/`C04_SMOOTH`/`F02` 中，`corridor-plan` + `open-clearance` + `surface-validate` 三项合计占 `edgeGenMs` 的 **90%–98%**；在 `G02` 中 `05_edge_request_contexts`（`JunctionCorridorTrim`）占 **47.0%**（4,760.49 ms）。
+- **A–F 对照实验结论**：
+  - **A vs B**（1 条 Road 含 50/100 边 vs 50/100 条 Road 各 1 边）：`edgeGenMs` 完全一致（50 边：1426.45 vs 1420.60 ms；100 边：2949.98 vs 2931.18 ms），**证伪了「Road 级桩号/断面重复计算主导 N01–N02」的假设**（`02_road_section_station` 仅占 1.7%–2.2%）。
+  - **C（长度 40/120/240 m）**：107.5 → 314.1 → 641.8 ms，严格随几何长度与列数线性增长。
+  - **D（固定 120 m，1/20/60/120 段）**：316.0 → 316.2 → 330.8 → 318.7 ms，与输入折线段数基本无关。
+  - **E（固定断面 vs STEP vs SMOOTH）**：814.7 → 1764.7 → 1695.2 ms，宽断面列数翻倍导致耗时翻倍。
+- **JFR 证据**（`build/road-edge-profile.jfr`）：
+  - `jdk.ObjectAllocationSample` Top 1：`java.lang.Throwable.fillInStackTrace()`（680 样本）← `RoadMaterialUtils.isRegisteredBlock()`（286 样本）← `RoadMaterialUtils.resolveBlockId()`。原因：`resolveBlockId` 先调 `isRegisteredBlock` 访问 `Registries.BLOCK`，但无论真假最终均返回 `normalized`；无 Minecraft bootstrap 时每列高频抛出 `ExceptionInInitializerError`/`NoClassDefFoundError` 并构造完整栈回溯，即使在真实 Minecraft 中也对每列重复构造 `Identifier` 并查注册表。
+  - `RoadCorridorClearancePass.clearColumn` 与 `RoadGenerationIntegrityValidator.clearanceYsToValidate` 在逐列循环内重复调用 `ResolvedCrossSection.fromConfig(host.config())`，且后者还逐列重建 `PortalTransitionGuard.from(plan)`（$O(C^2)$ 扫描）。
+  - `JunctionCorridorTrim` 对同一路口的 3–4 条连接边重复计算相同 `resolveJunctionGeometry` 与 `ExclusionBundle`。
+
+### 2. 三项定点优化（不改变几何、体素、设计期望与授权）
+
+1. **`RoadMaterialUtils.resolveBlockId` 快速路径与注册表可用性标记**：移除 `resolveBlockId` 内冗余的 `isRegisteredBlock` 调用（返回值对全部输入严格等价），并在 `getDisplayName`/`resolveBlock` 中缓存 `registryUnavailable`。
+2. **循环外提（Hoist）**：将 `RoadCorridorClearancePass` 中的 `defaultRoadHalfWidth` 以及 `RoadGenerationIntegrityValidator` 中的 `PortalTransitionGuard.from(plan)` + `defaultEnvelopeWidth` + `defaultRoadHalfWidth` 提升到 `plan.clearanceEntries()` 循环外（$O(C^2) \to O(C)$）。
+3. **会话级路口排除几何记忆化**：复用 `RoadStationingReadCache`（严格限定当前预览会话快照生命周期，不引入全局缓存）记忆化 `JunctionCorridorTrim.resolveJunctionGeometry` 与 `exclusionBundle`。
+
+### 3. 优化前后同环境实测对照（2026-12-03）
+
+| 场景 | 指标 | 优化前 (`1d1d8a79`) | 优化后 (2.6.2.1) | 加速倍数 | placements（严格一致） |
+|------|------|--------------------:|-----------------:|---------:|-----------------------:|
+| **N01** (100 边) | previewP50 / edgeGen | 970.72 / 917.12 ms | **114.04 / 75.63 ms** | **8.5× / 12.1×** | 3003 → 3003 |
+| **N02** (500 边) | previewP50 / edgeGen | 11058.52 / 10678.37 ms | **518.78 / 353.34 ms** | **21.3× / 30.2×** | 15003 → 15003 |
+| **N03** (1000 边, n=1) | previewP50 / edgeGen | 27295.24 / 26549.19 ms | **1146.70 / 897.28 ms** | **23.8× / 29.6×** | 30003 → 30003 |
+| **G01** (5×5, n=3) | previewP50 / edgeGen | 3064.46 / 1836.99 ms | **118.02 / 52.13 ms** | **26.0× / 35.2×** | 1301 → 1301 |
+| **G02** (10×10, n=1) | previewP50 / edgeGen | 13386.65 / 8301.15 ms | **1588.40 / 122.43 ms** | **8.4× / 67.8×** | 5756 → 5756 |
+| **C04_SMOOTH** (n=5) | previewP50 / edgeGen | 1485.30 / 1478.17 ms | **40.99 / 32.91 ms** | **36.2× / 44.9×** | 1676 → 1676 |
+| **M03** (160m 隧道, n=3) | previewP50 / edgeGen | 370.11 / 344.93 ms | **115.65 / 88.87 ms** | **3.2× / 3.9×** | 6629 → 6629 |
+| **F02** (120m 铁路, n=3) | previewP50 / edgeGen | 1143.86 / 1137.76 ms | **21.78 / 13.42 ms** | **52.5× / 84.8×** | 1247 → 1247 |
+| **PFA05-N01** (8ms 预算) | maxTick / over8ms | 73.24 ms / 101 帧 | **7.24 ms / 0 帧** | **10.1×** | 3003 → 3003 |
+| **PFA05-G01** (8ms 预算) | maxTick / over8ms | 171.22 ms / 67 帧 | **7.13 ms / 0 帧** | **24.0×** | 1301 → 1301 |
+| **PFA05-G02** (8ms 预算) | maxTick / over8ms | 437.25 ms / 301 帧 | **17.01 ms / 18 帧** | **25.7×** | 5756 → 5756 |
+| **PFA05-F02** (8ms 预算) | maxTick / over8ms | 989.07 ms / 1 帧 | **9.80 ms / 1 帧** | **100.9×** | 1247 → 1247 |
+| **U01 [SIMULATED]** | tickP50 / tickMax | 45.66 / 234.53 ms | **4.54 / 13.08 ms** | **10.1× / 17.9×** | 模拟指标（真生产见 2.6.4） |
+
+- **PFB02–PFB04 基准修正**：
+  - `U01` 已显式标注 `[SIMULATED-HEADLESS]` 与 `simCancelStopMaxMs` / `simStaleOverwrites`；
+  - `F01` 增加同人行道对照组 `F01_BASE`（1719 → 1859 格，+140 真实路灯体素，49.69 → 54.64 ms），`F05` 增加同侧坡地形对照组 `F05_BASE`（4563 → 3359 格，54.81 → 38.86 ms），并对 `F01`–`F05` 增加真实设施存在性断言；
+  - `RoadBenchmarkHarness` 不再跨迭代保留完整 `PreviewRun` 对象，仅保留轻量统计摘要；
+  - 明确当前标准采集未执行 `N04`/`N05`/`G03`（`skipHeavy=true`）。
+
+### 4. 下一阶段（Phase 2.6.2.2）真实热点排序
+
+1. **#1 路口生成 `juncGenMs`**：在 `G02` 上占总预览 **87.5%**（1,389.70 / 1,588.40 ms），在预热后的 `PFA05-G02` 中仍占 203.80 ms（15/25 帧超 8 ms，而 `EDGES` 已全部降至 0/23 帧超标）。
+2. **#2 隧道结构与宽可变断面**：`M03` 中 `TunnelStructureGenerator`（33.54 ms）与 `C04_SMOOTH` 中 `corridor-plan`（68.94 ms）。
+3. **#3 大链式路网准备与聚合**：`N03` 中 `prepMs`（151.12 ms）、`N02` 中 `cross-section`（132.25 ms）与 `mergeMs`（46–56 ms）。
 
 ---
 

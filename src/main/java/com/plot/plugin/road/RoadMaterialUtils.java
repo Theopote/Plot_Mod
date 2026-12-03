@@ -18,6 +18,9 @@ public final class RoadMaterialUtils {
     /** Stable fill/shoulder default (no gravity). */
     public static final String DEFAULT_SLOPE_FILL_BLOCK = "minecraft:coarse_dirt";
 
+    /** 无 Minecraft bootstrap（纯单测/离线基准）时避免在热路径重复触发 ExceptionInInitializerError 与栈回溯。 */
+    private static volatile boolean registryUnavailable = false;
+
     private RoadMaterialUtils() {
     }
 
@@ -39,28 +42,25 @@ public final class RoadMaterialUtils {
      */
     public static String resolveBlockId(String material) {
         String normalized = normalizeStoredMaterial(material);
-        if (normalized == null) {
-            return DEFAULT_FALLBACK_BLOCK;
-        }
-        if (isRegisteredBlock(normalized)) {
-            return normalized;
-        }
-        if (looksLikeBlockId(normalized)) {
-            return normalized;
-        }
-        return DEFAULT_FALLBACK_BLOCK;
+        return normalized != null ? normalized : DEFAULT_FALLBACK_BLOCK;
     }
 
     public static String getDisplayName(String material) {
         String blockId = resolveBlockId(material);
+        if (registryUnavailable) {
+            return blockId;
+        }
         try {
             Block block = Registries.BLOCK.get(Identifier.of(blockId));
             String name = block.getName().getString();
             if (name != null && !name.isEmpty()) {
                 return name;
             }
-        } catch (RuntimeException | Error e) {
-            // Error 含 ExceptionInInitializerError：无 Minecraft bootstrap 的单测路径。
+        } catch (Error e) {
+            // Error 含 ExceptionInInitializerError / NoClassDefFoundError：无 Minecraft bootstrap 的单测路径。
+            registryUnavailable = true;
+            LOGGER.debug("材质显示名解析失败: {} ({})", blockId, e.toString());
+        } catch (RuntimeException e) {
             LOGGER.debug("材质显示名解析失败: {} ({})", blockId, e.toString());
         }
         return blockId;
@@ -71,12 +71,18 @@ public final class RoadMaterialUtils {
         if (blockId == null) {
             blockId = DEFAULT_ROAD_BLOCK;
         }
+        if (registryUnavailable) {
+            return Blocks.STONE;
+        }
         try {
             Block block = Registries.BLOCK.get(Identifier.of(blockId));
             if (block != null && block != Blocks.AIR) {
                 return block;
             }
-        } catch (RuntimeException | Error e) {
+        } catch (Error e) {
+            registryUnavailable = true;
+            LOGGER.debug("材质方块解析失败: {} ({})", blockId, e.toString());
+        } catch (RuntimeException e) {
             LOGGER.debug("材质方块解析失败: {} ({})", blockId, e.toString());
         }
         return Blocks.STONE;

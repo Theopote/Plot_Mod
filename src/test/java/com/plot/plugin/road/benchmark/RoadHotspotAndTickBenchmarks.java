@@ -69,9 +69,9 @@ public final class RoadHotspotAndTickBenchmarks {
 
         public String summary() {
             return String.format(
-                "%s edits=%d jobs=%d cancelled=%d staleDiscarded=%d staleOverwrites=%d "
+                "%s [SIMULATED-HEADLESS] edits=%d jobs=%d cancelled=%d simStaleDiscarded=%d simStaleOverwrites=%d "
                     + "ticks=%d tickP50Ms=%.2f tickP95Ms=%.2f tickMaxMs=%.2f over8ms=%d "
-                    + "cancelStopMaxMs=%.2f finalPlacements=%d",
+                    + "simCancelStopMaxMs=%.2f finalPlacements=%d",
                 id, editCount, jobsCreated, jobsCancelled, staleResultsDiscarded, staleOverwrites,
                 totalTicks, tickP50Ms, tickP95Ms, tickMaxMs, ticksOverBudget, cancelStopMaxMs, finalPlacements);
         }
@@ -334,8 +334,8 @@ public final class RoadHotspotAndTickBenchmarks {
         out.add(measureSyntheticProjection("PFA04-NONUNIT-300", buildPolylineSegments(300, false, true), 2.0));
 
         // Real end-to-end generation probe on F02 (railway) and C04_SMOOTH (variable cross-section + rail)
-        out.add(measureRealScenarioProjection("PFA04-REAL-F02", RoadBenchmarkScenarioCatalog.facilityScenarios().get(2)));
-        out.add(measureRealScenarioProjection("PFA04-REAL-C04S", RoadBenchmarkScenarioCatalog.curveScenarios().get(4)));
+        out.add(measureRealScenarioProjection("PFA04-REAL-F02", RoadBenchmarkScenarioCatalog.findById("F02")));
+        out.add(measureRealScenarioProjection("PFA04-REAL-C04S", RoadBenchmarkScenarioCatalog.findById("C04_SMOOTH")));
         return out;
     }
 
@@ -512,9 +512,9 @@ public final class RoadHotspotAndTickBenchmarks {
         profiles.add(profileFrameSliced("N01", () -> RoadNetworkBenchmarkFactory.chainNetwork(100), flat, baseCfg));
         profiles.add(profileFrameSliced("G01", () -> RoadNetworkBenchmarkFactory.gridNetwork(5, 5), flat, baseCfg));
         profiles.add(profileFrameSliced("G02", () -> RoadNetworkBenchmarkFactory.gridNetwork(10, 10), flat, baseCfg));
-        var m03 = RoadBenchmarkScenarioCatalog.mixedTerrainScenarios().get(2);
+        var m03 = RoadBenchmarkScenarioCatalog.findById("M03");
         profiles.add(profileFrameSliced("M03", m03.networkSupplier(), m03.terrain(), m03.config()));
-        var f02 = RoadBenchmarkScenarioCatalog.facilityScenarios().get(2);
+        var f02 = RoadBenchmarkScenarioCatalog.findById("F02");
         profiles.add(profileFrameSliced("F02", f02.networkSupplier(), f02.terrain(), f02.config()));
         return profiles;
     }

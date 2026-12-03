@@ -373,6 +373,16 @@ tasks.register("roadBenchmarkBaseline", JavaExec) {
 	}
 }
 
+tasks.register("roadEdgeProfile", JavaExec) {
+	description = "Run Phase 2.6.2.1 single-edge internal stage profiler and controlled experiments A-F (with JFR)"
+	group = "plot"
+	dependsOn compileTestJava, classes
+	classpath = sourceSets.test.runtimeClasspath
+	mainClass = "com.plot.plugin.road.benchmark.RoadEdgeProfilingRunner"
+	workingDir = layout.projectDirectory.asFile
+	jvmArgs "-XX:StartFlightRecording=filename=${layout.buildDirectory.get().asFile.absolutePath.replace('\\', '/')}/road-edge-profile.jfr,settings=profile"
+}
+
 tasks.register("roadGoldenAcceptance", Test) {
 	description = "Run road golden regression, semantic, and workflow acceptance tests"
 	group = "plot"

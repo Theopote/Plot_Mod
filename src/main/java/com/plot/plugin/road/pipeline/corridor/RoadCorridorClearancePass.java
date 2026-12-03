@@ -52,13 +52,18 @@ public final class RoadCorridorClearancePass {
             gradeSeparation = GradeSeparationBuildContext.NONE;
         }
         PortalTransitionGuard portalGuard = PortalTransitionGuard.from(plan);
+        int defaultRoadHalfWidth = host != null
+            ? Math.abs(com.plot.plugin.road.RoadDimensionUtils.maxLateralOffset(
+                RoadCorridorWidth.gradingEnvelopeWidthBlocks(ResolvedCrossSection.fromConfig(host.config()))))
+            : 0;
         for (var entry : plan.clearanceEntries()) {
             ColumnKey key = entry.getKey();
             ClearanceCell cell = entry.getValue();
             if (!terrain.isChunkLoaded(key.worldX(), key.worldZ())) {
                 continue;
             }
-            int cleared = clearColumn(solids, plan, cell, key, terrain, host, portalGuard, gradeSeparation);
+            int cleared = clearColumn(
+                solids, plan, cell, key, terrain, host, portalGuard, defaultRoadHalfWidth, gradeSeparation);
             if (metrics != null) {
                 metrics.cutVolume += cleared;
             }
@@ -79,6 +84,7 @@ public final class RoadCorridorClearancePass {
             TerrainSampler terrain,
             RoadCorridorPlanBuilder.PlanHost host,
             PortalTransitionGuard portalGuard,
+            int defaultRoadHalfWidth,
             GradeSeparationBuildContext gradeSeparation) {
         int cleared = 0;
         // Final pavement mask is the sole clearance floor. expandClearanceEnvelope can leave
@@ -96,11 +102,7 @@ public final class RoadCorridorClearancePass {
                 ClearancePurpose.TUNNEL_INTERIOR);
         }
         if (host != null && portalGuard != null) {
-            ResolvedCrossSection crossSection = ResolvedCrossSection.fromConfig(host.config());
-            int roadHalfWidth = Math.abs(
-                com.plot.plugin.road.RoadDimensionUtils.maxLateralOffset(
-                    RoadCorridorWidth.gradingEnvelopeWidthBlocks(crossSection)));
-            topY = portalGuard.capClearTopY(cell.planPoint(), topY, host, roadHalfWidth);
+            topY = portalGuard.capClearTopY(cell.planPoint(), topY, host, defaultRoadHalfWidth);
         }
         // Lower road under a grade-sep deck: clear full underpass headroom up to the
         // elevated underside. Do not keep the cave/local clearHeight shrink here —

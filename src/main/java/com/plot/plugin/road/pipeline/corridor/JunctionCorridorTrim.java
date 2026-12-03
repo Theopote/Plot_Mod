@@ -125,7 +125,31 @@ public final class JunctionCorridorTrim {
      * 几何与 {@link RoadJunctionGenerator} 相同画布尺度，避免排除区偏小、走廊盖住街角倒圆。
      * 同时产出与路口铺装/清障共用的 {@link JunctionWorldFootprint}。
      */
+    private record ExclusionCacheKey(String nodeId, long scaleBits, int coordIdentity) {
+    }
+
+    private record GeometryCacheKey(String nodeId, long cornerBits, long scaleBits) {
+    }
+
     private static ExclusionBundle exclusionBundle(
+            RoadNetwork network,
+            RoadNode node,
+            RoadSystemConfig config,
+            double canvasScale,
+            ICoordinateService coordinateTransformer) {
+        var sessionCache = com.plot.plugin.road.station.RoadStationingReadCache.activeFor(network);
+        if (sessionCache != null && node != null) {
+            var key = new ExclusionCacheKey(
+                node.getId(),
+                Double.doubleToLongBits(canvasScale),
+                System.identityHashCode(coordinateTransformer));
+            return sessionCache.sessionObject(
+                key, () -> computeExclusionBundle(network, node, config, canvasScale, coordinateTransformer));
+        }
+        return computeExclusionBundle(network, node, config, canvasScale, coordinateTransformer);
+    }
+
+    private static ExclusionBundle computeExclusionBundle(
             RoadNetwork network,
             RoadNode node,
             RoadSystemConfig config,
@@ -213,6 +237,24 @@ public final class JunctionCorridorTrim {
     }
 
     private static JunctionGeometryResult resolveJunctionGeometry(
+            RoadNetwork network,
+            RoadNode node,
+            RoadSystemConfig config,
+            double cornerRadiusBlocks,
+            double canvasScale) {
+        var sessionCache = com.plot.plugin.road.station.RoadStationingReadCache.activeFor(network);
+        if (sessionCache != null && node != null) {
+            var key = new GeometryCacheKey(
+                node.getId(),
+                Double.doubleToLongBits(cornerRadiusBlocks),
+                Double.doubleToLongBits(canvasScale));
+            return sessionCache.sessionObject(
+                key, () -> computeJunctionGeometry(network, node, config, cornerRadiusBlocks, canvasScale));
+        }
+        return computeJunctionGeometry(network, node, config, cornerRadiusBlocks, canvasScale);
+    }
+
+    private static JunctionGeometryResult computeJunctionGeometry(
             RoadNetwork network,
             RoadNode node,
             RoadSystemConfig config,

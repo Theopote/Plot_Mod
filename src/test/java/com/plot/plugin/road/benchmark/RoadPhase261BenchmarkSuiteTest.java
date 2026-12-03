@@ -49,6 +49,51 @@ class RoadPhase261BenchmarkSuiteTest {
                 result.stageTimings().topLevelStageSumNanos() <= result.stageTimings().totalPreviewNanos(),
                 spec.id() + " top-level stage sum must not double-count parent total");
         }
+        verifyFacilityExistence();
+    }
+
+    /** PFB03: verify real facility placement counts in F01-F05 so deltas are backed by actual structures. */
+    private static void verifyFacilityExistence() {
+        var f01Spec = RoadBenchmarkScenarioCatalog.findById("F01");
+        var f01Res = runOnce(f01Spec);
+        long f01LampVoxels = f01Res.placementLayers.values().stream()
+            .filter(l -> l == RoadSolidLayer.STREETLIGHT).count();
+        assertTrue(f01Res.streetlightCount > 0 && f01LampVoxels > 0,
+            "F01 must actually place streetlights (count=" + f01Res.streetlightCount + ", voxels=" + f01LampVoxels + ")");
+
+        var f02Spec = RoadBenchmarkScenarioCatalog.findById("F02");
+        var f02Res = runOnce(f02Spec);
+        assertTrue(f02Res.railBlockCount > 0, "F02 must actually place rail blocks");
+
+        var f03Spec = RoadBenchmarkScenarioCatalog.findById("F03");
+        var f03Res = runOnce(f03Spec);
+        long f03TunnelLights = f03Res.placementRecords.entrySet().stream()
+            .filter(e -> f03Res.placementLayers.get(e.getKey()) == RoadSolidLayer.TUNNEL
+                && "minecraft:sea_lantern".equals(e.getValue().newBlockId))
+            .count();
+        assertTrue(f03TunnelLights > 0, "F03 must actually place embedded tunnel lights");
+
+        var f04Spec = RoadBenchmarkScenarioCatalog.findById("F04");
+        var f04Res = runOnce(f04Spec);
+        long f04Guardrails = f04Res.placementLayers.values().stream()
+            .filter(l -> l == RoadSolidLayer.GUARDRAIL).count();
+        assertTrue(f04Guardrails > 0, "F04 must actually place guardrails");
+
+        var f05Base = runOnce(RoadBenchmarkScenarioCatalog.findById("F05_BASE"));
+        var f05Walls = runOnce(RoadBenchmarkScenarioCatalog.findById("F05"));
+        long wallBlocks = f05Walls.placementRecords.values().stream()
+            .filter(r -> r.newBlockId != null && r.newBlockId.contains("stone_bricks"))
+            .count();
+        assertTrue(wallBlocks > 0 || f05Walls.placementRecords.size() != f05Base.placementRecords.size(),
+            "F05 must produce retaining wall blocks compared to same-terrain F05_BASE");
+    }
+
+    private static RoadGenerationResult runOnce(RoadBenchmarkScenarioCatalog.ScenarioSpec spec) {
+        var gen = new com.plot.plugin.road.RoadGenerator(
+            spec.config(),
+            com.plot.test.world.IdentityCoordinateService.INSTANCE,
+            com.plot.infrastructure.event.block.BlockProjectionHandler.getInstance());
+        return RoadBenchmarkHarness.generatePreview(spec.networkSupplier().get(), gen, spec.terrain()).aggregate();
     }
 
     @Test

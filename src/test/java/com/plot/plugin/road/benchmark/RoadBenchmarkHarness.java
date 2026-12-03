@@ -110,12 +110,20 @@ public final class RoadBenchmarkHarness {
         long validationMillis = nanosToMillis(System.nanoTime() - validationStart);
 
         double[] previewSamplesMs = new double[safeMeasured];
-        PreviewRun[] runs = new PreviewRun[safeMeasured];
+        int[] placementSamples = new int[safeMeasured];
+        int[] junctionSamples = new int[safeMeasured];
+        RoadNetworkPreviewSession.StageTimings[] timingSamples =
+            new RoadNetworkPreviewSession.StageTimings[safeMeasured];
+        // PFB04: do not retain full PreviewRun objects across repeated runs; keep only lightweight summaries.
         for (int i = 0; i < safeMeasured; i++) {
             PreviewRun run = generatePreview(network, generator, terrain);
-            runs[i] = run;
             previewSamplesMs[i] = run.totalPreviewNanos() / 1_000_000.0;
+            placementSamples[i] = run.aggregate().placementRecords.size();
+            junctionSamples[i] = run.junctionResults().size();
+            timingSamples[i] = run.stageTimings();
         }
+        warmupPreview = null;
+        validationBasis = null;
 
         long afterMem = runtime.totalMemory() - runtime.freeMemory();
         long approxHeapDeltaBytes = Math.max(0L, afterMem - beforeMem);
@@ -127,19 +135,19 @@ public final class RoadBenchmarkHarness {
         double maxMs = sortedMs[sortedMs.length - 1];
 
         // Pick the run closest to P50 as the representative stage breakdown so child stages align with P50.
-        PreviewRun representative = runs[0];
+        int representativeIndex = 0;
         double bestDiff = Math.abs(previewSamplesMs[0] - p50Ms);
-        for (int i = 1; i < runs.length; i++) {
+        for (int i = 1; i < safeMeasured; i++) {
             double diff = Math.abs(previewSamplesMs[i] - p50Ms);
             if (diff < bestDiff) {
                 bestDiff = diff;
-                representative = runs[i];
+                representativeIndex = i;
             }
         }
 
-        RoadNetworkPreviewSession.StageTimings timings = representative.stageTimings();
-        int placementRecords = representative.aggregate().placementRecords.size();
-        int junctionCount = representative.junctionResults().size();
+        RoadNetworkPreviewSession.StageTimings timings = timingSamples[representativeIndex];
+        int placementRecords = placementSamples[representativeIndex];
+        int junctionCount = junctionSamples[representativeIndex];
 
         return new RoadBenchmarkResult(
             scaleId,

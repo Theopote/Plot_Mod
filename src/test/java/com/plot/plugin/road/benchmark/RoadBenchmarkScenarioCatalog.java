@@ -111,16 +111,20 @@ public final class RoadBenchmarkScenarioCatalog {
 
     public static List<ScenarioSpec> facilityScenarios() {
         TerrainSampler flat = new FlatTerrainSampler(64);
+        TerrainSampler sideSlope = sideSlopeTerrain(64, 6);
         return List.of(
             new ScenarioSpec("F00", "F", "facility-baseline-120m",
-                () -> facilityBaseRoad("f00-base", false, false, false),
-                flat, facilityBaseConfig(), 1, 5, false),
+                () -> facilityBaseRoad("f00-base", false, false, false, false, false),
+                flat, facilityBaseConfig(), 1, 3, false),
+            new ScenarioSpec("F01_BASE", "F", "facility-sidewalk-no-lamps",
+                () -> facilityBaseRoad("f01-base", false, false, false, true, false),
+                flat, facilityBaseConfig(), 1, 3, false),
             new ScenarioSpec("F01", "F", "facility-streetlights",
-                () -> facilityBaseRoad("f01-lamps", false, false, false),
-                flat, facilityStreetlightConfig(), 1, 5, false),
+                () -> facilityBaseRoad("f01-lamps", false, false, false, true, true),
+                flat, facilityBaseConfig(), 1, 3, false),
             new ScenarioSpec("F02", "F", "facility-railway-sleepers",
-                () -> facilityBaseRoad("f02-rail", true, false, false),
-                flat, facilityRailwayConfig(), 1, 5, false),
+                () -> facilityBaseRoad("f02-rail", true, false, false, false, false),
+                flat, facilityRailwayConfig(), 1, 3, false),
             new ScenarioSpec("F03_BASE", "F", "facility-tunnel-no-lights",
                 () -> straightTunnelNetwork("f03-base", 100, 64),
                 mountainTerrain(64, 90, 12, 88),
@@ -130,12 +134,23 @@ public final class RoadBenchmarkScenarioCatalog {
                 mountainTerrain(64, 90, 12, 88),
                 tunnelConfig(true), 1, 3, false),
             new ScenarioSpec("F04", "F", "facility-guardrails",
-                () -> facilityBaseRoad("f04-guardrail", false, true, false),
-                flat, facilityBaseConfig(), 1, 5, false),
+                () -> facilityBaseRoad("f04-guardrail", false, true, false, false, false),
+                flat, facilityBaseConfig(), 1, 3, false),
+            new ScenarioSpec("F05_BASE", "F", "facility-sideslope-no-retaining-wall",
+                () -> facilityBaseRoad("f05-base", false, false, false, false, false),
+                sideSlope, facilityBaseConfig(), 1, 3, false),
             new ScenarioSpec("F05", "F", "facility-retaining-walls",
-                () -> facilityBaseRoad("f05-retaining", false, false, true),
-                sideSlopeTerrain(64, 6),
-                facilityRetainingWallConfig(), 1, 5, false));
+                () -> facilityBaseRoad("f05-retaining", false, false, true, false, false),
+                sideSlope, facilityRetainingWallConfig(), 1, 3, false));
+    }
+
+    public static ScenarioSpec findById(String id) {
+        for (ScenarioSpec spec : allExtendedScenarios(true)) {
+            if (spec.id().equals(id)) {
+                return spec;
+            }
+        }
+        throw new IllegalArgumentException("Unknown benchmark scenario: " + id);
     }
 
     public static List<ScenarioSpec> allExtendedScenarios(boolean includeHeavy) {
@@ -308,7 +323,13 @@ public final class RoadBenchmarkScenarioCatalog {
     // Builders: F family
     // -------------------------------------------------------------------------
 
-    static RoadNetwork facilityBaseRoad(String name, boolean rail, boolean guardrail, boolean retainingWall) {
+    static RoadNetwork facilityBaseRoad(
+            String name,
+            boolean rail,
+            boolean guardrail,
+            boolean retainingWall,
+            boolean sidewalk,
+            boolean lamps) {
         RoadNetwork network = new RoadNetwork();
         Road road = network.createRoad(name);
         List<Vec2d> pts = new ArrayList<>();
@@ -320,6 +341,16 @@ public final class RoadBenchmarkScenarioCatalog {
         RoadNode a = network.createNode(pts.getFirst());
         RoadNode b = network.createNode(pts.getLast());
         network.createEdge(a.getId(), b.getId(), pts, road.getId());
+        if (sidewalk) {
+            road.setIncludeSidewalk(true);
+            road.setSidewalkWidth(3);
+        }
+        if (lamps) {
+            var style = com.plot.plugin.road.lamp.RoadLampPresets.ALL.getFirst().style();
+            var placement = new com.plot.plugin.road.lamp.RoadLampPlacement(
+                style, com.plot.plugin.road.lamp.RoadLampPlacement.Sides.BOTH, 12, 0, 2, true, false);
+            road.getCrossSection().getStreetFurniture().setRoadLampPlacement(placement);
+        }
         if (rail) {
             road.setCenterLineStyle(CenterLineStyle.RAIL);
         }

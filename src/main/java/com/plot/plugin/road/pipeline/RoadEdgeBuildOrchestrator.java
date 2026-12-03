@@ -97,10 +97,12 @@ public final class RoadEdgeBuildOrchestrator {
             return EdgeGenerationResult.skipped("edge or terrain is null");
         }
 
+        long pStart = RoadEdgeStageProfiler.start();
         List<Vec2d> pathPoints = RoadPlanGeometry.resolveEdgeCenterline(
             network,
             edge,
             host.config().getPathSampleDistance());
+        pStart = RoadEdgeStageProfiler.record("01_centerline", pStart);
         if (pathPoints.size() < 2) {
             LOGGER.warn("道路中心线点数不足");
             return EdgeGenerationResult.skipped("centerline has fewer than 2 points");
@@ -109,10 +111,12 @@ public final class RoadEdgeBuildOrchestrator {
         try {
             ResolvedCrossSection crossSection = RoadModelUtils.resolveCrossSection(network, edge, host.config());
             CrossSectionBuildContext crossSections = CrossSectionBuildContext.forEdge(network, edge, host.config());
+            pStart = RoadEdgeStageProfiler.record("02_road_section_station", pStart);
             if (crossSections.isVariableInvalid()) {
                 return EdgeGenerationResult.failed("invalid variable cross-section definition");
             }
             List<PathSegment> segments = samplePath(pathPoints, host);
+            pStart = RoadEdgeStageProfiler.record("03_path_discretize", pStart);
             ProfileSolveResult heightCalculation = profileSolve.solveForEdge(
                 segments, terrain, network, edge, startNode, endNode, true, networkNodeElevations);
             DesignElevationSource designElevation = DesignElevationSource.forEdge(network, edge, segments);
@@ -125,6 +129,7 @@ public final class RoadEdgeBuildOrchestrator {
             boolean designAuthority = authorityKind == ResolvedProfileAuthority.Kind.EDITED
                 || authorityKind == ResolvedProfileAuthority.Kind.FLAT
                 || ResolvedProfileAuthority.isIllegalEditedClaim(network, road);
+            pStart = RoadEdgeStageProfiler.record("04_profile_solve", pStart);
             if (designAuthority && (!heightCalculation.manualEndpointConstraintFeasible()
                     || !heightCalculation.waterConstraintFeasible())) {
                 String reason = !heightCalculation.manualEndpointConstraintFeasible()
@@ -141,6 +146,26 @@ public final class RoadEdgeBuildOrchestrator {
             int bridgeThreshold = com.plot.plugin.road.pipeline.construction.RoadConstructionHeuristics
                 .bridgeThreshold(road, host.config());
             double unitsPerBlock = host.estimateCanvasUnitsPerBlock(pathPoints, segments);
+            EndpointElevationSnaps endpointSnaps = resolveEndpointSnaps(
+                network,
+                edge,
+                startNode,
+                endNode,
+                heightCalculation.heightInfos(),
+                networkNodeElevations,
+                crossSection,
+                unitsPerBlock,
+                host);
+            StationFacilityBuildContext stationFacilities = StationFacilityBuildContext.forEdge(network, edge);
+            JunctionCorridorBuildContext junctionCorridor = JunctionCorridorTrim.forEdge(
+                network, edge, crossSection, host.config(), unitsPerBlock, host.coordinateTransformer());
+            GradeSeparationBuildContext gradeSeparation = GradeSeparationBuildContextFactory.forEdge(
+                network,
+                edge,
+                networkNodeElevations,
+                host.config(),
+                host::resolveElevatedRoadId);
+            RoadEdgeStageProfiler.record("05_edge_request_contexts", pStart);
             RoadGenerationResult result = buildFromCenterline(
                 pathPoints,
                 terrain,
@@ -148,18 +173,9 @@ public final class RoadEdgeBuildOrchestrator {
                 crossSections,
                 heightCalculation.heightInfos(),
                 pathLength,
-                resolveEndpointSnaps(
-                    network,
-                    edge,
-                    startNode,
-                    endNode,
-                    heightCalculation.heightInfos(),
-                    networkNodeElevations,
-                    crossSection,
-                    unitsPerBlock,
-                    host),
+                endpointSnaps,
                 edge.getId(),
-                StationFacilityBuildContext.forEdge(network, edge),
+                stationFacilities,
                 designElevation,
                 heightCalculation.buildProfile(),
                 heightCalculation.profileWaterCrossings(),
@@ -167,14 +183,8 @@ public final class RoadEdgeBuildOrchestrator {
                 tunnelStyle,
                 bridgeStructure,
                 bridgeThreshold,
-                JunctionCorridorTrim.forEdge(
-                    network, edge, crossSection, host.config(), unitsPerBlock, host.coordinateTransformer()),
-                GradeSeparationBuildContextFactory.forEdge(
-                    network,
-                    edge,
-                    networkNodeElevations,
-                    host.config(),
-                    host::resolveElevatedRoadId),
+                junctionCorridor,
+                gradeSeparation,
                 host);
             result.edgeId = edge.getId();
             result.copyProfileFrom(RoadProfileSolver.toProfileSnapshot(heightCalculation));

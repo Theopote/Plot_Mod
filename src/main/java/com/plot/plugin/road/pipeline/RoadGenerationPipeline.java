@@ -57,11 +57,13 @@ public final class RoadGenerationPipeline {
     private static final Logger LOGGER = LoggerFactory.getLogger(RoadGenerationPipeline.class);
 
     private static long stage(String name, long startedNanos, String edgeId) {
-        long elapsedMs = (System.nanoTime() - startedNanos) / 1_000_000L;
+        long now = System.nanoTime();
+        long elapsedMs = (now - startedNanos) / 1_000_000L;
         if (elapsedMs >= 25L) {
             LOGGER.debug("road-gen stage {} edge={} durationMs={}", name, edgeId, elapsedMs);
         }
-        return System.nanoTime();
+        RoadEdgeStageProfiler.record(name, startedNanos);
+        return now;
     }
 
     private static void generateTunnelStructures(
@@ -108,6 +110,7 @@ public final class RoadGenerationPipeline {
     public RoadGenerationResult execute(
             RoadGenerationBuildRequest request,
             RoadGenerationPipelineContext.Host host) {
+        long classifyStarted = RoadEdgeStageProfiler.start();
         var ctx = new RoadGenerationPipelineContext(request);
 
         ctx.setSegments(RoadGeometrySampler.sample(
@@ -149,6 +152,7 @@ public final class RoadGenerationPipeline {
             request.terrain(),
             host::canvasToBlockPos);
         ctx.setDetection(detection);
+        RoadEdgeStageProfiler.record("06_pipeline_sample_classify", classifyStarted);
 
         host.setEndpointSnaps(request.endpointSnaps());
         String edgeId = request.carriagewaySeedKey() != null ? request.carriagewaySeedKey() : "standalone";

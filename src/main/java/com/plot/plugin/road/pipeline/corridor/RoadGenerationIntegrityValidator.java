@@ -434,6 +434,13 @@ public final class RoadGenerationIntegrityValidator {
             TerrainSampler terrain,
             RoadCorridorPlanBuilder.PlanHost host) {
         int uncleared = 0;
+        PortalTransitionGuard portalGuard = (host != null && plan != null) ? PortalTransitionGuard.from(plan) : null;
+        int defaultEnvelopeWidth = host != null
+            ? RoadCorridorWidth.gradingEnvelopeWidthBlocks(ResolvedCrossSection.fromConfig(host.config()))
+            : 0;
+        int defaultRoadHalfWidth = host != null
+            ? Math.abs(com.plot.plugin.road.RoadDimensionUtils.maxLateralOffset(defaultEnvelopeWidth))
+            : 0;
         for (var entry : plan.clearanceEntries()) {
             ColumnKey key = entry.getKey();
             ClearanceCell cell = entry.getValue();
@@ -443,7 +450,7 @@ public final class RoadGenerationIntegrityValidator {
             if (!terrain.isChunkLoaded(key.worldX(), key.worldZ())) {
                 continue;
             }
-            for (int y : clearanceYsToValidate(plan, key, cell, host)) {
+            for (int y : clearanceYsToValidate(plan, key, cell, host, portalGuard, defaultEnvelopeWidth, defaultRoadHalfWidth)) {
                 RoadBlockExpectation expectation = RoadBlockExpectation.clearance(key, y);
                 if (!RoadCorridorClearancePass.hasObstruction(terrain, key.worldX(), y, key.worldZ())) {
                     continue;
@@ -462,6 +469,13 @@ public final class RoadGenerationIntegrityValidator {
             TerrainSampler terrain,
             RoadCorridorPlanBuilder.PlanHost host) {
         int uncleared = 0;
+        PortalTransitionGuard portalGuard = (host != null && plan != null) ? PortalTransitionGuard.from(plan) : null;
+        int defaultEnvelopeWidth = host != null
+            ? RoadCorridorWidth.gradingEnvelopeWidthBlocks(ResolvedCrossSection.fromConfig(host.config()))
+            : 0;
+        int defaultRoadHalfWidth = host != null
+            ? Math.abs(com.plot.plugin.road.RoadDimensionUtils.maxLateralOffset(defaultEnvelopeWidth))
+            : 0;
         for (var entry : plan.clearanceEntries()) {
             ColumnKey key = entry.getKey();
             ClearanceCell cell = entry.getValue();
@@ -471,7 +485,7 @@ public final class RoadGenerationIntegrityValidator {
             if (!terrain.isChunkLoaded(key.worldX(), key.worldZ())) {
                 continue;
             }
-            for (int y : clearanceYsToValidate(plan, key, cell, host)) {
+            for (int y : clearanceYsToValidate(plan, key, cell, host, portalGuard, defaultEnvelopeWidth, defaultRoadHalfWidth)) {
                 RoadBlockExpectation expectation = RoadBlockExpectation.clearance(key, y);
                 if (!RoadCorridorClearancePass.hasObstruction(terrain, key.worldX(), y, key.worldZ())) {
                     continue;
@@ -495,6 +509,24 @@ public final class RoadGenerationIntegrityValidator {
             ColumnKey key,
             ClearanceCell cell,
             RoadCorridorPlanBuilder.PlanHost host) {
+        PortalTransitionGuard portalGuard = (host != null && plan != null) ? PortalTransitionGuard.from(plan) : null;
+        int defaultEnvelopeWidth = host != null
+            ? RoadCorridorWidth.gradingEnvelopeWidthBlocks(ResolvedCrossSection.fromConfig(host.config()))
+            : 0;
+        int defaultRoadHalfWidth = host != null
+            ? Math.abs(com.plot.plugin.road.RoadDimensionUtils.maxLateralOffset(defaultEnvelopeWidth))
+            : 0;
+        return clearanceYsToValidate(plan, key, cell, host, portalGuard, defaultEnvelopeWidth, defaultRoadHalfWidth);
+    }
+
+    private static List<Integer> clearanceYsToValidate(
+            RoadCorridorPlan plan,
+            ColumnKey key,
+            ClearanceCell cell,
+            RoadCorridorPlanBuilder.PlanHost host,
+            PortalTransitionGuard portalGuard,
+            int defaultEnvelopeWidth,
+            int defaultRoadHalfWidth) {
         int designY = cell.designSurfaceY();
         if (plan != null && key != null) {
             SurfaceCell surface = plan.surfaceMask().get(key);
@@ -509,8 +541,7 @@ public final class RoadGenerationIntegrityValidator {
                 && host != null) {
             int envelopeWidth = cell.envelopeWidthBlocks() != null && cell.envelopeWidthBlocks() > 0
                 ? cell.envelopeWidthBlocks()
-                : RoadCorridorWidth.gradingEnvelopeWidthBlocks(
-                    ResolvedCrossSection.fromConfig(host.config()));
+                : defaultEnvelopeWidth;
             TunnelPortalExcavationMask mask = TunnelPortalExcavationMask.forPortal(
                 host.tunnelStyle(), envelopeWidth, designY);
             for (int y = designY + 1; y <= topY; y++) {
@@ -520,13 +551,8 @@ public final class RoadGenerationIntegrityValidator {
             }
             return ys;
         }
-        if (host != null && plan != null && cell.mode() != RoadCorridorConstructionMode.PORTAL) {
-            ResolvedCrossSection crossSection = ResolvedCrossSection.fromConfig(host.config());
-            int roadHalfWidth = Math.abs(
-                com.plot.plugin.road.RoadDimensionUtils.maxLateralOffset(
-                    RoadCorridorWidth.gradingEnvelopeWidthBlocks(crossSection)));
-            PortalTransitionGuard portalGuard = PortalTransitionGuard.from(plan);
-            topY = portalGuard.capClearTopY(cell.planPoint(), topY, host, roadHalfWidth);
+        if (host != null && portalGuard != null && cell.mode() != RoadCorridorConstructionMode.PORTAL) {
+            topY = portalGuard.capClearTopY(cell.planPoint(), topY, host, defaultRoadHalfWidth);
         }
         for (int y = designY + 1; y <= topY; y++) {
             ys.add(y);
