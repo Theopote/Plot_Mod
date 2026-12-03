@@ -20,7 +20,9 @@ public final class MedianSupport {
                 return null;
             }
             if (design.layer() == RoadSolidLayer.MEDIAN) {
-                if (layer != RoadSolidLayer.MEDIAN) {
+                // Intact median stack requires matching layer AND designed material on every course.
+                if (layer != RoadSolidLayer.MEDIAN
+                        || !design.materialId().equals(actual.newBlockId)) {
                     return null;
                 }
                 pos = pos.down();

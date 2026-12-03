@@ -347,6 +347,17 @@ class Phase2533JunctionFacilityJointAcceptanceTest {
             result.placementLayers.get(pos) == RoadSolidLayer.MARKING));
         assertTrue(result.placementRecords.values().stream().noneMatch(record -> record.pos.getY() >= 90
             && com.plot.plugin.road.pipeline.corridor.RoadPavementSupportMaterials.isAirId(record.newBlockId)));
+        // JFA06: positive existence — facilities must actually place on owned pavement.
+        var owned = result.surfaceOverlayAuthorizations.values().stream()
+            .filter(auth -> auth.ownerId().equals("junction:" + junction.getId()))
+            .map(auth -> auth.position())
+            .toList();
+        assertFalse(owned.isEmpty(), "tunnel junction must emit stop/crosswalk/arrow overlays");
+        for (var pos : owned) {
+            assertEquals(RoadSolidLayer.MARKING, result.placementLayers.get(pos));
+            assertNotNull(result.expectedRoadSurfaces.get(pos));
+            assertFalse(result.expectedTunnelCavity.contains(pos));
+        }
     }
 
     private static RoadNode node(RoadNetwork network, int x, int z) {

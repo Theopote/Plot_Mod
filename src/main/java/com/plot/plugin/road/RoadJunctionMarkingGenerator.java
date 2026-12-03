@@ -317,8 +317,10 @@ public final class RoadJunctionMarkingGenerator {
         }
         Vec2d join = throughJoinPoint(offsetA, offsetB, center);
         // RLB01: through path follows offset rail trajectories, then world-space ortho.
-        List<Vec2d> throughPath = densifyOrthogonal(
-            RoadRailwayTurnout.densifyThroughPath(offsetA, offsetB, join, scale), scale);
+        List<Vec2d> throughPath = keepThroughRailVoxels(
+            densifyOrthogonal(
+                RoadRailwayTurnout.densifyThroughPath(offsetA, offsetB, join, scale), scale),
+            ctxA, ctxB, center, junctionRadius);
         String railId = RoadMarkingGenerator.resolveRailBlockId(csA.markingMaterial);
         for (Vec2d point : throughPath) {
             blocks.getSolids().add(
@@ -345,8 +347,10 @@ public final class RoadJunctionMarkingGenerator {
             ApproachSampleContext sampleContext) {
         String railId = RoadMarkingGenerator.resolveRailBlockId(crossSection.markingMaterial);
         double scale = unitsPerBlock > 1e-9 ? unitsPerBlock : 1.0;
-        List<Vec2d> path = densifyOrthogonal(
-            offsetContinuousRailPath(inward, crossSection, scale, sampleContext), scale);
+        List<Vec2d> path = keepAuthorizedRailVoxels(
+            densifyOrthogonal(
+                offsetContinuousRailPath(inward, crossSection, scale, sampleContext), scale),
+            sampleContext);
         if (path.size() < 2) {
             return;
         }
@@ -414,8 +418,10 @@ public final class RoadJunctionMarkingGenerator {
             return;
         }
         Vec2d join = throughJoinPoint(offsetA, offsetB, center);
-        List<Vec2d> throughPath = densifyOrthogonal(
-            RoadRailwayTurnout.densifyThroughPath(offsetA, offsetB, join, scale), scale);
+        List<Vec2d> throughPath = keepThroughRailVoxels(
+            densifyOrthogonal(
+                RoadRailwayTurnout.densifyThroughPath(offsetA, offsetB, join, scale), scale),
+            ctxA, ctxB, center, junctionRadius);
         String ownerEdgeId = armA.edge() != null ? armA.edge().getId() : null;
 
         // 1) 直股连通骨架：普通铁轨贯穿岔心（装饰/可通行模式均保留）。RLD03: bed evidence required.
@@ -740,9 +746,11 @@ public final class RoadJunctionMarkingGenerator {
         String railId = RoadMarkingGenerator.resolveRailBlockId(crossSection.markingMaterial);
         String sleeperId = RoadMarkingGenerator.RAIL_SLEEPER_MATERIAL;
         double scale = unitsPerBlock > 1e-9 ? unitsPerBlock : 1.0;
-        // RLB01 + RLC04: design-direction offset, then world-space ortho.
-        List<Vec2d> path = densifyOrthogonal(
-            offsetContinuousRailPath(inward, crossSection, scale, sampleContext), scale);
+        // RLB01 + RLC04: design-direction offset, then world-space ortho + final rail interval.
+        List<Vec2d> path = keepAuthorizedRailVoxels(
+            densifyOrthogonal(
+                offsetContinuousRailPath(inward, crossSection, scale, sampleContext), scale),
+            sampleContext);
         if (path.isEmpty()) {
             return;
         }
@@ -763,7 +771,7 @@ public final class RoadJunctionMarkingGenerator {
             }
             int bedY = bed.map(MarkingSurface::y).orElse(junctionY);
             String placedRail = railMaterialForPathIndex(path, i, railId);
-            var local = sampleContext != null ? sampleContext.sample(sampleContext.stationOf(point)) : null;
+            var local = sampleContext != null ? sampleContext.sampleAtVoxel(point) : null;
             Vec2d sleeperLateral = local != null ? local.pavementLeftNormal()
                 : designApproachLateral(inward, null, 0.0);
             for (int lat = -RoadMarkingGenerator.RAIL_SLEEPER_HALF_WIDTH;
@@ -892,6 +900,54 @@ public final class RoadJunctionMarkingGenerator {
             snapshot);
     }
 
+    /**
+     * JFA01: after world-space orthogonalization, drop bridge voxels that leave the rail
+     * design interval. PlacementPass recomputes rail shapes from the surviving neighbors.
+     */
+    private static List<Vec2d> keepAuthorizedRailVoxels(
+            List<Vec2d> path,
+            ApproachSampleContext sampleContext) {
+        if (path == null || path.isEmpty()) {
+            return List.of();
+        }
+        if (sampleContext == null) {
+            return List.copyOf(path);
+        }
+        List<Vec2d> kept = new ArrayList<>(path.size());
+        for (Vec2d point : path) {
+            if (sampleContext.isRailVoxel(point)) {
+                kept.add(point);
+            }
+        }
+        return kept;
+    }
+
+    /**
+     * Through-path densify may insert plaza / ordinary columns; keep rail design voxels and
+     * junction-authorized connect band (do not delete legitimate turnouts).
+     */
+    private static List<Vec2d> keepThroughRailVoxels(
+            List<Vec2d> path,
+            ApproachSampleContext ctxA,
+            ApproachSampleContext ctxB,
+            Vec2d center,
+            double junctionRadius) {
+        if (path == null || path.isEmpty()) {
+            return List.of();
+        }
+        List<Vec2d> kept = new ArrayList<>(path.size());
+        for (Vec2d point : path) {
+            boolean railA = ctxA != null && ctxA.isRailVoxel(point);
+            boolean railB = ctxB != null && ctxB.isRailVoxel(point);
+            boolean junctionBand = RoadRailwayTurnout.inThroughPowerBand(point, center, junctionRadius)
+                || point.distanceSquared(center) <= 1e-6;
+            if (railA || railB || junctionBand) {
+                kept.add(point);
+            }
+        }
+        return kept;
+    }
+
     private void generateCrosswalk(
             JunctionBlocks blocks,
             RoadEdge edge,
@@ -923,6 +979,11 @@ public final class RoadJunctionMarkingGenerator {
             for (int lateral = minLat; lateral <= maxLat; lateral++) {
                 Vec2d point = sample.center().add(sample.pavementLeftNormal().multiply(lateral * scale));
                 if (!sampleContext.containsFacilityVoxel(point)) {
+                    continue;
+                }
+                // JFA03: each final voxel decides local rail/ordinary state.
+                if (sampleContext.sampleAtVoxel(point).crossSection().centerLineStyle
+                        == CenterLineStyle.RAIL) {
                     continue;
                 }
                 Optional<MarkingSurface> surface = surfaceIndex.find(
@@ -1025,12 +1086,13 @@ public final class RoadJunctionMarkingGenerator {
                         fits = false;
                         break;
                     }
-                    Vec2d delta = point.subtract(sample.center());
-                    var local = sampleContext.sampleFacility(arrowAlong + delta.dot(sample.tangentOutward()));
-                    if (local == null || local.crossSection().centerLineStyle == CenterLineStyle.RAIL) {
+                    // JFA03: reject whole arrow if any voxel lands on rail / off facility.
+                    var local = sampleContext.sampleAtVoxel(point);
+                    if (local.crossSection().centerLineStyle == CenterLineStyle.RAIL) {
                         fits = false;
                         break;
                     }
+                    Vec2d delta = point.subtract(sample.center());
                     double lat = delta.dot(pavementLeft) / scale;
                     if (lat < roadMin - 0.75 || lat > roadMax + 0.75) {
                         fits = false;
@@ -1422,17 +1484,27 @@ public final class RoadJunctionMarkingGenerator {
                 || opposite.getCrosswalks().resolve(false) || opposite.getTurnArrows().resolve(false));
         }
 
+        /** Shared-link ownership end for stop/crosswalk/arrow (not continuous rails/markings). */
+        double facilityEndAlong() {
+            return sharedWithJunction() ? Math.max(0.0, totalLength / 2.0 - scale) : totalLength;
+        }
+
         ApproachStation sampleFacility(double alongFromNode) {
-            double end = sharedWithJunction() ? totalLength / 2 - scale : totalLength;
+            double end = facilityEndAlong();
             return alongFromNode >= 0 && alongFromNode <= end ? sample(alongFromNode) : null;
         }
 
         boolean containsFacilityVoxel(Vec2d point) {
-            return !sharedWithJunction() || stationOf(voxelCenter(point)) < totalLength / 2;
+            return stationOf(voxelCenter(point)) <= facilityEndAlong() + 1e-9;
         }
 
         boolean isRailVoxel(Vec2d point) {
-            return sample(stationOf(voxelCenter(point))).crossSection().centerLineStyle == CenterLineStyle.RAIL;
+            return sampleAtVoxel(point).crossSection().centerLineStyle == CenterLineStyle.RAIL;
+        }
+
+        /** Final world voxel → local cross-section (JFA03). */
+        ApproachStation sampleAtVoxel(Vec2d point) {
+            return sample(stationOf(voxelCenter(point)));
         }
 
         private Vec2d voxelCenter(Vec2d point) {
