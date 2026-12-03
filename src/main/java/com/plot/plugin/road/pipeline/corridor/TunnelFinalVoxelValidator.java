@@ -103,11 +103,8 @@ public final class TunnelFinalVoxelValidator {
                 return false;
             }
         }
-        Set<BlockPos> authorizedLining = result.expectedTunnelLining;
-        // 仅当该格本身是计划衬砌时，才允许结构衬砌占洞腔（掩膜交叠授权）。
-        if (isLiningSolid(result, pos)
-                && authorizedLining != null
-                && authorizedLining.contains(pos)) {
+        // TFC01: 仅当计划衬砌的归属有权占据该洞腔时，才允许结构衬砌占洞腔（禁止独立隧道顶衬静默占据他路洞腔）。
+        if (isLiningSolid(result, pos) && result.canLiningOccupyCavity(pos)) {
             return false;
         }
         // 广场面层 / 路侧设施：必须有设计所有权，不得仅凭图层豁免。
@@ -265,24 +262,21 @@ public final class TunnelFinalVoxelValidator {
             return false;
         }
         BlockRecord record = result.placementRecords.get(pos);
-        if (record != null
-                && record.newBlockId != null
-                && !"minecraft:air".equals(record.newBlockId)
-                && hasDesignBasisForLiningSubstitute(result, pos)) {
-            return false;
-        }
-        return true;
+        return record == null
+                || record.newBlockId == null
+                || "minecraft:air".equals(record.newBlockId)
+                || !hasDesignBasisForLiningSubstitute(result, pos);
     }
 
     /**
-     * 连通清障把走廊衬砌合法打开为洞腔后，{@code expectedTunnelLining} 可能仍残留；
-     * 仅设计洞腔期望可豁免，不得凭 TUNNEL 空气图层放行。
+     * TFC01: 仅当洞腔归属有权取代该处全部现存衬砌 owner 时才豁免缺失衬砌；
+     * 独立道路 A 的洞腔不得仅因存在 expectedTunnelCavity 就豁免独立隧道 B 的衬砌缺失。
      */
     private static boolean isAuthorizedLiningAbsence(RoadGenerationResult result, BlockPos pos) {
         if (result == null || pos == null) {
             return false;
         }
-        return result.expectedTunnelCavity != null && result.expectedTunnelCavity.contains(pos);
+        return result.canCavitySupersedeLining(pos);
     }
 
     /**
@@ -303,7 +297,9 @@ public final class TunnelFinalVoxelValidator {
             if (design != null
                     && isTunnelDecorativeLightPlacement(result, pos)
                     && record != null
-                    && design.matchesPlacedMaterial(record.newBlockId)) {
+                    && design.matchesPlacedMaterial(record.newBlockId)
+                    && (design.ownerId().isBlank()
+                        || result.canSurfaceSupersedeTunnelExpectation(pos, design.ownerId(), false))) {
                 return true;
             }
         }

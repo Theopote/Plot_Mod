@@ -45,7 +45,7 @@ public final class RoadGenerationResultAssembler {
         RoadGenerationResult aggregate = new RoadGenerationResult(0);
         if (network != null) {
             aggregate.sameTopologyScope = (pos, edgeA, edgeB) ->
-                sharesSameGradeTopology(network, host, pos, edgeA, edgeB);
+                sharesSameGradeTopology(network, junctionResults, host, pos, edgeA, edgeB);
         }
         long t0 = System.nanoTime();
         if (edgeResults != null) {
@@ -284,12 +284,13 @@ public final class RoadGenerationResultAssembler {
     }
 
     /**
-     * TFB02: returns true when two edges belong to the same road, or meet at a shared
-     * at-grade junction node AND {@code pos} lies within that shared junction's local envelope
-     * (preventing distant 3D collisions between two roads from inheriting an unrelated junction permit).
+     * TFC02: returns true when two edges belong to the same road, or meet at a shared
+     * at-grade junction node AND {@code pos} lies within that junction's actual construction
+     * footprint / envelope (reusing {@code JunctionConstructionContext} instead of a loose circle).
      */
     private static boolean sharesSameGradeTopology(
             RoadNetwork network,
+            Map<String, JunctionBlocks> junctionResults,
             RoadGenerationPipelineHost host,
             net.minecraft.util.math.BlockPos pos,
             String edgeIdA,
@@ -321,11 +322,10 @@ public final class RoadGenerationResultAssembler {
         if (sharedNode == null) {
             return true;
         }
-        // TFB02: AUTO or explicit grade-separated node separates upper and lower roads.
+        // TFB02/TFC02: AUTO or explicit grade-separated node separates upper and lower roads.
         if (sharedNode.isGradeSeparated() || sharedNode.isStackGradeSeparated()) {
             if (sharedNode.isGradeSeparated()
                     && (sharedNode.getElevatedRoadId() == null || sharedNode.getElevatedRoadId().isBlank())) {
-                // Unpinned AUTO grade separation: distinct roads are on separate vertical levels.
                 return false;
             }
             boolean aUpper = isElevatedJunctionEdge(sharedNode, a, null);
@@ -334,18 +334,47 @@ public final class RoadGenerationResultAssembler {
                 return false;
             }
         }
-        // TFB02: restrict shared-node permit to the local junction area around sharedNode.
-        if (pos != null && sharedNode.getPosition() != null && host != null && host.coordinateTransformer() != null) {
+        if (pos == null) {
+            return true;
+        }
+        // TFC02: prefer actual JunctionConstructionContext footprint over approximate radius.
+        JunctionBlocks junction = junctionResults != null ? junctionResults.get(sharedNodeId) : null;
+        if (junction != null && junction.constructionContext() != null) {
+            var ctx = junction.constructionContext();
+            var fp = ctx.footprint();
+            if (!fp.paveColumns().isEmpty() || !fp.clearance().isEmpty()
+                    || !ctx.protectedCavityColumns().isEmpty() || !ctx.approachCavityColumns().isEmpty()) {
+                return isWithinJunctionEnvelope(pos, fp, ctx);
+            }
+        }
+        // Fallback when no JunctionBlocks footprint exists: tight plaza radius (no wide 20+ circle).
+        if (sharedNode.getPosition() != null && host != null && host.coordinateTransformer() != null) {
             net.minecraft.util.math.BlockPos nodeWorld = RoadVoxelRasterizer.toBlockPos(
                 sharedNode.getPosition(), pos.getY(), host.coordinateTransformer());
             double dx = pos.getX() - nodeWorld.getX();
             double dz = pos.getZ() - nodeWorld.getZ();
-            double localRadius = Math.max(
-                20.0,
-                sharedNode.getEffectivePlazaRadius(com.plot.plugin.road.RoadJunctionGeometry.DEFAULT_JUNCTION_RADIUS)
-                    + 12.0);
-            return !(dx * dx + dz * dz > localRadius * localRadius);
+            double tightRadius = sharedNode.getEffectivePlazaRadius(
+                com.plot.plugin.road.RoadJunctionGeometry.DEFAULT_JUNCTION_RADIUS) + 2.0;
+            return dx * dx + dz * dz <= tightRadius * tightRadius;
         }
         return true;
+    }
+
+    private static boolean isWithinJunctionEnvelope(
+            net.minecraft.util.math.BlockPos pos,
+            com.plot.plugin.road.pipeline.corridor.JunctionWorldFootprint footprint,
+            com.plot.plugin.road.pipeline.corridor.JunctionConstructionContext ctx) {
+        for (int dx = -2; dx <= 2; dx++) {
+            for (int dz = -2; dz <= 2; dz++) {
+                ColumnKey probe = new ColumnKey(pos.getX() + dx, pos.getZ() + dz);
+                if (footprint.paveColumns().contains(probe)
+                        || footprint.clearance().contains(probe)
+                        || ctx.protectedCavityColumns().contains(probe)
+                        || ctx.approachCavityColumns().contains(probe)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 }

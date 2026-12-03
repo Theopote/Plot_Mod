@@ -522,6 +522,7 @@ class Phase2534TunnelFacilityJointAcceptanceTest {
         assertFalse(result.expectedRoadSurfaces.isEmpty(), kind + " must place road pavement");
         var report = TunnelFinalVoxelValidator.validate(result, mountain);
         assertEquals(0, report.unclearedTunnelCavityCount(), kind + " cavity: " + report);
+        assertEquals(0, report.missingTunnelLiningCount(), kind + " TFC04 core + arm lining: " + report);
         assertEquals(0, report.floatingTunnelLightCount(), kind + " lights: " + report);
         // TFB06: verify interior junction cavity air AND fillet/junction lining solids actually exist inside radius <= 12.
         long interiorCavity = result.expectedTunnelCavity.stream()
@@ -682,20 +683,170 @@ class Phase2534TunnelFacilityJointAcceptanceTest {
             .count();
         assertTrue(tunnelLights > 0, "lower tunnel must actually place embedded lights");
 
-        // 2) Upper bridge deck and supports actually exist above lower tunnel.
+        // 2) Upper bridge deck and supports actually exist above lower tunnel in the SAME XZ crossing columns.
         assertFalse(result.bridgeBlocks.isEmpty(), "upper NS road must generate real bridge structure");
-        int maxTunnelCavityY = result.expectedTunnelCavity.stream().mapToInt(BlockPos::getY).max().orElse(0);
-        int maxUpperRoadY = result.expectedRoadSurfaces.values().stream()
-            .filter(ExpectedRoadSurface::isCarriageway)
-            .mapToInt(s -> s.position().getY())
-            .max().orElse(0);
-        assertTrue(maxUpperRoadY > maxTunnelCavityY,
-            "upper bridge pavement Y=" + maxUpperRoadY + " must sit above lower tunnel cavity Y=" + maxTunnelCavityY);
+        int crossingColumnsChecked = 0;
+        for (int x = -3; x <= 3; x++) {
+            for (int z = -3; z <= 3; z++) {
+                final int fx = x;
+                final int fz = z;
+                int colMaxCavityY = result.expectedTunnelCavity.stream()
+                    .filter(p -> p.getX() == fx && p.getZ() == fz)
+                    .mapToInt(BlockPos::getY).max().orElse(Integer.MIN_VALUE);
+                int colMinUpperBridgeY = result.bridgeBlocks.stream()
+                    .filter(p -> p.getX() == fx && p.getZ() == fz)
+                    .mapToInt(BlockPos::getY).min().orElse(Integer.MAX_VALUE);
+                if (colMaxCavityY != Integer.MIN_VALUE && colMinUpperBridgeY != Integer.MAX_VALUE) {
+                    crossingColumnsChecked++;
+                    assertTrue(colMinUpperBridgeY > colMaxCavityY,
+                        "TFC04: upper bridge at (" + fx + "," + fz + ") Y=" + colMinUpperBridgeY
+                            + " must stay strictly above lower tunnel cavity max Y=" + colMaxCavityY);
+                }
+            }
+        }
+        assertTrue(crossingColumnsChecked > 0,
+            "TFC04: crossing zone must contain overlapping XZ columns with both lower tunnel cavity and upper bridge");
 
-        // 3) Cavity, lining, lights, and acceptance clean.
+        // 3) TFC04 full gating: cavity, lining, lights, protective overburden, and FinalPlacementAcceptanceValidator.
         var report = TunnelFinalVoxelValidator.validate(result, ridgeOverLowerTunnel);
         assertEquals(0, report.unclearedTunnelCavityCount(), "joint grade-sep cavity: " + report);
+        assertEquals(0, report.missingTunnelLiningCount(), "TFC04 joint grade-sep missing lining: " + report);
         assertEquals(0, report.floatingTunnelLightCount(), "joint grade-sep lights: " + report);
+        assertFalse(FinalPlacementAcceptanceValidator.hasBlockingIssues(result),
+            "TFC04: real grade-separated tunnel + bridge must pass FinalPlacementAcceptanceValidator cleanly");
+        // Verify protective ridge overburden outside the upper bridge corridor (|x| >= 12, |z| <= 4) is untouched at Y=74.
+        for (int x = 12; x <= 18; x++) {
+            BlockPos coverPos = new BlockPos(x, 74, 0);
+            var rec = result.placementRecords.get(coverPos);
+            assertTrue(rec == null || !"minecraft:air".equals(rec.newBlockId),
+                "TFC04: protective ridge overburden must not be punched at " + coverPos);
+        }
+    }
+
+    @Test
+    void unrelatedCavityIntrudingIntoTunnelRoofLiningIsReportedInBothMergeOrders() {
+        // TFC01: independent road A's cavity air intrudes into independent tunnel B's roof lining.
+        // Regardless of merge order (A then B vs B then A), real conflict must NOT be silently erased or exempted.
+        BlockPos conflictPos = new BlockPos(15, 70, 0);
+        for (boolean cavityFirst : new boolean[] {true, false}) {
+            var roadA = new RoadGenerationResult(0);
+            roadA.edgeId = "edge-cavity-A";
+            roadA.recordExpectedTunnelCavity(conflictPos);
+            roadA.placementRecords.put(conflictPos, new BlockRecord(conflictPos, "minecraft:stone", "minecraft:air"));
+            roadA.placementLayers.put(conflictPos, RoadSolidLayer.TUNNEL);
+            roadA.placementMaterialPriorities.put(conflictPos, RoadSolidMaterialPriority.AIR);
+            roadA.placementClearancePurposes.put(conflictPos,
+                com.plot.plugin.road.pipeline.corridor.ClearancePurpose.TUNNEL_INTERIOR);
+
+            var tunnelB = new RoadGenerationResult(0);
+            tunnelB.edgeId = "edge-lining-B";
+            tunnelB.recordExpectedTunnelLining(conflictPos);
+            tunnelB.placementRecords.put(conflictPos,
+                new BlockRecord(conflictPos, "minecraft:stone", "minecraft:stone_bricks"));
+            tunnelB.placementLayers.put(conflictPos, RoadSolidLayer.TUNNEL);
+            tunnelB.placementMaterialPriorities.put(conflictPos, RoadSolidMaterialPriority.STRUCTURAL);
+
+            var aggregate = new RoadGenerationResult(0);
+            aggregate.sameTopologyScope = (p, a, b) -> a != null && a.equals(b);
+            if (cavityFirst) {
+                aggregate.mergeFrom(roadA);
+                aggregate.mergeFrom(tunnelB);
+            } else {
+                aggregate.mergeFrom(tunnelB);
+                aggregate.mergeFrom(roadA);
+            }
+
+            assertTrue(aggregate.expectedTunnelLining.contains(conflictPos),
+                "TFC01: unrelated cavity A must not erase tunnel B's lining expectation (cavityFirst=" + cavityFirst + ")");
+            assertTrue(aggregate.expectedTunnelCavity.contains(conflictPos),
+                "TFC01: unrelated lining B must not erase road A's cavity expectation (cavityFirst=" + cavityFirst + ")");
+            var report = TunnelFinalVoxelValidator.validate(aggregate, null);
+            assertTrue(report.missingTunnelLiningCount() >= 1 || report.unclearedTunnelCavityCount() >= 1,
+                "TFC01: validator must report real cavity/lining conflict in both merge orders (cavityFirst="
+                    + cavityFirst + "): " + report);
+        }
+    }
+
+    @Test
+    void sharedNodeDistantCollisionAndAutoGradeSeparationRespectActualScope() {
+        // TFC02: two roads sharing a node at (0,0) must NOT receive junction authorization for a distant
+        // 3D collision at (40, 66, 40) outside the actual JunctionConstructionContext footprint.
+        var network = new RoadNetwork();
+        var shared = network.createNode(new Vec2d(0, 0));
+        var endA = network.createNode(new Vec2d(50, 0));
+        var endB = network.createNode(new Vec2d(0, 50));
+        var roadA = network.createRoad("road-A");
+        var roadB = network.createRoad("road-B");
+        var edgeA = network.createEdge(shared.getId(), endA.getId(), List.of(shared.getPosition(), endA.getPosition()), roadA.getId());
+        var edgeB = network.createEdge(shared.getId(), endB.getId(), List.of(shared.getPosition(), endB.getPosition()), roadB.getId());
+
+        // Aggregate with empty junctionResults -> tight radius around (0,0) (~6 blocks).
+        var resA = new RoadGenerationResult(0);
+        resA.edgeId = edgeA.getId();
+        BlockPos distantPos = new BlockPos(40, 66, 40);
+        resA.recordExpectedTunnelCavity(distantPos);
+        resA.placementRecords.put(distantPos, new BlockRecord(distantPos, "minecraft:stone", "minecraft:air"));
+        resA.placementLayers.put(distantPos, RoadSolidLayer.TUNNEL);
+
+        var resB = new RoadGenerationResult(0);
+        resB.edgeId = edgeB.getId();
+        resB.recordExpectedRoadSurface(
+            new ExpectedRoadSurface(distantPos, "minecraft:gray_concrete", RoadSolidLayer.ROAD, edgeB.getId()));
+        resB.placementRecords.put(distantPos, new BlockRecord(distantPos, "minecraft:stone", "minecraft:gray_concrete"));
+        resB.placementLayers.put(distantPos, RoadSolidLayer.ROAD);
+
+        var config = RoadGoldenScenarioFactory.r01StraightFlat().config();
+        var generator = new RoadGenerator(config, IdentityCoordinateService.INSTANCE, BlockProjectionHandler.getInstance());
+        var aggregate = com.plot.plugin.road.pipeline.RoadGenerationResultAssembler.aggregateNetwork(
+            network, List.of(resA, resB), java.util.Map.of(), generator.pipelineHost(), false);
+
+        assertTrue(aggregate.expectedTunnelCavity.contains(distantPos),
+            "TFC02: distant collision at (40,66,40) must NOT inherit shared-node permit from (0,0)");
+        var distantReport = TunnelFinalVoxelValidator.validate(aggregate, null);
+        assertEquals(1, distantReport.unclearedTunnelCavityCount(),
+            "TFC02: distant collision between roads sharing a faraway node must be reported");
+
+        // AUTO grade separation at shared node (elevatedRoadId == null): even at (0,66,0) distinct roads
+        // must be treated as separate vertical levels, not at-grade peers.
+        shared.setGradeSeparated(true);
+        shared.setElevatedRoadId(null);
+        BlockPos centerPos = new BlockPos(0, 66, 0);
+        assertFalse(aggregate.sameTopologyScope.sharesLocalAtGradeScope(centerPos, edgeA.getId(), edgeB.getId()),
+            "TFC02: unpinned AUTO grade-separated node must not merge distinct roads as same-level peers");
+    }
+
+    @Test
+    void embeddedLightAuthorityBindsOwnerAndWinningPlacementOnly() {
+        // TFC03: 1) Production path binds real non-blank edgeId to EmbeddedTunnelLightDesign.
+        var scenario = straightMountainTunnel("P2534-tfc03-owner", 36, 86, 64, config -> {
+            TunnelStyle style = config.getTunnelStyle().copy();
+            style.setLightMount(TunnelLightMount.EMBEDDED);
+            style.setLightingMode(TunnelLightingMode.CEILING_BAND);
+            style.setLightSpacing(6);
+            style.setLightMaterial("minecraft:sea_lantern");
+            config.setTunnelStyle(style);
+        });
+        var prodResult = RoadGoldenHarness.run(scenario).preview().aggregate();
+        assertFalse(prodResult.embeddedTunnelLightDesigns.isEmpty());
+        for (var design : prodResult.embeddedTunnelLightDesigns.values()) {
+            assertFalse(design.ownerId().isBlank(),
+                "TFC03: production EmbeddedTunnelLightDesign must carry real source edgeId, got " + design);
+        }
+
+        // 2) Same light material from unrelated edge-A must NOT authorize substituting edge-B's lining.
+        BlockPos pos = new BlockPos(5, 69, 0);
+        var aggregate = new RoadGenerationResult(0);
+        aggregate.sameTopologyScope = (p, a, b) -> a != null && a.equals(b);
+        aggregate.edgeId = "edge-B";
+        aggregate.recordExpectedTunnelLining(pos);
+        aggregate.placementRecords.put(pos, new BlockRecord(pos, "minecraft:stone", "minecraft:sea_lantern"));
+        aggregate.placementLayers.put(pos, RoadSolidLayer.TUNNEL);
+        aggregate.placementMaterialPriorities.put(pos, RoadSolidMaterialPriority.DECORATIVE);
+        aggregate.recordEmbeddedTunnelLight(pos,
+            new EmbeddedTunnelLightDesign("edge-A", "minecraft:sea_lantern", "minecraft:stone_bricks"));
+        var crossOwnerReport = TunnelFinalVoxelValidator.validate(aggregate, null);
+        assertEquals(1, crossOwnerReport.missingTunnelLiningCount(),
+            "TFC03: embedded light owned by unrelated edge-A must not satisfy edge-B's lining expectation");
     }
 
     @Test

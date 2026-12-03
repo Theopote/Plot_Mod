@@ -125,7 +125,13 @@ public final class RoadVoxelRasterizer {
             result.recordExpectedTunnelLining(pos);
         }
         for (var entry : solids.embeddedTunnelLightDesigns().entrySet()) {
-            result.recordEmbeddedTunnelLight(entry.getKey(), entry.getValue());
+            var design = entry.getValue();
+            if (design != null && design.ownerId().isBlank()
+                    && result.edgeId != null && !result.edgeId.isBlank()) {
+                design = new com.plot.plugin.road.tunnel.EmbeddedTunnelLightDesign(
+                    result.edgeId, design.lightMaterial(), design.fallbackLiningMaterial());
+            }
+            result.recordEmbeddedTunnelLight(entry.getKey(), design);
         }
     }
 
@@ -293,6 +299,16 @@ public final class RoadVoxelRasterizer {
             result.revokeTunnelExpectationIfAuthorized(key, "", participantEdgeIds, false);
             result.revokeTunnelExpectationIfAuthorized(key, "", participantEdgeIds, true);
             return;
+        }
+        // TFC01/TFC04: when junction clearance air legitimately clears a participating arm's
+        // interior lining remnant (preserving vehicle headroom through junctions), revoke only
+        // participating-arm lining expectations via multi-owner authority — never unrelated tunnels.
+        if ("minecraft:air".equals(blockId)
+                && primitive.layer() == RoadSolidLayer.TUNNEL
+                && primitive.materialPriority() == RoadSolidMaterialPriority.CLEARANCE
+                && result.expectedTunnelLining.contains(pos)
+                && !protectedPlacements.contains(pos)) {
+            result.revokeTunnelExpectationIfAuthorized(pos, "", participantEdgeIds, false);
         }
         // A sloping upper deck can be below the node's nominal clearance plane.
         // Junction excavation must respect the actual road and bridge placements.

@@ -393,18 +393,101 @@ public class RoadGenerationResult {
     }
 
     /**
-     * 合并净空空气胜出后：登记洞腔并清除残留 lining 期望。
-     * 边坡开挖空气不登记洞腔（覆土保护路径另算）。
+     * TFC01: 合并净空空气胜出后，按多所有者机制精确撤销获授权的 lining 期望，
+     * 避免独立道路 A 的洞腔无条件抹除独立隧道 B 的顶衬期望。
      */
     public void adoptClearanceAsTunnelCavity(BlockPos pos, ClearancePurpose purpose) {
+        adoptClearanceAsTunnelCavity(pos, purpose, this.edgeId);
+    }
+
+    public void adoptClearanceAsTunnelCavity(BlockPos pos, ClearancePurpose purpose, String clearanceOwnerId) {
         if (pos == null) {
             return;
         }
+        BlockPos key = pos.toImmutable();
         // Construction cannot create or revoke tunnel design. Only a previously
         // planned cavity may supersede lining at this location.
-        if (purpose != ClearancePurpose.SLOPE_EXCAVATION && expectedTunnelCavity.contains(pos)) {
-            expectedTunnelLining.remove(pos.toImmutable());
+        if (purpose == ClearancePurpose.SLOPE_EXCAVATION || !expectedTunnelCavity.contains(key)) {
+            return;
         }
+        if (clearanceOwnerId != null && !clearanceOwnerId.isBlank()) {
+            revokeTunnelExpectationIfAuthorized(key, clearanceOwnerId, null, false);
+            return;
+        }
+        var cavityOwners = expectedTunnelCavityOwners.get(key);
+        if (cavityOwners == null || cavityOwners.isEmpty()) {
+            expectedTunnelLining.remove(key);
+            expectedTunnelLiningOwners.remove(key);
+            embeddedTunnelLightDesigns.remove(key);
+            return;
+        }
+        for (String owner : java.util.List.copyOf(cavityOwners)) {
+            revokeTunnelExpectationIfAuthorized(key, owner, null, false);
+        }
+    }
+
+    /**
+     * TFC01: 判断某位置的洞腔期望是否有权豁免该位置的衬砌缺失（要求全部现存衬砌 owner 均被洞腔 owner 授权）。
+     */
+    public boolean canCavitySupersedeLining(BlockPos pos) {
+        if (pos == null) {
+            return false;
+        }
+        BlockPos key = pos.toImmutable();
+        if (!expectedTunnelCavity.contains(key)) {
+            return false;
+        }
+        var liningOwners = expectedTunnelLiningOwners.get(key);
+        var cavityOwners = expectedTunnelCavityOwners.get(key);
+        if (liningOwners == null || liningOwners.isEmpty()
+                || cavityOwners == null || cavityOwners.isEmpty()) {
+            return true;
+        }
+        for (String liningOwner : liningOwners) {
+            boolean authorized = false;
+            for (String cavityOwner : cavityOwners) {
+                if (isSingleTunnelOwnerAuthorized(key, cavityOwner, null, liningOwner)) {
+                    authorized = true;
+                    break;
+                }
+            }
+            if (!authorized) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * TFC01: 判断某位置的衬砌期望是否有权占据该位置的洞腔（要求全部现存洞腔 owner 均被衬砌 owner 授权）。
+     */
+    public boolean canLiningOccupyCavity(BlockPos pos) {
+        if (pos == null) {
+            return false;
+        }
+        BlockPos key = pos.toImmutable();
+        if (!expectedTunnelLining.contains(key)) {
+            return false;
+        }
+        var cavityOwners = expectedTunnelCavityOwners.get(key);
+        var liningOwners = expectedTunnelLiningOwners.get(key);
+        if (cavityOwners == null || cavityOwners.isEmpty()
+                || liningOwners == null || liningOwners.isEmpty()) {
+            return true;
+        }
+        for (String cavityOwner : cavityOwners) {
+            boolean authorized = false;
+            for (String liningOwner : liningOwners) {
+                if (isSingleTunnelOwnerAuthorized(key, liningOwner, null, cavityOwner)) {
+                    authorized = true;
+                    break;
+                }
+            }
+            if (!authorized) {
+                return false;
+            }
+        }
+        return true;
     }
 
     public void recordPlacementIfAbsent(BlockPos pos, String previousBlockId, String newBlockId) {
@@ -556,13 +639,6 @@ public class RoadGenerationResult {
         expectedBridgeDeckSurfaces.addAll(source.expectedBridgeDeckSurfaces);
         expectedTunnelCavity.addAll(source.expectedTunnelCavity);
         expectedTunnelLining.addAll(source.expectedTunnelLining);
-        // TFB03: only carry forward embedded light designs whose lining expectation is still live.
-        for (var entry : source.embeddedTunnelLightDesigns.entrySet()) {
-            if (entry.getKey() != null && entry.getValue() != null
-                    && source.expectedTunnelLining.contains(entry.getKey())) {
-                embeddedTunnelLightDesigns.put(entry.getKey().toImmutable(), entry.getValue());
-            }
-        }
         for (var entry : source.junctionPlazaParticipantEdges.entrySet()) {
             recordJunctionPlazaParticipants(entry.getKey(), entry.getValue());
         }
@@ -672,7 +748,7 @@ public class RoadGenerationResult {
                     if (designedClearanceAuthorizesSurfaceRevoke(pos, incomingPurpose)) {
                         revokeSurfaceExpectation(pos);
                     }
-                    adoptClearanceAsTunnelCavity(pos, incomingPurpose);
+                    adoptClearanceAsTunnelCavity(pos, incomingPurpose, source.edgeId);
                 } else if (replaceWithSurface || replaceWithDeckSupport) {
                     // TFB02: 铺装/底板胜出时按多所有者精确撤销，仅移除获授权的声明，保留独立道路冲突。
                     ExpectedRoadSurface design = expectedRoadSurfaces.get(pos);
@@ -704,7 +780,7 @@ public class RoadGenerationResult {
                     if (designedClearanceAuthorizesSurfaceRevoke(pos, incomingPurpose)) {
                         revokeSurfaceExpectation(pos);
                     }
-                    adoptClearanceAsTunnelCavity(pos, incomingPurpose);
+                    adoptClearanceAsTunnelCavity(pos, incomingPurpose, source.edgeId);
                 } else if (layer != null && layer != RoadSolidLayer.TUNNEL) {
                     ExpectedRoadSurface design = expectedRoadSurfaces.get(pos);
                     if (design != null && design.isStructuralSurface()) {
@@ -720,6 +796,22 @@ public class RoadGenerationResult {
         }
         for (Map.Entry<BlockPos, Integer> entry : source.placementMaterialPriorities.entrySet()) {
             placementMaterialPriorities.putIfAbsent(entry.getKey(), entry.getValue());
+        }
+        // TFC03: bind embedded tunnel light design strictly to the winning placement record.
+        for (BlockPos adopted : adoptedPlacementFromSource) {
+            embeddedTunnelLightDesigns.remove(adopted);
+            var incomingLightDesign = source.embeddedTunnelLightDesigns.get(adopted);
+            if (incomingLightDesign != null
+                    && expectedTunnelLining.contains(adopted)
+                    && source.expectedTunnelLining.contains(adopted)) {
+                var bound = (incomingLightDesign.ownerId().isBlank() && source.edgeId != null && !source.edgeId.isBlank())
+                    ? new com.plot.plugin.road.tunnel.EmbeddedTunnelLightDesign(
+                        source.edgeId,
+                        incomingLightDesign.lightMaterial(),
+                        incomingLightDesign.fallbackLiningMaterial())
+                    : incomingLightDesign;
+                embeddedTunnelLightDesigns.put(adopted, bound);
+            }
         }
         scrubStaleOverlayAuthorizations(adoptedPlacementFromSource);
         scrubStaleOverlayAuthorizations(source.placementRecords.keySet());
