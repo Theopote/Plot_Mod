@@ -19,6 +19,7 @@ import java.util.Set;
  */
 final class RoadRailDesignAdjacency {
     private final Map<BlockPos, Set<BlockPos>> neighbors = new HashMap<>();
+    private final Set<BlockPos> authoredLandedPositions = new HashSet<>();
     private final Map<BlockPos, Set<Integer>> exactDesignRunsByPos = new HashMap<>();
     private final Map<BlockPos, Set<Integer>> exactDesignEndpointsByPos = new HashMap<>();
     private final List<List<BlockPos>> runs;
@@ -74,18 +75,25 @@ final class RoadRailDesignAdjacency {
         }
         for (int runIndex = 0; runIndex < runs.size(); runIndex++) {
             List<BlockPos> run = runs.get(runIndex);
-            if (run == null) {
+            if (run == null || run.isEmpty()) {
                 continue;
             }
+            BlockPos prev = resolveLanding(runIndex, run.getFirst());
+            if (prev != null) {
+                authoredLandedPositions.add(prev);
+            }
             for (int i = 1; i < run.size(); i++) {
-                BlockPos a = resolveLanding(runIndex, run.get(i - 1));
-                BlockPos b = resolveLanding(runIndex, run.get(i));
-                if (a == null || b == null || Math.abs(a.getY() - b.getY()) > 1
-                        || Math.abs(a.getX() - b.getX()) + Math.abs(a.getZ() - b.getZ()) != 1) {
-                    continue;
+                BlockPos curr = resolveLanding(runIndex, run.get(i));
+                if (curr != null) {
+                    authoredLandedPositions.add(curr);
                 }
-                neighbors.computeIfAbsent(a, ignored -> new HashSet<>()).add(b);
-                neighbors.computeIfAbsent(b, ignored -> new HashSet<>()).add(a);
+                if (prev != null && curr != null
+                        && Math.abs(prev.getY() - curr.getY()) <= 1
+                        && Math.abs(prev.getX() - curr.getX()) + Math.abs(prev.getZ() - curr.getZ()) == 1) {
+                    neighbors.computeIfAbsent(prev, ignored -> new HashSet<>()).add(curr);
+                    neighbors.computeIfAbsent(curr, ignored -> new HashSet<>()).add(prev);
+                }
+                prev = curr;
             }
         }
     }
@@ -95,10 +103,17 @@ final class RoadRailDesignAdjacency {
             return RoadRailPlacementPass.neighborsAt(pos, railCells);
         }
         Set<BlockPos> designed = neighbors.get(pos);
-        // Junction turnout / continuation rails not listed in edge expectedRailRuns fall back
-        // to physical rail neighbors so they still resolve shapes and do not appear as orphans.
         if (designed == null || designed.isEmpty()) {
-            return RoadRailPlacementPass.neighborsAt(pos, railCells);
+            // RFB02: Only explicitly authorized junction rails not listed in edge expectedRailRuns
+            // may fall back to physical neighbors. Broken design runs and unauthorized extra rails
+            // stay isolated so independent railways are never force-connected and defects surface.
+            if (!authoredLandedPositions.contains(pos)
+                    && result != null
+                    && result.authorizedJunctionRails != null
+                    && result.authorizedJunctionRails.contains(pos)) {
+                return RoadRailPlacementPass.neighborsAt(pos, railCells);
+            }
+            return new RoadRailShapeResolver.RailNeighbors(false, false, false, false, 0, 0, 0, 0);
         }
         int[] elevations = new int[4];
         boolean[] present = new boolean[4];
@@ -146,11 +161,16 @@ final class RoadRailDesignAdjacency {
     }
 
     /**
-     * Two consecutive edges meeting at a sloped degree-2 vertex can have endpoints at the same XZ
-     * column differing by 1 block in design Y before bed reconciliation; allow them to join at the
-     * single reconciled endpoint rail while still blocking mid-run / stacked-railway borrowing.
+     * RFB01: Two consecutive edges meeting at a shared at-grade topology node can have endpoints
+     * at the same XZ column differing by 1 block in design Y before bed reconciliation.
+     * Require explicit topological authority ({@link RoadGenerationResult#sameTopologyScope}
+     * on distinct edge IDs) — never allow mere spatial coincidence of independent railways,
+     * grade-separated levels, non-adjacent same-road edges, or same-edge RAIL-NONE-RAIL splits.
      */
     private boolean isSharedEndpointJoin(BlockPos exact, BlockPos candidate, int runIndex) {
+        if (result == null || result.sameTopologyScope == null) {
+            return false;
+        }
         if (runIndex < 0 || runIndex >= runs.size()) {
             return false;
         }
@@ -162,17 +182,34 @@ final class RoadRailDesignAdjacency {
         if (!isOwnEndpoint) {
             return false;
         }
+        String ownEdgeId = result.expectedRailRunEdgeId(runIndex);
+        if (ownEdgeId.isBlank()) {
+            return false;
+        }
         Set<Integer> owners = exactDesignRunsByPos.get(candidate);
         Set<Integer> endpointOwners = exactDesignEndpointsByPos.get(candidate);
         if (owners == null || endpointOwners == null) {
             return false;
         }
+        boolean matchedOtherEdge = false;
         for (int owner : owners) {
-            if (owner != runIndex && !endpointOwners.contains(owner)) {
+            if (owner == runIndex) {
+                continue;
+            }
+            if (!endpointOwners.contains(owner)) {
                 return false;
             }
+            String otherEdgeId = result.expectedRailRunEdgeId(owner);
+            if (otherEdgeId.isBlank() || ownEdgeId.equals(otherEdgeId)) {
+                // Fail-closed on unattributed runs or same-edge RAIL-NONE-RAIL splits.
+                return false;
+            }
+            if (!result.sameTopologyScope.sharesLocalAtGradeScope(candidate.down(), ownEdgeId, otherEdgeId)) {
+                return false;
+            }
+            matchedOtherEdge = true;
         }
-        return true;
+        return matchedOtherEdge;
     }
 
     private boolean isClaimedExactByOtherRun(BlockPos candidate, int runIndex) {

@@ -187,10 +187,40 @@ public class RoadGenerationResult {
      */
     public final java.util.List<java.util.List<BlockPos>> expectedRailRuns = new java.util.ArrayList<>();
     /**
+     * RFB01: 与 {@link #expectedRailRuns} 按索引对齐的来源边 ID（空字符串表示未绑定边）。
+     */
+    public final java.util.List<String> expectedRailRunEdgeIds = new java.util.ArrayList<>();
+    /**
+     * RFB02/RFB03: 路口标线/道岔显式授权的铁轨世界格集合（区分合法路口道岔与无设计依据的额外铁轨）。
+     */
+    public final java.util.Set<BlockPos> authorizedJunctionRails = new java.util.LinkedHashSet<>();
+    /**
      * 可选：生成阶段写入的期望贯通轴线（世界 BlockPos → {@link com.plot.plugin.road.pipeline.marking.RoadRailShapeResolver.AxisHint}）。
      */
     public final Map<BlockPos, com.plot.plugin.road.pipeline.marking.RoadRailShapeResolver.AxisHint> railAxisHints =
         new LinkedHashMap<>();
+
+    public void addExpectedRailRun(java.util.List<BlockPos> run, String ownerEdgeId) {
+        if (run == null || run.isEmpty()) {
+            return;
+        }
+        // Keep parallel list aligned even if a caller previously appended directly to expectedRailRuns.
+        while (expectedRailRunEdgeIds.size() < expectedRailRuns.size()) {
+            expectedRailRunEdgeIds.add(edgeId != null ? edgeId : "");
+        }
+        expectedRailRuns.add(java.util.List.copyOf(run));
+        expectedRailRunEdgeIds.add(ownerEdgeId != null ? ownerEdgeId : "");
+    }
+
+    public String expectedRailRunEdgeId(int runIndex) {
+        if (runIndex >= 0 && runIndex < expectedRailRunEdgeIds.size()) {
+            String id = expectedRailRunEdgeIds.get(runIndex);
+            if (id != null && !id.isBlank()) {
+                return id;
+            }
+        }
+        return "";
+    }
 
     public RoadGenerationResult(double pathLength) {
         this.pathLength = pathLength;
@@ -851,7 +881,20 @@ public class RoadGenerationResult {
         railRunBreakCount += source.railRunBreakCount;
         railExpectedRunBreakCount += source.railExpectedRunBreakCount;
         if (source.expectedRailRuns != null && !source.expectedRailRuns.isEmpty()) {
-            expectedRailRuns.addAll(source.expectedRailRuns);
+            while (expectedRailRunEdgeIds.size() < expectedRailRuns.size()) {
+                expectedRailRunEdgeIds.add(edgeId != null ? edgeId : "");
+            }
+            for (int i = 0; i < source.expectedRailRuns.size(); i++) {
+                java.util.List<BlockPos> run = source.expectedRailRuns.get(i);
+                String runOwner = i < source.expectedRailRunEdgeIds.size()
+                    ? source.expectedRailRunEdgeIds.get(i)
+                    : (source.edgeId != null ? source.edgeId : "");
+                expectedRailRuns.add(run);
+                expectedRailRunEdgeIds.add(runOwner != null ? runOwner : "");
+            }
+        }
+        if (source.authorizedJunctionRails != null && !source.authorizedJunctionRails.isEmpty()) {
+            authorizedJunctionRails.addAll(source.authorizedJunctionRails);
         }
         railAxisHints.putAll(source.railAxisHints);
         pathLength += source.pathLength;

@@ -171,12 +171,31 @@ public final class TunnelFinalVoxelValidator {
         }
         if (layer == RoadSolidLayer.MARKING
                 && RoadRailShapeResolver.isRailBlockId(record.newBlockId)) {
-            // RFA05: A rail seated directly on this tunnel's own carriageway floor is a legal
-            // cavity-floor facility; floating or cross-road rails remain cavity obstructions.
-            ExpectedRoadSurface bed = expectedRoadSurfaceAt(result, pos.down());
-            return bed != null
-                && bed.isCarriageway()
-                && result.canSurfaceSupersedeTunnelExpectation(pos, bed.roadId(), true);
+            // RFB03: A rail inside a tunnel cavity is authorized ONLY when ALL three hold:
+            // 1) It has real railway design authority (authorized junction rail or expectedRailRuns);
+            // 2) Directly underneath (pos.down()) is an expected carriageway surface backed by
+            //    an actual solid/authorized-overlay bed record;
+            // 3) Both the bed and the rail's design source are compatible with this cavity's owners.
+            BlockPos bedPos = pos.down();
+            ExpectedRoadSurface bed = expectedRoadSurfaceAt(result, bedPos);
+            if (bed == null || !bed.isCarriageway()) {
+                return false;
+            }
+            if (!result.canSurfaceSupersedeTunnelExpectation(pos, bed.roadId(), true)) {
+                return false;
+            }
+            BlockRecord bedRecord = result.placementRecords.get(bedPos);
+            if (bedRecord == null || "minecraft:air".equals(bedRecord.newBlockId)) {
+                return false;
+            }
+            RoadSolidLayer bedLayer = result.placementLayers.get(bedPos);
+            boolean validBedBlock = bed.materialId().equals(bedRecord.newBlockId)
+                || FinalPlacementAcceptanceValidator.isAuthorizedSurfaceOverlay(
+                    result, bedPos, bedLayer, bed.layer(), bedRecord.newBlockId);
+            if (!validBedBlock) {
+                return false;
+            }
+            return hasAuthorizedRailDesignForCavity(result, pos);
         }
         if (layer == RoadSolidLayer.ROAD
                 || layer == RoadSolidLayer.SIDEWALK
@@ -213,6 +232,45 @@ public final class TunnelFinalVoxelValidator {
             && surface.isStructuralSurface()
             && !RoadPavementSupportMaterials.isNonLoadBearingId(record.newBlockId)
             && !RoadRailShapeResolver.isRailBlockId(record.newBlockId);
+    }
+
+    private static boolean hasAuthorizedRailDesignForCavity(RoadGenerationResult result, BlockPos pos) {
+        if (result == null || pos == null) {
+            return false;
+        }
+        BlockPos key = pos.toImmutable();
+        if (result.authorizedJunctionRails != null && result.authorizedJunctionRails.contains(key)) {
+            return result.canSurfaceSupersedeTunnelExpectation(key, "", true);
+        }
+        if (result.expectedRailRuns == null || result.expectedRailRuns.isEmpty()) {
+            return false;
+        }
+        for (int runIndex = 0; runIndex < result.expectedRailRuns.size(); runIndex++) {
+            List<BlockPos> run = result.expectedRailRuns.get(runIndex);
+            if (run == null || run.isEmpty()) {
+                continue;
+            }
+            boolean matchesPos = false;
+            for (BlockPos designPos : run) {
+                if (designPos == null) {
+                    continue;
+                }
+                if (designPos.getX() == key.getX()
+                        && designPos.getZ() == key.getZ()
+                        && Math.abs(designPos.getY() - key.getY()) <= 1) {
+                    matchesPos = true;
+                    break;
+                }
+            }
+            if (!matchesPos) {
+                continue;
+            }
+            String railOwner = result.expectedRailRunEdgeId(runIndex);
+            if (railOwner.isBlank() || result.canSurfaceSupersedeTunnelExpectation(key, railOwner, true)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static ExpectedRoadSurface expectedRoadSurfaceAt(RoadGenerationResult result, BlockPos pos) {

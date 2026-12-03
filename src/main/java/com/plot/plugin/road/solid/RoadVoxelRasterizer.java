@@ -317,13 +317,18 @@ public final class RoadVoxelRasterizer {
                     || primitive.layer() == RoadSolidLayer.TUNNEL
                     || primitive.layer() == RoadSolidLayer.SUBGRADE
                     || primitive.layer() == RoadSolidLayer.BRIDGE)) return;
-        result.recordPlacementByLayerPriority(
+        boolean placed = result.recordPlacementByLayerPriority(
             pos,
             projectionHandler.getBlockIdAt(pos),
             blockId,
             primitive.layer(),
             primitive.materialPriority(),
             primitive.clearancePurpose(), primitive.overlayAuthorization());
+        if (placed
+                && primitive.layer() == RoadSolidLayer.MARKING
+                && com.plot.plugin.road.pipeline.marking.RoadRailShapeResolver.isRailBlockId(blockId)) {
+            result.authorizedJunctionRails.add(pos.toImmutable());
+        }
     }
 
     private static boolean isJunctionPlazaSurface(RoadSolidLayer layer) {

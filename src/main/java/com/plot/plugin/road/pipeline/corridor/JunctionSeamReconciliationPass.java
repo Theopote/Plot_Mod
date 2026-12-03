@@ -597,11 +597,12 @@ public final class JunctionSeamReconciliationPass {
                 continue;
             }
             RoadSolidLayer layer = aggregate.placementLayers.get(pos);
-            // RFA05: A rail seated directly on targetY (pos.y == targetY + 1) is an authorized
-            // track on top of the reconciled junction roadbed, not stacked leftover pavement.
+            // RFA05/RFB03: Preserve a rail seated directly on targetY (pos.y == targetY + 1)
+            // ONLY when backed by explicit junction rail or expectedRailRuns design authority.
             if (pos.getY() == targetY + 1
                     && layer == RoadSolidLayer.MARKING
-                    && com.plot.plugin.road.pipeline.marking.RoadRailShapeResolver.isRailBlockId(record.newBlockId)) {
+                    && com.plot.plugin.road.pipeline.marking.RoadRailShapeResolver.isRailBlockId(record.newBlockId)
+                    && isAuthorizedRailAt(aggregate, pos)) {
                 continue;
             }
             if (isStackedPavementLayer(layer)) {
@@ -614,6 +615,33 @@ public final class JunctionSeamReconciliationPass {
             stripped.add(pos.toImmutable());
         }
         return stripped;
+    }
+
+    private static boolean isAuthorizedRailAt(RoadGenerationResult aggregate, BlockPos pos) {
+        if (aggregate == null || pos == null) {
+            return false;
+        }
+        BlockPos key = pos.toImmutable();
+        if (aggregate.authorizedJunctionRails != null && aggregate.authorizedJunctionRails.contains(key)) {
+            return true;
+        }
+        if (aggregate.expectedRailRuns == null) {
+            return false;
+        }
+        for (List<BlockPos> run : aggregate.expectedRailRuns) {
+            if (run == null) {
+                continue;
+            }
+            for (BlockPos designPos : run) {
+                if (designPos != null
+                        && designPos.getX() == key.getX()
+                        && designPos.getZ() == key.getZ()
+                        && Math.abs(designPos.getY() - key.getY()) <= 1) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     static boolean isStackedLeftoverLayer(RoadSolidLayer layer) {

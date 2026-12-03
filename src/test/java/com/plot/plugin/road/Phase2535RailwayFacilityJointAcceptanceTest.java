@@ -286,7 +286,7 @@ class Phase2535RailwayFacilityJointAcceptanceTest {
         assertEquals(railMap(straightFwd), railMap(straightRev), "Straight forward/reverse rails must match");
         assertEquals(sleeperMap(straightFwd), sleeperMap(straightRev), "Straight forward/reverse sleepers must match");
 
-        // 45-degree diagonal: rails match voxel-for-voxel; sleepers stay strictly on ROAD with matching count.
+        // 45-degree diagonal: both rails and sleepers match voxel-for-voxel (RFB06).
         RoadGenerationResult diagFwd = buildSingleEdgeRail(
             config, new Vec2d(0, 0), new Vec2d(16, 16), false);
         RoadGenerationResult diagRev = buildSingleEdgeRail(
@@ -295,13 +295,32 @@ class Phase2535RailwayFacilityJointAcceptanceTest {
         Map<BlockPos, String> fwdSleepers = sleeperMap(diagFwd);
         Map<BlockPos, String> revSleepers = sleeperMap(diagRev);
         assertFalse(fwdSleepers.isEmpty());
-        assertTrue(Math.abs(fwdSleepers.size() - revSleepers.size()) <= 3,
-            "Diagonal forward/reverse sleeper count should stay within rounding tolerance: "
-                + fwdSleepers.size() + " vs " + revSleepers.size());
+        assertEquals(fwdSleepers, revSleepers,
+            "RFB06: Diagonal forward/reverse sleepers must match voxel-for-voxel");
         for (BlockPos pos : revSleepers.keySet()) {
             ExpectedRoadSurface host = diagRev.expectedRoadSurfaces.get(pos);
             assertNotNull(host);
             assertEquals(RoadSolidLayer.ROAD, host.layer(), "Reverse-edge sleeper must stay on ROAD at " + pos);
+        }
+
+        // Sloped straight edge (RFB06): vertical profile step indices depend on profile pass direction
+        // (out of scope to alter), while sleeper XZ column sets match 100% identically and every sleeper
+        // seats on its own ROAD surface elevation.
+        RoadGenerationResult slopedFwd = buildSingleEdgeRail(
+            config, new Vec2d(0, 0), new Vec2d(20, 0), 64.0, 66.0, false);
+        RoadGenerationResult slopedRev = buildSingleEdgeRail(
+            config, new Vec2d(0, 0), new Vec2d(20, 0), 64.0, 66.0, true);
+        var slopedFwdSleeperCols = sleeperMap(slopedFwd).keySet().stream()
+            .map(p -> p.getX() + "," + p.getZ()).collect(java.util.stream.Collectors.toSet());
+        var slopedRevSleeperCols = sleeperMap(slopedRev).keySet().stream()
+            .map(p -> p.getX() + "," + p.getZ()).collect(java.util.stream.Collectors.toSet());
+        assertFalse(slopedFwdSleeperCols.isEmpty());
+        assertEquals(slopedFwdSleeperCols, slopedRevSleeperCols,
+            "RFB06: Sloped forward/reverse sleeper XZ columns must match identically");
+        for (BlockPos pos : sleeperMap(slopedRev).keySet()) {
+            ExpectedRoadSurface host = slopedRev.expectedRoadSurfaces.get(pos);
+            assertNotNull(host, "Sloped reverse sleeper must sit on expected road surface at " + pos);
+            assertEquals(RoadSolidLayer.ROAD, host.layer());
         }
     }
 
@@ -371,6 +390,7 @@ class Phase2535RailwayFacilityJointAcceptanceTest {
         cross.createEdge(c.getId(), s.getId(), List.of(c.getPosition(), s.getPosition()), rNS.getId());
 
         RoadGenerationResult crossRes = runNetwork(cross, config, new FlatTerrainSampler(64));
+        Map<BlockPos, String> crossRails = railMap(crossRes);
         assertTrue(crossRes.railBlockCount >= 75, "cross rails=" + crossRes.railBlockCount);
         assertNotNull(crossRes.placementRecords.get(new BlockPos(0, 65, 0)));
         assertTrue(RoadRailShapeResolver.isRailBlockId(
@@ -378,10 +398,35 @@ class Phase2535RailwayFacilityJointAcceptanceTest {
             "Center crossing voxel (0,65,0) must carry a rail (through-track priority)");
         assertEquals(0, crossRes.railOrphanCount);
         assertEquals(0, crossRes.railUnsupportedCount);
-        // Decorative 4-way crossing: one through-axis owns (0,65,0), perpendicular arms terminate cleanly at ±1.
-        assertTrue(crossRes.railExpectedRunBreakCount <= 2,
-            "At most the 2 perpendicular crossing arms may terminate at the single through-track center cell");
         assertFalse(FinalPlacementAcceptanceValidator.hasBlockingIssues(crossRes));
+        // RFB05: Explicitly verify the winning through-track is continuous end-to-end and
+        // both perpendicular arms are continuous up to ±1 from the crossing center.
+        String centerSpec = crossRails.get(new BlockPos(0, 65, 0));
+        boolean nsThrough = centerSpec != null && centerSpec.contains("north_south");
+        if (nsThrough) {
+            assertTrue(isRailPathConnected(crossRails, new BlockPos(0, 65, -20), new BlockPos(0, 65, 20)),
+                "RFB05: NS through-track must be continuous from z=-20 to z=20");
+            assertTrue(isRailPathConnected(crossRails, new BlockPos(-20, 65, 0), new BlockPos(-1, 65, 0)),
+                "RFB05: West branch must be continuous up to (-1,65,0)");
+            assertTrue(isRailPathConnected(crossRails, new BlockPos(1, 65, 0), new BlockPos(20, 65, 0)),
+                "RFB05: East branch must be continuous from (1,65,0) to (20,65,0)");
+        } else {
+            assertTrue(isRailPathConnected(crossRails, new BlockPos(-20, 65, 0), new BlockPos(20, 65, 0)),
+                "RFB05: EW through-track must be continuous from x=-20 to x=20");
+            assertTrue(isRailPathConnected(crossRails, new BlockPos(0, 65, -20), new BlockPos(0, 65, -1)),
+                "RFB05: North branch must be continuous up to (0,65,-1)");
+            assertTrue(isRailPathConnected(crossRails, new BlockPos(0, 65, 1), new BlockPos(0, 65, 20)),
+                "RFB05: South branch must be continuous from (0,65,1) to (0,65,20)");
+        }
+        // RFB05 negative mutation: deleting a single valid through-track rail must trigger a new break.
+        int baselineCrossBreaks = crossRes.railExpectedRunBreakCount;
+        BlockPos victim = nsThrough ? new BlockPos(0, 65, 10) : new BlockPos(10, 65, 0);
+        crossRes.placementRecords.remove(victim);
+        crossRes.placementLayers.remove(victim);
+        var mutatedCrossReport = RoadRailConnectivityValidator.validate(crossRes);
+        assertEquals(baselineCrossBreaks + 1, mutatedCrossReport.expectedRunBreaks(),
+            "RFB05: Deleting a main through-track rail must increase expectedRunBreaks");
+        assertTrue(mutatedCrossReport.hasIssues());
 
         // 2) T + 45-degree skew junction
         RoadNetwork skewT = new RoadNetwork();
@@ -403,13 +448,28 @@ class Phase2535RailwayFacilityJointAcceptanceTest {
         skewT.createEdge(tc.getId(), tne.getId(), List.of(tc.getPosition(), tne.getPosition()), branch.getId());
 
         RoadGenerationResult skewRes = runNetwork(skewT, config, new FlatTerrainSampler(64));
+        Map<BlockPos, String> skewRails = railMap(skewRes);
         assertTrue(skewRes.railBlockCount >= 55, "skew T rails=" + skewRes.railBlockCount);
         assertEquals(0, skewRes.railOrphanCount);
         assertEquals(0, skewRes.railUnsupportedCount);
-        // Decorative 3-way skew T: main through-track is continuous; branch arm terminates at center cell.
-        assertTrue(skewRes.railExpectedRunBreakCount <= 1,
-            "At most the 1 branch arm may terminate at the through-track center cell");
         assertFalse(FinalPlacementAcceptanceValidator.hasBlockingIssues(skewRes));
+        // RFB05: Main EW through-track must be continuous end-to-end; branch continuous into junction plaza.
+        assertTrue(isRailPathConnected(skewRails, new BlockPos(-20, 65, 0), new BlockPos(20, 65, 0)),
+            "RFB05: Skew T main EW through-track must be continuous from x=-20 to x=20");
+        boolean branchReachesJunction = skewRails.keySet().stream()
+            .filter(p -> p.getZ() >= 1 && p.getZ() <= 6 && p.getX() >= 1 && p.getX() <= 6)
+            .anyMatch(nearJunction -> isRailPathConnected(skewRails, new BlockPos(16, 65, 16), nearJunction));
+        assertTrue(branchReachesJunction,
+            "RFB05: Skew T branch must be continuous from (16,65,16) into the junction approach");
+        // RFB05 negative mutation: deleting a main through-track rail must be diagnosed.
+        int baselineSkewBreaks = skewRes.railExpectedRunBreakCount;
+        BlockPos skewVictim = new BlockPos(-10, 65, 0);
+        skewRes.placementRecords.remove(skewVictim);
+        skewRes.placementLayers.remove(skewVictim);
+        var mutatedSkewReport = RoadRailConnectivityValidator.validate(skewRes);
+        assertEquals(baselineSkewBreaks + 1, mutatedSkewReport.expectedRunBreaks(),
+            "RFB05: Deleting a skew T main through-track rail must increase expectedRunBreaks");
+        assertTrue(mutatedSkewReport.hasIssues());
     }
 
     @Test
@@ -624,6 +684,277 @@ class Phase2535RailwayFacilityJointAcceptanceTest {
     }
 
     // -------------------------------------------------------------------------
+    // RFB01–RFB04: Final Closure Regression Tests
+    // -------------------------------------------------------------------------
+
+    @Test
+    void rfb01SharedEndpointJoinRequiresRealAtGradeTopology() {
+        // 1) Topologically independent edges whose endpoints overlap at the same XZ column (Y±1)
+        //    must NOT be allowed to borrow each other's endpoint rail.
+        RoadGenerationResult indep = new RoadGenerationResult(0);
+        indep.sameTopologyScope = (pos, edgeA, edgeB) -> false;
+        for (int x = 0; x <= 3; x++) {
+            indep.recordExpectedRoadSurface(new ExpectedRoadSurface(
+                new BlockPos(x, 64, 0), "minecraft:stone", RoadSolidLayer.ROAD, "edge-A"));
+            place(indep, x, 64, 0, "minecraft:stone");
+            if (x < 3) {
+                place(indep, x, 65, 0, "minecraft:rail");
+            }
+        }
+        for (int x = 3; x <= 6; x++) {
+            indep.recordExpectedRoadSurface(new ExpectedRoadSurface(
+                new BlockPos(x, 65, 0), "minecraft:stone", RoadSolidLayer.ROAD, "edge-B"));
+            place(indep, x, 65, 0, "minecraft:stone");
+            place(indep, x, 66, 0, "minecraft:rail");
+        }
+        indep.addExpectedRailRun(List.of(
+            new BlockPos(0, 65, 0), new BlockPos(1, 65, 0), new BlockPos(2, 65, 0), new BlockPos(3, 65, 0)),
+            "edge-A");
+        indep.addExpectedRailRun(List.of(
+            new BlockPos(3, 66, 0), new BlockPos(4, 66, 0), new BlockPos(5, 66, 0), new BlockPos(6, 66, 0)),
+            "edge-B");
+
+        RoadRailPlacementPass.apply(indep, true);
+        var indepReport = RoadRailConnectivityValidator.validate(indep);
+        assertEquals(1, indepReport.expectedRunBreaks(),
+            "RFB01: Topologically independent overlapping endpoints must NOT join via Y±1");
+        assertTrue(indepReport.hasIssues());
+
+        // 2) Same-edge RAIL-NONE-RAIL split endpoints must NOT join even if sameTopologyScope allows same edge.
+        RoadGenerationResult sameEdge = new RoadGenerationResult(0);
+        sameEdge.sameTopologyScope = (pos, edgeA, edgeB) -> edgeA.equals(edgeB);
+        for (int x = 0; x <= 3; x++) {
+            sameEdge.recordExpectedRoadSurface(new ExpectedRoadSurface(
+                new BlockPos(x, 64, 0), "minecraft:stone", RoadSolidLayer.ROAD, "edge-same"));
+            place(sameEdge, x, 64, 0, "minecraft:stone");
+            if (x < 3) {
+                place(sameEdge, x, 65, 0, "minecraft:rail");
+            }
+        }
+        for (int x = 3; x <= 6; x++) {
+            sameEdge.recordExpectedRoadSurface(new ExpectedRoadSurface(
+                new BlockPos(x, 65, 0), "minecraft:stone", RoadSolidLayer.ROAD, "edge-same"));
+            place(sameEdge, x, 65, 0, "minecraft:stone");
+            place(sameEdge, x, 66, 0, "minecraft:rail");
+        }
+        sameEdge.addExpectedRailRun(List.of(
+            new BlockPos(0, 65, 0), new BlockPos(1, 65, 0), new BlockPos(2, 65, 0), new BlockPos(3, 65, 0)),
+            "edge-same");
+        sameEdge.addExpectedRailRun(List.of(
+            new BlockPos(3, 66, 0), new BlockPos(4, 66, 0), new BlockPos(5, 66, 0), new BlockPos(6, 66, 0)),
+            "edge-same");
+        RoadRailPlacementPass.apply(sameEdge, true);
+        var sameEdgeReport = RoadRailConnectivityValidator.validate(sameEdge);
+        assertEquals(1, sameEdgeReport.expectedRunBreaks(),
+            "RFB01: Same-edge split endpoints must NOT join via shared-endpoint remap");
+
+        // 3) Legitimate consecutive edges sharing an at-grade topology node DO join cleanly.
+        RoadGenerationResult validJoin = new RoadGenerationResult(0);
+        validJoin.sameTopologyScope = (pos, edgeA, edgeB) ->
+            ("edge-1".equals(edgeA) && "edge-2".equals(edgeB))
+                || ("edge-2".equals(edgeA) && "edge-1".equals(edgeB));
+        for (int x = 0; x <= 3; x++) {
+            validJoin.recordExpectedRoadSurface(new ExpectedRoadSurface(
+                new BlockPos(x, 64, 0), "minecraft:stone", RoadSolidLayer.ROAD, "edge-1"));
+            place(validJoin, x, 64, 0, "minecraft:stone");
+            if (x < 3) {
+                place(validJoin, x, 65, 0, "minecraft:rail");
+            }
+        }
+        for (int x = 3; x <= 6; x++) {
+            validJoin.recordExpectedRoadSurface(new ExpectedRoadSurface(
+                new BlockPos(x, 65, 0), "minecraft:stone", RoadSolidLayer.ROAD, "edge-2"));
+            place(validJoin, x, 65, 0, "minecraft:stone");
+            place(validJoin, x, 66, 0, "minecraft:rail");
+        }
+        validJoin.addExpectedRailRun(List.of(
+            new BlockPos(0, 65, 0), new BlockPos(1, 65, 0), new BlockPos(2, 65, 0), new BlockPos(3, 65, 0)),
+            "edge-1");
+        validJoin.addExpectedRailRun(List.of(
+            new BlockPos(3, 66, 0), new BlockPos(4, 66, 0), new BlockPos(5, 66, 0), new BlockPos(6, 66, 0)),
+            "edge-2");
+        RoadRailPlacementPass.apply(validJoin, true);
+        var validReport = RoadRailConnectivityValidator.validate(validJoin);
+        assertEquals(0, validReport.expectedRunBreaks(),
+            "RFB01: Legitimate consecutive edges sharing a local at-grade node must join cleanly");
+        assertEquals(1, validReport.componentCount());
+        assertFalse(validReport.hasIssues());
+    }
+
+    @Test
+    void rfb02PhysicalFallbackScopingSeparatesAuthorizedJunctionsFromBrokenAndUnauthorizedRails() {
+        // 1) Adjacent independent railways separated by 1 block (z=0 and z=1) must stay disjoint.
+        RoadGenerationResult parallel = new RoadGenerationResult(0);
+        for (int x = 0; x <= 4; x++) {
+            place(parallel, x, 64, 0, "minecraft:stone");
+            place(parallel, x, 65, 0, "minecraft:rail");
+            place(parallel, x, 64, 1, "minecraft:stone");
+            place(parallel, x, 65, 1, "minecraft:rail");
+        }
+        parallel.addExpectedRailRun(List.of(
+            new BlockPos(0, 65, 0), new BlockPos(1, 65, 0), new BlockPos(2, 65, 0),
+            new BlockPos(3, 65, 0), new BlockPos(4, 65, 0)), "e1");
+        parallel.addExpectedRailRun(List.of(
+            new BlockPos(0, 65, 1), new BlockPos(1, 65, 1), new BlockPos(2, 65, 1),
+            new BlockPos(3, 65, 1), new BlockPos(4, 65, 1)), "e2");
+        RoadRailPlacementPass.apply(parallel, true);
+        var parallelReport = RoadRailConnectivityValidator.validate(parallel);
+        assertEquals(2, parallelReport.componentCount(),
+            "RFB02: Side-by-side independent railways must not be forcibly connected");
+        assertEquals(0, parallelReport.expectedRunBreaks());
+        assertFalse(parallelReport.hasIssues());
+
+        // 2) Broken design run whose surviving cell sits next to another railway must NOT fall back
+        //    to physical neighbors — must surface as orphan + expectedRunBreak.
+        RoadGenerationResult broken = new RoadGenerationResult(0);
+        for (int x = 0; x <= 3; x++) {
+            place(broken, x, 64, 0, "minecraft:stone");
+            place(broken, x, 65, 0, "minecraft:rail");
+        }
+        place(broken, 1, 64, 1, "minecraft:stone");
+        place(broken, 1, 65, 1, "minecraft:rail"); // Surviving cell of a broken 3-cell run next to z=0!
+        broken.addExpectedRailRun(List.of(
+            new BlockPos(0, 65, 0), new BlockPos(1, 65, 0), new BlockPos(2, 65, 0), new BlockPos(3, 65, 0)), "e1");
+        broken.addExpectedRailRun(List.of(
+            new BlockPos(0, 65, 1), new BlockPos(1, 65, 1), new BlockPos(2, 65, 1)), "e2");
+        RoadRailPlacementPass.apply(broken, true);
+        var brokenReport = RoadRailConnectivityValidator.validate(broken);
+        assertEquals(1, brokenReport.orphanRails(),
+            "RFB02: Broken design cell must NOT borrow adjacent railway via physical fallback");
+        assertEquals(1, brokenReport.expectedRunBreaks());
+        assertTrue(brokenReport.hasIssues());
+
+        // 3) Unauthorized extra rail adjacent to a designed railway must NOT connect via physical fallback.
+        RoadGenerationResult extra = new RoadGenerationResult(0);
+        for (int x = 0; x <= 3; x++) {
+            place(extra, x, 64, 0, "minecraft:stone");
+            place(extra, x, 65, 0, "minecraft:rail");
+        }
+        place(extra, 1, 64, 1, "minecraft:stone");
+        place(extra, 1, 65, 1, "minecraft:rail"); // Unauthorized stray rail (not in expectedRailRuns or authorizedJunctionRails)
+        extra.addExpectedRailRun(List.of(
+            new BlockPos(0, 65, 0), new BlockPos(1, 65, 0), new BlockPos(2, 65, 0), new BlockPos(3, 65, 0)), "e1");
+        RoadRailPlacementPass.apply(extra, true);
+        var extraReport = RoadRailConnectivityValidator.validate(extra);
+        assertEquals(1, extraReport.orphanRails(),
+            "RFB02: Unauthorized extra rail must NOT fall back to physical neighbors");
+        assertTrue(extraReport.hasIssues());
+    }
+
+    @Test
+    void rfb03TunnelCavityRailAuthorizationRejectsUndesignedBadBedAndCrossRoadIntrusions() {
+        BlockPos cavityPos = new BlockPos(10, 65, 0);
+        BlockPos bedPos = cavityPos.down();
+
+        // 1) Undesigned rail (no expectedRailRuns, no authorizedJunctionRails) on a non-railway tunnel floor.
+        RoadGenerationResult undesigned = new RoadGenerationResult(0);
+        undesigned.edgeId = "tunnel-edge";
+        undesigned.recordExpectedTunnelCavity(cavityPos);
+        undesigned.recordExpectedRoadSurface(new ExpectedRoadSurface(
+            bedPos, "minecraft:stone", RoadSolidLayer.ROAD, "tunnel-edge"));
+        undesigned.recordPlacementOverride(bedPos, "minecraft:stone", "minecraft:stone");
+        undesigned.placementLayers.put(bedPos, RoadSolidLayer.ROAD);
+        undesigned.recordPlacementOverride(cavityPos, "minecraft:air", "minecraft:rail[shape=east_west]");
+        undesigned.placementLayers.put(cavityPos, RoadSolidLayer.MARKING);
+        var undesignedReport = com.plot.plugin.road.pipeline.corridor.TunnelFinalVoxelValidator.validate(undesigned, null);
+        assertEquals(1, undesignedReport.unclearedTunnelCavityCount(),
+            "RFB03: Rail without design run or junction authority must NOT be exempted inside tunnel cavity");
+
+        // 2) Designed rail with missing/air bed underneath must be rejected.
+        RoadGenerationResult badBed = new RoadGenerationResult(0);
+        badBed.edgeId = "tunnel-edge";
+        badBed.recordExpectedTunnelCavity(cavityPos);
+        badBed.recordExpectedRoadSurface(new ExpectedRoadSurface(
+            bedPos, "minecraft:stone", RoadSolidLayer.ROAD, "tunnel-edge"));
+        badBed.recordPlacementOverride(bedPos, "minecraft:stone", "minecraft:air");
+        badBed.placementLayers.put(bedPos, RoadSolidLayer.TUNNEL);
+        badBed.recordPlacementOverride(cavityPos, "minecraft:air", "minecraft:rail[shape=east_west]");
+        badBed.placementLayers.put(cavityPos, RoadSolidLayer.MARKING);
+        badBed.addExpectedRailRun(List.of(cavityPos), "tunnel-edge");
+        var badBedReport = com.plot.plugin.road.pipeline.corridor.TunnelFinalVoxelValidator.validate(badBed, null);
+        assertEquals(1, badBedReport.unclearedTunnelCavityCount(),
+            "RFB03: Rail over air/missing bed must NOT be exempted inside tunnel cavity");
+
+        // 3) Cross-road railway intruding into an independent tunnel's cavity in BOTH merge orders.
+        for (boolean tunnelFirst : new boolean[]{true, false}) {
+            RoadGenerationResult tunnelEdge = new RoadGenerationResult(0);
+            tunnelEdge.edgeId = "tunnel-A";
+            tunnelEdge.recordExpectedTunnelCavity(cavityPos);
+            tunnelEdge.recordExpectedRoadSurface(new ExpectedRoadSurface(
+                bedPos, "minecraft:stone", RoadSolidLayer.ROAD, "tunnel-A"));
+            tunnelEdge.recordPlacementOverride(bedPos, "minecraft:stone", "minecraft:stone");
+            tunnelEdge.placementLayers.put(bedPos, RoadSolidLayer.ROAD);
+            tunnelEdge.recordPlacementOverride(cavityPos, "minecraft:stone", "minecraft:air");
+            tunnelEdge.placementLayers.put(cavityPos, RoadSolidLayer.TUNNEL);
+
+            RoadGenerationResult railEdge = new RoadGenerationResult(0);
+            railEdge.edgeId = "rail-B";
+            railEdge.recordPlacementOverride(cavityPos, "minecraft:air", "minecraft:rail[shape=east_west]");
+            railEdge.placementLayers.put(cavityPos, RoadSolidLayer.MARKING);
+            railEdge.addExpectedRailRun(List.of(cavityPos), "rail-B");
+
+            RoadGenerationResult agg = new RoadGenerationResult(0);
+            agg.sameTopologyScope = (p, a, b) -> a.equals(b);
+            if (tunnelFirst) {
+                agg.mergeFrom(tunnelEdge);
+                agg.mergeFrom(railEdge);
+            } else {
+                agg.mergeFrom(railEdge);
+                agg.mergeFrom(tunnelEdge);
+            }
+            var report = com.plot.plugin.road.pipeline.corridor.TunnelFinalVoxelValidator.validate(agg, null);
+            assertEquals(1, report.unclearedTunnelCavityCount(),
+                "RFB03: Cross-road rail intrusion must be reported regardless of merge order (tunnelFirst=" + tunnelFirst + ")");
+        }
+    }
+
+    @Test
+    void rfb04UShapedSelfApproachingPathRespectsLocalRailIntervalWithoutCrossLegHijack() {
+        RoadNetwork network = new RoadNetwork();
+        Road uRoad = network.createRoad("u-turn-rail");
+        uRoad.setWidth(3);
+        uRoad.setIncludeSidewalk(false);
+        uRoad.setCenterLineStyle(CenterLineStyle.RAIL);
+        uRoad.setMarkingMaterial("minecraft:rail");
+
+        RoadCrossSection railSection = uRoad.getCrossSection().copy();
+        railSection.getMarkings().setCenterLineStyle(CenterLineStyle.RAIL);
+        railSection.getMarkings().setMaterial("minecraft:rail");
+        RoadCrossSection plainSection = uRoad.getCrossSection().copy();
+        plainSection.getMarkings().setCenterLineStyle(CenterLineStyle.NONE);
+        plainSection.getMarkings().setLaneDividers(false);
+
+        RoadNode start = network.createNode(new Vec2d(0, 0));
+        RoadNode end = network.createNode(new Vec2d(0, 6));
+        start.setManualElevation(64.0, ManualElevationOrigin.USER);
+        end.setManualElevation(64.0, ManualElevationOrigin.USER);
+        uRoad.setDesignEntryNodeId(start.getId());
+        // Outbound leg (0,0)->(20,0) is RAIL; turn (20,0)->(20,6) and nearby return leg (20,6)->(0,6) are NONE.
+        uRoad.setVariableCrossSections(new RoadVariableCrossSections(List.of(
+            StationCrossSection.at(0.0, railSection),
+            StationCrossSection.at(18.0, plainSection)), VariableCrossSectionTransitionMode.STEP));
+        network.createEdge(
+            start.getId(), end.getId(),
+            List.of(new Vec2d(0, 0), new Vec2d(20, 0), new Vec2d(20, 6), new Vec2d(0, 6)),
+            uRoad.getId());
+
+        RoadGenerationResult result = runNetwork(network, baseConfig("rfb04-u-turn"), new FlatTerrainSampler(64));
+        Map<BlockPos, String> rails = railMap(result);
+        Map<BlockPos, String> sleepers = sleeperMap(result);
+
+        assertTrue(rails.keySet().stream().anyMatch(p -> p.getZ() == 0 && p.getX() >= 2 && p.getX() <= 16),
+            "Outbound RAIL leg must place rails");
+        assertTrue(rails.keySet().stream().noneMatch(p -> p.getZ() >= 4),
+            "RFB04: Return NONE leg must NOT receive rails via cross-leg nearest-segment projection");
+        assertTrue(sleepers.keySet().stream().noneMatch(p -> p.getZ() >= 4),
+            "RFB04: Return NONE leg must NOT receive sleepers via cross-leg projection");
+        assertEquals(0, result.railExpectedRunBreakCount);
+        assertEquals(0, result.railUnsupportedCount);
+        assertEquals(0, result.railShapeDiscontinuityCount);
+        assertFalse(FinalPlacementAcceptanceValidator.hasBlockingIssues(result));
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
 
@@ -654,6 +985,11 @@ class Phase2535RailwayFacilityJointAcceptanceTest {
 
     private static RoadGenerationResult buildSingleEdgeRail(
             RoadSystemConfig config, Vec2d start, Vec2d end, boolean reversedStorage) {
+        return buildSingleEdgeRail(config, start, end, 64.0, 64.0, reversedStorage);
+    }
+
+    private static RoadGenerationResult buildSingleEdgeRail(
+            RoadSystemConfig config, Vec2d start, Vec2d end, double startY, double endY, boolean reversedStorage) {
         RoadNetwork network = new RoadNetwork();
         Road road = network.createRoad("rev-rail");
         road.setWidth(5);
@@ -663,14 +999,49 @@ class Phase2535RailwayFacilityJointAcceptanceTest {
         road.setMarkingMaterial("minecraft:rail");
         RoadNode a = network.createNode(start);
         RoadNode b = network.createNode(end);
-        a.setManualElevation(64.0, ManualElevationOrigin.USER);
-        b.setManualElevation(64.0, ManualElevationOrigin.USER);
+        a.setManualElevation(startY, ManualElevationOrigin.USER);
+        b.setManualElevation(endY, ManualElevationOrigin.USER);
         road.setDesignEntryNodeId(a.getId());
         RoadEdge edge = reversedStorage
             ? network.createEdge(b.getId(), a.getId(), List.of(end, start), road.getId())
             : network.createEdge(a.getId(), b.getId(), List.of(start, end), road.getId());
         assertNotNull(edge);
         return runNetwork(network, config, new FlatTerrainSampler(64));
+    }
+
+    private static boolean isRailPathConnected(Map<BlockPos, String> rails, BlockPos start, BlockPos goal) {
+        if (!rails.containsKey(start) || !rails.containsKey(goal)) {
+            return false;
+        }
+        java.util.Queue<BlockPos> queue = new java.util.ArrayDeque<>();
+        java.util.Set<BlockPos> visited = new java.util.HashSet<>();
+        queue.add(start);
+        visited.add(start);
+        while (!queue.isEmpty()) {
+            BlockPos cur = queue.poll();
+            if (cur.equals(goal)) {
+                return true;
+            }
+            String shape = rails.get(cur);
+            for (RoadRailShapeResolver.Cardinal dir : RoadRailShapeResolver.Cardinal.values()) {
+                for (int dy = -1; dy <= 1; dy++) {
+                    BlockPos next = switch (dir) {
+                        case NORTH -> new BlockPos(cur.getX(), cur.getY() + dy, cur.getZ() - 1);
+                        case SOUTH -> new BlockPos(cur.getX(), cur.getY() + dy, cur.getZ() + 1);
+                        case EAST -> new BlockPos(cur.getX() + 1, cur.getY() + dy, cur.getZ());
+                        case WEST -> new BlockPos(cur.getX() - 1, cur.getY() + dy, cur.getZ());
+                    };
+                    if (visited.contains(next) || !rails.containsKey(next)) {
+                        continue;
+                    }
+                    if (RoadRailShapeResolver.mutuallyConnected(shape, dir, rails.get(next), dy)) {
+                        visited.add(next);
+                        queue.add(next);
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     private static RoadGenerationResult runNetwork(

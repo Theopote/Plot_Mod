@@ -243,6 +243,9 @@ public final class RoadRailGameTest {
             .aggregate();
 
         test.assertTrue(!result.expectedRailRuns.isEmpty(), Text.literal("Expected rail runs must be recorded"));
+        test.assertTrue(!result.bridgeBlocks.isEmpty(), Text.literal("Valley crossing must generate real bridge structure"));
+        test.assertTrue(!result.expectedBridgeDeckSurfaces.isEmpty(),
+            Text.literal("Valley crossing must record expected bridge deck surfaces"));
         test.assertTrue(result.railBlockCount >= 20, Text.literal("Expected >=20 rails, got " + result.railBlockCount));
         test.assertTrue(result.railExpectedRunBreakCount == 0,
             Text.literal("Expected 0 run breaks, got " + result.railExpectedRunBreakCount
@@ -284,6 +287,17 @@ public final class RoadRailGameTest {
                 test.assertTrue(test.getBlockState(sleeper).isOf(Blocks.OAK_PLANKS),
                     Text.literal("Sleeper missing at " + sleeper));
             }
+            // Verify real bridge deck over the valley (x in [20..26]) supports the railway in world.
+            int bridgeDeckVerified = 0;
+            for (int x = 20; x <= 26; x++) {
+                BlockPos railOverValley = new BlockPos(x, 7, 8);
+                test.assertTrue(test.getBlockState(railOverValley).isOf(Blocks.RAIL),
+                    Text.literal("Bridge rail missing over valley at " + railOverValley));
+                test.assertTrue(!test.getBlockState(railOverValley.down()).isAir(),
+                    Text.literal("Bridge deck missing under rail at " + railOverValley.down()));
+                bridgeDeckVerified++;
+            }
+            test.assertTrue(bridgeDeckVerified == 7, Text.literal("Expected 7 valley bridge deck cells"));
             test.assertTrue(shapeMatches == rails.size(),
                 Text.literal("All pipeline rail shapes must match world state: " + shapeMatches + "/" + rails.size()));
             test.complete();
