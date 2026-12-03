@@ -70,7 +70,7 @@ public final class RoadJunctionMarkingGenerator {
 
     /**
      * Production entry: always-strict pavement evidence (MKC01).
-     * Order: surface index → stop → crosswalk → continued → arrows (MKC06).
+     * Order: surface index → railway → stop → crosswalk → continued → arrows.
      */
     public void generateJunctionMarkings(
             JunctionBlocks blocks,
@@ -119,8 +119,7 @@ public final class RoadJunctionMarkingGenerator {
                 pos, primitive.layer(), material, "junction:" + node.getId(),
                 com.plot.plugin.road.solid.RoadSolidLayer.ROAD, "", permitted);
         });
-        generateStopLines(blocks, node, network, edges, junctionY, surfaceIndex);
-        generateMarkings(blocks, node, network, edges, junctionPolygon, junctionY, surfaceIndex);
+        generateMarkings(blocks, node, network, edges, junctionPolygon, junctionY, surfaceIndex, true);
     }
 
     /**
@@ -136,7 +135,7 @@ public final class RoadJunctionMarkingGenerator {
             int junctionY) {
         MarkingSurfaceIndex surfaceIndex = MarkingSurfaceIndex.build(
             blocks, generator, null, edges, false);
-        generateMarkings(blocks, node, network, edges, junctionPolygon, junctionY, surfaceIndex);
+        generateMarkings(blocks, node, network, edges, junctionPolygon, junctionY, surfaceIndex, false);
     }
 
     private void generateMarkings(
@@ -146,7 +145,8 @@ public final class RoadJunctionMarkingGenerator {
             List<RoadEdge> edges,
             List<Vec2d> junctionPolygon,
             int junctionY,
-            MarkingSurfaceIndex surfaceIndex) {
+            MarkingSurfaceIndex surfaceIndex,
+            boolean includeStops) {
         if (blocks == null || node == null || network == null || edges == null || edges.isEmpty()) {
             return;
         }
@@ -171,16 +171,6 @@ public final class RoadJunctionMarkingGenerator {
 
         List<ApproachGeometry> approaches = buildApproachGeometries(node, edges, network);
         List<ApproachGeometry> railApproaches = new ArrayList<>();
-        // MKC06: full BlockPos occupancy (stacked decks are distinct).
-        Set<BlockPos> reservedVoxels = new HashSet<>();
-        for (var primitive : blocks.getSolids().primitives()) {
-            if (primitive != null && primitive.layer() == RoadSolidLayer.MARKING) {
-                reservedVoxels.add(generator.toBlockPos(primitive.planPoint(), primitive.elevation()));
-            }
-        }
-
-        // MKC06/07: stop already stamped; then crosswalk → continued → arrows.
-        // Stable edge-id order so approach list permutation cannot change conflicts.
         List<ApproachGeometry> highwayApproaches = new ArrayList<>();
         Map<String, ApproachSampleContext> sampleContexts = new HashMap<>();
         for (ApproachGeometry approach : approaches) {
@@ -202,6 +192,12 @@ public final class RoadJunctionMarkingGenerator {
                     network, scale, sampleContexts.get(edge.getId()), index);
             }
             highwayApproaches.add(approach);
+        }
+        placeRailwayTurnoutMarkers(
+            blocks, node, network, center, junctionY, junctionRadius, railApproaches, scale, index);
+        Set<BlockPos> reservedVoxels = markingOccupancy(blocks);
+        if (includeStops) {
+            generateStopLines(blocks, node, network, edges, junctionY, index, reservedVoxels);
         }
         highwayApproaches.sort(Comparator.comparing(
             a -> a.edge().getId() != null ? a.edge().getId() : "",
@@ -233,10 +229,18 @@ public final class RoadJunctionMarkingGenerator {
             TurnOptions turns = resolveTurnOptions(approach, approaches);
             generateTurnArrows(
                 blocks, network, approach.edge(), node.getId(), approach.outward(), markingOrbit,
-                junctionY, turns, scale, index, reservedVoxels, sampleContexts.get(approach.edge().getId()));
+                junctionY, turns, scale, index, reservedVoxels, sampleContexts.get(approach.edge().getId()), edges);
         }
-        placeRailwayTurnoutMarkers(
-            blocks, node, network, center, junctionY, junctionRadius, railApproaches, scale, index);
+    }
+
+    private Set<BlockPos> markingOccupancy(JunctionBlocks blocks) {
+        Set<BlockPos> occupied = new HashSet<>();
+        for (var primitive : blocks.getSolids().primitives()) {
+            if (primitive.layer() == RoadSolidLayer.MARKING) {
+                occupied.add(generator.toBlockPos(primitive.planPoint(), primitive.elevation()));
+            }
+        }
+        return occupied;
     }
 
     /**
@@ -308,6 +312,9 @@ public final class RoadJunctionMarkingGenerator {
             extractInwardApproach(armA, node.getId(), network, junctionRadius), csA, scale, ctxA);
         List<Vec2d> offsetB = offsetContinuousRailPath(
             extractInwardApproach(armB, node.getId(), network, junctionRadius), csB, scale, ctxB);
+        if (offsetA.size() < 2 || offsetB.size() < 2) {
+            return;
+        }
         Vec2d join = throughJoinPoint(offsetA, offsetB, center);
         // RLB01: through path follows offset rail trajectories, then world-space ortho.
         List<Vec2d> throughPath = densifyOrthogonal(
@@ -403,6 +410,9 @@ public final class RoadJunctionMarkingGenerator {
             extractInwardApproach(armA, node.getId(), network, junctionRadius), csA, scale, ctxA);
         List<Vec2d> offsetB = offsetContinuousRailPath(
             extractInwardApproach(armB, node.getId(), network, junctionRadius), csB, scale, ctxB);
+        if (offsetA.size() < 2 || offsetB.size() < 2) {
+            return;
+        }
         Vec2d join = throughJoinPoint(offsetA, offsetB, center);
         List<Vec2d> throughPath = densifyOrthogonal(
             RoadRailwayTurnout.densifyThroughPath(offsetA, offsetB, join, scale), scale);
@@ -581,20 +591,6 @@ public final class RoadJunctionMarkingGenerator {
         ApproachSampleContext ctx = sampleContext != null
             ? sampleContext
             : ApproachSampleContext.build(network, edge, nodeId, junctionRadius, unitsPerBlock, generator);
-        if (ctx != null) {
-            var samples = densifyPolyline(outward, unitsPerBlock);
-            double along = 0.0;
-            for (int i = 1; i < samples.size(); i++) {
-                along += samples.get(i - 1).distance(samples.get(i));
-                if (ctx.sample(along).crossSection().centerLineStyle != CenterLineStyle.RAIL) {
-                    outward = samples.subList(0, i);
-                    break;
-                }
-            }
-        }
-        if (outward.size() < 2) {
-            return;
-        }
         List<Vec2d> inward = new ArrayList<>(outward);
         Collections.reverse(inward);
         generateContinuedRails(
@@ -767,13 +763,18 @@ public final class RoadJunctionMarkingGenerator {
             }
             int bedY = bed.map(MarkingSurface::y).orElse(junctionY);
             String placedRail = railMaterialForPathIndex(path, i, railId);
-            Vec2d sleeperLateral = designApproachLateral(inward, sampleContext, 0.0);
+            var local = sampleContext != null ? sampleContext.sample(sampleContext.stationOf(point)) : null;
+            Vec2d sleeperLateral = local != null ? local.pavementLeftNormal()
+                : designApproachLateral(inward, null, 0.0);
             for (int lat = -RoadMarkingGenerator.RAIL_SLEEPER_HALF_WIDTH;
                  lat <= RoadMarkingGenerator.RAIL_SLEEPER_HALF_WIDTH;
                  lat++) {
                 Vec2d sleeperPoint = lat == 0
                     ? point
                     : point.add(sleeperLateral.multiply(lat * scale));
+                if (sampleContext != null && !sampleContext.isRailVoxel(sleeperPoint)) {
+                    continue;
+                }
                 Optional<MarkingSurface> sleeperBed = surfaceIndex != null
                     ? surfaceIndex.find(
                         worldColumn(sleeperPoint), SurfaceRule.ROAD_ONLY, bedY, ownerEdgeId)
@@ -830,22 +831,26 @@ public final class RoadJunctionMarkingGenerator {
         if (dense.size() < 2) {
             return dense;
         }
-        int railCol = railColumn(crossSection);
-        double total = 0.0;
-        for (int i = 1; i < dense.size(); i++) {
-            total += dense.get(i - 1).distance(dense.get(i));
-        }
         List<Vec2d> offset = new ArrayList<>(dense.size());
-        double fromStart = 0.0;
-        for (int i = 0; i < dense.size(); i++) {
-            if (i > 0) {
-                fromStart += dense.get(i - 1).distance(dense.get(i));
+        double along = 0.0;
+        for (int i = dense.size() - 1; i >= 0; i--) {
+            if (i < dense.size() - 1) {
+                along += dense.get(i).distance(dense.get(i + 1));
             }
-            // inward is far→near node; alongFromNode decreases toward the far end.
-            double alongFromNode = Math.max(0.0, total - fromStart);
-            Vec2d lateral = designApproachLateral(dense, sampleContext, alongFromNode);
-            offset.add(dense.get(i).add(lateral.multiply(railCol * scale)));
+            var sample = sampleContext != null ? sampleContext.sample(along) : null;
+            var local = sample != null ? sample.crossSection() : crossSection;
+            if (local.centerLineStyle != CenterLineStyle.RAIL) {
+                break;
+            }
+            Vec2d lateral = sample != null ? sample.pavementLeftNormal()
+                : designApproachLateral(dense, null, along);
+            var point = dense.get(i).add(lateral.multiply(railColumn(local) * scale));
+            if (sampleContext != null && !sampleContext.isRailVoxel(point)) {
+                break;
+            }
+            offset.add(point);
         }
+        Collections.reverse(offset);
         return offset;
     }
 
@@ -917,6 +922,9 @@ public final class RoadJunctionMarkingGenerator {
             int maxLat = roadMax + outerTravel;
             for (int lateral = minLat; lateral <= maxLat; lateral++) {
                 Vec2d point = sample.center().add(sample.pavementLeftNormal().multiply(lateral * scale));
+                if (!sampleContext.containsFacilityVoxel(point)) {
+                    continue;
+                }
                 Optional<MarkingSurface> surface = surfaceIndex.find(
                     worldColumn(point), SurfaceRule.CROSSWALK_TRAVEL, junctionY, edge.getId());
                 int y = surface.map(MarkingSurface::y).orElse(junctionY);
@@ -944,13 +952,14 @@ public final class RoadJunctionMarkingGenerator {
             double unitsPerBlock,
             MarkingSurfaceIndex surfaceIndex,
             Set<BlockPos> reservedVoxels,
-            ApproachSampleContext sampleContext) {
+            ApproachSampleContext sampleContext,
+            List<RoadEdge> participants) {
         double scale = unitsPerBlock > 1e-9 ? unitsPerBlock : 1.0;
         var node = network.getNode(nodeId);
-        double stop = stopLineAlong(network, node, edge, markingOrbit, scale);
+        double stop = stopLineAlong(network, node, edge, markingOrbit, scale, participants);
         double arrowAlong = Math.max(markingOrbit * ARROW_OUTSET_RATIO,
             stop > markingOrbit * STOP_LINE_INSET_RATIO
-                && node.getStopLines().resolve(node.getDegree() >= 3) ? stop + 3.0 * scale : 0.0);
+                && node.getStopLines().resolve(participants.size() >= 3) ? stop + 3.0 * scale : 0.0);
         ApproachStation sample = sampleContext != null ? sampleContext.sampleFacility(arrowAlong) : null;
         if (sample == null || sample.crossSection().centerLineStyle == CenterLineStyle.RAIL) {
             return;
@@ -1011,7 +1020,8 @@ public final class RoadJunctionMarkingGenerator {
                     int y = surface.map(MarkingSurface::y).orElse(junctionY);
                     BlockPos voxel = generator.toBlockPos(point, y);
                     thisArrow.add(voxel);
-                    if (reservedVoxels.contains(voxel) || glyphVoxels.contains(voxel)) {
+                    if (!sampleContext.containsFacilityVoxel(point)
+                            || reservedVoxels.contains(voxel) || glyphVoxels.contains(voxel)) {
                         fits = false;
                         break;
                     }
@@ -1103,7 +1113,7 @@ public final class RoadJunctionMarkingGenerator {
             int junctionY) {
         generateStopLines(
             blocks, node, network, edges, junctionY,
-            MarkingSurfaceIndex.build(blocks, generator, null, edges, false));
+            MarkingSurfaceIndex.build(blocks, generator, null, edges, false), markingOccupancy(blocks));
     }
 
     private void generateStopLines(
@@ -1112,7 +1122,8 @@ public final class RoadJunctionMarkingGenerator {
             RoadNetwork network,
             List<RoadEdge> edges,
             int junctionY,
-            MarkingSurfaceIndex surfaceIndex) {
+            MarkingSurfaceIndex surfaceIndex,
+            Set<BlockPos> occupied) {
         // 默认三岔及以上自动铺停止线；不再依赖道路是否开启中线标线
         if (!node.getStopLines().resolve(edges != null && edges.size() >= 3)) {
             return;
@@ -1138,7 +1149,7 @@ public final class RoadJunctionMarkingGenerator {
                 e -> e.getId() != null ? e.getId() : "",
                 String::compareTo));
             for (RoadEdge edge : ordered) {
-                double alongOrbit = stopLineAlong(network, node, edge, markingOrbit, scale);
+                double alongOrbit = stopLineAlong(network, node, edge, markingOrbit, scale, edges);
                 ApproachSampleContext ctx = ApproachSampleContext.build(
                     network, edge, node.getId(), junctionRadius, scale, generator);
                 ApproachStation sample = ctx != null ? ctx.sampleFacility(alongOrbit) : null;
@@ -1153,24 +1164,27 @@ public final class RoadJunctionMarkingGenerator {
                 int maxLat = RoadDimensionUtils.maxLateralOffset(crossSection.carriagewayWidth);
                 Vec2d leftNormal = sample.pavementLeftNormal();
                 for (int lateral = minLat; lateral <= maxLat; lateral++) {
-                    addMarking(
-                        blocks,
-                        sample.center().add(leftNormal.multiply(lateral * scale)),
-                        junctionY,
-                        null,
-                        SurfaceRule.ROAD_ONLY,
-                        index,
-                        edge.getId());
+                    Vec2d point = sample.center().add(leftNormal.multiply(lateral * scale));
+                    if (!ctx.containsFacilityVoxel(point)) {
+                        continue;
+                    }
+                    int y = index.find(worldColumn(point), SurfaceRule.ROAD_ONLY, junctionY, edge.getId())
+                        .map(MarkingSurface::y).orElse(junctionY);
+                    var pos = generator.toBlockPos(point, y);
+                    if (!occupied.contains(pos) && addMarking(
+                            blocks, point, junctionY, null, SurfaceRule.ROAD_ONLY, index, edge.getId())) {
+                        occupied.add(pos);
+                    }
                 }
             }
         }
     }
 
-    private double stopLineAlong(RoadNetwork network, RoadNode node, RoadEdge edge, double orbit, double scale) {
+    private double stopLineAlong(RoadNetwork network, RoadNode node, RoadEdge edge, double orbit, double scale, List<RoadEdge> participants) {
         boolean autoCrosswalk = RoadModelUtils.resolveCrossSectionAtNode(
             network, edge, node.getId(), generator.getConfig()).includeSidewalk;
-        if (!autoCrosswalk && node.getDegree() >= 3) {
-            autoCrosswalk = node.getConnectedEdgeIds().stream().map(network::getEdge)
+        if (!autoCrosswalk && participants.size() >= 3) {
+            autoCrosswalk = participants.stream()
                 .anyMatch(arm -> arm != null && RoadModelUtils.resolveCrossSectionAtNode(
                     network, arm, node.getId(), generator.getConfig()).includeSidewalk);
         }
@@ -1326,6 +1340,7 @@ public final class RoadJunctionMarkingGenerator {
         private final RoadNetwork network;
         private final RoadEdge edge;
         private final String nodeId;
+        private final com.plot.api.world.WorldProjectionSnapshot projection;
         private final RoadGenerator generator;
         private final double scale;
         private final List<Vec2d> outward;
@@ -1348,6 +1363,8 @@ public final class RoadJunctionMarkingGenerator {
             this.network = network;
             this.edge = edge;
             this.nodeId = nodeId;
+            var coordinates = generator.coordinateTransformer();
+            this.projection = coordinates != null ? coordinates.captureProjection() : null;
             this.generator = generator;
             this.scale = scale;
             this.outward = outward;
@@ -1398,14 +1415,52 @@ public final class RoadJunctionMarkingGenerator {
             return outward;
         }
 
-        ApproachStation sampleFacility(double alongFromNode) {
+        private boolean sharedWithJunction() {
             String oppositeId = nodeId.equals(edge.getStartNodeId()) ? edge.getEndNodeId() : edge.getStartNodeId();
             RoadNode opposite = network.getNode(oppositeId);
-            boolean sharedWithJunction = opposite != null && (opposite.getDegree() >= 3
-                || opposite.getStopLines().resolve(false) || opposite.getCrosswalks().resolve(false)
-                || opposite.getTurnArrows().resolve(false));
-            double end = sharedWithJunction ? totalLength / 2 - scale : totalLength;
+            return opposite != null && (opposite.getDegree() >= 3 || opposite.getStopLines().resolve(false)
+                || opposite.getCrosswalks().resolve(false) || opposite.getTurnArrows().resolve(false));
+        }
+
+        ApproachStation sampleFacility(double alongFromNode) {
+            double end = sharedWithJunction() ? totalLength / 2 - scale : totalLength;
             return alongFromNode >= 0 && alongFromNode <= end ? sample(alongFromNode) : null;
+        }
+
+        boolean containsFacilityVoxel(Vec2d point) {
+            return !sharedWithJunction() || stationOf(voxelCenter(point)) < totalLength / 2;
+        }
+
+        boolean isRailVoxel(Vec2d point) {
+            return sample(stationOf(voxelCenter(point))).crossSection().centerLineStyle == CenterLineStyle.RAIL;
+        }
+
+        private Vec2d voxelCenter(Vec2d point) {
+            if (projection == null || !projection.isValid()) {
+                return point;
+            }
+            var voxel = generator.toBlockPos(point, 0);
+            return projection.toCanvas(new Vec2d(voxel.getX(), voxel.getZ()));
+        }
+
+        double stationOf(Vec2d point) {
+            double closest = Double.POSITIVE_INFINITY;
+            double station = 0.0;
+            for (int i = 1; i < outward.size(); i++) {
+                var start = outward.get(i - 1);
+                var delta = outward.get(i).subtract(start);
+                double lengthSquared = delta.lengthSquared();
+                if (lengthSquared <= 1e-12) {
+                    continue;
+                }
+                double t = Math.clamp(point.subtract(start).dot(delta) / lengthSquared, 0.0, 1.0);
+                double distance = point.distanceSquared(start.add(delta.multiply(t)));
+                if (distance < closest) {
+                    closest = distance;
+                    station = cumulative[i - 1] + t * (cumulative[i] - cumulative[i - 1]);
+                }
+            }
+            return station;
         }
 
         ApproachStation sample(double alongFromNode) {

@@ -51,6 +51,23 @@ class CarriagewayWidthRulesTest {
     }
 
     @Test
+    void fourWideLanesKeepAllMarkingColumnsInResolvedSection() {
+        var section = new RoadCrossSection();
+        section.getCarriageway().setLaneCount(4);
+        for (int lane = 0; lane < 4; lane++) {
+            section.getCarriageway().setLaneWidthAt(lane, 6);
+        }
+        section.getMarkings().setCenterLineStyle(CenterLineStyle.DOUBLE_SOLID);
+        section.getMarkings().setLaneDividers(true);
+        section.getCarriageway().syncDerivedWidth(CenterLineStyle.DOUBLE_SOLID, true, 0);
+        var resolved = ResolvedCrossSection.resolve(section,
+            new com.plot.plugin.config.RoadSystemConfig("28-block-section"));
+        assertEquals(28, resolved.carriagewayWidth);
+        assertEquals(java.util.List.of(6, 6, 6, 6), resolved.laneWidths);
+        assertEquals(4, com.plot.plugin.road.RoadMarkingPasses.fromCrossSection(resolved).size());
+    }
+
+    @Test
     void laneDividersWithoutCenterCountAllSeams() {
         assertEquals(3, CarriagewayWidthRules.dividerBlocks(4, CenterLineStyle.NONE, true));
         assertEquals(0, CarriagewayWidthRules.dividerBlocks(4, CenterLineStyle.NONE, false));

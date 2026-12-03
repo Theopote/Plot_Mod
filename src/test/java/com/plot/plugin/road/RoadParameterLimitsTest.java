@@ -12,8 +12,8 @@ class RoadParameterLimitsTest {
     @Test
     void clampCarriagewayWidth() {
         assertEquals(1, RoadParameterLimits.clampCarriagewayWidth(1));
-        assertEquals(RoadParameterLimits.MAX_CARRIAGEWAY_WIDTH,
-            RoadParameterLimits.clampCarriagewayWidth(99));
+        assertEquals(28, RoadParameterLimits.clampCarriagewayWidth(99));
+        assertEquals(28, RoadParameterLimits.clampCarriagewayWidth(28));
         assertEquals(9, RoadParameterLimits.clampCarriagewayWidth(9));
     }
 

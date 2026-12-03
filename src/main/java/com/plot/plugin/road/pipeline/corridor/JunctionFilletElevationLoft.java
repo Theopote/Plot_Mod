@@ -860,6 +860,8 @@ public final class JunctionFilletElevationLoft {
                 }
                 if (layer != RoadSolidLayer.ROAD
                         && !(layer == RoadSolidLayer.MARKING
+                            && result.expectedRoadSurfaces.get(pos) != null
+                            && result.expectedRoadSurfaces.get(pos).isCarriageway()
                             && !com.plot.plugin.road.pipeline.marking.RoadRailShapeResolver.isRailBlockId(record.newBlockId)
                             && FinalPlacementAcceptanceValidator.isAuthorizedSurfaceOverlay(
                                 result, pos, layer, RoadSolidLayer.ROAD, record.newBlockId))) {

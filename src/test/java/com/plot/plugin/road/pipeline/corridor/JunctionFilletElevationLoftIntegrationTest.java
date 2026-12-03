@@ -115,6 +115,17 @@ class JunctionFilletElevationLoftIntegrationTest {
                     RoadSolidLayer.ROAD, entry.getKey()));
                 result.recordPlacementOverride(pos.up(2), "minecraft:air", "minecraft:rail");
                 result.placementLayers.put(pos.up(2), RoadSolidLayer.MARKING);
+                int dy = 3;
+                for (var layer : List.of(RoadSolidLayer.SIDEWALK, RoadSolidLayer.SHOULDER,
+                        RoadSolidLayer.BIKE_LANE, RoadSolidLayer.MEDIAN)) {
+                    var foreign = pos.up(dy++);
+                    result.recordExpectedRoadSurface(new ExpectedRoadSurface(
+                        foreign, "minecraft:stone", layer, entry.getKey()));
+                    result.recordPlacementOverride(foreign, "minecraft:air", "minecraft:yellow_concrete");
+                    result.placementLayers.put(foreign, RoadSolidLayer.MARKING);
+                    result.recordSurfaceOverlayAuthorization(new SurfaceOverlayAuthorization(
+                        foreign, RoadSolidLayer.MARKING, "minecraft:yellow_concrete", entry.getKey(), layer, entry.getKey()));
+                }
             }
         }
         var marked = JunctionFilletElevationLoft.build(
