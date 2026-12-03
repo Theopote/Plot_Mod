@@ -2,9 +2,11 @@ package com.plot.plugin.road.pipeline.corridor;
 
 import com.plot.core.command.BlockRecord;
 import com.plot.core.terrain.TerrainSampler;
+import com.plot.plugin.road.pipeline.marking.RoadRailShapeResolver;
 import com.plot.plugin.road.solid.RoadGenerationResult;
 import com.plot.plugin.road.solid.RoadSolidLayer;
 import com.plot.plugin.road.solid.RoadSolidMaterialPriority;
+import com.plot.plugin.road.tunnel.TunnelLightMountRules;
 import net.minecraft.util.math.BlockPos;
 
 import java.util.ArrayList;
@@ -136,8 +138,8 @@ public final class TunnelFinalVoxelValidator {
     }
 
     /**
-     * 设计授权的洞腔占据：广场/结构面层须有期望路面；护栏须叠在期望结构面上；
-     * 路灯须在 streetlightBlocks 或期望路面位。
+     * TFA05: 设计授权的洞腔占据 — 复用设计材质/层匹配、覆盖授权与承重材料校验，
+     * 避免仅凭图层或存在 ExpectedRoadSurface 就放行错材质/未授权方块。
      */
     static boolean isAuthorizedCavityOccupant(
             RoadGenerationResult result,
@@ -150,14 +152,25 @@ public final class TunnelFinalVoxelValidator {
                 || layer == null) {
             return false;
         }
-        boolean hasExpectedSurface = result.expectedRoadSurfaces != null
-            && result.expectedRoadSurfaces.containsKey(pos);
+        ExpectedRoadSurface surface = expectedRoadSurfaceAt(result, pos);
         if (layer == RoadSolidLayer.STREETLIGHT) {
-            return (result.streetlightBlocks != null && result.streetlightBlocks.contains(pos))
-                || hasExpectedSurface;
+            if (result.streetlightBlocks != null && result.streetlightBlocks.contains(pos)) {
+                return true;
+            }
+            return surface != null && FinalPlacementAcceptanceValidator.isAuthorizedSurfaceOverlay(
+                result, pos, layer, surface.layer(), record.newBlockId);
         }
         if (layer == RoadSolidLayer.GUARDRAIL) {
-            return hasExpectedSurface;
+            if (surface == null || !surface.isStructuralSurface()
+                    || !result.canSurfaceSupersedeTunnelExpectation(pos, surface.roadId(), true)) {
+                return false;
+            }
+            if (FinalPlacementAcceptanceValidator.isAuthorizedSurfaceOverlay(
+                    result, pos, layer, surface.layer(), record.newBlockId)) {
+                return true;
+            }
+            return !RoadPavementSupportMaterials.isNonLoadBearingId(record.newBlockId)
+                && !RoadRailShapeResolver.isRailBlockId(record.newBlockId);
         }
         if (layer == RoadSolidLayer.ROAD
                 || layer == RoadSolidLayer.SIDEWALK
@@ -166,9 +179,42 @@ public final class TunnelFinalVoxelValidator {
                 || layer == RoadSolidLayer.MEDIAN
                 || layer == RoadSolidLayer.MARKING
                 || layer == RoadSolidLayer.BRIDGE) {
-            return hasExpectedSurface;
+            if (surface == null || !result.canSurfaceSupersedeTunnelExpectation(pos, surface.roadId(), true)) {
+                return false;
+            }
+            return matchesAuthorizedSurfaceOrBridge(result, pos, record, layer, surface);
         }
         return false;
+    }
+
+    private static boolean matchesAuthorizedSurfaceOrBridge(
+            RoadGenerationResult result,
+            BlockPos pos,
+            BlockRecord record,
+            RoadSolidLayer layer,
+            ExpectedRoadSurface surface) {
+        if (surface == null) {
+            return false;
+        }
+        if (layer == surface.layer() && surface.materialId().equals(record.newBlockId)) {
+            return true;
+        }
+        if (FinalPlacementAcceptanceValidator.isAuthorizedSurfaceOverlay(
+                result, pos, layer, surface.layer(), record.newBlockId)) {
+            return true;
+        }
+        return layer == RoadSolidLayer.BRIDGE
+            && surface.isStructuralSurface()
+            && !RoadPavementSupportMaterials.isNonLoadBearingId(record.newBlockId)
+            && !RoadRailShapeResolver.isRailBlockId(record.newBlockId);
+    }
+
+    private static ExpectedRoadSurface expectedRoadSurfaceAt(RoadGenerationResult result, BlockPos pos) {
+        if (result == null || result.expectedRoadSurfaces == null || pos == null) {
+            return null;
+        }
+        ExpectedRoadSurface surface = result.expectedRoadSurfaces.get(pos);
+        return surface != null ? surface : result.expectedRoadSurfaces.get(pos.toImmutable());
     }
 
     static int countMissingTunnelLiningExact(RoadGenerationResult result) {
@@ -240,42 +286,110 @@ public final class TunnelFinalVoxelValidator {
     }
 
     /**
-     * Plaza/pavement/bridge substitute for lining requires design basis:
-     * structural ExpectedRoadSurface at the replacement position.
+     * TFA01/TFA05: design basis for a non-lining block occupying an expected lining cell:
+     * 1) Explicitly designed EMBEDDED tunnel light replacing inner-face lining (not arbitrary DECORATIVE).
+     * 2) Structural ExpectedRoadSurface matched by design layer/material, authorized overlay, or bridge deck.
      */
     private static boolean hasDesignBasisForLiningSubstitute(RoadGenerationResult result, BlockPos pos) {
-        if (result.expectedRoadSurfaces != null) {
-            ExpectedRoadSurface surface = result.expectedRoadSurfaces.get(pos);
-            if (surface == null) {
-                surface = result.expectedRoadSurfaces.get(pos.toImmutable());
-            }
-            if (surface != null && surface.isStructuralSurface()) {
-                return true;
+        if (result == null || pos == null) {
+            return false;
+        }
+        if (result.embeddedTunnelLightFallbackLining != null
+                && (result.embeddedTunnelLightFallbackLining.containsKey(pos)
+                    || result.embeddedTunnelLightFallbackLining.containsKey(pos.toImmutable()))
+                && isTunnelDecorativeLightPlacement(result, pos)) {
+            return true;
+        }
+        ExpectedRoadSurface surface = expectedRoadSurfaceAt(result, pos);
+        if (surface != null && surface.isStructuralSurface()
+                && result.canSurfaceSupersedeTunnelExpectation(pos, surface.roadId(), false)) {
+            BlockRecord record = result.placementRecords.get(pos);
+            RoadSolidLayer layer = result.placementLayers.get(pos);
+            if (record != null && record.newBlockId != null && layer != null) {
+                return matchesAuthorizedSurfaceOrBridge(result, pos, record, layer, surface);
             }
         }
         return false;
     }
 
+    private static boolean isTunnelDecorativeLightPlacement(RoadGenerationResult result, BlockPos pos) {
+        if (result.placementLayers.get(pos) != RoadSolidLayer.TUNNEL) {
+            return false;
+        }
+        Integer priority = result.placementMaterialPriorities.get(pos);
+        if (priority == null || priority < RoadSolidMaterialPriority.DECORATIVE) {
+            return false;
+        }
+        BlockRecord record = result.placementRecords.get(pos);
+        return record != null && record.newBlockId != null && !"minecraft:air".equals(record.newBlockId);
+    }
+
+    /**
+     * TFA03: post-merge final tunnel light sanitization.
+     * After junction clearance, shell updates, and underpass sealing, remove any protruding
+     * tunnel light that lost its legal mount, and restore the original structural lining when
+     * an embedded tunnel light lost its mount. Valid lights remain untouched.
+     */
+    public static int sanitizeUnsupportedTunnelLights(RoadGenerationResult result) {
+        if (result == null || result.placementRecords.isEmpty()) {
+            return 0;
+        }
+        List<BlockPos> lightPositions = new ArrayList<>();
+        for (Map.Entry<BlockPos, BlockRecord> entry : result.placementRecords.entrySet()) {
+            BlockPos pos = entry.getKey();
+            if (pos != null && isTunnelDecorativeLightPlacement(result, pos)) {
+                lightPositions.add(pos.toImmutable());
+            }
+        }
+        int sanitized = 0;
+        for (BlockPos pos : lightPositions) {
+            BlockRecord record = result.placementRecords.get(pos);
+            if (record == null || record.newBlockId == null || "minecraft:air".equals(record.newBlockId)) {
+                continue;
+            }
+            if (hasValidLightMount(result, pos, record.newBlockId)) {
+                continue;
+            }
+            String fallbackLining = result.embeddedTunnelLightFallbackLining != null
+                ? result.embeddedTunnelLightFallbackLining.remove(pos)
+                : null;
+            if (fallbackLining != null && !fallbackLining.isBlank()
+                    && result.expectedTunnelLining != null
+                    && result.expectedTunnelLining.contains(pos)) {
+                String prev = record.previousBlockId != null ? record.previousBlockId : "minecraft:air";
+                result.recordPlacementOverride(pos, prev, fallbackLining);
+                result.placementLayers.put(pos, RoadSolidLayer.TUNNEL);
+                result.placementMaterialPriorities.put(pos, RoadSolidMaterialPriority.STRUCTURAL);
+            } else if (result.expectedTunnelCavity != null && result.expectedTunnelCavity.contains(pos)) {
+                String prev = record.previousBlockId != null ? record.previousBlockId : "minecraft:air";
+                result.recordPlacementOverride(pos, prev, "minecraft:air");
+                result.placementLayers.put(pos, RoadSolidLayer.TUNNEL);
+                result.placementMaterialPriorities.put(pos, RoadSolidMaterialPriority.DEFAULT);
+                result.placementClearancePurposes.put(pos, ClearancePurpose.TUNNEL_INTERIOR);
+            } else {
+                result.placementRecords.remove(pos);
+                result.placementLayers.remove(pos);
+                result.placementMaterialPriorities.remove(pos);
+                result.placementClearancePurposes.remove(pos);
+                result.tunnelBlocks.remove(pos);
+            }
+            sanitized++;
+        }
+        return sanitized;
+    }
+
     /**
      * DECORATIVE 隧道灯具无合法安装面。
-     * 普通 lantern / soul_lantern：仅顶部悬挂或底部承托；侧贴不算。
-     * 其它嵌入式发光体：六邻任一合法安装面即可。
+     * 统一复用 {@link TunnelLightMountRules}（支持 BlockSpec 状态如 lantern[hanging=true]）。
      */
     static int countFloatingTunnelLights(RoadGenerationResult result) {
         int count = 0;
         for (Map.Entry<BlockPos, BlockRecord> entry : result.placementRecords.entrySet()) {
             BlockPos pos = entry.getKey();
-            if (result.placementLayers.get(pos) != RoadSolidLayer.TUNNEL) {
-                continue;
-            }
-            Integer priority = result.placementMaterialPriorities.get(pos);
-            if (priority == null || priority < RoadSolidMaterialPriority.DECORATIVE) {
+            if (!isTunnelDecorativeLightPlacement(result, pos)) {
                 continue;
             }
             BlockRecord record = entry.getValue();
-            if (record == null || record.newBlockId == null || "minecraft:air".equals(record.newBlockId)) {
-                continue;
-            }
             if (!hasValidLightMount(result, pos, record.newBlockId)) {
                 count++;
             }
@@ -284,33 +398,23 @@ public final class TunnelFinalVoxelValidator {
     }
 
     static boolean hasValidLightMount(RoadGenerationResult result, BlockPos pos, String blockId) {
-        if (isLanternBlock(blockId)) {
-            return isLightMountSolid(result, pos.up()) || isLightMountSolid(result, pos.down());
-        }
-        int[][] dirs = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
-        for (int[] dir : dirs) {
-            if (isLightMountSolid(result, pos.add(dir[0], dir[1], dir[2]))) {
-                return true;
-            }
-        }
-        return false;
+        return TunnelLightMountRules.hasValidWorldMount(
+            blockId, pos, neighbor -> isLightMountSolid(result, neighbor));
     }
 
-    private static boolean isLanternBlock(String blockId) {
-        return "minecraft:lantern".equals(blockId) || "minecraft:soul_lantern".equals(blockId);
-    }
-
-    /** 灯具可挂接：隧道衬砌，或护栏/桥面/路面等结构实体。 */
+    /** TFA05: 灯具安装面须为真实承重实体（隧道衬砌或结构层），排除空气、流体、植物与铁轨。 */
     private static boolean isLightMountSolid(RoadGenerationResult result, BlockPos pos) {
-        if (isLiningSolid(result, pos)) {
-            return true;
-        }
         if (result == null || pos == null) {
             return false;
         }
         BlockRecord record = result.placementRecords.get(pos);
-        if (record == null || record.newBlockId == null || "minecraft:air".equals(record.newBlockId)) {
+        if (record == null || record.newBlockId == null
+                || RoadPavementSupportMaterials.isNonLoadBearingId(record.newBlockId)
+                || RoadRailShapeResolver.isRailBlockId(record.newBlockId)) {
             return false;
+        }
+        if (isLiningSolid(result, pos)) {
+            return true;
         }
         RoadSolidLayer layer = result.placementLayers.get(pos);
         return layer == RoadSolidLayer.GUARDRAIL

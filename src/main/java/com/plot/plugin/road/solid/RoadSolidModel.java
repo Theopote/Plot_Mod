@@ -44,6 +44,11 @@ public final class RoadSolidModel {
      */
     private final Set<BlockPos> expectedTunnelCavity = new LinkedHashSet<>();
     private final Set<BlockPos> expectedTunnelLining = new LinkedHashSet<>();
+    /**
+     * TFA01/TFA03: design basis for EMBEDDED tunnel lights replacing an inner-face lining cell,
+     * mapped to the original structural lining material for safe restoration if support is lost.
+     */
+    private final Map<BlockPos, String> embeddedTunnelLightFallbackLining = new java.util.LinkedHashMap<>();
     private OverflowHandler overflowHandler;
     private ICoordinateService coordinateService;
     private int droppedDueToLimit;
@@ -204,6 +209,28 @@ public final class RoadSolidModel {
 
     public Set<BlockPos> expectedTunnelLiningPositions() {
         return Collections.unmodifiableSet(expectedTunnelLining);
+    }
+
+    /** TFA07: O(1) lookup across overflow flushes when coordinateService is bound. */
+    public boolean hasCoordinateService() {
+        return coordinateService != null;
+    }
+
+    public boolean hasExpectedTunnelLiningAt(int worldX, int y, int worldZ) {
+        return expectedTunnelLining.contains(new BlockPos(worldX, y, worldZ));
+    }
+
+    public void recordEmbeddedTunnelLight(Vec2d planPoint, int elevation, String fallbackLiningMaterial) {
+        if (planPoint == null || fallbackLiningMaterial == null || fallbackLiningMaterial.isBlank()) {
+            return;
+        }
+        BlockPos pos = expectationBlockPos(new RoadSolidPrimitive(
+            planPoint, elevation, RoadSolidLayer.TUNNEL, fallbackLiningMaterial));
+        embeddedTunnelLightFallbackLining.put(pos.toImmutable(), fallbackLiningMaterial);
+    }
+
+    public Map<BlockPos, String> embeddedTunnelLightFallbackLining() {
+        return Collections.unmodifiableMap(embeddedTunnelLightFallbackLining);
     }
 
     private void flushOverflowChunk() {

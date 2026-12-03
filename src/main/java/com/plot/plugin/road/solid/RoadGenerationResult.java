@@ -65,6 +65,17 @@ public class RoadGenerationResult {
      */
     public final java.util.Set<BlockPos> expectedTunnelLining = new java.util.LinkedHashSet<>();
     /**
+     * TFA01/TFA03: 合法嵌入式隧道灯具替代衬砌的设计依据（记录原设计衬砌材质，供终态校验与失效回退）。
+     */
+    public final java.util.Map<BlockPos, String> embeddedTunnelLightFallbackLining = new java.util.LinkedHashMap<>();
+    /**
+     * TFA04: 隧道期望的来源边归属，用于区分同道路/同路口合法整合与互不相干独立道路的三维空间冲突。
+     */
+    public final java.util.Map<BlockPos, java.util.Set<String>> expectedTunnelCavityOwners = new java.util.HashMap<>();
+    public final java.util.Map<BlockPos, java.util.Set<String>> expectedTunnelLiningOwners = new java.util.HashMap<>();
+    /** 同道路/同层共享路口边关系判定（由聚合器注入）。 */
+    public transient java.util.function.BiPredicate<String, String> sameTopologyScope;
+    /**
      * Aggregate-network stage timings in nanoseconds (0 when not recorded).
      * Used for large-network profiling; safe to ignore in normal gameplay paths.
      */
@@ -186,13 +197,57 @@ public class RoadGenerationResult {
 
     public void recordExpectedTunnelCavity(BlockPos pos) {
         if (pos != null) {
-            expectedTunnelCavity.add(pos.toImmutable());
+            BlockPos key = pos.toImmutable();
+            expectedTunnelCavity.add(key);
+            if (edgeId != null && !edgeId.isBlank()) {
+                expectedTunnelCavityOwners.computeIfAbsent(key, k -> new java.util.LinkedHashSet<>()).add(edgeId);
+            }
         }
     }
 
     public void recordExpectedTunnelLining(BlockPos pos) {
         if (pos != null) {
-            expectedTunnelLining.add(pos.toImmutable());
+            BlockPos key = pos.toImmutable();
+            expectedTunnelLining.add(key);
+            if (edgeId != null && !edgeId.isBlank()) {
+                expectedTunnelLiningOwners.computeIfAbsent(key, k -> new java.util.LinkedHashSet<>()).add(edgeId);
+            }
+        }
+    }
+
+    /**
+     * TFA04: 判断某路面设计是否允许撤销/替代指定位置的隧道期望。
+     * 共享路口广场（owner 为空）、无归属信息、同边/同道路/同层共享路口允许整合；
+     * 互不相干的独立道路不得静默撤销对方隧道期望，以保留真实三维空间冲突。
+     */
+    public boolean canSurfaceSupersedeTunnelExpectation(BlockPos pos, String surfaceOwnerId, boolean cavity) {
+        if (pos == null || surfaceOwnerId == null || surfaceOwnerId.isBlank()) {
+            return true;
+        }
+        var ownerMap = cavity ? expectedTunnelCavityOwners : expectedTunnelLiningOwners;
+        var owners = ownerMap.get(pos);
+        if (owners == null) {
+            owners = ownerMap.get(pos.toImmutable());
+        }
+        if (owners == null || owners.isEmpty()) {
+            return true;
+        }
+        if (owners.contains(surfaceOwnerId)) {
+            return true;
+        }
+        if (sameTopologyScope != null) {
+            for (String tunnelOwner : owners) {
+                if (sameTopologyScope.test(surfaceOwnerId, tunnelOwner)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    public void recordEmbeddedTunnelLight(BlockPos pos, String fallbackLiningMaterial) {
+        if (pos != null && fallbackLiningMaterial != null && !fallbackLiningMaterial.isBlank()) {
+            embeddedTunnelLightFallbackLining.put(pos.toImmutable(), fallbackLiningMaterial);
         }
     }
 
@@ -400,6 +455,11 @@ public class RoadGenerationResult {
         expectedBridgeDeckSurfaces.addAll(source.expectedBridgeDeckSurfaces);
         expectedTunnelCavity.addAll(source.expectedTunnelCavity);
         expectedTunnelLining.addAll(source.expectedTunnelLining);
+        embeddedTunnelLightFallbackLining.putAll(source.embeddedTunnelLightFallbackLining);
+        mergeTunnelOwners(expectedTunnelCavityOwners, source.expectedTunnelCavityOwners,
+            source.expectedTunnelCavity, source.edgeId);
+        mergeTunnelOwners(expectedTunnelLiningOwners, source.expectedTunnelLiningOwners,
+            source.expectedTunnelLining, source.edgeId);
         roadBlocks.addAll(source.roadBlocks);
         sidewalkBlocks.addAll(source.sidewalkBlocks);
         bridgeBlocks.addAll(source.bridgeBlocks);
@@ -504,11 +564,16 @@ public class RoadGenerationResult {
                     }
                     adoptClearanceAsTunnelCavity(pos, incomingPurpose);
                 } else if (replaceWithSurface || replaceWithDeckSupport) {
-                    // 铺装/底板胜出：该格不再是隧道衬砌或洞腔设计位。
+                    // 铺装/底板胜出：仅同道路/同路口合法整合才撤销隧道期望，独立道路冲突保留待检。
                     ExpectedRoadSurface design = expectedRoadSurfaces.get(pos);
                     if (design != null && design.isStructuralSurface()) {
-                        expectedTunnelLining.remove(pos.toImmutable());
-                        expectedTunnelCavity.remove(pos.toImmutable());
+                        BlockPos key = pos.toImmutable();
+                        if (canSurfaceSupersedeTunnelExpectation(key, design.roadId(), false)) {
+                            expectedTunnelLining.remove(key);
+                        }
+                        if (canSurfaceSupersedeTunnelExpectation(key, design.roadId(), true)) {
+                            expectedTunnelCavity.remove(key);
+                        }
                     }
                 }
             } else if (!placementRecords.containsKey(pos)) {
@@ -830,5 +895,31 @@ public class RoadGenerationResult {
         int sampleCount = profileDistances.size();
         return profileBuildHeights.size() == sampleCount
             && profileDesignElevations.size() == sampleCount;
+    }
+
+    private static void mergeTunnelOwners(
+            java.util.Map<BlockPos, java.util.Set<String>> target,
+            java.util.Map<BlockPos, java.util.Set<String>> sourceOwners,
+            java.util.Set<BlockPos> sourcePositions,
+            String sourceEdgeId) {
+        if (sourceOwners != null) {
+            for (var entry : sourceOwners.entrySet()) {
+                if (entry.getKey() != null && entry.getValue() != null && !entry.getValue().isEmpty()) {
+                    target.computeIfAbsent(entry.getKey().toImmutable(), k -> new java.util.LinkedHashSet<>())
+                        .addAll(entry.getValue());
+                }
+            }
+        }
+        if (sourceEdgeId != null && !sourceEdgeId.isBlank() && sourcePositions != null) {
+            for (BlockPos pos : sourcePositions) {
+                if (pos == null) {
+                    continue;
+                }
+                BlockPos key = pos.toImmutable();
+                if (sourceOwners == null || !sourceOwners.containsKey(key)) {
+                    target.computeIfAbsent(key, k -> new java.util.LinkedHashSet<>()).add(sourceEdgeId);
+                }
+            }
+        }
     }
 }

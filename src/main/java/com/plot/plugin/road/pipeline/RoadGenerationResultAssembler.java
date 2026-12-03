@@ -43,6 +43,9 @@ public final class RoadGenerationResultAssembler {
             RoadGenerationPipelineHost host,
             boolean runFinalAcceptance) {
         RoadGenerationResult aggregate = new RoadGenerationResult(0);
+        if (network != null) {
+            aggregate.sameTopologyScope = (edgeA, edgeB) -> sharesSameGradeTopology(network, edgeA, edgeB);
+        }
         long t0 = System.nanoTime();
         if (edgeResults != null) {
             for (RoadGenerationResult edgeResult : edgeResults) {
@@ -80,6 +83,8 @@ public final class RoadGenerationResultAssembler {
             }
             RoadLampPlacementPass.apply(aggregate, junctionColumns, host.projectionHandler()::getSetBlockArgumentAt);
         }
+        // TFA03: sanitize tunnel lights whose mount was altered by junction/sealing passes.
+        com.plot.plugin.road.pipeline.corridor.TunnelFinalVoxelValidator.sanitizeUnsupportedTunnelLights(aggregate);
         // 合并阶段只做候选 scrub；这里再全表收一次，保证用途表不变量。
         aggregate.scrubStaleClearancePurposes();
         RoadRailConnectivityValidator.validate(aggregate);
@@ -240,5 +245,43 @@ public final class RoadGenerationResultAssembler {
                     run.startStation(), run.endStation(), run.type()));
             }
         }
+    }
+
+    /**
+     * TFA04: returns true when two edges belong to the same road or meet at a shared
+     * at-grade junction node (not two unrelated independent roads colliding in 3D).
+     */
+    private static boolean sharesSameGradeTopology(RoadNetwork network, String edgeIdA, String edgeIdB) {
+        if (edgeIdA == null || edgeIdB == null) {
+            return false;
+        }
+        if (edgeIdA.equals(edgeIdB)) {
+            return true;
+        }
+        RoadEdge a = network.getEdge(edgeIdA);
+        RoadEdge b = network.getEdge(edgeIdB);
+        if (a == null || b == null) {
+            return false;
+        }
+        if (a.getRoadId() != null && a.getRoadId().equals(b.getRoadId())) {
+            return true;
+        }
+        String sharedNodeId = null;
+        if (a.getStartNodeId().equals(b.getStartNodeId()) || a.getStartNodeId().equals(b.getEndNodeId())) {
+            sharedNodeId = a.getStartNodeId();
+        } else if (a.getEndNodeId().equals(b.getStartNodeId()) || a.getEndNodeId().equals(b.getEndNodeId())) {
+            sharedNodeId = a.getEndNodeId();
+        }
+        if (sharedNodeId == null) {
+            return false;
+        }
+        RoadNode sharedNode = network.getNode(sharedNodeId);
+        if (sharedNode == null) {
+            return true;
+        }
+        // If one edge is upper and the other is lower at a grade-separated node, they are distinct levels.
+        boolean aUpper = isElevatedJunctionEdge(sharedNode, a, null);
+        boolean bUpper = isElevatedJunctionEdge(sharedNode, b, null);
+        return aUpper == bUpper;
     }
 }

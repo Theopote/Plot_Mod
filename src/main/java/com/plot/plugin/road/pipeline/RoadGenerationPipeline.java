@@ -239,11 +239,14 @@ public final class RoadGenerationPipeline {
                 request.gradeSeparation(),
                 previousBlockId);
             RoadGenerationIntegrityValidator.applyPlacementsToResult(result, plan, ctx.terrain(), planHost);
+            boolean standalone = request.carriagewaySeedKey() == null
+                || "standalone".equals(request.carriagewaySeedKey());
+            if (standalone) {
+                TunnelFinalVoxelValidator.sanitizeUnsupportedTunnelLights(result);
+            }
             TunnelFinalVoxelValidator.applyReportToResult(
                 result, TunnelFinalVoxelValidator.validate(result, ctx.terrain()));
             RoadLampPlanner.plan(ctx, host);
-            boolean standalone = request.carriagewaySeedKey() == null
-                || "standalone".equals(request.carriagewaySeedKey());
             // Network edges: shapes only (preserve powered family). Standalone: full material fallback.
             com.plot.plugin.road.pipeline.marking.RoadRailPlacementPass.apply(result, standalone);
             if (request.carriagewaySeedKey() == null) {

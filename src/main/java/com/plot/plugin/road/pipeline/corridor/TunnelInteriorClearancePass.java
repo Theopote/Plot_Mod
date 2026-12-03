@@ -230,7 +230,8 @@ public final class TunnelInteriorClearancePass {
                     && !gravityShell) {
                 return;
             }
-            if (y >= terrain.sampleSurfaceY(point) && !gravityShell) {
+            // TFA06: align with TunnelRoofGapSealer surface cap — never rewrite natural surface/above.
+            if (y >= terrain.sampleSurfaceY(point)) {
                 return;
             }
             solids.add(

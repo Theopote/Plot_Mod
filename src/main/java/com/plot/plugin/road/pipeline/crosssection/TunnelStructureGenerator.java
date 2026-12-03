@@ -527,12 +527,30 @@ public final class TunnelStructureGenerator {
         TunnelLightMount mount = tunnelStyle.lightMount() != null
             ? tunnelStyle.lightMount()
             : TunnelLightMount.PROTRUDING;
-        // 优先依据本站已写入的衬砌体素判断安装面，避免只看原始地形造成漏灯。
-        Set<Long> liningVoxels = indexTunnelLiningVoxels(solids, columnResolver);
+        String fallbackLining = host.resolveBlockId(tunnelStyle.liningMaterial());
+        if (fallbackLining == null || fallbackLining.isBlank()) {
+            fallbackLining = "minecraft:stone_bricks";
+        }
+        // TFA07: when solids has coordinateService, query O(1) expectedTunnelLining directly
+        // (avoids repeated O(N) full-model scans and stays consistent across overflow flushes).
+        boolean useDirectLiningLookup = solids != null && solids.hasCoordinateService();
+        Set<Long> liningVoxels = useDirectLiningLookup
+            ? null
+            : indexTunnelLiningVoxels(solids, columnResolver);
         for (var light : lights) {
-            if (!lightHasLiningMount(
-                    mask, light, mount, terrain, center, normal, scale, columnResolver, liningVoxels)) {
+            boolean hasMount = useDirectLiningLookup
+                ? com.plot.plugin.road.tunnel.TunnelLightMountRules.hasValidCrossSectionMount(
+                    lightMaterial, mount, light.lateral(), light.y(),
+                    (lat, y) -> liningWouldExistDirect(
+                        mask, lat, y, terrain, center, normal, scale, columnResolver, solids))
+                : lightHasLiningMount(
+                    mask, light, mount, lightMaterial, terrain, center, normal, scale, columnResolver, liningVoxels);
+            if (!hasMount) {
                 continue;
+            }
+            if (mount == TunnelLightMount.EMBEDDED) {
+                Vec2d point = center.add(normal.multiply(light.lateral() * scale));
+                solids.recordEmbeddedTunnelLight(point, light.y(), fallbackLining);
             }
             placeLightBlock(
                 solids, center, normal, light.lateral(), light.y(), scale, lightMaterial);
@@ -549,24 +567,53 @@ public final class TunnelStructureGenerator {
             double scale,
             RoadTerrainClearanceUtils.BlockColumnResolver columnResolver,
             Set<Long> liningVoxels) {
+        return lightHasLiningMount(
+            mask, light, mount, null, terrain, center, normal, scale, columnResolver, liningVoxels);
+    }
+
+    static boolean lightHasLiningMount(
+            TunnelCrossSectionMask mask,
+            TunnelLightPlacementResolver.LightPosition light,
+            TunnelLightMount mount,
+            String lightMaterial,
+            TerrainSampler terrain,
+            Vec2d center,
+            Vec2d normal,
+            double scale,
+            RoadTerrainClearanceUtils.BlockColumnResolver columnResolver,
+            Set<Long> liningVoxels) {
         if (mask == null || light == null || terrain == null || center == null || columnResolver == null) {
             return false;
         }
-        TunnelLightMount resolved = mount != null ? mount : TunnelLightMount.PROTRUDING;
-        if (resolved == TunnelLightMount.EMBEDDED) {
-            return liningWouldExist(
-                mask, light.lateral(), light.y(), terrain, center, normal, scale, columnResolver, liningVoxels);
+        return com.plot.plugin.road.tunnel.TunnelLightMountRules.hasValidCrossSectionMount(
+            lightMaterial,
+            mount,
+            light.lateral(),
+            light.y(),
+            (lat, y) -> liningWouldExist(
+                mask, lat, y, terrain, center, normal, scale, columnResolver, liningVoxels));
+    }
+
+    private static boolean liningWouldExistDirect(
+            TunnelCrossSectionMask mask,
+            int lateral,
+            int y,
+            TerrainSampler terrain,
+            Vec2d center,
+            Vec2d normal,
+            double scale,
+            RoadTerrainClearanceUtils.BlockColumnResolver columnResolver,
+            RoadSolidModel solids) {
+        if (mask.kindAt(lateral, y) != TunnelCrossSectionMask.CellKind.LINING) {
+            return false;
         }
-        int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
-        for (int[] dir : dirs) {
-            int nl = light.lateral() + dir[0];
-            int ny = light.y() + dir[1];
-            if (liningWouldExist(
-                    mask, nl, ny, terrain, center, normal, scale, columnResolver, liningVoxels)) {
-                return true;
-            }
+        Vec2d point = center.add(normal.multiply(lateral * scale));
+        int worldX = columnResolver.worldX(point);
+        int worldZ = columnResolver.worldZ(point);
+        if (solids != null && solids.hasExpectedTunnelLiningAt(worldX, y, worldZ)) {
+            return true;
         }
-        return false;
+        return shouldPlaceLining(terrain, worldX, y, worldZ, point);
     }
 
     private static boolean liningWouldExist(

@@ -24,7 +24,6 @@ import com.plot.plugin.road.pipeline.geometry.PathSegment;
 import com.plot.plugin.road.pipeline.geometry.PathSegmentGeometry;
 import com.plot.plugin.road.pipeline.marking.RoadMarkingDashResolver;
 import com.plot.plugin.road.pipeline.marking.RoadMarkingGenerator;
-import com.plot.plugin.road.pipeline.marking.RoadRailShapeResolver;
 import com.plot.plugin.road.solid.RoadGenerationResult;
 import com.plot.plugin.road.solid.RoadSolidLayer;
 import com.plot.plugin.road.station.RoadStationing;
@@ -316,14 +315,12 @@ public final class RoadJunctionMarkingGenerator {
             if (centerAuthorized) {
                 Optional<Integer> bedY = resolveJunctionRailBedY(
                     center, elevatedDeckY, elevatedSurfaceIndex, null);
-                if (bedY.isPresent()) {
-                    blocks.getSolids().add(
+                bedY.ifPresent(integer -> blocks.getSolids().add(
                         center,
-                        bedY.get() + 1,
+                        integer + 1,
                         RoadSolidLayer.MARKING,
                         "minecraft:rail",
-                        RoadRailwayTurnout.PRIORITY_THROUGH_CONNECT);
-                }
+                        RoadRailwayTurnout.PRIORITY_THROUGH_CONNECT));
             }
             return;
         }
@@ -1517,18 +1514,6 @@ public final class RoadJunctionMarkingGenerator {
     private ColumnKey worldColumn(Vec2d point) {
         BlockPos pos = generator.toBlockPos(point, 0);
         return new ColumnKey(pos.getX(), pos.getZ());
-    }
-
-    /** Fallback when no cached {@link ApproachSampleContext} is available. */
-    private ApproachStation sampleApproach(
-            RoadNetwork network,
-            RoadEdge edge,
-            String nodeId,
-            double alongFromNode,
-            double scale) {
-        ApproachSampleContext ctx = ApproachSampleContext.build(
-            network, edge, nodeId, Math.max(alongFromNode, 1.0), scale, generator);
-        return ctx != null ? ctx.sample(alongFromNode) : null;
     }
 
     record ApproachGeometry(RoadEdge edge, Vec2d outward) {

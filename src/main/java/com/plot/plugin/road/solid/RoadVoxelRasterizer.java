@@ -124,6 +124,9 @@ public final class RoadVoxelRasterizer {
         for (BlockPos pos : solids.expectedTunnelLiningPositions()) {
             result.recordExpectedTunnelLining(pos);
         }
+        for (var entry : solids.embeddedTunnelLightFallbackLining().entrySet()) {
+            result.recordEmbeddedTunnelLight(entry.getKey(), entry.getValue());
+        }
     }
 
     /**
