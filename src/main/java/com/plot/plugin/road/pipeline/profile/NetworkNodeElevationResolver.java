@@ -62,7 +62,8 @@ public final class NetworkNodeElevationResolver {
             return NetworkNodeElevationResult.empty();
         }
 
-        Map<String, List<Integer>> naturalHeightsByNode = collectNaturalHeights(network, terrain);
+        Map<String, Pass1EdgeMemo> pass1Memo = new LinkedHashMap<>();
+        Map<String, List<Integer>> naturalHeightsByNode = collectNaturalHeights(network, terrain, Map.of(), pass1Memo, null);
         DesignedElevationConsensus designed = collectDesignedTargets(network, terrain);
         designed.targets().forEach((id, y) -> naturalHeightsByNode.put(id, List.of(y)));
         Map<String, List<JunctionFeasibleElevationResolver.ApproachConstraint>> approachConstraints =
@@ -167,8 +168,25 @@ public final class NetworkNodeElevationResolver {
             approachConstraints,
             resolved,
             designedPinned);
+        java.util.Set<String> unanimousNodes = new java.util.HashSet<>();
+        for (Map.Entry<String, List<Integer>> e : naturalHeightsByNode.entrySet()) {
+            List<Integer> vals = e.getValue();
+            if (vals != null && !vals.isEmpty()) {
+                int first = vals.getFirst();
+                boolean same = true;
+                for (int i = 1; i < vals.size(); i++) {
+                    if (vals.get(i) != first) {
+                        same = false;
+                        break;
+                    }
+                }
+                if (same) {
+                    unanimousNodes.add(e.getKey());
+                }
+            }
+        }
         Map<String, List<Integer>> pinnedNaturalHeights =
-            collectNaturalHeightsWithPinnedJunctions(network, terrain, resolved);
+            collectNaturalHeights(network, terrain, resolved, pass1Memo, unanimousNodes);
         designed.targets().forEach((id, y) -> pinnedNaturalHeights.put(id, List.of(y)));
         Map<String, Integer> refined = JunctionFeasibleElevationResolver.refine(
             network,
@@ -228,27 +246,25 @@ public final class NetworkNodeElevationResolver {
         return height != null ? height : context.groundHeightAtNode(terrain, node, network);
     }
 
-    private Map<String, List<Integer>> collectNaturalHeights(RoadNetwork network, TerrainSampler terrain) {
-        return collectNaturalHeights(network, terrain, Map.of());
-    }
-
-    /**
-     * 模拟第二遍求解：在已知路口标高下重算各边端点自然高程，供可行域二次收敛。
-     */
-    private Map<String, List<Integer>> collectNaturalHeightsWithPinnedJunctions(
-            RoadNetwork network,
-            TerrainSampler terrain,
-            Map<String, Integer> junctionHeights) {
-        return collectNaturalHeights(network, terrain, junctionHeights);
+    private record Pass1EdgeMemo(
+            List<PathSegment> segments,
+            OptionalInt startDesign,
+            OptionalInt endDesign,
+            boolean hasNaturalResult,
+            int startY,
+            int endY) {
     }
 
     private Map<String, List<Integer>> collectNaturalHeights(
             RoadNetwork network,
             TerrainSampler terrain,
-            Map<String, Integer> junctionHeights) {
+            Map<String, Integer> junctionHeights,
+            Map<String, Pass1EdgeMemo> pass1Memo,
+            java.util.Set<String> unanimousPass1Nodes) {
         Map<String, List<Integer>> naturalHeightsByNode = new LinkedHashMap<>();
         GradeSeparationPolicy.NaturalRoadHeightAtNode naturalRoadHeight =
             nodeTargetHeights.naturalRoadHeightAtNode();
+        boolean isPass1 = junctionHeights.isEmpty();
 
         for (RoadEdge edge : network.getEdges().values()) {
             RoadNode startNode = network.getNode(edge.getStartNodeId());
@@ -256,14 +272,23 @@ public final class NetworkNodeElevationResolver {
             if (startNode == null || endNode == null) {
                 continue;
             }
-            List<PathSegment> segments = context.samplePath(
-                RoadPlanGeometry.resolveEdgeCenterline(network, edge));
+            Pass1EdgeMemo memo = pass1Memo != null ? pass1Memo.get(edge.getId()) : null;
+            List<PathSegment> segments = memo != null
+                ? memo.segments()
+                : context.samplePath(RoadPlanGeometry.resolveEdgeCenterline(network, edge));
             if (segments.isEmpty()) {
                 continue;
             }
-            OptionalInt startDesign = VerticalAlignmentEndpointHeight.atNode(network, edge, startNode, context.roadConfig());
-            OptionalInt endDesign = VerticalAlignmentEndpointHeight.atNode(network, edge, endNode, context.roadConfig());
+            OptionalInt startDesign = memo != null
+                ? memo.startDesign()
+                : VerticalAlignmentEndpointHeight.atNode(network, edge, startNode, context.roadConfig());
+            OptionalInt endDesign = memo != null
+                ? memo.endDesign()
+                : VerticalAlignmentEndpointHeight.atNode(network, edge, endNode, context.roadConfig());
             if (startDesign.isPresent() && endDesign.isPresent()) {
+                if (isPass1 && pass1Memo != null) {
+                    pass1Memo.put(edge.getId(), new Pass1EdgeMemo(segments, startDesign, endDesign, false, 0, 0));
+                }
                 collectNaturalHeightSample(
                     naturalHeightsByNode, startNode, edge, startDesign.getAsInt(),
                     network, terrain, naturalRoadHeight);
@@ -275,6 +300,23 @@ public final class NetworkNodeElevationResolver {
 
             Integer pinnedStart = junctionHeights.get(startNode.getId());
             Integer pinnedEnd = junctionHeights.get(endNode.getId());
+            // PGA01: Pass 2 fast-path — when both endpoints already had unanimous consensus in Pass 1
+            // and the resolved junction heights match Pass 1 endpoints exactly, skip redundant profile solve.
+            if (!isPass1 && memo != null && memo.hasNaturalResult()
+                    && unanimousPass1Nodes != null
+                    && unanimousPass1Nodes.contains(startNode.getId())
+                    && unanimousPass1Nodes.contains(endNode.getId())
+                    && pinnedStart != null && pinnedStart == memo.startY()
+                    && pinnedEnd != null && pinnedEnd == memo.endY()
+                    && !startNode.isGradeSeparated() && !endNode.isGradeSeparated()) {
+                collectNaturalHeightSample(
+                    naturalHeightsByNode, startNode, edge, memo.startY(),
+                    network, terrain, naturalRoadHeight);
+                collectNaturalHeightSample(
+                    naturalHeightsByNode, endNode, edge, memo.endY(),
+                    network, terrain, naturalRoadHeight);
+                continue;
+            }
             ProfileSolveResult profile;
             try {
                 profile = context.solveEdgeProfile(
@@ -296,11 +338,16 @@ public final class NetworkNodeElevationResolver {
             if (heightInfos.isEmpty()) {
                 continue;
             }
+            int firstY = heightInfos.getFirst().targetStart;
+            int lastY = heightInfos.getLast().targetEnd;
+            if (isPass1 && pass1Memo != null) {
+                pass1Memo.put(edge.getId(), new Pass1EdgeMemo(segments, startDesign, endDesign, true, firstY, lastY));
+            }
             collectNaturalHeightSample(
-                naturalHeightsByNode, startNode, edge, heightInfos.getFirst().targetStart,
+                naturalHeightsByNode, startNode, edge, firstY,
                 network, terrain, naturalRoadHeight);
             collectNaturalHeightSample(
-                naturalHeightsByNode, endNode, edge, heightInfos.getLast().targetEnd,
+                naturalHeightsByNode, endNode, edge, lastY,
                 network, terrain, naturalRoadHeight);
         }
         return naturalHeightsByNode;

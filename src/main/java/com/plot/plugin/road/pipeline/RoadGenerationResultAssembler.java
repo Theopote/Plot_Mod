@@ -54,24 +54,33 @@ public final class RoadGenerationResultAssembler {
             }
         }
         long t1 = System.nanoTime();
+        RoadEdgeStageProfiler.record("agg_01_merge_edges", t0);
         if (network != null && junctionResults != null && host != null) {
             for (Map.Entry<String, JunctionBlocks> entry : junctionResults.entrySet()) {
                 mergeJunctionForNode(aggregate, network.getNode(entry.getKey()), entry.getValue(), network, host);
             }
         }
         long t2 = System.nanoTime();
+        RoadEdgeStageProfiler.record("agg_02_merge_junctions", t1);
         // 合并前一次规划重叠列设计 Y；接缝只消费，不再内嵌裁决。
         var columnPlan = com.plot.plugin.road.pipeline.corridor.ColumnDesignElevationPlanner.plan(
             junctionResults, network);
+        long tColPlan = System.nanoTime();
+        RoadEdgeStageProfiler.record("agg_03_column_plan", t2);
         com.plot.plugin.road.pipeline.corridor.JunctionSeamReconciliationPass.apply(
             aggregate, junctionResults, columnPlan);
         long tSeam = System.nanoTime();
+        RoadEdgeStageProfiler.record("agg_04_seam_reconcile", tColPlan);
         com.plot.plugin.road.pipeline.corridor.RoadSurfacePlacementPass.clearIntrudingFill(aggregate);
         long tClear = System.nanoTime();
+        RoadEdgeStageProfiler.record("agg_05_clear_intruding_fill", tSeam);
         com.plot.plugin.road.pipeline.corridor.UnderpassPavementSealPass.apply(aggregate);
         long tSeal = System.nanoTime();
+        RoadEdgeStageProfiler.record("agg_06_underpass_seal", tClear);
         // Shape pass first; connectivity after lamps so reports reflect final aggregate (FV05).
         RoadRailPlacementPass.apply(aggregate);
+        long tRailPlace = System.nanoTime();
+        RoadEdgeStageProfiler.record("agg_07_rail_placement", tSeal);
         if (!aggregate.roadLampCandidates.isEmpty() && host != null) {
             var junctionColumns = new java.util.HashSet<ColumnKey>();
             if (junctionResults != null) {
@@ -84,25 +93,36 @@ public final class RoadGenerationResultAssembler {
             }
             RoadLampPlacementPass.apply(aggregate, junctionColumns, host.projectionHandler()::getSetBlockArgumentAt);
         }
+        long tLamp = System.nanoTime();
+        RoadEdgeStageProfiler.record("agg_08_lamp_placement", tRailPlace);
         // TFA03: sanitize tunnel lights whose mount was altered by junction/sealing passes.
         com.plot.plugin.road.pipeline.corridor.TunnelFinalVoxelValidator.sanitizeUnsupportedTunnelLights(aggregate);
+        long tTunnelLight = System.nanoTime();
+        RoadEdgeStageProfiler.record("agg_09_tunnel_light_sanitize", tLamp);
         // 合并阶段只做候选 scrub；这里再全表收一次，保证用途表不变量。
         aggregate.scrubStaleClearancePurposes();
+        long tScrub = System.nanoTime();
+        RoadEdgeStageProfiler.record("agg_10_clearance_scrub", tTunnelLight);
         RoadRailConnectivityValidator.validate(aggregate);
-        long tRail = System.nanoTime();
+        long tRailConn = System.nanoTime();
+        RoadEdgeStageProfiler.record("agg_11_rail_connectivity", tScrub);
         long acceptanceNanos = 0L;
         if (runFinalAcceptance) {
             // 边级完整性指标在 mergeFrom 后已滞后；用设计期望对照最终方块覆盖严重计数。
             long tAcc0 = System.nanoTime();
             com.plot.plugin.road.pipeline.corridor.FinalPlacementAcceptanceValidator.applyToAggregate(aggregate);
             acceptanceNanos = System.nanoTime() - tAcc0;
+            RoadEdgeStageProfiler.record("agg_12_final_acceptance", tAcc0);
         }
         aggregate.assembleMergeEdgesNanos = t1 - t0;
         aggregate.assembleMergeJunctionsNanos = t2 - t1;
         aggregate.assembleSeamNanos = tSeam - t2;
         aggregate.assembleClearIntrudingFillNanos = tClear - tSeam;
         aggregate.assembleUnderpassSealNanos = tSeal - tClear;
-        aggregate.assembleRailPassNanos = tRail - tSeal;
+        aggregate.assembleRailPassNanos = (tRailPlace - tSeal) + (tRailConn - tScrub);
+        aggregate.assembleLampPassNanos = tLamp - tRailPlace;
+        aggregate.assembleTunnelLightSanitizeNanos = tTunnelLight - tLamp;
+        aggregate.assembleClearanceScrubNanos = tScrub - tTunnelLight;
         aggregate.assembleAcceptanceNanos = acceptanceNanos;
         return aggregate;
     }

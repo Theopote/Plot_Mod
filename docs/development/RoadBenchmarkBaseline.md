@@ -139,6 +139,7 @@ $env:PLOT_ROAD_BENCHMARK = "full"
 | 2026-12-03 | `1d1d8a79` | Phase 2.6.1 | 修正 `previewMs`/`edgeGenMs`/`junctionGenMs` 口径，扩展 G/C/M/F/U 与 PFA03–PFA05 实测基线，输出 TXT/CSV/JSON（标准档不含 N04/N05/G03） |
 | 2026-12-03 | Phase 2.6.2.1 | Phase 2.6.2.1 | PFB01 单边 14 阶段剖析 + JFR + A–F 对照实验 + 3 项低风险定点优化 + PFB02–PFB04 基准修正；`edgeGenMs` 提升 9.8×–75.4× |
 | 2026-12-03 | Phase 2.6.2.2 | Phase 2.6.2.2 | 消除 `JunctionFilletElevationLoft` 与 `MarkingSurfaceIndex` 的 $O(J \times E \times P)$ 全网边扫描并延迟非冲突列中心线距离计算；`G02 juncGenMs` 1389.70 → 89.04 ms（15.6×），`G02` 总预览 445.31 ms |
+| 2026-12-03 | Phase 2.6.2.3 | Phase 2.6.2.3 | PGA01/02/03 准备与聚合优化 + PFC01–PFC04 正确性门禁；`N03` 501.53 ms（`prepMs` 37.72 ms、`mergeMs` 14.88 ms），`G02` 156.18 ms，`PFA05-N01/G01/G02/F02` 全程 0 帧超 8 ms |
 
 ---
 
@@ -347,6 +348,48 @@ JFR 采样显示 `JunctionFilletElevationLoft.build` / `indexRoadSurfaceYByEdge`
 
 - **Phase 2.6.2.3（准备与聚合）**：`N03` `prepMs`（151–194 ms）、`G02` `prepMs`（146 ms）、`N03` `mergeMs`（46–73 ms）与 `PFA05-G02` `AGG_MERGE`（17–33 ms）。
 - **Phase 2.6.2.4（铁路授权与路径投影索引）**：消除已量化的 $O(N^2)$ 铁路授权扫描（5,000 格 1,250 万次访问）与 `projectOntoSegmentsLocal` 90%–98% 窗口外遍历。
+
+---
+
+## Phase 2.6.2.3 路网准备、聚合与纵断面装配优化（2026-12-03 / 基于 `5c9446e6`）
+
+### 1. 剖析发现与定点优化（零行为变化）
+
+- **PGA01（`preparePreviewSession`）**：剖析确认 95%–100% 耗时集中在 `prep_05_resolve_node_elevations`（`NetworkNodeElevationResolver`）；优化前第二遍 `collectNaturalHeightsWithPinnedJunctions` 对全网所有边重跑 `samplePath` + `solveEdgeProfile`。现复用第一遍已采样 `segments` / 设计端点，并在两端点均已达成一致共识（`spread == 0`）且决议标高与第一遍完全一致、非立交节点时直接复用第一遍结果。
+- **PGA02（聚合阶段独立计时）**：将 `RoadGenerationResult.assembleRailPassNanos` 拆分为纯铁路（`assembleRailPassNanos`）、路灯（`assembleLampPassNanos`）、隧道灯消毒（`assembleTunnelLightSanitizeNanos`）与清障用途表 scrub（`assembleClearanceScrubNanos`），不再混计。
+- **PGA03（聚合零铁轨快路径与减分配）**：
+  - `RoadRailConnectivityValidator.validate` 在无铁轨且无 `expectedRailRuns` 时直接返回，跳过全网 4 个 `HashSet<Long>` 构造与逐格支撑分类；
+  - `RoadSurfacePlacementPass.clearIntrudingFill` 使用单层 `singlePavementY` + 仅对叠层列懒创建 `TreeSet` 替代每列分配 `TreeSet`，并在 `clearShaftColumn` 中复用 `BlockPos.Mutable` 消除约 20 万次临时 `BlockPos` 分配。
+- **PGA04（纵断面装配）**：实测 `AGG_PROFILES` 在 `N01`/`N02`/`N03`/`G02` 上分别为 `0.60 / 2.72 / 3.23 / 2.51 ms`，已非主要瓶颈，未做侵入式改动。
+
+### 2. 优化前后同环境实测对照（Headless 离线基准）
+
+> **PFC04 口径说明**：下表为 Headless 离线基准（无 Minecraft World 渲染与区块 IO），用于衡量算法复杂度与确定性回归；离线加速倍数不可直接等同于真实客户端 FPS 提升。真实已初始化 Minecraft 服务端 14 项 GameTest 实测耗时另行记录。
+
+| 场景 | 指标 | 2.6.2.2 (`5c9446e6`) | **2.6.2.3 优化后** | 相对 2.6.2.2 加速 | placements |
+|------|------|---------------------:|-------------------:|------------------:|-----------:|
+| **N01** (100 边) | previewP50 / prep / merge | 203.83 / 36.95 / 9.99 ms | **61.71 / 4.92 / 3.47 ms** | **3.3× / 7.5× / 2.9×** | 3003 → 3003 |
+| **N02** (500 边) | previewP50 / prep / merge | 551.64 / 78.29 / 49.95 ms | **246.90 / 20.28 / 17.27 ms** | **2.2× / 3.9× / 2.9×** | 15003 → 15003 |
+| **N03** (1000 边) | previewP50 / prep / merge | 1361.85 / 194.33 / 72.57 ms | **501.53 / 37.72 / 14.88 ms** | **2.7× / 5.2× / 4.9×** | 30003 → 30003 |
+| **G01** (5×5) | previewP50 / prep / merge | 220.14 / 17.00 / 10.52 ms | **40.89 / 1.17 / 2.25 ms** | **5.4× / 14.5× / 4.7×** | 1301 → 1301 |
+| **G02** (10×10) | previewP50 / prep / merge | 445.31 / 146.32 / 18.78 ms | **156.18 / 3.44 / 8.08 ms** | **2.9× / 42.5× / 2.3×** | 5756 → 5756 |
+| **C04_SMOOTH** | previewP50 | 59.29 ms | **19.10 ms** | **3.1×** | 1676 → 1676 |
+| **M03** (160m 隧道) | previewP50 | 134.23 ms | **57.54 ms** | **2.3×** | 6629 → 6629 |
+| **F02** (120m 铁路) | previewP50 | 35.34 ms | **12.19 ms** | **2.9×** | 1247 → 1247 |
+| **PFA05-N01 / G01** | maxTick / over8ms | 13.87 (1帧) / 9.16 (4帧) | **2.19 (0帧) / 5.29 (0帧)** | **全 0 帧超 8ms** | 严格一致 |
+| **PFA05-G02** | maxTick / over8ms | 33.48 ms / 13 帧 | **7.53 ms / 0 帧** | **4.4×（0 帧超 8ms）** | 5756 → 5756 |
+| **PFA05-F02** | maxTick / over8ms | 12.98 ms / 1 帧 | **5.12 ms / 0 帧** | **2.5×（0 帧超 8ms）** | 1247 → 1247 |
+| **PFA05-M03** | maxTick / over8ms | 52.42 ms / 2 帧 | **27.86 ms / 1 帧** | **1.9×** | 6629 → 6629 |
+
+### 3. PFC01–PFC03 正确性门禁补齐
+
+- **PFC01**：新增 `GenerationResultDigest`，对放置坐标/材质、图层、同层材质优先级、清障用途、路面期望、隧道洞腔/衬砌及归属、嵌入式灯具、铁路运行线、路口铁轨授权、路灯与终态验收计数做规范化 SHA-256 摘要，差异时精确输出首批世界 `BlockPos`。
+- **PFC02**：`RoadJunctionMarkingGenerator.MarkingSurfaceIndex.preferSurface` 引入确定性图层优先级（`ROAD > BIKE_LANE > SHOULDER > SIDEWALK > BRIDGE > MEDIAN`）及字典序 `minOwnerEdgeId` 并列裁决，并补齐斜交/人行道-路肩/自行车道-车行道/不同标高顺序交换单测。
+- **PFC03**：补齐 `RoadStationingReadCache` 会话内复用与跨会话修改路宽/圆角/标高不残留旧缓存回归测试（`Phase2623CorrectnessAndDeterminismTest`）。
+
+### 4. 下一阶段（Phase 2.6.2.4）明确目标
+
+- 消除已量化的 $O(N^2)$ 铁路授权线性扫描（`TunnelFinalVoxelValidator.hasAuthorizedRailDesignForCavity` & `JunctionSeamReconciliationPass.isAuthorizedRailAt`，5,000 格 1,250 万次访问）与 `RoadMarkingGenerator.projectOntoSegmentsLocal` 的 90%–98% 窗口外遍历。
 
 ---
 

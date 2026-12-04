@@ -95,8 +95,14 @@ public class RoadGenerationResult {
     public long assembleClearIntrudingFillNanos;
     /** 立交路面封口。 */
     public long assembleUnderpassSealNanos;
-    /** 铁轨 + 路灯 + 用途表 scrub。 */
+    /** PGA02: 仅铁轨放置与铁轨连通校验耗时（不再混入路灯/隧道灯/清障用途表 scrub）。 */
     public long assembleRailPassNanos;
+    /** PGA02: 路灯落地耗时。 */
+    public long assembleLampPassNanos;
+    /** PGA02: 隧道灯具挂载面消毒耗时。 */
+    public long assembleTunnelLightSanitizeNanos;
+    /** PGA02: 过期清障用途表 scrub 耗时。 */
+    public long assembleClearanceScrubNanos;
     /** 终态路面验收（可在预览 MERGE 跳过，由 VALIDATE 阶段执行）。 */
     public long assembleAcceptanceNanos;
     public int cutVolume;

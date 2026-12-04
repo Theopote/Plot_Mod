@@ -546,6 +546,7 @@ public class RoadNetworkGenerator {
             return;
         }
         long prepareStarted = System.nanoTime();
+        long pStage = com.plot.plugin.road.pipeline.RoadEdgeStageProfiler.start();
         RoadNetwork generationNetwork = session.generationNetwork();
         Set<String> confirmedProfiles = new LinkedHashSet<>();
         for (var road : generationNetwork.getRoads().values()) {
@@ -553,11 +554,13 @@ public class RoadNetworkGenerator {
                 confirmedProfiles.add(road.getId());
             }
         }
+        pStage = com.plot.plugin.road.pipeline.RoadEdgeStageProfiler.record("prep_01_confirmed_profiles", pStage);
         int strippedProfiles = VerticalProfileGenerationPolicy.applyGenerationProfileAuthority(
             generationNetwork);
         if (strippedProfiles > 0) {
             LOGGER.debug("生成快照已剥离 {} 条道路的非权威设计纵断面", strippedProfiles);
         }
+        pStage = com.plot.plugin.road.pipeline.RoadEdgeStageProfiler.record("prep_02_strip_non_authority", pStage);
         int synchronizedRoads = DerivedCenterlineSynchronizer.synchronizeAll(
             generationNetwork,
             roadGenerator.getConfig().getPathSampleDistance());
@@ -570,6 +573,7 @@ public class RoadNetworkGenerator {
             }
             LOGGER.debug("生成前已在快照上同步 {} 条道路的设计平面线形到派生中心线", synchronizedRoads);
         }
+        pStage = com.plot.plugin.road.pipeline.RoadEdgeStageProfiler.record("prep_03_sync_centerlines", pStage);
         try (var ignored = session.stationingCache().activate()) {
             // Fail-closed preflight: illegal EDITED / unreliable design map must not generate.
             for (var road : generationNetwork.getRoads().values()) {
@@ -600,10 +604,12 @@ public class RoadNetworkGenerator {
                         com.plot.plugin.road.pipeline.EdgeGenerationResult.failed(message));
                 }
             }
+            pStage = com.plot.plugin.road.pipeline.RoadEdgeStageProfiler.record("prep_04_preflight_domain_map", pStage);
             // W04: do not auto-smooth confirmed EDITED curves before generation.
             // VerticalAlignmentGradeSmoother remains available for explicit user optimization.
             var nodeElevationResult =
                 roadGenerator.resolveNetworkNodeElevationsDetailed(generationNetwork, session.terrain());
+            pStage = com.plot.plugin.road.pipeline.RoadEdgeStageProfiler.record("prep_05_resolve_node_elevations", pStage);
             session.networkResult().setNodeElevations(nodeElevationResult.heights());
             if (nodeElevationResult.hasHardConflicts()) {
                 for (String nodeId : nodeElevationResult.conflictNodeIds()) {
@@ -620,6 +626,7 @@ public class RoadNetworkGenerator {
                     }
                 }
             }
+            com.plot.plugin.road.pipeline.RoadEdgeStageProfiler.record("prep_06_hard_conflicts", pStage);
             session.markPrepared();
         }
         session.recordPrepareSessionNanos(System.nanoTime() - prepareStarted);

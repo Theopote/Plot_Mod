@@ -24,11 +24,15 @@ public final class RoadProfileSamplingAssembler {
             return roadProfiles;
         }
         for (Road road : profileNetwork.getRoads().values()) {
-            if (!RoadStationing.isStationable(profileNetwork, road)) {
+            long t0 = com.plot.plugin.road.pipeline.RoadEdgeStageProfiler.start();
+            boolean stationable = RoadStationing.isStationable(profileNetwork, road);
+            t0 = com.plot.plugin.road.pipeline.RoadEdgeStageProfiler.record("profile_01_is_stationable", t0);
+            if (!stationable) {
                 continue;
             }
             RoadProfileChartAssembler.assemble(profileNetwork, road, config, edgeResults)
                 .ifPresent(chart -> roadProfiles.put(road.getId(), chart));
+            com.plot.plugin.road.pipeline.RoadEdgeStageProfiler.record("profile_02_chart_assemble", t0);
         }
         return roadProfiles;
     }

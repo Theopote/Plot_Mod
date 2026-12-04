@@ -114,53 +114,110 @@ public final class RoadSurfacePlacementPass {
         if (result == null) {
             return;
         }
-        Map<ColumnKey, NavigableSet<Integer>> pavementYsByColumn = buildPavementYIndex(result);
+        // PGA03: avoid allocating 30k+ TreeSet instances on single-layer roads; only promote stacked columns.
+        Map<ColumnKey, Integer> singlePavementY = new HashMap<>();
+        Map<ColumnKey, NavigableSet<Integer>> multiPavementYs = null;
+        for (var entry : result.placementLayers.entrySet()) {
+            RoadSolidLayer layer = entry.getValue();
+            if (layer == RoadSolidLayer.MEDIAN || !isElevatedPavementLayer(layer)) {
+                continue;
+            }
+            BlockPos pos = entry.getKey();
+            var record = result.placementRecords.get(pos);
+            if (record == null || "minecraft:air".equals(record.newBlockId)) {
+                continue;
+            }
+            if (layer == RoadSolidLayer.MARKING
+                    && com.plot.plugin.road.pipeline.marking.RoadRailShapeResolver.isRailBlockId(record.newBlockId)) {
+                continue;
+            }
+            ColumnKey col = new ColumnKey(pos.getX(), pos.getZ());
+            int y = pos.getY();
+            if (multiPavementYs != null && multiPavementYs.containsKey(col)) {
+                multiPavementYs.get(col).add(y);
+            } else {
+                Integer prev = singlePavementY.putIfAbsent(col, y);
+                if (prev != null && prev != y) {
+                    if (multiPavementYs == null) {
+                        multiPavementYs = new HashMap<>();
+                    }
+                    NavigableSet<Integer> set = new TreeSet<>();
+                    set.add(prev);
+                    set.add(y);
+                    multiPavementYs.put(col, set);
+                }
+            }
+        }
+        BlockPos.Mutable probePos = new BlockPos.Mutable();
         if (!result.openRoadClearanceTops.isEmpty()) {
-            result.openRoadClearanceTops.forEach((surface, top) -> {
-                Integer elevatedPavementY = lowestProtectedPavementAbove(
-                    pavementYsByColumn, surface.getX(), surface.getY(), surface.getZ());
+            for (var entry : result.openRoadClearanceTops.entrySet()) {
+                BlockPos surface = entry.getKey();
+                int top = entry.getValue();
+                Integer elevatedPavementY = lowestProtectedPavementAboveFast(
+                    singlePavementY, multiPavementYs, surface.getX(), surface.getY(), surface.getZ());
                 int clearTo = elevatedPavementY != null
                     ? Math.min(top, elevatedPavementY - JunctionTerrainClearance.ELEVATED_DECK_SUPPORT_DEPTH - 1)
                     : top;
-                clearShaftColumn(result, surface.getX(), surface.getZ(), surface.getY(), clearTo, elevatedPavementY);
+                clearShaftColumn(result, probePos, surface.getX(), surface.getZ(), surface.getY(), clearTo, elevatedPavementY);
                 if (elevatedPavementY != null) {
                     sealElevatedDeckSupport(result, surface.getX(), elevatedPavementY, surface.getZ());
                 }
-            });
+            }
         }
         // 上层路面柱：即使没有下层 openRoadClearanceTops，也清桥底净空并封承重层。
-        for (var entry : pavementYsByColumn.entrySet()) {
-            NavigableSet<Integer> ys = entry.getValue();
-            if (ys == null || ys.size() < 2) {
-                continue;
-            }
-            ColumnKey column = entry.getKey();
-            for (int elevatedY : ys) {
-                Integer lowerY = ys.lower(elevatedY);
-                if (lowerY == null) {
+        if (multiPavementYs != null) {
+            for (var entry : multiPavementYs.entrySet()) {
+                NavigableSet<Integer> ys = entry.getValue();
+                if (ys == null || ys.size() < 2) {
                     continue;
                 }
-                if (elevatedY - lowerY <= JunctionTerrainClearance.ELEVATED_DECK_SUPPORT_DEPTH + 1) {
-                    continue;
+                ColumnKey column = entry.getKey();
+                for (int elevatedY : ys) {
+                    Integer lowerY = ys.lower(elevatedY);
+                    if (lowerY == null) {
+                        continue;
+                    }
+                    if (elevatedY - lowerY <= JunctionTerrainClearance.ELEVATED_DECK_SUPPORT_DEPTH + 1) {
+                        continue;
+                    }
+                    int clearTo = elevatedY - JunctionTerrainClearance.ELEVATED_DECK_SUPPORT_DEPTH - 1;
+                    clearShaftColumn(result, probePos, column.worldX(), column.worldZ(), lowerY, clearTo, elevatedY);
+                    sealElevatedDeckSupport(result, column.worldX(), elevatedY, column.worldZ());
                 }
-                int clearTo = elevatedY - JunctionTerrainClearance.ELEVATED_DECK_SUPPORT_DEPTH - 1;
-                clearShaftColumn(result, column.worldX(), column.worldZ(), lowerY, clearTo, elevatedY);
-                sealElevatedDeckSupport(result, column.worldX(), elevatedY, column.worldZ());
             }
         }
     }
 
+    private static Integer lowestProtectedPavementAboveFast(
+            Map<ColumnKey, Integer> singlePavementY,
+            Map<ColumnKey, NavigableSet<Integer>> multiPavementYs,
+            int worldX,
+            int surfaceY,
+            int worldZ) {
+        int threshold = surfaceY + JunctionTerrainClearance.ELEVATED_DECK_SUPPORT_DEPTH + 1;
+        ColumnKey col = new ColumnKey(worldX, worldZ);
+        if (multiPavementYs != null) {
+            NavigableSet<Integer> ys = multiPavementYs.get(col);
+            if (ys != null) {
+                return ys.higher(threshold);
+            }
+        }
+        Integer single = singlePavementY.get(col);
+        return (single != null && single > threshold) ? single : null;
+    }
+
     private static void clearShaftColumn(
             RoadGenerationResult result,
+            BlockPos.Mutable probePos,
             int worldX,
             int worldZ,
             int surfaceY,
             int clearTo,
             Integer elevatedPavementY) {
         for (int y = surfaceY + 1; y <= clearTo; y++) {
-            var pos = new BlockPos(worldX, y, worldZ);
-            var record = result.placementRecords.get(pos);
-            var layer = result.placementLayers.get(pos);
+            probePos.set(worldX, y, worldZ);
+            var record = result.placementRecords.get(probePos);
+            var layer = result.placementLayers.get(probePos);
             // A solid tunnel lining ends the lower cavity. Never excavate its roof
             // or the mountain between that roof and an unrelated upper pavement.
             if (layer == RoadSolidLayer.TUNNEL && record != null
@@ -180,6 +237,7 @@ public final class RoadSurfacePlacementPass {
                 // 普通开敞路不得写入 air→air，否则空天空也会膨胀 placementRecords（破坏 golden）。
                 // 纵坡台阶漏清由 clearance designY←surfaceMask 修正，不依赖此处灌空气记录。
                 if (elevatedPavementY != null) {
+                    BlockPos pos = probePos.toImmutable();
                     result.recordPlacementOverride(pos, "minecraft:air", "minecraft:air");
                     result.placementLayers.put(pos, RoadSolidLayer.TUNNEL);
                     result.placementMaterialPriorities.put(pos, RoadSolidMaterialPriority.CLEARANCE);
@@ -196,6 +254,7 @@ public final class RoadSurfacePlacementPass {
                     && layer != RoadSolidLayer.TUNNEL) {
                 continue;
             }
+            BlockPos pos = probePos.toImmutable();
             ClearancePurpose purpose = elevatedPavementY != null
                 ? ClearancePurpose.GRADE_SEPARATION
                 : ClearancePurpose.ROAD_HEADROOM;

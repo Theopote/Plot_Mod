@@ -72,7 +72,27 @@ public final class RoadRailConnectivityValidator {
             }
             return empty;
         }
+        // PGA03 fast-path: scan for rail blocks before allocating 4 full-network cell HashSets.
         Map<BlockPos, String> rails = new HashMap<>();
+        for (Map.Entry<BlockPos, BlockRecord> entry : result.placementRecords.entrySet()) {
+            BlockRecord record = entry.getValue();
+            if (record != null && record.newBlockId != null
+                    && RoadRailShapeResolver.isRailBlockId(record.newBlockId)) {
+                rails.put(entry.getKey(), record.newBlockId);
+            }
+        }
+        if (rails.isEmpty() && !hasExpected) {
+            result.railBlockCount = 0;
+            result.railOrphanCount = 0;
+            result.railShapeDiscontinuityCount = 0;
+            result.railUnsupportedCount = 0;
+            result.railSupportUnknownCount = 0;
+            result.railComponentCount = 0;
+            result.railShortGapCount = 0;
+            result.railRunBreakCount = 0;
+            result.railExpectedRunBreakCount = 0;
+            return new Report(0, 0, 0, 0, 0, 0, 0, 0, 0);
+        }
         Set<Long> solidCells = new HashSet<>();
         Set<Long> airCells = new HashSet<>();
         Set<Long> unknownSupportCells = new HashSet<>();
@@ -86,9 +106,7 @@ public final class RoadRailConnectivityValidator {
             BlockPos pos = entry.getKey();
             long key = RoadRailPlacementPass.cellKey(pos.getX(), pos.getY(), pos.getZ());
             knownCells.add(key);
-            if (RoadRailShapeResolver.isRailBlockId(record.newBlockId)) {
-                rails.put(pos, record.newBlockId);
-            } else {
+            if (!rails.containsKey(pos)) {
                 SupportKind kind = classifySupport(record.newBlockId, supportCache);
                 if (kind == SupportKind.SOLID) {
                     solidCells.add(key);

@@ -1817,7 +1817,7 @@ public final class RoadJunctionMarkingGenerator {
     }
 
     /** Which pavement layers may host a highway marking. */
-    private enum SurfaceRule {
+    enum SurfaceRule {
         ROAD_ONLY,
         CROSSWALK_TRAVEL,
         ARROW_ROAD,
@@ -1829,7 +1829,7 @@ public final class RoadJunctionMarkingGenerator {
      * Evidenced pavement for marking attachment (MKC01–MKC03).
      * Empty index never auto-allows markings in production (strict flag is caller-owned).
      */
-    private static final class MarkingSurfaceIndex {
+    static final class MarkingSurfaceIndex {
         /** XZ → Y → surface (supports stacked decks). */
         private final Map<ColumnKey, TreeMap<Integer, MarkingSurface>> byColumn;
         private final boolean strict;
@@ -2059,11 +2059,17 @@ public final class RoadJunctionMarkingGenerator {
             Set<String> owners = new LinkedHashSet<>(existing.ownerEdgeIds());
             owners.addAll(surface.ownerEdgeIds());
             boolean junction = existing.junctionAuthority() || surface.junctionAuthority();
-            RoadSolidLayer layer = preferSurface(surface, existing) ? surface.layer() : existing.layer();
-            BlockPos position = preferSurface(surface, existing) ? surface.position() : existing.position();
+            boolean pickCandidate = preferSurface(surface, existing);
+            RoadSolidLayer layer = pickCandidate ? surface.layer() : existing.layer();
+            BlockPos position = pickCandidate ? surface.position() : existing.position();
             atY.put(surface.y(), new MarkingSurface(position, layer, owners, junction));
         }
 
+        /**
+         * PFC02: 确定性路面层级裁决（与 edges / edgeResults 遍历顺序无关）：
+         * junctionAuthority > 图层优先级（ROAD > BIKE_LANE > SHOULDER > SIDEWALK > BRIDGE > MEDIAN > 其余）
+         * > 字典序最小 ownerEdgeId。
+         */
         private static boolean preferSurface(MarkingSurface candidate, MarkingSurface existing) {
             if (existing == null) {
                 return true;
@@ -2074,10 +2080,40 @@ public final class RoadJunctionMarkingGenerator {
             if (!candidate.junctionAuthority() && existing.junctionAuthority()) {
                 return false;
             }
-            if (candidate.layer() == RoadSolidLayer.ROAD && existing.layer() != RoadSolidLayer.ROAD) {
-                return true;
+            int candRank = markingSurfaceLayerRank(candidate.layer());
+            int existRank = markingSurfaceLayerRank(existing.layer());
+            if (candRank != existRank) {
+                return candRank > existRank;
             }
-            return false;
+            return minOwnerEdgeId(candidate).compareTo(minOwnerEdgeId(existing)) < 0;
+        }
+
+        private static int markingSurfaceLayerRank(RoadSolidLayer layer) {
+            if (layer == null) {
+                return 0;
+            }
+            return switch (layer) {
+                case ROAD -> 6;
+                case BIKE_LANE -> 5;
+                case SHOULDER -> 4;
+                case SIDEWALK -> 3;
+                case BRIDGE -> 2;
+                case MEDIAN -> 1;
+                default -> 0;
+            };
+        }
+
+        private static String minOwnerEdgeId(MarkingSurface surface) {
+            if (surface == null || surface.ownerEdgeIds() == null || surface.ownerEdgeIds().isEmpty()) {
+                return "";
+            }
+            String min = null;
+            for (String id : surface.ownerEdgeIds()) {
+                if (id != null && (min == null || id.compareTo(min) < 0)) {
+                    min = id;
+                }
+            }
+            return min != null ? min : "";
         }
 
         private static boolean ruleAllows(SurfaceRule rule, RoadSolidLayer layer) {
