@@ -292,6 +292,10 @@ public final class RoadPreviewManager {
         }
         if (decision == TerrainResampleDecision.FORCE_FULL_RESAMPLE && surface != 0L && cacheReady) {
             RoadCorridorTerrainPrefetch.notifyWorldTerrainChanged();
+            // MCB05: 地形世代推进后及时释放旧世代增量缓存条目
+            networkGenerator.incrementalCache().purgeStaleEntries(
+                RoadCorridorTerrainPrefetch.currentWorldSessionKey(),
+                RoadCorridorTerrainPrefetch.worldTerrainEpoch());
             LOGGER.debug("检测到未知来源或混合走廊地表变更，走廊预取缓存已全量失效");
         } else if (decision == TerrainResampleDecision.PRESERVE_LOCAL_EVICTION) {
             LOGGER.debug("检测到已确认局部区块失效（未受影响区块无变化），保留未受影响走廊预取缓存");
@@ -305,6 +309,11 @@ public final class RoadPreviewManager {
      */
     public void forceWorldTerrainResample() {
         RoadCorridorTerrainPrefetch.notifyWorldTerrainChanged();
+        if (networkGenerator != null) {
+            networkGenerator.incrementalCache().purgeStaleEntries(
+                RoadCorridorTerrainPrefetch.currentWorldSessionKey(),
+                RoadCorridorTerrainPrefetch.worldTerrainEpoch());
+        }
         lastWorldTerrainSampleFingerprint = 0L;
         lastWorldTerrainSurfaceByChunk = Map.of();
         lastSeenLocalInvalidationCount = RoadCorridorTerrainPrefetch.localInvalidationCount();

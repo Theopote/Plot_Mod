@@ -280,6 +280,8 @@ public final class RoadIncrementalGenerationCache {
     private long evictionCount;
     private long oversizeRejectionCount;
     private long staleEpochPurgeCount;
+    /** MCB05: 每次 clear() 或实际发生 purgeStaleEntries() 时递增，防止过期在途会话在清理后写回陈旧结果。 */
+    private long clearEpoch;
 
     public RoadIncrementalGenerationCache() {
         this(
@@ -332,7 +334,13 @@ public final class RoadIncrementalGenerationCache {
         currentEdgeWeight = 0L;
         currentJunctionWeight = 0L;
         approximateCachedRecords = 0L;
+        clearEpoch++;
         resetStats();
+    }
+
+    /** MCB05: 返回当前缓存清理世代号（用于拦截在途旧会话于 clear/purge 后写回）。 */
+    public long clearEpoch() {
+        return clearEpoch;
     }
 
     public void resetStats() {
@@ -469,7 +477,10 @@ public final class RoadIncrementalGenerationCache {
                 purged++;
             }
         }
-        staleEpochPurgeCount += purged;
+        if (purged > 0) {
+            staleEpochPurgeCount += purged;
+            clearEpoch++;
+        }
         return purged;
     }
 
@@ -979,8 +990,9 @@ public final class RoadIncrementalGenerationCache {
     }
 
     /**
-     * IGC03: 按累计弧长覆盖靠近当前路口端的局部中心线点列（至少 6 点且覆盖 {@code minArcDistance}），
-     * 避免细采样间距 + 大倒圆角下固定 6 点覆盖不足。
+     * IGC03 / MCB04: 按累计弧长覆盖靠近当前路口端的局部中心线点列（至少 6 点且覆盖 {@code minArcDistance}）。
+     * 若 64 点内仍未覆盖所需影响距离（如 0.25m 极细采样 + 超大圆角/非单位投影），保守回退为完整邻边中心线指纹，
+     * 绝不静默截断路口几何依赖。
      */
     private static void mixLocalBoundaryPointsByDistance(
             Hasher128 h, List<Vec2d> pts, boolean fromStart, double minArcDistance) {
@@ -1026,7 +1038,13 @@ public final class RoadIncrementalGenerationCache {
                 }
             }
         }
-        h.mixInt(emitted);
+        // MCB04: 若 64 点仍不足以覆盖所需距离，保守哈希整条邻边点列避免静默截断
+        if (n > 64 && accum < minArcDistance) {
+            h.mixInt(-1);
+            mixPoints(h, pts);
+        } else {
+            h.mixInt(emitted);
+        }
     }
 
     private static void mixNodeCore(

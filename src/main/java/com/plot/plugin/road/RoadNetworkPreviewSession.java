@@ -35,6 +35,7 @@ public final class RoadNetworkPreviewSession {
     private final long terrainEpoch;
     private final long worldSessionNonce;
     private final String incrementalWorldSessionKey;
+    private long incrementalCacheClearEpoch = -1L;
     private final java.util.Map<String, com.plot.plugin.road.pipeline.RoadIncrementalGenerationCache.EdgeCacheKey> edgeCacheKeys =
         new java.util.HashMap<>();
     private final com.plot.plugin.road.pipeline.RoadIncrementalGenerationCache.SessionKeyContext incrementalKeyContext =
@@ -192,6 +193,14 @@ public final class RoadNetworkPreviewSession {
     public boolean isTerrainSessionStillValid() {
         return com.plot.plugin.road.terrain.RoadCorridorTerrainPrefetch.worldTerrainEpoch() == terrainEpoch
             && com.plot.plugin.road.terrain.RoadCorridorTerrainPrefetch.worldSessionNonce() == worldSessionNonce;
+    }
+
+    void bindIncrementalCacheClearEpoch(long clearEpoch) {
+        this.incrementalCacheClearEpoch = clearEpoch;
+    }
+
+    boolean isIncrementalCacheClearEpochValid(long currentClearEpoch) {
+        return incrementalCacheClearEpoch < 0L || incrementalCacheClearEpoch == currentClearEpoch;
     }
 
     void recordEdgeCacheKey(

@@ -69,6 +69,7 @@ public final class GenerationResultDigest {
     private final List<String> failedEdges = new ArrayList<>();
     private final List<String> networkErrors = new ArrayList<>();
     private final TreeMap<String, String> edgeProfiles = new TreeMap<>();
+    private final TreeMap<String, String> junctionManifests = new TreeMap<>();
     private final String acceptanceSummary;
     private final String sha256;
 
@@ -77,7 +78,8 @@ public final class GenerationResultDigest {
             Map<String, Integer> nodes,
             List<String> failedEdgeIds,
             List<String> errors,
-            Map<String, RoadGenerationResult> perEdgeResults) {
+            Map<String, RoadGenerationResult> perEdgeResults,
+            Map<String, com.plot.plugin.road.JunctionBlocks> perJunctionResults) {
         if (result != null) {
             if (result.placementRecords != null) {
                 for (Map.Entry<BlockPos, BlockRecord> e : result.placementRecords.entrySet()) {
@@ -240,21 +242,36 @@ public final class GenerationResultDigest {
             if (result.edgeId != null && !result.edgeId.isBlank() && !result.profileBuildHeights.isEmpty()) {
                 edgeProfiles.put(result.edgeId, formatProfileSummary(result));
             }
+            StringBuilder ctypes = new StringBuilder();
+            if (result.constructionTypes != null) {
+                for (int i = 0; i < result.constructionTypes.size(); i++) {
+                    if (i > 0) ctypes.append(',');
+                    ctypes.append(result.constructionTypes.get(i));
+                }
+            }
             this.acceptanceSummary = String.format(
                 Locale.ROOT,
                 "missingSurf=%d uncleared=%d unsupPave=%d orphanSlope=%d seamGap=%d structSlope=%d "
+                    + "slopeCap=%d brokenSlope=%d unresSlope=%d needsWall=%d shoulderTraceGap=%d "
                     + "missingBridgeSup=%d lowClearBridgeEx=%d bridgeSupConf=%d "
                     + "medianMismatch=%d unsupMedian=%d medianClearConf=%d "
                     + "missingLining=%d unclearedCav=%d floatingLight=%d "
                     + "rails=%d railOrphan=%d railDisc=%d railUnsup=%d railSupUnk=%d "
                     + "railComp=%d railShortGap=%d railRunBrk=%d railExpRunBrk=%d "
-                    + "lamps=%d acceptedLamps=%d manFeas=%s waterFeas=%s",
+                    + "lamps=%d acceptedLamps=%d manFeas=%s waterFeas=%s "
+                    + "portals=%d/%d cut=%d fill=%d bridges=%d tunnels=%d dropped=%d "
+                    + "len=%.2f/%.2f/%.2f/%.2f ctypes=[%s]",
                 result.missingRoadSurfaceCount,
                 result.unclearedObstructionCount,
                 result.unsupportedPavementCount,
                 result.orphanSlopePillarCount,
                 result.roadShoulderSeamGapCount,
                 result.structureInteriorSlopeCellCount,
+                result.slopeBatterWidthCapCount,
+                result.brokenSlopeSurfaceCount,
+                result.unresolvedSlopeConstructionCount,
+                result.needsRetainingWallCount,
+                result.shoulderTraceGapCount,
                 result.missingFinalBridgeSupportCount,
                 result.lowClearanceBridgeSupportExemptionCount,
                 result.finalBridgeSupportConflictCount,
@@ -276,7 +293,19 @@ public final class GenerationResultDigest {
                 result.streetlightCount,
                 result.acceptedRoadLamps != null ? result.acceptedRoadLamps.size() : 0,
                 result.manualEndpointConstraintFeasible,
-                result.waterConstraintFeasible);
+                result.waterConstraintFeasible,
+                result.portalFoundCount,
+                result.portalNotFoundCount,
+                result.cutVolume,
+                result.fillVolume,
+                result.bridgeCount,
+                result.tunnelCount,
+                result.droppedSolidCount,
+                result.pathLength,
+                result.bridgeLength,
+                result.tunnelLength,
+                result.normalRoadLength,
+                ctypes);
         } else {
             this.acceptanceSummary = "null";
         }
@@ -310,33 +339,74 @@ public final class GenerationResultDigest {
                 }
             }
         }
+        if (perJunctionResults != null) {
+            for (Map.Entry<String, com.plot.plugin.road.JunctionBlocks> e : perJunctionResults.entrySet()) {
+                if (e.getKey() != null && e.getValue() != null) {
+                    var jb = e.getValue();
+                    var m = jb.validationManifest();
+                    var ctx = jb.constructionContext();
+                    List<String> elevEdges = new ArrayList<>(jb.elevatedParticipantEdgeIds());
+                    elevEdges.sort(String::compareTo);
+                    junctionManifests.put(e.getKey(), String.format(Locale.ROOT,
+                        "solids=%d elevSolids=%d elevRoad=%s elevEdges=%s failClosed=%s jY=%d deckY=%s surfExp=%d prot=%d portals=%d",
+                        jb.getSolids().primitives().size(),
+                        jb.getElevatedSolids().primitives().size(),
+                        jb.resolvedElevatedRoadId(),
+                        elevEdges,
+                        ctx != null && ctx.failClosed(),
+                        m != null ? m.junctionY() : 0,
+                        m != null ? m.elevatedDeckY() : null,
+                        m != null ? m.surfaceExpectations().size() : 0,
+                        m != null ? m.expectedProtectedBlocks().size() : 0,
+                        m != null ? m.tunnelPortalSeeds().size() : 0));
+                }
+            }
+        }
         this.sha256 = computeSha256();
     }
 
     public static GenerationResultDigest capture(RoadGenerationResult result) {
-        return new GenerationResultDigest(result, null, null, null, null);
+        return new GenerationResultDigest(result, null, null, null, null, null);
     }
 
     public static GenerationResultDigest capture(RoadNetworkGenerator.PreviewResult preview) {
         if (preview == null) {
-            return new GenerationResultDigest(null, null, null, null, null);
+            return new GenerationResultDigest(null, null, null, null, null, null);
         }
         List<String> failed = new ArrayList<>();
         List<String> errs = new ArrayList<>();
+        Map<String, com.plot.plugin.road.JunctionBlocks> junctions = null;
         if (preview.networkResult() != null) {
             if (preview.networkResult().getFailedEdgeIds() != null) {
                 failed.addAll(preview.networkResult().getFailedEdgeIds());
             }
+            if (preview.networkResult().getSkippedEdgeIds() != null) {
+                for (String sid : preview.networkResult().getSkippedEdgeIds()) {
+                    errs.add("skippedEdge:" + sid);
+                }
+            }
+            if (preview.networkResult().getSkippedJunctionIds() != null) {
+                for (String sj : preview.networkResult().getSkippedJunctionIds()) {
+                    errs.add("skippedJunction:" + sj);
+                }
+            }
+            if (preview.networkResult().getFailClosedJunctionIds() != null) {
+                for (String fc : preview.networkResult().getFailClosedJunctionIds()) {
+                    errs.add("failClosedJunction:" + fc);
+                }
+            }
             if (preview.networkResult().getErrors() != null) {
                 errs.addAll(preview.networkResult().getErrors());
             }
+            junctions = preview.networkResult().getJunctionResults();
         }
         return new GenerationResultDigest(
             preview.aggregate(),
             preview.nodeElevations(),
             failed,
             errs,
-            preview.edgeResults());
+            preview.edgeResults(),
+            junctions);
     }
 
     public String sha256() {
@@ -384,6 +454,7 @@ public final class GenerationResultDigest {
         diffList("acceptedRoadLamps", this.acceptedRoadLamps, other.acceptedRoadLamps, diffs, maxDiffs);
         diffList("failedEdges", this.failedEdges, other.failedEdges, diffs, maxDiffs);
         diffList("networkErrors", this.networkErrors, other.networkErrors, diffs, maxDiffs);
+        diffStringMap("junctionManifests", this.junctionManifests, other.junctionManifests, diffs, maxDiffs);
         if (diffs.size() < maxDiffs && !this.acceptanceSummary.equals(other.acceptanceSummary)) {
             diffs.add("acceptance differ: before=[" + this.acceptanceSummary + "] after=[" + other.acceptanceSummary + "]");
         }
@@ -414,6 +485,9 @@ public final class GenerationResultDigest {
         }
         for (var e : edgeProfiles.entrySet()) {
             lines.add("EP|" + e.getKey() + "=" + e.getValue());
+        }
+        for (var e : junctionManifests.entrySet()) {
+            lines.add("JM|" + e.getKey() + "=" + e.getValue());
         }
         appendListLines(lines, "RR", railRuns);
         appendListLines(lines, "JR", authorizedJunctionRails);
