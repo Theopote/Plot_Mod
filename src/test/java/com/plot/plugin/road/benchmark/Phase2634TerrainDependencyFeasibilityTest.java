@@ -7,6 +7,8 @@ import com.plot.infrastructure.event.block.BlockProjectionHandler;
 import com.plot.plugin.config.RoadSystemConfig;
 import com.plot.plugin.road.RoadGenerator;
 import com.plot.plugin.road.RoadNetworkGenerator;
+import com.plot.plugin.road.crossing.RoadCrossingMaterializer;
+import com.plot.plugin.road.crossing.RoadCrossingReconciler;
 import com.plot.plugin.road.model.RoadNetwork;
 import com.plot.test.world.IdentityCoordinateService;
 import net.minecraft.util.math.BlockPos;
@@ -54,7 +56,9 @@ class Phase2634TerrainDependencyFeasibilityTest {
 
         for (String id : scenarioIds) {
             RoadBenchmarkScenarioCatalog.ScenarioSpec spec = RoadBenchmarkScenarioCatalog.findById(id);
-            RoadNetwork net = spec.networkSupplier().get();
+            RoadNetwork rawNet = spec.networkSupplier().get();
+            RoadCrossingReconciler.reconcileCrossings(rawNet);
+            RoadNetwork net = RoadCrossingMaterializer.materializeForSnapshot(rawNet);
             RoadSystemConfig config = spec.config();
             TerrainSampler baseTerrain = spec.terrain();
 

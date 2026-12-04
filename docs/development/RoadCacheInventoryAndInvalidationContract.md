@@ -303,6 +303,79 @@
 | **M03（长隧道）** | 50 | 27.48 ms | 80.0% | 192,240 / 230,688 | `0 / 0 / 6` | `21.3 → 331.8 → 21.7 MB` | `11 / 44 ms` |
 | **F02（铁路混合）** | 50 | 7.86 ms | 80.0% | 16,270 / 19,524 | `0 / 0 / 6` | `21.5 → 174.5 → 21.9 MB` | `4 / 20 ms` |
 
+---
+
+## 11. Phase 2.6.3.5：增量生成最终等价验收与 Phase 2.6.4 交接（MCB01–MCB05, IEA01–IEA05）
+
+本阶段作为 **Phase 2.6.3 缓存与增量生成专项** 的正式收尾验收，未新增任何新缓存层，未放开真实 Minecraft 世界单边/路口体素级增量缓存，未修改任何道路几何/桥梁/隧道/铁路生成规则。
+
+### 11.1 MCB01–MCB05 遗留收尾项落地
+
+- **MCB01 / MCB02（完整 `TerrainSampler` 委托记录与诚实口径）**：
+  - `Phase2634TerrainDependencyFeasibilityTest.RecordingTerrainSampler` 补齐对 `TerrainSampler` 全部查询方法的委托与记录（`sampleSurfaceY`、`sampleColumnTopY`、`findExposedWaterSurface`、`isSolidBlock`、`isWireObstruction`、`isFluidBlock`、`isGravityAffectedBlock`、`isConstructionVolumeObstruction`、`isRoadClearableDecoration`、`isChunkLoaded`、`sampleLoadedSurfaceY` 及世界高度范围），并强制断言委托与记录器生成的 `GenerationResultDigest` 差异数为 **0**。
+  - 新增负向失效测试 `verifySubsurfaceFluidDecorationAndChunkLoadInvalidation()`，验证地下实体、流体、可清理装饰、区块加载状态变化均能触发校验失效。
+  - 删除误导性的“理论加速比（`SpeedupIfValid`）”列，明确标注 `ReplayValidateMs` 仅代表重放校验耗时而非端到端增量加速比。
+  - 实测结果（`./gradlew benchmarkTest --tests com.plot.plugin.road.benchmark.Phase2634TerrainDependencyFeasibilityTest`）：
+
+| 场景 | 基线生成 | 带记录生成 | 总查询次数 | 去重列查询 | 去重 3D 块 | 仅重放校验耗时 | Wrapper Digest 差异 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **G02** | 1,411.70 ms | 1,226.59 ms | 1,101,352 | 29,342 | 141,720 | 55.49 ms | **0** |
+| **M03（长隧道）** | 569.38 ms | 374.76 ms | 308,235 | 3,907 | 19,756 | 11.39 ms | **0** |
+| **M04（立交桥隧）** | 213.96 ms | 111.34 ms | 90,072 | 3,546 | 8,970 | 3.03 ms | **0** |
+
+- **MCB03（N05 极限高容量压力与同环境开关对照）**：
+  - `Phase2634MemoryAndCapacityBenchmarkTest` 新增 `N05`（5,000 边）同环境缓存关闭基线 vs 缓存开启高容量双轮材质切换对照，真实推高权重触及默认上限 `1,200,000` 并触发 **4,000** 次加权 LRU 淘汰；同时将堆峰值明确标注为 `SampledPeakMB`（轮间采样峰值，非精确瞬时分配峰值）。
+  - 实测结果（`./gradlew benchmarkTest --tests com.plot.plugin.road.benchmark.Phase2634MemoryAndCapacityBenchmarkTest`）：
+
+| 场景 | 轮次 | 平均耗时 | 命中率 | 终态 / 峰值权重 | 淘汰 / 超重 / 旧世代清理 | 堆占用（前 → SampledPeakMB → 清空后） | GC（次数 / 耗时） |
+|---|---:|---:|---:|---:|---|---|---|
+| **G02** | 50 | 137.23 ms | 93.9% | 41,887 / 41,887 | `0 / 0 / 542` | `20.8 → 190.6 → 21.6 MB` | `24 / 130 ms` |
+| **G02** | 100 | 73.84 ms | 92.8% | 46,032 / 46,032 | `0 / 0 / 1,673` | `21.7 → 277.3 → 21.6 MB` | `30 / 163 ms` |
+| **G03** | 50 | 133.74 ms | 96.9% | 103,114 / 103,114 | `0 / 0 / 1,466` | `22.4 → 370.3 → 22.5 MB` | `54 / 190 ms` |
+| **F02（铁路）** | 50 | 11.22 ms | 80.0% | 16,270 / 19,524 | `0 / 0 / 6` | `21.6 → 174.1 → 22.0 MB` | `4 / 30 ms` |
+| **N05_OFF_BASELINE** | 1 | 9,224.57 ms | 0.0% | 0 / 0 | `0 / 0 / 0` | `26.3 → 605.8 → 26.7 MB` | — |
+| **N05_ON_HIGH_CAP** | 2 | 9,356.52 ms | 0.0% | 1,056,000 / 1,056,000 | **`4,000` / 0 / 0** | `26.7 → 775.1 → 26.8 MB` | `78 / 941 ms` |
+
+- **MCB04（取消 64 点截断风险 + 非单位坐标投影验证）**：
+  - `RoadIncrementalGenerationCache.mixLocalBoundaryPointsByDistance` 在 64 点内若仍未达到 `minArcDistance`，自动保守回退到哈希整条邻边中心线（`mixPoints`），彻底消除超细采样 + 大圆角场景下的截断盲区。
+  - 在 `Phase2635FinalEquivalenceAcceptanceTest.mcb04Over64PointsWithLargeCornerRadiusAndNonUnitProjectionNeverTruncates` 中覆盖了 >64 点 + `cornerRadius=12.0` + `SnapshotCoordinateService.uniformScale(2.0)` 非单位投影，验证变更后立即 miss 且与全量冷生成 **0 diff**。
+- **MCB05（单调 `clearEpoch` 防旧会话回写 + 强制重采主动清理）**：
+  - `RoadIncrementalGenerationCache` 新增单调递增 `clearEpoch`（在 `clear()` 以及 `purgeStaleEntries()` 实际清理条目时递增）；`RoadNetworkPreviewSession` 在 `preparePreviewSession` 绑定该世代号，并在单边/路口读缓存与写回缓存前双检 `isIncrementalCacheClearEpochValid(...)`，确保在途旧会话遭遇 `clear()` 或 `purge` 后绝不会把旧结果回写污染缓存。
+  - `RoadPreviewManager.forceWorldTerrainResample()` 与 `syncWorldTerrainPrefetchEpoch()` 在 `FORCE_FULL_RESAMPLE` 分支主动调用 `incrementalCache.purgeStaleEntries(...)`；仅隐藏 Ghost 预览仍保持不误清有效缓存。
+
+### 11.2 IEA01–IEA05 最终等价验收矩阵
+
+测试入口：`./gradlew test --tests com.plot.plugin.road.Phase2635FinalEquivalenceAcceptanceTest`
+
+- **IEA01（`GenerationResultDigest` 完整覆盖）**：补齐 `constructionTypes`、`portalFoundCount` / `portalNotFoundCount`、`cutVolume` / `fillVolume` / `bridgeCount` / `tunnelCount` / `droppedSolidCount`、`pathLength` / `bridgeLength` / `tunnelLength` / `normalRoadLength`、全部 5 项边坡诊断计数（`slopeBatterWidthCapCount` / `brokenSlopeSurfaceCount` / `unresolvedSlopeConstructionCount` / `needsRetainingWallCount` / `shoulderTraceGapCount`）、`junctionManifests` 以及 `skippedEdge` / `skippedJunction` / `failClosedJunction` 状态，确保增量复用与冷生成在数据统计、诊断及校验清单维度无任何盲区。
+- **IEA02（全 7 种隧道断面 + 全扩展混合场景目录 0 diff）**：
+  - 覆盖全部 7 种 `TunnelShape`（含山体重力方块覆盖与内嵌/凸出照明），逐一验证缓存冷写与二次命中均与冷生成 **0 diff**。
+  - 覆盖 `RoadBenchmarkScenarioCatalog.allExtendedScenarios(false)` 全部扩展复杂混合场景（曲率、变断面、桥隧、立交、铁路、护栏、挡土墙、路灯、10×10 城市路网），全部场景冷写与二次命中均 **0 diff** 且每场景均达成真实单边缓存命中。
+  - *附注（立交物化 UUID 行为）*：`M04` 含未物化的立交交叉，若每次从原始未物化路网调用 `generatePreview`，`RoadCrossingMaterializer` 会为分裂子边分配新的随机 UUID，导致安全缓存未命中（不会错误复用）；固定一次物化拓扑后可稳定命中且全字段 0 diff。
+- **IEA03（50 轮固定种子连续编辑等价验证）**：使用固定种子 `Random(20261204L)` 在含隧道、桥梁、圆角、路口标线、护栏与标高变化的混合 3×3 路网上执行 50 轮连续随机编辑（移动节点、改手动标高、改圆角、改路宽/材质、切换路口标线、增删附着边），**全部 50 轮每一步均与全量冷生成 0 diff** 且持续达成真实单边与路口缓存命中。
+- **IEA04 / IEA05（容量/淘汰/失效全矩阵 + 真实未验证地形 fail-closed 门禁）**：
+  - 覆盖缓存关闭、默认容量、极小容量频繁淘汰、单条超重拒绝、清空重建、地形世代递增与世界会话切换全场景，每一步均与冷生成 **0 diff**。
+  - 明确验证真实/未验证地形（`incrementalCacheTerrainIdentity() == null`）始终 **0 写入、0 命中**，且生成结果与冷生成 **0 diff**。
+
+### 11.3 真实 Minecraft 生产状态与离线增量收益边界
+
+| 能力模块 | 真实 Minecraft 生产状态 | 说明 |
+|---|---|---|
+| 首次生成桩号索引、中心线与实例长度缓存、地表预取与区块级局部失效 | **已生效** | 直接加速真实游戏内首次预览与局部重采 |
+| 单边 / 路口生成结果增量缓存（`RoadIncrementalGenerationCache`） | **仅可信固定/离线地形生效；真实世界 fail-closed** | `MinecraftTerrainSampler` 与 `PrefetchedGroundTerrainSampler` 返回 `null` 身份，禁止在缺乏可靠 3D 区块版本号前绕过全量生成 |
+
+### 11.4 移交 Phase 2.6.4（异步预览与取消机制）的关键契约清单
+
+进入 Phase 2.6.4 异步后台预览重构时，需围绕以下现有入口与契约设计线程隔离与取消机制：
+
+1. **统一不可变请求快照**：将 `RoadNetwork` 快照、`RoadSystemConfig` 快照、`ICoordinateService` 不可变投影快照、`worldSessionKey`、`terrainEpoch`、`incrementalCacheClearEpoch` 以及取消令牌（`CancellationToken` / requestSeq）打包为单次请求的不可变快照，禁止后台线程直接读取可变 UI/配置/客户端世界对象。
+2. **核心协调边界**：
+   - `RoadPreviewManager`：负责 UI/主线程防抖、请求序号递增、旧后台任务取消、以及将已完成的预览结果安全发布到主线程与 Ghost 批量上传（丢弃过期 `requestSeq` 结果）。
+   - `RoadNetworkPreviewJob` / `RoadNetworkPreviewSession`：确保准备阶段与单边/路口计算可响应取消并在任意检查点快速退出，不把已取消或过期的会话结果写回 `RoadIncrementalGenerationCache`。
+   - `RoadCorridorTerrainPrefetch`：保持所有真实 Minecraft `World` 方块/高度图读取仅在主线程或服务端线程执行，后台预览线程只消费不可变地形快照（`PrefetchedColumnSnapshot`）。
+3. **缓存线程安全与发布一致性**：后台线程访问 `RoadIncrementalGenerationCache` 已具备 `synchronized` 锁保护与深拷贝隔离，但 Phase 2.6.4 需补充并发取消/清空压力测试，确保新旧异步任务交替执行时无结果串台、无陈旧 Ghost 残留、无主线程掉帧。
+
+
 
 
 
