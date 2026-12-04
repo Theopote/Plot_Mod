@@ -33,6 +33,14 @@ public final class RoadNetworkPreviewSession {
     private final RoadNetwork sourceNetwork;
     private final RoadNetwork generationNetwork;
     private final long terrainEpoch;
+    private final java.util.Map<String, com.plot.plugin.road.pipeline.RoadIncrementalGenerationCache.EdgeCacheKey> edgeCacheKeys =
+        new java.util.HashMap<>();
+    private final com.plot.plugin.road.pipeline.RoadIncrementalGenerationCache.SessionKeyContext incrementalKeyContext =
+        new com.plot.plugin.road.pipeline.RoadIncrementalGenerationCache.SessionKeyContext();
+
+    com.plot.plugin.road.pipeline.RoadIncrementalGenerationCache.SessionKeyContext incrementalKeyContext() {
+        return incrementalKeyContext;
+    }
     private final com.plot.plugin.road.station.RoadStationingReadCache stationingCache;
     private final RoadNetworkGenerator.NetworkGenerationResult networkResult;
     private final TerrainSampler terrain;
@@ -157,6 +165,18 @@ public final class RoadNetworkPreviewSession {
     /** TCA01: 会话创建时捕获的世界地形世代。 */
     public long terrainEpoch() {
         return terrainEpoch;
+    }
+
+    void recordEdgeCacheKey(
+            String edgeId,
+            com.plot.plugin.road.pipeline.RoadIncrementalGenerationCache.EdgeCacheKey key) {
+        if (edgeId != null && key != null) {
+            edgeCacheKeys.put(edgeId, key);
+        }
+    }
+
+    java.util.Map<String, com.plot.plugin.road.pipeline.RoadIncrementalGenerationCache.EdgeCacheKey> edgeCacheKeys() {
+        return edgeCacheKeys;
     }
 
     com.plot.plugin.road.station.RoadStationingReadCache stationingCache() {

@@ -5,6 +5,7 @@ import com.plot.api.world.IClientWorldAccess;
 import com.plot.core.command.BlockRecord;
 import com.plot.core.context.ApplicationContext;
 import com.plot.core.context.PluginContext;
+import com.plot.core.terrain.FlatTerrainSampler;
 import com.plot.core.terrain.TerrainSampler;
 import com.plot.infrastructure.event.block.BlockProjectionHandler;
 import com.plot.plugin.config.RoadSystemConfig;
@@ -374,6 +375,109 @@ class Phase26321TerrainCacheClosureTest {
         } catch (java.lang.reflect.InvocationTargetException ignored) {
             // Optional UI/status side effects in headless unit tests
         }
+    }
+
+    // =========================================================================
+    // LRB01–LRB03: Chunk-aware unaffected surface change, continuous footprint, atomic handoff
+    // =========================================================================
+
+    @Test
+    void lrb01MixedChunkSurfaceChangeTriggersFullResampleWhileDirtyOnlyPreservesLocal() throws Exception {
+        RoadNetwork net = new RoadNetwork();
+        Road road = net.createRoad("lrb01-road");
+        RoadNode n0 = net.createNode(new Vec2d(2, 8));
+        RoadNode n1 = net.createNode(new Vec2d(96, 8)); // centered at z=8 inside chunk z=0, spans chunks x=0..6
+        net.createEdge(n0.getId(), n1.getId(), List.of(n0.getPosition(), n1.getPosition()), road.getId());
+        RoadSystemConfig config = new RoadSystemConfig("test");
+
+        TerrainSampler baseTerrain = new FlatTerrainSampler(64);
+        Map<Long, Long> prevByChunk = com.plot.plugin.road.terrain.RoadWorldTerrainProbe
+            .surfaceFingerprintsByChunk(net, baseTerrain, config, IdentityCoordinateService.INSTANCE);
+        assertTrue(prevByChunk.size() >= 4, "Multi-chunk road must produce per-chunk fingerprints");
+
+        RoadPreviewManager manager = new RoadPreviewManager(
+            new RoadProjectStatus(), PluginContext.from(ApplicationContext.getInstance()));
+
+        // Case A: ONLY chunk (0, 0) changed AND chunk (0, 0) is already in locally dirty set
+        TerrainSampler onlyDirtyChunkChanged = new TerrainSampler() {
+            @Override public int sampleSurfaceY(Vec2d p) { return (p.x >= 0 && p.x < 16) ? 68 : 64; }
+            @Override public boolean isSolidBlock(int x, int y, int z) { return y <= ((x >= 0 && x < 16) ? 68 : 64); }
+        };
+        Map<Long, Long> currDirtyOnly = com.plot.plugin.road.terrain.RoadWorldTerrainProbe
+            .surfaceFingerprintsByChunk(net, onlyDirtyChunkChanged, config, IdentityCoordinateService.INSTANCE);
+        long chunk0 = RoadCorridorTerrainPrefetch.packChunkKey(0, 0);
+        boolean unaffectedA = RoadPreviewManager.hasUnaffectedChunkSurfaceChange(prevByChunk, currDirtyOnly, Set.of(chunk0));
+        assertFalse(unaffectedA, "When only locally-dirty chunk 0 changed, unaffected chunks must report false");
+        // Seed baseline & simulate 1 confirmed local invalidation
+        manager.evaluateTerrainResampleDecision(100L, 200L, true, false);
+        setField(manager, "lastSeenLocalInvalidationCount", RoadCorridorTerrainPrefetch.localInvalidationCount() - 1L);
+        assertEquals(
+            RoadPreviewManager.TerrainResampleDecision.PRESERVE_LOCAL_EVICTION,
+            manager.evaluateTerrainResampleDecision(100L, 201L, true, unaffectedA));
+
+        // Case B: Chunk 0 is locally dirty AND chunk 4 ALSO changed via unnotified /fill
+        TerrainSampler mixedTerrain = new TerrainSampler() {
+            @Override public int sampleSurfaceY(Vec2d p) {
+                if (p.x >= 0 && p.x < 16) return 68;
+                if (p.x >= 64 && p.x < 80) return 71;
+                return 64;
+            }
+            @Override public boolean isSolidBlock(int x, int y, int z) {
+                int sy = (x >= 0 && x < 16) ? 68 : ((x >= 64 && x < 80) ? 71 : 64);
+                return y <= sy;
+            }
+        };
+        Map<Long, Long> currMixed = com.plot.plugin.road.terrain.RoadWorldTerrainProbe
+            .surfaceFingerprintsByChunk(net, mixedTerrain, config, IdentityCoordinateService.INSTANCE);
+        boolean unaffectedB = RoadPreviewManager.hasUnaffectedChunkSurfaceChange(prevByChunk, currMixed, Set.of(chunk0));
+        assertTrue(unaffectedB, "Unnotified surface change in unaffected chunk 4 must be detected");
+        setField(manager, "lastSeenLocalInvalidationCount", RoadCorridorTerrainPrefetch.localInvalidationCount() - 1L);
+        assertEquals(
+            RoadPreviewManager.TerrainResampleDecision.FORCE_FULL_RESAMPLE,
+            manager.evaluateTerrainResampleDecision(100L, 202L, true, unaffectedB));
+    }
+
+    @Test
+    void lrb02ConservativeFootprintCoversLongStraightIntermediateChunksAndWidth() {
+        RoadNetwork net = new RoadNetwork();
+        Road road = net.createRoad("lrb02-long-straight");
+        RoadSystemConfig config = new RoadSystemConfig("test");
+        road.getCrossSection().getCarriageway().setLaneCount(4);
+        road.getCrossSection().getCarriageway().syncLaneCount(4);
+        RoadNode n0 = net.createNode(new Vec2d(0, 0));
+        RoadNode n1 = net.createNode(new Vec2d(320, 0)); // 2-endpoint 320-block straight
+        net.createEdge(n0.getId(), n1.getId(), List.of(n0.getPosition(), n1.getPosition()), road.getId());
+
+        Set<Long> footprint = RoadCorridorTerrainPrefetch.computeConservativeNetworkChunkFootprint(
+            net, IdentityCoordinateService.INSTANCE, config, 1);
+        // Every intermediate chunk along x=0..320 (cx = 0..20) must be covered!
+        for (int cx = 0; cx <= 20; cx++) {
+            assertTrue(footprint.contains(RoadCorridorTerrainPrefetch.packChunkKey(cx, 0)),
+                "Missing intermediate chunk cx=" + cx + " along 320-block 2-endpoint straight");
+        }
+        // Lateral width/slope margin chunks (cz = -1, +1) must also be covered at midpoint cx = 10
+        assertTrue(footprint.contains(RoadCorridorTerrainPrefetch.packChunkKey(10, 1)),
+            "Missing lateral margin chunk (10, 1)");
+        assertTrue(footprint.contains(RoadCorridorTerrainPrefetch.packChunkKey(10, -1)),
+            "Missing lateral margin chunk (10, -1)");
+    }
+
+    @Test
+    void lrb03AtomicInflightToCompletedHandoffHasZeroDetectionGap() {
+        long chunkInflight = RoadCorridorTerrainPrefetch.packChunkKey(84, 4);
+        long chunkCompleted = RoadCorridorTerrainPrefetch.packChunkKey(84, 4);
+        RoadCorridorTerrainPrefetch.registerInflightPreviewConstructionChunks(
+            "minecraft:overworld", Set.of(chunkInflight));
+
+        long epochBeforeHandoff = RoadCorridorTerrainPrefetch.worldTerrainEpoch();
+        // Atomic handoff from inflight -> completed
+        RoadCorridorTerrainPrefetch.promoteInflightToCompletedPreviewConstructionChunks(
+            "minecraft:overworld", Set.of(chunkCompleted));
+
+        // Immediately after handoff, a block change in that chunk must still bump worldTerrainEpoch!
+        RoadCorridorTerrainPrefetch.notifyWorldBlockChanged("minecraft:overworld", new BlockPos(84, 65, 4));
+        assertTrue(RoadCorridorTerrainPrefetch.worldTerrainEpoch() > epochBeforeHandoff,
+            "Block change immediately after atomic handoff must still invalidate via completed construction chunks");
     }
 
     private static void setField(Object target, String name, Object value) throws Exception {

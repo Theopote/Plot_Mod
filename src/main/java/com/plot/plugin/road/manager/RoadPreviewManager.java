@@ -86,6 +86,8 @@ public final class RoadPreviewManager {
     private long lastRoadGeometryFingerprint = 0L;
     /** 沿走廊中心线站的地表指纹；中段改地形也会变。 */
     private long lastWorldTerrainSampleFingerprint = 0L;
+    /** LRB01: 按世界区块记录的上次地表指纹，用于区分局部已确认修改与未受影响区域的未知变更。 */
+    private Map<Long, Long> lastWorldTerrainSurfaceByChunk = Map.of();
     private String previewWorldKey = "";
     /** TCA01: 最近一次已完成预览对应的世界地形世代，用于建造前强校验。 */
     private long previewWorldTerrainEpoch = 0L;
@@ -114,6 +116,13 @@ public final class RoadPreviewManager {
 
     public void setNetworkGenerator(RoadNetworkGenerator networkGenerator) {
         this.networkGenerator = networkGenerator;
+    }
+
+    /** IGA02/IGA03: 清空当前路网生成器的单边/路口增量复用缓存（切项目、插件卸载时调用）。 */
+    public void clearIncrementalGenerationCache() {
+        if (networkGenerator != null) {
+            networkGenerator.clearIncrementalCache();
+        }
     }
 
     public void setPendingNetworkEditCheck(BooleanSupplier pendingNetworkEditCheck) {
@@ -234,21 +243,53 @@ public final class RoadPreviewManager {
         return TerrainResampleDecision.REUSE_CACHE;
     }
 
+    /** LRB01: 比较已确认脏区块之外的探针区块指纹，发现任一非脏区块变化即返回 true（保守全量重采）。 */
+    static boolean hasUnaffectedChunkSurfaceChange(
+            Map<Long, Long> previousByChunk,
+            Map<Long, Long> currentByChunk,
+            Set<Long> confirmedDirtyChunks) {
+        if (previousByChunk == null || previousByChunk.isEmpty()) {
+            return false;
+        }
+        if (currentByChunk == null || currentByChunk.isEmpty()) {
+            return true;
+        }
+        Set<Long> dirty = confirmedDirtyChunks != null ? confirmedDirtyChunks : Set.of();
+        for (Map.Entry<Long, Long> entry : previousByChunk.entrySet()) {
+            long chunkKey = entry.getKey();
+            if (dirty.contains(chunkKey)) {
+                continue;
+            }
+            Long currentFp = currentByChunk.get(chunkKey);
+            if (!Objects.equals(entry.getValue(), currentFp)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void syncWorldTerrainPrefetchEpoch(RoadNetwork network) {
         if (network == null || networkGenerator == null) {
             return;
         }
         long geometry = RoadWorldTerrainProbe.geometryFingerprint(network);
         long surface = worldSurfaceFingerprint(network);
+        Map<Long, Long> currentByChunk = worldSurfaceFingerprintsByChunk(network);
+        boolean unaffectedChanged = hasUnaffectedChunkSurfaceChange(
+            lastWorldTerrainSurfaceByChunk, currentByChunk, RoadCorridorTerrainPrefetch.dirtyChunkKeysSnapshot());
         World world = RoadNetworkGenerator.getClientWorld();
         boolean cacheReady = world != null && RoadCorridorTerrainPrefetch.isCacheReady(
             network, world, networkGenerator.getConfig(), networkGenerator.coordinateTransformer());
-        TerrainResampleDecision decision = evaluateTerrainResampleDecision(geometry, surface, cacheReady);
+        TerrainResampleDecision decision = evaluateTerrainResampleDecision(
+            geometry, surface, cacheReady, unaffectedChanged);
+        if (!currentByChunk.isEmpty()) {
+            lastWorldTerrainSurfaceByChunk = currentByChunk;
+        }
         if (decision == TerrainResampleDecision.FORCE_FULL_RESAMPLE && surface != 0L && cacheReady) {
             RoadCorridorTerrainPrefetch.notifyWorldTerrainChanged();
-            LOGGER.debug("检测到未知来源走廊地表变更，走廊预取缓存已全量失效");
+            LOGGER.debug("检测到未知来源或混合走廊地表变更，走廊预取缓存已全量失效");
         } else if (decision == TerrainResampleDecision.PRESERVE_LOCAL_EVICTION) {
-            LOGGER.debug("检测到已确认局部区块失效，保留未受影响走廊预取缓存");
+            LOGGER.debug("检测到已确认局部区块失效（未受影响区块无变化），保留未受影响走廊预取缓存");
         } else if (decision == TerrainResampleDecision.GEOMETRY_ONLY) {
             LOGGER.debug("道路几何已变，预取将按新几何指纹重建（不冲刷世界地形世代）");
         }
@@ -260,15 +301,16 @@ public final class RoadPreviewManager {
     public void forceWorldTerrainResample() {
         RoadCorridorTerrainPrefetch.notifyWorldTerrainChanged();
         lastWorldTerrainSampleFingerprint = 0L;
+        lastWorldTerrainSurfaceByChunk = Map.of();
         lastSeenLocalInvalidationCount = RoadCorridorTerrainPrefetch.localInvalidationCount();
         bumpTerrainRevision();
         LOGGER.debug("已强制失效走廊地形预取（用户重算）");
     }
 
     /**
-     * TCB03: 全量预览是否需要冲刷走廊预取：
-     * 仅在缓存未就绪或探针发现未知来源地表变化时全量重采；
-     * 已确认的局部方块修改与纯几何移动保留未受影响的预取列。
+     * TCB03/LRB01: 全量预览是否需要冲刷走廊预取：
+     * 仅在缓存未就绪、未知来源地表变更或混合变更（未受影响区块探针变化）时全量重采；
+     * 纯几何移动与仅限已确认脏区块的局部方块修改保留未受影响的预取列。
      */
     private boolean shouldForceTerrainResampleForPreview(RoadNetwork network, World world) {
         if (network == null || world == null || networkGenerator == null) {
@@ -278,8 +320,30 @@ public final class RoadPreviewManager {
             network, world, networkGenerator.getConfig(), networkGenerator.coordinateTransformer());
         long geometry = RoadWorldTerrainProbe.geometryFingerprint(network);
         long surface = worldSurfaceFingerprint(network);
-        return evaluateTerrainResampleDecision(geometry, surface, cacheReady)
-            == TerrainResampleDecision.FORCE_FULL_RESAMPLE;
+        Map<Long, Long> currentByChunk = worldSurfaceFingerprintsByChunk(network);
+        boolean unaffectedChanged = hasUnaffectedChunkSurfaceChange(
+            lastWorldTerrainSurfaceByChunk, currentByChunk, RoadCorridorTerrainPrefetch.dirtyChunkKeysSnapshot());
+        TerrainResampleDecision decision = evaluateTerrainResampleDecision(
+            geometry, surface, cacheReady, unaffectedChanged);
+        if (!currentByChunk.isEmpty()) {
+            lastWorldTerrainSurfaceByChunk = currentByChunk;
+        }
+        return decision == TerrainResampleDecision.FORCE_FULL_RESAMPLE;
+    }
+
+    private Map<Long, Long> worldSurfaceFingerprintsByChunk(RoadNetwork network) {
+        if (network == null || networkGenerator == null) {
+            return Map.of();
+        }
+        World world = RoadNetworkGenerator.getClientWorld();
+        if (world == null) {
+            return Map.of();
+        }
+        return RoadWorldTerrainProbe.surfaceFingerprintsByChunk(
+            network,
+            networkGenerator.createTerrainSampler(world),
+            networkGenerator.getConfig(),
+            networkGenerator.coordinateTransformer());
     }
 
     private void invalidateManualProfilesIfTerrainChanged(RoadNetwork network) {
@@ -950,11 +1014,11 @@ public final class RoadPreviewManager {
         }
 
         cancelPreviewJobSilently();
-        // TCC02: 预览任务启动前立即注册保守在途施工依赖区块（不依赖预取缓存）
+        // TCC02/LRB02: 预览任务启动前立即注册连续区块级保守在途施工依赖（含道路宽与边坡扩展）
         RoadCorridorTerrainPrefetch.registerInflightPreviewConstructionChunks(
             resolveCurrentWorldDimensionId(world),
             RoadCorridorTerrainPrefetch.computeConservativeNetworkChunkFootprint(
-                network, networkGenerator.coordinateTransformer(), 1));
+                network, networkGenerator.coordinateTransformer(), networkGenerator.getConfig(), 1));
         previewJob = new RoadNetworkPreviewJob(network, autoProjectGhosts, networkGenerator, this);
         if (!RoadCorridorTerrainPrefetch.isCacheReady(
                 network, world, networkGenerator.getConfig(), networkGenerator.coordinateTransformer())) {
@@ -1017,7 +1081,7 @@ public final class RoadPreviewManager {
             return;
         }
         // Keep job alive while ghost batches upload so progress UI stays visible.
-        RoadCorridorTerrainPrefetch.clearInflightPreviewConstructionChunks();
+        // LRB03: 不在此提前清空在途依赖；交由 applyPreviewResult 原子交接给已完成预览依赖，消除空窗。
         applyPreviewResult(
             job.sourceNetwork(), previewResult, autoProjectGhosts, true, job.startWorldTerrainEpoch());
         if (!autoProjectGhosts || !hasPendingGhostProjection()) {
@@ -1189,14 +1253,20 @@ public final class RoadPreviewManager {
         lastPreviewTerrainFingerprint = combinedTerrainFingerprint(network);
         previewWorldKey = currentWorldKey();
         previewWorldTerrainEpoch = terrainEpoch;
-        // TCB01/TCC01: 优先直接从当前 World RegistryKey 获取维度 ID，避免反向解析拼接串
+        // TCB01/TCC01/LRB03: 同一把锁内原子交接在途施工依赖 → 已完成预览施工依赖（含全网走廊 + 放置记录 ±1 区块）
         if (lastGenerationResult != null && !lastGenerationResult.placementRecords.isEmpty()) {
-            RoadCorridorTerrainPrefetch.registerPreviewConstructionChunks(
-                resolveCurrentWorldDimensionId(RoadNetworkGenerator.getClientWorld()),
+            Set<Long> completedChunks = new LinkedHashSet<>(
                 RoadCorridorTerrainPrefetch.computeConservativeChunkFootprint(
                     lastGenerationResult.placementRecords.keySet(), 1));
+            if (network != null && networkGenerator != null) {
+                completedChunks.addAll(RoadCorridorTerrainPrefetch.computeConservativeNetworkChunkFootprint(
+                    network, networkGenerator.coordinateTransformer(), networkGenerator.getConfig(), 1));
+            }
+            RoadCorridorTerrainPrefetch.promoteInflightToCompletedPreviewConstructionChunks(
+                resolveCurrentWorldDimensionId(RoadNetworkGenerator.getClientWorld()),
+                completedChunks);
         } else {
-            RoadCorridorTerrainPrefetch.clearPreviewConstructionChunks();
+            RoadCorridorTerrainPrefetch.promoteInflightToCompletedPreviewConstructionChunks(null, Set.of());
         }
         bumpTerrainRevision();
 

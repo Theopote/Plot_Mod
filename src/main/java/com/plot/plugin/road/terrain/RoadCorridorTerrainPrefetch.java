@@ -56,6 +56,8 @@ public final class RoadCorridorTerrainPrefetch {
     private static final AtomicLong WORLD_TERRAIN_EPOCH = new AtomicLong(1L);
     /** TCB05: 世界重连/项目切换会话序号，避免同服务器同维度重连后误复用断开前的缓存。 */
     private static final AtomicLong WORLD_SESSION_NONCE = new AtomicLong(1L);
+    /** LRB03: 锁外预取准备请求单调序号，防止晚完成的旧请求覆盖较新请求。 */
+    private static final AtomicLong INFLIGHT_REQUEST_SEQ = new AtomicLong(0L);
 
     private static CacheEntry cache;
     private static InflightJob inflight;
@@ -94,7 +96,11 @@ public final class RoadCorridorTerrainPrefetch {
         return rawSessionKey + "#s" + WORLD_SESSION_NONCE.get();
     }
 
-    static String currentWorldSessionKey() {
+    public static long worldSessionNonce() {
+        return WORLD_SESSION_NONCE.get();
+    }
+
+    public static String currentWorldSessionKey() {
         try {
             return unifiedWorldSessionKey(clientWorldAccess.worldSessionKey());
         } catch (RuntimeException e) {
@@ -145,32 +151,113 @@ public final class RoadCorridorTerrainPrefetch {
         }
     }
 
-    /** TCC02: 快速由路网节点与边控制点计算带保守边距的在途依赖区块集合（O(V+E)，不依赖预取）。 */
+    /** LRB03: 原子交接在途施工依赖到已完成预览施工依赖（同一把锁内完成，无检测空窗）。 */
+    public static void promoteInflightToCompletedPreviewConstructionChunks(
+            String worldKeyId, Set<Long> completedChunks) {
+        synchronized (LOCK) {
+            previewConstructionWorldKeyId = worldKeyId;
+            previewConstructionChunkKeys = completedChunks != null && !completedChunks.isEmpty()
+                ? Set.copyOf(completedChunks)
+                : Set.of();
+            inflightPreviewConstructionChunkKeys = Set.of();
+            inflightPreviewConstructionWorldKeyId = null;
+        }
+    }
+
+    /** LRB01: 返回当前缓存中已确认局部失效的脏区块只读快照。 */
+    public static Set<Long> dirtyChunkKeysSnapshot() {
+        synchronized (LOCK) {
+            if (cache == null || cache.dirtyChunks.isEmpty()) {
+                return Set.of();
+            }
+            return Set.copyOf(cache.dirtyChunks);
+        }
+    }
+
+    /** LRB02: 连续区块级线段覆盖，按实际道路有效宽度与保守边距扩展（不遗漏 256+ 格长直线中段）。 */
     public static Set<Long> computeConservativeNetworkChunkFootprint(
             RoadNetwork network, ICoordinateService coordinates, int chunkMargin) {
+        return computeConservativeNetworkChunkFootprint(network, coordinates, null, chunkMargin);
+    }
+
+    public static Set<Long> computeConservativeNetworkChunkFootprint(
+            RoadNetwork network,
+            ICoordinateService coordinates,
+            RoadSystemConfig config,
+            int extraChunkMargin) {
         if (network == null) {
             return Set.of();
         }
-        int margin = Math.max(0, chunkMargin);
+        int baseMargin = Math.max(0, extraChunkMargin);
         LinkedHashSet<Long> chunks = new LinkedHashSet<>();
-        for (RoadNode node : network.getNodes().values()) {
-            if (node != null && node.getPosition() != null) {
-                BlockPos bp = WorldCoordinateUtils.canvasToBlockXZ(node.getPosition(), coordinates);
-                addChunkWithMargin(chunks, bp.getX() >> 4, bp.getZ() >> 4, margin);
-            }
-        }
-        for (RoadEdge edge : network.getEdges().values()) {
-            if (edge == null || edge.getCenterlinePoints() == null) {
-                continue;
-            }
-            for (Vec2d pt : edge.getCenterlinePoints()) {
-                if (pt != null) {
-                    BlockPos bp = WorldCoordinateUtils.canvasToBlockXZ(pt, coordinates);
-                    addChunkWithMargin(chunks, bp.getX() >> 4, bp.getZ() >> 4, margin);
+        var localScope = com.plot.plugin.road.station.RoadStationingReadCache.activeFor(network) == null
+            ? new com.plot.plugin.road.station.RoadStationingReadCache(network).activate()
+            : null;
+        try {
+            for (RoadNode node : network.getNodes().values()) {
+                if (node != null && node.getPosition() != null) {
+                    BlockPos bp = WorldCoordinateUtils.canvasToBlockXZ(node.getPosition(), coordinates);
+                    addChunkWithMargin(chunks, bp.getX() >> 4, bp.getZ() >> 4, baseMargin + 1);
                 }
+            }
+            for (RoadEdge edge : network.getEdges().values()) {
+                if (edge == null) {
+                    continue;
+                }
+                List<Vec2d> path = RoadPlanGeometry.resolveEdgeCenterline(network, edge);
+                if (path.isEmpty()) {
+                    path = edge.getCenterlinePoints();
+                }
+                if (path == null || path.isEmpty()) {
+                    continue;
+                }
+                double halfWidth = config != null
+                    ? RoadDimensionUtils.halfExtentFromCenter(RoadModelUtils.getEffectiveWidth(network, edge, config))
+                    : 8.0;
+                // 覆盖道路半宽 + 外侧边坡/挡墙/倒圆角保守扩展（8 格）+ 调用方额外边距
+                int edgeChunkMargin = Math.max(baseMargin, (int) Math.ceil((halfWidth + 8.0) / 16.0));
+                BlockPos prevBp = null;
+                for (Vec2d pt : path) {
+                    if (pt == null) {
+                        continue;
+                    }
+                    BlockPos currBp = WorldCoordinateUtils.canvasToBlockXZ(pt, coordinates);
+                    if (prevBp == null) {
+                        addChunkWithMargin(chunks, currBp.getX() >> 4, currBp.getZ() >> 4, edgeChunkMargin);
+                    } else {
+                        rasterizeChunkSegment(chunks, prevBp.getX(), prevBp.getZ(), currBp.getX(), currBp.getZ(), edgeChunkMargin);
+                    }
+                    prevBp = currBp;
+                }
+            }
+        } finally {
+            if (localScope != null) {
+                localScope.close();
             }
         }
         return Set.copyOf(chunks);
+    }
+
+    private static void rasterizeChunkSegment(
+            Set<Long> chunks, int x0, int z0, int x1, int z1, int chunkMargin) {
+        double dx = x1 - x0;
+        double dz = z1 - z0;
+        double dist = Math.hypot(dx, dz);
+        int steps = Math.max(1, (int) Math.ceil(dist / 8.0));
+        int lastCx = Integer.MIN_VALUE;
+        int lastCz = Integer.MIN_VALUE;
+        for (int s = 0; s <= steps; s++) {
+            double t = (double) s / steps;
+            int bx = (int) Math.round(x0 + dx * t);
+            int bz = (int) Math.round(z0 + dz * t);
+            int cx = bx >> 4;
+            int cz = bz >> 4;
+            if (cx != lastCx || cz != lastCz) {
+                addChunkWithMargin(chunks, cx, cz, chunkMargin);
+                lastCx = cx;
+                lastCz = cz;
+            }
+        }
     }
 
     private static void addChunkWithMargin(Set<Long> chunks, int cx, int cz, int margin) {
@@ -986,6 +1073,7 @@ public final class RoadCorridorTerrainPrefetch {
             return;
         }
         long startEpoch;
+        long reqSeq = INFLIGHT_REQUEST_SEQ.incrementAndGet();
         synchronized (LOCK) {
             if (inflight != null && !inflight.completed
                     && baseKey.equals(inflight.baseKey)
@@ -1010,8 +1098,10 @@ public final class RoadCorridorTerrainPrefetch {
             : null;
         InflightJob job;
         synchronized (LOCK) {
-            // 锁外收集期间若世界会话或地形世代已变，或已有同键任务在途，丢弃本次提交
-            if (!sessionKey.equals(currentWorldSessionKey()) || startEpoch != WORLD_TERRAIN_EPOCH.get()) {
+            // LRB03: 锁外收集期间若有更新的请求、世界会话或地形世代已变，丢弃本次旧提交
+            if (reqSeq != INFLIGHT_REQUEST_SEQ.get()
+                    || !sessionKey.equals(currentWorldSessionKey())
+                    || startEpoch != WORLD_TERRAIN_EPOCH.get()) {
                 STALE_DISCARD_COUNT.incrementAndGet();
                 return;
             }

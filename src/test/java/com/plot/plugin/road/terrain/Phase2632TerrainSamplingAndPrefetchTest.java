@@ -500,6 +500,35 @@ class Phase2632TerrainSamplingAndPrefetchTest {
         setField(manager, "previewNetwork", new RoadNetwork());
     }
 
+    @Test
+    void lrb04CollectProfileSampleColumnsMatchesExactlyWithStationingReadCacheOnAndOff() {
+        RoadNetwork net = new RoadNetwork();
+        Road road = net.createRoad("lrb04-profile-cols");
+        RoadNode prev = net.createNode(new Vec2d(0, 0));
+        for (int i = 1; i <= 12; i++) {
+            RoadNode curr = net.createNode(new Vec2d(i * 15.0, (i % 2) * 8.0));
+            net.createEdge(prev.getId(), curr.getId(), List.of(prev.getPosition(), curr.getPosition()), road.getId());
+            prev = curr;
+        }
+        RoadSystemConfig config = new RoadSystemConfig("test");
+
+        RoadCorridorTerrainPrefetch.ColumnCollectResult uncached =
+            RoadCorridorTerrainPrefetch.collectProfileSampleColumns(
+                net, IdentityCoordinateService.INSTANCE, config, null);
+
+        RoadCorridorTerrainPrefetch.ColumnCollectResult cached;
+        com.plot.plugin.road.station.RoadStationingReadCache readCache =
+            new com.plot.plugin.road.station.RoadStationingReadCache(net);
+        try (var ignored = readCache.activate()) {
+            cached = RoadCorridorTerrainPrefetch.collectProfileSampleColumns(
+                net, IdentityCoordinateService.INSTANCE, config, null);
+        }
+
+        assertEquals(uncached.truncated(), cached.truncated(), "Truncation flag must match");
+        assertEquals(uncached.columns(), cached.columns(),
+            "Profile sample columns with RoadStationingReadCache active must match uncached exactly");
+    }
+
     private static void setField(Object target, String name, Object value) throws Exception {
         Field field = target.getClass().getDeclaredField(name);
         field.setAccessible(true);

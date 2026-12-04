@@ -101,6 +101,51 @@ public final class RoadWorldTerrainProbe {
     }
 
     /**
+     * LRB01: 按世界区块分组计算地表 Y 指纹，供生产链路判定“已确认局部失效区块之外是否存在未知地形变更”。
+     */
+    public static java.util.Map<Long, Long> surfaceFingerprintsByChunk(
+            RoadNetwork network,
+            TerrainSampler terrain,
+            RoadSystemConfig config,
+            com.plot.api.world.ICoordinateService coordinates) {
+        if (network == null || terrain == null) {
+            return java.util.Map.of();
+        }
+        double step = config != null ? Math.max(0.5, config.getPathSampleDistance()) : 2.0;
+        List<ProbeStation> stations = collectProbeStationsWithNormals(
+            network, step, MAX_PROBE_STATIONS);
+        if (stations.isEmpty()) {
+            return java.util.Map.of();
+        }
+        java.util.Map<Long, Long> byChunk = new java.util.LinkedHashMap<>();
+        for (ProbeStation station : stations) {
+            if (station == null || station.point() == null) {
+                continue;
+            }
+            mixChunkSurfaceSample(byChunk, terrain, station.point(), coordinates);
+            if (station.leftNormal() != null) {
+                Vec2d left = station.point().add(station.leftNormal().multiply(LATERAL_PROBE_OFFSET));
+                Vec2d right = station.point().add(station.leftNormal().multiply(-LATERAL_PROBE_OFFSET));
+                mixChunkSurfaceSample(byChunk, terrain, left, coordinates);
+                mixChunkSurfaceSample(byChunk, terrain, right, coordinates);
+            }
+        }
+        return java.util.Map.copyOf(byChunk);
+    }
+
+    private static void mixChunkSurfaceSample(
+            java.util.Map<Long, Long> byChunk,
+            TerrainSampler terrain,
+            Vec2d station,
+            com.plot.api.world.ICoordinateService coordinates) {
+        net.minecraft.util.math.BlockPos col =
+            com.plot.core.geometry.WorldCoordinateUtils.canvasToBlockXZ(station, coordinates);
+        long chunkKey = RoadCorridorTerrainPrefetch.packChunkKey(col.getX(), col.getZ());
+        long prev = byChunk.getOrDefault(chunkKey, 17L);
+        byChunk.put(chunkKey, mixSurfaceSample(prev, terrain, station));
+    }
+
+    /**
      * 中心线密化站；超上限时按步长均匀抽稀。
      */
     public static List<Vec2d> collectProbeStations(

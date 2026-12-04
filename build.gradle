@@ -264,6 +264,8 @@ tasks.register('benchmarkTest', Test) {
 	useJUnitPlatform {
 		includeTags 'benchmark'
 	}
+	minHeapSize = '256m'
+	maxHeapSize = '2g'
 	systemProperty "plot.district.benchmark", System.getProperty("plot.district.benchmark", "")
 	def envRoadBenchmark = System.getenv("PLOT_ROAD_BENCHMARK")
 	if (envRoadBenchmark != null && !envRoadBenchmark.isBlank()) {

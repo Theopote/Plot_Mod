@@ -663,6 +663,30 @@ public class RoadGenerationResult {
         this.pathLength = pathLength;
     }
 
+    /**
+     * IGA02: 创建单边生成结果的完全隔离副本，供增量缓存复用。
+     * 防止后续隧道路口壳/连通或全网聚合修改缓存持有的可变集合。
+     */
+    public RoadGenerationResult copyForIncrementalReuse() {
+        RoadGenerationResult copy = new RoadGenerationResult(0.0);
+        copy.mergeFrom(this);
+        copy.edgeId = this.edgeId;
+        copy.profileDistances = new ArrayList<>(this.profileDistances);
+        copy.profileGroundHeights = new ArrayList<>(this.profileGroundHeights);
+        copy.profileGuideLine = new ArrayList<>(this.profileGuideLine);
+        copy.profileDesignElevations = new ArrayList<>(this.profileDesignElevations);
+        copy.profileBuildHeights = new ArrayList<>(this.profileBuildHeights);
+        copy.buildProfile = this.buildProfile;
+        copy.profileBuildSamples = new ArrayList<>(this.profileBuildSamples);
+        copy.profileWaterHeights = new ArrayList<>(this.profileWaterHeights);
+        copy.profileWaterCrossingMarkers = new ArrayList<>(this.profileWaterCrossingMarkers);
+        copy.profileConstructionRuns = new ArrayList<>(this.profileConstructionRuns);
+        copy.manualEndpointConstraintFeasible = this.manualEndpointConstraintFeasible;
+        copy.waterConstraintFeasible = this.waterConstraintFeasible;
+        copy.constructionTypes.addAll(this.constructionTypes);
+        return copy;
+    }
+
     public void recordExpectedRoadSurface(ExpectedRoadSurface expected) {
         if (expected == null) {
             return;

@@ -197,5 +197,39 @@
 | `N04 → N05` `corridor-plan` 增长倍数 | 4.36× | **2.03×** | 严格线性 |
 | `N05_1ROAD_5000` vs `N05_5000ROADS` | 25.43 s vs 7.54 s | **2.28 s vs 4.01 s** | 单长路已按方块比例反超 |
 
+---
+
+## 8. Phase 2.6.3.3B：LRB01–LRB04 收尾与局部增量生成（IGA01–IGA06）
+
+### 8.1 LRB01–LRB04 地形与索引收尾
+
+- **LRB01（混合地形变更真实接入生产调用链）**：`RoadWorldTerrainProbe.surfaceFingerprintsByChunk(...)` 按区块分组计算探针地表指纹；`RoadCorridorTerrainPrefetch.dirtyChunkKeysSnapshot()` 暴露已确认局部失效区块集合；`RoadPreviewManager.syncWorldTerrainPrefetchEpoch(...)` 与 `shouldForceTerrainResampleForPreview(...)` 均调用 `hasUnaffectedChunkSurfaceChange(...)` 实时比对非脏区块指纹，不再硬编码 `false`。
+- **LRB02（长直边保守区块足迹连续栅格化）**：`RoadCorridorTerrainPrefetch.computeConservativeNetworkChunkFootprint(network, coordinates, config, extraChunkMargin)` 沿 `RoadPlanGeometry.resolveEdgeCenterline` 按 8 格步长连续栅格化整条线段，并按道路有效半宽 + 8 格边坡/圆角余量扩展区块边界，消除 256+ 格两点长直边中段覆盖空洞。
+- **LRB03（在途→已完成施工依赖原子交接 + 预取请求序号保护）**：`RoadCorridorTerrainPrefetch.promoteInflightToCompletedPreviewConstructionChunks(...)` 在同一把 `LOCK` 内完成交接与旧在途清理（无检测空窗）；`startInflightOutsideLock(...)` 引入单调递增 `INFLIGHT_REQUEST_SEQ`，防止旧的慢速列收集覆盖或取消更新的预取任务。
+- **LRB04（测试补强）**：新增真实 `RoadLoopSeam.onSegment(...)` 内部 seam 拆分 2 traversal slices 的缓存一致性断言、`RoadStationing.resolve()` 二分 vs 线性参考扫描边界/epsilon/零长边/反向存储对照，以及 `collectProfileSampleColumns` 缓存开关完全一致回归测试。
+
+### 8.2 增量生成缓存契约（IGA01–IGA05）
+
+| 维度 | 契约说明 |
+|---|---|
+| 实例归属与清理 | `RoadIncrementalGenerationCache` 归属 `RoadNetworkGenerator` 实例（无全局 `CacheManager`，无用户可见缓存配置参数）；`RoadSystemPlugin.onDisable()` 与 `onProjectLoaded()` 经 `RoadPreviewManager.clearIncrementalGenerationCache()` 主动清空。 |
+| 容量边界 | 有界 LRU（默认单边 6,000 条、路口 2,000 条；支持单测构造指定容量上限并验证 LRU 淘汰）。 |
+| 单边依赖键（`EdgeCacheKey`） | `edgeId` + 完整依赖哈希：世界会话键（含 `WORLD_SESSION_NONCE`）、`worldTerrainEpoch`、全部影响生成的 `RoadSystemConfig` 字段、坐标探针、全网标高模式与统一标高、边原始与派生中心线、所属 `Road` 全部工程属性（横断面/可变断面/设施/平曲线/纵断面 PVI/桥隧/坡度/LOOP seam）与定向切片 `OrientedRoadSegment`、两端协调节点标高与相邻路口/立交上下文、3 点局部地形探针。 |
+| 局部路口依赖键（`JunctionCacheKey`） | `nodeId` + 世界会话/地形世代/配置/坐标/标高模式/节点核心属性（圆角半径、广场半径、立交上下层、协调标高）+ 全部参与边排序后的 `EdgeCacheKey.dependencyHash()` 与边结果摘要（placement/tunnel/bridge/rail 计数）+ 节点地表探针。 |
+| 隔离与全量聚合（IGA04） | 仅缓存成功、无丢弃实体（`droppedSolidCount == 0`）、非 fail-closed 结果；单边写入与命中均经 `RoadGenerationResult.copyForIncrementalReuse()` 返回完全隔离副本，杜绝 `TunnelJunctionShellPass` / `TunnelJunctionConnectivityPass` / 聚合阶段污染缓存；**完整保留**全网聚合、放置竞争、接缝协调与 `FinalPlacementAcceptanceValidator`，绝不对旧 `placementRecords` 打补丁。 |
+
+### 8.3 IGA06 增量生成性能实测（Headless，0 Digest 差异）
+
+测试入口：`./gradlew benchmarkTest --tests com.plot.plugin.road.benchmark.Phase2633BIncrementalBenchmarkTest`
+
+| 场景 | 规模 | 冷生成 | 同输入重复（加速比） | 单边编辑（边命中/未命中, 路口命中/未命中, 聚合耗时） | 单路口编辑（边命中/未命中, 路口命中/未命中, 聚合耗时） | `GenerationResultDigest` 差异 |
+|---|---|---:|---:|---|---|---:|
+| **N01** | 100 边（单路链） | 205.74 ms | 35.89 ms (**5.73×**) | 30.42 ms (`E:98/2, J:0/0, M:6.06 ms`) | N/A | **0** |
+| **N03** | 1,000 边（单路链） | 717.51 ms | 248.53 ms (**2.89×**) | 213.13 ms (`E:998/2, J:0/0, M:69.30 ms`) | N/A | **0** |
+| **N05** | 5,000 边（单路链） | 4,666.67 ms | 2,295.86 ms (**2.03×**) | 2,507.00 ms (`E:4998/2, J:0/0, M:893.87 ms`) | N/A | **0** |
+| **G02** | 10×10 网格（180 边 / 96 路口） | 389.99 ms | 50.78 ms (**7.68×**) | 42.42 ms (`E:179/1, J:94/2, M:8.24 ms`) | 52.81 ms (`E:176/4, J:91/5, M:8.37 ms`) | **0** |
+| **G03** | 20×20 网格（760 边 / 396 路口） | 678.68 ms | 125.07 ms (**5.43×**) | 112.60 ms (`E:759/1, J:394/2, M:28.01 ms`) | 165.56 ms (`E:756/4, J:391/5, M:34.01 ms`) | **0** |
+
+
 
 

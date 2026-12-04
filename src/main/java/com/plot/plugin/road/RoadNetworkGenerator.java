@@ -11,6 +11,7 @@ import com.plot.plugin.road.pipeline.EdgeGenerationOutcome;
 import com.plot.plugin.road.pipeline.EdgeGenerationResult;
 import com.plot.plugin.road.pipeline.RoadEdgeGenerationOrdering;
 import com.plot.plugin.road.pipeline.RoadGenerationResultAssembler;
+import com.plot.plugin.road.pipeline.RoadIncrementalGenerationCache;
 import com.plot.plugin.road.pipeline.corridor.FinalPlacementAcceptanceValidator;
 import com.plot.plugin.road.pipeline.corridor.FinalPlacementIndex;
 import com.plot.plugin.road.pipeline.corridor.JunctionConstructionReport;
@@ -424,9 +425,24 @@ public class RoadNetworkGenerator {
 
     private final RoadGenerator roadGenerator;
     private final RoadJunctionGenerator junctionGenerator;
+    /** Phase 2.6.3.3B (IGA01–IGA03): 实例级单边与局部路口增量生成缓存。 */
+    private final RoadIncrementalGenerationCache incrementalCache = new RoadIncrementalGenerationCache();
+
     public RoadNetworkGenerator(RoadGenerator roadGenerator) {
         this.roadGenerator = roadGenerator;
         this.junctionGenerator = new RoadJunctionGenerator(roadGenerator);
+    }
+
+    public RoadIncrementalGenerationCache incrementalCache() {
+        return incrementalCache;
+    }
+
+    public void clearIncrementalCache() {
+        incrementalCache.clear();
+    }
+
+    public void setIncrementalCacheEnabled(boolean enabled) {
+        incrementalCache.setEnabled(enabled);
     }
 
     public TerrainSampler createTerrainSampler(net.minecraft.world.World world) {
@@ -651,6 +667,12 @@ public class RoadNetworkGenerator {
         Map<String, Integer> nodeElevations = session.nodeElevations();
         RoadNetwork generationNetwork = session.generationNetwork();
         NetworkGenerationResult networkResult = session.networkResult();
+        boolean useIncrementalCache = incrementalCache.isEnabled();
+        String worldSessionKey = useIncrementalCache
+            ? RoadCorridorTerrainPrefetch.currentWorldSessionKey()
+                + "#n" + RoadCorridorTerrainPrefetch.worldSessionNonce()
+            : "";
+        long worldTerrainEpoch = useIncrementalCache ? RoadCorridorTerrainPrefetch.worldTerrainEpoch() : 0L;
         try (var ignored = session.stationingCache().activate()) {
             for (RoadEdge edge : batch) {
                 if (processed > 0 && System.nanoTime() - started >= budgetNanos) break;
@@ -662,8 +684,33 @@ public class RoadNetworkGenerator {
                 long edgeStarted = System.nanoTime();
                 RoadNode start = generationNetwork.getNode(edge.getStartNodeId());
                 RoadNode end = generationNetwork.getNode(edge.getEndNodeId());
-                EdgeGenerationResult edgeOutcome = roadGenerator.generateEdgeOutcome(
-                    generationNetwork, edge, start, end, session.terrain(), nodeElevations);
+                EdgeGenerationResult edgeOutcome = null;
+                RoadIncrementalGenerationCache.EdgeCacheKey edgeCacheKey = null;
+                if (useIncrementalCache) {
+                    edgeCacheKey = RoadIncrementalGenerationCache.computeEdgeKey(
+                        generationNetwork,
+                        edge,
+                        start,
+                        end,
+                        roadGenerator.getConfig(),
+                        roadGenerator.coordinateTransformer(),
+                        session.terrain(),
+                        nodeElevations,
+                        worldSessionKey,
+                        worldTerrainEpoch,
+                        session.incrementalKeyContext());
+                    edgeOutcome = incrementalCache.getEdge(edgeCacheKey);
+                }
+                if (edgeOutcome == null) {
+                    edgeOutcome = roadGenerator.generateEdgeOutcome(
+                        generationNetwork, edge, start, end, session.terrain(), nodeElevations);
+                    if (useIncrementalCache && edgeCacheKey != null) {
+                        incrementalCache.putEdge(edgeCacheKey, edgeOutcome);
+                    }
+                }
+                if (edgeCacheKey != null) {
+                    session.recordEdgeCacheKey(edge.getId(), edgeCacheKey);
+                }
                 networkResult.recordEdgeOutcome(edge.getId(), edgeOutcome);
                 long edgeMs = (System.nanoTime() - edgeStarted) / 1_000_000L;
                 if (edgeMs >= 500L) {
@@ -697,6 +744,12 @@ public class RoadNetworkGenerator {
         Map<String, Integer> nodeElevations = session.nodeElevations();
         RoadNetwork generationNetwork = session.generationNetwork();
         NetworkGenerationResult networkResult = session.networkResult();
+        boolean useIncrementalCache = incrementalCache.isEnabled();
+        String worldSessionKey = useIncrementalCache
+            ? RoadCorridorTerrainPrefetch.currentWorldSessionKey()
+                + "#n" + RoadCorridorTerrainPrefetch.worldSessionNonce()
+            : "";
+        long worldTerrainEpoch = useIncrementalCache ? RoadCorridorTerrainPrefetch.worldTerrainEpoch() : 0L;
         try (var ignored = session.stationingCache().activate()) {
             for (RoadNode node : batch) {
                 if (processed > 0 && System.nanoTime() - started >= budgetNanos) break;
@@ -708,13 +761,35 @@ public class RoadNetworkGenerator {
                         "connected edge generation failed or skipped");
                     continue;
                 }
-                JunctionBlocks junctionBlocks =
-                    junctionGenerator.generateJunction(
-                        node,
+                JunctionBlocks junctionBlocks = null;
+                RoadIncrementalGenerationCache.JunctionCacheKey junctionCacheKey = null;
+                if (useIncrementalCache) {
+                    junctionCacheKey = RoadIncrementalGenerationCache.computeJunctionKey(
                         generationNetwork,
+                        node,
+                        roadGenerator.getConfig(),
+                        roadGenerator.coordinateTransformer(),
                         session.terrain(),
                         nodeElevations,
-                        networkResult.getEdgeResults());
+                        session.edgeCacheKeys(),
+                        networkResult.getEdgeResults(),
+                        worldSessionKey,
+                        worldTerrainEpoch,
+                        session.incrementalKeyContext());
+                    junctionBlocks = incrementalCache.getJunction(junctionCacheKey);
+                }
+                if (junctionBlocks == null) {
+                    junctionBlocks =
+                        junctionGenerator.generateJunction(
+                            node,
+                            generationNetwork,
+                            session.terrain(),
+                            nodeElevations,
+                            networkResult.getEdgeResults());
+                    if (useIncrementalCache && junctionCacheKey != null) {
+                        incrementalCache.putJunction(junctionCacheKey, junctionBlocks);
+                    }
+                }
                 // 立交下层可能故意不铺广场（仅清障）；只要已写出校验清单就视为已生成，
                 // 避免空 solids 被记成 skippedJunction → 误报「未生成道路」。
                 if (!junctionBlocks.isEmpty() || hasJunctionGenerationManifest(junctionBlocks)) {
