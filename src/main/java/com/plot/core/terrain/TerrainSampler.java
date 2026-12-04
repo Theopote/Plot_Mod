@@ -29,6 +29,16 @@ public interface TerrainSampler {
     }
 
     /**
+     * IGB05: 增量生成缓存的地形可信身份。
+     * <p>
+     * 返回非空稳定身份表示采样器为不可变或受严格版本保护的可信地形（如固定测试地形、完整不可变快照）；
+     * 默认返回 {@code null}（实时世界或无法证明地下/边坡/桥墩未变更时，增量缓存保守 fail-closed）。
+     */
+    default String incrementalCacheTerrainIdentity() {
+        return null;
+    }
+
+    /**
      * 平面坐标处的地表高度（工程坐标系）。
      */
     int sampleSurfaceY(Vec2d planPoint);

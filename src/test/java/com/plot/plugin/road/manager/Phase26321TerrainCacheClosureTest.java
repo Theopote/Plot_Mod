@@ -478,6 +478,44 @@ class Phase26321TerrainCacheClosureTest {
         RoadCorridorTerrainPrefetch.notifyWorldBlockChanged("minecraft:overworld", new BlockPos(84, 65, 4));
         assertTrue(RoadCorridorTerrainPrefetch.worldTerrainEpoch() > epochBeforeHandoff,
             "Block change immediately after atomic handoff must still invalidate via completed construction chunks");
+        assertTrue(RoadCorridorTerrainPrefetch.dirtyChunkKeysSnapshot().contains(chunkCompleted),
+            "LRB01: Confirmed dirty chunk must persist in cumulative baseline snapshot");
+        RoadCorridorTerrainPrefetch.clearConfirmedDirtyChunksBaseline();
+        assertFalse(RoadCorridorTerrainPrefetch.dirtyChunkKeysSnapshot().contains(chunkCompleted));
+    }
+
+    @Test
+    void lrb01SimultaneousGeometryAndUnknownSurfaceChangeForcesFullResample() {
+        RoadPreviewManager manager = new RoadPreviewManager(
+            new RoadProjectStatus(), PluginContext.from(ApplicationContext.getInstance()));
+        // Seed baseline (geometry=100, surface=200)
+        manager.evaluateTerrainResampleDecision(100L, 200L, true, false);
+        // Both geometry (100->101) AND unknown surface (200->205 / unaffectedChanged=true) change simultaneously!
+        assertEquals(
+            RoadPreviewManager.TerrainResampleDecision.FORCE_FULL_RESAMPLE,
+            manager.evaluateTerrainResampleDecision(101L, 205L, true, true),
+            "Simultaneous geometry and unknown terrain surface change must NOT be swallowed as GEOMETRY_ONLY");
+    }
+
+    @Test
+    void lrb02FootprintExpandsForSlopeBatterMaxRunAndCornerRadius() {
+        RoadNetwork net = new RoadNetwork();
+        Road road = net.createRoad("lrb02-wide-slope");
+        RoadSystemConfig config = new RoadSystemConfig("test");
+        config.setIncludeSlopeBatter(true);
+        config.setSlopeBatterMaxRunBlocks(24);
+        RoadNode n0 = net.createNode(new Vec2d(0, 0));
+        n0.setCornerRadius(12.0);
+        RoadNode n1 = net.createNode(new Vec2d(64, 0));
+        net.createEdge(n0.getId(), n1.getId(), List.of(n0.getPosition(), n1.getPosition()), road.getId());
+
+        Set<Long> footprint = RoadCorridorTerrainPrefetch.computeConservativeNetworkChunkFootprint(
+            net, IdentityCoordinateService.INSTANCE, config, 0);
+        // With 24-block slope run + half-width + 4m margin (> 32 blocks), chunk cz = +2 and -2 at midpoint must be covered!
+        assertTrue(footprint.contains(RoadCorridorTerrainPrefetch.packChunkKey(32, 32)),
+            "Footprint must cover outer slope batter run at z=+32");
+        assertTrue(footprint.contains(RoadCorridorTerrainPrefetch.packChunkKey(32, -32)),
+            "Footprint must cover outer slope batter run at z=-32");
     }
 
     private static void setField(Object target, String name, Object value) throws Exception {

@@ -98,4 +98,23 @@ public final class JunctionBlocks {
     public boolean isEmpty() {
         return solids.isEmpty() && elevatedSolids.isEmpty();
     }
+
+    /**
+     * IGB04: 创建路口蓝图的完全隔离副本（深拷贝可变 {@link RoadSolidModel} 与参与边集合），
+     * 防止跨预览会话共享或修改缓存中的路口实体。
+     */
+    public JunctionBlocks copyForIncrementalReuse() {
+        JunctionBlocks copy = new JunctionBlocks();
+        copy.solids.copyAllFromForIncrementalReuse(this.solids);
+        copy.elevatedSolids = this.elevatedSolids.copyForIncrementalReuse();
+        copy.elevatedParticipantEdgeIds = this.elevatedParticipantEdgeIds.isEmpty()
+            ? java.util.Set.of()
+            : java.util.Set.copyOf(this.elevatedParticipantEdgeIds);
+        copy.report = this.report;
+        copy.validationManifest = this.validationManifest;
+        copy.elevationField = this.elevationField;
+        copy.constructionContext = this.constructionContext;
+        copy.resolvedElevatedRoadId = this.resolvedElevatedRoadId;
+        return copy;
+    }
 }

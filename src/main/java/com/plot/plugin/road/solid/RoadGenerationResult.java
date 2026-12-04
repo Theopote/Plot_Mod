@@ -664,12 +664,52 @@ public class RoadGenerationResult {
     }
 
     /**
-     * IGA02: 创建单边生成结果的完全隔离副本，供增量缓存复用。
-     * 防止后续隧道路口壳/连通或全网聚合修改缓存持有的可变集合。
+     * IGA02 / IGB03: 创建单边生成结果的无损完全隔离副本，供增量缓存复用。
+     * <p>
+     * 直接逐字段复制原始数据，绝不调用含竞争/归属裁决/统计累加副作用的 {@link #mergeFrom(RoadGenerationResult)}，
+     * 防止 {@code constructionTypes} 重复追加或遗漏 {@code portalFoundCount}/{@code portalNotFoundCount} 等字段。
      */
     public RoadGenerationResult copyForIncrementalReuse() {
-        RoadGenerationResult copy = new RoadGenerationResult(0.0);
-        copy.mergeFrom(this);
+        RoadGenerationResult copy = new RoadGenerationResult(this.pathLength);
+        copy.roadBlocks.addAll(this.roadBlocks);
+        copy.sidewalkBlocks.addAll(this.sidewalkBlocks);
+        copy.bridgeBlocks.addAll(this.bridgeBlocks);
+        copy.tunnelBlocks.addAll(this.tunnelBlocks);
+        copy.streetlightBlocks.addAll(this.streetlightBlocks);
+        copy.roadLampCandidates.addAll(this.roadLampCandidates);
+        copy.acceptedRoadLamps.addAll(this.acceptedRoadLamps);
+        copy.placementRecords.putAll(this.placementRecords);
+        copy.placementLayers.putAll(this.placementLayers);
+        copy.placementMaterialPriorities.putAll(this.placementMaterialPriorities);
+        copy.placementClearancePurposes.putAll(this.placementClearancePurposes);
+        copy.openRoadClearanceTops.putAll(this.openRoadClearanceTops);
+        copy.expectedRoadSurfaces.putAll(this.expectedRoadSurfaces);
+        copy.surfaceOverlayAuthorizations.putAll(this.surfaceOverlayAuthorizations);
+        copy.expectedTunnelCavity.addAll(this.expectedTunnelCavity);
+        copy.expectedTunnelLining.addAll(this.expectedTunnelLining);
+        copy.embeddedTunnelLightDesigns.putAll(this.embeddedTunnelLightDesigns);
+        for (Map.Entry<BlockPos, Set<String>> e : this.expectedTunnelCavityOwners.entrySet()) {
+            copy.expectedTunnelCavityOwners.put(e.getKey(), new java.util.LinkedHashSet<>(e.getValue()));
+        }
+        for (Map.Entry<BlockPos, Set<String>> e : this.expectedTunnelLiningOwners.entrySet()) {
+            copy.expectedTunnelLiningOwners.put(e.getKey(), new java.util.LinkedHashSet<>(e.getValue()));
+        }
+        for (Map.Entry<BlockPos, Set<String>> e : this.junctionPlazaParticipantEdges.entrySet()) {
+            copy.junctionPlazaParticipantEdges.put(e.getKey(), new java.util.LinkedHashSet<>(e.getValue()));
+        }
+        copy.sameTopologyScope = this.sameTopologyScope;
+        copy.cutVolume = this.cutVolume;
+        copy.fillVolume = this.fillVolume;
+        copy.bridgeCount = this.bridgeCount;
+        copy.tunnelCount = this.tunnelCount;
+        copy.portalFoundCount = this.portalFoundCount;
+        copy.portalNotFoundCount = this.portalNotFoundCount;
+        copy.streetlightCount = this.streetlightCount;
+        copy.droppedSolidCount = this.droppedSolidCount;
+        copy.constructionTypes.addAll(this.constructionTypes);
+        copy.bridgeLength = this.bridgeLength;
+        copy.tunnelLength = this.tunnelLength;
+        copy.normalRoadLength = this.normalRoadLength;
         copy.edgeId = this.edgeId;
         copy.profileDistances = new ArrayList<>(this.profileDistances);
         copy.profileGroundHeights = new ArrayList<>(this.profileGroundHeights);
@@ -683,7 +723,42 @@ public class RoadGenerationResult {
         copy.profileConstructionRuns = new ArrayList<>(this.profileConstructionRuns);
         copy.manualEndpointConstraintFeasible = this.manualEndpointConstraintFeasible;
         copy.waterConstraintFeasible = this.waterConstraintFeasible;
-        copy.constructionTypes.addAll(this.constructionTypes);
+        copy.missingRoadSurfaceCount = this.missingRoadSurfaceCount;
+        copy.unclearedObstructionCount = this.unclearedObstructionCount;
+        copy.orphanSlopePillarCount = this.orphanSlopePillarCount;
+        copy.slopeBatterWidthCapCount = this.slopeBatterWidthCapCount;
+        copy.brokenSlopeSurfaceCount = this.brokenSlopeSurfaceCount;
+        copy.unresolvedSlopeConstructionCount = this.unresolvedSlopeConstructionCount;
+        copy.needsRetainingWallCount = this.needsRetainingWallCount;
+        copy.roadShoulderSeamGapCount = this.roadShoulderSeamGapCount;
+        copy.shoulderTraceGapCount = this.shoulderTraceGapCount;
+        copy.structureInteriorSlopeCellCount = this.structureInteriorSlopeCellCount;
+        copy.unsupportedPavementCount = this.unsupportedPavementCount;
+        copy.expectedBridgeDeckSurfaces.addAll(this.expectedBridgeDeckSurfaces);
+        copy.missingFinalBridgeSupportCount = this.missingFinalBridgeSupportCount;
+        copy.lowClearanceBridgeSupportExemptionCount = this.lowClearanceBridgeSupportExemptionCount;
+        copy.finalBridgeSupportConflictCount = this.finalBridgeSupportConflictCount;
+        copy.finalMedianMismatchCount = this.finalMedianMismatchCount;
+        copy.unsupportedFinalMedianColumnCount = this.unsupportedFinalMedianColumnCount;
+        copy.finalMedianClearanceConflictCount = this.finalMedianClearanceConflictCount;
+        copy.unclearedTunnelCavityCount = this.unclearedTunnelCavityCount;
+        copy.floatingTunnelLightCount = this.floatingTunnelLightCount;
+        copy.missingTunnelLiningCount = this.missingTunnelLiningCount;
+        copy.railBlockCount = this.railBlockCount;
+        copy.railOrphanCount = this.railOrphanCount;
+        copy.railShapeDiscontinuityCount = this.railShapeDiscontinuityCount;
+        copy.railUnsupportedCount = this.railUnsupportedCount;
+        copy.railSupportUnknownCount = this.railSupportUnknownCount;
+        copy.railComponentCount = this.railComponentCount;
+        copy.railShortGapCount = this.railShortGapCount;
+        copy.railRunBreakCount = this.railRunBreakCount;
+        copy.railExpectedRunBreakCount = this.railExpectedRunBreakCount;
+        copy.railDesignRunsStore.addAll(this.railDesignRunsStore);
+        copy.authorizedJunctionRails.addAll(this.authorizedJunctionRails);
+        for (Map.Entry<BlockPos, Set<String>> e : this.authorizedJunctionRailParticipants.entrySet()) {
+            copy.authorizedJunctionRailParticipants.put(e.getKey(), Set.copyOf(e.getValue()));
+        }
+        copy.railAxisHints.putAll(this.railAxisHints);
         return copy;
     }
 

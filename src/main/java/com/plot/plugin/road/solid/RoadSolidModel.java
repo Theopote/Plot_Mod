@@ -84,6 +84,40 @@ public final class RoadSolidModel {
         this.coordinateService = coordinateService;
     }
 
+    /**
+     * IGB04: 创建当前实体图元模型的完全隔离副本，供增量缓存安全复用。
+     */
+    public RoadSolidModel copyForIncrementalReuse() {
+        RoadSolidModel copy = new RoadSolidModel(this.maxDedupKeys);
+        copy.copyAllFromForIncrementalReuse(this);
+        return copy;
+    }
+
+    /**
+     * IGB04: 将 {@code source} 的全部状态深拷贝到当前空模型中（供 final 字段 {@link com.plot.plugin.road.JunctionBlocks} 隔离复制）。
+     */
+    public void copyAllFromForIncrementalReuse(RoadSolidModel source) {
+        if (source == null || source == this) {
+            return;
+        }
+        this.primitives.clear();
+        this.dedupKeys.clear();
+        this.keyToIndex.clear();
+        this.expectedTunnelCavity.clear();
+        this.expectedTunnelLining.clear();
+        this.embeddedTunnelLightDesigns.clear();
+        this.primitives.addAll(source.primitives);
+        this.dedupKeys.addAll(source.dedupKeys);
+        this.keyToIndex.putAll(source.keyToIndex);
+        this.expectedTunnelCavity.addAll(source.expectedTunnelCavity);
+        this.expectedTunnelLining.addAll(source.expectedTunnelLining);
+        this.embeddedTunnelLightDesigns.putAll(source.embeddedTunnelLightDesigns);
+        this.coordinateService = source.coordinateService;
+        this.droppedDueToLimit = source.droppedDueToLimit;
+        this.overflowFlushCount = source.overflowFlushCount;
+        this.limitLogged = source.limitLogged;
+    }
+
     public boolean add(RoadSolidPrimitive primitive) {
         if (primitive == null) {
             return false;

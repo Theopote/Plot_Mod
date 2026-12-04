@@ -293,6 +293,11 @@ class Phase2633BIncrementalGenerationTest {
             public boolean isSolidBlock(int x, int y, int z) {
                 return y <= 64 + (int) Math.round(6.0 * Math.sin(x * 0.08));
             }
+
+            @Override
+            public String incrementalCacheTerrainIdentity() {
+                return "test-hilly-sin-0.08";
+            }
         };
 
         RoadNetwork network = buildThreeByThreeGrid();

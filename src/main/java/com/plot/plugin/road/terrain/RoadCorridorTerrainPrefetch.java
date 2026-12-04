@@ -72,6 +72,8 @@ public final class RoadCorridorTerrainPrefetch {
     /** TCC02: 在途预览任务的保守施工依赖区块集合（预览开始即注册，与已完成预览所有权分离）。 */
     private static Set<Long> inflightPreviewConstructionChunkKeys = Set.of();
     private static String inflightPreviewConstructionWorldKeyId;
+    /** LRB01: 自上次预览基线/全量重置以来累计已确认的局部脏区块集合（不随单次局部重采而过早丢失）。 */
+    private static final Set<Long> confirmedDirtyChunksSinceBaseline = new LinkedHashSet<>();
     private static volatile IClientWorldAccess clientWorldAccess = IClientWorldAccess.unavailable();
 
     // TCA04 / Section 9 性能与失效遥测计数（轻量只读快照，不引入用户配置）
@@ -98,6 +100,11 @@ public final class RoadCorridorTerrainPrefetch {
 
     public static long worldSessionNonce() {
         return WORLD_SESSION_NONCE.get();
+    }
+
+    /** IGB05: 是否已安装客户端世界访问器（区分真实/模拟世界会话与纯 headless 单测环境）。 */
+    public static boolean hasInstalledClientWorldAccess() {
+        return clientWorldAccess != null && clientWorldAccess != IClientWorldAccess.unavailable();
     }
 
     public static String currentWorldSessionKey() {
@@ -148,6 +155,7 @@ public final class RoadCorridorTerrainPrefetch {
         synchronized (LOCK) {
             inflightPreviewConstructionChunkKeys = Set.of();
             inflightPreviewConstructionWorldKeyId = null;
+            confirmedDirtyChunksSinceBaseline.clear();
         }
     }
 
@@ -161,20 +169,33 @@ public final class RoadCorridorTerrainPrefetch {
                 : Set.of();
             inflightPreviewConstructionChunkKeys = Set.of();
             inflightPreviewConstructionWorldKeyId = null;
+            confirmedDirtyChunksSinceBaseline.clear();
         }
     }
 
-    /** LRB01: 返回当前缓存中已确认局部失效的脏区块只读快照。 */
+    /** LRB01: 返回自上次基线以来累计已确认局部失效的脏区块只读快照（合并当前缓存脏区块）。 */
     public static Set<Long> dirtyChunkKeysSnapshot() {
         synchronized (LOCK) {
-            if (cache == null || cache.dirtyChunks.isEmpty()) {
+            boolean hasCacheDirty = cache != null && !cache.dirtyChunks.isEmpty();
+            if (confirmedDirtyChunksSinceBaseline.isEmpty() && !hasCacheDirty) {
                 return Set.of();
             }
-            return Set.copyOf(cache.dirtyChunks);
+            LinkedHashSet<Long> merged = new LinkedHashSet<>(confirmedDirtyChunksSinceBaseline);
+            if (hasCacheDirty) {
+                merged.addAll(cache.dirtyChunks);
+            }
+            return Set.copyOf(merged);
         }
     }
 
-    /** LRB02: 连续区块级线段覆盖，按实际道路有效宽度与保守边距扩展（不遗漏 256+ 格长直线中段）。 */
+    /** LRB01: 预览/探针基线刷新完成后，清理已消费的累计脏区块历史。 */
+    public static void clearConfirmedDirtyChunksBaseline() {
+        synchronized (LOCK) {
+            confirmedDirtyChunksSinceBaseline.clear();
+        }
+    }
+
+    /** LRB02: 连续区块级线段覆盖，纳入实际最大断面半宽（含 VCS）、边坡最大水平跑距与路口圆角/广场范围。 */
     public static Set<Long> computeConservativeNetworkChunkFootprint(
             RoadNetwork network, ICoordinateService coordinates, int chunkMargin) {
         return computeConservativeNetworkChunkFootprint(network, coordinates, null, chunkMargin);
@@ -189,6 +210,9 @@ public final class RoadCorridorTerrainPrefetch {
             return Set.of();
         }
         int baseMargin = Math.max(0, extraChunkMargin);
+        double slopeMaxRun = (config != null && config.isIncludeSlopeBatter())
+            ? Math.max(0.0, config.getSlopeBatterMaxRunBlocks())
+            : 8.0;
         LinkedHashSet<Long> chunks = new LinkedHashSet<>();
         var localScope = com.plot.plugin.road.station.RoadStationingReadCache.activeFor(network) == null
             ? new com.plot.plugin.road.station.RoadStationingReadCache(network).activate()
@@ -197,7 +221,11 @@ public final class RoadCorridorTerrainPrefetch {
             for (RoadNode node : network.getNodes().values()) {
                 if (node != null && node.getPosition() != null) {
                     BlockPos bp = WorldCoordinateUtils.canvasToBlockXZ(node.getPosition(), coordinates);
-                    addChunkWithMargin(chunks, bp.getX() >> 4, bp.getZ() >> 4, baseMargin + 1);
+                    double nodeExtent = Math.max(
+                        node.getEffectivePlazaRadius(4.0),
+                        node.getEffectiveCornerRadius(0.0));
+                    int nodeMargin = Math.max(baseMargin + 1, (int) Math.ceil((nodeExtent + slopeMaxRun + 4.0) / 16.0));
+                    addChunkWithMargin(chunks, bp.getX() >> 4, bp.getZ() >> 4, nodeMargin);
                 }
             }
             for (RoadEdge edge : network.getEdges().values()) {
@@ -211,11 +239,9 @@ public final class RoadCorridorTerrainPrefetch {
                 if (path == null || path.isEmpty()) {
                     continue;
                 }
-                double halfWidth = config != null
-                    ? RoadDimensionUtils.halfExtentFromCenter(RoadModelUtils.getEffectiveWidth(network, edge, config))
-                    : 8.0;
-                // 覆盖道路半宽 + 外侧边坡/挡墙/倒圆角保守扩展（8 格）+ 调用方额外边距
-                int edgeChunkMargin = Math.max(baseMargin, (int) Math.ceil((halfWidth + 8.0) / 16.0));
+                double maxHalfWidth = computeMaxEdgeHalfWidth(network, edge, config);
+                // LRB02: 覆盖实际最大断面半宽（含路肩/人行道/自行车道/VCS）+ 边坡最大水平跑距 + 隧道/结构外缘 4 格
+                int edgeChunkMargin = Math.max(baseMargin, (int) Math.ceil((maxHalfWidth + slopeMaxRun + 4.0) / 16.0));
                 BlockPos prevBp = null;
                 for (Vec2d pt : path) {
                     if (pt == null) {
@@ -236,6 +262,26 @@ public final class RoadCorridorTerrainPrefetch {
             }
         }
         return Set.copyOf(chunks);
+    }
+
+    private static double computeMaxEdgeHalfWidth(
+            RoadNetwork network, RoadEdge edge, RoadSystemConfig config) {
+        if (config == null) {
+            return 8.0;
+        }
+        double maxHalf = RoadDimensionUtils.halfExtentFromCenter(
+            RoadModelUtils.resolveCrossSection(network, edge, config).totalHardSurfaceWidthBlocks());
+        com.plot.plugin.road.model.Road road = network.getRoadForEdge(edge);
+        if (road != null && road.getVariableCrossSections() != null
+                && !road.getVariableCrossSections().isEmpty()) {
+            for (var stationSection : road.getVariableCrossSections().getStations()) {
+                if (stationSection != null && stationSection.getCrossSection() != null) {
+                    int w = stationSection.getCrossSection().resolve(config).totalHardSurfaceWidthBlocks();
+                    maxHalf = Math.max(maxHalf, RoadDimensionUtils.halfExtentFromCenter(w));
+                }
+            }
+        }
+        return maxHalf;
     }
 
     private static void rasterizeChunkSegment(
@@ -484,6 +530,7 @@ public final class RoadCorridorTerrainPrefetch {
 
             if (hitCache || hitInflight || hitPreviewConstruction || hitInflightPreviewConstruction) {
                 long newEpoch = WORLD_TERRAIN_EPOCH.incrementAndGet();
+                confirmedDirtyChunksSinceBaseline.add(chunkKey);
                 if (hitCache) {
                     evicted = cache.builder.removeColumnsInChunk(chunkKey);
                     cache.dirtyChunks.add(chunkKey);
@@ -749,6 +796,7 @@ public final class RoadCorridorTerrainPrefetch {
             previewConstructionWorldKeyId = null;
             inflightPreviewConstructionChunkKeys = Set.of();
             inflightPreviewConstructionWorldKeyId = null;
+            confirmedDirtyChunksSinceBaseline.clear();
         }
     }
 

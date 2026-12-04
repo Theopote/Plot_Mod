@@ -33,6 +33,8 @@ public final class RoadNetworkPreviewSession {
     private final RoadNetwork sourceNetwork;
     private final RoadNetwork generationNetwork;
     private final long terrainEpoch;
+    private final long worldSessionNonce;
+    private final String incrementalWorldSessionKey;
     private final java.util.Map<String, com.plot.plugin.road.pipeline.RoadIncrementalGenerationCache.EdgeCacheKey> edgeCacheKeys =
         new java.util.HashMap<>();
     private final com.plot.plugin.road.pipeline.RoadIncrementalGenerationCache.SessionKeyContext incrementalKeyContext =
@@ -137,6 +139,17 @@ public final class RoadNetworkPreviewSession {
         this.sourceNetwork = sourceNetwork;
         this.generationNetwork = generationNetwork;
         this.terrainEpoch = com.plot.plugin.road.terrain.RoadCorridorTerrainPrefetch.worldTerrainEpoch();
+        this.worldSessionNonce = com.plot.plugin.road.terrain.RoadCorridorTerrainPrefetch.worldSessionNonce();
+        // IGB05: 严禁把空世界身份拼接 nonce 伪装成有效会话键；仅在纯 headless 无世界访问器且地形自带稳定身份时授予合成键
+        if (com.plot.plugin.road.terrain.RoadCorridorTerrainPrefetch.hasInstalledClientWorldAccess()) {
+            this.incrementalWorldSessionKey =
+                com.plot.plugin.road.terrain.RoadCorridorTerrainPrefetch.currentWorldSessionKey();
+        } else if (terrain != null && terrain.incrementalCacheTerrainIdentity() != null
+                && !terrain.incrementalCacheTerrainIdentity().isBlank()) {
+            this.incrementalWorldSessionKey = "headless#s" + this.worldSessionNonce;
+        } else {
+            this.incrementalWorldSessionKey = "";
+        }
         this.stationingCache = new com.plot.plugin.road.station.RoadStationingReadCache(generationNetwork);
         this.networkResult = networkResult;
         this.terrain = terrain;
@@ -165,6 +178,20 @@ public final class RoadNetworkPreviewSession {
     /** TCA01: 会话创建时捕获的世界地形世代。 */
     public long terrainEpoch() {
         return terrainEpoch;
+    }
+
+    public long worldSessionNonce() {
+        return worldSessionNonce;
+    }
+
+    public String incrementalWorldSessionKey() {
+        return incrementalWorldSessionKey;
+    }
+
+    /** IGB05: 校验会话启动时捕获的地形世代与世界会话序号是否仍有效（防止旧采样器写入新世代缓存）。 */
+    public boolean isTerrainSessionStillValid() {
+        return com.plot.plugin.road.terrain.RoadCorridorTerrainPrefetch.worldTerrainEpoch() == terrainEpoch
+            && com.plot.plugin.road.terrain.RoadCorridorTerrainPrefetch.worldSessionNonce() == worldSessionNonce;
     }
 
     void recordEdgeCacheKey(

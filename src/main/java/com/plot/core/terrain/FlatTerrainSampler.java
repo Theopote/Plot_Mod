@@ -27,4 +27,9 @@ public final class FlatTerrainSampler implements TerrainSampler {
     public boolean isSolidBlock(int worldX, int y, int worldZ) {
         return solid && y <= elevation;
     }
+
+    @Override
+    public String incrementalCacheTerrainIdentity() {
+        return "flat:" + elevation + ":" + solid + ":" + worldBottomY() + ":" + worldTopExclusiveY();
+    }
 }

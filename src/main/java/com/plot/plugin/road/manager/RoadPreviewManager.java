@@ -222,6 +222,10 @@ public final class RoadPreviewManager {
         lastSeenLocalInvalidationCount = localCount;
 
         if (geometryChanged) {
+            // LRB01: 若非脏区块探针同时检测到地表变化，不得被 GEOMETRY_ONLY 吞掉，保守全量重采
+            if (unaffectedSurfaceChanged) {
+                return TerrainResampleDecision.FORCE_FULL_RESAMPLE;
+            }
             return TerrainResampleDecision.GEOMETRY_ONLY;
         }
         if (confirmedLocalChange && cacheReady) {
@@ -284,6 +288,7 @@ public final class RoadPreviewManager {
             geometry, surface, cacheReady, unaffectedChanged);
         if (!currentByChunk.isEmpty()) {
             lastWorldTerrainSurfaceByChunk = currentByChunk;
+            RoadCorridorTerrainPrefetch.clearConfirmedDirtyChunksBaseline();
         }
         if (decision == TerrainResampleDecision.FORCE_FULL_RESAMPLE && surface != 0L && cacheReady) {
             RoadCorridorTerrainPrefetch.notifyWorldTerrainChanged();
@@ -327,6 +332,7 @@ public final class RoadPreviewManager {
             geometry, surface, cacheReady, unaffectedChanged);
         if (!currentByChunk.isEmpty()) {
             lastWorldTerrainSurfaceByChunk = currentByChunk;
+            RoadCorridorTerrainPrefetch.clearConfirmedDirtyChunksBaseline();
         }
         return decision == TerrainResampleDecision.FORCE_FULL_RESAMPLE;
     }

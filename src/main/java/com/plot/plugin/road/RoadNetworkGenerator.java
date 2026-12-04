@@ -667,12 +667,15 @@ public class RoadNetworkGenerator {
         Map<String, Integer> nodeElevations = session.nodeElevations();
         RoadNetwork generationNetwork = session.generationNetwork();
         NetworkGenerationResult networkResult = session.networkResult();
-        boolean useIncrementalCache = incrementalCache.isEnabled();
-        String worldSessionKey = useIncrementalCache
-            ? RoadCorridorTerrainPrefetch.currentWorldSessionKey()
-                + "#n" + RoadCorridorTerrainPrefetch.worldSessionNonce()
-            : "";
-        long worldTerrainEpoch = useIncrementalCache ? RoadCorridorTerrainPrefetch.worldTerrainEpoch() : 0L;
+        String worldSessionKey = session.incrementalWorldSessionKey();
+        long sessionTerrainEpoch = session.terrainEpoch();
+        boolean terrainCacheEligible = incrementalCache.isEnabled()
+            && !worldSessionKey.isBlank()
+            && session.terrain() != null
+            && session.terrain().incrementalCacheTerrainIdentity() != null
+            && !session.terrain().incrementalCacheTerrainIdentity().isBlank();
+        java.util.function.Function<RoadNode, String> elevatedResolver =
+            n -> roadGenerator.resolveElevatedRoadId(n, generationNetwork, session.terrain());
         try (var ignored = session.stationingCache().activate()) {
             for (RoadEdge edge : batch) {
                 if (processed > 0 && System.nanoTime() - started >= budgetNanos) break;
@@ -686,7 +689,10 @@ public class RoadNetworkGenerator {
                 RoadNode end = generationNetwork.getNode(edge.getEndNodeId());
                 EdgeGenerationResult edgeOutcome = null;
                 RoadIncrementalGenerationCache.EdgeCacheKey edgeCacheKey = null;
+                // IGB05: 会话中途地形变化或世界重置后立即停止读取与写入缓存
+                boolean useIncrementalCache = terrainCacheEligible && session.isTerrainSessionStillValid();
                 if (useIncrementalCache) {
+                    long keyT0 = System.nanoTime();
                     edgeCacheKey = RoadIncrementalGenerationCache.computeEdgeKey(
                         generationNetwork,
                         edge,
@@ -697,14 +703,16 @@ public class RoadNetworkGenerator {
                         session.terrain(),
                         nodeElevations,
                         worldSessionKey,
-                        worldTerrainEpoch,
-                        session.incrementalKeyContext());
+                        sessionTerrainEpoch,
+                        session.incrementalKeyContext(),
+                        elevatedResolver);
+                    incrementalCache.recordKeyComputeNanos(System.nanoTime() - keyT0);
                     edgeOutcome = incrementalCache.getEdge(edgeCacheKey);
                 }
                 if (edgeOutcome == null) {
                     edgeOutcome = roadGenerator.generateEdgeOutcome(
                         generationNetwork, edge, start, end, session.terrain(), nodeElevations);
-                    if (useIncrementalCache && edgeCacheKey != null) {
+                    if (useIncrementalCache && edgeCacheKey != null && session.isTerrainSessionStillValid()) {
                         incrementalCache.putEdge(edgeCacheKey, edgeOutcome);
                     }
                 }
@@ -744,12 +752,15 @@ public class RoadNetworkGenerator {
         Map<String, Integer> nodeElevations = session.nodeElevations();
         RoadNetwork generationNetwork = session.generationNetwork();
         NetworkGenerationResult networkResult = session.networkResult();
-        boolean useIncrementalCache = incrementalCache.isEnabled();
-        String worldSessionKey = useIncrementalCache
-            ? RoadCorridorTerrainPrefetch.currentWorldSessionKey()
-                + "#n" + RoadCorridorTerrainPrefetch.worldSessionNonce()
-            : "";
-        long worldTerrainEpoch = useIncrementalCache ? RoadCorridorTerrainPrefetch.worldTerrainEpoch() : 0L;
+        String worldSessionKey = session.incrementalWorldSessionKey();
+        long sessionTerrainEpoch = session.terrainEpoch();
+        boolean terrainCacheEligible = incrementalCache.isEnabled()
+            && !worldSessionKey.isBlank()
+            && session.terrain() != null
+            && session.terrain().incrementalCacheTerrainIdentity() != null
+            && !session.terrain().incrementalCacheTerrainIdentity().isBlank();
+        java.util.function.Function<RoadNode, String> elevatedResolver =
+            n -> roadGenerator.resolveElevatedRoadId(n, generationNetwork, session.terrain());
         try (var ignored = session.stationingCache().activate()) {
             for (RoadNode node : batch) {
                 if (processed > 0 && System.nanoTime() - started >= budgetNanos) break;
@@ -763,7 +774,9 @@ public class RoadNetworkGenerator {
                 }
                 JunctionBlocks junctionBlocks = null;
                 RoadIncrementalGenerationCache.JunctionCacheKey junctionCacheKey = null;
+                boolean useIncrementalCache = terrainCacheEligible && session.isTerrainSessionStillValid();
                 if (useIncrementalCache) {
+                    long keyT0 = System.nanoTime();
                     junctionCacheKey = RoadIncrementalGenerationCache.computeJunctionKey(
                         generationNetwork,
                         node,
@@ -774,8 +787,10 @@ public class RoadNetworkGenerator {
                         session.edgeCacheKeys(),
                         networkResult.getEdgeResults(),
                         worldSessionKey,
-                        worldTerrainEpoch,
-                        session.incrementalKeyContext());
+                        sessionTerrainEpoch,
+                        session.incrementalKeyContext(),
+                        elevatedResolver);
+                    incrementalCache.recordKeyComputeNanos(System.nanoTime() - keyT0);
                     junctionBlocks = incrementalCache.getJunction(junctionCacheKey);
                 }
                 if (junctionBlocks == null) {
@@ -786,7 +801,7 @@ public class RoadNetworkGenerator {
                             session.terrain(),
                             nodeElevations,
                             networkResult.getEdgeResults());
-                    if (useIncrementalCache && junctionCacheKey != null) {
+                    if (useIncrementalCache && junctionCacheKey != null && session.isTerrainSessionStillValid()) {
                         incrementalCache.putJunction(junctionCacheKey, junctionBlocks);
                     }
                 }

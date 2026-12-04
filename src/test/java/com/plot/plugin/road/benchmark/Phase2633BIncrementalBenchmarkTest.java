@@ -25,16 +25,16 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Phase 2.6.3.3B (IGA06) 增量生成性能基准：
- * 在 N01 / N03 / N05 / G02 / G03 上实测冷生成、同输入重复生成、单边编辑与单路口编辑耗时、
- * 命中/未命中统计、聚合耗时及与无缓存冷生成的 {@link GenerationResultDigest} 0 差异。
+ * Phase 2.6.3.3B / 2.6.3.3B.1 (IGA06 / Section 9) 增量生成性能基准：
+ * 同进程对照禁用缓存冷生成、启用缓存冷生成、重复生成、单边编辑与单路口编辑耗时，
+ * 并分解缓存键计算、缓存写入复制、缓存读取复制、全网聚合耗时与近似缓存方块记录总量。
  */
 @Tag("benchmark")
 class Phase2633BIncrementalBenchmarkTest {
 
     @Test
     void iga06IncrementalGenerationBenchmarkSuite() {
-        // Lightweight JIT warmup so N01 cold time is not skewed by classloading
+        // Lightweight JIT warmup so first scenario is not skewed by classloading
         RoadNetwork warmupNet = RoadNetworkBenchmarkFactory.chainNetwork(20);
         RoadNetworkGenerator warmupGen = new RoadNetworkGenerator(new RoadGenerator(
             new RoadSystemConfig("warmup"), IdentityCoordinateService.INSTANCE, BlockProjectionHandler.getInstance()));
@@ -42,8 +42,8 @@ class Phase2633BIncrementalBenchmarkTest {
         warmupGen.clearIncrementalCache();
 
         String[] scenarioIds = {"N01", "N03", "N05", "G02", "G03"};
-        System.out.println("=== Phase 2.6.3.3B (IGA06) Incremental Generation Benchmark ===");
-        System.out.println("Scenario | ColdMs | RepeatMs (Speedup) | EdgeEditMs (EdgeHit/Miss, JuncHit/Miss, MergeMs) | JuncEditMs (EdgeHit/Miss, JuncHit/Miss, MergeMs) | DigestDiffs");
+        System.out.println("=== Phase 2.6.3.3B.1 (Section 9) Incremental Generation Benchmark ===");
+        System.out.println("Scenario | ColdOffMs | ColdOnMs (KeyMs/WrCopyMs) | RepeatMs (Speedup, KeyMs/RdCopyMs/MergeMs) | EdgeEditMs (E:Hit/Miss, J:Hit/Miss, M:MergeMs) | JuncEditMs (E:Hit/Miss, J:Hit/Miss, M:MergeMs) | CachedEntries(E/J) | ApproxCachedRecs | DigestDiffs");
         for (String id : scenarioIds) {
             RoadNetwork network;
             RoadSystemConfig config;
@@ -67,12 +67,19 @@ class Phase2633BIncrementalBenchmarkTest {
                 terrain = spec.terrain();
             }
 
+            // 0. Disabled-cache cold baseline in the same process
+            RoadNetworkGenerator coldOffGen = new RoadNetworkGenerator(
+                new RoadGenerator(config, IdentityCoordinateService.INSTANCE, BlockProjectionHandler.getInstance()));
+            coldOffGen.setIncrementalCacheEnabled(false);
+            TimingOnly coldOff = runTimedPreviewDropResult(coldOffGen, network, terrain);
+
             RoadNetworkGenerator incGen = new RoadNetworkGenerator(
                 new RoadGenerator(config, IdentityCoordinateService.INSTANCE, BlockProjectionHandler.getInstance()));
             incGen.setIncrementalCacheEnabled(true);
 
-            // 1. Cold pass (do not retain PreviewResult in memory for N05/G03 heap headroom)
-            TimingOnly cold = runTimedPreviewDropResult(incGen, network, terrain);
+            // 1. Enabled-cache cold pass
+            TimingOnly coldOn = runTimedPreviewDropResult(incGen, network, terrain);
+            RoadIncrementalGenerationCache.StatsSnapshot coldOnStats = incGen.incrementalCache().stats();
 
             // 2. Repeat same input
             incGen.incrementalCache().resetStats();
@@ -87,7 +94,6 @@ class Phase2633BIncrementalBenchmarkTest {
                 Road r0 = edgeEditNet.getRoads().values().iterator().next();
                 r0.getCrossSection().getCarriageway().setMaterial(MaterialMix.single("minecraft:deepslate_bricks"));
             } else {
-                // Single-road chain (N01/N03/N05): perturb one interior node slightly so only its 2 incident edges change
                 RoadEdge midEdge = edgeEditNet.getEdges().values().stream()
                     .skip(edgeEditNet.getEdges().size() / 2)
                     .findFirst()
@@ -119,31 +125,35 @@ class Phase2633BIncrementalBenchmarkTest {
                     jStats.junctionHits(), jStats.junctionMisses(), juncEdit.mergeMs());
             }
 
+            RoadIncrementalGenerationCache.StatsSnapshot finalStats = incGen.incrementalCache().stats();
             // Release incremental cache before running uncached cold digest check so peak heap stays low
             incGen.clearIncrementalCache();
 
-            RoadNetworkGenerator coldCheck = new RoadNetworkGenerator(
-                new RoadGenerator(config, IdentityCoordinateService.INSTANCE, BlockProjectionHandler.getInstance()));
-            coldCheck.setIncrementalCacheEnabled(false);
             GenerationResultDigest expectedEditDigest = GenerationResultDigest.capture(
-                coldCheck.generatePreview(edgeEditNet, terrain));
+                coldOffGen.generatePreview(edgeEditNet, terrain));
             List<String> diffs = edgeEdit.digest().diff(expectedEditDigest, 20);
             assertEquals(List.of(), diffs, id + " incremental edge-edit must have 0 diffs vs uncached cold");
 
             if (juncEditNet != null && juncEditDigest != null) {
                 GenerationResultDigest expectedJuncDigest = GenerationResultDigest.capture(
-                    coldCheck.generatePreview(juncEditNet, terrain));
+                    coldOffGen.generatePreview(juncEditNet, terrain));
                 List<String> jDiffs = juncEditDigest.diff(expectedJuncDigest, 20);
                 assertEquals(List.of(), jDiffs, id + " incremental junction-edit must have 0 diffs vs uncached cold");
             }
 
-            double repeatSpeedup = repeat.totalMs() > 0.0 ? cold.totalMs() / repeat.totalMs() : 0.0;
+            double repeatSpeedup = repeat.totalMs() > 0.0 ? coldOff.totalMs() / repeat.totalMs() : 0.0;
             System.out.printf(Locale.ROOT,
-                "%s | %.2f ms | %.2f ms (%.2fx) | %.2f ms (E:%d/%d, J:%d/%d, M:%.2f ms) | %s | %d%n",
+                "%s | %.2f ms | %.2f ms (K:%.2f/W:%.2f) | %.2f ms (%.2fx, K:%.2f/R:%.2f/M:%.2f) | %.2f ms (E:%d/%d, J:%d/%d, M:%.2f) | %s | %d/%d | %d | %d%n",
                 id,
-                cold.totalMs(),
+                coldOff.totalMs(),
+                coldOn.totalMs(),
+                coldOnStats.keyComputeNanos() / 1_000_000.0,
+                coldOnStats.cacheWriteCopyNanos() / 1_000_000.0,
                 repeat.totalMs(),
                 repeatSpeedup,
+                repeatStats.keyComputeNanos() / 1_000_000.0,
+                repeatStats.cacheReadCopyNanos() / 1_000_000.0,
+                repeat.mergeMs(),
                 edgeEdit.totalMs(),
                 edgeEditStats.edgeHits(),
                 edgeEditStats.edgeMisses(),
@@ -151,6 +161,9 @@ class Phase2633BIncrementalBenchmarkTest {
                 edgeEditStats.junctionMisses(),
                 edgeEdit.mergeMs(),
                 juncEditSummary,
+                finalStats.cachedEdgeCount(),
+                finalStats.cachedJunctionCount(),
+                finalStats.approximateCachedRecords(),
                 diffs.size());
             assertTrue(repeatStats.edgeHits() > 0, id + " must record edge hits");
         }
