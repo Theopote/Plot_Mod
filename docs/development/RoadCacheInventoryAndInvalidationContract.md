@@ -1,0 +1,131 @@
+# Phase 2.6.3.1 — 道路缓存归属、失效契约与诊断基线
+
+> **基线提交**：`4307a73`（Phase 2.6.2 条件收口）  
+> **目标**：在进入 Phase 2.6.3.2（地形缓存治理）与 Phase 2.6.3.3（边/路口级增量复用）之前，建立现有 16 个道路缓存/会话组件的权威台账、14 类操作失效矩阵、地形缓存专项审计、会话对象隔离规范，以及 N04/N05 冷启动根因诊断证据。  
+> **原则**：不引入不必要的全局 `CacheManager`，不新增面向用户的缓存配置参数，不放松铁路/隧道授权约束，不将 Minecraft `World` 读取移入后台线程。
+
+---
+
+## 一、PCA01：现有 16 个道路缓存 / 会话组件清单
+
+| # | 类名 | 缓存内容 | 权威源 | 所有者 | 创建时机 | 生命周期 | 依赖项 / 键 | 失效入口 | 跨线程 | 内存上限与释放 | 陈旧风险评估 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | `RoadStationingReadCache` (`station/`) | `segments`、`stationable`、`domainMaps`、`seamOffsets`、`haSampleScanCount`、`sessionObjects`（路口排除/几何/边路面 Y） | 冻结的 `generationNetwork` 快照 | `RoadNetworkPreviewSession`（每会话 1 实例） | `beginPreviewSession` 构造会话时 | 单次预览会话；`ThreadLocal ACTIVE` 仅在单 tick `Scope` 内激活 | 对象身份 `cache.network == network` + `(roadId, loopSeam)` / 自定义 record key | `Scope.close()` 清 `ThreadLocal`；会话结束/取消后随对象 GC | 否（单线程主线程 + `ThreadLocal`） | 无显式条数上限，按单次快照边/路口数线性增长；会话丢弃即全量释放 | **低**：严禁用于可编辑 live 路网；仅绑定冻结快照 |
+| 2 | `RoadCorridorTerrainPrefetch` (`terrain/`) | 世界走廊地表列快照（`ColumnKey → 表面/水体/重力块信息`）、`lastPrefetchColumnKeys`、`lastPrefetchChunkKeys` | Minecraft `World` 方块状态 | 静态全局单例（`LOCK` 同步） | 预览/纵断面采样调用 `resolve()` / 异步预取请求 | 跨预览复用，直至世界切换、地形世代变更或插件卸载 | `(worldKeyId, geometryFingerprint, WORLD_TERRAIN_EPOCH)` | `notifyWorldTerrainChanged()`、`notifyWorldBlockChanged(worldKey, pos)`、`clear()`（项目切换/`onDisable`） | 是（主线程读 `World` + 锁保护的静态状态，服务端/客户端回写经 `LOCK`） | `MAX_COLUMNS = 24_000`；超出时覆盖/截断；`clear()` 全量清空 | **中高**：放置方块/地下空洞/外侧边坡未全覆盖，需配合探针与用户重算兜底（见第三节） |
+| 3 | `RoadWorldTerrainProbe` (`terrain/`) | 无持久缓存状态（纯无状态探针，输出结果存于 `RoadPreviewManager.lastWorldTerrainSampleFingerprint` / `lastRoadGeometryFingerprint`） | Minecraft `World` 地表 Y + `RoadNetwork` 节点/中心线 | 无（工具类；指纹字段归 `RoadPreviewManager`） | `syncWorldTerrainPrefetchEpoch()` / 预览启动前 | 单次调用（指纹值保留在 `RoadPreviewManager`） | 最多 `MAX_PROBE_STATIONS = 512` 站 × 中心与 `±4.0` 格法向偏移 | `forceWorldTerrainResample()` / `invalidatePreview()` 重置指纹为 `0L` | 否（主线程读 `World`） | 临时 `dense` 列表按整网采样分配后再抽稀至 512 | **高**（若被误当成唯一有效性证明）：存在 6 类盲区（见第三节） |
+| 4 | `RoadTerrainProfileCache` (`profile/terrain/`) | 每条道路的 Level-1 地形纵断面采样 `RoadTerrainProfileData` | Minecraft `World` 沿线地表采样 | `RoadPreviewManager`（实例字段 `terrainProfileCache`） | 地形采样任务 `RoadTerrainProfileSamplingJob` 完成并校验 live 几何后 `put(data)` | 跨普通建造预览清除保留；直至世界/项目切换、强制刷新或插件卸载 | `TerrainProfileKey`（见 #5） | `invalidate(roadId)`、`clear()`（`clearTerrainProfileCache()`，在项目切换/切离面板/`onDisable` 调用） | 否（主线程读写） | 每 `roadId` 1 条，无总条数上限；`clear()` 清空 | **低**：查询时用 `isFresh(key)` 校验几何、投影、地形世代与间距 |
+| 5 | `TerrainProfileKey` (`profile/terrain/`) | Level-1 地形纵断面缓存键（不可变 record） | 世界会话键 + 道路几何 + 坐标变换 + `worldTerrainEpoch` | 值对象（作为 `RoadTerrainProfileData` 字段与查找键） | 每次查询/发起地形采样时构建 | 瞬态/随 `RoadTerrainProfileData` | `(worldId, roadId, geometryFingerprint, transformFingerprint, terrainEpoch, sampleSpacing)` | 值变更即自然失配 | 不可变（线程安全） | 极小（固定 6 字段） | **低**：依赖 `worldTerrainEpoch` 是否及时递增 |
+| 6 | `ProfileCompileInputsFingerprint` (`pipeline/profile/`) | 纵断面求解完整输入指纹（不可变 SHA/hash 值对象） | 路网几何、平曲线、交叉口、高程约束、纵断面模式/平高程/最大坡度、地形世代、世界边界、算法版本、编辑源与编辑几何签名 | 值对象（由 `VoxelProfilePreviewKey` 与纵断面编辑器持有） | 触发体素纵断面预览或工作副本校验时 | 瞬态/随 `VoxelProfilePreviewKey` | 全量 12 维输入（含编辑器工作副本 `editedGeometrySignature`，**不依赖** live `networkRevision`） | 任一输入变化即指纹变化 | 不可变（线程安全） | 极小 | **极低**：专门解决编辑器工作副本未 bump 正式 `networkRevision` 的陈旧问题 |
+| 7 | `VoxelProfilePreviewKey` (`profile/edit/`) | 纵断面编辑器体素预览键（不可变 record） | `roadId` + `ProfileCompileInputsFingerprint` + 工作副本编辑状态 | `VoxelProfilePreviewSlot` | 编辑器请求体素预览时 | 随槽位替换 | `(roadId, inputsFingerprint, ...)` | 新键替换旧键 | 不可变（线程安全） | 极小 | **低**：与 `ProfileCompileInputsFingerprint` 联动 |
+| 8 | `VoxelProfilePreviewSlot` (`profile/edit/`) | 单条道路纵断面编辑器的最新体素预览结果与状态机（`EMPTY/COMPUTING/READY/FAILED`） | 纵断面编辑器工作副本 + 地形采样 | 纵断面编辑器窗口会话 | 打开纵断面编辑器或 PVI 编辑触发重算时 | 纵断面编辑器窗口生命周期 | `VoxelProfilePreviewKey` | 新键提交覆盖、`invalidate()`、窗口关闭/丢弃会话 | 否（主线程） | 仅 1 槽位（固定 O(1)） | **低**：渲染层 `ProfileRenderCache` 键包含槽位 `state.ordinal()` 与 `key.hashCode()` |
+| 9 | `ProfileRenderCache` (`profile/`) | 纵断面图静态层缓存（`totalStation`、`staticPlotRange`、`staticMinRaw/MaxRaw`、`intersections`） | `RoadProfileChartData` + 交叉口列表 + 平高程覆盖层 | `VerticalProfileChartCache`（字段 `profileRenderCache`） | 首次渲染纵断面图表或 key 失配时 | 纵断面编辑器生命周期（PVI 拖动不重建） | `computeKey(roadId, networkRevision, terrainRevision, chartFingerprint, voxelStateOrdinal, voxelKeyHash)` | `VerticalProfileChartCache.invalidateRenderCache()` / `clear()` | 否（UI 渲染线程） | 仅 1 条不可变 record | **中低**：依赖 `Objects.hash`（64→32 bit 截断为 `int` 再转 `long`），极端情况下存在哈希碰撞理论风险；且 `networkRevision` 未变时依赖 `voxelKeyHash` 与 `chartFingerprint` 区分工作副本 |
+| 10 | `VerticalProfileChartCache` (`ui/profile/`) | `cachedChartData`（overview 合成图 fallback）+ `profileRenderCache` | `RoadPreviewManager.getOverviewChart()` | 纵断面编辑面板 `RoadVerticalProfilePanel` | 每帧 `resolveChartData` / `resolveRenderCache` | 纵断面编辑器生命周期 | `(roadId, networkRevision/windowSession.openRevision, terrainRevision, roadLength ±1e-3)` | `clear()`（切道路/关闭编辑器/丢弃会话）、`invalidateRenderCache()` | 否（UI 渲染线程） | 仅 1 份图表引用 + 1 份 `ProfileRenderCache` | **低**：`matchesChartFallbackIdentity` 校验道路 ID、双修订号与道路长度 |
+| 11 | `AutoGradeSeparationRecommendationCache` (`road/`) | 单个立交节点或交叉口的自动立交推荐评估结果 | `RoadGenerator.evaluateGradeSeparation()` + 客户端 `World` 地形 | `RoadGradeSeparationControls`（字段 `autoGradeSeparationCache`） | ImGui 渲染立交属性面板时 | UI 控制器生命周期 | `(networkRevision, "node:"/"crossing:" + id, configVersion, worldVersion(world, terrainRevision))` | `clear()`（**注意**：当前未挂入 `invalidateDiagnosisCaches()`，仅靠 key 失配刷新） | 否（UI 渲染线程） | 仅 1 条（`lastKey` + `lastRecommendation`） | **低**（key 含 `world` identity + `terrainRevision` + `configVersion` + `networkRevision`），但建议后续在 `onDisable`/切项目时显式 `clear()` |
+| 12 | `RoadOverlayWarningCache` (`overlay/`) | 画布叠加层警告道路 ID 集合 `Set<String>` | `RoadCenterlineShapeValidator.validate(network)` | `RoadRepairDiagnosisCache` → `RoadUiContext` | 每帧画布叠加层渲染调用 `warnings(network, revision)` | `RoadUiContext` 生命周期 | `(network 对象身份, networkRevision)` | `invalidate()`（经 `RoadRepairDiagnosisCache.invalidate()` → `RoadUIManager.invalidateDiagnosisCaches()`） | 否（UI 渲染线程） | 仅 1 份不可变 `Set<String>` | **低**：双检 `network == cachedNetwork && networkRevision == cachedRevision` |
+| 13 | `RoadRepairDiagnosisCache` (`repair/`) | 单条道路的修复诊断问题列表 `List<RoadRepairIssue>`（含 Crossing 注册完整性探测结果） | `RoadCrossingReconciler.probeRegistryCompleteness` + `RoadAutoRepair.diagnose` | `RoadUiContext` | 渲染 Auto Repair 横幅 / Topology Hints 时 | `RoadUiContext` 生命周期 | `(liveNetwork 身份, networkRevision, roadId, adoptPending)`（非 live 网不缓存） | `invalidate()`（项目加载、`onDisable`、`RoadUIManager.invalidateDiagnosisCaches()`） | 否（UI 渲染线程） | 仅 1 条列表 + 内部 `RoadOverlayWarningCache` | **中低**：未将 `configVersion` 纳入键；若仅修改影响 `RoadAutoRepair.diagnose` 的 config 字段而未 bump `networkRevision`，可能短时陈旧 |
+| 14 | `RailDesignIndex` (`pipeline/marking/`) | 单次 `RoadGenerationResult` 内铁路设计轨迹空间索引（`railColsByXZ`、`ownerEdgeIdsByPos`、`junctionParticipantEdgesByPos`、按列索引） | 所属 `RoadGenerationResult` 的铁路设计集合 | `RoadGenerationResult`（延迟构建字段 `cachedRailDesignIndex`） | 首次调用 `result.railDesignIndex()` 时 | 随 `RoadGenerationResult`；任一受控铁路集合变更使 `railDesignVersion` 递增即自动重建 | `railDesignVersion == cachedRailDesignVersion`（O(1) 版本检查） | 自动版本失效 + `invalidateRailDesignIndex()`；Phase 2.6.3.1 已封堵跨结果共享与集合旁路修改（PIC01/PIC02） | 否（单线程生成/验证） | 与该结果中铁路格点数线性相关；随 `RoadGenerationResult` 释放 | **极低**（PIC01/PIC02 修复后所有写入口均冻结副本并递增版本） |
+| 15 | `RoadPreviewManager` (`manager/`) | `lastGenerationResult`、`lastNetworkGenerationResult`、`lastEdgeResults`、`lastNodeElevations`、`lastRoadProfiles`、`overviewChartCache`、`autoTerrainRequestTokens`、`terrainProfileCache`、`previewJob` | `RoadNetworkGenerator` 完整预览/轻量纵断面采样 + `RoadTerrainProfileCache` | `RoadSystemPlugin`（单实例） | 插件 `onEnable` 创建；各缓存字段在预览/采样完成时写入 | 插件启用期间；`clearPreview()` / `invalidatePreview()` / `clearTerrainProfileCache()` 分层清理 | `previewWorldKey`、`terrainRevision`、`lastRoadGeometryFingerprint`、`lastWorldTerrainSampleFingerprint`、`OverviewChartCacheEntry` | `handleNetworkChanged(RoadChangeKind)`、`invalidatePreview()`、`clearPreview()`、`clearTerrainProfileCache()`、`forceWorldTerrainResample()` | 否（主线程；`previewJob` 分帧 tick） | `lastGenerationResult` 与 `lastEdgeResults` 占主要预览内存；`overviewChartCache` 按道路数线性；`clearPreview()` 释放大对象 | **低**：建造前 `isBuildPreviewCurrent()` 强制核对 `previewNeedsRecalc`、世界键、无运行任务、无挂起编辑 |
+| 16 | `RoadNetworkPreviewSession` (`road/`) | `generationNetwork` 快照、`stationingCache`、`networkResult`、`pendingRoadProfiles`、`pendingAggregate`、`completedPreview`、`sharedClearancePermissions`、`validationColumnIndex`、`validationFinalIndex` | `sourceNetwork` 快照 + `TerrainSampler` | `RoadNetworkPreviewJob`（单次预览任务持有） | `RoadNetworkGenerator.beginPreviewSession()` | 单次分帧预览任务；完成/取消/失败后随 `RoadNetworkPreviewJob` 从 `RoadPreviewManager.previewJob` 置空释放 | 快照绑定（不可变拓扑） | `RoadNetworkPreviewJob.cancel()` / 完成 / 失败 → `RoadPreviewManager` 释放 job 引用 | 否（主线程每帧推进） | 持有全网边/路口结果与终态索引；**需确保取消/失败后立刻解除 job 引用** | **低**：跨会话完全隔离，不共享可变状态 |
+
+---
+
+## 二、PCA02：14 类操作缓存失效矩阵
+
+图例：
+- **复用**：缓存继续有效，不需重建
+- **失效**：必须清除或通过版本/指纹失配触发重建
+- **仅显示刷新**：仅影响 UI 展示或标记建造预览过期，底层地形/纵断面采样可保留
+- **N/A**：该组件不涉及或仅随单次预览会话存在
+
+| # | 用户 / 世界操作 | `RoadChangeKind` / 触发源 | `RoadStationingReadCache` & `PreviewSession` | `RoadCorridorTerrainPrefetch` | `RoadTerrainProfileCache` | `ProfileCompileInputsFingerprint` / `VoxelProfilePreviewSlot` | `ProfileRenderCache` / `VerticalProfileChartCache` | `AutoGradeSeparationRecCache` | `RoadOverlayWarningCache` & `RepairDiagnosisCache` | `RailDesignIndex` | `RoadPreviewManager` (`lastGenerationResult` / `lastEdgeResults`) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 节点平移 / 折线点编辑 / 平曲线调整 | `GEOMETRY`（bump `networkRevision`） | 失效（取消在途会话） | **复用世界世代**（按新几何指纹按需重取，不冲刷 `WORLD_TERRAIN_EPOCH`） | 失效（`geometryFingerprint` 变更） | 失效（几何指纹变更） | 失效（`networkRevision` 变更） | 失效（`networkRevision` 变更） | 失效（`networkRevision` 变更） | N/A（随旧结果丢弃） | 全量失效（`invalidatePreview`） |
+| 2 | 新增/删除道路、拆分/合并拓扑 | `GENERAL` / `GEOMETRY`（bump `networkRevision`） | 失效 | 复用世界世代（新几何指纹重取） | 失效（相关道路键失配） | 失效 | 失效 | 失效 | 失效 | N/A | 全量失效（`invalidatePreview`） |
+| 3 | 横断面宽度 / 车道 / 材质 / 附属设施修改 | `CROSS_SECTION`（bump `networkRevision`） | 失效（取消在途建造预览） | 复用（地表未变；注：加宽后新走廊边可能超旧预取范围，依赖走廊几何/宽度指纹） | **复用**（中心线地表不变） | 失效（若影响断面/高程编译参数） | 仅显示刷新（`overviewChartCache` 清空） | 失效（`networkRevision` 变更） | 失效 | N/A | **部分失效**：`lastGenerationResult` 失效，`lastEdgeResults` 纵断面采样保留 |
+| 4 | 纵断面编辑器工作副本拖动 PVI（**未提交**） | 编辑器本地状态（**不 bump 正式 `networkRevision`**） | N/A（编辑器独立工作副本） | 复用 | 复用 | **失效**（`ProfileCompileInputsFingerprint` 含工作副本 `editedGeometrySignature`，不依赖 live `networkRevision`） | `ProfileRenderCache` 仅在 `voxelKeyHash` / `chartFingerprint` 变更时刷新；**PVI 拖动不重建静态层** | 复用（live 网未变） | 复用（live 网未变） | N/A | 复用（live 预览尚未提交） |
+| 5 | 纵断面编辑提交（PVI / 竖曲线 / 纵坡模式） | `VERTICAL_PROFILE`（bump `networkRevision`） | 失效 | 复用 | **复用** | 失效 | 失效（`networkRevision` 变更） | 失效 | 失效 | N/A | **部分失效**：建造预览过期，保留 `lastEdgeResults` |
+| 6 | 交叉口 / 立交高程关系修改（上下层/主路/立交模式） | `JUNCTION`（bump `networkRevision`） | 失效 | 复用 | **复用** | 失效（`intersections` 指纹变更） | 失效 | 失效 | 失效 | N/A | **部分失效**：建造预览过期，保留 `lastEdgeResults` |
+| 7 | 全局求解参数修改（最大坡度、桥隧阈值、平高程等） | `GENERATION_SETTINGS`（bump `networkRevision` / `configVersion`） | 失效 | 复用 | 复用（地表未变） | 失效（`maxSlope`/`verticalMode` 等变化） | 失效 | 失效（`configVersion` 变更） | **注意**：若未 bump `networkRevision`，`RepairDiagnosisCache` 需同步失效 | N/A | 全量失效（`invalidatePreview`） |
+| 8 | Undo / Redo 历史回退 | `HISTORY`（bump `networkRevision`） | 失效 | 复用世界世代（几何若变按指纹重取） | 惰性校验（`geometryFingerprint`） | 失效 | 失效 | 失效 | 失效 | N/A | 标记过期（保留可复用采样；若几何变则由指纹拦截） |
+| 9 | 玩家破坏世界方块 | `PlayerBlockBreakEvents.AFTER` → `RoadCorridorWorldBlockListener` | 若有新预览则重采样 | **精确/局部失效**（校验维度与预取列/区块集合，命中则 bump `WORLD_TERRAIN_EPOCH`） | 惰性失效（`terrainEpoch` 递增） | 失效（`terrainRevision` / `terrainEpoch`） | 失效（`terrainRevision` 递增） | 失效（`worldVersion` 变更） | 复用（纯几何拓扑） | N/A | 需重算预览（建造预览若未重算则待刷新） |
+| 10 | 玩家放置方块 / 刷子改地 / 外部指令修改地形 | 无直接事件；靠 `RoadWorldTerrainProbe`（地表）+ `forceWorldTerrainResample()`（用户重算兜底） | N/A | **存在盲区**（见第三节）；用户主动重算时强制 `notifyWorldTerrainChanged()` | 同上（依赖 `WORLD_TERRAIN_EPOCH`） | 同上 | 同上 | 同上 | 复用 | N/A | 探针命中或用户主动重算时失效 |
+| 11 | 道路正式施工落地（`buildRoadInWorld` 成功应用方块） | `GenerateRoadCommand` 回调 | 失效（`clearPreview`） | **失效**（显式调用 `notifyWorldTerrainChanged()`） | 惰性失效（`terrainEpoch` 递增） | 失效 | 失效 | 失效 | 复用 | N/A | `clearPreview()` 释放结果与虚影 |
+| 12 | 切换世界 / 维度 / 存档（同一项目或跨存档） | `worldSessionKey` 变更 / `ProjectLoadedEvent` | 失效 | **失效**（`activeWorldKeyId` 校验或 `clear()`） | **失效**（`worldId` 变更 + `clearTerrainProfileCache()`） | 失效（`worldBounds` / `terrainRevision`） | 失效 | 失效（`world` identity 变更） | 失效（`invalidateDiagnosisCaches`） | N/A | `previewWorldMatchesCurrent()` 拒绝施工并触发 `invalidatePreview()` |
+| 13 | 取消预览 / 切换面板 / 切离道路插件（`hideCanvasPreviews` / `onDeactivate`） | UI 生命周期 | **失效**（`cancelPreviewJobSilently` 丢弃会话） | 复用（跨面板返回可继续使用，直至切世界/卸载） | `hideCanvasPreviews` 调用 `clearTerrainProfileCache()` | 浮窗会话 `discardFloatingEditorSessions()` 丢弃 | 清空 | 保留（下次进入按 key 校验） | 保留（按 revision 校验） | N/A | `clearPreview()` 清除大对象与虚影 |
+| 14 | 插件卸载 / 禁用（`RoadSystemPlugin.onDisable`） | 插件生命周期 | 失效（取消 job + 丢弃会话） | **全量清空**（`clear()` + `WorldBlockListener.setEnabled(false)`） | **全量清空**（`clearTerrainProfileCache()`） | 随编辑器会话丢弃 | 随 UI 上下文清空 | 建议在 `onDisable` 同步 `clear()` | **全量清空**（`invalidateDiagnosisCaches()`） | N/A | `clearPreview()` + 释放全部引用 |
+
+> **关键设计约束（针对操作 #4）**：纵断面编辑器工作副本编辑**不递增**正式 `networkRevision`。因此任何消费编辑器工作副本的缓存（`VoxelProfilePreviewSlot`、`ProfileRenderCache`）**绝不能**仅以 `networkRevision` 作为唯一版本键，必须使用 `ProfileCompileInputsFingerprint`（含 `editedGeometrySignature`）或 `chartFingerprint` / `voxelKeyHash`。
+
+---
+
+## 三、PCA03：地形缓存专题初步审计
+
+审计对象：`RoadWorldTerrainProbe`、`RoadCorridorTerrainPrefetch`、`RoadCorridorWorldBlockListener`。
+
+### 3.1 `RoadWorldTerrainProbe` 的 6 类盲区
+
+`RoadWorldTerrainProbe` 沿路网中心线最多抽稀至 `MAX_PROBE_STATIONS = 512` 站，每站仅探测中心与 `±LATERAL_PROBE_OFFSET`（`4.0` 格）共 3 个点位的**地表 Y（`terrain.getGroundY`）**。因此存在以下 6 类固有盲区（已在 `Phase2631CacheOwnershipAndInvalidationTest` 中构造负向单测验证）：
+
+1. **地下洞穴 / 隧道内部变更盲区**：隧道顶板以下挖掘空洞或填充方块不改变最顶层地表 Y，探针指纹完全不变。
+2. **外侧边坡 / 宽路基盲区（偏移 > 4 格）**：`LATERAL_PROBE_OFFSET = 4.0` 固定写死；宽幅道路（半宽 > 4 格）或高填深挖的放坡边坡区域被改地时，探针完全采不到。
+3. **材质 / 水体 / 重力块变化盲区**：同高度将石头替换为水、沙子或沙砾时，地表 Y 不变，探针指纹不变，但桥梁涉水判定与隧道防沙砾/防塌方策略依赖材质。
+4. **长路网抽稀漏检盲区**：当全网加密站数超过 `512` 站时，`collectProbeStationsWithNormals` 按步长均匀抽稀，两站之间数十格的中段地形改动不会被探针命中。
+5. **路口圆角 / 广场喇叭口盲区**：探针仅沿边中心线采样，不覆盖路口倒圆角广场外扩区域。
+6. **方块放置无事件盲区**：`RoadCorridorWorldBlockListener` 有意仅监听 `PlayerBlockBreakEvents.AFTER`（避免右键交互误触），因此玩家放置方块、刷子填土或 `/fill` 指令若落在上述盲区内，无法自动失效 `RoadCorridorTerrainPrefetch`。
+
+### 3.2 `collectProbeStationsWithNormals` 的内存分配与耗时隐患
+
+`RoadWorldTerrainProbe.collectProbeStationsWithNormals()` 当前先为全网所有边按 2 格步长分配完整的 `List<ProbeStation> dense` 列表，若超过 512 站再从 `dense` 中均匀抽取 512 个点。对超长路网（如 5,000 条边、总长 50,000+ 格），每次探针校验都会先分配数万个 `ProbeStation` 对象再丢弃 >98%。**Phase 2.6.3.2 改造建议**：先统计总长/估算总站数，直接按目标步长采样，避免先全量生成再抽稀。
+
+### 3.3 现有世界方块变更失效链路评估
+
+- **已有正向机制**：`RoadCorridorWorldBlockListener` 监听 `PlayerBlockBreakEvents.AFTER`，经维度校验后调用 `RoadCorridorTerrainPrefetch.notifyWorldBlockChanged(worldKey, pos)`，若命中当前预取的列/区块范围则递增 `WORLD_TERRAIN_EPOCH`；`RoadPreviewManager.buildRoadInWorld()` 施工落地后也显式调用 `notifyWorldTerrainChanged()`；用户主动点击重新计算时调用 `forceWorldTerrainResample()` 强制兜底。
+- **Phase 2.6.3.2 边界结论**：`RoadWorldTerrainProbe` 仅能作为**轻量快速变更检测（fast-path dirty detector）**，**不能作为地形缓存长期有效性的唯一权威证明**；后续 Phase 2.6.3.2 应围绕“区块/列级失效 + 宽度自适应走廊边界 + 低分配探针 + 显式版本世代”展开，不在此阶段提前重写地形缓存。
+
+---
+
+## 四、PCA04：会话与对象隔离审计结论
+
+1. **`RoadStationingReadCache` 激活边界**：
+   - `ACTIVE` 为 `ThreadLocal<RoadStationingReadCache>`，严格经 `try (var scope = cache.activate())` 激活与恢复，异常时亦确保清空/恢复外层 `Scope`。
+   - `activeFor(network)` 采用引用身份校验 `cache.network == network`，即使同一线程先后访问不同 `RoadNetwork` 实例，也绝不会跨路网命中。
+   - `sessionObject(key, build)` 当前仅有 3 处生产调用：
+     - `JunctionCorridorTrim.ExclusionCacheKey(nodeId, canvasScaleBits, identityHashCode(coordinateTransformer))`
+     - `JunctionCorridorTrim.GeometryCacheKey(nodeId, cornerRadiusBits, canvasScaleBits)`
+     - `JunctionFilletElevationLoft.EdgeSurfaceYCacheKey(edgeId, identityHashCode(result))`
+   - 所有 `sessionObjects` 均随 `RoadNetworkPreviewSession` 实例持有并在会话结束后自动 GC，不写入任何静态全局容器。
+2. **缓存开关等价性（已实测验证）**：
+   - `Phase2631CacheOwnershipAndInvalidationTest` 已构造同一复杂路网在**启用 `RoadStationingReadCache`** 与**禁用缓存**下的完整生成对照，经 `GenerationResultDigest.diff(...)` 验证 `placementCount`、坐标/方块、隧道期望、铁路设计轨迹、路口参与边与汇总摘要 **0 差异**。
+3. **会话释放与插件卸载审计**：
+   - 预览取消/新建/失败均经 `RoadPreviewManager.cancelPreviewJobSilently()` 将 `previewJob = null`，释放其持有的 `RoadNetworkPreviewSession`（含 `pendingAggregate`、`validationColumnIndex`、`validationFinalIndex`、`stationingCache`）。
+   - 插件禁用 `RoadSystemPlugin.onDisable()` 已覆盖 `previewManager.clearPreview()`、`previewManager.clearTerrainProfileCache()`、`RoadCorridorTerrainPrefetch.clear()`、`RoadCorridorWorldBlockListener.setEnabled(false)`、`uiManager.discardFloatingEditorSessions()`、`uiManager.invalidateDiagnosisCaches()`。
+   - **唯一轻微待加固项**（记录备查）：`AutoGradeSeparationRecommendationCache` 归 `RoadGradeSeparationControls` 持有，虽已有 `world` identity + `terrainRevision` + `networkRevision` + `configVersion` 四重键防陈旧，建议后续在 `onDisable`/切项目时显式 `clear()` 以更快释放旧对象引用。
+
+---
+
+## 五、PIC04：N04 / N05 冷启动独立诊断结果
+
+使用独立基准类 [`Phase2631ColdStartDiagnosisTest`](../../src/test/java/com/plot/plugin/road/benchmark/Phase2631ColdStartDiagnosisTest.java)（`@Tag("benchmark")`）在 Headless 离线环境（1 次预热 + 2 次实测，附 `RoadEdgeStageProfiler` Top-6 阶段剖析与 `GarbageCollectorMXBean` GC 统计）对比 **单条长路（1 Road × N Edges）** 与 **独立多路（N Independent Roads × 1 Edge）**：
+
+### 5.1 实测对比表（Run 2 稳定态）
+
+| 场景 | 拓扑 | 边数 | 放置方块数 | 总耗时 (ms) | `prepMs` | `edgeGenMs` | 单边均值 (ms) | `mergeMs` | `valMs` | GC 次数 / 耗时 | `cross-section` (ms) | `corridor-plan` (ms) | `04_profile_solve` (ms) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `N04_1ROAD_2500` | 1 Road × 2,500 Edges | 2,500 | 75,003 | **6,341.65** | 358.78 | **5,105.61** | 2.042 | 579.64 | 140.76 | 17 / 114 ms | **2,653.39** | **1,639.18** | 418.84 |
+| `N04_2500ROADS` | 2,500 Roads × 1 Edge | 2,500 | 137,500 | **2,520.93** | 612.49 | **1,396.56** | 0.559 | 185.47 | 172.07 | 37 / 158 ms | **95.36** | **511.94** | 538.92 |
+| `N05_1ROAD_5000` | 1 Road × 5,000 Edges | 5,000 | 150,003 | **25,426.64** | 1,248.52 | **23,060.55** | 4.612 | 418.27 | 250.68 | 64 / 242 ms | **13,023.85** | **7,147.58** | 1,811.98 |
+| `N05_5000ROADS` | 5,000 Roads × 1 Edge | 5,000 | 275,000 | **7,538.80** | 2,206.69 | **4,062.19** | 0.812 | 445.24 | 383.21 | 69 / 333 ms | **248.77** | **1,055.33** | 2,231.23 |
+
+### 5.2 根因定位结论
+
+1. **排除 GC 抖动假说**：`N05_1ROAD_5000` 总耗时 `25,426.64 ms` 中 GC 仅占 `242 ms`（**< 1%**），并非堆内存或 GC 压力导致。
+2. **排除全网聚合/验证退化假说**：`N05_1ROAD_5000` 的 `mergeMs = 418.27 ms`、`valMs = 250.68 ms`，合计不到总耗时的 3%。
+3. **确认为单路 $O(E_{\text{road}}^2)$ 算法热点（`cross-section` + `corridor-plan`）**：
+   - 从 `N04_1ROAD_2500` → `N05_1ROAD_5000`（单条道路边数 ×2）：
+     - `cross-section`：`2,653.39 ms` → `13,023.85 ms`（**4.91×**，占总耗时 **51.2%**）
+     - `corridor-plan`：`1,639.18 ms` → `7,147.58 ms`（**4.36×**，占总耗时 **28.1%**）
+     - 两阶段合计占 `N05_1ROAD_5000` 总耗时的 **79.3%**，呈现严格的 $O(E_{\text{road}}^2)$ 二次增长。
+   - 而在 `N05_5000ROADS`（相同 5,000 条边、方块数反而多出 83% 的 275,000 格，但分散为 5,000 条独立道路）：
+     - `cross-section` 仅 `248.77 ms`（**快 52.4×**）；
+     - `corridor-plan` 仅 `1,055.33 ms`（**快 6.8×**，且从 2,500 → 5,000 为 **2.06× 严格线性**）。
+4. **后续优化指引**：单条超长连续道路上 `cross-section` 与 `corridor-plan` 对整条 `Road` 的桩号/边列表重复线性扫描或按全路重建断面计划是 N05 超线性退化的根因，可在 Phase 2.6.3.3（边级增量复用与单路索引）中一并消除。

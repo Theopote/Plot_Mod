@@ -190,20 +190,41 @@ public class RoadGenerationResult {
     /** 设计预期连续的铁路区间中，最终未端到端连通的数量。 */
     public int railExpectedRunBreakCount;
     /**
+     * PIC02: 不可变铁路设计运行线记录（将来源边 ID 与不可变世界坐标序列绑定，防止平行列表错位与跨结果共享）。
+     */
+    public record RailDesignRun(String ownerEdgeId, java.util.List<BlockPos> positions) {
+        public RailDesignRun {
+            ownerEdgeId = ownerEdgeId != null ? ownerEdgeId : "";
+            if (positions == null || positions.isEmpty()) {
+                positions = java.util.List.of();
+            } else {
+                java.util.List<BlockPos> copy = new java.util.ArrayList<>(positions.size());
+                for (BlockPos p : positions) {
+                    if (p != null) {
+                        copy.add(p.toImmutable());
+                    }
+                }
+                positions = java.util.List.copyOf(copy);
+            }
+        }
+    }
+
+    /**
      * 生成阶段记录的预期连续铁轨世界格序列（有序）。用于区分独立线路与意外断轨。
-     * PHB01: 版本追踪集合，任何结构或元素级修改均自动递增 {@code railDesignVersion} 使索引失效。
+     * PHB01/PIC01/PIC02: 版本追踪集合；每条运行线内部冻结为不可变 {@code BlockPos} 列表，
+     * 禁止跨结果共享可变集合及 {@code BlockPos.Mutable} 静默漂移。
      */
     public final java.util.List<java.util.List<BlockPos>> expectedRailRuns = new RailVersionedRunList();
     /**
-     * RFB01/PHB01: 与 {@link #expectedRailRuns} 按索引对齐的来源边 ID（空字符串表示未绑定边）。
+     * RFB01/PHB01/PIC02: 与 {@link #expectedRailRuns} 按索引对齐的来源边 ID（空字符串表示未绑定边）。
      */
     public final java.util.List<String> expectedRailRunEdgeIds = new RailVersionedList<>();
     /**
-     * RFB02/RFB03/PHB01: 路口标线/道岔显式授权的铁轨世界格集合（严格绑定胜出放置记录）。
+     * RFB02/RFB03/PHB01/PIC02: 路口标线/道岔显式授权的铁轨世界格集合（严格绑定胜出放置记录与不可变坐标）。
      */
-    public final java.util.Set<BlockPos> authorizedJunctionRails = new RailVersionedSet<>();
+    public final java.util.Set<BlockPos> authorizedJunctionRails = new RailVersionedPosSet();
     /**
-     * PHA01/PHA02/PHB01: 路口授权铁轨格对应的同层参与边 ID 集合，供隧道洞腔与接缝授权精确校验。
+     * PHA01/PHA02/PHB01/PIC01/PIC02: 路口授权铁轨格对应的同层参与边 ID 集合（值均为不可变 Set，禁止跨结果共享）。
      */
     public final java.util.Map<BlockPos, java.util.Set<String>> authorizedJunctionRailParticipants =
         new RailVersionedParticipantMap();
@@ -221,6 +242,19 @@ public class RoadGenerationResult {
     private void bumpRailDesignVersion() {
         railDesignVersion++;
         cachedRailDesignIndex = null;
+    }
+
+    private static java.util.List<BlockPos> freezeImmutableRun(java.util.List<BlockPos> run) {
+        if (run == null) {
+            return java.util.List.of();
+        }
+        java.util.List<BlockPos> copy = new java.util.ArrayList<>(run.size());
+        for (BlockPos p : run) {
+            if (p != null) {
+                copy.add(p.toImmutable());
+            }
+        }
+        return java.util.List.copyOf(copy);
     }
 
     private final class RailVersionedList<E> extends java.util.ArrayList<E> {
@@ -326,33 +360,80 @@ public class RoadGenerationResult {
             super.replaceAll(operator);
             bumpRailDesignVersion();
         }
-    }
 
-    private final class RailVersionedRunList extends java.util.ArrayList<java.util.List<BlockPos>> {
-        private java.util.List<BlockPos> wrap(java.util.List<BlockPos> run) {
-            if (run == null || run instanceof RailVersionedList<?>) {
-                return run;
-            }
-            return new RailVersionedList<>(run);
+        @Override
+        public void sort(java.util.Comparator<? super E> c) {
+            super.sort(c);
+            bumpRailDesignVersion();
         }
 
         @Override
+        public java.util.List<E> subList(int fromIndex, int toIndex) {
+            return java.util.Collections.unmodifiableList(super.subList(fromIndex, toIndex));
+        }
+
+        @Override
+        public java.util.Iterator<E> iterator() {
+            java.util.Iterator<E> delegate = super.iterator();
+            return new java.util.Iterator<>() {
+                @Override
+                public boolean hasNext() {
+                    return delegate.hasNext();
+                }
+
+                @Override
+                public E next() {
+                    return delegate.next();
+                }
+
+                @Override
+                public void remove() {
+                    delegate.remove();
+                    bumpRailDesignVersion();
+                }
+            };
+        }
+
+        @Override
+        public java.util.ListIterator<E> listIterator(int index) {
+            java.util.ListIterator<E> delegate = super.listIterator(index);
+            return new java.util.ListIterator<>() {
+                @Override public boolean hasNext() { return delegate.hasNext(); }
+                @Override public E next() { return delegate.next(); }
+                @Override public boolean hasPrevious() { return delegate.hasPrevious(); }
+                @Override public E previous() { return delegate.previous(); }
+                @Override public int nextIndex() { return delegate.nextIndex(); }
+                @Override public int previousIndex() { return delegate.previousIndex(); }
+                @Override public void remove() { throw new UnsupportedOperationException(); }
+                @Override public void set(E e) { throw new UnsupportedOperationException(); }
+                @Override public void add(E e) { throw new UnsupportedOperationException(); }
+            };
+        }
+
+        @Override
+        public java.util.ListIterator<E> listIterator() {
+            return listIterator(0);
+        }
+    }
+
+    private final class RailVersionedRunList extends java.util.ArrayList<java.util.List<BlockPos>> {
+        @Override
         public java.util.List<BlockPos> set(int index, java.util.List<BlockPos> element) {
-            var prev = super.set(index, wrap(element));
+            var prev = super.set(index, freezeImmutableRun(element));
             bumpRailDesignVersion();
             return prev;
         }
 
         @Override
         public boolean add(java.util.List<BlockPos> e) {
-            boolean r = super.add(wrap(e));
+            boolean r = super.add(freezeImmutableRun(e));
             bumpRailDesignVersion();
             return r;
         }
 
         @Override
         public void add(int index, java.util.List<BlockPos> element) {
-            super.add(index, wrap(element));
+            super.add(index, freezeImmutableRun(element));
             bumpRailDesignVersion();
         }
 
@@ -384,7 +465,7 @@ public class RoadGenerationResult {
         public boolean addAll(java.util.Collection<? extends java.util.List<BlockPos>> c) {
             boolean changed = false;
             for (var run : c) {
-                super.add(wrap(run));
+                super.add(freezeImmutableRun(run));
                 changed = true;
             }
             if (changed) {
@@ -392,20 +473,115 @@ public class RoadGenerationResult {
             }
             return changed;
         }
-    }
 
-    private final class RailVersionedSet<E> extends java.util.LinkedHashSet<E> {
-        RailVersionedSet() {
-            super();
-        }
-
-        RailVersionedSet(java.util.Collection<? extends E> c) {
-            super(c);
+        @Override
+        public boolean addAll(int index, java.util.Collection<? extends java.util.List<BlockPos>> c) {
+            java.util.List<java.util.List<BlockPos>> frozen = new java.util.ArrayList<>(c.size());
+            for (var run : c) {
+                frozen.add(freezeImmutableRun(run));
+            }
+            boolean changed = super.addAll(index, frozen);
+            if (changed) {
+                bumpRailDesignVersion();
+            }
+            return changed;
         }
 
         @Override
-        public boolean add(E e) {
-            boolean r = super.add(e);
+        public boolean removeAll(java.util.Collection<?> c) {
+            boolean r = super.removeAll(c);
+            if (r) {
+                bumpRailDesignVersion();
+            }
+            return r;
+        }
+
+        @Override
+        public boolean retainAll(java.util.Collection<?> c) {
+            boolean r = super.retainAll(c);
+            if (r) {
+                bumpRailDesignVersion();
+            }
+            return r;
+        }
+
+        @Override
+        public boolean removeIf(java.util.function.Predicate<? super java.util.List<BlockPos>> filter) {
+            boolean r = super.removeIf(filter);
+            if (r) {
+                bumpRailDesignVersion();
+            }
+            return r;
+        }
+
+        @Override
+        public void replaceAll(java.util.function.UnaryOperator<java.util.List<BlockPos>> operator) {
+            super.replaceAll(run -> freezeImmutableRun(operator.apply(run)));
+            bumpRailDesignVersion();
+        }
+
+        @Override
+        public void sort(java.util.Comparator<? super java.util.List<BlockPos>> c) {
+            super.sort(c);
+            bumpRailDesignVersion();
+        }
+
+        @Override
+        public java.util.List<java.util.List<BlockPos>> subList(int fromIndex, int toIndex) {
+            return java.util.Collections.unmodifiableList(super.subList(fromIndex, toIndex));
+        }
+
+        @Override
+        public java.util.Iterator<java.util.List<BlockPos>> iterator() {
+            java.util.Iterator<java.util.List<BlockPos>> delegate = super.iterator();
+            return new java.util.Iterator<>() {
+                @Override
+                public boolean hasNext() {
+                    return delegate.hasNext();
+                }
+
+                @Override
+                public java.util.List<BlockPos> next() {
+                    return delegate.next();
+                }
+
+                @Override
+                public void remove() {
+                    delegate.remove();
+                    bumpRailDesignVersion();
+                }
+            };
+        }
+
+        @Override
+        public java.util.ListIterator<java.util.List<BlockPos>> listIterator(int index) {
+            java.util.ListIterator<java.util.List<BlockPos>> delegate = super.listIterator(index);
+            return new java.util.ListIterator<>() {
+                @Override public boolean hasNext() { return delegate.hasNext(); }
+                @Override public java.util.List<BlockPos> next() { return delegate.next(); }
+                @Override public boolean hasPrevious() { return delegate.hasPrevious(); }
+                @Override public java.util.List<BlockPos> previous() { return delegate.previous(); }
+                @Override public int nextIndex() { return delegate.nextIndex(); }
+                @Override public int previousIndex() { return delegate.previousIndex(); }
+                @Override public void remove() { throw new UnsupportedOperationException(); }
+                @Override public void set(java.util.List<BlockPos> e) { throw new UnsupportedOperationException(); }
+                @Override public void add(java.util.List<BlockPos> e) { throw new UnsupportedOperationException(); }
+            };
+        }
+
+        @Override
+        public java.util.ListIterator<java.util.List<BlockPos>> listIterator() {
+            return listIterator(0);
+        }
+    }
+
+    private final class RailVersionedPosSet extends java.util.LinkedHashSet<BlockPos> {
+        @Override
+        public boolean add(BlockPos e) {
+            if (e == null) {
+                return false;
+            }
+            boolean r = super.add(e.toImmutable());
             if (r) {
                 bumpRailDesignVersion();
             }
@@ -414,7 +590,8 @@ public class RoadGenerationResult {
 
         @Override
         public boolean remove(Object o) {
-            boolean r = super.remove(o);
+            Object key = o instanceof BlockPos bp ? bp.toImmutable() : o;
+            boolean r = super.remove(key);
             if (r) {
                 bumpRailDesignVersion();
             }
@@ -430,12 +607,17 @@ public class RoadGenerationResult {
         }
 
         @Override
-        public boolean addAll(java.util.@NotNull Collection<? extends E> c) {
-            boolean r = super.addAll(c);
-            if (r) {
+        public boolean addAll(java.util.@NotNull Collection<? extends BlockPos> c) {
+            boolean changed = false;
+            for (BlockPos p : c) {
+                if (p != null && super.add(p.toImmutable())) {
+                    changed = true;
+                }
+            }
+            if (changed) {
                 bumpRailDesignVersion();
             }
-            return r;
+            return changed;
         }
 
         @Override
@@ -457,40 +639,168 @@ public class RoadGenerationResult {
         }
 
         @Override
-        public boolean removeIf(java.util.function.@NotNull Predicate<? super E> filter) {
+        public boolean removeIf(java.util.function.@NotNull Predicate<? super BlockPos> filter) {
             boolean r = super.removeIf(filter);
             if (r) {
                 bumpRailDesignVersion();
             }
             return r;
         }
+
+        @Override
+        public java.util.Iterator<BlockPos> iterator() {
+            java.util.Iterator<BlockPos> delegate = super.iterator();
+            return new java.util.Iterator<>() {
+                @Override
+                public boolean hasNext() {
+                    return delegate.hasNext();
+                }
+
+                @Override
+                public BlockPos next() {
+                    return delegate.next();
+                }
+
+                @Override
+                public void remove() {
+                    delegate.remove();
+                    bumpRailDesignVersion();
+                }
+            };
+        }
     }
 
     private final class RailVersionedParticipantMap extends java.util.HashMap<BlockPos, java.util.Set<String>> {
-        private java.util.Set<String> wrap(java.util.Set<String> set) {
-            if (set == null) {
-                return null;
-            }
-            if (set instanceof RailVersionedSet<?>) {
-                return set;
-            }
-            return new RailVersionedSet<>(set);
+        private java.util.Set<String> freeze(java.util.Set<String> set) {
+            return set == null ? null : java.util.Set.copyOf(set);
         }
 
         @Override
         public java.util.Set<String> put(BlockPos key, java.util.Set<String> value) {
-            var prev = super.put(key, wrap(value));
+            BlockPos k = key != null ? key.toImmutable() : null;
+            var prev = super.put(k, freeze(value));
             bumpRailDesignVersion();
             return prev;
         }
 
         @Override
+        public void putAll(Map<? extends BlockPos, ? extends java.util.Set<String>> m) {
+            if (m == null || m.isEmpty()) {
+                return;
+            }
+            for (var e : m.entrySet()) {
+                BlockPos k = e.getKey() != null ? e.getKey().toImmutable() : null;
+                super.put(k, freeze(e.getValue()));
+            }
+            bumpRailDesignVersion();
+        }
+
+        @Override
+        public java.util.Set<String> putIfAbsent(BlockPos key, java.util.Set<String> value) {
+            BlockPos k = key != null ? key.toImmutable() : null;
+            if (containsKey(k)) {
+                return get(k);
+            }
+            super.put(k, freeze(value));
+            bumpRailDesignVersion();
+            return null;
+        }
+
+        @Override
         public java.util.Set<String> remove(Object key) {
-            var prev = super.remove(key);
+            Object k = key instanceof BlockPos bp ? bp.toImmutable() : key;
+            var prev = super.remove(k);
             if (prev != null) {
                 bumpRailDesignVersion();
             }
             return prev;
+        }
+
+        @Override
+        public boolean remove(Object key, Object value) {
+            Object k = key instanceof BlockPos bp ? bp.toImmutable() : key;
+            boolean r = super.remove(k, value);
+            if (r) {
+                bumpRailDesignVersion();
+            }
+            return r;
+        }
+
+        @Override
+        public java.util.Set<String> replace(BlockPos key, java.util.Set<String> value) {
+            BlockPos k = key != null ? key.toImmutable() : null;
+            var prev = super.replace(k, freeze(value));
+            if (prev != null) {
+                bumpRailDesignVersion();
+            }
+            return prev;
+        }
+
+        @Override
+        public boolean replace(BlockPos key, java.util.Set<String> oldValue, java.util.Set<String> newValue) {
+            BlockPos k = key != null ? key.toImmutable() : null;
+            boolean r = super.replace(k, oldValue, freeze(newValue));
+            if (r) {
+                bumpRailDesignVersion();
+            }
+            return r;
+        }
+
+        @Override
+        public void replaceAll(
+                java.util.function.BiFunction<? super BlockPos, ? super java.util.Set<String>, ? extends java.util.Set<String>> fn) {
+            super.replaceAll((k, v) -> freeze(fn.apply(k, v)));
+            bumpRailDesignVersion();
+        }
+
+        @Override
+        public java.util.Set<String> computeIfAbsent(
+                BlockPos key,
+                java.util.function.@NotNull Function<? super BlockPos, ? extends java.util.Set<String>> mappingFunction) {
+            BlockPos k = key != null ? key.toImmutable() : null;
+            java.util.Set<String> existing = get(k);
+            if (existing != null) {
+                return existing;
+            }
+            java.util.Set<String> created = mappingFunction.apply(k);
+            if (created == null) {
+                return null;
+            }
+            java.util.Set<String> frozen = freeze(created);
+            super.put(k, frozen);
+            bumpRailDesignVersion();
+            return frozen;
+        }
+
+        @Override
+        public java.util.Set<String> computeIfPresent(
+                BlockPos key,
+                java.util.function.BiFunction<? super BlockPos, ? super java.util.Set<String>, ? extends java.util.Set<String>> rf) {
+            BlockPos k = key != null ? key.toImmutable() : null;
+            java.util.Set<String> res = super.computeIfPresent(k, (kk, vv) -> freeze(rf.apply(kk, vv)));
+            bumpRailDesignVersion();
+            return res;
+        }
+
+        @Override
+        public java.util.Set<String> compute(
+                BlockPos key,
+                java.util.function.BiFunction<? super BlockPos, ? super java.util.Set<String>, ? extends java.util.Set<String>> rf) {
+            BlockPos k = key != null ? key.toImmutable() : null;
+            java.util.Set<String> res = super.compute(k, (kk, vv) -> freeze(rf.apply(kk, vv)));
+            bumpRailDesignVersion();
+            return res;
+        }
+
+        @Override
+        public java.util.Set<String> merge(
+                BlockPos key,
+                java.util.Set<String> value,
+                java.util.function.BiFunction<? super java.util.Set<String>, ? super java.util.Set<String>, ? extends java.util.Set<String>> rf) {
+            BlockPos k = key != null ? key.toImmutable() : null;
+            java.util.Set<String> res = super.merge(k, freeze(value), (o, n) -> freeze(rf.apply(o, n)));
+            bumpRailDesignVersion();
+            return res;
         }
 
         @Override
@@ -502,22 +812,31 @@ public class RoadGenerationResult {
         }
 
         @Override
-        public java.util.Set<String> computeIfAbsent(
-                BlockPos key,
-                java.util.function.@NotNull Function<? super BlockPos, ? extends java.util.Set<String>> mappingFunction) {
-            java.util.Set<String> existing = get(key);
-            if (existing != null) {
-                return existing;
+        public java.util.Set<Map.Entry<BlockPos, java.util.Set<String>>> entrySet() {
+            java.util.Set<Map.Entry<BlockPos, java.util.Set<String>>> copy =
+                new java.util.LinkedHashSet<>(size());
+            for (Map.Entry<BlockPos, java.util.Set<String>> e : super.entrySet()) {
+                copy.add(Map.entry(e.getKey(), e.getValue()));
             }
-            java.util.Set<String> created = mappingFunction.apply(key);
-            if (created == null) {
-                return null;
-            }
-            java.util.Set<String> wrapped = wrap(created);
-            super.put(key, wrapped);
-            bumpRailDesignVersion();
-            return wrapped;
+            return java.util.Collections.unmodifiableSet(copy);
         }
+
+        @Override
+        public java.util.Set<BlockPos> keySet() {
+            return java.util.Collections.unmodifiableSet(super.keySet());
+        }
+
+        @Override
+        public java.util.Collection<java.util.Set<String>> values() {
+            return java.util.Collections.unmodifiableCollection(super.values());
+        }
+    }
+
+    public void addExpectedRailRun(RailDesignRun run) {
+        if (run == null || run.positions().isEmpty()) {
+            return;
+        }
+        addExpectedRailRun(run.positions(), run.ownerEdgeId());
     }
 
     public void addExpectedRailRun(java.util.List<BlockPos> run, String ownerEdgeId) {
@@ -528,12 +847,37 @@ public class RoadGenerationResult {
         while (expectedRailRunEdgeIds.size() < expectedRailRuns.size()) {
             expectedRailRunEdgeIds.add(edgeId != null ? edgeId : "");
         }
-        expectedRailRuns.add(java.util.List.copyOf(run));
+        expectedRailRuns.add(freezeImmutableRun(run));
         expectedRailRunEdgeIds.add(ownerEdgeId != null ? ownerEdgeId : "");
     }
 
     /**
-     * PHB02: 记录胜出路口铁轨授权及其参与边（覆盖而非并集，避免继承败选铁轨的参与边）。
+     * PIC02: 原子替换指定运行线及来源边 ID，避免平行列表错位。
+     */
+    public void replaceExpectedRailRun(int index, java.util.List<BlockPos> run, String ownerEdgeId) {
+        while (expectedRailRunEdgeIds.size() < expectedRailRuns.size()) {
+            expectedRailRunEdgeIds.add(edgeId != null ? edgeId : "");
+        }
+        expectedRailRuns.set(index, freezeImmutableRun(run));
+        expectedRailRunEdgeIds.set(index, ownerEdgeId != null ? ownerEdgeId : "");
+    }
+
+    /**
+     * PIC02: 返回运行线与来源边对齐的不可变快照视图。
+     */
+    public java.util.List<RailDesignRun> railDesignRuns() {
+        if (expectedRailRuns.isEmpty()) {
+            return java.util.List.of();
+        }
+        java.util.List<RailDesignRun> out = new java.util.ArrayList<>(expectedRailRuns.size());
+        for (int i = 0; i < expectedRailRuns.size(); i++) {
+            out.add(new RailDesignRun(expectedRailRunEdgeId(i), expectedRailRuns.get(i)));
+        }
+        return java.util.List.copyOf(out);
+    }
+
+    /**
+     * PHB02/PIC01/PIC02: 记录胜出路口铁轨授权及其不可变参与边集合（覆盖而非并集）。
      */
     public void recordAuthorizedJunctionRail(BlockPos pos, java.util.Set<String> participantEdgeIds) {
         if (pos == null) {
@@ -542,7 +886,7 @@ public class RoadGenerationResult {
         BlockPos key = pos.toImmutable();
         authorizedJunctionRails.add(key);
         if (participantEdgeIds != null && !participantEdgeIds.isEmpty()) {
-            authorizedJunctionRailParticipants.put(key, new RailVersionedSet<>(participantEdgeIds));
+            authorizedJunctionRailParticipants.put(key, java.util.Set.copyOf(participantEdgeIds));
         } else {
             authorizedJunctionRailParticipants.remove(key);
         }

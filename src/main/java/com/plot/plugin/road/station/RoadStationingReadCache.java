@@ -18,6 +18,7 @@ public final class RoadStationingReadCache {
     private record Key(String roadId, boolean loopSeam) { }
     private static final ThreadLocal<RoadStationingReadCache> ACTIVE = new ThreadLocal<>();
     private final RoadNetwork network;
+    private boolean disabled;
     private final Map<Key, List<OrientedRoadSegment>> segments = new HashMap<>();
     private final Map<String, Boolean> stationable = new HashMap<>();
     private final Map<String, StationDomainMap> domainMaps = new HashMap<>();
@@ -32,7 +33,12 @@ public final class RoadStationingReadCache {
 
     public static RoadStationingReadCache activeFor(RoadNetwork network) {
         var cache = ACTIVE.get();
-        return cache != null && cache.network == network ? cache : null;
+        return cache != null && !cache.disabled && cache.network == network ? cache : null;
+    }
+
+    /** Test-only helper to verify cache-enabled vs cache-disabled generation equivalence. */
+    public void disable() {
+        this.disabled = true;
     }
 
     /** A preview tick has already materialized this snapshot's horizontal geometry. */

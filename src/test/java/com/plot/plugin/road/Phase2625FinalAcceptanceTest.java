@@ -79,8 +79,9 @@ class Phase2625FinalAcceptanceTest {
         assertThrows(UnsupportedOperationException.class,
             () -> idx1.columnEntriesAt(p0.getX(), p0.getZ()).add(new RailDesignIndex.Entry(p2, 0, "x", false)));
 
-        // 1) Same-size run coordinate replacement
-        result.expectedRailRuns.get(0).set(1, p2);
+        // 1) Same-size run coordinate replacement (inner list is immutable; replace via replaceExpectedRailRun)
+        assertThrows(UnsupportedOperationException.class, () -> result.expectedRailRuns.get(0).set(1, p2));
+        result.replaceExpectedRailRun(0, List.of(p0, p2), "edge-0");
         RailDesignIndex afterCoordReplace = result.railDesignIndex();
         assertTrue(afterCoordReplace.exactEntriesAt(p1).isEmpty(), "Old coordinate must be evicted");
         assertFalse(afterCoordReplace.exactEntriesAt(p2).isEmpty(), "Replaced coordinate must be indexed");
@@ -98,12 +99,14 @@ class Phase2625FinalAcceptanceTest {
         assertFalse(afterJunctionReplace.isAuthorizedJunctionRail(jPos));
         assertTrue(afterJunctionReplace.isAuthorizedJunctionRail(jPos2));
 
-        // 4) Participant set inner modification
+        // 4) Participant set is immutable; updating via recordAuthorizedJunctionRail invalidates index
         result.recordAuthorizedJunctionRail(jPos2, Set.of("edge-A"));
         assertEquals(Set.of("edge-A"), result.railDesignIndex().junctionRailParticipantsAt(jPos2));
-        result.authorizedJunctionRailParticipants.get(jPos2).add("edge-B");
+        assertThrows(UnsupportedOperationException.class,
+            () -> result.authorizedJunctionRailParticipants.get(jPos2).add("edge-B"));
+        result.recordAuthorizedJunctionRail(jPos2, Set.of("edge-A", "edge-B"));
         assertEquals(Set.of("edge-A", "edge-B"), result.railDesignIndex().junctionRailParticipantsAt(jPos2),
-            "Inner Set mutation on participant map must invalidate RailDesignIndex");
+            "Updating participants via recordAuthorizedJunctionRail must invalidate RailDesignIndex");
 
         // 5) Middle run change
         BlockPos pMidNew = new BlockPos(11, 65, 0);
