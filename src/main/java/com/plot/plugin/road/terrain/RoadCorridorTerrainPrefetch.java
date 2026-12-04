@@ -54,6 +54,8 @@ public final class RoadCorridorTerrainPrefetch {
 
     private static final Object LOCK = new Object();
     private static final AtomicLong WORLD_TERRAIN_EPOCH = new AtomicLong(1L);
+    /** TCB05: 世界重连/项目切换会话序号，避免同服务器同维度重连后误复用断开前的缓存。 */
+    private static final AtomicLong WORLD_SESSION_NONCE = new AtomicLong(1L);
 
     private static CacheEntry cache;
     private static InflightJob inflight;
@@ -62,6 +64,9 @@ public final class RoadCorridorTerrainPrefetch {
     private static Set<Long> lastPrefetchChunkKeys = Set.of();
     /** 当前预取 / 足迹所属维度 ID（如 {@code minecraft:overworld}）；跨维破坏不得误伤。 */
     private static String activeWorldKeyId;
+    /** TCB01: 完整预览施工依赖区块集合（独立于 Level-1 预取缓存，覆盖多人服/24k截断/外侧边坡/桥墩/隧道）。 */
+    private static Set<Long> previewConstructionChunkKeys = Set.of();
+    private static String previewConstructionWorldKeyId;
     private static volatile IClientWorldAccess clientWorldAccess = IClientWorldAccess.unavailable();
 
     // TCA04 / Section 9 性能与失效遥测计数（轻量只读快照，不引入用户配置）
@@ -78,14 +83,73 @@ public final class RoadCorridorTerrainPrefetch {
         clientWorldAccess = access != null ? access : IClientWorldAccess.unavailable();
     }
 
-    /** TCA03: 当前世界会话标识（维度+存档名/服务器地址），用于同维度不同存档隔离。 */
+    /**
+     * TCB05: 当前世界会话标识（维度+存档名/服务器地址+重连序号）；
+     * 无法获取有效世界身份时返回空串，消费侧一律失败关闭拒绝跨会话复用。
+     */
     static String currentWorldSessionKey() {
         try {
             String key = clientWorldAccess.worldSessionKey();
-            return key != null ? key : "";
+            if (key == null || key.isBlank()) {
+                return "";
+            }
+            return key + "#s" + WORLD_SESSION_NONCE.get();
         } catch (RuntimeException e) {
             return "";
         }
+    }
+
+    /** TCB05: 断开重连、切项目或插件卸载时递增会话序号并清空预取与依赖状态。 */
+    public static void notifyWorldSessionReset() {
+        WORLD_SESSION_NONCE.incrementAndGet();
+        clear();
+    }
+
+    /** TCB01: 注册当前完整预览的保守施工依赖区块集合（独立于地表预取覆盖）。 */
+    public static void registerPreviewConstructionChunks(String worldKeyId, Set<Long> chunkKeys) {
+        synchronized (LOCK) {
+            previewConstructionWorldKeyId = worldKeyId;
+            previewConstructionChunkKeys = chunkKeys != null && !chunkKeys.isEmpty()
+                ? Set.copyOf(chunkKeys)
+                : Set.of();
+        }
+    }
+
+    /** TCB01: 清空完整预览的施工依赖区块集合。 */
+    public static void clearPreviewConstructionChunks() {
+        synchronized (LOCK) {
+            previewConstructionChunkKeys = Set.of();
+            previewConstructionWorldKeyId = null;
+        }
+    }
+
+    /** TCB01: 由实际放置坐标（或道路控制点）计算带保守边距的区块键集合。 */
+    public static Set<Long> computeConservativeChunkFootprint(
+            java.util.Collection<BlockPos> positions, int chunkMargin) {
+        if (positions == null || positions.isEmpty()) {
+            return Set.of();
+        }
+        int margin = Math.max(0, chunkMargin);
+        LinkedHashSet<Long> chunks = new LinkedHashSet<>();
+        for (BlockPos pos : positions) {
+            if (pos == null) {
+                continue;
+            }
+            int cx = pos.getX() >> 4;
+            int cz = pos.getZ() >> 4;
+            for (int dx = -margin; dx <= margin; dx++) {
+                for (int dz = -margin; dz <= margin; dz++) {
+                    chunks.add((((long) (cx + dx)) & 0xffffffffL)
+                        | ((((long) (cz + dz)) & 0xffffffffL) << 32));
+                }
+            }
+        }
+        return Set.copyOf(chunks);
+    }
+
+    /** TCB03: 返回已确认局部失效累计次数，供 UI 重算链路区分局部已确认修改与未知探针变化。 */
+    public static long localInvalidationCount() {
+        return LOCAL_INVALIDATION_COUNT.get();
     }
 
     public enum Coverage {
@@ -265,8 +329,11 @@ public final class RoadCorridorTerrainPrefetch {
                 && !inflight.cancelled
                 && worldKeyMatches(worldKeyId, inflight.worldKeyId)
                 && inflight.chunkKeySet.contains(chunkKey);
+            boolean hitPreviewConstruction = !previewConstructionChunkKeys.isEmpty()
+                && worldKeyMatches(worldKeyId, previewConstructionWorldKeyId)
+                && previewConstructionChunkKeys.contains(chunkKey);
 
-            if (hitCache || hitInflight) {
+            if (hitCache || hitInflight || hitPreviewConstruction) {
                 long newEpoch = WORLD_TERRAIN_EPOCH.incrementAndGet();
                 if (hitCache) {
                     evicted = cache.builder.removeColumnsInChunk(chunkKey);
@@ -278,6 +345,8 @@ public final class RoadCorridorTerrainPrefetch {
                         lastPrefetchColumnKeys = Set.of();
                         lastPrefetchChunkKeys = Set.of();
                     } else {
+                        // TCB02: 锁内原子发布新不可变快照
+                        cache.snapshot = cache.builder.toImmutableSnapshot();
                         cache.status = PrefetchStatus.of(
                             Coverage.PARTIAL,
                             remaining,
@@ -287,9 +356,17 @@ public final class RoadCorridorTerrainPrefetch {
                     LOCAL_INVALIDATION_COUNT.incrementAndGet();
                     LAST_LOCAL_EVICTED_COLUMNS.set(evicted);
                     handledLocally = true;
+                } else if (hitPreviewConstruction && cache != null
+                        && worldKeyMatches(worldKeyId, cache.worldKeyId)) {
+                    // TCB01: 命中完整预览施工依赖但未命中 Level-1 预取块时，推进 cache.epoch 保持无关预取列可用
+                    cache.epoch = newEpoch;
                 }
                 if (hitInflight) {
                     inflight.dirtyChunks.add(chunkKey);
+                    handledLocally = true;
+                }
+                if (hitPreviewConstruction) {
+                    LOCAL_INVALIDATION_COUNT.incrementAndGet();
                     handledLocally = true;
                 }
             } else {
@@ -356,6 +433,10 @@ public final class RoadCorridorTerrainPrefetch {
             return clientSampler;
         }
         String sessionKey = currentWorldSessionKey();
+        // TCB05: 空世界会话身份拒绝跨会话缓存复用，退回实时采样
+        if (sessionKey.isBlank()) {
+            return clientSampler;
+        }
         String baseKey = baseFingerprint(network, clientWorld, config, coordinates, sessionKey);
         CacheEntry hit = takeReadyEntry(baseKey, sessionKey);
         if (hit == null) {
@@ -365,13 +446,18 @@ public final class RoadCorridorTerrainPrefetch {
             }
             return clientSampler;
         }
+        // TCB02: 原子读取不可变快照，无锁构造采样器，不与局部驱逐竞争
+        PrefetchedGroundTerrainSampler.ColumnSnapshot snapshot = hit.snapshot;
+        if (snapshot == null || snapshot.isEmpty()) {
+            return clientSampler;
+        }
         // TCA04: 若存在局部失效区块，立即可用未受影响列，同时仅增量重采脏区块
         synchronized (LOCK) {
             if (!hit.dirtyChunks.isEmpty()) {
                 ensureDirtyRepairInflightLocked(hit, clientWorld);
             }
         }
-        return hit.builder.build(clientSampler, coordinates);
+        return new PrefetchedGroundTerrainSampler(clientSampler, coordinates, snapshot);
     }
 
     public static boolean isCacheReady(
@@ -437,9 +523,12 @@ public final class RoadCorridorTerrainPrefetch {
             STALE_DISCARD_COUNT.incrementAndGet();
             return null;
         }
-        if (!done.worldSessionKey.equals(activeSessionKey)) {
+        // TCB05: 空会话身份或跨会话延迟任务一律拒绝发布
+        if (activeSessionKey == null || activeSessionKey.isBlank()
+                || done.worldSessionKey.isBlank()
+                || !done.worldSessionKey.equals(activeSessionKey)) {
             STALE_DISCARD_COUNT.incrementAndGet();
-            LOGGER.debug("丢弃跨世界会话的延迟预取结果: jobSession={} currentSession={}",
+            LOGGER.debug("丢弃空会话或跨世界会话的延迟预取结果: jobSession={} currentSession={}",
                 done.worldSessionKey, activeSessionKey);
             return null;
         }
@@ -467,6 +556,7 @@ public final class RoadCorridorTerrainPrefetch {
                 }
             }
             cache.epoch = nowEpoch;
+            cache.snapshot = cache.builder.toImmutableSnapshot();
             cache.status = PrefetchStatus.of(
                 (cache.truncated || !cache.dirtyChunks.isEmpty()) ? Coverage.PARTIAL : Coverage.COMPLETE,
                 cache.builder.knownCount(),
@@ -507,6 +597,8 @@ public final class RoadCorridorTerrainPrefetch {
             lastPrefetchColumnKeys = Set.of();
             lastPrefetchChunkKeys = Set.of();
             activeWorldKeyId = null;
+            previewConstructionChunkKeys = Set.of();
+            previewConstructionWorldKeyId = null;
         }
     }
 
@@ -544,7 +636,7 @@ public final class RoadCorridorTerrainPrefetch {
     }
 
     /** 与 {@link ChunkPos#toLong(int, int)} 同形，避免单测路径触发 ChunkPos 类初始化。 */
-    static long packChunkKey(int blockX, int blockZ) {
+    public static long packChunkKey(int blockX, int blockZ) {
         int chunkX = blockX >> 4;
         int chunkZ = blockZ >> 4;
         return ((long) chunkX & 0xffffffffL) | (((long) chunkZ & 0xffffffffL) << 32);
@@ -731,14 +823,17 @@ public final class RoadCorridorTerrainPrefetch {
     }
 
     private static CacheEntry takeReadyEntry(String baseKey, String sessionKey) {
+        if (sessionKey == null || sessionKey.isBlank()) {
+            return null;
+        }
         synchronized (LOCK) {
             long currentEpoch = WORLD_TERRAIN_EPOCH.get();
             if (cache != null
                     && baseKey.equals(cache.baseKey)
                     && sessionKey.equals(cache.worldSessionKey)
                     && cache.epoch == currentEpoch
-                    && cache.builder != null
-                    && !cache.builder.isEmpty()) {
+                    && cache.snapshot != null
+                    && !cache.snapshot.isEmpty()) {
                 return cache;
             }
             if (inflight != null && inflight.completed) {
@@ -1066,6 +1161,17 @@ public final class RoadCorridorTerrainPrefetch {
         }
     }
 
+    static PrefetchedGroundTerrainSampler.ColumnSnapshot currentSnapshotForTest() {
+        CacheEntry entry = cache;
+        return entry != null ? entry.snapshot : null;
+    }
+
+    static int previewConstructionChunkCountForTest() {
+        synchronized (LOCK) {
+            return previewConstructionChunkKeys.size();
+        }
+    }
+
     record ColumnCollectResult(List<BlockPos> columns, boolean truncated) {
         static ColumnCollectResult empty() {
             return new ColumnCollectResult(List.of(), false);
@@ -1083,6 +1189,7 @@ public final class RoadCorridorTerrainPrefetch {
         final int targetColumnCount;
         final boolean truncated;
         final PrefetchedGroundTerrainSampler.Builder builder;
+        volatile PrefetchedGroundTerrainSampler.ColumnSnapshot snapshot;
         PrefetchStatus status;
         final Set<Long> dirtyChunks;
 
@@ -1112,6 +1219,7 @@ public final class RoadCorridorTerrainPrefetch {
             this.targetColumnCount = targetColumnCount;
             this.truncated = truncated;
             this.builder = builder;
+            this.snapshot = builder != null ? builder.toImmutableSnapshot() : null;
             this.status = status;
             this.dirtyChunks = dirtyChunks;
         }

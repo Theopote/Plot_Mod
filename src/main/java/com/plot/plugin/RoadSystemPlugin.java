@@ -101,7 +101,7 @@ public class RoadSystemPlugin extends Plugin implements RoadJunctionPropertyProv
             persistenceManager.loadForCurrentProject(
                 network -> {
                     previewManager.clearTerrainProfileCache();
-                    RoadCorridorTerrainPrefetch.clear();
+                    RoadCorridorTerrainPrefetch.notifyWorldSessionReset();
                     networkManager.setNetwork(network);
                 },
                 () -> {
@@ -162,7 +162,7 @@ public class RoadSystemPlugin extends Plugin implements RoadJunctionPropertyProv
             previewManager.clearPreview();
             previewManager.clearTerrainProfileCache();
         }
-        RoadCorridorTerrainPrefetch.clear();
+        RoadCorridorTerrainPrefetch.notifyWorldSessionReset();
         RoadCorridorWorldBlockListener.setEnabled(false);
         RoadNetworkGenerator.installClientWorldAccess(null);
         if (uiManager != null) {
@@ -227,7 +227,7 @@ public class RoadSystemPlugin extends Plugin implements RoadJunctionPropertyProv
             filePath,
             network -> {
                 previewManager.clearTerrainProfileCache();
-                RoadCorridorTerrainPrefetch.clear();
+                RoadCorridorTerrainPrefetch.notifyWorldSessionReset();
                 if (uiManager != null) {
                     uiManager.invalidateDiagnosisCaches();
                 }

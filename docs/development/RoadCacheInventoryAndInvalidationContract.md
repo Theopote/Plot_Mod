@@ -158,3 +158,12 @@
 
 > \* 首场景含首次类加载/JIT 冷启动；\*\* `N05_CHAIN_5000` 收集耗时高源于无 `RoadStationingReadCache` 时单条 5,000 边长路重复调用 `resolveEdgeCenterline`，将随 Phase 2.6.3.3 单路重复查询优化一并解决。
 
+### 6.3 Phase 2.6.3.2.1 地形缓存正确性收尾（TCB01–TCB05）
+
+- **TCB01（完整预览施工依赖区块）**：`RoadCorridorTerrainPrefetch` 新增独立于 Level-1 预取的 `previewConstructionChunkKeys`（由 `RoadPreviewManager.applyPreviewResult` 按全部放置坐标 ±1 区块边距保守注册，`clearPreview`/`invalidatePreview` 清空）；无预取缓存（多人服）、>24,000 列截断尾段、外侧边坡/挡墙/桥墩/倒圆角/地下变更均可触发 `worldTerrainEpoch` 递增并失效预览。
+- **TCB02（不可变列快照线程安全）**：`PrefetchedGroundTerrainSampler.ColumnSnapshot` 在 `LOCK` 内一次性冻结并由 `CacheEntry.snapshot` (`volatile`) 原子发布；`resolve()` 无锁读取不可变快照，彻底消除与服务端 `removeColumnsInChunk()` 的并发读写竞争；局部修复期间再次修改同区块将剥离脏区块并丢弃旧修复。
+- **TCB03（局部失效生产调用链）**：`RoadPreviewManager.evaluateTerrainResampleDecision()` 明确分离 `GEOMETRY_ONLY`、`PRESERVE_LOCAL_EVICTION`、`REUSE_CACHE` 与 `FORCE_FULL_RESAMPLE`，已确认局部方块变更与纯几何移动不再被地表探针误冲刷为全量重采。
+- **TCB04（预览状态统一）**：`isFullProfileChartCurrent`、`tickGhostProjection` 与 `RoadNetworkPreviewJob.tick()`（含 `PROJECTING` 阶段）统一校验 `worldTerrainEpoch` 与 `worldSessionKey`；旧任务失败/取消回调通过 `if (previewJob != job) return;` 严格防止覆盖新任务状态。
+- **TCB05（空会话失败关闭与重连隔离）**：`currentWorldSessionKey()` 为空串时 `takeReadyEntry`/`promoteCompletedJobLocked` 一律失败关闭；`notifyWorldSessionReset()` 递增 `WORLD_SESSION_NONCE`（挂入 `RoadSystemPlugin` 切项目与 `onDisable`），防止同服务器同维度重连误复用旧缓存。
+
+

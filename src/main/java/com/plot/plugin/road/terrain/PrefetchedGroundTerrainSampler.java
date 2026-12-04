@@ -42,6 +42,40 @@ public final class PrefetchedGroundTerrainSampler implements TerrainSampler {
     private long waterFallbackCount;
     private long constructionFallbackCount;
 
+    /**
+     * TCB02: 不可变列快照，在锁内一次性生成后原子发布，供客户端线程无锁构造采样器，
+     * 杜绝与服务端局部驱逐并发读取可变 Builder。
+     */
+    public record ColumnSnapshot(
+            Set<Long> knownColumns,
+            Map<Long, Integer> groundByColumn,
+            Map<Long, Integer> waterByColumn) {
+        public ColumnSnapshot {
+            knownColumns = knownColumns != null ? Set.copyOf(knownColumns) : Set.of();
+            groundByColumn = groundByColumn != null ? Map.copyOf(groundByColumn) : Map.of();
+            waterByColumn = waterByColumn != null ? Map.copyOf(waterByColumn) : Map.of();
+        }
+
+        public boolean isEmpty() {
+            return knownColumns.isEmpty();
+        }
+
+        public int knownCount() {
+            return knownColumns.size();
+        }
+    }
+
+    public PrefetchedGroundTerrainSampler(
+            TerrainSampler fallback,
+            ICoordinateService coordinates,
+            ColumnSnapshot snapshot) {
+        this.fallback = fallback;
+        this.coordinates = coordinates;
+        this.knownColumns = snapshot != null ? snapshot.knownColumns() : Set.of();
+        this.groundByColumn = snapshot != null ? snapshot.groundByColumn() : Map.of();
+        this.waterByColumn = snapshot != null ? snapshot.waterByColumn() : Map.of();
+    }
+
     public PrefetchedGroundTerrainSampler(
             TerrainSampler fallback,
             ICoordinateService coordinates,
@@ -306,15 +340,18 @@ public final class PrefetchedGroundTerrainSampler implements TerrainSampler {
             return knownColumns.size();
         }
 
+        /** TCB02: 生成一致性不可变快照（调用方须持有外部同步锁）。 */
+        public ColumnSnapshot toImmutableSnapshot() {
+            return new ColumnSnapshot(knownColumns, groundByColumn, waterByColumn);
+        }
+
         public PrefetchedGroundTerrainSampler build(
                 TerrainSampler fallback,
                 ICoordinateService coordinates) {
             return new PrefetchedGroundTerrainSampler(
                 fallback,
                 coordinates,
-                    Set.copyOf(knownColumns),
-                    Map.copyOf(groundByColumn),
-                    Map.copyOf(waterByColumn));
+                toImmutableSnapshot());
         }
     }
 }

@@ -79,10 +79,9 @@ public final class RoadNetworkPreviewJob {
             manager.finishCancelledPreviewJob(this);
             return;
         }
-        // TCA01/TCA03: 预览运行期间若世界地形世代变更或世界切换，立即终止在途作业并标记过期
-        if (phase != Phase.PROJECTING
-                && (com.plot.plugin.road.terrain.RoadCorridorTerrainPrefetch.worldTerrainEpoch() != startWorldTerrainEpoch
-                    || (!startWorldKey.isEmpty() && !startWorldKey.equals(manager.currentWorldKey())))) {
+        // TCA01/TCA03/TCB04: 预览及 PROJECTING 幽灵上传期间若世界地形世代变更或世界切换，立即终止在途作业并清理陈旧幽灵
+        if (com.plot.plugin.road.terrain.RoadCorridorTerrainPrefetch.worldTerrainEpoch() != startWorldTerrainEpoch
+                || (!startWorldKey.isEmpty() && !startWorldKey.equals(manager.currentWorldKey()))) {
             phase = Phase.CANCELLED;
             manager.invalidateStaleInflightPreviewJob(this);
             return;

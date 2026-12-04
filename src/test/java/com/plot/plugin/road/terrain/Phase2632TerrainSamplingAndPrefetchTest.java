@@ -267,6 +267,27 @@ class Phase2632TerrainSamplingAndPrefetchTest {
         assertEquals(0, RoadCorridorTerrainPrefetch.cachedKnownColumnCountForTest());
         assertTrue(RoadCorridorTerrainPrefetch.metricsSnapshot().staleDiscardCount() >= 1,
             "Stale cross-session job must increment staleDiscardCount");
+
+        // TCB05: Same server & same overworld dimension after disconnect/reconnect (notifyWorldSessionReset)
+        String beforeReconnect = RoadCorridorTerrainPrefetch.currentWorldSessionKey();
+        String fpBeforeReconnect = RoadCorridorTerrainPrefetch.fingerprint(
+            network, null, config, IdentityCoordinateService.INSTANCE);
+        RoadCorridorTerrainPrefetch.notifyWorldSessionReset();
+        String fpAfterReconnect = RoadCorridorTerrainPrefetch.fingerprint(
+            network, null, config, IdentityCoordinateService.INSTANCE);
+        assertNotEquals(fpBeforeReconnect, fpAfterReconnect,
+            "Same server + dimension after reconnect must produce distinct session fingerprint");
+        RoadCorridorTerrainPrefetch.installCompletedInflightForTest(
+            "base-beta", beforeReconnect, "minecraft:overworld", cols, alphaBuilder, false, false);
+        assertFalse(RoadCorridorTerrainPrefetch.pollCompleted(null),
+            "Pre-disconnect delayed job must be discarded after reconnect");
+
+        // TCB05: Blank world session identity must fail closed
+        session.set("");
+        RoadCorridorTerrainPrefetch.installCompletedInflightForTest(
+            "base-blank", "", "minecraft:overworld", cols, alphaBuilder, false, false);
+        assertFalse(RoadCorridorTerrainPrefetch.pollCompleted(null),
+            "Blank world session must fail closed and refuse promotion");
     }
 
     // =========================================================================
@@ -279,6 +300,7 @@ class Phase2632TerrainSamplingAndPrefetchTest {
         RoadCorridorTerrainPrefetch.installClientWorldAccess(sessionOnlyAccess(session));
 
         // 4 distinct chunks: (0,0), (1,0), (2,0), (3,0), 2 columns per chunk = 8 columns
+        String activeSession = RoadCorridorTerrainPrefetch.currentWorldSessionKey();
         List<BlockPos> cols = List.of(
             new BlockPos(2, 0, 2), new BlockPos(6, 0, 2),     // chunk (0,0)
             new BlockPos(18, 0, 2), new BlockPos(22, 0, 2),   // chunk (1,0)
@@ -289,7 +311,7 @@ class Phase2632TerrainSamplingAndPrefetchTest {
             builder.putGround(c.getX(), c.getZ(), 64);
         }
         RoadCorridorTerrainPrefetch.installCacheEntryForTest(
-            "base-city", session.get(), "minecraft:overworld", cols, builder, false);
+            "base-city", activeSession, "minecraft:overworld", cols, builder, false);
         assertEquals(8, RoadCorridorTerrainPrefetch.cachedKnownColumnCountForTest());
         assertEquals(RoadCorridorTerrainPrefetch.Coverage.COMPLETE,
             RoadCorridorTerrainPrefetch.currentCacheStatusForTest().coverage());
@@ -310,7 +332,7 @@ class Phase2632TerrainSamplingAndPrefetchTest {
         repairBuilder.putGround(18, 2, 66);
         repairBuilder.putGround(22, 2, 66);
         RoadCorridorTerrainPrefetch.installCompletedInflightForTest(
-            "base-city", session.get(), "minecraft:overworld", repairCols, repairBuilder, false, true);
+            "base-city", activeSession, "minecraft:overworld", repairCols, repairBuilder, false, true);
         assertTrue(RoadCorridorTerrainPrefetch.pollCompleted(null));
         assertEquals(8, RoadCorridorTerrainPrefetch.cachedKnownColumnCountForTest());
         assertEquals(0, RoadCorridorTerrainPrefetch.cachedDirtyChunkCountForTest());
@@ -324,7 +346,7 @@ class Phase2632TerrainSamplingAndPrefetchTest {
             inflightBuilder.putGround(c.getX(), c.getZ(), 64);
         }
         RoadCorridorTerrainPrefetch.installCompletedInflightForTest(
-            "base-inflight", session.get(), "minecraft:overworld", cols, inflightBuilder, false, false);
+            "base-inflight", activeSession, "minecraft:overworld", cols, inflightBuilder, false, false);
         assertTrue(RoadCorridorTerrainPrefetch.notifyWorldBlockChanged(
             "minecraft:overworld", new BlockPos(52, 64, 2)), "Must hit inflight chunk (3,0)");
         assertTrue(RoadCorridorTerrainPrefetch.pollCompleted(null));
@@ -332,6 +354,20 @@ class Phase2632TerrainSamplingAndPrefetchTest {
             "Dirty inflight chunk (3,0) must be stripped before promotion so stale terrain never overwrites");
         assertEquals(RoadCorridorTerrainPrefetch.Coverage.PARTIAL,
             RoadCorridorTerrainPrefetch.currentCacheStatusForTest().coverage());
+
+        // TCB02: Re-modifying the SAME chunk while dirtyRepair is in-flight prevents stale repair from reviving old data
+        PrefetchedGroundTerrainSampler.Builder staleRepair = new PrefetchedGroundTerrainSampler.Builder();
+        staleRepair.putGround(50, 2, 64);
+        staleRepair.putGround(54, 2, 64);
+        RoadCorridorTerrainPrefetch.installCompletedInflightForTest(
+            "base-inflight", activeSession, "minecraft:overworld",
+            List.of(new BlockPos(50, 0, 2), new BlockPos(54, 0, 2)), staleRepair, false, true);
+        assertTrue(RoadCorridorTerrainPrefetch.notifyWorldBlockChanged(
+            "minecraft:overworld", new BlockPos(50, 64, 2)), "Must mark in-flight repair chunk dirty");
+        assertFalse(RoadCorridorTerrainPrefetch.pollCompleted(null),
+            "Re-dirtied repair job must be discarded instead of reviving stale chunk");
+        assertEquals(6, RoadCorridorTerrainPrefetch.cachedKnownColumnCountForTest(),
+            "Unaffected 6 columns must remain intact while re-dirtied chunk stays evicted");
     }
 
     // =========================================================================
