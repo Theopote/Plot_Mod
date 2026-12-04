@@ -205,14 +205,17 @@ class Phase2635FinalEquivalenceAcceptanceTest {
         long totalRepeatEdgeHits = 0L;
         for (RoadBenchmarkScenarioCatalog.ScenarioSpec spec : specs) {
             String id = spec.id();
-            RoadNetwork net = spec.networkSupplier().get();
             RoadSystemConfig config = spec.config();
             TerrainSampler stableTerrain = wrapWithStableIdentity(spec.terrain(), "catalog:" + id);
-
             RoadNetworkGenerator incGen = newGenerator(config);
+            // 先物化一次以固定随机分裂边 UUID（例如 M04 的立交交叉），避免同图多次运行仅因随机 UUID 产生假差异
+            RoadNetwork net = incGen.beginPreviewSession(spec.networkSupplier().get(), stableTerrain).generationNetwork();
+
             RoadNetworkGenerator.PreviewResult coldOn = incGen.generatePreview(net, stableTerrain);
             incGen.incrementalCache().resetStats();
             RoadNetworkGenerator.PreviewResult repeat = incGen.generatePreview(net, stableTerrain);
+            assertTrue(incGen.incrementalCache().stats().edgeHits() > 0L,
+                "Repeat run on catalog scenario " + id + " must hit edge cache");
             totalRepeatEdgeHits += incGen.incrementalCache().stats().edgeHits();
             assertMatchesCold(coldOn, config, net, stableTerrain, "iea02-catalog-cold-" + id);
             assertMatchesCold(repeat, config, net, stableTerrain, "iea02-catalog-repeat-" + id);
