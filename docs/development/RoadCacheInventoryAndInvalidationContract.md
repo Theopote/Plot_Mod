@@ -230,6 +230,81 @@
 | **G02** | 10×10 网格（180 边 / 96 路口） | 389.99 ms | 50.78 ms (**7.68×**) | 42.42 ms (`E:179/1, J:94/2, M:8.24 ms`) | 52.81 ms (`E:176/4, J:91/5, M:8.37 ms`) | **0** |
 | **G03** | 20×20 网格（760 边 / 396 路口） | 678.68 ms | 125.07 ms (**5.43×**) | 112.60 ms (`E:759/1, J:394/2, M:28.01 ms`) | 165.56 ms (`E:756/4, J:391/5, M:34.01 ms`) | **0** |
 
+---
+
+## 9. Phase 2.6.3.3B.1：增量缓存正确性收尾（IGB01–IGB05 & LRB01/LRB02）
+
+### 9.1 生产生成输入 → 缓存依赖键对照表（IGB01–IGB02）
+
+| 生成输入来源 | 纳入缓存键字段 / 解析结果 | 覆盖范围 |
+|---|---|---|
+| `RoadEdge` | `id`, `roadId`, `sourceRoadId`, `startNodeId`, `endNodeId`, `centerlinePoints`, `RoadPlanGeometry.resolveEdgeCenterline`, `slopeOverrides` (`startDistance`, `endDistance`, `maxSlope`) | 单边几何、坡度覆盖与归属 |
+| `Road` | `topologyMode`, `loopSeam`, `styleId`, `themeId`, `maxSlope`, `storedTerrainStyle`, `verticalMode`, `storedProfileSource`, `ResolvedProfileAuthority.kind()`, `bridgeThreshold`, `storedTunnelStyle`, `flatVerticalIntent`, 全部桥墩与护栏覆盖、`crossSection`、VCS、`stationFacilities`、`horizontalAlignment`、`verticalAlignment` (PVI + 竖曲线 + 约束)、`orientedSegmentsForEdge` | 横断面、可变断面、设施、平纵曲线与 LOOP seam |
+| `RoadNode`（两端点与路口本体） | `id`, `position`, `degree`, `gradeSeparated`, `elevatedRoadId`, 已解析 AUTO `resolvedElevatedRoadId`, `crossingClearance`, `stackCrossingId`, `stackGradeSeparated`, `stackCrossingClearance`, 排序后 `stackUpperEdgeIds` / `stackLowerEdgeIds`, `stopLines`, `continuedMarkings`, `crosswalks`, `turnArrows`, `railwayJunctionMode`, `cornerRadius`, `plazaRadius`, `effectivePlazaRadius`, `manualElevation`, `manualElevationOrigin`, 协调后 `nodeElevations` | 路口标线开关、铁路交汇、立交/叠层净空与标高 |
+| 端点相邻道路局部上下文（IGB02） | 仅针对直接相连边（不递归远处路网）：`edgeId`, `roadId`, 有效宽、靠近该路口端的局部中心线点列（前/后最多 6 点，捕获曲线接入角与 HA 切向）、邻路静态属性哈希（`SessionKeyContext.roadStaticHash`，捕获同宽不同断面/STEP/SMOOTH/铁路切换）、邻边定向切片、对端节点坐标与协调标高 | 局部邻边几何与横断面组成变化 |
+| 地形与世界会话（IGB05） | `TerrainSampler.incrementalCacheTerrainIdentity()`（默认 `null` fail-closed；`FlatTerrainSampler` 与显式不可变测试地形声明稳定身份；实时 `MinecraftTerrainSampler` 保守拒绝跨会话复用）+ 会话起始 `terrainEpoch` + 真实非空 `worldSessionKey`（不再将空串拼接 `#n` 伪装为有效键）+ 读写前双重校验 `session.isTerrainSessionStillValid()` | 杜绝稀疏 3 点探针误判、未知世界复用与旧采样器写脏新世代 |
+
+### 9.2 隔离复制与 LRB01/LRB02 收尾（IGB03–IGB04, LRB01–LRB02）
+
+- **IGB03（单边无损纯复制）**：重写 `RoadGenerationResult.copyForIncrementalReuse()` 为逐字段无副作用深拷贝，彻底移除对 `mergeFrom()` 的依赖，修复 `constructionTypes` 2×/4× 重复追加并完整保留 `portalFoundCount` / `portalNotFoundCount` 及全部期望/归属/铁路/路灯/纵断面字段。
+- **IGB04（路口深拷贝隔离）**：为 `RoadSolidModel` 与 `JunctionBlocks` 新增 `copyForIncrementalReuse()`，`putJunction` / `getJunction` 双向返回完全隔离副本，并显式拒绝 `failClosed` 或 `droppedDueToLimit > 0` 的路口结果入缓存。
+- **LRB01 / LRB02**：`RoadCorridorTerrainPrefetch` 维护跨单次局部重采的累计 `confirmedDirtyChunksSinceBaseline`；`RoadPreviewManager.evaluateTerrainResampleDecision` 在几何变化同时检测到非脏区块地表变化时返回 `FORCE_FULL_RESAMPLE`；`computeConservativeNetworkChunkFootprint` 纳入实际最大断面半宽（含 VCS）、`slopeBatterMaxRunBlocks` 与路口圆角/广场半径。
+
+### 9.3 同进程禁用 vs 启用增量缓存性能复测（Section 9）
+
+测试入口：`./gradlew benchmarkTest --tests com.plot.plugin.road.benchmark.Phase2633BIncrementalBenchmarkTest`
+
+| 场景 | 禁用缓存冷生成 | 启用缓存冷生成 (`Key/WrCopy`) | 重复生成 (`加速比, Key/RdCopy/Merge`) | 单边编辑 (`E:Hit/Miss, J:Hit/Miss, Merge`) | 单路口编辑 (`E:Hit/Miss, J:Hit/Miss, Merge`) | 缓存条目 (`E/J`) | 近似缓存记录 | Digest 差异 |
+|---|---:|---:|---|---|---|---|---:|---:|
+| **N01** | 195.90 ms | 114.05 ms (`3.12/1.62 ms`) | 32.29 ms (`6.07×, 2.33/1.73/7.25 ms`) | 32.90 ms (`E:98/2, J:0/0, M:6.74 ms`) | N/A | `102/0` | 7,854 | **0** |
+| **N03** | 721.89 ms | 689.49 ms (`8.76/9.45 ms`) | 214.36 ms (`3.37×, 3.13/7.70/75.33 ms`) | 191.60 ms (`E:998/2, J:0/0, M:88.52 ms`) | N/A | `1002/0` | 77,154 | **0** |
+| **N05** | 4,727.26 ms | 4,997.67 ms (`21.32/36.52 ms`) | 2,757.35 ms (`1.71×, 14.18/65.43/1106.95 ms`) | 3,296.48 ms (`E:4998/2, J:0/0, M:1440.04 ms`) | N/A | `5002/0` | 385,154 | **0** |
+| **G02** | 401.27 ms | 213.46 ms (`23.89/2.59 ms`) | 34.20 ms (`11.73×, 4.47/1.31/8.43 ms`) | 47.92 ms (`E:173/7, J:88/8, M:13.56 ms`) | 72.54 ms (`E:176/4, J:91/5, M:7.93 ms`) | `191/109` | 7,435 | **0** |
+| **G03** | 614.66 ms | 634.55 ms (`25.27/6.02 ms`) | 133.04 ms (`4.62×, 11.89/4.97/32.09 ms`) | 141.14 ms (`E:754/6, J:389/7, M:38.42 ms`) | 169.42 ms (`E:756/4, J:391/5, M:44.68 ms`) | `770/408` | 29,227 | **0** |
+
+---
+
+## 10. Phase 2.6.3.4：缓存容量、内存预算与生命周期（IGC01–IGC04, MCA01–MCA06）
+
+### 10.1 关键机制升级
+
+- **IGC02（128 位内容指纹，消除 32 位 `String.hashCode()` 压缩）**：`EdgeCacheKey` / `JunctionCacheKey` 升级为双通道 128 位指纹 `(hashHi, hashLo)`，由零分配流式 `Hasher128`（FNV-1a 64-bit + 独立 SplitMix/Murmur 64-bit）直接逐 UTF-16 `char` 与长度混入，已通过 `"Aa"`/`"BB"`、`"FB"`/`"Ea"` 等 32 位同哈希字符串碰撞负向测试。
+- **IGC03（按实际影响距离覆盖邻边局部中心线）**：`mixLocalBoundaryPointsByDistance` 按 `max(plazaRadius, cornerRadius) + halfWidth + 12.0` 累计弧长覆盖（至少 6 点、上限 64 点），覆盖细采样间距（0.5m）+ 大半径圆角（10m）下第 6 点之后的局部曲线改动。
+- **MCA01–MCA03（加权 LRU + 复制前超重预判 + O(1) 遥测）**：
+  - 单边重量 $W_{\text{edge}} = \max(1,\; 2P + 2T + 2R + S)$；路口重量 $W_{\text{junction}} = \max(1,\; 2J_{\text{prim}} + 2J_{\text{tunnel}} + J_{\text{ctx}} + J_{\text{manifest}})$。
+  - 默认双重预算：条目上限 `6,000 / 2,000`，重量上限单边 `1,200,000` / 路口 `350,000` / 总重 `1,500,000` / 单条超重拒绝阈值 `150,000`。超重判定在 `copyForIncrementalReuse()` **之前**完成（零浪费大副本分配）。
+  - `stats()` 全量 O(1) 增量维护（不再遍历缓存表），新增 `currentEdgeWeight`、`currentJunctionWeight`、`currentTotalWeight`、`peakTotalWeight`、`evictionCount`、`oversizeRejectionCount`、`staleEpochPurgeCount` 与 O(1) `approximateCachedRecords`。
+- **MCA04（旧世代主动释放与生命周期边界）**：`RoadNetworkGenerator.preparePreviewSession` 在新会话启动前主动调用 `incrementalCache.purgeStaleEntries(worldSessionKey, terrainEpoch)`，立即释放所有永不再命中的旧地形世代/旧世界会话条目；切项目与插件卸载调用 `clear()`；仅隐藏 Ghost 预览不误清空有效缓存。
+- **IGC04（后续 Phase 2.6.4 异步专项契约记录）**：当前 `SessionKeyContext` 缓存了单次会话的配置与坐标探针哈希，后续 Phase 2.6.4 异步预览重构时必须将生成请求、配置版本、坐标转换快照、世界会话、地形世代与取消令牌纳入统一不可变请求快照。
+
+### 10.2 IGC01：真实 Minecraft 增量缓存资格可行性实验
+
+生产状态明确区分：**首次生成桩号/几何索引、地表预取与局部区块失效已在真实 Minecraft 生效；单边/路口完整生成结果增量缓存目前仅在可信固定/离线地形启用，`MinecraftTerrainSampler` 与 `PrefetchedGroundTerrainSampler` 继续保持 fail-closed（禁止仅用 `worldTerrainEpoch` 伪装可信快照）。**
+
+实验入口：`./gradlew benchmarkTest --tests com.plot.plugin.road.benchmark.Phase2634TerrainDependencyFeasibilityTest`
+
+| 场景 | 基线生成 | 带查询记录生成（记录开销） | 总地形查询次数 | 去重地表列 | 去重 3D 方块 | 重放校验耗时 | 离线理论加速 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **G02** | 246.96 ms | 307.88 ms (`+60.92 ms`) | 759,140 | 11,132 | 141,720 | 16.25 ms | 15.19× |
+| **M03（长隧道）** | 89.79 ms | 112.19 ms (`+22.40 ms`) | 205,392 | 1,318 | 19,756 | 2.83 ms | 31.70× |
+| **M04（桥隧混合）** | 108.48 ms | 43.18 ms (`+0.00 ms`) | 60,928 | 1,359 | 8,970 | 0.61 ms | 178.10× |
+
+**结论**：仅纯记录-重放全部 3D 查询在 G02 会引入 ~14.2 万个 3D 块校验（在真实 Minecraft `World.getBlockState` 下仍具一定开销与内存压力）；只有后续结合区块级可靠变更版本号（仅重放变更区块内的依赖查询）才具备在真实 Minecraft 开放单边/路口增量缓存的工程性价比，本阶段继续保持真实世界 fail-closed。
+
+### 10.3 MCA05：50/100 轮连续编辑内存峰值与释放实测
+
+测试入口：`./gradlew benchmarkTest --tests com.plot.plugin.road.benchmark.Phase2634MemoryAndCapacityBenchmarkTest`（每 25 轮触发一次地形世代递增验证旧世代主动释放）
+
+| 场景 | 轮次 | 平均单轮编辑 | 命中率 | 终态 / 峰值权重 | 淘汰 / 超重 / 旧世代清理 | 堆占用（前 → 峰 → 清空后） | GC（次数 / 耗时） |
+|---|---:|---:|---:|---:|---|---|---|
+| **G02** | 50 | 62.89 ms | 93.9% | 41,697 / 41,697 | `0 / 0 / 546` | `20.7 → 188.0 → 21.5 MB` | `24 / 76 ms` |
+| **G02** | 100 | 42.91 ms | 92.8% | 48,505 / 48,505 | `0 / 0 / 1,684` | `21.6 → 245.2 → 21.5 MB` | `34 / 101 ms` |
+| **G03** | 50 | 128.63 ms | 96.9% | 102,757 / 102,757 | `0 / 0 / 1,470` | `22.3 → 449.1 → 22.4 MB` | `48 / 169 ms` |
+| **M03（长隧道）** | 50 | 27.48 ms | 80.0% | 192,240 / 230,688 | `0 / 0 / 6` | `21.3 → 331.8 → 21.7 MB` | `11 / 44 ms` |
+| **F02（铁路混合）** | 50 | 7.86 ms | 80.0% | 16,270 / 19,524 | `0 / 0 / 6` | `21.5 → 174.5 → 21.9 MB` | `4 / 20 ms` |
+
+
+
 
 
 

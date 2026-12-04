@@ -24,19 +24,23 @@ import com.plot.plugin.road.vertical.RoadVerticalAlignment;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Function;
 
 /**
- * Phase 2.6.3.3B / 2.6.3.3B.1 (IGA01–IGA03, IGB01–IGB05): 单边与局部路口增量生成缓存。
+ * Phase 2.6.3.3B / 2.6.3.3B.1 / 2.6.3.4 (IGA01–IGA03, IGB01–IGB05, IGC02, MCA01–MCA04):
+ * 单边与局部路口增量生成缓存。
  * <p>
  * <ul>
  *   <li>实例归属 {@link com.plot.plugin.road.RoadNetworkGenerator}，不引入全局 CacheManager；</li>
- *   <li>仅缓存已成功、无丢弃、非 fail-closed 且地形可信的独立单边与局部路口结果；</li>
- *   <li>单边与路口在写入和命中时均返回完全隔离副本（{@link RoadGenerationResult#copyForIncrementalReuse()}、
- *       {@link JunctionBlocks#copyForIncrementalReuse()}），杜绝跨会话共享可变状态；</li>
+ *   <li>IGC02: 使用无 {@code String.hashCode()} 压缩的双通道 128 位内容指纹（{@link Fingerprint128}）；</li>
+ *   <li>MCA01–MCA02: 同时受条目数量上限与加权重量上限（单边/路口/总重/单条超重预判）约束；</li>
+ *   <li>MCA03: 全部重量、峰值、淘汰、超重拒绝、旧世代清理与近似记录数均在 O(1) 内增量维护；</li>
+ *   <li>MCA04: 支持按当前世界会话与地形世代主动清理永不再命中的旧世代条目；</li>
  *   <li>保留完整全网聚合（放置竞争、接缝协调、隧道/铁路/路灯终态验收），绝不对上轮 placementRecords 打补丁。</li>
  * </ul>
  */
@@ -44,44 +48,170 @@ public final class RoadIncrementalGenerationCache {
 
     public static final int DEFAULT_MAX_EDGE_ENTRIES = 6_000;
     public static final int DEFAULT_MAX_JUNCTION_ENTRIES = 2_000;
+    /** MCA02: 默认加权容量上限（兼顾 N05 5,000 边约 ~770K 权重与多轮编辑峰值受控）。 */
+    public static final long DEFAULT_MAX_EDGE_WEIGHT = 1_200_000L;
+    public static final long DEFAULT_MAX_JUNCTION_WEIGHT = 350_000L;
+    public static final long DEFAULT_MAX_TOTAL_WEIGHT = 1_500_000L;
+    /** 单条结果超过此权重时不入缓存（正常生成但跳过缓存副本分配）。 */
+    public static final long DEFAULT_MAX_SINGLE_ENTRY_WEIGHT = 150_000L;
 
     private static final Gson KEY_GSON = new GsonBuilder()
         .registerTypeAdapter(MaterialMix.class, new MaterialMixTypeAdapter())
         .create();
 
-    public record EdgeCacheKey(String edgeId, long dependencyHash) {
+    /** IGC02: 双通道 128 位内容指纹（直接逐字符混入两路独立 64 位状态，不经 32 位 String.hashCode 压缩）。 */
+    public record Fingerprint128(long hi, long lo) {
     }
 
-    public record JunctionCacheKey(String nodeId, long dependencyHash) {
+    public record EdgeCacheKey(String edgeId, long hashHi, long hashLo) {
+        public EdgeCacheKey(String edgeId, long dependencyHash) {
+            this(edgeId, dependencyHash, 0L);
+        }
+
+        public long dependencyHash() {
+            return hashHi;
+        }
+    }
+
+    public record JunctionCacheKey(String nodeId, long hashHi, long hashLo) {
+        public JunctionCacheKey(String nodeId, long dependencyHash) {
+            this(nodeId, dependencyHash, 0L);
+        }
+
+        public long dependencyHash() {
+            return hashHi;
+        }
+    }
+
+    private record CachedEdgeEntry(
+            EdgeGenerationResult outcome,
+            long weight,
+            long recordCount,
+            String worldSessionKey,
+            long terrainEpoch) {
+    }
+
+    private record CachedJunctionEntry(
+            JunctionBlocks blocks,
+            long weight,
+            long recordCount,
+            String worldSessionKey,
+            long terrainEpoch) {
     }
 
     /**
-     * 单次预览会话内的指纹复用上下文：缓存全局配置、坐标探针、逻辑道路静态属性与已解析立交跨越方，
-     * 避免超长道路重复序列化配置与横断面。
+     * IGC02: 零分配双通道 128 位流式哈希器（FNV-1a 64-bit + 独立 Murmur/SplitMix 64-bit 通道）。
+     * 对每个 String 逐字符混入长度与原始 UTF-16 char，彻底避免 32 位 String.hashCode() 碰撞。
+     */
+    static final class Hasher128 {
+        private static final long FNV_OFFSET = 0xcbf29ce484222325L;
+        private static final long FNV_PRIME = 0x100000001b3L;
+        private static final long ALT_SEED = 0x9e3779b97f4a7c15L;
+        private static final long ALT_MULT = 0xbf58476d1ce4e5b9L;
+
+        private long h1;
+        private long h2;
+
+        Hasher128(long domainSeed) {
+            this.h1 = FNV_OFFSET ^ domainSeed;
+            this.h2 = ALT_SEED ^ (domainSeed * 0x94d049bb133111ebL);
+        }
+
+        void mixLong(long v) {
+            h1 = (h1 ^ v) * FNV_PRIME;
+            long z = (v + ALT_SEED);
+            z = (z ^ (z >>> 30)) * ALT_MULT;
+            h2 = Long.rotateLeft(h2 ^ z, 27) * 0x94d049bb133111ebL + 0x52dce729L;
+        }
+
+        void mixInt(int v) {
+            mixLong(v & 0xffffffffL);
+        }
+
+        void mixBool(boolean v) {
+            mixLong(v ? 1L : 0L);
+        }
+
+        void mixDouble(double v) {
+            mixLong(Double.doubleToLongBits(v));
+        }
+
+        void mixFloat(float v) {
+            mixInt(Float.floatToIntBits(v));
+        }
+
+        void mixFingerprint(Fingerprint128 fp) {
+            if (fp == null) {
+                mixLong(0L);
+                mixLong(0L);
+            } else {
+                mixLong(fp.hi());
+                mixLong(fp.lo());
+            }
+        }
+
+        void mixString(String s) {
+            if (s == null) {
+                mixLong(-1L);
+                return;
+            }
+            int len = s.length();
+            mixInt(len);
+            for (int i = 0; i < len; i++) {
+                char c = s.charAt(i);
+                h1 = (h1 ^ c) * FNV_PRIME;
+                h2 = Long.rotateLeft(h2 ^ (c + (i + 1L) * 0x9e3779b97f4a7c15L), 13) * 0xbf58476d1ce4e5b9L;
+            }
+        }
+
+        void mixJson(Object value) {
+            if (value == null) {
+                mixLong(-2L);
+                return;
+            }
+            mixString(KEY_GSON.toJson(value));
+        }
+
+        Fingerprint128 finish() {
+            long f1 = h1;
+            f1 = (f1 ^ (f1 >>> 33)) * 0xff51afd7ed558ccdL;
+            f1 = (f1 ^ (f1 >>> 33)) * 0xc4ceb9fe1a85ec53L;
+            f1 ^= (f1 >>> 33);
+
+            long f2 = h2 ^ h1;
+            f2 = (f2 ^ (f2 >>> 30)) * 0xbf58476d1ce4e5b9L;
+            f2 = (f2 ^ (f2 >>> 27)) * 0x94d049bb133111ebL;
+            f2 ^= (f2 >>> 31);
+            return new Fingerprint128(f1, f2);
+        }
+    }
+
+    /**
+     * 单次预览会话内的指纹复用上下文：缓存全局配置、坐标探针、逻辑道路静态属性与已解析立交跨越方。
      */
     public static final class SessionKeyContext {
-        private Long configHash;
-        private Long coordinateHash;
-        private final Map<String, Long> roadStaticHashes = new java.util.HashMap<>();
+        private Fingerprint128 configHash;
+        private Fingerprint128 coordinateHash;
+        private final Map<String, Fingerprint128> roadStaticHashes = new java.util.HashMap<>();
         private final Map<String, String> resolvedElevatedByNode = new java.util.HashMap<>();
 
-        long configHash(RoadSystemConfig config) {
+        Fingerprint128 configHash(RoadSystemConfig config) {
             if (configHash == null) {
                 configHash = configFingerprint(config);
             }
             return configHash;
         }
 
-        long coordinateHash(ICoordinateService coordinates) {
+        Fingerprint128 coordinateHash(ICoordinateService coordinates) {
             if (coordinateHash == null) {
                 coordinateHash = coordinateProbeHash(coordinates);
             }
             return coordinateHash;
         }
 
-        long roadStaticHash(Road road) {
+        Fingerprint128 roadStaticHash(Road road) {
             if (road == null || road.getId() == null) {
-                return 0L;
+                return new Fingerprint128(0L, 0L);
             }
             return roadStaticHashes.computeIfAbsent(road.getId(), ignored -> computeRoadStaticHash(road));
         }
@@ -103,6 +233,7 @@ public final class RoadIncrementalGenerationCache {
         }
     }
 
+    /** MCA03: O(1) 维护的缓存遥测快照（调用 stats() 绝不遍历全表）。 */
     public record StatsSnapshot(
             boolean enabled,
             int cachedEdgeCount,
@@ -114,14 +245,27 @@ public final class RoadIncrementalGenerationCache {
             long keyComputeNanos,
             long cacheWriteCopyNanos,
             long cacheReadCopyNanos,
-            long approximateCachedRecords) {
+            long approximateCachedRecords,
+            long currentEdgeWeight,
+            long currentJunctionWeight,
+            long currentTotalWeight,
+            long peakTotalWeight,
+            long evictionCount,
+            long oversizeRejectionCount,
+            long staleEpochPurgeCount) {
     }
 
     private final int maxEdgeEntries;
     private final int maxJunctionEntries;
-    private final Map<EdgeCacheKey, EdgeGenerationResult> edgeCache;
-    private final Map<JunctionCacheKey, JunctionBlocks> junctionCache;
+    private final long maxEdgeWeight;
+    private final long maxJunctionWeight;
+    private final long maxTotalWeight;
+    private final long maxSingleEntryWeight;
+    private final LinkedHashMap<EdgeCacheKey, CachedEdgeEntry> edgeCache;
+    private final LinkedHashMap<JunctionCacheKey, CachedJunctionEntry> junctionCache;
     private boolean enabled = true;
+
+    // MCA03: O(1) maintained telemetry
     private long edgeHits;
     private long edgeMisses;
     private long junctionHits;
@@ -129,26 +273,49 @@ public final class RoadIncrementalGenerationCache {
     private long keyComputeNanos;
     private long cacheWriteCopyNanos;
     private long cacheReadCopyNanos;
+    private long currentEdgeWeight;
+    private long currentJunctionWeight;
+    private long peakTotalWeight;
+    private long approximateCachedRecords;
+    private long evictionCount;
+    private long oversizeRejectionCount;
+    private long staleEpochPurgeCount;
 
     public RoadIncrementalGenerationCache() {
-        this(DEFAULT_MAX_EDGE_ENTRIES, DEFAULT_MAX_JUNCTION_ENTRIES);
+        this(
+            DEFAULT_MAX_EDGE_ENTRIES,
+            DEFAULT_MAX_JUNCTION_ENTRIES,
+            DEFAULT_MAX_EDGE_WEIGHT,
+            DEFAULT_MAX_JUNCTION_WEIGHT,
+            DEFAULT_MAX_TOTAL_WEIGHT,
+            DEFAULT_MAX_SINGLE_ENTRY_WEIGHT);
     }
 
     public RoadIncrementalGenerationCache(int maxEdgeEntries, int maxJunctionEntries) {
+        this(
+            maxEdgeEntries,
+            maxJunctionEntries,
+            DEFAULT_MAX_EDGE_WEIGHT,
+            DEFAULT_MAX_JUNCTION_WEIGHT,
+            DEFAULT_MAX_TOTAL_WEIGHT,
+            DEFAULT_MAX_SINGLE_ENTRY_WEIGHT);
+    }
+
+    public RoadIncrementalGenerationCache(
+            int maxEdgeEntries,
+            int maxJunctionEntries,
+            long maxEdgeWeight,
+            long maxJunctionWeight,
+            long maxTotalWeight,
+            long maxSingleEntryWeight) {
         this.maxEdgeEntries = Math.max(1, maxEdgeEntries);
         this.maxJunctionEntries = Math.max(1, maxJunctionEntries);
-        this.edgeCache = new LinkedHashMap<>(256, 0.75f, true) {
-            @Override
-            protected boolean removeEldestEntry(Map.Entry<EdgeCacheKey, EdgeGenerationResult> eldest) {
-                return size() > RoadIncrementalGenerationCache.this.maxEdgeEntries;
-            }
-        };
-        this.junctionCache = new LinkedHashMap<>(128, 0.75f, true) {
-            @Override
-            protected boolean removeEldestEntry(Map.Entry<JunctionCacheKey, JunctionBlocks> eldest) {
-                return size() > RoadIncrementalGenerationCache.this.maxJunctionEntries;
-            }
-        };
+        this.maxEdgeWeight = Math.max(1L, maxEdgeWeight);
+        this.maxJunctionWeight = Math.max(1L, maxJunctionWeight);
+        this.maxTotalWeight = Math.max(1L, maxTotalWeight);
+        this.maxSingleEntryWeight = Math.max(1L, maxSingleEntryWeight);
+        this.edgeCache = new LinkedHashMap<>(256, 0.75f, true);
+        this.junctionCache = new LinkedHashMap<>(128, 0.75f, true);
     }
 
     public boolean isEnabled() {
@@ -162,6 +329,9 @@ public final class RoadIncrementalGenerationCache {
     public void clear() {
         edgeCache.clear();
         junctionCache.clear();
+        currentEdgeWeight = 0L;
+        currentJunctionWeight = 0L;
+        approximateCachedRecords = 0L;
         resetStats();
     }
 
@@ -173,6 +343,10 @@ public final class RoadIncrementalGenerationCache {
         keyComputeNanos = 0L;
         cacheWriteCopyNanos = 0L;
         cacheReadCopyNanos = 0L;
+        peakTotalWeight = currentEdgeWeight + currentJunctionWeight;
+        evictionCount = 0L;
+        oversizeRejectionCount = 0L;
+        staleEpochPurgeCount = 0L;
     }
 
     public void recordKeyComputeNanos(long nanos) {
@@ -181,22 +355,13 @@ public final class RoadIncrementalGenerationCache {
         }
     }
 
+    /** MCA03: O(1) 返回维护中的近似缓存记录数（无遍历）。 */
     public long approximateCachedPlacementRecords() {
-        long total = 0L;
-        for (EdgeGenerationResult er : edgeCache.values()) {
-            if (er != null && er.geometry() != null) {
-                total += er.geometry().placementRecords.size();
-            }
-        }
-        for (JunctionBlocks jb : junctionCache.values()) {
-            if (jb != null) {
-                total += jb.getSolids().primitives().size() + jb.getElevatedSolids().primitives().size();
-            }
-        }
-        return total;
+        return approximateCachedRecords;
     }
 
     public StatsSnapshot stats() {
+        long totalWeight = currentEdgeWeight + currentJunctionWeight;
         return new StatsSnapshot(
             enabled,
             edgeCache.size(),
@@ -208,7 +373,104 @@ public final class RoadIncrementalGenerationCache {
             keyComputeNanos,
             cacheWriteCopyNanos,
             cacheReadCopyNanos,
-            approximateCachedPlacementRecords());
+            approximateCachedRecords,
+            currentEdgeWeight,
+            currentJunctionWeight,
+            totalWeight,
+            peakTotalWeight,
+            evictionCount,
+            oversizeRejectionCount,
+            staleEpochPurgeCount);
+    }
+
+    /**
+     * MCA01: 估算单边生成结果数据重量 W = 2*P + 2*T + 2*R + 1*S（O(1) 轻量计算）。
+     */
+    public static long estimateEdgeWeight(RoadGenerationResult res) {
+        if (res == null) {
+            return 0L;
+        }
+        long p = res.placementRecords.size();
+        long t = res.expectedTunnelCavity.size()
+            + res.expectedTunnelLining.size()
+            + res.expectedTunnelCavityOwners.size()
+            + res.expectedTunnelLiningOwners.size()
+            + res.embeddedTunnelLightDesigns.size();
+        long railPositions = 0L;
+        for (RoadGenerationResult.RailDesignRun run : res.railDesignRuns()) {
+            railPositions += run.positions().size();
+        }
+        long r = railPositions
+            + res.authorizedJunctionRails.size()
+            + res.authorizedJunctionRailParticipants.size()
+            + res.railAxisHints.size();
+        long s = res.profileDistances.size()
+            + res.profileBuildSamples.size()
+            + res.roadLampCandidates.size()
+            + res.acceptedRoadLamps.size()
+            + res.expectedBridgeDeckSurfaces.size()
+            + res.surfaceOverlayAuthorizations.size();
+        return Math.max(1L, 2L * p + 2L * t + 2L * r + s);
+    }
+
+    /**
+     * MCA01: 估算路口蓝图数据重量 W = 2*J_primitives + 2*J_tunnel + 1*J_context_manifest（轻量计算）。
+     */
+    public static long estimateJunctionWeight(JunctionBlocks blocks) {
+        if (blocks == null) {
+            return 0L;
+        }
+        long prims = blocks.getSolids().primitives().size() + blocks.getElevatedSolids().primitives().size();
+        long tunnel = blocks.getSolids().expectedTunnelCavityPositions().size()
+            + blocks.getSolids().expectedTunnelLiningPositions().size()
+            + blocks.getSolids().embeddedTunnelLightDesigns().size()
+            + blocks.getElevatedSolids().expectedTunnelCavityPositions().size()
+            + blocks.getElevatedSolids().expectedTunnelLiningPositions().size()
+            + blocks.getElevatedSolids().embeddedTunnelLightDesigns().size();
+        long ctx = blocks.constructionContext() != null ? blocks.constructionContext().estimatedMemoryWeight() : 0L;
+        long manifest = 0L;
+        if (blocks.validationManifest() != null) {
+            manifest = blocks.validationManifest().surfaceExpectations().size()
+                + blocks.validationManifest().expectedProtectedBlocks().size()
+                + blocks.validationManifest().tunnelPortalSeeds().size();
+        }
+        return Math.max(1L, 2L * prims + 2L * tunnel + ctx + manifest);
+    }
+
+    /**
+     * MCA04: 主动清理永不再命中的旧地形世代或旧世界会话条目，同步更新 O(1) 重量与计数。
+     *
+     * @return 本次清理的条目总数
+     */
+    public int purgeStaleEntries(String activeWorldSessionKey, long activeTerrainEpoch) {
+        if (edgeCache.isEmpty() && junctionCache.isEmpty()) {
+            return 0;
+        }
+        int purged = 0;
+        Iterator<Map.Entry<EdgeCacheKey, CachedEdgeEntry>> edgeIt = edgeCache.entrySet().iterator();
+        while (edgeIt.hasNext()) {
+            CachedEdgeEntry e = edgeIt.next().getValue();
+            if (e.terrainEpoch() != activeTerrainEpoch
+                    || !Objects.equals(e.worldSessionKey(), activeWorldSessionKey)) {
+                edgeIt.remove();
+                currentEdgeWeight = Math.max(0L, currentEdgeWeight - e.weight());
+                approximateCachedRecords = Math.max(0L, approximateCachedRecords - e.recordCount());
+                purged++;
+            }
+        }
+        Iterator<Map.Entry<JunctionCacheKey, CachedJunctionEntry>> jIt = junctionCache.entrySet().iterator();
+        while (jIt.hasNext()) {
+            CachedJunctionEntry j = jIt.next().getValue();
+            if (j.terrainEpoch() != activeTerrainEpoch
+                    || !Objects.equals(j.worldSessionKey(), activeWorldSessionKey)) {
+                jIt.remove();
+                currentJunctionWeight = Math.max(0L, currentJunctionWeight - j.weight());
+                approximateCachedRecords = Math.max(0L, approximateCachedRecords - j.recordCount());
+                purged++;
+            }
+        }
+        staleEpochPurgeCount += purged;
+        return purged;
     }
 
     /** IGB03: 查找并返回无损完全隔离副本；未命中返回 null。 */
@@ -217,20 +479,33 @@ public final class RoadIncrementalGenerationCache {
             edgeMisses++;
             return null;
         }
-        EdgeGenerationResult cached = edgeCache.get(key);
-        if (cached == null || !cached.isSuccess() || cached.geometry() == null) {
+        CachedEdgeEntry cached = edgeCache.get(key);
+        if (cached == null || cached.outcome() == null || !cached.outcome().isSuccess()
+                || cached.outcome().geometry() == null) {
             edgeMisses++;
             return null;
         }
         edgeHits++;
         long t0 = System.nanoTime();
-        EdgeGenerationResult copy = EdgeGenerationResult.success(cached.geometry().copyForIncrementalReuse());
+        EdgeGenerationResult copy = EdgeGenerationResult.success(cached.outcome().geometry().copyForIncrementalReuse());
         cacheReadCopyNanos += System.nanoTime() - t0;
         return copy;
     }
 
-    /** IGB03: 仅缓存成功且无丢弃实体的独立单边结果（存储无损隔离副本）。 */
+    /** 便捷重载（默认 worldSessionKey="", terrainEpoch=0，供直接单测使用）。 */
     public void putEdge(EdgeCacheKey key, EdgeGenerationResult outcome) {
+        putEdge(key, outcome, "", 0L);
+    }
+
+    /**
+     * IGB03 / MCA02: 仅缓存成功且无丢弃实体的单边结果；
+     * 在执行隔离复制之前先做超重预判，避免为必然被拒绝的超大条目分配大副本。
+     */
+    public void putEdge(
+            EdgeCacheKey key,
+            EdgeGenerationResult outcome,
+            String worldSessionKey,
+            long terrainEpoch) {
         if (!enabled || key == null || outcome == null || !outcome.isSuccess()) {
             return;
         }
@@ -238,10 +513,28 @@ public final class RoadIncrementalGenerationCache {
         if (res == null || res.droppedSolidCount > 0) {
             return;
         }
+        long weight = estimateEdgeWeight(res);
+        // MCA02: 复制前先检查单条超重与预算资格
+        if (weight > maxSingleEntryWeight || weight > maxEdgeWeight || weight > maxTotalWeight) {
+            oversizeRejectionCount++;
+            return;
+        }
+        long recordCount = res.placementRecords.size();
         long t0 = System.nanoTime();
-        EdgeGenerationResult stored = EdgeGenerationResult.success(res.copyForIncrementalReuse());
+        EdgeGenerationResult storedOutcome = EdgeGenerationResult.success(res.copyForIncrementalReuse());
         cacheWriteCopyNanos += System.nanoTime() - t0;
-        edgeCache.put(key, stored);
+
+        CachedEdgeEntry prev = edgeCache.put(
+            key,
+            new CachedEdgeEntry(storedOutcome, weight, recordCount, worldSessionKey != null ? worldSessionKey : "", terrainEpoch));
+        if (prev != null) {
+            currentEdgeWeight = Math.max(0L, currentEdgeWeight - prev.weight());
+            approximateCachedRecords = Math.max(0L, approximateCachedRecords - prev.recordCount());
+        }
+        currentEdgeWeight += weight;
+        approximateCachedRecords += recordCount;
+        enforceBudgets();
+        updatePeakWeight();
     }
 
     /** IGB04: 查找并返回完全隔离的局部路口蓝图副本；未命中返回 null。 */
@@ -250,20 +543,32 @@ public final class RoadIncrementalGenerationCache {
             junctionMisses++;
             return null;
         }
-        JunctionBlocks cached = junctionCache.get(key);
-        if (cached == null) {
+        CachedJunctionEntry cached = junctionCache.get(key);
+        if (cached == null || cached.blocks() == null) {
             junctionMisses++;
             return null;
         }
         junctionHits++;
         long t0 = System.nanoTime();
-        JunctionBlocks copy = cached.copyForIncrementalReuse();
+        JunctionBlocks copy = cached.blocks().copyForIncrementalReuse();
         cacheReadCopyNanos += System.nanoTime() - t0;
         return copy;
     }
 
-    /** IGB04: 仅缓存非 fail-closed 且无丢弃实体的完整局部路口结果（存储隔离副本）。 */
+    /** 便捷重载（默认 worldSessionKey="", terrainEpoch=0，供直接单测使用）。 */
     public void putJunction(JunctionCacheKey key, JunctionBlocks blocks) {
+        putJunction(key, blocks, "", 0L);
+    }
+
+    /**
+     * IGB04 / MCA02: 仅缓存非 fail-closed 且无丢弃实体的完整局部路口结果；
+     * 复制前先检查单条超重与预算资格。
+     */
+    public void putJunction(
+            JunctionCacheKey key,
+            JunctionBlocks blocks,
+            String worldSessionKey,
+            long terrainEpoch) {
         if (!enabled || key == null || blocks == null) {
             return;
         }
@@ -274,10 +579,82 @@ public final class RoadIncrementalGenerationCache {
                 || blocks.getElevatedSolids().getDroppedDueToLimit() > 0) {
             return;
         }
+        long weight = estimateJunctionWeight(blocks);
+        if (weight > maxSingleEntryWeight || weight > maxJunctionWeight || weight > maxTotalWeight) {
+            oversizeRejectionCount++;
+            return;
+        }
+        long recordCount = blocks.getSolids().primitives().size() + blocks.getElevatedSolids().primitives().size();
         long t0 = System.nanoTime();
-        JunctionBlocks stored = blocks.copyForIncrementalReuse();
+        JunctionBlocks storedBlocks = blocks.copyForIncrementalReuse();
         cacheWriteCopyNanos += System.nanoTime() - t0;
-        junctionCache.put(key, stored);
+
+        CachedJunctionEntry prev = junctionCache.put(
+            key,
+            new CachedJunctionEntry(storedBlocks, weight, recordCount, worldSessionKey != null ? worldSessionKey : "", terrainEpoch));
+        if (prev != null) {
+            currentJunctionWeight = Math.max(0L, currentJunctionWeight - prev.weight());
+            approximateCachedRecords = Math.max(0L, approximateCachedRecords - prev.recordCount());
+        }
+        currentJunctionWeight += weight;
+        approximateCachedRecords += recordCount;
+        enforceBudgets();
+        updatePeakWeight();
+    }
+
+    private void enforceBudgets() {
+        while (edgeCache.size() > maxEdgeEntries || currentEdgeWeight > maxEdgeWeight) {
+            if (!evictOldestEdge()) {
+                break;
+            }
+        }
+        while (junctionCache.size() > maxJunctionEntries || currentJunctionWeight > maxJunctionWeight) {
+            if (!evictOldestJunction()) {
+                break;
+            }
+        }
+        while (currentEdgeWeight + currentJunctionWeight > maxTotalWeight) {
+            // 优先淘汰当前占重更大的分域最旧条目
+            boolean evicted = (currentEdgeWeight >= currentJunctionWeight)
+                ? (evictOldestEdge() || evictOldestJunction())
+                : (evictOldestJunction() || evictOldestEdge());
+            if (!evicted) {
+                break;
+            }
+        }
+    }
+
+    private boolean evictOldestEdge() {
+        Iterator<Map.Entry<EdgeCacheKey, CachedEdgeEntry>> it = edgeCache.entrySet().iterator();
+        if (!it.hasNext()) {
+            return false;
+        }
+        CachedEdgeEntry eldest = it.next().getValue();
+        it.remove();
+        currentEdgeWeight = Math.max(0L, currentEdgeWeight - eldest.weight());
+        approximateCachedRecords = Math.max(0L, approximateCachedRecords - eldest.recordCount());
+        evictionCount++;
+        return true;
+    }
+
+    private boolean evictOldestJunction() {
+        Iterator<Map.Entry<JunctionCacheKey, CachedJunctionEntry>> it = junctionCache.entrySet().iterator();
+        if (!it.hasNext()) {
+            return false;
+        }
+        CachedJunctionEntry eldest = it.next().getValue();
+        it.remove();
+        currentJunctionWeight = Math.max(0L, currentJunctionWeight - eldest.weight());
+        approximateCachedRecords = Math.max(0L, approximateCachedRecords - eldest.recordCount());
+        evictionCount++;
+        return true;
+    }
+
+    private void updatePeakWeight() {
+        long total = currentEdgeWeight + currentJunctionWeight;
+        if (total > peakTotalWeight) {
+            peakTotalWeight = total;
+        }
     }
 
     public static EdgeCacheKey computeEdgeKey(
@@ -338,46 +715,47 @@ public final class RoadIncrementalGenerationCache {
             return null;
         }
 
-        long h = 17L;
-        h = mix(h, edge.getId());
-        h = mix(h, edge.getRoadId());
-        h = mix(h, edge.getSourceRoadId());
-        h = mix(h, edge.getStartNodeId());
-        h = mix(h, edge.getEndNodeId());
-        h = mix(h, worldSessionKey);
-        h = mix(h, worldTerrainEpoch);
-        h = mix(h, terrainIdentity);
-        h = mix(h, sessionCtx != null ? sessionCtx.configHash(config) : configFingerprint(config));
-        h = mix(h, sessionCtx != null ? sessionCtx.coordinateHash(coordinates) : coordinateProbeHash(coordinates));
-        h = mix(h, network.getElevationMode() != null ? network.getElevationMode().ordinal() : -1);
-        h = mix(h, network.getUniformElevationY());
+        Hasher128 h = new Hasher128(17L);
+        h.mixString(edge.getId());
+        h.mixString(edge.getRoadId());
+        h.mixString(edge.getSourceRoadId());
+        h.mixString(edge.getStartNodeId());
+        h.mixString(edge.getEndNodeId());
+        h.mixString(worldSessionKey);
+        h.mixLong(worldTerrainEpoch);
+        h.mixString(terrainIdentity);
+        h.mixFingerprint(sessionCtx != null ? sessionCtx.configHash(config) : configFingerprint(config));
+        h.mixFingerprint(sessionCtx != null ? sessionCtx.coordinateHash(coordinates) : coordinateProbeHash(coordinates));
+        h.mixInt(network.getElevationMode() != null ? network.getElevationMode().ordinal() : -1);
+        h.mixInt(network.getUniformElevationY());
 
         // IGB01: Edge slopeOverrides
         List<RoadEdge.SlopeOverride> slopeOverrides = edge.getSlopeOverrides();
-        h = mix(h, slopeOverrides.size());
+        h.mixInt(slopeOverrides.size());
         for (RoadEdge.SlopeOverride so : slopeOverrides) {
             if (so != null) {
-                h = mix(h, Double.doubleToLongBits(so.startDistance));
-                h = mix(h, Double.doubleToLongBits(so.endDistance));
-                h = mix(h, Float.floatToIntBits(so.maxSlope));
+                h.mixDouble(so.startDistance);
+                h.mixDouble(so.endDistance);
+                h.mixFloat(so.maxSlope);
             }
         }
 
         // Edge geometry (raw + resolved)
-        h = mixPoints(h, edge.getCenterlinePoints());
-        h = mixPoints(h, RoadPlanGeometry.resolveEdgeCenterline(network, edge));
+        mixPoints(h, edge.getCenterlinePoints());
+        mixPoints(h, RoadPlanGeometry.resolveEdgeCenterline(network, edge));
 
         // Owning Road: cross-section, VCS, topology/seam, vertical/horizontal alignment, authority, oriented slices
         Road road = network.getRoadForEdge(edge);
         if (road != null) {
-            h = mixRoad(h, network, road, edge, config, sessionCtx);
+            mixRoad(h, network, road, edge, config, sessionCtx);
         }
 
         // IGB01 & IGB02: Coordinated node elevations, full node metadata, adjacent local geometry/cross-section & AUTO grade sep
-        h = mixEndpointContext(h, network, start, config, nodeElevations, sessionCtx, elevatedRoadResolver);
-        h = mixEndpointContext(h, network, end, config, nodeElevations, sessionCtx, elevatedRoadResolver);
+        mixEndpointContext(h, network, start, config, nodeElevations, sessionCtx, elevatedRoadResolver);
+        mixEndpointContext(h, network, end, config, nodeElevations, sessionCtx, elevatedRoadResolver);
 
-        return new EdgeCacheKey(edge.getId(), h);
+        Fingerprint128 fp = h.finish();
+        return new EdgeCacheKey(edge.getId(), fp.hi(), fp.lo());
     }
 
     public static JunctionCacheKey computeJunctionKey(
@@ -438,117 +816,111 @@ public final class RoadIncrementalGenerationCache {
             return null;
         }
 
-        long h = 31L;
-        h = mix(h, node.getId());
-        h = mix(h, worldSessionKey);
-        h = mix(h, worldTerrainEpoch);
-        h = mix(h, terrainIdentity);
-        h = mix(h, sessionCtx != null ? sessionCtx.configHash(config) : configFingerprint(config));
-        h = mix(h, sessionCtx != null ? sessionCtx.coordinateHash(coordinates) : coordinateProbeHash(coordinates));
-        h = mix(h, network.getElevationMode() != null ? network.getElevationMode().ordinal() : -1);
-        h = mix(h, network.getUniformElevationY());
-        h = mixNodeCore(h, node, nodeElevations, sessionCtx, elevatedRoadResolver);
+        Hasher128 h = new Hasher128(31L);
+        h.mixString(node.getId());
+        h.mixString(worldSessionKey);
+        h.mixLong(worldTerrainEpoch);
+        h.mixString(terrainIdentity);
+        h.mixFingerprint(sessionCtx != null ? sessionCtx.configHash(config) : configFingerprint(config));
+        h.mixFingerprint(sessionCtx != null ? sessionCtx.coordinateHash(coordinates) : coordinateProbeHash(coordinates));
+        h.mixInt(network.getElevationMode() != null ? network.getElevationMode().ordinal() : -1);
+        h.mixInt(network.getUniformElevationY());
+        mixNodeCore(h, node, nodeElevations, sessionCtx, elevatedRoadResolver);
 
-        // Participating edges (sorted): every connected edge's full dependency key & actual result summary
+        // Participating edges (sorted): every connected edge's full 128-bit dependency key & actual result summary
         List<String> connectedIds = new ArrayList<>(node.getConnectedEdgeIds());
         connectedIds.sort(Comparator.naturalOrder());
-        h = mix(h, connectedIds.size());
+        h.mixInt(connectedIds.size());
         for (String edgeId : connectedIds) {
-            h = mix(h, edgeId);
+            h.mixString(edgeId);
             EdgeCacheKey ek = edgeKeys != null ? edgeKeys.get(edgeId) : null;
             if (ek == null) {
-                return null; // Cannot safely cache junction if any participating edge lacks a key
+                return null;
             }
-            h = mix(h, ek.dependencyHash());
+            h.mixLong(ek.hashHi());
+            h.mixLong(ek.hashLo());
             RoadGenerationResult er = edgeResults != null ? edgeResults.get(edgeId) : null;
             if (er != null) {
-                h = mix(h, er.placementRecords.size());
-                h = mix(h, er.tunnelCount);
-                h = mix(h, er.bridgeCount);
-                h = mix(h, er.railDesignRuns().size());
-                h = mix(h, er.expectedTunnelCavity.size());
-                h = mix(h, er.expectedTunnelLining.size());
+                h.mixInt(er.placementRecords.size());
+                h.mixInt(er.tunnelCount);
+                h.mixInt(er.bridgeCount);
+                h.mixInt(er.railDesignRuns().size());
+                h.mixInt(er.expectedTunnelCavity.size());
+                h.mixInt(er.expectedTunnelLining.size());
             }
         }
-        return new JunctionCacheKey(node.getId(), h);
+        Fingerprint128 fp = h.finish();
+        return new JunctionCacheKey(node.getId(), fp.hi(), fp.lo());
     }
 
-    private static long computeRoadStaticHash(Road road) {
-        long h = 23L;
-        h = mix(h, road.getId());
-        h = mix(h, road.getTopologyMode() != null ? road.getTopologyMode().ordinal() : -1);
-        h = mixJson(h, road.getLoopSeam());
-        h = mix(h, road.getStyleId());
-        h = mix(h, road.getThemeId());
-        h = mix(h, road.getMaxSlope() != null ? Float.floatToIntBits(road.getMaxSlope()) : Integer.MIN_VALUE);
-        h = mix(h, road.getStoredTerrainStyle() != null ? road.getStoredTerrainStyle().ordinal() : -1);
-        h = mix(h, road.getVerticalMode() != null ? road.getVerticalMode().ordinal() : -1);
-        h = mix(h, road.getStoredProfileSource() != null ? road.getStoredProfileSource().ordinal() : -1);
-        h = mix(h, road.getBridgeThreshold() != null ? road.getBridgeThreshold() : Integer.MIN_VALUE);
-        h = mixJson(h, road.getStoredTunnelStyle());
-        h = mixJson(h, road.getFlatVerticalIntent());
-        h = mix(h, road.getGenerateBridgePillars() != null ? (road.getGenerateBridgePillars() ? 1 : 0) : -1);
-        h = mix(h, road.getBridgePierSpacingBlocks() != null
+    private static Fingerprint128 computeRoadStaticHash(Road road) {
+        Hasher128 h = new Hasher128(23L);
+        h.mixString(road.getId());
+        h.mixInt(road.getTopologyMode() != null ? road.getTopologyMode().ordinal() : -1);
+        h.mixJson(road.getLoopSeam());
+        h.mixString(road.getStyleId());
+        h.mixString(road.getThemeId());
+        h.mixInt(road.getMaxSlope() != null ? Float.floatToIntBits(road.getMaxSlope()) : Integer.MIN_VALUE);
+        h.mixInt(road.getStoredTerrainStyle() != null ? road.getStoredTerrainStyle().ordinal() : -1);
+        h.mixInt(road.getVerticalMode() != null ? road.getVerticalMode().ordinal() : -1);
+        h.mixInt(road.getStoredProfileSource() != null ? road.getStoredProfileSource().ordinal() : -1);
+        h.mixInt(road.getBridgeThreshold() != null ? road.getBridgeThreshold() : Integer.MIN_VALUE);
+        h.mixJson(road.getStoredTunnelStyle());
+        h.mixJson(road.getFlatVerticalIntent());
+        h.mixInt(road.getGenerateBridgePillars() != null ? (road.getGenerateBridgePillars() ? 1 : 0) : -1);
+        h.mixLong(road.getBridgePierSpacingBlocks() != null
             ? Double.doubleToLongBits(road.getBridgePierSpacingBlocks()) : Long.MIN_VALUE);
-        h = mix(h, road.getBridgePierMaterial());
-        h = mix(h, road.getBridgePierStyle() != null ? road.getBridgePierStyle().ordinal() : -1);
-        h = mix(h, road.getBridgePierDiameterBlocks() != null ? road.getBridgePierDiameterBlocks() : Integer.MIN_VALUE);
-        h = mix(h, road.getBridgePierOffsetBlocks() != null ? road.getBridgePierOffsetBlocks() : Integer.MIN_VALUE);
-        h = mix(h, road.getIncludeBridgeGuardrail() != null ? (road.getIncludeBridgeGuardrail() ? 1 : 0) : -1);
-        h = mix(h, road.getBridgeGuardrailMaterial());
-        h = mix(h, road.getBridgeGuardrailHeightBlocks() != null ? road.getBridgeGuardrailHeightBlocks() : Integer.MIN_VALUE);
+        h.mixString(road.getBridgePierMaterial());
+        h.mixInt(road.getBridgePierStyle() != null ? road.getBridgePierStyle().ordinal() : -1);
+        h.mixInt(road.getBridgePierDiameterBlocks() != null ? road.getBridgePierDiameterBlocks() : Integer.MIN_VALUE);
+        h.mixInt(road.getBridgePierOffsetBlocks() != null ? road.getBridgePierOffsetBlocks() : Integer.MIN_VALUE);
+        h.mixInt(road.getIncludeBridgeGuardrail() != null ? (road.getIncludeBridgeGuardrail() ? 1 : 0) : -1);
+        h.mixString(road.getBridgeGuardrailMaterial());
+        h.mixInt(road.getBridgeGuardrailHeightBlocks() != null ? road.getBridgeGuardrailHeightBlocks() : Integer.MIN_VALUE);
 
-        // Value-based canonical JSON hashes for cross-section, VCS, station facilities, and horizontal alignment
-        h = mixJson(h, road.getCrossSection());
-        h = mixJson(h, road.getVariableCrossSections());
-        h = mixJson(h, road.getStationFacilities());
-        h = mixJson(h, road.getHorizontalAlignment());
+        h.mixJson(road.getCrossSection());
+        h.mixJson(road.getVariableCrossSections());
+        h.mixJson(road.getStationFacilities());
+        h.mixJson(road.getHorizontalAlignment());
 
-        // Authoritative vertical alignment (PVIs, vertical curves, constraints)
         RoadVerticalAlignment va = road.getVerticalAlignment();
         if (va != null) {
-            h = mix(h, va.getPvis().size());
+            h.mixInt(va.getPvis().size());
             for (PointOfVerticalIntersection pvi : va.getPvis()) {
-                h = mix(h, Double.doubleToLongBits(pvi.getStation()));
-                h = mix(h, Double.doubleToLongBits(pvi.getElevation()));
-                h = mix(h, pvi.getCurveLength() != null ? Double.doubleToLongBits(pvi.getCurveLength()) : -1L);
-                h = mix(h, pvi.getConstraint() != null ? pvi.getConstraint().ordinal() : -1);
+                h.mixDouble(pvi.getStation());
+                h.mixDouble(pvi.getElevation());
+                h.mixLong(pvi.getCurveLength() != null ? Double.doubleToLongBits(pvi.getCurveLength()) : -1L);
+                h.mixInt(pvi.getConstraint() != null ? pvi.getConstraint().ordinal() : -1);
             }
         }
-        return h;
+        return h.finish();
     }
 
-    private static long mixRoad(
-            long h,
+    private static void mixRoad(
+            Hasher128 h,
             RoadNetwork network,
             Road road,
             RoadEdge edge,
             RoadSystemConfig config,
             SessionKeyContext sessionCtx) {
-        h = mix(h, sessionCtx != null ? sessionCtx.roadStaticHash(road) : computeRoadStaticHash(road));
-        h = mix(h, RoadModelUtils.getEffectiveWidth(network, edge, config));
+        h.mixFingerprint(sessionCtx != null ? sessionCtx.roadStaticHash(road) : computeRoadStaticHash(road));
+        h.mixInt(RoadModelUtils.getEffectiveWidth(network, edge, config));
         ResolvedProfileAuthority.Resolution authority = ResolvedProfileAuthority.resolve(network, road);
-        h = mix(h, authority != null && authority.kind() != null ? authority.kind().ordinal() : -1);
+        h.mixInt(authority != null && authority.kind() != null ? authority.kind().ordinal() : -1);
 
-        // Oriented slices for this edge (captures station range, direction, LOOP seam split)
         List<OrientedRoadSegment> slices = RoadStationing.orientedSegmentsForEdge(network, road, edge.getId());
-        h = mix(h, slices.size());
+        h.mixInt(slices.size());
         for (OrientedRoadSegment slice : slices) {
-            h = mix(h, slice.forward() ? 1 : 0);
-            h = mix(h, Double.doubleToLongBits(slice.startStation()));
-            h = mix(h, Double.doubleToLongBits(slice.endStation()));
-            h = mix(h, Double.doubleToLongBits(slice.geometryChainStart()));
-            h = mix(h, Double.doubleToLongBits(slice.geometryChainEnd()));
+            h.mixBool(slice.forward());
+            h.mixDouble(slice.startStation());
+            h.mixDouble(slice.endStation());
+            h.mixDouble(slice.geometryChainStart());
+            h.mixDouble(slice.geometryChainEnd());
         }
-        return h;
     }
 
-    /**
-     * IGB02: 纳入端点节点完整元数据与相邻边局部几何/接入切向/横断面组成/铁路与立交上下文，
-     * 不递归哈希远处非相邻路网，避免全网连锁失效。
-     */
-    private static long mixEndpointContext(
-            long h,
+    private static void mixEndpointContext(
+            Hasher128 h,
             RoadNetwork network,
             RoadNode node,
             RoadSystemConfig config,
@@ -556,241 +928,250 @@ public final class RoadIncrementalGenerationCache {
             SessionKeyContext sessionCtx,
             Function<RoadNode, String> elevatedRoadResolver) {
         if (node == null) {
-            return mix(h, -1L);
+            h.mixLong(-1L);
+            return;
         }
-        h = mixNodeCore(h, node, nodeElevations, sessionCtx, elevatedRoadResolver);
+        mixNodeCore(h, node, nodeElevations, sessionCtx, elevatedRoadResolver);
         if (node.getDegree() >= 3 || node.isGradeSeparated() || node.isStackGradeSeparated()) {
             List<String> connected = new ArrayList<>(node.getConnectedEdgeIds());
             connected.sort(Comparator.naturalOrder());
-            h = mix(h, connected.size());
+            h.mixInt(connected.size());
+            // IGC03: 按路口实际影响距离（广场/圆角半径 + 边宽余量）确定邻边局部中心线覆盖范围
+            double baseInfluenceDist = Math.max(
+                node.getEffectivePlazaRadius(4.0),
+                node.getEffectiveCornerRadius(0.0)) + 12.0;
             for (String eid : connected) {
-                h = mix(h, eid);
+                h.mixString(eid);
                 RoadEdge ce = network.getEdge(eid);
                 if (ce == null) {
                     continue;
                 }
-                h = mix(h, ce.getRoadId());
-                h = mix(h, RoadModelUtils.getEffectiveWidth(network, ce, config));
-                // Local entry geometry & tangent near this node (captures curved approach / HA even if endpoints & width are unchanged)
+                h.mixString(ce.getRoadId());
+                int ceWidth = RoadModelUtils.getEffectiveWidth(network, ce, config);
+                h.mixInt(ceWidth);
+                double coverDist = baseInfluenceDist + ceWidth * 0.5;
                 List<Vec2d> resolved = RoadPlanGeometry.resolveEdgeCenterline(network, ce);
-                h = mixLocalBoundaryPoints(h, resolved, node.getId().equals(ce.getStartNodeId()));
-                // Neighbor road cross-section composition, VCS (STEP/SMOOTH), rail/facilities (O(1) memoized, non-recursive)
+                mixLocalBoundaryPointsByDistance(h, resolved, node.getId().equals(ce.getStartNodeId()), coverDist);
                 Road neighborRoad = network.getRoadForEdge(ce);
                 if (neighborRoad != null) {
-                    h = mix(h, sessionCtx != null
+                    h.mixFingerprint(sessionCtx != null
                         ? sessionCtx.roadStaticHash(neighborRoad)
                         : computeRoadStaticHash(neighborRoad));
                     List<OrientedRoadSegment> nSlices =
                         RoadStationing.orientedSegmentsForEdge(network, neighborRoad, ce.getId());
-                    h = mix(h, nSlices.size());
+                    h.mixInt(nSlices.size());
                     for (OrientedRoadSegment ns : nSlices) {
-                        h = mix(h, ns.forward() ? 1 : 0);
-                        h = mix(h, Double.doubleToLongBits(ns.startStation()));
-                        h = mix(h, Double.doubleToLongBits(ns.endStation()));
+                        h.mixBool(ns.forward());
+                        h.mixDouble(ns.startStation());
+                        h.mixDouble(ns.endStation());
                     }
                 }
                 String otherId = node.getId().equals(ce.getStartNodeId()) ? ce.getEndNodeId() : ce.getStartNodeId();
                 RoadNode other = network.getNode(otherId);
                 if (other != null && other.getPosition() != null) {
-                    h = mix(h, Double.doubleToLongBits(other.getPosition().x));
-                    h = mix(h, Double.doubleToLongBits(other.getPosition().y));
+                    h.mixDouble(other.getPosition().x);
+                    h.mixDouble(other.getPosition().y);
                     Integer otherElev = nodeElevations != null ? nodeElevations.get(otherId) : null;
-                    h = mix(h, otherElev != null ? otherElev : Integer.MIN_VALUE);
+                    h.mixInt(otherElev != null ? otherElev : Integer.MIN_VALUE);
                 }
             }
         }
-        return h;
     }
 
-    /** 仅哈希邻边靠近当前路口端的局部点序列（最多前/后 6 点），捕获曲线接入角与 HA 切向。 */
-    private static long mixLocalBoundaryPoints(long h, List<Vec2d> pts, boolean fromStart) {
+    /**
+     * IGC03: 按累计弧长覆盖靠近当前路口端的局部中心线点列（至少 6 点且覆盖 {@code minArcDistance}），
+     * 避免细采样间距 + 大倒圆角下固定 6 点覆盖不足。
+     */
+    private static void mixLocalBoundaryPointsByDistance(
+            Hasher128 h, List<Vec2d> pts, boolean fromStart, double minArcDistance) {
         if (pts == null || pts.isEmpty()) {
-            return mix(h, 0L);
+            h.mixInt(0);
+            return;
         }
         int n = pts.size();
-        int count = Math.min(6, n);
-        h = mix(h, count);
+        int maxPoints = Math.min(n, 64);
+        double accum = 0.0;
+        int emitted = 0;
+        Vec2d prev = null;
         if (fromStart) {
-            for (int i = 0; i < count; i++) {
+            for (int i = 0; i < maxPoints; i++) {
                 Vec2d p = pts.get(i);
                 if (p != null) {
-                    h = mix(h, Double.doubleToLongBits(p.x));
-                    h = mix(h, Double.doubleToLongBits(p.y));
+                    if (prev != null) {
+                        accum += Math.hypot(p.x - prev.x, p.y - prev.y);
+                    }
+                    h.mixDouble(p.x);
+                    h.mixDouble(p.y);
+                    prev = p;
+                    emitted++;
+                    if (emitted >= 6 && accum >= minArcDistance) {
+                        break;
+                    }
                 }
             }
         } else {
-            for (int i = n - 1; i >= n - count; i--) {
+            for (int i = n - 1; i >= n - maxPoints; i--) {
                 Vec2d p = pts.get(i);
                 if (p != null) {
-                    h = mix(h, Double.doubleToLongBits(p.x));
-                    h = mix(h, Double.doubleToLongBits(p.y));
+                    if (prev != null) {
+                        accum += Math.hypot(p.x - prev.x, p.y - prev.y);
+                    }
+                    h.mixDouble(p.x);
+                    h.mixDouble(p.y);
+                    prev = p;
+                    emitted++;
+                    if (emitted >= 6 && accum >= minArcDistance) {
+                        break;
+                    }
                 }
             }
         }
-        return h;
+        h.mixInt(emitted);
     }
 
-    /** IGB01: 完整纳入 RoadNode 全部影响生成的参数（标线开关、铁路交汇、净空、叠层上下层等）。 */
-    private static long mixNodeCore(
-            long h,
+    private static void mixNodeCore(
+            Hasher128 h,
             RoadNode node,
             Map<String, Integer> nodeElevations,
             SessionKeyContext sessionCtx,
             Function<RoadNode, String> elevatedRoadResolver) {
-        h = mix(h, node.getId());
+        h.mixString(node.getId());
         if (node.getPosition() != null) {
-            h = mix(h, Double.doubleToLongBits(node.getPosition().x));
-            h = mix(h, Double.doubleToLongBits(node.getPosition().y));
+            h.mixDouble(node.getPosition().x);
+            h.mixDouble(node.getPosition().y);
         }
-        h = mix(h, node.getDegree());
-        h = mix(h, node.isGradeSeparated() ? 1 : 0);
-        h = mix(h, node.getElevatedRoadId());
+        h.mixInt(node.getDegree());
+        h.mixBool(node.isGradeSeparated());
+        h.mixString(node.getElevatedRoadId());
         if (node.isGradeSeparated()) {
             String resolvedElev = sessionCtx != null
                 ? sessionCtx.resolvedElevatedRoadId(node, elevatedRoadResolver)
                 : (node.getElevatedRoadId() != null ? node.getElevatedRoadId()
                     : (elevatedRoadResolver != null ? elevatedRoadResolver.apply(node) : null));
-            h = mix(h, resolvedElev);
+            h.mixString(resolvedElev);
         }
-        h = mix(h, node.getCrossingClearance() != null ? Double.doubleToLongBits(node.getCrossingClearance()) : Long.MIN_VALUE);
-        h = mix(h, node.getStackCrossingId());
-        h = mix(h, node.isStackGradeSeparated() ? 1 : 0);
-        h = mix(h, node.getStackCrossingClearance() != null
+        h.mixLong(node.getCrossingClearance() != null ? Double.doubleToLongBits(node.getCrossingClearance()) : Long.MIN_VALUE);
+        h.mixString(node.getStackCrossingId());
+        h.mixBool(node.isStackGradeSeparated());
+        h.mixLong(node.getStackCrossingClearance() != null
             ? Double.doubleToLongBits(node.getStackCrossingClearance()) : Long.MIN_VALUE);
         if (node.isStackGradeSeparated() || !node.getStackUpperEdgeIds().isEmpty() || !node.getStackLowerEdgeIds().isEmpty()) {
             List<String> uppers = new ArrayList<>(node.getStackUpperEdgeIds());
             uppers.sort(Comparator.naturalOrder());
-            h = mix(h, uppers.size());
+            h.mixInt(uppers.size());
             for (String u : uppers) {
-                h = mix(h, u);
+                h.mixString(u);
             }
             List<String> lowers = new ArrayList<>(node.getStackLowerEdgeIds());
             lowers.sort(Comparator.naturalOrder());
-            h = mix(h, lowers.size());
+            h.mixInt(lowers.size());
             for (String l : lowers) {
-                h = mix(h, l);
+                h.mixString(l);
             }
         }
-        h = mix(h, node.getStopLines() != null ? node.getStopLines().ordinal() : -1);
-        h = mix(h, node.getContinuedMarkings() != null ? node.getContinuedMarkings().ordinal() : -1);
-        h = mix(h, node.getCrosswalks() != null ? node.getCrosswalks().ordinal() : -1);
-        h = mix(h, node.getTurnArrows() != null ? node.getTurnArrows().ordinal() : -1);
-        h = mix(h, node.getRailwayJunctionMode() != null ? node.getRailwayJunctionMode().ordinal() : -1);
-        h = mix(h, Double.doubleToLongBits(node.getCornerRadius() != null ? node.getCornerRadius() : -1.0));
-        h = mix(h, Double.doubleToLongBits(node.getPlazaRadius() != null ? node.getPlazaRadius() : -1.0));
-        h = mix(h, Double.doubleToLongBits(node.getEffectivePlazaRadius(-1.0)));
-        h = mix(h, node.getManualElevation() != null ? Double.doubleToLongBits(node.getManualElevation()) : Long.MIN_VALUE);
-        h = mix(h, node.getManualElevationOrigin() != null ? node.getManualElevationOrigin().ordinal() : -1);
+        h.mixInt(node.getStopLines() != null ? node.getStopLines().ordinal() : -1);
+        h.mixInt(node.getContinuedMarkings() != null ? node.getContinuedMarkings().ordinal() : -1);
+        h.mixInt(node.getCrosswalks() != null ? node.getCrosswalks().ordinal() : -1);
+        h.mixInt(node.getTurnArrows() != null ? node.getTurnArrows().ordinal() : -1);
+        h.mixInt(node.getRailwayJunctionMode() != null ? node.getRailwayJunctionMode().ordinal() : -1);
+        h.mixDouble(node.getCornerRadius() != null ? node.getCornerRadius() : -1.0);
+        h.mixDouble(node.getPlazaRadius() != null ? node.getPlazaRadius() : -1.0);
+        h.mixDouble(node.getEffectivePlazaRadius(-1.0));
+        h.mixLong(node.getManualElevation() != null ? Double.doubleToLongBits(node.getManualElevation()) : Long.MIN_VALUE);
+        h.mixInt(node.getManualElevationOrigin() != null ? node.getManualElevationOrigin().ordinal() : -1);
         Integer elev = nodeElevations != null ? nodeElevations.get(node.getId()) : null;
-        h = mix(h, elev != null ? elev : Integer.MIN_VALUE);
-        return h;
+        h.mixInt(elev != null ? elev : Integer.MIN_VALUE);
     }
 
-    private static long configFingerprint(RoadSystemConfig config) {
+    private static Fingerprint128 configFingerprint(RoadSystemConfig config) {
         if (config == null) {
-            return 0L;
+            return new Fingerprint128(0L, 0L);
         }
-        long h = 17L;
-        h = mix(h, config.getRoadWidth());
-        h = mix(h, config.isIncludeSidewalk() ? 1 : 0);
-        h = mix(h, config.getSidewalkWidth());
-        h = mixJson(h, config.getSelectedMaterial());
-        h = mix(h, config.getSelectedSidewalkMaterial());
-        h = mix(h, config.getRoadThemeId());
-        h = mix(h, Float.floatToIntBits(config.getMaxSlope()));
-        h = mix(h, config.getTerrainStyle() != null ? config.getTerrainStyle().ordinal() : -1);
-        h = mix(h, config.getBridgeThreshold() != null ? config.getBridgeThreshold() : Integer.MIN_VALUE);
-        h = mix(h, config.isGenerateBridgePillars() ? 1 : 0);
-        h = mix(h, Double.doubleToLongBits(config.getBridgePierSpacingBlocks()));
-        h = mix(h, config.getBridgePierMaterial());
-        h = mix(h, config.getBridgePierStyle() != null ? config.getBridgePierStyle().ordinal() : -1);
-        h = mix(h, config.getBridgePierDiameterBlocks());
-        h = mix(h, config.getBridgePierOffsetBlocks());
-        h = mix(h, config.isIncludeBridgeGuardrail() ? 1 : 0);
-        h = mix(h, config.getBridgeGuardrailMaterial());
-        h = mix(h, config.getBridgeGuardrailHeightBlocks());
-        h = mixJson(h, config.getTunnelStyle());
-        h = mix(h, config.isIncludeShoulder() ? 1 : 0);
-        h = mix(h, config.getShoulderWidth());
-        h = mix(h, config.getLaneCount());
-        h = mix(h, config.getDefaultLaneWidth());
+        Hasher128 h = new Hasher128(53L);
+        h.mixInt(config.getRoadWidth());
+        h.mixBool(config.isIncludeSidewalk());
+        h.mixInt(config.getSidewalkWidth());
+        h.mixJson(config.getSelectedMaterial());
+        h.mixString(config.getSelectedSidewalkMaterial());
+        h.mixString(config.getRoadThemeId());
+        h.mixFloat(config.getMaxSlope());
+        h.mixInt(config.getTerrainStyle() != null ? config.getTerrainStyle().ordinal() : -1);
+        h.mixInt(config.getBridgeThreshold() != null ? config.getBridgeThreshold() : Integer.MIN_VALUE);
+        h.mixBool(config.isGenerateBridgePillars());
+        h.mixDouble(config.getBridgePierSpacingBlocks());
+        h.mixString(config.getBridgePierMaterial());
+        h.mixInt(config.getBridgePierStyle() != null ? config.getBridgePierStyle().ordinal() : -1);
+        h.mixInt(config.getBridgePierDiameterBlocks());
+        h.mixInt(config.getBridgePierOffsetBlocks());
+        h.mixBool(config.isIncludeBridgeGuardrail());
+        h.mixString(config.getBridgeGuardrailMaterial());
+        h.mixInt(config.getBridgeGuardrailHeightBlocks());
+        h.mixJson(config.getTunnelStyle());
+        h.mixBool(config.isIncludeShoulder());
+        h.mixInt(config.getShoulderWidth());
+        h.mixInt(config.getLaneCount());
+        h.mixInt(config.getDefaultLaneWidth());
         List<Integer> laneWidths = config.getLaneWidths();
         if (laneWidths != null) {
-            h = mix(h, laneWidths.size());
+            h.mixInt(laneWidths.size());
             for (Integer lw : laneWidths) {
-                h = mix(h, lw != null ? lw : -1);
+                h.mixInt(lw != null ? lw : -1);
             }
         }
-        h = mix(h, config.isIncludeBikeLane() ? 1 : 0);
-        h = mix(h, config.getBikeLaneWidth());
-        h = mix(h, config.isIncludeMedian() ? 1 : 0);
-        h = mix(h, config.getMedianWidth());
-        h = mix(h, config.getMedianHeight());
-        h = mix(h, config.isLaneDividers() ? 1 : 0);
-        h = mix(h, config.getCenterLineStyle() != null ? config.getCenterLineStyle().ordinal() : -1);
-        h = mix(h, config.isCenterLineSolid() ? 1 : 0);
-        h = mix(h, config.getMarkingMaterial());
-        h = mix(h, config.getStreetlightSpacing());
-        h = mix(h, config.isIncludeSlopeBatter() ? 1 : 0);
-        h = mix(h, config.getRoadsideEdgeMode() != null ? config.getRoadsideEdgeMode().ordinal() : -1);
-        h = mix(h, config.getSlopeBatterMaxRunBlocks());
-        h = mix(h, Double.doubleToLongBits(config.getPathSampleDistance()));
-        h = mix(h, Float.floatToIntBits(config.getFillSlopeRatio()));
-        h = mix(h, Float.floatToIntBits(config.getCutSlopeRatio()));
-        h = mix(h, config.getFillSlopeMaterial());
-        h = mix(h, config.getCutSlopeMaterial());
-        h = mix(h, config.getRetainingWallMaterial());
-        h = mix(h, Float.floatToIntBits(config.getDefaultCornerRadius()));
-        h = mix(h, Double.doubleToLongBits(config.getDefaultCrossingClearance()));
-        return h;
+        h.mixBool(config.isIncludeBikeLane());
+        h.mixInt(config.getBikeLaneWidth());
+        h.mixBool(config.isIncludeMedian());
+        h.mixInt(config.getMedianWidth());
+        h.mixInt(config.getMedianHeight());
+        h.mixBool(config.isLaneDividers());
+        h.mixInt(config.getCenterLineStyle() != null ? config.getCenterLineStyle().ordinal() : -1);
+        h.mixBool(config.isCenterLineSolid());
+        h.mixString(config.getMarkingMaterial());
+        h.mixInt(config.getStreetlightSpacing());
+        h.mixBool(config.isIncludeSlopeBatter());
+        h.mixInt(config.getRoadsideEdgeMode() != null ? config.getRoadsideEdgeMode().ordinal() : -1);
+        h.mixInt(config.getSlopeBatterMaxRunBlocks());
+        h.mixDouble(config.getPathSampleDistance());
+        h.mixFloat(config.getFillSlopeRatio());
+        h.mixFloat(config.getCutSlopeRatio());
+        h.mixString(config.getFillSlopeMaterial());
+        h.mixString(config.getCutSlopeMaterial());
+        h.mixString(config.getRetainingWallMaterial());
+        h.mixFloat(config.getDefaultCornerRadius());
+        h.mixDouble(config.getDefaultCrossingClearance());
+        return h.finish();
     }
 
-    private static long mixJson(long h, Object value) {
-        if (value == null) {
-            return mix(h, 0L);
-        }
-        String json = KEY_GSON.toJson(value);
-        return mix(h, json);
-    }
-
-    private static long coordinateProbeHash(ICoordinateService coordinates) {
+    private static Fingerprint128 coordinateProbeHash(ICoordinateService coordinates) {
         if (coordinates == null) {
-            return 0L;
+            return new Fingerprint128(0L, 0L);
         }
-        long h = 17L;
+        Hasher128 h = new Hasher128(97L);
         for (Vec2d probe : List.of(new Vec2d(0, 0), new Vec2d(100, 0), new Vec2d(0, 100))) {
             try {
                 Vec2d w = coordinates.canvasToMinecraftWorld(probe);
                 if (w != null) {
-                    h = mix(h, Double.doubleToLongBits(w.x));
-                    h = mix(h, Double.doubleToLongBits(w.y));
+                    h.mixDouble(w.x);
+                    h.mixDouble(w.y);
                 }
             } catch (RuntimeException ignored) {
-                h = mix(h, 1L);
+                h.mixLong(1L);
             }
         }
-        return h;
+        return h.finish();
     }
 
-    private static long mixPoints(long h, List<Vec2d> points) {
+    private static void mixPoints(Hasher128 h, List<Vec2d> points) {
         if (points == null) {
-            return mix(h, 0L);
+            h.mixInt(0);
+            return;
         }
-        h = mix(h, points.size());
+        h.mixInt(points.size());
         for (Vec2d p : points) {
             if (p != null) {
-                h = mix(h, Double.doubleToLongBits(p.x));
-                h = mix(h, Double.doubleToLongBits(p.y));
+                h.mixDouble(p.x);
+                h.mixDouble(p.y);
             }
         }
-        return h;
-    }
-
-    private static long mix(long h, long value) {
-        return 31L * h + value;
-    }
-
-    private static long mix(long h, String value) {
-        return 31L * h + (value != null ? value.hashCode() : 0);
     }
 }

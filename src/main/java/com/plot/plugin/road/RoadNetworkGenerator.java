@@ -425,8 +425,8 @@ public class RoadNetworkGenerator {
 
     private final RoadGenerator roadGenerator;
     private final RoadJunctionGenerator junctionGenerator;
-    /** Phase 2.6.3.3B (IGA01–IGA03): 实例级单边与局部路口增量生成缓存。 */
-    private final RoadIncrementalGenerationCache incrementalCache = new RoadIncrementalGenerationCache();
+    /** Phase 2.6.3.3B / 2.6.3.4: 实例级有界加权 LRU 增量生成缓存。 */
+    private RoadIncrementalGenerationCache incrementalCache = new RoadIncrementalGenerationCache();
 
     public RoadNetworkGenerator(RoadGenerator roadGenerator) {
         this.roadGenerator = roadGenerator;
@@ -435,6 +435,11 @@ public class RoadNetworkGenerator {
 
     public RoadIncrementalGenerationCache incrementalCache() {
         return incrementalCache;
+    }
+
+    /** MCA06: 供等价性测试注入小容量加权缓存（生产默认使用有界默认预算）。 */
+    void replaceIncrementalCacheForTest(RoadIncrementalGenerationCache cache) {
+        this.incrementalCache = cache != null ? cache : new RoadIncrementalGenerationCache();
     }
 
     public void clearIncrementalCache() {
@@ -560,6 +565,14 @@ public class RoadNetworkGenerator {
     public void preparePreviewSession(RoadNetworkPreviewSession session) {
         if (session == null || !session.isValid() || session.isPrepared()) {
             return;
+        }
+        // MCA04: 新会话启动前主动释放已确认永不再命中的旧地形世代/旧世界会话条目
+        if (incrementalCache.isEnabled()
+                && session.isTerrainSessionStillValid()
+                && !session.incrementalWorldSessionKey().isBlank()) {
+            incrementalCache.purgeStaleEntries(
+                session.incrementalWorldSessionKey(),
+                session.terrainEpoch());
         }
         long prepareStarted = System.nanoTime();
         long pStage = com.plot.plugin.road.pipeline.RoadEdgeStageProfiler.start();
@@ -713,7 +726,7 @@ public class RoadNetworkGenerator {
                     edgeOutcome = roadGenerator.generateEdgeOutcome(
                         generationNetwork, edge, start, end, session.terrain(), nodeElevations);
                     if (useIncrementalCache && edgeCacheKey != null && session.isTerrainSessionStillValid()) {
-                        incrementalCache.putEdge(edgeCacheKey, edgeOutcome);
+                        incrementalCache.putEdge(edgeCacheKey, edgeOutcome, worldSessionKey, sessionTerrainEpoch);
                     }
                 }
                 if (edgeCacheKey != null) {
@@ -802,7 +815,7 @@ public class RoadNetworkGenerator {
                             nodeElevations,
                             networkResult.getEdgeResults());
                     if (useIncrementalCache && junctionCacheKey != null && session.isTerrainSessionStillValid()) {
-                        incrementalCache.putJunction(junctionCacheKey, junctionBlocks);
+                        incrementalCache.putJunction(junctionCacheKey, junctionBlocks, worldSessionKey, sessionTerrainEpoch);
                     }
                 }
                 // 立交下层可能故意不铺广场（仅清障）；只要已写出校验清单就视为已生成，

@@ -204,6 +204,19 @@ public final class JunctionConstructionContext {
         return failClosed;
     }
 
+    /** MCA01: 轻量估算路口施工上下文的列规则与扫掠体素重量（O(edges) 极小开销）。 */
+    public int estimatedMemoryWeight() {
+        int w = rulesByColumn.size()
+            + protectedCavityColumns.size()
+            + approachCavityColumns.size()
+            + enclosedColumns.size()
+            + tunnelFamilyColumns.size();
+        for (Set<BlockPos> voxels : sampledApproachAirByEdgeId.values()) {
+            w += voxels.size();
+        }
+        return w;
+    }
+
     public String failClosedReason() {
         return failClosedReason;
     }

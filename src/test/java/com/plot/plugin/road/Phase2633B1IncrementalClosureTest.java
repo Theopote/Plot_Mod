@@ -41,6 +41,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -258,7 +259,7 @@ class Phase2633B1IncrementalClosureTest {
         RoadIncrementalGenerationCache cache = new RoadIncrementalGenerationCache();
         var key = new RoadIncrementalGenerationCache.EdgeCacheKey("edge-igb03", 12345L);
         cache.putEdge(key, EdgeGenerationResult.success(orig));
-        RoadGenerationResult fromCache = cache.getEdge(key).geometry();
+        RoadGenerationResult fromCache = Objects.requireNonNull(cache.getEdge(key)).geometry();
 
         for (RoadGenerationResult c : List.of(copy1, copy2, fromCache)) {
             assertEquals(orig.pathLength, c.pathLength);
@@ -295,7 +296,7 @@ class Phase2633B1IncrementalClosureTest {
         fromCache.expectedTunnelCavityOwners.get(p2).add("corrupted-owner");
         fromCache.portalFoundCount = 999;
 
-        RoadGenerationResult secondHit = cache.getEdge(key).geometry();
+        RoadGenerationResult secondHit = Objects.requireNonNull(cache.getEdge(key)).geometry();
         assertEquals(orig.placementRecords, secondHit.placementRecords);
         assertEquals(List.of(RoadConstructionType.TUNNEL), secondHit.constructionTypes);
         assertEquals(orig.expectedTunnelCavity, secondHit.expectedTunnelCavity);
