@@ -88,6 +88,14 @@ public final class RoadPlanGeometry {
         if (network == null || road == null) {
             return 0.0;
         }
+        var cache = com.plot.plugin.road.station.RoadStationingReadCache.activeFor(network);
+        if (cache != null && road.getId() != null) {
+            return cache.instanceLength(road.getId(), () -> computeInstanceLength(network, road));
+        }
+        return computeInstanceLength(network, road);
+    }
+
+    private static double computeInstanceLength(RoadNetwork network, Road road) {
         double total = 0.0;
         for (OrientedRoadSegment segment : RoadStationing.orientedSegments(network, road)) {
             total += segment.length();
@@ -407,6 +415,24 @@ public final class RoadPlanGeometry {
         if (road == null) {
             return List.of();
         }
+        double effectiveSpacing = sampleSpacingMeters > STATION_EPSILON
+            ? sampleSpacingMeters
+            : HorizontalAlignmentCenterlineMaterializer.DEFAULT_SAMPLE_SPACING_METERS;
+        var cache = com.plot.plugin.road.station.RoadStationingReadCache.activeFor(network);
+        if (cache != null && edge.getId() != null) {
+            return cache.edgeCenterlineSamples(
+                edge.getId(),
+                effectiveSpacing,
+                () -> computeEdgeCenterlineSamples(network, road, edge, effectiveSpacing));
+        }
+        return computeEdgeCenterlineSamples(network, road, edge, effectiveSpacing);
+    }
+
+    private static List<PlanCenterlineSample> computeEdgeCenterlineSamples(
+            RoadNetwork network,
+            Road road,
+            RoadEdge edge,
+            double sampleSpacingMeters) {
         // Prefer physical HA-native sampling when design alignment is present (does not require
         // a reliable domain map for equal-length materialization ranges).
         if (hasDesignAlignment(network, road)) {

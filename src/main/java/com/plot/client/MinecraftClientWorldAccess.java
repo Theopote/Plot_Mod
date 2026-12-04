@@ -17,8 +17,17 @@ import java.util.function.Consumer;
  */
 public final class MinecraftClientWorldAccess implements IClientWorldAccess {
     public static final MinecraftClientWorldAccess INSTANCE = new MinecraftClientWorldAccess();
+    /** TCC03: 客户端连接/断开/重连世代，统一地形预取、纵断面与建造预览的世界会话身份。 */
+    private static final java.util.concurrent.atomic.AtomicLong CONNECTION_EPOCH =
+        new java.util.concurrent.atomic.AtomicLong(1L);
 
     private MinecraftClientWorldAccess() {
+    }
+
+    /** TCC03: 客户端加入或断开服务器/本地世界时调用，递增连接世代并重置走廊地形预取。 */
+    public static void onClientConnectionBoundary() {
+        CONNECTION_EPOCH.incrementAndGet();
+        com.plot.plugin.road.terrain.RoadCorridorTerrainPrefetch.notifyWorldSessionReset();
     }
 
     @Override
@@ -39,18 +48,19 @@ public final class MinecraftClientWorldAccess implements IClientWorldAccess {
             return dimension;
         }
         MinecraftServer integrated = client.getServer();
+        String suffix = "#c" + CONNECTION_EPOCH.get();
         if (integrated != null && integrated.getSaveProperties() != null) {
             String levelName = integrated.getSaveProperties().getLevelName();
             if (levelName == null || levelName.isBlank()) {
                 levelName = "unnamed";
             }
-            return dimension + "|save:" + levelName;
+            return dimension + "|save:" + levelName + suffix;
         }
         ServerInfo remote = client.getCurrentServerEntry();
         if (remote != null && remote.address != null && !remote.address.isBlank()) {
-            return dimension + "|remote:" + remote.address;
+            return dimension + "|remote:" + remote.address + suffix;
         }
-        return dimension;
+        return dimension + suffix;
     }
 
     @Override

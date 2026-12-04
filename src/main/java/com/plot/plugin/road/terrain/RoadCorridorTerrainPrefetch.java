@@ -64,9 +64,12 @@ public final class RoadCorridorTerrainPrefetch {
     private static Set<Long> lastPrefetchChunkKeys = Set.of();
     /** 当前预取 / 足迹所属维度 ID（如 {@code minecraft:overworld}）；跨维破坏不得误伤。 */
     private static String activeWorldKeyId;
-    /** TCB01: 完整预览施工依赖区块集合（独立于 Level-1 预取缓存，覆盖多人服/24k截断/外侧边坡/桥墩/隧道）。 */
+    /** TCB01: 已完成完整预览的施工依赖区块集合（独立于 Level-1 预取缓存）。 */
     private static Set<Long> previewConstructionChunkKeys = Set.of();
     private static String previewConstructionWorldKeyId;
+    /** TCC02: 在途预览任务的保守施工依赖区块集合（预览开始即注册，与已完成预览所有权分离）。 */
+    private static Set<Long> inflightPreviewConstructionChunkKeys = Set.of();
+    private static String inflightPreviewConstructionWorldKeyId;
     private static volatile IClientWorldAccess clientWorldAccess = IClientWorldAccess.unavailable();
 
     // TCA04 / Section 9 性能与失效遥测计数（轻量只读快照，不引入用户配置）
@@ -83,29 +86,30 @@ public final class RoadCorridorTerrainPrefetch {
         clientWorldAccess = access != null ? access : IClientWorldAccess.unavailable();
     }
 
-    /**
-     * TCB05: 当前世界会话标识（维度+存档名/服务器地址+重连序号）；
-     * 无法获取有效世界身份时返回空串，消费侧一律失败关闭拒绝跨会话复用。
-     */
+    /** TCC03: 为任意原始世界会话键附加统一的会话重置序号（供 RoadPreviewManager 与预取共用）。 */
+    public static String unifiedWorldSessionKey(String rawSessionKey) {
+        if (rawSessionKey == null || rawSessionKey.isBlank()) {
+            return "";
+        }
+        return rawSessionKey + "#s" + WORLD_SESSION_NONCE.get();
+    }
+
     static String currentWorldSessionKey() {
         try {
-            String key = clientWorldAccess.worldSessionKey();
-            if (key == null || key.isBlank()) {
-                return "";
-            }
-            return key + "#s" + WORLD_SESSION_NONCE.get();
+            return unifiedWorldSessionKey(clientWorldAccess.worldSessionKey());
         } catch (RuntimeException e) {
             return "";
         }
     }
 
-    /** TCB05: 断开重连、切项目或插件卸载时递增会话序号并清空预取与依赖状态。 */
+    /** TCB05/TCC03: 断开重连、切项目或插件卸载时递增会话序号与地形世代并清空预取与依赖状态。 */
     public static void notifyWorldSessionReset() {
         WORLD_SESSION_NONCE.incrementAndGet();
+        WORLD_TERRAIN_EPOCH.incrementAndGet();
         clear();
     }
 
-    /** TCB01: 注册当前完整预览的保守施工依赖区块集合（独立于地表预取覆盖）。 */
+    /** TCB01: 注册当前已完成完整预览的保守施工依赖区块集合（独立于地表预取覆盖）。 */
     public static void registerPreviewConstructionChunks(String worldKeyId, Set<Long> chunkKeys) {
         synchronized (LOCK) {
             previewConstructionWorldKeyId = worldKeyId;
@@ -115,11 +119,66 @@ public final class RoadCorridorTerrainPrefetch {
         }
     }
 
-    /** TCB01: 清空完整预览的施工依赖区块集合。 */
+    /** TCB01: 清空已完成完整预览的施工依赖区块集合。 */
     public static void clearPreviewConstructionChunks() {
         synchronized (LOCK) {
             previewConstructionChunkKeys = Set.of();
             previewConstructionWorldKeyId = null;
+        }
+    }
+
+    /** TCC02: 预览任务开始时立即注册保守在途施工依赖区块集合。 */
+    public static void registerInflightPreviewConstructionChunks(String worldKeyId, Set<Long> chunkKeys) {
+        synchronized (LOCK) {
+            inflightPreviewConstructionWorldKeyId = worldKeyId;
+            inflightPreviewConstructionChunkKeys = chunkKeys != null && !chunkKeys.isEmpty()
+                ? Set.copyOf(chunkKeys)
+                : Set.of();
+        }
+    }
+
+    /** TCC02: 清空在途预览任务的施工依赖区块集合。 */
+    public static void clearInflightPreviewConstructionChunks() {
+        synchronized (LOCK) {
+            inflightPreviewConstructionChunkKeys = Set.of();
+            inflightPreviewConstructionWorldKeyId = null;
+        }
+    }
+
+    /** TCC02: 快速由路网节点与边控制点计算带保守边距的在途依赖区块集合（O(V+E)，不依赖预取）。 */
+    public static Set<Long> computeConservativeNetworkChunkFootprint(
+            RoadNetwork network, ICoordinateService coordinates, int chunkMargin) {
+        if (network == null) {
+            return Set.of();
+        }
+        int margin = Math.max(0, chunkMargin);
+        LinkedHashSet<Long> chunks = new LinkedHashSet<>();
+        for (RoadNode node : network.getNodes().values()) {
+            if (node != null && node.getPosition() != null) {
+                BlockPos bp = WorldCoordinateUtils.canvasToBlockXZ(node.getPosition(), coordinates);
+                addChunkWithMargin(chunks, bp.getX() >> 4, bp.getZ() >> 4, margin);
+            }
+        }
+        for (RoadEdge edge : network.getEdges().values()) {
+            if (edge == null || edge.getCenterlinePoints() == null) {
+                continue;
+            }
+            for (Vec2d pt : edge.getCenterlinePoints()) {
+                if (pt != null) {
+                    BlockPos bp = WorldCoordinateUtils.canvasToBlockXZ(pt, coordinates);
+                    addChunkWithMargin(chunks, bp.getX() >> 4, bp.getZ() >> 4, margin);
+                }
+            }
+        }
+        return Set.copyOf(chunks);
+    }
+
+    private static void addChunkWithMargin(Set<Long> chunks, int cx, int cz, int margin) {
+        for (int dx = -margin; dx <= margin; dx++) {
+            for (int dz = -margin; dz <= margin; dz++) {
+                chunks.add((((long) (cx + dx)) & 0xffffffffL)
+                    | ((((long) (cz + dz)) & 0xffffffffL) << 32));
+            }
         }
     }
 
@@ -332,8 +391,11 @@ public final class RoadCorridorTerrainPrefetch {
             boolean hitPreviewConstruction = !previewConstructionChunkKeys.isEmpty()
                 && worldKeyMatches(worldKeyId, previewConstructionWorldKeyId)
                 && previewConstructionChunkKeys.contains(chunkKey);
+            boolean hitInflightPreviewConstruction = !inflightPreviewConstructionChunkKeys.isEmpty()
+                && worldKeyMatches(worldKeyId, inflightPreviewConstructionWorldKeyId)
+                && inflightPreviewConstructionChunkKeys.contains(chunkKey);
 
-            if (hitCache || hitInflight || hitPreviewConstruction) {
+            if (hitCache || hitInflight || hitPreviewConstruction || hitInflightPreviewConstruction) {
                 long newEpoch = WORLD_TERRAIN_EPOCH.incrementAndGet();
                 if (hitCache) {
                     evicted = cache.builder.removeColumnsInChunk(chunkKey);
@@ -356,16 +418,16 @@ public final class RoadCorridorTerrainPrefetch {
                     LOCAL_INVALIDATION_COUNT.incrementAndGet();
                     LAST_LOCAL_EVICTED_COLUMNS.set(evicted);
                     handledLocally = true;
-                } else if (hitPreviewConstruction && cache != null
+                } else if ((hitPreviewConstruction || hitInflightPreviewConstruction) && cache != null
                         && worldKeyMatches(worldKeyId, cache.worldKeyId)) {
-                    // TCB01: 命中完整预览施工依赖但未命中 Level-1 预取块时，推进 cache.epoch 保持无关预取列可用
+                    // TCB01/TCC02: 命中施工依赖但未命中 Level-1 预取块时，推进 cache.epoch 保持无关预取列可用
                     cache.epoch = newEpoch;
                 }
                 if (hitInflight) {
                     inflight.dirtyChunks.add(chunkKey);
                     handledLocally = true;
                 }
-                if (hitPreviewConstruction) {
+                if (hitPreviewConstruction || hitInflightPreviewConstruction) {
                     LOCAL_INVALIDATION_COUNT.incrementAndGet();
                     handledLocally = true;
                 }
@@ -440,10 +502,9 @@ public final class RoadCorridorTerrainPrefetch {
         String baseKey = baseFingerprint(network, clientWorld, config, coordinates, sessionKey);
         CacheEntry hit = takeReadyEntry(baseKey, sessionKey);
         if (hit == null) {
-            synchronized (LOCK) {
-                ensureInflightLocked(
-                    baseKey, sessionKey, network, clientWorld, coordinates, config, unitsEstimator);
-            }
+            // LRA03: 在全局地形缓存锁外收集采样列，提交任务前重新校验会话与地形世代
+            startInflightOutsideLock(
+                baseKey, sessionKey, network, clientWorld, coordinates, config, unitsEstimator);
             return clientSampler;
         }
         // TCB02: 原子读取不可变快照，无锁构造采样器，不与局部驱逐竞争
@@ -599,6 +660,8 @@ public final class RoadCorridorTerrainPrefetch {
             activeWorldKeyId = null;
             previewConstructionChunkKeys = Set.of();
             previewConstructionWorldKeyId = null;
+            inflightPreviewConstructionChunkKeys = Set.of();
+            inflightPreviewConstructionWorldKeyId = null;
         }
     }
 
@@ -647,11 +710,29 @@ public final class RoadCorridorTerrainPrefetch {
             ICoordinateService coordinates,
             RoadSystemConfig config,
             RoadGeometrySampler.CanvasUnitsPerBlockEstimator unitsEstimator) {
-        Set<Long> seen = new LinkedHashSet<>();
-        List<BlockPos> columns = new ArrayList<>();
         if (network == null || config == null) {
             return ColumnCollectResult.empty();
         }
+        // LRA03: 若调用方未激活会话缓存，建立短生命周期只读局部作用域避免单条长路重复 O(N^2) 扫描
+        var localScope = com.plot.plugin.road.station.RoadStationingReadCache.activeFor(network) == null
+            ? new com.plot.plugin.road.station.RoadStationingReadCache(network).activate()
+            : null;
+        try {
+            return collectProfileSampleColumnsInternal(network, coordinates, config, unitsEstimator);
+        } finally {
+            if (localScope != null) {
+                localScope.close();
+            }
+        }
+    }
+
+    private static ColumnCollectResult collectProfileSampleColumnsInternal(
+            RoadNetwork network,
+            ICoordinateService coordinates,
+            RoadSystemConfig config,
+            RoadGeometrySampler.CanvasUnitsPerBlockEstimator unitsEstimator) {
+        Set<Long> seen = new LinkedHashSet<>();
+        List<BlockPos> columns = new ArrayList<>();
         RoadGeometrySampler.CanvasUnitsPerBlockEstimator estimator = unitsEstimator != null
             ? unitsEstimator
             : (path, segs) -> 1.0;
@@ -754,30 +835,39 @@ public final class RoadCorridorTerrainPrefetch {
         }
         hash = 31L * hash + coordinateProbeHash(coordinates);
         if (network != null) {
-            hash = 31L * hash + network.getEdges().size();
-            hash = 31L * hash + network.getNodes().size();
-            List<RoadEdge> edges = new ArrayList<>(network.getEdges().values());
-            edges.sort(Comparator.comparing(e -> e != null && e.getId() != null ? e.getId() : ""));
-            for (RoadEdge edge : edges) {
-                if (edge == null) {
-                    continue;
+            var localScope = com.plot.plugin.road.station.RoadStationingReadCache.activeFor(network) == null
+                ? new com.plot.plugin.road.station.RoadStationingReadCache(network).activate()
+                : null;
+            try {
+                hash = 31L * hash + network.getEdges().size();
+                hash = 31L * hash + network.getNodes().size();
+                List<RoadEdge> edges = new ArrayList<>(network.getEdges().values());
+                edges.sort(Comparator.comparing(e -> e != null && e.getId() != null ? e.getId() : ""));
+                for (RoadEdge edge : edges) {
+                    if (edge == null) {
+                        continue;
+                    }
+                    hash = 31L * hash + edge.getId().hashCode();
+                    if (config != null) {
+                        hash = 31L * hash + RoadModelUtils.getEffectiveWidth(network, edge, config);
+                    }
+                    hash = mixCenterline(hash, RoadPlanGeometry.resolveEdgeCenterline(network, edge));
+                    hash = mixCenterline(hash, edge.getCenterlinePoints());
                 }
-                hash = 31L * hash + edge.getId().hashCode();
-                if (config != null) {
-                    hash = 31L * hash + RoadModelUtils.getEffectiveWidth(network, edge, config);
+                List<RoadNode> nodes = new ArrayList<>(network.getNodes().values());
+                nodes.sort(Comparator.comparing(n -> n != null && n.getId() != null ? n.getId() : ""));
+                for (RoadNode node : nodes) {
+                    if (node == null || node.getPosition() == null) {
+                        continue;
+                    }
+                    hash = 31L * hash + node.getId().hashCode();
+                    hash = 31L * hash + Double.hashCode(node.getPosition().x);
+                    hash = 31L * hash + Double.hashCode(node.getPosition().y);
                 }
-                hash = mixCenterline(hash, RoadPlanGeometry.resolveEdgeCenterline(network, edge));
-                hash = mixCenterline(hash, edge.getCenterlinePoints());
-            }
-            List<RoadNode> nodes = new ArrayList<>(network.getNodes().values());
-            nodes.sort(Comparator.comparing(n -> n != null && n.getId() != null ? n.getId() : ""));
-            for (RoadNode node : nodes) {
-                if (node == null || node.getPosition() == null) {
-                    continue;
+            } finally {
+                if (localScope != null) {
+                    localScope.close();
                 }
-                hash = 31L * hash + node.getId().hashCode();
-                hash = 31L * hash + Double.hashCode(node.getPosition().x);
-                hash = 31L * hash + Double.hashCode(node.getPosition().y);
             }
         }
         return session + "|" + worldKey + "#" + Long.toHexString(hash);
@@ -880,7 +970,11 @@ public final class RoadCorridorTerrainPrefetch {
         return new Vec2d(-unit.y, unit.x);
     }
 
-    private static void ensureInflightLocked(
+    /**
+     * LRA03: 在全局锁外执行采样列收集，提交任务前重新校验世界会话、地形世代与在途任务，
+     * 避免大路网几何收集阻塞服务端方块变更回调。
+     */
+    private static void startInflightOutsideLock(
             String baseKey,
             String sessionKey,
             RoadNetwork network,
@@ -888,15 +982,18 @@ public final class RoadCorridorTerrainPrefetch {
             ICoordinateService coordinates,
             RoadSystemConfig config,
             RoadGeometrySampler.CanvasUnitsPerBlockEstimator unitsEstimator) {
-        if (inflight != null && !inflight.completed
-                && baseKey.equals(inflight.baseKey)
-                && sessionKey.equals(inflight.worldSessionKey)
-                && !inflight.dirtyRepair) {
+        if (sessionKey == null || sessionKey.isBlank()) {
             return;
         }
-        if (inflight != null && !inflight.completed) {
-            inflight.cancelled = true;
-            STALE_DISCARD_COUNT.incrementAndGet();
+        long startEpoch;
+        synchronized (LOCK) {
+            if (inflight != null && !inflight.completed
+                    && baseKey.equals(inflight.baseKey)
+                    && sessionKey.equals(inflight.worldSessionKey)
+                    && !inflight.dirtyRepair) {
+                return;
+            }
+            startEpoch = WORLD_TERRAIN_EPOCH.get();
         }
 
         long collectStart = System.nanoTime();
@@ -911,25 +1008,47 @@ public final class RoadCorridorTerrainPrefetch {
         String worldKeyId = worldKey != null && worldKey.getValue() != null
             ? worldKey.getValue().toString()
             : null;
-        InflightJob job = new InflightJob(
-            baseKey,
-            sessionKey,
-            worldKeyId,
-            collected.columns(),
-            collected.columns().size(),
-            collected.truncated(),
-            false);
-        inflight = job;
-        activeWorldKeyId = worldKeyId;
-        rememberFootprintLocked(job);
+        InflightJob job;
+        synchronized (LOCK) {
+            // 锁外收集期间若世界会话或地形世代已变，或已有同键任务在途，丢弃本次提交
+            if (!sessionKey.equals(currentWorldSessionKey()) || startEpoch != WORLD_TERRAIN_EPOCH.get()) {
+                STALE_DISCARD_COUNT.incrementAndGet();
+                return;
+            }
+            if (inflight != null && !inflight.completed
+                    && baseKey.equals(inflight.baseKey)
+                    && sessionKey.equals(inflight.worldSessionKey)
+                    && !inflight.dirtyRepair) {
+                return;
+            }
+            if (inflight != null && !inflight.completed) {
+                inflight.cancelled = true;
+                STALE_DISCARD_COUNT.incrementAndGet();
+            }
+            job = new InflightJob(
+                baseKey,
+                sessionKey,
+                worldKeyId,
+                collected.columns(),
+                collected.columns().size(),
+                collected.truncated(),
+                false);
+            inflight = job;
+            activeWorldKeyId = worldKeyId;
+            rememberFootprintLocked(job);
+        }
+
+        InflightJob scheduledJob = job;
         boolean scheduled = clientWorldAccess.runOnIntegratedServer(scheduler ->
-            runBatch(scheduler, worldKey, job, 0, 0));
+            runBatch(scheduler, worldKey, scheduledJob, 0, 0));
         if (!scheduled) {
-            if (inflight == job) {
-                inflight = null;
-                activeWorldKeyId = null;
-                lastPrefetchColumnKeys = Set.of();
-                lastPrefetchChunkKeys = Set.of();
+            synchronized (LOCK) {
+                if (inflight == scheduledJob) {
+                    inflight = null;
+                    activeWorldKeyId = null;
+                    lastPrefetchColumnKeys = Set.of();
+                    lastPrefetchChunkKeys = Set.of();
+                }
             }
             LOGGER.debug("无集成服，跳过走廊地形预取");
             return;

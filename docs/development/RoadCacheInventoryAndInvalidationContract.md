@@ -166,4 +166,36 @@
 - **TCB04（预览状态统一）**：`isFullProfileChartCurrent`、`tickGhostProjection` 与 `RoadNetworkPreviewJob.tick()`（含 `PROJECTING` 阶段）统一校验 `worldTerrainEpoch` 与 `worldSessionKey`；旧任务失败/取消回调通过 `if (previewJob != job) return;` 严格防止覆盖新任务状态。
 - **TCB05（空会话失败关闭与重连隔离）**：`currentWorldSessionKey()` 为空串时 `takeReadyEntry`/`promoteCompletedJobLocked` 一律失败关闭；`notifyWorldSessionReset()` 递增 `WORLD_SESSION_NONCE`（挂入 `RoadSystemPlugin` 切项目与 `onDisable`），防止同服务器同维度重连误复用旧缓存。
 
+---
+
+## 七、Phase 2.6.3.3A：TCC01–TCC04 收尾与超长道路首次生成优化实测（LRA01–LRA04）
+
+### 7.1 核心改造
+
+- **TCC01**：`RoadPreviewManager.resolveCurrentWorldDimensionId(World)` 直接读取 `World.getRegistryKey()`；无 `World` 离线回退按真实生产格式 `minecraft:overworld|save:WorldName` / `minecraft:overworld|remote:host` 提取首个 `|` 之前部分。
+- **TCC02**：`RoadCorridorTerrainPrefetch` 独立维护 `inflightPreviewConstructionChunkKeys`；`startNetworkPreview` 与同步 `calculateNetworkPreview` 均在生成开始时捕获 `startEpoch`/`startWorldKey` 并注册保守在途施工依赖区块，发布前二次核验。
+- **TCC03**：`PlotClient` 注册 `ClientPlayConnectionEvents.JOIN` / `DISCONNECT` → `MinecraftClientWorldAccess.onClientConnectionBoundary()`（递增 `CONNECTION_EPOCH` 并触发 `notifyWorldSessionReset()` 同时递增 `WORLD_TERRAIN_EPOCH`）；`RoadPreviewManager` 与 `RoadCorridorTerrainPrefetch` 共享统一 `unifiedWorldSessionKey(...)`。
+- **TCC04**：`evaluateTerrainResampleDecision` 新增 `unaffectedSurfaceChanged` 参数，混合变更（已确认局部修改 + 未受影响区域未知地表变化）保守回退 `FORCE_FULL_RESAMPLE`；明确普通方块放置、外部指令与远程世界修改仍依赖探针与显式重算兜底。
+- **LRA01**：`RoadStationingReadCache.segmentsForEdge()` 为每条 Road 仅构建一次 `Map<String, List<OrientedRoadSegment>>`（保留全部 LOOP traversal slice 与反向存储顺序），将 `RoadStationing.orientedSegmentsForEdge` 由 $O(E_{\text{road}})$ 降为 $O(1)$；`RoadStationing.resolve()` 改为二分查找 $O(\log E_{\text{road}})$。
+- **LRA02**：`RoadStationingReadCache` 新增 `instanceLength(roadId)`（消除 `stationAt -> isValid -> canonicalLength` 的每次 $O(E_{\text{road}})$ 求和）与 `edgeCenterlineSamples(edgeId, spacingBits)`（按采样间距精确区分，不混用不同精度）。
+- **LRA03**：`RoadCorridorTerrainPrefetch.collectProfileSampleColumns`、`baseFingerprint` 与 `RoadWorldTerrainProbe` 在无外层会话缓存时建立短生命周期只读局部 `RoadStationingReadCache` 作用域；`resolve()` 将列收集移出全局 `LOCK`，提交任务前重新校验会话身份与 `WORLD_TERRAIN_EPOCH`。
+
+### 7.2 LRA04 前后实测对照（同环境 Run 2 稳定态）
+
+| 指标 | 优化前 (6a18569) | 优化后 (Phase 2.6.3.3A) | 变化 / 加速比 |
+|---|---:|---:|---:|
+| `N04_1ROAD_2500` 完整首次生成 | 6,341.65 ms | **894.14 ms** | **7.09×** |
+| `N05_1ROAD_5000` 完整首次生成 | 25,426.64 ms | **2,276.61 ms** | **11.17×** |
+| `N05_1ROAD_5000` `edgeGenMs` | 23,060.55 ms | **1,212.49 ms** | **19.02×** |
+| `N05_1ROAD_5000` `cross-section` | 13,023.85 ms | **112.96 ms** | **115.3×** |
+| `N05_1ROAD_5000` `corridor-plan` | 7,147.58 ms | **353.05 ms** | **20.2×** |
+| `N05_1ROAD_5000` `04_profile_solve` | 1,811.98 ms | **582.03 ms** | **3.11×** |
+| `N05_CHAIN_5000` 地形预取列收集 | 8,550.71 ms | **8.58 ms** | **996.6×** |
+| `G02_GRID_10x10` 地形预取列收集 | 87.08 ms | **9.42 ms** | **9.24×** |
+| `G03_GRID_20x20` 地形预取列收集 | 33.98 ms | **12.49 ms** | **2.72×** |
+| `N04 → N05` `cross-section` 增长倍数 | 4.91× | **2.14×** | 接近严格线性 |
+| `N04 → N05` `corridor-plan` 增长倍数 | 4.36× | **2.03×** | 严格线性 |
+| `N05_1ROAD_5000` vs `N05_5000ROADS` | 25.43 s vs 7.54 s | **2.28 s vs 4.01 s** | 单长路已按方块比例反超 |
+
+
 

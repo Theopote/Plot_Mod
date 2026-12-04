@@ -71,10 +71,28 @@ class Phase26321TerrainCacheClosureTest {
 
     @Test
     void tcb01PreviewConstructionDependencyInvalidatesWithoutPrefetchCacheAndBeyondTruncation() throws Exception {
-        AtomicReference<String> worldKey = new AtomicReference<>("mp-server|minecraft:overworld");
+        // TCC01: Use REAL production MinecraftClientWorldAccess.worldSessionKey() formats!
+        assertEquals("minecraft:overworld",
+            RoadPreviewManager.extractWorldDimensionKey("minecraft:overworld|save:MyWorld#c1#s1"));
+        assertEquals("minecraft:the_nether",
+            RoadPreviewManager.extractWorldDimensionKey("minecraft:the_nether|remote:play.example.com:25565#c2"));
+
+        AtomicReference<String> worldKey = new AtomicReference<>("minecraft:overworld|remote:mp.example.com");
         RoadPreviewManager manager = new RoadPreviewManager(
             new RoadProjectStatus(), PluginContext.from(ApplicationContext.getInstance()));
         manager.setWorldKeyLookup(worldKey::get);
+
+        // TCC02: In-flight construction dependency registered at preview START invalidates even before applyPreviewResult
+        RoadNetwork inflightNet = buildComplexJunctionNetwork();
+        RoadCorridorTerrainPrefetch.registerInflightPreviewConstructionChunks(
+            "minecraft:overworld",
+            RoadCorridorTerrainPrefetch.computeConservativeNetworkChunkFootprint(
+                inflightNet, IdentityCoordinateService.INSTANCE, 1));
+        long epochBeforeInflightHit = RoadCorridorTerrainPrefetch.worldTerrainEpoch();
+        assertTrue(RoadCorridorTerrainPrefetch.notifyWorldBlockChanged("minecraft:overworld", new BlockPos(0, 64, 0)),
+            "In-flight construction dependency must trigger terrain epoch advance even before preview completes");
+        assertTrue(RoadCorridorTerrainPrefetch.worldTerrainEpoch() > epochBeforeInflightHit);
+        RoadCorridorTerrainPrefetch.clearInflightPreviewConstructionChunks();
 
         // Apply a preview with placements at chunk (0,0) and chunk (10,0) — NO Level-1 prefetch cache at all!
         RoadGenerationResult agg = new RoadGenerationResult(200);
@@ -196,6 +214,12 @@ class Phase26321TerrainCacheClosureTest {
         assertEquals(RoadPreviewManager.TerrainResampleDecision.FORCE_FULL_RESAMPLE,
             manager.evaluateTerrainResampleDecision(101L, 400L, true),
             "Unknown-source surface change must conservatively force full resample");
+
+        // 4) TCC04: Mixed terrain edit (confirmed local block break + unknown change in unaffected chunks) -> FORCE_FULL_RESAMPLE!
+        assertTrue(RoadCorridorTerrainPrefetch.notifyWorldBlockChanged("minecraft:overworld", new BlockPos(10, 64, 10)));
+        assertEquals(RoadPreviewManager.TerrainResampleDecision.FORCE_FULL_RESAMPLE,
+            manager.evaluateTerrainResampleDecision(101L, 401L, true, true),
+            "Mixed local + unaffected-area change must conservatively force full resample");
     }
 
     // =========================================================================
@@ -261,9 +285,13 @@ class Phase26321TerrainCacheClosureTest {
         assertNotNull(fpBeforeDisconnect);
 
         long epochBeforeReset = RoadCorridorTerrainPrefetch.worldTerrainEpoch();
-        // Simulate disconnect & reconnect to the exact same server & dimension!
+        // TCC03: Simulate disconnect & reconnect to the exact same server & dimension!
+        String unifiedBefore = RoadCorridorTerrainPrefetch.unifiedWorldSessionKey(serverSession.get());
         RoadCorridorTerrainPrefetch.notifyWorldSessionReset();
-        assertEquals(epochBeforeReset, RoadCorridorTerrainPrefetch.worldTerrainEpoch());
+        String unifiedAfter = RoadCorridorTerrainPrefetch.unifiedWorldSessionKey(serverSession.get());
+        assertNotEquals(unifiedBefore, unifiedAfter, "Session reset must change unified session key");
+        assertTrue(RoadCorridorTerrainPrefetch.worldTerrainEpoch() > epochBeforeReset,
+            "TCC03: World session reset must also advance worldTerrainEpoch to invalidate previews");
         assertFalse(RoadCorridorTerrainPrefetch.isPrefetchPending());
     }
 

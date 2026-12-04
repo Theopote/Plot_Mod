@@ -341,6 +341,10 @@ public final class RoadStationing {
         if (edgeId == null || edgeId.isBlank()) {
             return List.of();
         }
+        var cache = RoadStationingReadCache.activeFor(network);
+        if (cache != null && road != null && road.getId() != null) {
+            return cache.segmentsForEdge(road.getId(), edgeId, () -> orientedSegments(network, road));
+        }
         List<OrientedRoadSegment> matches = new ArrayList<>();
         for (OrientedRoadSegment segment : orientedSegments(network, road)) {
             if (segment.edgeId().equals(edgeId)) {
@@ -697,18 +701,26 @@ public final class RoadStationing {
 
         double instanceChainage = toInstanceChainage(network, road, chainageMeters);
         List<OrientedRoadSegment> segments = orientedSegments(network, road);
-        for (int i = 0; i < segments.size(); i++) {
-            OrientedRoadSegment segment = segments.get(i);
-            boolean isLast = i == segments.size() - 1;
-            if (instanceChainage < segment.endStation() - STATION_EPSILON || isLast) {
-                OptionalDouble geometryLocal = segment.geometryLocalAtRoadStation(instanceChainage);
-                if (geometryLocal.isEmpty()) {
-                    return Optional.empty();
-                }
-                return Optional.of(new SegmentStation(segment.edgeId(), geometryLocal.getAsDouble()));
+        if (segments.isEmpty()) {
+            return Optional.empty();
+        }
+        // Binary search on monotonically increasing endStation() (O(log N) instead of O(N))
+        int lo = 0;
+        int hi = segments.size() - 1;
+        while (lo < hi) {
+            int mid = (lo + hi) >>> 1;
+            if (instanceChainage < segments.get(mid).endStation() - STATION_EPSILON) {
+                hi = mid;
+            } else {
+                lo = mid + 1;
             }
         }
-        return Optional.empty();
+        OrientedRoadSegment segment = segments.get(lo);
+        OptionalDouble geometryLocal = segment.geometryLocalAtRoadStation(instanceChainage);
+        if (geometryLocal.isEmpty()) {
+            return Optional.empty();
+        }
+        return Optional.of(new SegmentStation(segment.edgeId(), geometryLocal.getAsDouble()));
     }
 
     public static String format(double chainageMeters, RoadStationFormat format) {

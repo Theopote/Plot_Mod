@@ -34,30 +34,39 @@ public final class RoadWorldTerrainProbe {
         if (network == null) {
             return 0L;
         }
-        long hash = 17L;
-        hash = 31L * hash + network.getEdges().size();
-        hash = 31L * hash + network.getNodes().size();
-        List<RoadEdge> edges = new ArrayList<>(network.getEdges().values());
-        edges.sort(Comparator.comparing(e -> e != null && e.getId() != null ? e.getId() : ""));
-        for (RoadEdge edge : edges) {
-            if (edge == null) {
-                continue;
+        var localScope = com.plot.plugin.road.station.RoadStationingReadCache.activeFor(network) == null
+            ? new com.plot.plugin.road.station.RoadStationingReadCache(network).activate()
+            : null;
+        try {
+            long hash = 17L;
+            hash = 31L * hash + network.getEdges().size();
+            hash = 31L * hash + network.getNodes().size();
+            List<RoadEdge> edges = new ArrayList<>(network.getEdges().values());
+            edges.sort(Comparator.comparing(e -> e != null && e.getId() != null ? e.getId() : ""));
+            for (RoadEdge edge : edges) {
+                if (edge == null) {
+                    continue;
+                }
+                hash = 31L * hash + edge.getId().hashCode();
+                hash = mixPoints(hash, RoadPlanGeometry.resolveEdgeCenterline(network, edge));
+                hash = mixPoints(hash, edge.getCenterlinePoints());
             }
-            hash = 31L * hash + edge.getId().hashCode();
-            hash = mixPoints(hash, RoadPlanGeometry.resolveEdgeCenterline(network, edge));
-            hash = mixPoints(hash, edge.getCenterlinePoints());
-        }
-        List<RoadNode> nodes = new ArrayList<>(network.getNodes().values());
-        nodes.sort(Comparator.comparing(n -> n != null && n.getId() != null ? n.getId() : ""));
-        for (RoadNode node : nodes) {
-            if (node == null || node.getPosition() == null) {
-                continue;
+            List<RoadNode> nodes = new ArrayList<>(network.getNodes().values());
+            nodes.sort(Comparator.comparing(n -> n != null && n.getId() != null ? n.getId() : ""));
+            for (RoadNode node : nodes) {
+                if (node == null || node.getPosition() == null) {
+                    continue;
+                }
+                hash = 31L * hash + node.getId().hashCode();
+                hash = 31L * hash + Double.hashCode(node.getPosition().x);
+                hash = 31L * hash + Double.hashCode(node.getPosition().y);
             }
-            hash = 31L * hash + node.getId().hashCode();
-            hash = 31L * hash + Double.hashCode(node.getPosition().x);
-            hash = 31L * hash + Double.hashCode(node.getPosition().y);
+            return hash;
+        } finally {
+            if (localScope != null) {
+                localScope.close();
+            }
         }
-        return hash;
     }
 
     /**
@@ -125,18 +134,27 @@ public final class RoadWorldTerrainProbe {
 
         List<List<Vec2d>> paths = new ArrayList<>(edges.size());
         long totalDense = 0L;
-        for (RoadEdge edge : edges) {
-            if (edge == null) {
-                continue;
+        var localScope = com.plot.plugin.road.station.RoadStationingReadCache.activeFor(network) == null
+            ? new com.plot.plugin.road.station.RoadStationingReadCache(network).activate()
+            : null;
+        try {
+            for (RoadEdge edge : edges) {
+                if (edge == null) {
+                    continue;
+                }
+                List<Vec2d> path = RoadPlanGeometry.resolveEdgeCenterline(network, edge);
+                if (path.size() < 2) {
+                    continue;
+                }
+                long pathCount = countDensifiedStations(path, sampleStep);
+                if (pathCount > 0L) {
+                    paths.add(path);
+                    totalDense += pathCount;
+                }
             }
-            List<Vec2d> path = RoadPlanGeometry.resolveEdgeCenterline(network, edge);
-            if (path.size() < 2) {
-                continue;
-            }
-            long pathCount = countDensifiedStations(path, sampleStep);
-            if (pathCount > 0L) {
-                paths.add(path);
-                totalDense += pathCount;
+        } finally {
+            if (localScope != null) {
+                localScope.close();
             }
         }
         if (totalDense <= 0L) {

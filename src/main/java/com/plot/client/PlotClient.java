@@ -81,6 +81,10 @@ public final class PlotClient implements ClientModInitializer {
 
             PlotMod.LOGGER.debug("步骤8: 注册键绑定和事件");
             registerKeyBindingsAndEvents();
+            net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.JOIN.register(
+                (handler, sender, client) -> MinecraftClientWorldAccess.onClientConnectionBoundary());
+            net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.DISCONNECT.register(
+                (handler, client) -> MinecraftClientWorldAccess.onClientConnectionBoundary());
             registerClientShutdownHooks();
 
             PlotMod.LOGGER.debug("步骤9: 注册BlockIconRenderer延迟初始化");
