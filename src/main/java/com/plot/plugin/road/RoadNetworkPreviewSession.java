@@ -252,10 +252,6 @@ public final class RoadNetworkPreviewSession {
         return validationColumnIndex;
     }
 
-    void setValidationColumnIndex(PlacementRecordColumnIndex validationColumnIndex) {
-        this.validationColumnIndex = validationColumnIndex;
-    }
-
     FinalPlacementIndex validationFinalIndex() {
         return validationFinalIndex;
     }

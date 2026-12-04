@@ -6,7 +6,6 @@ import com.plot.core.geometry.WorldCoordinateUtils;
 import com.plot.core.terrain.TerrainSampler;
 import net.minecraft.util.math.BlockPos;
 
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -313,9 +312,9 @@ public final class PrefetchedGroundTerrainSampler implements TerrainSampler {
             return new PrefetchedGroundTerrainSampler(
                 fallback,
                 coordinates,
-                Collections.unmodifiableSet(new HashSet<>(knownColumns)),
-                Collections.unmodifiableMap(new HashMap<>(groundByColumn)),
-                Collections.unmodifiableMap(new HashMap<>(waterByColumn)));
+                    Set.copyOf(knownColumns),
+                    Map.copyOf(groundByColumn),
+                    Map.copyOf(waterByColumn));
         }
     }
 }

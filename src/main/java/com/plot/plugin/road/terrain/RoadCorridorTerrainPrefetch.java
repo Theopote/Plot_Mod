@@ -374,11 +374,6 @@ public final class RoadCorridorTerrainPrefetch {
         return hit.builder.build(clientSampler, coordinates);
     }
 
-    /** 当前网络是否已有可用预取缓存（含部分覆盖）。 */
-    public static boolean isCacheReady(RoadNetwork network, World world) {
-        return isCacheReady(network, world, null, null);
-    }
-
     public static boolean isCacheReady(
             RoadNetwork network,
             World world,

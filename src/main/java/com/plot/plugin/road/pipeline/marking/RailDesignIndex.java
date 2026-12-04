@@ -230,9 +230,7 @@ public final class RailDesignIndex {
         }
         if (result.placementLayers != null) {
             RoadSolidLayer layer = result.placementLayers.get(pos);
-            if (layer != null && layer != RoadSolidLayer.MARKING) {
-                return false;
-            }
+            return layer == null || layer == RoadSolidLayer.MARKING;
         }
         return true;
     }
