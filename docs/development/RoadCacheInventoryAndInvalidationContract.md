@@ -129,3 +129,32 @@
      - `cross-section` 仅 `248.77 ms`（**快 52.4×**）；
      - `corridor-plan` 仅 `1,055.33 ms`（**快 6.8×**，且从 2,500 → 5,000 为 **2.06× 严格线性**）。
 4. **后续优化指引**：单条超长连续道路上 `cross-section` 与 `corridor-plan` 对整条 `Road` 的桩号/边列表重复线性扫描或按全路重建断面计划是 N05 超线性退化的根因，可在 Phase 2.6.3.3（边级增量复用与单路索引）中一并消除。
+
+---
+
+## 六、Phase 2.6.3.2：地形采样与预取缓存实测与改造摘要
+
+### 6.1 核心改造与契约收口
+
+- **PCB01（铁路权威存储统一）**：[`RoadGenerationResult`](../../src/main/java/com/plot/plugin/road/solid/RoadGenerationResult.java) 移除 `RailVersionedList` / `RailVersionedRunList`（删除 ~320 行自定义集合包装器），以单一 `private final List<RailDesignRun> railDesignRunsStore` 为唯一权威存储；`expectedRailRuns` 与 `expectedRailRunEdgeIds` 改为只读派生 `AbstractList` 视图，所有增/删/替换/排序经显式原子方法执行，彻底杜绝运行线与来源边错位。
+- **PCB02（双层铁路正向授权断言）**：[`Phase2631CacheOwnershipAndInvalidationTest`](../../src/test/java/com/plot/plugin/road/Phase2631CacheOwnershipAndInvalidationTest.java) 在 AUTO 与显式高架双层铁路场景中新增按高程层与来源边正向校验 + `RailDesignIndex` 非空归属校验，杜绝空集合假通过。
+- **TCA01（地形变化与建造预览失效联动）**：`RoadNetworkPreviewSession`、`RoadNetworkPreviewJob` 与 `RoadPreviewManager` 全链路绑定 `worldTerrainEpoch` 与 `worldSessionKey`；预览期间或预览完成后世界地形世代递增均立即失效预览并拦截 `buildRoadInWorld()`。
+- **TCA02（覆盖语义与 3D fallback 显式化）**：`PrefetchedGroundTerrainSampler` 新增 `ColumnLookupState`（`KNOWN_GROUND` / `KNOWN_NO_GROUND` / `UNKNOWN`）、`isKnownNoWater` 与命中/fallback 计数；`PrefetchStatus` 新增 `Readiness`（`NONE` / `SURFACE_PARTIAL` / `SURFACE_COMPLETE`）并恒定声明 `coversConstructionVoxels() == false`。
+- **TCA03（世界会话隔离）**：`RoadCorridorTerrainPrefetch.fingerprint()` 与 `CacheEntry` / `InflightJob` 均纳入 `worldSessionKey()`；跨存档同维度（`minecraft:overworld`）延迟完成的旧任务在 `pollCompleted()` 时丢弃并计入 `staleDiscardCount`。
+- **TCA04（区块级局部失效）**：已完成缓存与在途预取分别持有空间覆盖；单点方块变更仅驱逐所属区块列并将缓存降级为 `PARTIAL`，在途任务命中脏区块时剥离脏区块防旧覆盖，下次 `resolve()` 仅对脏区块发起增量重采；未知范围/整路施工保留保守全量失效。
+- **TCA05（低分配地形探针）**：`RoadWorldTerrainProbe.collectProbeStationsWithNormals()` 改为两遍虚拟索引直接生成目标采样站，与原密化抽稀算法保持位级一致，且安全处理 `maxStations == 1` 边界。
+
+### 6.2 Section 9 地形采样与预取性能实测（`Phase2632TerrainPrefetchBenchmarkTest`）
+
+| 场景 | 边数 | 收集列数 | 24k 截断 | 收集耗时 (ms) | TCA05 探针 (ms / 分配站数) | 原密化探针 (ms / 分配站数) | 地表指纹 (ms) | 单点局部失效驱逐列 / 总列数（保留率） |
+|---|---:|---:|---|---:|---:|---:|---:|---:|
+| `NORMAL_ROAD_80M` | 1 | 245 | false | 81.78* | 0.03 / 41 | 0.21 / 41 | 0.19 | 32 / 245 (**86.9%**) |
+| `WIDE_ROAD_80M_W15` | 1 | 245 | false | 1.14 | 0.03 / 41 | 0.01 / 41 | 0.14 | 32 / 245 (**86.9%**) |
+| `COMPLEX_JUNCTION` | 5 | 590 | false | 7.45 | 0.03 / 107 | 0.04 / 107 | 0.16 | 62 / 590 (**89.5%**) |
+| `LONG_TUNNEL_200M` | 1 | 605 | false | 1.30 | 0.02 / 101 | 0.02 / 101 | 0.11 | 32 / 605 (**94.7%**) |
+| `G02_GRID_10x10` | 180 | 10,094 | false | 87.08 | 0.56 / 512 | 0.74 / 1,980 | 0.92 | 60 / 10,094 (**99.4%**) |
+| `G03_GRID_20x20` | 760 | 24,000 | **true** | 33.98 | 1.05 / 512 | 1.74 / 8,360 | 3.86 | 74 / 24,000 (**99.7%**) |
+| `N05_CHAIN_5000` | 5,000 | 24,000 | **true** | 8,550.71** | 5.59 / 512 | 7.83 / 30,000 | 9.69 | 8 / 24,000 (**99.97%**) |
+
+> \* 首场景含首次类加载/JIT 冷启动；\*\* `N05_CHAIN_5000` 收集耗时高源于无 `RoadStationingReadCache` 时单条 5,000 边长路重复调用 `resolveEdgeCenterline`，将随 Phase 2.6.3.3 单路重复查询优化一并解决。
+

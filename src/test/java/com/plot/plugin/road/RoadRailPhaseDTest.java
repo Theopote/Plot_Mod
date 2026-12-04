@@ -110,7 +110,7 @@ class RoadRailPhaseDTest {
     @Test
     void expectedRunWithNoRailsReportsBreak() {
         RoadGenerationResult result = new RoadGenerationResult(0);
-        result.expectedRailRuns.add(List.of(
+        result.addExpectedRailRun(List.of(
             new BlockPos(0, 65, 0),
             new BlockPos(1, 65, 0),
             new BlockPos(2, 65, 0)));
@@ -129,7 +129,7 @@ class RoadRailPhaseDTest {
         place(result, 0, 65, 0, "minecraft:rail");
         place(result, 1, 65, 0, "minecraft:rail");
         place(result, 1, 65, 1, "minecraft:rail");
-        result.expectedRailRuns.add(List.of(
+        result.addExpectedRailRun(List.of(
             new BlockPos(0, 65, 0),
             new BlockPos(1, 65, 0),
             new BlockPos(1, 65, 1),
@@ -153,7 +153,7 @@ class RoadRailPhaseDTest {
                 place(result, x, 65, 0, "minecraft:rail");
             }
         }
-        result.expectedRailRuns.add(expected);
+        result.addExpectedRailRun(expected);
         RoadRailPlacementPass.apply(result);
         var report = RoadRailConnectivityValidator.validate(result);
         assertEquals(1, report.expectedRunBreaks(),
@@ -172,7 +172,7 @@ class RoadRailPhaseDTest {
             place(result, c[0], 64, c[1], "minecraft:oak_planks");
             place(result, c[0], 65, c[1], "minecraft:rail");
         }
-        result.expectedRailRuns.add(List.of(
+        result.addExpectedRailRun(List.of(
             new BlockPos(0, 65, 1),
             new BlockPos(0, 65, 0),
             new BlockPos(1, 65, 0),

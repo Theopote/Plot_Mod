@@ -92,6 +92,8 @@ class UniformFlatPreviewBuildGateTest {
         setField(previewManager, "lastGenerationResult", aggregate);
         setField(previewManager, "previewNeedsRecalc", false);
         setField(previewManager, "previewWorldKey", "test-world");
+        setField(previewManager, "previewWorldTerrainEpoch",
+            com.plot.plugin.road.terrain.RoadCorridorTerrainPrefetch.worldTerrainEpoch());
         setField(previewManager, "previewNetwork", new RoadNetwork());
     }
 

@@ -41,6 +41,8 @@ class RoadPreviewWorldKeyGateTest {
         setField(manager, "lastGenerationResult", aggregate);
         setField(manager, "previewNeedsRecalc", false);
         setField(manager, "previewWorldKey", worldKey);
+        setField(manager, "previewWorldTerrainEpoch",
+            com.plot.plugin.road.terrain.RoadCorridorTerrainPrefetch.worldTerrainEpoch());
         setField(manager, "previewNetwork", new RoadNetwork());
     }
 

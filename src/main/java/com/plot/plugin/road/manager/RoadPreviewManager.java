@@ -87,6 +87,8 @@ public final class RoadPreviewManager {
     /** 沿走廊中心线站的地表指纹；中段改地形也会变。 */
     private long lastWorldTerrainSampleFingerprint = 0L;
     private String previewWorldKey = "";
+    /** TCA01: 最近一次已完成预览对应的世界地形世代，用于建造前强校验。 */
+    private long previewWorldTerrainEpoch = 0L;
     /** 地形预取完成后需用服务端快照重刷的路网（轻量纵断面）。 */
     private RoadNetwork pendingTerrainPrefetchRefresh;
     /** 完整预览在缓存未就绪时启动；预取完成后提示重新计算。与轻量采样独立。 */
@@ -144,9 +146,9 @@ public final class RoadPreviewManager {
         return terrainRevision;
     }
 
-    /** 是否曾有过预览且因路网/参数变更而失效，供 UI 切换「重新计算」文案。 */
+    /** 是否曾有过预览且因路网/参数/世界地形变更而失效，供 UI 切换「重新计算」文案。 */
     public boolean needsPreviewRecalc() {
-        return previewNeedsRecalc;
+        return previewNeedsRecalc || (hasValidPreview() && !previewTerrainEpochMatchesCurrent());
     }
 
     /** 是否仍保留沿路径的地形纵断面采样（纵断面编辑会话用）。 */
@@ -940,17 +942,42 @@ public final class RoadPreviewManager {
             lastGenerationResult = null;
             previewNetwork = null;
             lastNetworkGenerationResult = null;
+            previewWorldTerrainEpoch = 0L;
             previewNeedsRecalc = true;
             clearGhostBlocksSafely();
             job.markFailed();
             status.warning(PlotI18n.tr("plugin.road.preview_blocked_pending_edit"));
             return;
         }
+        // TCA01/TCA03: 作业期间地形世代或世界会话已变更，禁止发布陈旧预览
+        if (job.startWorldTerrainEpoch() != RoadCorridorTerrainPrefetch.worldTerrainEpoch()
+                || (!job.startWorldKey().isEmpty() && !job.startWorldKey().equals(currentWorldKey()))) {
+            invalidateStaleInflightPreviewJob(job);
+            job.markFailed();
+            return;
+        }
         // Keep job alive while ghost batches upload so progress UI stays visible.
-        applyPreviewResult(job.sourceNetwork(), previewResult, autoProjectGhosts, true);
+        applyPreviewResult(
+            job.sourceNetwork(), previewResult, autoProjectGhosts, true, job.startWorldTerrainEpoch());
         if (!autoProjectGhosts || !hasPendingGhostProjection()) {
             previewJob = null;
         }
+    }
+
+    /** TCA01/TCA03: 在途预览因世界地形变更或世界切换失效时丢弃旧作业并标记重算。 */
+    void invalidateStaleInflightPreviewJob(RoadNetworkPreviewJob job) {
+        cancelPendingGhostProjection();
+        if (previewJob == job) {
+            previewJob = null;
+        }
+        lastGenerationResult = null;
+        previewNetwork = null;
+        lastNetworkGenerationResult = null;
+        previewWorldTerrainEpoch = 0L;
+        previewNeedsRecalc = true;
+        clearGhostBlocksSafely();
+        bumpTerrainRevision();
+        LOGGER.debug("在途预览因世界地形或会话变更而失效");
     }
 
     void finishPreviewJobProjection(RoadNetworkPreviewJob job) {
@@ -1068,20 +1095,27 @@ public final class RoadPreviewManager {
             RoadNetwork network,
             RoadNetworkGenerator.PreviewResult previewResult,
             boolean autoProjectGhosts) {
-        applyPreviewResult(network, previewResult, autoProjectGhosts, false);
+        applyPreviewResult(
+            network,
+            previewResult,
+            autoProjectGhosts,
+            false,
+            RoadCorridorTerrainPrefetch.worldTerrainEpoch());
     }
 
     private void applyPreviewResult(
             RoadNetwork network,
             RoadNetworkGenerator.PreviewResult previewResult,
             boolean autoProjectGhosts,
-            boolean incrementalGhosts) {
+            boolean incrementalGhosts,
+            long terrainEpoch) {
         lastGenerationResult = previewResult.aggregate();
         previewNetwork = network;
         applyProfileSamplingState(previewResult);
         lastNetworkGenerationResult = previewResult.networkResult();
         lastPreviewTerrainFingerprint = combinedTerrainFingerprint(network);
         previewWorldKey = currentWorldKey();
+        previewWorldTerrainEpoch = terrainEpoch;
         bumpTerrainRevision();
 
         if (lastGenerationResult == null || lastGenerationResult.placementRecords.isEmpty()) {
@@ -1294,6 +1328,7 @@ public final class RoadPreviewManager {
         lastNetworkGenerationResult = null;
         lastGenerationResult = null;
         previewNetwork = null;
+        previewWorldTerrainEpoch = 0L;
         previewNeedsRecalc = false;
         // 正式建造预览清除后仍可保留有效 Level-1 地形缓存。
     }
@@ -1314,13 +1349,25 @@ public final class RoadPreviewManager {
         return lastGenerationResult != null && !lastGenerationResult.placementRecords.isEmpty();
     }
 
-    /** 当前预览可用于投影/建造：有效、未过期、世界一致、不在计算中、无未提交路网编辑。 */
+    /** 当前预览可用于投影/建造：有效、未过期、世界与地形世代一致、不在计算中、无未提交路网编辑。 */
     public boolean isBuildPreviewCurrent() {
         return hasValidPreview()
             && !previewNeedsRecalc
             && !isPreviewJobRunning()
             && previewWorldMatchesCurrent()
+            && previewTerrainEpochMatchesCurrent()
             && !hasPendingNetworkEdit();
+    }
+
+    /** TCA01: 检查已完成预览所基于的地形世代是否仍与当前世界地形世代一致。 */
+    boolean previewTerrainEpochMatchesCurrent() {
+        return previewWorldTerrainEpoch > 0L
+            && previewWorldTerrainEpoch == RoadCorridorTerrainPrefetch.worldTerrainEpoch();
+    }
+
+    /** 测试/诊断：当前已完成预览绑定的世界地形世代。 */
+    public long previewWorldTerrainEpoch() {
+        return previewWorldTerrainEpoch;
     }
 
     private boolean previewWorldMatchesCurrent() {
@@ -1332,7 +1379,7 @@ public final class RoadPreviewManager {
         return previewWorldKey.equals(current);
     }
 
-    private String currentWorldKey() {
+    String currentWorldKey() {
         String key = worldKeyLookup.get();
         return key != null ? key : "";
     }
@@ -1387,6 +1434,7 @@ public final class RoadPreviewManager {
         clearGhostBlocksSafely();
         lastPreviewTerrainFingerprint = 0L;
         previewWorldKey = "";
+        previewWorldTerrainEpoch = 0L;
         pendingTerrainPrefetchRefresh = null;
         pendingFullPreviewTerrainRefresh = false;
         if (hadPreview) {
@@ -1400,6 +1448,11 @@ public final class RoadPreviewManager {
     public void buildRoadInWorld() {
         if (hasPendingNetworkEdit()) {
             status.error(PlotI18n.tr("plugin.road.build_blocked_pending_edit"));
+            return;
+        }
+        if (!previewTerrainEpochMatchesCurrent()) {
+            invalidatePreview();
+            status.error(PlotI18n.tr("plugin.road.build_blocked_stale_preview"));
             return;
         }
         if (!isBuildPreviewCurrent()) {

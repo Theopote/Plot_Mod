@@ -174,7 +174,7 @@ final class RoadRailDesignAdjacency {
         for (int i = 0; i < entries.size(); i++) {
             String edgeId = entries.get(i).edgeId();
             if (edgeId.isBlank()) {
-                if (result == null || result.expectedRailRunEdgeIds.isEmpty()) {
+                if (result == null || !result.hasExplicitRailRunEdgeAttribution()) {
                     return true;
                 }
                 continue;

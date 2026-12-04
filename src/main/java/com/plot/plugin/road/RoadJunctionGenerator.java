@@ -86,6 +86,7 @@ public class RoadJunctionGenerator {
         JunctionBlocks blocks = new JunctionBlocks();
         if (generator != null) {
             blocks.getSolids().setCoordinateService(generator.coordinateTransformer());
+            blocks.getElevatedSolids().setCoordinateService(generator.coordinateTransformer());
         }
         if (node == null || network == null || generator == null || terrain == null) {
             return blocks;
@@ -124,8 +125,20 @@ public class RoadJunctionGenerator {
         Integer elevatedDeckY = resolveElevatedDeckY(node, junctionY, network, generator.getConfig());
         if (elevatedDeckY != null) {
             List<RoadEdge> elevatedEdges = collectElevatedJunctionEdges(node, network, terrain);
-            markingGenerator.generateElevatedRailwayContinuation(
-                blocks, node, network, elevatedEdges, elevatedDeckY, edgeResults);
+            if (!elevatedEdges.isEmpty()) {
+                java.util.Set<String> elevatedEdgeIds = new java.util.LinkedHashSet<>();
+                for (RoadEdge edge : elevatedEdges) {
+                    if (edge != null && edge.getId() != null) {
+                        elevatedEdgeIds.add(edge.getId());
+                    }
+                }
+                blocks.setElevatedParticipantEdgeIds(elevatedEdgeIds);
+                JunctionBlocks elevatedCarrier = new JunctionBlocks();
+                elevatedCarrier.getSolids().setCoordinateService(generator.coordinateTransformer());
+                markingGenerator.generateElevatedRailwayContinuation(
+                    elevatedCarrier, node, network, elevatedEdges, elevatedDeckY, edgeResults);
+                blocks.setElevatedSolids(elevatedCarrier.getSolids());
+            }
         }
         return blocks;
     }

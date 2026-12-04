@@ -108,6 +108,9 @@ public final class RoadWorldTerrainProbe {
 
     /**
      * 中心线密化站 + 单位左法线（用于侧向地表采样）。
+     * <p>
+     * TCA05: 两遍虚拟索引直接生成目标采样站，不再先分配整网密化列表再抽稀；
+     * 保留与原密化抽稀算法完全一致的站点分布、法线与指纹，且安全处理 {@code maxStations == 1} 边界。
      */
     public static List<ProbeStation> collectProbeStationsWithNormals(
             RoadNetwork network,
@@ -117,9 +120,11 @@ public final class RoadWorldTerrainProbe {
             return List.of();
         }
         double sampleStep = Math.max(0.5, step);
-        List<ProbeStation> dense = new ArrayList<>();
         List<RoadEdge> edges = new ArrayList<>(network.getEdges().values());
         edges.sort(Comparator.comparing(e -> e != null && e.getId() != null ? e.getId() : ""));
+
+        List<List<Vec2d>> paths = new ArrayList<>(edges.size());
+        long totalDense = 0L;
         for (RoadEdge edge : edges) {
             if (edge == null) {
                 continue;
@@ -128,21 +133,88 @@ public final class RoadWorldTerrainProbe {
             if (path.size() < 2) {
                 continue;
             }
-            appendDensifiedWithNormals(dense, path, sampleStep);
+            long pathCount = countDensifiedStations(path, sampleStep);
+            if (pathCount > 0L) {
+                paths.add(path);
+                totalDense += pathCount;
+            }
         }
-        if (dense.size() <= maxStations) {
-            return dense;
+        if (totalDense <= 0L) {
+            return List.of();
         }
-        List<ProbeStation> thinned = new ArrayList<>(maxStations);
-        double stride = (dense.size() - 1) / (double) (maxStations - 1);
-        for (int i = 0; i < maxStations; i++) {
-            int index = Math.min(dense.size() - 1, (int) Math.round(i * stride));
-            thinned.add(dense.get(index));
+
+        if (totalDense <= maxStations) {
+            List<ProbeStation> out = new ArrayList<>((int) totalDense);
+            for (List<Vec2d> path : paths) {
+                appendDensifiedWithNormals(out, path, sampleStep);
+            }
+            return out;
         }
-        return thinned;
+
+        // Compute exact target virtual indices matching the original dense-then-thin distribution.
+        long[] targets = new long[maxStations];
+        if (maxStations == 1) {
+            targets[0] = 0L;
+        } else {
+            double stride = (totalDense - 1L) / (double) (maxStations - 1);
+            for (int i = 0; i < maxStations; i++) {
+                targets[i] = Math.min(totalDense - 1L, Math.round(i * stride));
+            }
+        }
+
+        List<ProbeStation> out = new ArrayList<>(maxStations);
+        long cursor = 0L;
+        int targetCursor = 0;
+        for (int p = 0; p < paths.size() && targetCursor < maxStations; p++) {
+            List<Vec2d> path = paths.get(p);
+            for (int i = 1; i < path.size() && targetCursor < maxStations; i++) {
+                Vec2d prev = path.get(i - 1);
+                Vec2d curr = path.get(i);
+                double len = prev.distance(curr);
+                if (len < 1e-9) {
+                    continue;
+                }
+                int segments = Math.max(1, (int) Math.ceil(len / sampleStep));
+                boolean includeStart = (i == 1);
+                long segCount = segments + (includeStart ? 1L : 0L);
+                long segEnd = cursor + segCount;
+
+                if (targets[targetCursor] < segEnd) {
+                    Vec2d tangent = curr.subtract(prev).normalize();
+                    Vec2d left = new Vec2d(-tangent.y, tangent.x);
+                    while (targetCursor < maxStations && targets[targetCursor] < segEnd) {
+                        long localOffset = targets[targetCursor] - cursor;
+                        if (includeStart && localOffset == 0L) {
+                            out.add(new ProbeStation(prev, left));
+                        } else {
+                            long s = includeStart ? localOffset : (localOffset + 1L);
+                            out.add(new ProbeStation(prev.lerp(curr, (double) s / segments), left));
+                        }
+                        targetCursor++;
+                    }
+                }
+                cursor = segEnd;
+            }
+        }
+        return out;
     }
 
     public record ProbeStation(Vec2d point, Vec2d leftNormal) {
+    }
+
+    private static long countDensifiedStations(List<Vec2d> path, double step) {
+        long count = 0L;
+        for (int i = 1; i < path.size(); i++) {
+            Vec2d prev = path.get(i - 1);
+            Vec2d curr = path.get(i);
+            double len = prev.distance(curr);
+            if (len < 1e-9) {
+                continue;
+            }
+            int segments = Math.max(1, (int) Math.ceil(len / step));
+            count += (i == 1 ? 1L : 0L) + segments;
+        }
+        return count;
     }
 
     private static void appendDensifiedWithNormals(List<ProbeStation> out, List<Vec2d> path, double step) {

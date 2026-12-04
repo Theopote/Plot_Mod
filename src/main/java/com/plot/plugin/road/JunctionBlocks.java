@@ -15,6 +15,9 @@ import com.plot.plugin.road.solid.RoadSolidModel;
  */
 public final class JunctionBlocks {
     private final RoadSolidModel solids = new RoadSolidModel();
+    /** PCB02: 立交上跨铁路续接实体独立存储，避免在栅格化时被绑定到下层路口参与边。 */
+    private RoadSolidModel elevatedSolids = new RoadSolidModel();
+    private java.util.Set<String> elevatedParticipantEdgeIds = java.util.Set.of();
     private JunctionConstructionReport report = JunctionConstructionReport.empty("");
     private JunctionValidationManifest validationManifest = JunctionValidationManifest.empty("");
     private JunctionElevationField elevationField = JunctionElevationField.inactive(0);
@@ -25,6 +28,24 @@ public final class JunctionBlocks {
 
     public RoadSolidModel getSolids() {
         return solids;
+    }
+
+    public RoadSolidModel getElevatedSolids() {
+        return elevatedSolids;
+    }
+
+    void setElevatedSolids(RoadSolidModel solids) {
+        this.elevatedSolids = solids != null ? solids : new RoadSolidModel();
+    }
+
+    public java.util.Set<String> elevatedParticipantEdgeIds() {
+        return elevatedParticipantEdgeIds;
+    }
+
+    void setElevatedParticipantEdgeIds(java.util.Set<String> edgeIds) {
+        this.elevatedParticipantEdgeIds = edgeIds != null && !edgeIds.isEmpty()
+            ? java.util.Set.copyOf(edgeIds)
+            : java.util.Set.of();
     }
 
     public String resolvedElevatedRoadId() {
@@ -75,6 +96,6 @@ public final class JunctionBlocks {
     }
 
     public boolean isEmpty() {
-        return solids.isEmpty();
+        return solids.isEmpty() && elevatedSolids.isEmpty();
     }
 }

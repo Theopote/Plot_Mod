@@ -73,7 +73,7 @@ class Phase2535RailwayFacilityJointAcceptanceTest {
             place(result, x, actualRailY, 0, "minecraft:rail");
             run.add(new BlockPos(x, designY, 0));
         }
-        result.expectedRailRuns.add(run);
+        result.addExpectedRailRun(run);
 
         RoadRailPlacementPass.apply(result, true);
         var report = RoadRailConnectivityValidator.validate(result);
@@ -97,7 +97,7 @@ class Phase2535RailwayFacilityJointAcceptanceTest {
             place(result, x, 66, 0, "minecraft:rail");
             run.add(new BlockPos(x, 65, 0));
         }
-        result.expectedRailRuns.add(run);
+        result.addExpectedRailRun(run);
 
         RoadRailPlacementPass.apply(result, true);
         var report = RoadRailConnectivityValidator.validate(result);
@@ -116,7 +116,7 @@ class Phase2535RailwayFacilityJointAcceptanceTest {
             place(result, x, 66, 0, "minecraft:rail");
             run.add(new BlockPos(x, 65, 0));
         }
-        result.expectedRailRuns.add(run);
+        result.addExpectedRailRun(run);
 
         RoadRailPlacementPass.apply(result, true);
         var report = RoadRailConnectivityValidator.validate(result);
@@ -155,8 +155,8 @@ class Phase2535RailwayFacilityJointAcceptanceTest {
                 place(result, x, 66, 0, "minecraft:rail");
             }
         }
-        result.expectedRailRuns.add(lowerRun);
-        result.expectedRailRuns.add(upperRun);
+        result.addExpectedRailRun(lowerRun);
+        result.addExpectedRailRun(upperRun);
 
         RoadRailPlacementPass.apply(result, true);
         var report = RoadRailConnectivityValidator.validate(result);

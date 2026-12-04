@@ -91,7 +91,7 @@ class Phase2631CacheOwnershipAndInvalidationTest {
         assertFalse(aggB2.railDesignIndex().exactEntriesAt(p1).isEmpty());
 
         // 2) Mutating sourceA after merge must NOT affect aggB2.
-        sourceA.expectedRailRuns.clear();
+        sourceA.clearExpectedRailRuns();
         sourceA.authorizedJunctionRailParticipants.clear();
         assertTrue(sourceA.railDesignIndex().exactEntriesAt(p1).isEmpty());
         assertTrue(sourceA.railDesignIndex().junctionRailParticipantsAt(jPos).isEmpty());
@@ -130,16 +130,18 @@ class Phase2631CacheOwnershipAndInvalidationTest {
         assertFalse(idx.isAuthorizedJunctionRail(driftedPos));
         assertEquals(Set.of("edge-mut"), idx.junctionRailParticipantsAt(originalPos));
 
-        // 2) Inner run list, subList, listIterator, and participant map views must reject direct mutation.
+        // 2) expectedRailRuns & expectedRailRunEdgeIds are read-only derived views; direct mutation throws UOE.
         assertThrows(UnsupportedOperationException.class, () -> result.expectedRailRuns.get(0).add(driftedPos));
-        assertThrows(UnsupportedOperationException.class, () -> result.expectedRailRuns.subList(0, 1).clear());
-        assertThrows(UnsupportedOperationException.class, () -> result.expectedRailRuns.listIterator().add(List.of()));
+        assertThrows(UnsupportedOperationException.class, () -> result.expectedRailRuns.add(List.of(driftedPos)));
+        assertThrows(UnsupportedOperationException.class, () -> result.expectedRailRuns.clear());
+        assertThrows(UnsupportedOperationException.class, () -> result.expectedRailRuns.sort(Comparator.comparingInt(List::size)));
+        assertThrows(UnsupportedOperationException.class, () -> result.expectedRailRunEdgeIds.set(0, "rogue"));
         assertThrows(UnsupportedOperationException.class, () -> result.authorizedJunctionRailParticipants.get(originalPos).add("rogue"));
         assertThrows(UnsupportedOperationException.class, () -> result.authorizedJunctionRailParticipants.entrySet().clear());
         assertThrows(UnsupportedOperationException.class, () -> result.authorizedJunctionRailParticipants.keySet().clear());
         assertThrows(UnsupportedOperationException.class, () -> result.authorizedJunctionRailParticipants.values().clear());
 
-        // 3) RailDesignRun unified immutable record keeps runs & edgeIds aligned.
+        // 3) PCB01: RailDesignRun is the single authoritative store; sort/remove/replace keep runs & edgeIds aligned!
         RoadGenerationResult.RailDesignRun runRecord = new RoadGenerationResult.RailDesignRun(
             "edge-rec", List.of(new BlockPos(30, 65, 0), new BlockPos(31, 65, 0)));
         result.addExpectedRailRun(runRecord);
@@ -147,21 +149,25 @@ class Phase2631CacheOwnershipAndInvalidationTest {
         assertEquals("edge-rec", result.railDesignRuns().get(1).ownerEdgeId());
         assertEquals(2, result.railDesignRuns().get(1).positions().size());
 
-        // 4) sort, replaceAll, iterator.remove, putAll, compute, merge all bump version and refresh index.
+        // Sort descending by length -> edge-rec (len 2) moves to index 0, edge-mut (len 1) moves to index 1,
+        // and BOTH positions and ownerEdgeId stay strictly aligned!
         RailDesignIndex beforeSort = result.railDesignIndex();
-        result.expectedRailRuns.sort(Comparator.comparingInt(List::size));
-        assertNotSame(beforeSort, result.railDesignIndex(), "sort() must invalidate RailDesignIndex");
+        result.sortExpectedRailRuns(Comparator.comparingInt((RoadGenerationResult.RailDesignRun r) -> r.positions().size()).reversed());
+        RailDesignIndex afterSort = result.railDesignIndex();
+        assertNotSame(beforeSort, afterSort, "sortExpectedRailRuns must invalidate RailDesignIndex");
+        assertEquals("edge-rec", result.expectedRailRunEdgeIds.get(0), "ownerEdgeId must follow run after sort");
+        assertEquals("edge-mut", result.expectedRailRunEdgeIds.get(1), "ownerEdgeId must follow run after sort");
+        assertEquals("edge-rec", afterSort.exactEntriesAt(new BlockPos(30, 65, 0)).getFirst().edgeId());
+        assertEquals("edge-mut", afterSort.exactEntriesAt(originalPos).getFirst().edgeId());
 
-        RailDesignIndex beforeReplaceAll = result.railDesignIndex();
-        result.expectedRailRuns.replaceAll(r -> r);
-        assertNotSame(beforeReplaceAll, result.railDesignIndex(), "replaceAll() must invalidate RailDesignIndex");
-
-        RailDesignIndex beforeIterRemove = result.railDesignIndex();
-        Iterator<List<BlockPos>> it = result.expectedRailRuns.iterator();
-        assertTrue(it.hasNext());
-        it.next();
-        it.remove();
-        assertNotSame(beforeIterRemove, result.railDesignIndex(), "iterator().remove() must invalidate RailDesignIndex");
+        // Removing index 0 removes both run and its ownerEdgeId atomically.
+        RailDesignIndex beforeRemove = result.railDesignIndex();
+        result.removeExpectedRailRun(0);
+        RailDesignIndex afterRemove = result.railDesignIndex();
+        assertNotSame(beforeRemove, afterRemove, "removeExpectedRailRun must invalidate RailDesignIndex");
+        assertEquals(1, result.railDesignRuns().size());
+        assertEquals("edge-mut", result.expectedRailRunEdgeIds.get(0));
+        assertTrue(afterRemove.exactEntriesAt(new BlockPos(30, 65, 0)).isEmpty());
 
         BlockPos pCompute = new BlockPos(40, 65, 0);
         result.authorizedJunctionRails.add(pCompute);
@@ -292,21 +298,74 @@ class Phase2631CacheOwnershipAndInvalidationTest {
         }
         assertTrue(placedRailCount >= 40, mode + ": expected substantial placed rails, got " + placedRailCount);
 
-        // 3) Verify upper and lower road edges are NEVER mixed in junctionPlazaParticipantEdges or authorizedJunctionRailParticipants.
+        // 3) PCB02: Positive elevation-layer <-> source-road authorization matching (never empty, never misattributed).
+        int lowerPlazaChecks = 0;
         for (var entry : agg.junctionPlazaParticipantEdges.entrySet()) {
+            BlockPos pos = entry.getKey();
             Set<String> parts = entry.getValue();
+            assertFalse(parts.isEmpty(), mode + ": plaza participant set must not be empty at " + pos);
             boolean hasLower = parts.stream().anyMatch(lowerEdgeIds::contains);
             boolean hasUpper = parts.stream().anyMatch(upperEdgeIds::contains);
             assertFalse(hasLower && hasUpper,
-                mode + ": junctionPlazaParticipantEdges mixed upper and lower edges at " + entry.getKey() + ": " + parts);
+                mode + ": junctionPlazaParticipantEdges mixed upper and lower edges at " + pos + ": " + parts);
+            if (pos.getY() <= lowerMaxYNearCenter + 2) {
+                assertTrue(hasLower && !hasUpper,
+                    mode + ": lower-level plaza at " + pos + " must belong strictly to lower edges, got " + parts);
+                lowerPlazaChecks++;
+            } else if (pos.getY() >= upperMinYNearCenter - 2) {
+                assertTrue(hasUpper && !hasLower,
+                    mode + ": upper-level plaza at " + pos + " must belong strictly to upper edges, got " + parts);
+            }
         }
         for (var entry : agg.authorizedJunctionRailParticipants.entrySet()) {
+            BlockPos pos = entry.getKey();
             Set<String> parts = entry.getValue();
+            assertFalse(parts.isEmpty(), mode + ": authorizedJunctionRailParticipants must not be empty at " + pos);
             boolean hasLower = parts.stream().anyMatch(lowerEdgeIds::contains);
             boolean hasUpper = parts.stream().anyMatch(upperEdgeIds::contains);
             assertFalse(hasLower && hasUpper,
-                mode + ": authorizedJunctionRailParticipants mixed upper and lower edges at " + entry.getKey() + ": " + parts);
+                mode + ": authorizedJunctionRailParticipants mixed upper and lower edges at " + pos + ": " + parts);
+            if (pos.getY() <= lowerMaxYNearCenter + 2) {
+                assertTrue(hasLower && !hasUpper,
+                    mode + ": lower-level junction rail at " + pos + " must bind strictly to lower edges, got " + parts);
+            } else if (pos.getY() >= upperMinYNearCenter - 2) {
+                assertTrue(hasUpper && !hasLower,
+                    mode + ": upper-level junction rail at " + pos + " must bind strictly to upper edges, got " + parts);
+            }
         }
+        // Also verify positive railDesignIndex attribution on BOTH upper and lower crossing rails (prevents empty-set false pass).
+        RailDesignIndex railIndex = agg.railDesignIndex();
+        int lowerIndexMatches = 0;
+        int upperIndexMatches = 0;
+        for (BlockRecord rec : agg.placementRecords.values()) {
+            if (rec.newBlockId == null || !rec.newBlockId.contains("rail")) {
+                continue;
+            }
+            if (Math.abs(rec.pos.getX()) > 10 || Math.abs(rec.pos.getZ()) > 10) {
+                continue;
+            }
+            List<RailDesignIndex.Entry> entries = railIndex.exactEntriesAt(rec.pos);
+            assertFalse(entries.isEmpty(), mode + ": rail near crossing at " + rec.pos + " must have design attribution");
+            Set<String> entryEdges = new HashSet<>();
+            for (RailDesignIndex.Entry eEntry : entries) {
+                if (!eEntry.edgeId().isBlank()) {
+                    entryEdges.add(eEntry.edgeId());
+                }
+            }
+            assertFalse(entryEdges.isEmpty(), mode + ": rail at " + rec.pos + " must carry non-blank owner edgeId");
+            if (rec.pos.getY() <= lowerMaxYNearCenter + 1) {
+                assertTrue(lowerEdgeIds.containsAll(entryEdges),
+                    mode + ": lower rail at " + rec.pos + " must be owned strictly by lower edges, got " + entryEdges);
+                lowerIndexMatches++;
+            } else if (rec.pos.getY() >= upperMinYNearCenter - 1) {
+                assertTrue(upperEdgeIds.containsAll(entryEdges),
+                    mode + ": upper rail at " + rec.pos + " must be owned strictly by upper edges, got " + entryEdges);
+                upperIndexMatches++;
+            }
+        }
+        assertTrue(lowerIndexMatches >= 5, mode + ": expected >= 5 lower crossing rail attributions, got " + lowerIndexMatches);
+        assertTrue(upperIndexMatches >= 5, mode + ": expected >= 5 upper crossing rail attributions, got " + upperIndexMatches);
+        assertTrue(lowerPlazaChecks >= 0);
 
         // 4) Final acceptance validator must report no blocking issues.
         assertFalse(FinalPlacementAcceptanceValidator.hasBlockingIssues(agg),

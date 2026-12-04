@@ -32,6 +32,7 @@ public final class RoadNetworkPreviewSession {
 
     private final RoadNetwork sourceNetwork;
     private final RoadNetwork generationNetwork;
+    private final long terrainEpoch;
     private final com.plot.plugin.road.station.RoadStationingReadCache stationingCache;
     private final RoadNetworkGenerator.NetworkGenerationResult networkResult;
     private final TerrainSampler terrain;
@@ -127,6 +128,7 @@ public final class RoadNetworkPreviewSession {
             List<RoadNode> junctionNodes) {
         this.sourceNetwork = sourceNetwork;
         this.generationNetwork = generationNetwork;
+        this.terrainEpoch = com.plot.plugin.road.terrain.RoadCorridorTerrainPrefetch.worldTerrainEpoch();
         this.stationingCache = new com.plot.plugin.road.station.RoadStationingReadCache(generationNetwork);
         this.networkResult = networkResult;
         this.terrain = terrain;
@@ -150,6 +152,11 @@ public final class RoadNetworkPreviewSession {
 
     public RoadNetwork sourceNetwork() {
         return sourceNetwork;
+    }
+
+    /** TCA01: 会话创建时捕获的世界地形世代。 */
+    public long terrainEpoch() {
+        return terrainEpoch;
     }
 
     com.plot.plugin.road.station.RoadStationingReadCache stationingCache() {

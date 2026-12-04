@@ -409,11 +409,11 @@ public final class RailDesignIndex {
             return false;
         }
         // Unattributed rail run may NOT Y±1-borrow an explicitly owned road's carriageway bed
-        // whenever edge attribution is active on this result (expectedRailRunEdgeIds non-empty).
+        // whenever edge attribution is active on this result.
         if (!hasBedOwner) {
             return true;
         }
-        return result.expectedRailRunEdgeIds == null || result.expectedRailRunEdgeIds.isEmpty();
+        return !result.hasExplicitRailRunEdgeAttribution();
     }
 
     private static boolean hasValidSupportIfKnown(

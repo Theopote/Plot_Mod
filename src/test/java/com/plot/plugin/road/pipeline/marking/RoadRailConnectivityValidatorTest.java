@@ -220,7 +220,7 @@ class RoadRailConnectivityValidatorTest {
             place(result, x, 64, 0, "minecraft:oak_planks");
             place(result, x, 65, 0, "minecraft:rail");
         }
-        result.expectedRailRuns.add(java.util.List.of(
+        result.addExpectedRailRun(java.util.List.of(
             new BlockPos(0, 65, 0),
             new BlockPos(12, 65, 0)));
         RoadRailPlacementPass.apply(result);
@@ -237,7 +237,7 @@ class RoadRailConnectivityValidatorTest {
             place(result, x, 64, 0, "minecraft:oak_planks");
             place(result, x, 65, 0, "minecraft:rail");
         }
-        result.expectedRailRuns.add(java.util.List.of(
+        result.addExpectedRailRun(java.util.List.of(
             new BlockPos(0, 65, 0),
             new BlockPos(1, 65, 0),
             new BlockPos(2, 65, 0),
@@ -259,9 +259,9 @@ class RoadRailConnectivityValidatorTest {
             place(result, x, 65, 0, "minecraft:rail[shape=east_west]");
             place(result, x, 65, 1, "minecraft:rail[shape=east_west]");
         }
-        result.expectedRailRuns.add(java.util.List.of(
+        result.addExpectedRailRun(java.util.List.of(
             new BlockPos(0, 65, 0), new BlockPos(1, 65, 0), new BlockPos(2, 65, 0)));
-        result.expectedRailRuns.add(java.util.List.of(
+        result.addExpectedRailRun(java.util.List.of(
             new BlockPos(0, 65, 1), new BlockPos(1, 65, 1), new BlockPos(2, 65, 1)));
 
         var report = RoadRailConnectivityValidator.validate(result);

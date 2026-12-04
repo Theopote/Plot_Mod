@@ -86,8 +86,9 @@ class Phase2625FinalAcceptanceTest {
         assertTrue(afterCoordReplace.exactEntriesAt(p1).isEmpty(), "Old coordinate must be evicted");
         assertFalse(afterCoordReplace.exactEntriesAt(p2).isEmpty(), "Replaced coordinate must be indexed");
 
-        // 2) Same-size edge ID replacement
-        result.expectedRailRunEdgeIds.set(0, "edge-0-renamed");
+        // 2) Same-size edge ID replacement (derived view is read-only; replace via replaceExpectedRailRun)
+        assertThrows(UnsupportedOperationException.class, () -> result.expectedRailRunEdgeIds.set(0, "edge-0-renamed"));
+        result.replaceExpectedRailRun(0, List.of(p0, p2), "edge-0-renamed");
         RailDesignIndex afterEdgeReplace = result.railDesignIndex();
         assertEquals("edge-0-renamed", afterEdgeReplace.exactEntriesAt(p0).getFirst().edgeId());
 
@@ -110,7 +111,8 @@ class Phase2625FinalAcceptanceTest {
 
         // 5) Middle run change
         BlockPos pMidNew = new BlockPos(11, 65, 0);
-        result.expectedRailRuns.set(1, List.of(pMidNew));
+        assertThrows(UnsupportedOperationException.class, () -> result.expectedRailRuns.set(1, List.of(pMidNew)));
+        result.replaceExpectedRailRun(1, List.of(pMidNew), "edge-1");
         RailDesignIndex afterMiddleChange = result.railDesignIndex();
         assertTrue(afterMiddleChange.exactEntriesAt(pMid).isEmpty());
         assertFalse(afterMiddleChange.exactEntriesAt(pMidNew).isEmpty());

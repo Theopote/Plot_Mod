@@ -22,7 +22,7 @@ class RoadRailPlacementPassTest {
                 result.recordPlacementOverride(pos, "minecraft:air", "minecraft:rail");
                 result.recordPlacementOverride(pos.down(), "minecraft:air", "minecraft:stone");
             }
-            result.expectedRailRuns.add(run);
+            result.addExpectedRailRun(run);
         }
         RoadRailPlacementPass.apply(result);
         for (var run : result.expectedRailRuns) {
@@ -45,7 +45,7 @@ class RoadRailPlacementPassTest {
                 java.util.List.of(new BlockPos(0, 64, 0), new BlockPos(1, 64, 0),
                     new BlockPos(1, 64, 1), new BlockPos(0, 64, 1), new BlockPos(0, 64, 0)))) {
             var result = new RoadGenerationResult(0);
-            result.expectedRailRuns.add(run);
+            result.addExpectedRailRun(run);
             for (BlockPos pos : run) {
                 result.recordPlacementOverride(pos, "minecraft:air", "minecraft:rail");
                 result.recordPlacementOverride(pos.down(), "minecraft:air", "minecraft:stone");

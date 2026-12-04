@@ -200,6 +200,10 @@ public final class RoadGenerationResultAssembler {
         if (target == null || junction == null) {
             return;
         }
+        java.util.Set<net.minecraft.util.math.BlockPos> protectedBlocks =
+            junction.validationManifest() != null
+                ? new java.util.HashSet<>(junction.validationManifest().expectedProtectedBlocks())
+                : java.util.Set.of();
         RoadVoxelRasterizer.flushJunctionSolids(
             target,
             junction.getSolids(),
@@ -208,9 +212,20 @@ public final class RoadGenerationResultAssembler {
             roadBlockId,
             sidewalkBlockId,
             markingBlockId,
-            junction.validationManifest() != null
-                ? new java.util.HashSet<>(junction.validationManifest().expectedProtectedBlocks()) : java.util.Set.of(),
+            protectedBlocks,
             participantEdgeIds);
+        if (!junction.getElevatedSolids().isEmpty()) {
+            RoadVoxelRasterizer.flushJunctionSolids(
+                target,
+                junction.getElevatedSolids(),
+                coordinateTransformer,
+                projectionHandler,
+                roadBlockId,
+                sidewalkBlockId,
+                markingBlockId,
+                java.util.Set.of(),
+                junction.elevatedParticipantEdgeIds());
+        }
     }
 
     public static void mergeJunctionBlocks(

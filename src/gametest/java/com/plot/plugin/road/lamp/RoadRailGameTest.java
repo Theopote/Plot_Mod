@@ -394,6 +394,90 @@ public final class RoadRailGameTest {
         });
     }
 
+    /**
+     * Phase 2.6.3.2 (TCA01): Real-world Minecraft terrain modification inside the road corridor
+     * must advance worldTerrainEpoch so any preview session bound to the old epoch is invalidated,
+     * and regenerating against the live ServerWorld must reflect the modified terrain.
+     */
+    @GameTest(structure = "plot_lamp_test:lamp_yard")
+    public void realWorldTerrainModificationInvalidatesPreviewAndUpdatesGeneration(TestContext test) {
+        var world = test.getWorld();
+        for (int x = 4; x <= 32; x++) {
+            for (int z = 4; z <= 14; z++) {
+                for (int y = 1; y <= 4; y++) {
+                    test.setBlockState(new BlockPos(x, y, z), Blocks.STONE.getDefaultState());
+                }
+            }
+        }
+
+        IBlockProjectionService projection = readOnlyProjection(test);
+        var network = new RoadNetwork();
+        var road = network.createRoad("tca01-terrain-gametest");
+        road.setWidth(5);
+        road.setIncludeSidewalk(false);
+        var n0 = network.createNode(new Vec2d(6, 9));
+        var n1 = network.createNode(new Vec2d(30, 9));
+        network.createEdge(n0.getId(), n1.getId(), List.of(n0.getPosition(), n1.getPosition()), road.getId());
+
+        var config = new RoadSystemConfig("tca01-terrain-gametest");
+        config.setIncludeSlopeBatter(false);
+        config.setIncludeShoulder(false);
+        config.setIncludeBikeLane(false);
+
+        TerrainSampler liveWorldSampler = new TerrainSampler() {
+            @Override
+            public int sampleSurfaceY(Vec2d point) {
+                int bx = (int) Math.floor(point.x);
+                int bz = (int) Math.floor(point.y);
+                for (int y = 16; y >= 1; y--) {
+                    if (!test.getBlockState(new BlockPos(bx, y, bz)).isAir()) {
+                        return y;
+                    }
+                }
+                return 1;
+            }
+
+            @Override
+            public boolean isSolidBlock(int x, int y, int z) {
+                return !test.getBlockState(new BlockPos(x, y, z)).isAir();
+            }
+        };
+
+        var generator = new RoadGenerator(config, SnapshotCoordinateService.uniformScale(1.0), projection);
+        var netGen = new RoadNetworkGenerator(generator);
+
+        // 1) Start & complete preview session at initial terrain epoch
+        var sessionBefore = netGen.beginPreviewSession(network, liveWorldSampler);
+        long epochBefore = sessionBefore.terrainEpoch();
+        var previewBefore = netGen.generatePreview(network, liveWorldSampler);
+        int placementsBefore = previewBefore.aggregate().placementRecords.size();
+        test.assertTrue(placementsBefore > 0, Text.literal("Initial preview must produce placements"));
+
+        // 2) Modify real Minecraft terrain in the road corridor (raise a 5x5 stone mound at x=16..20, z=7..11, y=5..8)
+        for (int x = 16; x <= 20; x++) {
+            for (int z = 7; z <= 11; z++) {
+                for (int y = 5; y <= 8; y++) {
+                    test.setBlockState(new BlockPos(x, y, z), Blocks.STONE.getDefaultState());
+                }
+            }
+        }
+        // Trigger terrain invalidation just as world block listener / terrain edit does
+        com.plot.plugin.road.terrain.RoadCorridorTerrainPrefetch.notifyWorldTerrainChanged();
+        long epochAfter = com.plot.plugin.road.terrain.RoadCorridorTerrainPrefetch.worldTerrainEpoch();
+        test.assertTrue(epochAfter > epochBefore,
+            Text.literal("Terrain modification must advance worldTerrainEpoch so old preview is invalidated"));
+
+        // 3) Re-generate against modified live world -> new session captures new epoch & updated cut/placements
+        var sessionAfter = netGen.beginPreviewSession(network, liveWorldSampler);
+        test.assertTrue(sessionAfter.terrainEpoch() == epochAfter,
+            Text.literal("New preview session must bind to updated worldTerrainEpoch"));
+        var previewAfter = netGen.generatePreview(network, liveWorldSampler);
+        test.assertTrue(previewAfter.aggregate().cutVolume > previewBefore.aggregate().cutVolume
+                || previewAfter.aggregate().placementRecords.size() != placementsBefore,
+            Text.literal("Regenerated preview must reflect modified Minecraft terrain mound"));
+        test.complete();
+    }
+
     private static IBlockProjectionService readOnlyProjection(TestContext test) {
         return new IBlockProjectionService() {
             @Override

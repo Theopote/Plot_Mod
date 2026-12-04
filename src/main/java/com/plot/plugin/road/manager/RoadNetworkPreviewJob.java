@@ -38,6 +38,8 @@ public final class RoadNetworkPreviewJob {
     private final boolean autoProjectGhosts;
     private final RoadPreviewManager manager;
     private final RoadNetworkGenerator networkGenerator;
+    private final long startWorldTerrainEpoch;
+    private final String startWorldKey;
 
     private Phase phase = Phase.PENDING;
     private RoadNetworkPreviewSession session;
@@ -54,6 +56,18 @@ public final class RoadNetworkPreviewJob {
         this.autoProjectGhosts = autoProjectGhosts;
         this.networkGenerator = networkGenerator;
         this.manager = manager;
+        this.startWorldTerrainEpoch = com.plot.plugin.road.terrain.RoadCorridorTerrainPrefetch.worldTerrainEpoch();
+        this.startWorldKey = manager != null ? manager.currentWorldKey() : "";
+    }
+
+    /** TCA01: 任务启动时捕获的世界地形世代。 */
+    public long startWorldTerrainEpoch() {
+        return startWorldTerrainEpoch;
+    }
+
+    /** TCA03: 任务启动时捕获的世界会话键。 */
+    public String startWorldKey() {
+        return startWorldKey;
     }
 
     public void tick() {
@@ -63,6 +77,14 @@ public final class RoadNetworkPreviewJob {
         if (cancelled) {
             phase = Phase.CANCELLED;
             manager.finishCancelledPreviewJob(this);
+            return;
+        }
+        // TCA01/TCA03: 预览运行期间若世界地形世代变更或世界切换，立即终止在途作业并标记过期
+        if (phase != Phase.PROJECTING
+                && (com.plot.plugin.road.terrain.RoadCorridorTerrainPrefetch.worldTerrainEpoch() != startWorldTerrainEpoch
+                    || (!startWorldKey.isEmpty() && !startWorldKey.equals(manager.currentWorldKey())))) {
+            phase = Phase.CANCELLED;
+            manager.invalidateStaleInflightPreviewJob(this);
             return;
         }
 
