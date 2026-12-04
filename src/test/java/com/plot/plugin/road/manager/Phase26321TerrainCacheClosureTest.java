@@ -356,10 +356,21 @@ class Phase26321TerrainCacheClosureTest {
         RoadNetworkGenerator.PreviewResult previewResult = new RoadNetworkGenerator.PreviewResult(
             network, agg, Map.of(), Map.of(), new RoadNetworkGenerator.NetworkGenerationResult(), Map.of());
         Method apply = RoadPreviewManager.class.getDeclaredMethod(
-            "applyPreviewResult", RoadNetwork.class, RoadNetworkGenerator.PreviewResult.class, boolean.class);
+            "applyPreviewResult",
+            RoadNetwork.class,
+            RoadNetworkGenerator.PreviewResult.class,
+            boolean.class,
+            boolean.class,
+            long.class);
         apply.setAccessible(true);
         try {
-            apply.invoke(manager, network, previewResult, false);
+            apply.invoke(
+                manager,
+                network,
+                previewResult,
+                false,
+                false,
+                Math.max(1L, RoadCorridorTerrainPrefetch.worldTerrainEpoch()));
         } catch (java.lang.reflect.InvocationTargetException ignored) {
             // Optional UI/status side effects in headless unit tests
         }

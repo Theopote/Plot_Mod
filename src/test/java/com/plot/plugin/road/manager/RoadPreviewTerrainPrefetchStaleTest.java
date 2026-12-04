@@ -6,6 +6,7 @@ import com.plot.core.context.PluginContext;
 import com.plot.plugin.road.RoadNetworkGenerator;
 import com.plot.plugin.road.model.RoadNetwork;
 import com.plot.plugin.road.solid.RoadGenerationResult;
+import com.plot.plugin.road.terrain.RoadCorridorTerrainPrefetch;
 import net.minecraft.util.math.BlockPos;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -44,10 +45,21 @@ class RoadPreviewTerrainPrefetchStaleTest {
             Map.of());
 
         Method apply = RoadPreviewManager.class.getDeclaredMethod(
-            "applyPreviewResult", RoadNetwork.class, RoadNetworkGenerator.PreviewResult.class, boolean.class);
+            "applyPreviewResult",
+            RoadNetwork.class,
+            RoadNetworkGenerator.PreviewResult.class,
+            boolean.class,
+            boolean.class,
+            long.class);
         apply.setAccessible(true);
         try {
-            apply.invoke(previewManager, new RoadNetwork(), previewResult, false);
+            apply.invoke(
+                previewManager,
+                new RoadNetwork(),
+                previewResult,
+                false,
+                false,
+                Math.max(1L, RoadCorridorTerrainPrefetch.worldTerrainEpoch()));
         } catch (java.lang.reflect.InvocationTargetException ignored) {
             // applyPreviewReadyStatus may require client coordinate services in unit tests.
         }
