@@ -796,6 +796,9 @@ public class RoadJunctionGenerator {
                 ? clearancePolygon
                 : List.of());
         blocks.setConstructionContext(constructionContext);
+        if (node.isGradeSeparated()) {
+            blocks.setResolvedElevatedRoadId(generator.resolveElevatedRoadId(node, network, terrain));
+        }
         if (constructionContext.failClosed()) {
             LOGGER.warn("junction {} fail-closed clearance: {}",
                 node.getId(), constructionContext.failClosedReason());

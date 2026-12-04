@@ -452,6 +452,72 @@ JFR 采样显示 `JunctionFilletElevationLoft.build` / `indexRoadSurfaceYByEdge`
 
 ---
 
+## Phase 2.6.2.5 — 全量性能、跨版本等价性与 Phase 2.6.2 最终收尾报告
+
+> 验收基线：`51eeea0a71100f14a7cd0d2b0dacdb3416f15b26`（工作区 `dirty`，含 PHB01–PHB04 与 PGC01 最终补强）
+> 运行环境：`Windows 11 10.0 (amd64)`，`Java 22.0.2 (HotSpot 64-Bit Server VM)`，`24 CPU cores`，`JVM Max Heap 16,344 MB`
+> 采集时间：`2026-12-04T06:10:12Z`（输出文件：`build/road-benchmark-baseline.{txt,csv,json}`）
+
+### 1. PHB01–PHB04 与 PGC01 收尾项
+
+- **PHB01（铁路索引版本化生命周期与真不可变性）**：`RoadGenerationResult` 中的 `expectedRailRuns`、`expectedRailRunEdgeIds`、`authorizedJunctionRails`、`authorizedJunctionRailParticipants` 全部替换为 O(1) 版本追踪集合，任何同规模坐标/边 ID/路口授权替换、中间运行线修改、参与边集合内部修改及 `mergeFrom` 均自动递增 `railDesignVersion`；`railDesignIndex()` 仅凭 O(1) 版本号命中缓存（重复查询不重建），且 `RailDesignIndex.exactEntriesAt` / `columnEntriesAt` 返回 `List.copyOf` 不可变列表。
+- **PHB02（胜出放置记录严格绑定路口铁轨授权）**：`recordPlacementOverride`、`recordPlacementByLayerPriority`、`clearPlacement` 及 `mergeFrom` 均将 `authorizedJunctionRails` 与参与边集合严格绑定到最终胜出记录（败选铁轨与被覆盖铁轨不再泄露参与边）；`JunctionBlocks` 显式保存 AUTO 立交解析出的 `resolvedElevatedRoadId`，供 `RoadGenerationResultAssembler.collectAtGradeParticipantEdgeIds` 与 `sharesSameGradeTopology` 精确隔离上下层参与边。
+- **PHB03（路口物理邻接回退作用域过滤）**：专项测试复现了相邻（1 格）独立铁路路口在物理回退下产生虚假 `shapeDiscontinuities=1` 的问题；已在 `RoadRailDesignAdjacency.scopedJunctionFallbackNeighbors` 中对有参与边记录的路口授权铁轨过滤无关邻轨，回归后 `shapeDiscontinuities=0` 且保留合法道岔/装饰性交汇。
+- **PHB04（摘要补齐与负向门禁）**：`GenerationResultDigest` 补齐 `SurfaceOverlayAuthorization.permittedSurfaceOwners()`、同坐标多条 `expectedBridgeDeckSurfaces` 声明、完整铁路诊断计数、`profileDistances` 与 `networkErrors`，新增方块数不变但授权变化的负向测试。
+- **PGC01（最终补强）**：`NetworkNodeElevationResolver` 新增 `lastPass2FastPathHits()` 命中计数，补充平坦链式命中断言与完整 `EDITED` 手动纵断面（含 `EditedProfileGeometry.signature`）+ 起伏地形两遍对照测试。
+
+### 2. 跨 Git SHA 规范化等价性验收（独立 Git worktree）
+
+使用统一导出器 `CrossShaEquivalenceExporter` 在独立临时 worktree 上对 `1d1d8a7`（Phase 2.6.1）、`5c9446e`（单边+路口）、`5146b3e`（准备+聚合）与当前工作区运行 5 个固定场景，逐坐标比对全部 `placementRecords`、`placementLayers`、`placementMaterialPriorities`、`placementClearancePurposes`、`expectedTunnelCavity/Lining`、`streetlightBlocks`、节点标高与验收计数：
+
+| 对比组合 | `N01` (3,003) | `G01` (1,301) | `C04_SMOOTH` (1,676) | `M03` (6,629) | `F02` (1,247) |
+|---|---|---|---|---|---|
+| `1d1d8a7` vs 当前 | **0 差异（EXACT SHA-256）** | **0 差异（EXACT SHA-256）** | **0 差异（EXACT SHA-256）** | **0 差异（EXACT SHA-256）** | **0 差异（EXACT SHA-256）** |
+| `5c9446e` vs 当前 | **0 差异（EXACT SHA-256）** | **0 差异（EXACT SHA-256）** | **0 差异（EXACT SHA-256）** | **0 差异（EXACT SHA-256）** | **0 差异（EXACT SHA-256）** |
+| `5146b3e` vs 当前 | **0 差异（EXACT SHA-256）** | **0 差异（EXACT SHA-256）** | **0 差异（EXACT SHA-256）** | **0 差异（EXACT SHA-256）** | **0 差异（EXACT SHA-256）** |
+
+> 兼容口径说明：旧提交缺失 `authorizedJunctionRailParticipants` 等新增字段，因此跨 SHA 对比仅统计 4 个版本共有的落地与验收字段（不将旧版缺失字段默认为相等）；新增字段与已知行为修正（PGC04 确定性图层优先级、PGC02 承重底板顺序无关化、PHA02/PHB02/PHB03 非法铁路授权拒绝）由 `Phase2623` / `Phase2624` / `Phase2625` 专项回归测试独立把关。
+
+### 3. 全量离线性能基准（含 N04 / N05 / G03）
+
+> **Headless 离线基准**（合成桩世界，无 Minecraft 客户端渲染与区块 IO）；压力档 `N04` / `N05` / `G02` / `G03` 为 `n=1, w=1`（单次正式采样，不解读 P95）。
+
+| 场景 | 规模 | 样本 (`n / w`) | `previewP50` | `prep` | `edgeGen` | `juncGen` | `merge` | `validate` | `placements` | `approxHeapDelta` |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `N01` | 100 边 | 5 / 1 | **58.98 ms** | 7.20 ms | 39.39 ms | 0.00 ms | 5.40 ms | 3.33 ms | 3,003 | 132 MB |
+| `N02` | 500 边 | 5 / 1 | **231.37 ms** | 23.95 ms | 182.22 ms | 0.00 ms | 11.24 ms | 7.49 ms | 15,003 | 89 MB |
+| `N03` | 1,000 边 | 3 / 1 | **541.61 ms** | 47.35 ms | 452.09 ms | 0.00 ms | 18.22 ms | 12.13 ms | 30,003 | 86 MB |
+| `N04` | 2,500 边 | 1 / 1 | **3,043.65 ms** | 266.81 ms | 2,628.38 ms | 0.00 ms | 65.87 ms | 36.29 ms | 75,003 | 482 MB |
+| `N05` | 5,000 边 | 1 / 1 | **22,172.87 ms** | 2,150.27 ms | 19,155.11 ms | 0.00 ms | 415.04 ms | 144.65 ms | 150,003 | 489 MB |
+| `G01` | 5×5 (21 路口) | 3 / 1 | **95.46 ms** | 2.07 ms | 33.34 ms | 44.13 ms | 4.91 ms | 3.08 ms | 1,301 | 87 MB |
+| `G02` | 10×10 (96 路口) | 1 / 1 | **287.88 ms** | 9.03 ms | 110.46 ms | 119.11 ms | 16.57 ms | 11.16 ms | 5,756 | 63 MB |
+| `G03` | 20×20 (396 路口) | 1 / 1 | **1,068.30 ms** | 60.23 ms | 521.04 ms | 297.98 ms | 70.14 ms | 57.41 ms | 24,116 | 292 MB |
+| `C04_SMOOTH` | 可变断面+铁路 | 5 / 1 | **41.88 ms** | 2.01 ms | 32.27 ms | 0.00 ms | 4.67 ms | 1.62 ms | 1,676 | 109 MB |
+| `M03` | 160m 长隧道 | 3 / 1 | **118.61 ms** | 10.76 ms | 89.56 ms | 0.00 ms | 14.33 ms | 2.72 ms | 6,629 | 20 MB |
+| `F02` | 120m 曲线铁路 | 3 / 1 | **26.67 ms** | 0.86 ms | 18.67 ms | 0.00 ms | 4.61 ms | 1.37 ms | 1,247 | 7 MB |
+
+- **PFA03 / PFA04**：`N=5000` 铁路授权访问量 `12,502,500 → 5,000`（构建 `6.213 ms`，Tunnel 查询 `2.68 ms`，Seam 查询 `1.73 ms`）；`5000` 片段路径投影遍历量 `25,000,000 → 98,395`（命中比 `1.000`，构建 `0.790 ms`，查询 `2.11 ms`）。
+- **PFA05 8 ms 分帧（离线模拟）**：`N01` (`0/21` 超预算，`max=5.21 ms`)、`G01` (`0/18` 超预算，`max=7.02 ms`)、`G02` (`3/57` 超预算，`max=16.66 ms`)、`M03` (`2/10` 超预算，`max=51.78 ms`)、`F02` (`1/8` 超预算，`max=9.91 ms`)。
+
+### 4. Minecraft 1.21.10 已初始化环境实测（与离线基准严格区分）
+
+> 在 Fabric GameTest 已初始化的 Minecraft 1.21.10 服务端内执行（真实 `Registries.BLOCK` / `BlockState` / `ServerWorld` 加载，采用确定性 `TerrainSampler`，**不含客户端主线程渲染与区块网络同步**；实机客户端交互与渲染留待 Phase 2.6.4 / 2.6.6）。
+
+| 场景 | 描述 | 样本 (`n / w`) | `p50Ms` | `maxMs` | `placements` |
+|---|---|---:|---:|---:|---:|
+| `MC-NORMAL-80M` | 80m 普通道路 | 3 / 1 | **40.98 ms** | 41.37 ms | 891 |
+| `MC-JUNCTION-4WAY` | 4 向复杂路口（人行道+圆角） | 3 / 1 | **139.23 ms** | 151.46 ms | 1,447 |
+| `MC-TUNNEL-120M` | 120m 嵌入式灯光长隧道 | 3 / 1 | **124.48 ms** | 132.76 ms | 8,002 |
+| `MC-RAILWAY-80M` | 80m 折线铁路（含轨枕） | 3 / 1 | **38.72 ms** | 132.10 ms | 1,177 |
+
+### 5. 未解决风险与后续阶段交接（进入 Phase 2.6.3）
+
+1. **极限规模 `N05`（5,000 边单链）超线性增长**：`N04 (2,500 边, 3.04s) → N05 (5,000 边, 22.17s)` 中 `edgeGen` 占 86%，需在 **Phase 2.6.3（缓存与局部增量失效）** 中消除未改动边的全量重算。
+2. **长隧道单边阻塞（`M03` 单边 ~52 ms）**：单条 160m 长隧道仍超过 8 ms 单帧预算，留待 **Phase 2.6.4（异步预览与取消机制）** 移出主线程。
+3. **真实客户端渲染与交互压测**：当前 U01 与 GameTest 均未包含客户端渲染与 Ghost 批量上传压测，留待 **Phase 2.6.4 / 2.6.6** 完成。
+
+---
+
 ## 相关代码
 
 - `RoadBenchmarkHarness` — N 套件及通用场景执行与分阶段统计

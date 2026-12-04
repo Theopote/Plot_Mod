@@ -124,12 +124,28 @@ public final class RailDesignIndex {
             }
         }
 
+        Map<Long, List<Entry>> frozenByPos = Map.of();
+        if (!byPos.isEmpty()) {
+            Map<Long, List<Entry>> tmp = new HashMap<>(byPos.size() * 2);
+            for (var e : byPos.entrySet()) {
+                tmp.put(e.getKey(), List.copyOf(e.getValue()));
+            }
+            frozenByPos = Collections.unmodifiableMap(tmp);
+        }
+        Map<Long, List<Entry>> frozenByColumn = Map.of();
+        if (!byColumn.isEmpty()) {
+            Map<Long, List<Entry>> tmp = new HashMap<>(byColumn.size() * 2);
+            for (var e : byColumn.entrySet()) {
+                tmp.put(e.getKey(), List.copyOf(e.getValue()));
+            }
+            frozenByColumn = Collections.unmodifiableMap(tmp);
+        }
         long elapsed = Math.max(0L, System.nanoTime() - started);
         return new RailDesignIndex(
-            byPos,
-            byColumn,
-            junctionKeys,
-            junctionParticipants,
+            frozenByPos,
+            frozenByColumn,
+            Collections.unmodifiableSet(junctionKeys),
+            Collections.unmodifiableMap(junctionParticipants),
             runsSize,
             totalPositions,
             elapsed);

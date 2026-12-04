@@ -41,9 +41,12 @@ public final class RoadBenchmarkBaselineRunner {
         int cpuCores = Runtime.getRuntime().availableProcessors();
         long maxHeapMB = Runtime.getRuntime().maxMemory() / (1024L * 1024L);
         String capturedAt = Instant.now().toString();
+        String gitSha = readGitOutput("rev-parse", "--short=12", "HEAD");
+        String gitDirty = readGitOutput("status", "--porcelain").isEmpty() ? "clean" : "dirty";
 
-        lines.add("# Road benchmark baseline capture (Phase 2.6.1)");
+        lines.add("# Road benchmark baseline capture (Phase 2.6.2.5 Full Acceptance)");
         lines.add("# capturedAt=" + capturedAt);
+        lines.add("# gitSha=" + gitSha + " workspace=" + gitDirty);
         lines.add("# os=" + envOs);
         lines.add("# java=" + envJava);
         lines.add("# cpuCores=" + cpuCores + " jvmMaxHeapMB=" + maxHeapMB);
@@ -68,7 +71,7 @@ public final class RoadBenchmarkBaselineRunner {
             if (edgeCount > maxNetworkEdge) {
                 continue;
             }
-            int measured = edgeCount <= 500 ? 3 : 1;
+            int measured = edgeCount <= 500 ? 5 : (edgeCount <= 1000 ? 3 : 1);
             RoadBenchmarkResult result = RoadBenchmarkHarness.runScenario(
                 networkIds[i],
                 "N",
@@ -136,7 +139,7 @@ public final class RoadBenchmarkBaselineRunner {
         Path jsonOut = outDir.resolve("road-benchmark-baseline.json");
         Files.writeString(
             jsonOut,
-            buildJson(capturedAt, envOs, envJava, cpuCores, maxHeapMB,
+            buildJson(capturedAt, gitSha, gitDirty, envOs, envJava, cpuCores, maxHeapMB,
                 networkResults, junctionResults, uiMetrics, railAuthMetrics, projectionMetrics, frameSliceProfiles),
             StandardCharsets.UTF_8);
 
@@ -174,8 +177,23 @@ public final class RoadBenchmarkBaselineRunner {
         return nanos / 1_000_000.0;
     }
 
+    private static String readGitOutput(String... gitArgs) {
+        try {
+            List<String> cmd = new ArrayList<>();
+            cmd.add("git");
+            cmd.addAll(List.of(gitArgs));
+            Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
+            String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
+            return p.waitFor() == 0 ? out : "unknown";
+        } catch (Exception e) {
+            return "unknown";
+        }
+    }
+
     private static String buildJson(
             String capturedAt,
+            String gitSha,
+            String gitDirty,
             String envOs,
             String envJava,
             int cpuCores,
@@ -190,6 +208,8 @@ public final class RoadBenchmarkBaselineRunner {
         sb.append("{\n");
         sb.append("  \"environment\": {\n");
         sb.append("    \"capturedAt\": ").append(q(capturedAt)).append(",\n");
+        sb.append("    \"gitSha\": ").append(q(gitSha)).append(",\n");
+        sb.append("    \"workspace\": ").append(q(gitDirty)).append(",\n");
         sb.append("    \"os\": ").append(q(envOs)).append(",\n");
         sb.append("    \"java\": ").append(q(envJava)).append(",\n");
         sb.append("    \"cpuCores\": ").append(cpuCores).append(",\n");

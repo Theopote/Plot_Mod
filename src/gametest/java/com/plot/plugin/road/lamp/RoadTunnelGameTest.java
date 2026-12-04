@@ -264,7 +264,137 @@ public final class RoadTunnelGameTest {
             test.assertTrue(actualTorch.isOf(Blocks.WALL_TORCH)
                     && actualTorch.canPlaceAt(test.getWorld(), test.getAbsolutePos(wallTorchPos)),
                 Text.literal("Wall torch must survive and satisfy canPlaceAt"));
+            logInitializedMinecraftRoadTimings(test);
             test.complete();
         });
+    }
+
+    /**
+     * Phase 2.6.2.5 (PFC04): Initialized-Minecraft server environment timing capture
+     * (real MC 1.21.10 registries & BlockStates; still synthetic TerrainSampler, not client render).
+     */
+    private static void logInitializedMinecraftRoadTimings(TestContext test) {
+        IBlockProjectionService noopProjection = new IBlockProjectionService() {
+            @Override
+            public PlacementReadiness checkWorldModificationReadiness() {
+                return PlacementReadiness.ok();
+            }
+
+            @Override
+            public String getBlockIdAt(BlockPos pos) {
+                return "minecraft:air";
+            }
+
+            @Override
+            public boolean setBlockAt(BlockPos pos, String blockId) {
+                throw new UnsupportedOperationException("Preview projection is read-only");
+            }
+        };
+        var coords = SnapshotCoordinateService.uniformScale(1.0);
+        TerrainSampler flat = new TerrainSampler() {
+            @Override
+            public int sampleSurfaceY(Vec2d p) {
+                return 64;
+            }
+
+            @Override
+            public boolean isSolidBlock(int x, int y, int z) {
+                return y <= 64;
+            }
+        };
+        TerrainSampler mountain = new TerrainSampler() {
+            @Override
+            public int sampleSurfaceY(Vec2d p) {
+                return (p.x >= 20 && p.x <= 100) ? 84 : 64;
+            }
+
+            @Override
+            public boolean isSolidBlock(int x, int y, int z) {
+                return y <= ((x >= 20 && x <= 100) ? 84 : 64);
+            }
+        };
+
+        // 1) Normal road (80m)
+        RoadNetwork normalNet = new RoadNetwork();
+        var nr = normalNet.createRoad("mc-normal");
+        nr.setWidth(7);
+        var nn0 = normalNet.createNode(new Vec2d(0, 0));
+        var nn1 = normalNet.createNode(new Vec2d(80, 0));
+        normalNet.createEdge(nn0.getId(), nn1.getId(), List.of(nn0.getPosition(), nn1.getPosition()), nr.getId());
+        measureMcScenario("MC-NORMAL-80M", normalNet, flat, new RoadSystemConfig("mc-normal"), coords, noopProjection);
+
+        // 2) Complex 4-way junction
+        RoadNetwork juncNet = new RoadNetwork();
+        var jr1 = juncNet.createRoad("mc-junc-ew");
+        jr1.setWidth(7);
+        jr1.setSidewalkWidth(2);
+        var jr2 = juncNet.createRoad("mc-junc-ns");
+        jr2.setWidth(7);
+        jr2.setSidewalkWidth(2);
+        var jc = juncNet.createNode(new Vec2d(0, 0));
+        jc.setCornerRadius(4.0);
+        var jw = juncNet.createNode(new Vec2d(-30, 0));
+        var je = juncNet.createNode(new Vec2d(30, 0));
+        var jn = juncNet.createNode(new Vec2d(0, -30));
+        var js = juncNet.createNode(new Vec2d(0, 30));
+        juncNet.createEdge(jw.getId(), jc.getId(), List.of(jw.getPosition(), jc.getPosition()), jr1.getId());
+        juncNet.createEdge(jc.getId(), je.getId(), List.of(jc.getPosition(), je.getPosition()), jr1.getId());
+        juncNet.createEdge(jn.getId(), jc.getId(), List.of(jn.getPosition(), jc.getPosition()), jr2.getId());
+        juncNet.createEdge(jc.getId(), js.getId(), List.of(jc.getPosition(), js.getPosition()), jr2.getId());
+        measureMcScenario("MC-JUNCTION-4WAY", juncNet, flat, new RoadSystemConfig("mc-junc"), coords, noopProjection);
+
+        // 3) Long tunnel (120m mountain)
+        RoadNetwork tunNet = new RoadNetwork();
+        var tr = tunNet.createRoad("mc-tunnel");
+        tr.setWidth(7);
+        var tn0 = tunNet.createNode(new Vec2d(0, 0));
+        var tn1 = tunNet.createNode(new Vec2d(120, 0));
+        tn0.setManualElevation(64.0, ManualElevationOrigin.USER);
+        tn1.setManualElevation(64.0, ManualElevationOrigin.USER);
+        tunNet.createEdge(tn0.getId(), tn1.getId(), List.of(tn0.getPosition(), tn1.getPosition()), tr.getId());
+        RoadSystemConfig tunCfg = new RoadSystemConfig("mc-tunnel");
+        tunCfg.setTerrainStyle(RoadTerrainStyle.SMOOTH);
+        TunnelStyle ts = tunCfg.getTunnelStyle().copy();
+        ts.setLightMount(TunnelLightMount.EMBEDDED);
+        ts.setLightingMode(TunnelLightingMode.CEILING_BAND);
+        tunCfg.setTunnelStyle(ts);
+        measureMcScenario("MC-TUNNEL-120M", tunNet, mountain, tunCfg, coords, noopProjection);
+
+        // 4) Railway (80m with rails & sleepers)
+        RoadNetwork railNet = new RoadNetwork();
+        var rr = railNet.createRoad("mc-rail");
+        rr.setWidth(7);
+        rr.setCenterLineStyle(com.plot.plugin.road.model.section.CenterLineStyle.RAIL);
+        var rn0 = railNet.createNode(new Vec2d(0, 0));
+        var rn1 = railNet.createNode(new Vec2d(40, 12));
+        var rn2 = railNet.createNode(new Vec2d(80, 0));
+        railNet.createEdge(rn0.getId(), rn1.getId(), List.of(rn0.getPosition(), rn1.getPosition()), rr.getId());
+        railNet.createEdge(rn1.getId(), rn2.getId(), List.of(rn1.getPosition(), rn2.getPosition()), rr.getId());
+        measureMcScenario("MC-RAILWAY-80M", railNet, flat, new RoadSystemConfig("mc-rail"), coords, noopProjection);
+    }
+
+    private static void measureMcScenario(
+            String id,
+            RoadNetwork network,
+            TerrainSampler terrain,
+            RoadSystemConfig config,
+            SnapshotCoordinateService coords,
+            IBlockProjectionService projection) {
+        RoadGenerator gen = new RoadGenerator(config, coords, projection);
+        RoadNetworkGenerator netGen = new RoadNetworkGenerator(gen);
+        // 1 warmup + 3 measured runs
+        netGen.generatePreviewTimed(network, terrain);
+        double[] samples = new double[3];
+        int placements = 0;
+        for (int i = 0; i < 3; i++) {
+            long t0 = System.nanoTime();
+            var timed = netGen.generatePreviewTimed(network, terrain);
+            samples[i] = (System.nanoTime() - t0) / 1_000_000.0;
+            placements = timed.preview().aggregate().placementRecords.size();
+        }
+        java.util.Arrays.sort(samples);
+        System.out.printf(java.util.Locale.ROOT,
+            "[McInitRoadTiming] %s p50Ms=%.2f maxMs=%.2f placements=%d (n=3 w=1, MC 1.21.10 initialized)%n",
+            id, samples[1], samples[2], placements);
     }
 }

@@ -27,6 +27,11 @@ public final class NetworkNodeElevationResolver {
     private final ProfileEdgeContext context;
     private final GradeSeparationPolicy gradeSeparation;
     private final NodeTargetHeightResolver nodeTargetHeights;
+    private int lastPass2FastPathHits;
+
+    public int lastPass2FastPathHits() {
+        return lastPass2FastPathHits;
+    }
 
     public NetworkNodeElevationResolver(
             ProfileEdgeContext context,
@@ -203,6 +208,7 @@ public final class NetworkNodeElevationResolver {
                 }
             }
         }
+        lastPass2FastPathHits = 0;
         Map<String, List<Integer>> pinnedNaturalHeights = allowPass2FastPath
             ? collectNaturalHeights(network, terrain, resolved, pass1Memo, unanimousNodes)
             : collectNaturalHeights(network, terrain, resolved, null, null);
@@ -329,6 +335,7 @@ public final class NetworkNodeElevationResolver {
                     && pinnedEnd != null && pinnedEnd == memo.endY()
                     && !startNode.isGradeSeparated() && !endNode.isGradeSeparated()
                     && !startNode.isStackGradeSeparated() && !endNode.isStackGradeSeparated()) {
+                lastPass2FastPathHits++;
                 collectNaturalHeightSample(
                     naturalHeightsByNode, startNode, edge, memo.startY(),
                     network, terrain, naturalRoadHeight);

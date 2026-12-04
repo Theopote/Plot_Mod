@@ -84,7 +84,7 @@ final class RoadRailDesignAdjacency {
             // stay isolated so independent railways are never force-connected and defects surface.
             if (!authoredLandedPositions.contains(pos)
                     && designIndex.isValidAuthorizedJunctionRailRecord(result, pos)) {
-                return RoadRailPlacementPass.neighborsAt(pos, railCells);
+                return scopedJunctionFallbackNeighbors(pos, railCells);
             }
             return new RoadRailShapeResolver.RailNeighbors(false, false, false, false, 0, 0, 0, 0);
         }
@@ -102,6 +102,95 @@ final class RoadRailDesignAdjacency {
         }
         return new RoadRailShapeResolver.RailNeighbors(present[0], present[1], present[2], present[3],
             elevations[0], elevations[1], elevations[2], elevations[3]);
+    }
+
+    /**
+     * PHB03: 路口授权铁轨的物理邻接回退仅允许连接同一路口参与边（或同层拓扑范围内）的邻轨，
+     * 避免与空间相邻（1格）但拓扑独立的另一铁路误连接或产生虚假轨向不连续。
+     */
+    private RoadRailShapeResolver.RailNeighbors scopedJunctionFallbackNeighbors(BlockPos pos, Set<Long> railCells) {
+        Set<String> ownParticipants = designIndex.resolveJunctionRailParticipants(result, pos);
+        if (ownParticipants.isEmpty()) {
+            return RoadRailPlacementPass.neighborsAt(pos, railCells);
+        }
+        int[][] dirs = {{0, -1}, {0, 1}, {1, 0}, {-1, 0}};
+        boolean[] present = new boolean[4];
+        int[] elevations = new int[4];
+        for (int d = 0; d < 4; d++) {
+            int nx = pos.getX() + dirs[d][0];
+            int nz = pos.getZ() + dirs[d][1];
+            int[] dys = {0, 1, -1};
+            for (int dy : dys) {
+                int ny = pos.getY() + dy;
+                if (!railCells.contains(RoadRailPlacementPass.cellKey(nx, ny, nz))) {
+                    continue;
+                }
+                BlockPos neighborPos = new BlockPos(nx, ny, nz);
+                if (isAuthorizedFallbackNeighbor(neighborPos, ownParticipants)) {
+                    present[d] = true;
+                    elevations[d] = dy;
+                    break;
+                }
+            }
+        }
+        return new RoadRailShapeResolver.RailNeighbors(present[0], present[1], present[2], present[3],
+            elevations[0], elevations[1], elevations[2], elevations[3]);
+    }
+
+    private boolean isAuthorizedFallbackNeighbor(BlockPos neighborPos, Set<String> ownParticipants) {
+        // 1) Neighbor is also an authorized junction rail: allow if participants overlap or neighbor has no recorded participants.
+        if (designIndex.isValidAuthorizedJunctionRailRecord(result, neighborPos)) {
+            Set<String> otherParticipants = designIndex.resolveJunctionRailParticipants(result, neighborPos);
+            if (otherParticipants.isEmpty()) {
+                return true;
+            }
+            for (String p : otherParticipants) {
+                if (ownParticipants.contains(p)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        // 2) Neighbor belongs to expectedRailRuns (exact or Y±1): allow only if at least one matching entry is in ownParticipants or sameTopologyScope.
+        List<RailDesignIndex.Entry> exact = designIndex.exactEntriesAt(neighborPos);
+        if (!exact.isEmpty()) {
+            return anyEntryMatchesParticipants(neighborPos, exact, ownParticipants);
+        }
+        for (int dy = -1; dy <= 1; dy += 2) {
+            List<RailDesignIndex.Entry> shifted = designIndex.exactEntriesAt(
+                neighborPos.getX(), neighborPos.getY() + dy, neighborPos.getZ());
+            if (!shifted.isEmpty() && anyEntryMatchesParticipants(neighborPos, shifted, ownParticipants)) {
+                return true;
+            }
+        }
+        // 3) Unauthored stray physical rail: reject when ownParticipants are explicitly known.
+        return false;
+    }
+
+    private boolean anyEntryMatchesParticipants(
+            BlockPos neighborPos,
+            List<RailDesignIndex.Entry> entries,
+            Set<String> ownParticipants) {
+        for (int i = 0; i < entries.size(); i++) {
+            String edgeId = entries.get(i).edgeId();
+            if (edgeId.isBlank()) {
+                if (result == null || result.expectedRailRunEdgeIds.isEmpty()) {
+                    return true;
+                }
+                continue;
+            }
+            if (ownParticipants.contains(edgeId)) {
+                return true;
+            }
+            if (result != null && result.sameTopologyScope != null) {
+                for (String p : ownParticipants) {
+                    if (result.sameTopologyScope.sharesLocalAtGradeScope(neighborPos.down(), p, edgeId)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     /**

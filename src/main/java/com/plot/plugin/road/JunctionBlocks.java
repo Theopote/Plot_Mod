@@ -21,9 +21,18 @@ public final class JunctionBlocks {
     private JunctionConstructionContext constructionContext =
         JunctionConstructionContext.openOnly("", JunctionWorldFootprint.empty(),
             JunctionElevationField.inactive(0), null);
+    private String resolvedElevatedRoadId;
 
     public RoadSolidModel getSolids() {
         return solids;
+    }
+
+    public String resolvedElevatedRoadId() {
+        return resolvedElevatedRoadId;
+    }
+
+    void setResolvedElevatedRoadId(String resolvedElevatedRoadId) {
+        this.resolvedElevatedRoadId = resolvedElevatedRoadId;
     }
 
     public JunctionConstructionReport report() {

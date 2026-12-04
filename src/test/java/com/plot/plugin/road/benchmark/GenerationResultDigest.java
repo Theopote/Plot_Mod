@@ -56,7 +56,7 @@ public final class GenerationResultDigest {
     private final TreeMap<BlockPos, String> expectedSurfaces = new TreeMap<>(POS_ORDER);
     private final TreeMap<BlockPos, String> surfaceOverlays = new TreeMap<>(POS_ORDER);
     private final TreeMap<BlockPos, String> junctionPlazaParticipants = new TreeMap<>(POS_ORDER);
-    private final TreeMap<BlockPos, String> expectedBridgeDecks = new TreeMap<>(POS_ORDER);
+    private final List<String> expectedBridgeDecks = new ArrayList<>();
     private final TreeMap<BlockPos, Integer> openRoadClearanceTops = new TreeMap<>(POS_ORDER);
     private final TreeMap<BlockPos, String> tunnelCavity = new TreeMap<>(POS_ORDER);
     private final TreeMap<BlockPos, String> tunnelLining = new TreeMap<>(POS_ORDER);
@@ -67,6 +67,7 @@ public final class GenerationResultDigest {
     private final List<String> acceptedRoadLamps = new ArrayList<>();
     private final TreeMap<String, Integer> nodeElevations = new TreeMap<>();
     private final List<String> failedEdges = new ArrayList<>();
+    private final List<String> networkErrors = new ArrayList<>();
     private final TreeMap<String, String> edgeProfiles = new TreeMap<>();
     private final String acceptanceSummary;
     private final String sha256;
@@ -75,6 +76,7 @@ public final class GenerationResultDigest {
             RoadGenerationResult result,
             Map<String, Integer> nodes,
             List<String> failedEdgeIds,
+            List<String> errors,
             Map<String, RoadGenerationResult> perEdgeResults) {
         if (result != null) {
             if (result.placementRecords != null) {
@@ -122,7 +124,8 @@ public final class GenerationResultDigest {
                         surfaceOverlays.put(
                             e.getKey().toImmutable(),
                             auth.overlayLayer() + "|" + auth.materialId() + "|" + auth.ownerId()
-                                + "|" + auth.expectedSurfaceLayer() + "|" + auth.targetSurfaceOwnerId());
+                                + "|" + auth.expectedSurfaceLayer() + "|" + auth.targetSurfaceOwnerId()
+                                + "|perm=" + sortedJoin(auth.permittedSurfaceOwners()));
                     }
                 }
             }
@@ -136,11 +139,11 @@ public final class GenerationResultDigest {
             if (result.expectedBridgeDeckSurfaces != null) {
                 for (ExpectedRoadSurface s : result.expectedBridgeDeckSurfaces) {
                     if (s != null && s.position() != null) {
-                        expectedBridgeDecks.put(
-                            s.position().toImmutable(),
-                            s.layer() + "|" + s.materialId() + "|" + s.roadId());
+                        expectedBridgeDecks.add(
+                            formatPos(s.position()) + "|" + s.layer() + "|" + s.materialId() + "|" + s.roadId());
                     }
                 }
+                expectedBridgeDecks.sort(String::compareTo);
             }
             if (result.openRoadClearanceTops != null) {
                 for (Map.Entry<BlockPos, Integer> e : result.openRoadClearanceTops.entrySet()) {
@@ -243,7 +246,8 @@ public final class GenerationResultDigest {
                     + "missingBridgeSup=%d lowClearBridgeEx=%d bridgeSupConf=%d "
                     + "medianMismatch=%d unsupMedian=%d medianClearConf=%d "
                     + "missingLining=%d unclearedCav=%d floatingLight=%d "
-                    + "rails=%d railOrphan=%d railDisc=%d railUnsup=%d railRunBreak=%d "
+                    + "rails=%d railOrphan=%d railDisc=%d railUnsup=%d railSupUnk=%d "
+                    + "railComp=%d railShortGap=%d railRunBrk=%d railExpRunBrk=%d "
                     + "lamps=%d acceptedLamps=%d manFeas=%s waterFeas=%s",
                 result.missingRoadSurfaceCount,
                 result.unclearedObstructionCount,
@@ -264,6 +268,10 @@ public final class GenerationResultDigest {
                 result.railOrphanCount,
                 result.railShapeDiscontinuityCount,
                 result.railUnsupportedCount,
+                result.railSupportUnknownCount,
+                result.railComponentCount,
+                result.railShortGapCount,
+                result.railRunBreakCount,
                 result.railExpectedRunBreakCount,
                 result.streetlightCount,
                 result.acceptedRoadLamps != null ? result.acceptedRoadLamps.size() : 0,
@@ -287,6 +295,14 @@ public final class GenerationResultDigest {
             }
             failedEdges.sort(String::compareTo);
         }
+        if (errors != null) {
+            for (String err : errors) {
+                if (err != null && !err.isBlank()) {
+                    networkErrors.add(err);
+                }
+            }
+            networkErrors.sort(String::compareTo);
+        }
         if (perEdgeResults != null) {
             for (Map.Entry<String, RoadGenerationResult> e : perEdgeResults.entrySet()) {
                 if (e.getKey() != null && e.getValue() != null) {
@@ -298,21 +314,28 @@ public final class GenerationResultDigest {
     }
 
     public static GenerationResultDigest capture(RoadGenerationResult result) {
-        return new GenerationResultDigest(result, null, null, null);
+        return new GenerationResultDigest(result, null, null, null, null);
     }
 
     public static GenerationResultDigest capture(RoadNetworkGenerator.PreviewResult preview) {
         if (preview == null) {
-            return new GenerationResultDigest(null, null, null, null);
+            return new GenerationResultDigest(null, null, null, null, null);
         }
         List<String> failed = new ArrayList<>();
-        if (preview.networkResult() != null && preview.networkResult().getFailedEdgeIds() != null) {
-            failed.addAll(preview.networkResult().getFailedEdgeIds());
+        List<String> errs = new ArrayList<>();
+        if (preview.networkResult() != null) {
+            if (preview.networkResult().getFailedEdgeIds() != null) {
+                failed.addAll(preview.networkResult().getFailedEdgeIds());
+            }
+            if (preview.networkResult().getErrors() != null) {
+                errs.addAll(preview.networkResult().getErrors());
+            }
         }
         return new GenerationResultDigest(
             preview.aggregate(),
             preview.nodeElevations(),
             failed,
+            errs,
             preview.edgeResults());
     }
 
@@ -348,7 +371,7 @@ public final class GenerationResultDigest {
         diffPosMap("expectedSurface", this.expectedSurfaces, other.expectedSurfaces, diffs, maxDiffs);
         diffPosMap("surfaceOverlay", this.surfaceOverlays, other.surfaceOverlays, diffs, maxDiffs);
         diffPosMap("junctionPlazaParticipants", this.junctionPlazaParticipants, other.junctionPlazaParticipants, diffs, maxDiffs);
-        diffPosMap("expectedBridgeDeck", this.expectedBridgeDecks, other.expectedBridgeDecks, diffs, maxDiffs);
+        diffList("expectedBridgeDeck", this.expectedBridgeDecks, other.expectedBridgeDecks, diffs, maxDiffs);
         diffPosMap("openRoadClearanceTop", this.openRoadClearanceTops, other.openRoadClearanceTops, diffs, maxDiffs);
         diffPosMap("tunnelCavity", this.tunnelCavity, other.tunnelCavity, diffs, maxDiffs);
         diffPosMap("tunnelLining", this.tunnelLining, other.tunnelLining, diffs, maxDiffs);
@@ -360,6 +383,7 @@ public final class GenerationResultDigest {
         diffList("streetlightBlocks", this.streetlightBlocks, other.streetlightBlocks, diffs, maxDiffs);
         diffList("acceptedRoadLamps", this.acceptedRoadLamps, other.acceptedRoadLamps, diffs, maxDiffs);
         diffList("failedEdges", this.failedEdges, other.failedEdges, diffs, maxDiffs);
+        diffList("networkErrors", this.networkErrors, other.networkErrors, diffs, maxDiffs);
         if (diffs.size() < maxDiffs && !this.acceptanceSummary.equals(other.acceptanceSummary)) {
             diffs.add("acceptance differ: before=[" + this.acceptanceSummary + "] after=[" + other.acceptanceSummary + "]");
         }
@@ -380,7 +404,7 @@ public final class GenerationResultDigest {
         appendPosMapLines(lines, "S", expectedSurfaces);
         appendPosMapLines(lines, "OV", surfaceOverlays);
         appendPosMapLines(lines, "JP", junctionPlazaParticipants);
-        appendPosMapLines(lines, "BD", expectedBridgeDecks);
+        appendListLines(lines, "BD", expectedBridgeDecks);
         appendPosMapLines(lines, "OC", openRoadClearanceTops);
         appendPosMapLines(lines, "TC", tunnelCavity);
         appendPosMapLines(lines, "TL", tunnelLining);
@@ -396,6 +420,7 @@ public final class GenerationResultDigest {
         appendListLines(lines, "SL", streetlightBlocks);
         appendListLines(lines, "AL", acceptedRoadLamps);
         appendListLines(lines, "FE", failedEdges);
+        appendListLines(lines, "ERR", networkErrors);
         return lines;
     }
 
@@ -462,6 +487,17 @@ public final class GenerationResultDigest {
             .append(",waterFeas=").append(edge.waterConstraintFeasible)
             .append(",bpActive=").append(edge.buildProfile != null && edge.buildProfile.isActive())
             .append(",n=").append(edge.profileBuildHeights.size());
+        if (!edge.profileDistances.isEmpty()) {
+            sb.append(",dist=[");
+            int n = edge.profileDistances.size();
+            for (int i = 0; i < n; i++) {
+                if (i > 0) {
+                    sb.append(',');
+                }
+                sb.append(String.format(Locale.ROOT, "%.2f", edge.profileDistances.get(i)));
+            }
+            sb.append(']');
+        }
         if (!edge.profileBuildHeights.isEmpty()) {
             sb.append(",buildY=[");
             int n = edge.profileBuildHeights.size();
@@ -586,7 +622,7 @@ public final class GenerationResultDigest {
             feedPosMap(md, "S", expectedSurfaces);
             feedPosMap(md, "OV", surfaceOverlays);
             feedPosMap(md, "JP", junctionPlazaParticipants);
-            feedPosMap(md, "BD", expectedBridgeDecks);
+            feedList(md, "BD", expectedBridgeDecks);
             feedPosMap(md, "OC", openRoadClearanceTops);
             feedPosMap(md, "TC", tunnelCavity);
             feedPosMap(md, "TL", tunnelLining);
@@ -598,6 +634,7 @@ public final class GenerationResultDigest {
             feedList(md, "SL", streetlightBlocks);
             feedList(md, "AL", acceptedRoadLamps);
             feedList(md, "FE", failedEdges);
+            feedList(md, "ERR", networkErrors);
             update(md, "ACC:" + acceptanceSummary + "\n");
             return HexFormat.of().formatHex(md.digest());
         } catch (NoSuchAlgorithmException e) {

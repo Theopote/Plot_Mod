@@ -12,6 +12,7 @@ import com.plot.plugin.road.pipeline.profile.BuildHeightSample;
 import com.plot.plugin.road.profile.ConstructionRunChartMarker;
 import com.plot.plugin.road.profile.WaterCrossingChartMarker;
 import net.minecraft.util.math.BlockPos;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -190,21 +191,22 @@ public class RoadGenerationResult {
     public int railExpectedRunBreakCount;
     /**
      * 生成阶段记录的预期连续铁轨世界格序列（有序）。用于区分独立线路与意外断轨。
+     * PHB01: 版本追踪集合，任何结构或元素级修改均自动递增 {@code railDesignVersion} 使索引失效。
      */
-    public final java.util.List<java.util.List<BlockPos>> expectedRailRuns = new java.util.ArrayList<>();
+    public final java.util.List<java.util.List<BlockPos>> expectedRailRuns = new RailVersionedRunList();
     /**
-     * RFB01: 与 {@link #expectedRailRuns} 按索引对齐的来源边 ID（空字符串表示未绑定边）。
+     * RFB01/PHB01: 与 {@link #expectedRailRuns} 按索引对齐的来源边 ID（空字符串表示未绑定边）。
      */
-    public final java.util.List<String> expectedRailRunEdgeIds = new java.util.ArrayList<>();
+    public final java.util.List<String> expectedRailRunEdgeIds = new RailVersionedList<>();
     /**
-     * RFB02/RFB03: 路口标线/道岔显式授权的铁轨世界格集合（区分合法路口道岔与无设计依据的额外铁轨）。
+     * RFB02/RFB03/PHB01: 路口标线/道岔显式授权的铁轨世界格集合（严格绑定胜出放置记录）。
      */
-    public final java.util.Set<BlockPos> authorizedJunctionRails = new java.util.LinkedHashSet<>();
+    public final java.util.Set<BlockPos> authorizedJunctionRails = new RailVersionedSet<>();
     /**
-     * PHA01/PHA02: 路口授权铁轨格对应的同层参与边 ID 集合，供隧道洞腔与接缝授权精确校验。
+     * PHA01/PHA02/PHB01: 路口授权铁轨格对应的同层参与边 ID 集合，供隧道洞腔与接缝授权精确校验。
      */
     public final java.util.Map<BlockPos, java.util.Set<String>> authorizedJunctionRailParticipants =
-        new java.util.HashMap<>();
+        new RailVersionedParticipantMap();
     /**
      * 可选：生成阶段写入的期望贯通轴线（世界 BlockPos → {@link com.plot.plugin.road.pipeline.marking.RoadRailShapeResolver.AxisHint}）。
      */
@@ -214,12 +216,309 @@ public class RoadGenerationResult {
     private transient com.plot.plugin.road.pipeline.marking.RailDesignIndex cachedRailDesignIndex;
     private transient int railDesignVersion;
     private transient int cachedRailDesignVersion = -1;
-    private transient int cachedRailRunsCount = -1;
-    private transient int cachedRailEdgeIdsCount = -1;
-    private transient int cachedJunctionRailsCount = -1;
-    private transient int cachedJunctionRailParticipantsCount = -1;
-    private transient int cachedFirstRunSize = -1;
-    private transient int cachedLastRunSize = -1;
+    private transient int railDesignIndexBuildCount;
+
+    private void bumpRailDesignVersion() {
+        railDesignVersion++;
+        cachedRailDesignIndex = null;
+    }
+
+    private final class RailVersionedList<E> extends java.util.ArrayList<E> {
+        RailVersionedList() {
+            super();
+        }
+
+        RailVersionedList(java.util.Collection<? extends E> c) {
+            super(c);
+        }
+
+        @Override
+        public E set(int index, E element) {
+            E prev = super.set(index, element);
+            bumpRailDesignVersion();
+            return prev;
+        }
+
+        @Override
+        public boolean add(E e) {
+            boolean r = super.add(e);
+            bumpRailDesignVersion();
+            return r;
+        }
+
+        @Override
+        public void add(int index, E element) {
+            super.add(index, element);
+            bumpRailDesignVersion();
+        }
+
+        @Override
+        public E remove(int index) {
+            E r = super.remove(index);
+            bumpRailDesignVersion();
+            return r;
+        }
+
+        @Override
+        public boolean remove(Object o) {
+            boolean r = super.remove(o);
+            if (r) {
+                bumpRailDesignVersion();
+            }
+            return r;
+        }
+
+        @Override
+        public void clear() {
+            if (!isEmpty()) {
+                super.clear();
+                bumpRailDesignVersion();
+            }
+        }
+
+        @Override
+        public boolean addAll(java.util.Collection<? extends E> c) {
+            boolean r = super.addAll(c);
+            if (r) {
+                bumpRailDesignVersion();
+            }
+            return r;
+        }
+
+        @Override
+        public boolean addAll(int index, java.util.Collection<? extends E> c) {
+            boolean r = super.addAll(index, c);
+            if (r) {
+                bumpRailDesignVersion();
+            }
+            return r;
+        }
+
+        @Override
+        public boolean removeAll(java.util.Collection<?> c) {
+            boolean r = super.removeAll(c);
+            if (r) {
+                bumpRailDesignVersion();
+            }
+            return r;
+        }
+
+        @Override
+        public boolean retainAll(java.util.Collection<?> c) {
+            boolean r = super.retainAll(c);
+            if (r) {
+                bumpRailDesignVersion();
+            }
+            return r;
+        }
+
+        @Override
+        public boolean removeIf(java.util.function.Predicate<? super E> filter) {
+            boolean r = super.removeIf(filter);
+            if (r) {
+                bumpRailDesignVersion();
+            }
+            return r;
+        }
+
+        @Override
+        public void replaceAll(java.util.function.UnaryOperator<E> operator) {
+            super.replaceAll(operator);
+            bumpRailDesignVersion();
+        }
+    }
+
+    private final class RailVersionedRunList extends java.util.ArrayList<java.util.List<BlockPos>> {
+        private java.util.List<BlockPos> wrap(java.util.List<BlockPos> run) {
+            if (run == null || run instanceof RailVersionedList<?>) {
+                return run;
+            }
+            return new RailVersionedList<>(run);
+        }
+
+        @Override
+        public java.util.List<BlockPos> set(int index, java.util.List<BlockPos> element) {
+            var prev = super.set(index, wrap(element));
+            bumpRailDesignVersion();
+            return prev;
+        }
+
+        @Override
+        public boolean add(java.util.List<BlockPos> e) {
+            boolean r = super.add(wrap(e));
+            bumpRailDesignVersion();
+            return r;
+        }
+
+        @Override
+        public void add(int index, java.util.List<BlockPos> element) {
+            super.add(index, wrap(element));
+            bumpRailDesignVersion();
+        }
+
+        @Override
+        public java.util.List<BlockPos> remove(int index) {
+            var r = super.remove(index);
+            bumpRailDesignVersion();
+            return r;
+        }
+
+        @Override
+        public boolean remove(Object o) {
+            boolean r = super.remove(o);
+            if (r) {
+                bumpRailDesignVersion();
+            }
+            return r;
+        }
+
+        @Override
+        public void clear() {
+            if (!isEmpty()) {
+                super.clear();
+                bumpRailDesignVersion();
+            }
+        }
+
+        @Override
+        public boolean addAll(java.util.Collection<? extends java.util.List<BlockPos>> c) {
+            boolean changed = false;
+            for (var run : c) {
+                super.add(wrap(run));
+                changed = true;
+            }
+            if (changed) {
+                bumpRailDesignVersion();
+            }
+            return changed;
+        }
+    }
+
+    private final class RailVersionedSet<E> extends java.util.LinkedHashSet<E> {
+        RailVersionedSet() {
+            super();
+        }
+
+        RailVersionedSet(java.util.Collection<? extends E> c) {
+            super(c);
+        }
+
+        @Override
+        public boolean add(E e) {
+            boolean r = super.add(e);
+            if (r) {
+                bumpRailDesignVersion();
+            }
+            return r;
+        }
+
+        @Override
+        public boolean remove(Object o) {
+            boolean r = super.remove(o);
+            if (r) {
+                bumpRailDesignVersion();
+            }
+            return r;
+        }
+
+        @Override
+        public void clear() {
+            if (!isEmpty()) {
+                super.clear();
+                bumpRailDesignVersion();
+            }
+        }
+
+        @Override
+        public boolean addAll(java.util.@NotNull Collection<? extends E> c) {
+            boolean r = super.addAll(c);
+            if (r) {
+                bumpRailDesignVersion();
+            }
+            return r;
+        }
+
+        @Override
+        public boolean removeAll(java.util.Collection<?> c) {
+            boolean r = super.removeAll(c);
+            if (r) {
+                bumpRailDesignVersion();
+            }
+            return r;
+        }
+
+        @Override
+        public boolean retainAll(java.util.@NotNull Collection<?> c) {
+            boolean r = super.retainAll(c);
+            if (r) {
+                bumpRailDesignVersion();
+            }
+            return r;
+        }
+
+        @Override
+        public boolean removeIf(java.util.function.@NotNull Predicate<? super E> filter) {
+            boolean r = super.removeIf(filter);
+            if (r) {
+                bumpRailDesignVersion();
+            }
+            return r;
+        }
+    }
+
+    private final class RailVersionedParticipantMap extends java.util.HashMap<BlockPos, java.util.Set<String>> {
+        private java.util.Set<String> wrap(java.util.Set<String> set) {
+            if (set == null) {
+                return null;
+            }
+            if (set instanceof RailVersionedSet<?>) {
+                return set;
+            }
+            return new RailVersionedSet<>(set);
+        }
+
+        @Override
+        public java.util.Set<String> put(BlockPos key, java.util.Set<String> value) {
+            var prev = super.put(key, wrap(value));
+            bumpRailDesignVersion();
+            return prev;
+        }
+
+        @Override
+        public java.util.Set<String> remove(Object key) {
+            var prev = super.remove(key);
+            if (prev != null) {
+                bumpRailDesignVersion();
+            }
+            return prev;
+        }
+
+        @Override
+        public void clear() {
+            if (!isEmpty()) {
+                super.clear();
+                bumpRailDesignVersion();
+            }
+        }
+
+        @Override
+        public java.util.Set<String> computeIfAbsent(
+                BlockPos key,
+                java.util.function.@NotNull Function<? super BlockPos, ? extends java.util.Set<String>> mappingFunction) {
+            java.util.Set<String> existing = get(key);
+            if (existing != null) {
+                return existing;
+            }
+            java.util.Set<String> created = mappingFunction.apply(key);
+            if (created == null) {
+                return null;
+            }
+            java.util.Set<String> wrapped = wrap(created);
+            super.put(key, wrapped);
+            bumpRailDesignVersion();
+            return wrapped;
+        }
+    }
 
     public void addExpectedRailRun(java.util.List<BlockPos> run, String ownerEdgeId) {
         if (run == null || run.isEmpty()) {
@@ -231,10 +530,11 @@ public class RoadGenerationResult {
         }
         expectedRailRuns.add(java.util.List.copyOf(run));
         expectedRailRunEdgeIds.add(ownerEdgeId != null ? ownerEdgeId : "");
-        railDesignVersion++;
-        cachedRailDesignIndex = null;
     }
 
+    /**
+     * PHB02: 记录胜出路口铁轨授权及其参与边（覆盖而非并集，避免继承败选铁轨的参与边）。
+     */
     public void recordAuthorizedJunctionRail(BlockPos pos, java.util.Set<String> participantEdgeIds) {
         if (pos == null) {
             return;
@@ -242,49 +542,41 @@ public class RoadGenerationResult {
         BlockPos key = pos.toImmutable();
         authorizedJunctionRails.add(key);
         if (participantEdgeIds != null && !participantEdgeIds.isEmpty()) {
-            authorizedJunctionRailParticipants
-                .computeIfAbsent(key, ignored -> new java.util.LinkedHashSet<>())
-                .addAll(participantEdgeIds);
+            authorizedJunctionRailParticipants.put(key, new RailVersionedSet<>(participantEdgeIds));
+        } else {
+            authorizedJunctionRailParticipants.remove(key);
         }
-        railDesignVersion++;
-        cachedRailDesignIndex = null;
+    }
+
+    public void revokeAuthorizedJunctionRail(BlockPos pos) {
+        if (pos == null) {
+            return;
+        }
+        BlockPos key = pos.toImmutable();
+        authorizedJunctionRails.remove(key);
+        authorizedJunctionRailParticipants.remove(key);
     }
 
     public void invalidateRailDesignIndex() {
-        railDesignVersion++;
-        cachedRailDesignIndex = null;
+        bumpRailDesignVersion();
+    }
+
+    public int railDesignIndexBuildCount() {
+        return railDesignIndexBuildCount;
     }
 
     /**
-     * PHA01: 获取阶段级不可变铁路设计查询索引；当底层设计列表/路口授权未变更时直接复用，不重复建表。
+     * PHA01/PHB01: 获取阶段级不可变铁路设计查询索引；仅依赖 O(1) 版本号判定，无逐次线性扫描。
      */
     public com.plot.plugin.road.pipeline.marking.RailDesignIndex railDesignIndex() {
-        int runsCount = expectedRailRuns.size();
-        int edgeIdsCount = expectedRailRunEdgeIds.size();
-        int junctionCount = authorizedJunctionRails.size();
-        int junctionPartCount = authorizedJunctionRailParticipants.size();
-        int firstSize = runsCount > 0 && expectedRailRuns.getFirst() != null ? expectedRailRuns.getFirst().size() : -1;
-        int lastSize = runsCount > 0 && expectedRailRuns.getLast() != null ? expectedRailRuns.getLast().size() : -1;
-        if (cachedRailDesignIndex != null
-                && cachedRailDesignVersion == railDesignVersion
-                && cachedRailRunsCount == runsCount
-                && cachedRailEdgeIdsCount == edgeIdsCount
-                && cachedJunctionRailsCount == junctionCount
-                && cachedJunctionRailParticipantsCount == junctionPartCount
-                && cachedFirstRunSize == firstSize
-                && cachedLastRunSize == lastSize) {
+        if (cachedRailDesignIndex != null && cachedRailDesignVersion == railDesignVersion) {
             return cachedRailDesignIndex;
         }
         com.plot.plugin.road.pipeline.marking.RailDesignIndex built =
             com.plot.plugin.road.pipeline.marking.RailDesignIndex.build(this);
         cachedRailDesignIndex = built;
         cachedRailDesignVersion = railDesignVersion;
-        cachedRailRunsCount = runsCount;
-        cachedRailEdgeIdsCount = edgeIdsCount;
-        cachedJunctionRailsCount = junctionCount;
-        cachedJunctionRailParticipantsCount = junctionPartCount;
-        cachedFirstRunSize = firstSize;
-        cachedLastRunSize = lastSize;
+        railDesignIndexBuildCount++;
         return built;
     }
 
@@ -610,6 +902,10 @@ public class RoadGenerationResult {
 
     public void recordPlacementOverride(BlockPos pos, String previousBlockId, String newBlockId) {
         RoadPlacementRecorder.recordOverride(placementRecords, pos, previousBlockId, newBlockId);
+        // PHB02: overriding a cell invalidates any prior junction rail authorization at this position.
+        if (pos != null) {
+            revokeAuthorizedJunctionRail(pos);
+        }
         // Solid fill replaces any prior clearance claim at this cell; stale purposes must not linger.
         if (pos != null && newBlockId != null && !"minecraft:air".equals(newBlockId)) {
             placementClearancePurposes.remove(pos.toImmutable());
@@ -639,6 +935,7 @@ public class RoadGenerationResult {
         placementClearancePurposes.remove(key);
         openRoadClearanceTops.remove(key);
         surfaceOverlayAuthorizations.remove(key);
+        revokeAuthorizedJunctionRail(key);
         if (revokeDesignExpectations) {
             expectedRoadSurfaces.remove(key);
             expectedTunnelCavity.remove(key);
@@ -690,6 +987,9 @@ public class RoadGenerationResult {
         if (!won || pos == null) {
             return false;
         }
+        // PHB02: any new winning placement replaces prior junction rail authorization at this pos;
+        // if the winner itself is an authorized junction rail, the caller re-records its own participants.
+        revokeAuthorizedJunctionRail(pos);
         // Only the winning clearance may revoke design expectations / adopt cavity.
         if (layer == RoadSolidLayer.TUNNEL && "minecraft:air".equals(newBlockId)) {
             BlockRecord wonRecord = placementRecords.get(pos.toImmutable());
@@ -977,20 +1277,37 @@ public class RoadGenerationResult {
                 expectedRailRunEdgeIds.add(runOwner != null ? runOwner : "");
             }
         }
-        if (source.authorizedJunctionRails != null && !source.authorizedJunctionRails.isEmpty()) {
-            authorizedJunctionRails.addAll(source.authorizedJunctionRails);
-        }
-        if (source.authorizedJunctionRailParticipants != null
-                && !source.authorizedJunctionRailParticipants.isEmpty()) {
-            for (var e : source.authorizedJunctionRailParticipants.entrySet()) {
-                if (e.getKey() != null && e.getValue() != null && !e.getValue().isEmpty()) {
-                    authorizedJunctionRailParticipants
-                        .computeIfAbsent(e.getKey().toImmutable(), ignored -> new java.util.LinkedHashSet<>())
-                        .addAll(e.getValue());
+        // PHB02: bind authorizedJunctionRails & participants strictly to the winning placement record.
+        for (BlockPos adopted : adoptedPlacementFromSource) {
+            revokeAuthorizedJunctionRail(adopted);
+            if (source.authorizedJunctionRails != null && source.authorizedJunctionRails.contains(adopted)) {
+                BlockRecord won = placementRecords.get(adopted);
+                RoadSolidLayer wonLayer = placementLayers.get(adopted);
+                if (won != null && won.newBlockId != null
+                        && com.plot.plugin.road.pipeline.marking.RoadRailShapeResolver.isRailBlockId(won.newBlockId)
+                        && (wonLayer == null || wonLayer == RoadSolidLayer.MARKING)) {
+                    recordAuthorizedJunctionRail(
+                        adopted,
+                        source.authorizedJunctionRailParticipants != null
+                            ? source.authorizedJunctionRailParticipants.get(adopted)
+                            : null);
                 }
             }
         }
-        invalidateRailDesignIndex();
+        // Preserve synthetic/unplaced junction rail authorizations only when source carried no placement records.
+        if (source.placementRecords.isEmpty()
+                && source.authorizedJunctionRails != null
+                && !source.authorizedJunctionRails.isEmpty()) {
+            for (BlockPos pos : source.authorizedJunctionRails) {
+                if (pos != null && !placementRecords.containsKey(pos)) {
+                    recordAuthorizedJunctionRail(
+                        pos,
+                        source.authorizedJunctionRailParticipants != null
+                            ? source.authorizedJunctionRailParticipants.get(pos)
+                            : null);
+                }
+            }
+        }
         railAxisHints.putAll(source.railAxisHints);
         pathLength += source.pathLength;
         constructionTypes.addAll(source.constructionTypes);

@@ -137,7 +137,8 @@ public final class RoadGenerationResultAssembler {
             return;
         }
         RoadSystemConfig config = host.config();
-        java.util.Set<String> participantEdgeIds = collectAtGradeParticipantEdgeIds(node, network);
+        java.util.Set<String> participantEdgeIds = collectAtGradeParticipantEdgeIds(
+            node, network, junction.resolvedElevatedRoadId());
         mergeJunction(
             target,
             junction,
@@ -149,7 +150,8 @@ public final class RoadGenerationResultAssembler {
             participantEdgeIds);
     }
 
-    private static java.util.Set<String> collectAtGradeParticipantEdgeIds(RoadNode node, RoadNetwork network) {
+    private static java.util.Set<String> collectAtGradeParticipantEdgeIds(
+            RoadNode node, RoadNetwork network, String resolvedElevatedRoadId) {
         if (node == null || network == null) {
             return java.util.Set.of();
         }
@@ -160,7 +162,7 @@ public final class RoadGenerationResultAssembler {
                 continue;
             }
             if ((node.isGradeSeparated() || node.isStackGradeSeparated())
-                    && isElevatedJunctionEdge(node, edge, null)) {
+                    && isElevatedJunctionEdge(node, edge, resolvedElevatedRoadId)) {
                 continue;
             }
             participants.add(edgeId);
@@ -339,14 +341,19 @@ public final class RoadGenerationResultAssembler {
         if (sharedNode == null) {
             return true;
         }
-        // TFB02/TFC02: AUTO or explicit grade-separated node separates upper and lower roads.
+        // TFB02/TFC02/PHB02: AUTO or explicit grade-separated node separates upper and lower roads.
+        JunctionBlocks junction = junctionResults != null ? junctionResults.get(sharedNodeId) : null;
         if (sharedNode.isGradeSeparated() || sharedNode.isStackGradeSeparated()) {
+            String resolvedElevated = junction != null && junction.resolvedElevatedRoadId() != null
+                    && !junction.resolvedElevatedRoadId().isBlank()
+                ? junction.resolvedElevatedRoadId()
+                : sharedNode.getElevatedRoadId();
             if (sharedNode.isGradeSeparated()
-                    && (sharedNode.getElevatedRoadId() == null || sharedNode.getElevatedRoadId().isBlank())) {
+                    && (resolvedElevated == null || resolvedElevated.isBlank())) {
                 return false;
             }
-            boolean aUpper = isElevatedJunctionEdge(sharedNode, a, null);
-            boolean bUpper = isElevatedJunctionEdge(sharedNode, b, null);
+            boolean aUpper = isElevatedJunctionEdge(sharedNode, a, resolvedElevated);
+            boolean bUpper = isElevatedJunctionEdge(sharedNode, b, resolvedElevated);
             if (aUpper != bUpper) {
                 return false;
             }
@@ -355,7 +362,6 @@ public final class RoadGenerationResultAssembler {
             return true;
         }
         // TFC02: prefer actual JunctionConstructionContext footprint over approximate radius.
-        JunctionBlocks junction = junctionResults != null ? junctionResults.get(sharedNodeId) : null;
         if (junction != null && junction.constructionContext() != null) {
             var ctx = junction.constructionContext();
             var fp = ctx.footprint();
