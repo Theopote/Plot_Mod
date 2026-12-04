@@ -8,10 +8,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 
 /**
  * 离线运行 Phase 2.6.1 完整基准（N01–N05 / J01–J05 / G01–G03 / C / M / F / U / PFA03–PFA05）
@@ -36,7 +34,7 @@ public final class RoadBenchmarkBaselineRunner {
         List<JunctionBenchmarkHarness.JunctionMetrics> junctionResults = new ArrayList<>();
 
         String envOs = System.getProperty("os.name") + " " + System.getProperty("os.version")
-            + " (" + System.getProperty("os.arch") + ")";
+                + " (" + System.getProperty("os.arch") + ")";
         String envJava = System.getProperty("java.version") + " (" + System.getProperty("java.vm.name") + ")";
         int cpuCores = Runtime.getRuntime().availableProcessors();
         long maxHeapMB = Runtime.getRuntime().maxMemory() / (1024L * 1024L);
@@ -53,15 +51,15 @@ public final class RoadBenchmarkBaselineRunner {
         lines.add("");
 
         csvRows.add(String.join(",",
-            "id", "family", "description", "roads", "edges", "nodes", "junctions",
-            "warmupRuns", "measuredRuns",
-            "createMs", "snapshotMs", "jsonChars", "validationMs",
-            "previewP50Ms", "previewP95Ms", "previewMaxMs",
-            "beginMs", "prepareMs", "edgeGenMs", "junctionGenMs", "tunnelConnMs",
-            "profileAssembleMs", "mergeTotalMs",
-            "mergeEdgesMs", "mergeJunctionsMs", "mergeSeamMs", "mergeClearMs", "mergeSealMs", "mergeRailMs",
-            "validateTotalMs", "validateAcceptanceMs",
-            "placements", "approxHeapDeltaKB"));
+                "id", "family", "description", "roads", "edges", "nodes", "junctions",
+                "warmupRuns", "measuredRuns",
+                "createMs", "snapshotMs", "jsonChars", "validationMs",
+                "previewP50Ms", "previewP95Ms", "previewMaxMs",
+                "beginMs", "prepareMs", "edgeGenMs", "junctionGenMs", "tunnelConnMs",
+                "profileAssembleMs", "mergeTotalMs",
+                "mergeEdgesMs", "mergeJunctionsMs", "mergeSeamMs", "mergeClearMs", "mergeSealMs", "mergeRailMs",
+                "validateTotalMs", "validateAcceptanceMs",
+                "placements", "approxHeapDeltaKB"));
 
         // 1. N01-N05
         int[] networkSizes = {100, 500, 1000, 2500, 5000};
@@ -73,14 +71,14 @@ public final class RoadBenchmarkBaselineRunner {
             }
             int measured = edgeCount <= 500 ? 5 : (edgeCount <= 1000 ? 3 : 1);
             RoadBenchmarkResult result = RoadBenchmarkHarness.runScenario(
-                networkIds[i],
-                "N",
-                "chain-" + edgeCount,
-                () -> RoadNetworkBenchmarkFactory.chainNetwork(edgeCount),
-                new com.plot.core.terrain.FlatTerrainSampler(64),
-                RoadBenchmarkHarness.benchmarkConfig(),
-                1,
-                measured);
+                    networkIds[i],
+                    "N",
+                    "chain-" + edgeCount,
+                    () -> RoadNetworkBenchmarkFactory.chainNetwork(edgeCount),
+                    new com.plot.core.terrain.FlatTerrainSampler(64),
+                    RoadBenchmarkHarness.benchmarkConfig(),
+                    1,
+                    measured);
             networkResults.add(result);
             csvRows.add(toCsvRow(result));
             emit(lines, "[RoadNetworkBenchmark] " + result.summary());
@@ -103,26 +101,26 @@ public final class RoadBenchmarkBaselineRunner {
 
         // 4. U01 Interactive UI pressure
         RoadHotspotAndTickBenchmarks.UiPressureMetrics uiMetrics =
-            RoadHotspotAndTickBenchmarks.runInteractiveUiPressure();
+                RoadHotspotAndTickBenchmarks.runInteractiveUiPressure();
         emit(lines, "[RoadUiPressureBenchmark] " + uiMetrics.summary());
 
         // 5. PFA03 Railway authorization scaling
         List<RoadHotspotAndTickBenchmarks.RailAuthScaleMetrics> railAuthMetrics =
-            RoadHotspotAndTickBenchmarks.runRailAuthorizationScaling();
+                RoadHotspotAndTickBenchmarks.runRailAuthorizationScaling();
         for (RoadHotspotAndTickBenchmarks.RailAuthScaleMetrics m : railAuthMetrics) {
             emit(lines, "[RoadRailAuthBenchmark] " + m.summary());
         }
 
         // 6. PFA04 Path projection hotspot
         List<RoadHotspotAndTickBenchmarks.PathProjectionMetrics> projectionMetrics =
-            RoadHotspotAndTickBenchmarks.runPathProjectionBenchmarks();
+                RoadHotspotAndTickBenchmarks.runPathProjectionBenchmarks();
         for (RoadHotspotAndTickBenchmarks.PathProjectionMetrics m : projectionMetrics) {
             emit(lines, "[RoadPathProjectionBenchmark] " + m.summary());
         }
 
         // 7. PFA05 Frame-sliced preview tick profiling
         List<RoadHotspotAndTickBenchmarks.FrameSliceProfile> frameSliceProfiles =
-            RoadHotspotAndTickBenchmarks.runFrameSlicedProfiles();
+                RoadHotspotAndTickBenchmarks.runFrameSlicedProfiles();
         for (RoadHotspotAndTickBenchmarks.FrameSliceProfile p : frameSliceProfiles) {
             emit(lines, "[RoadFrameSliceBenchmark] " + p.summary());
         }
@@ -138,19 +136,16 @@ public final class RoadBenchmarkBaselineRunner {
 
         Path jsonOut = outDir.resolve("road-benchmark-baseline.json");
         Files.writeString(
-            jsonOut,
-            buildJson(capturedAt, gitSha, gitDirty, envOs, envJava, cpuCores, maxHeapMB,
-                networkResults, junctionResults, uiMetrics, railAuthMetrics, projectionMetrics, frameSliceProfiles),
-            StandardCharsets.UTF_8);
+                jsonOut,
+                buildJson(capturedAt, gitSha, gitDirty, envOs, envJava, cpuCores, maxHeapMB,
+                        networkResults, junctionResults, uiMetrics, railAuthMetrics, projectionMetrics, frameSliceProfiles),
+                StandardCharsets.UTF_8);
 
         System.out.println();
-        System.out.println("Wrote " + txtOut.toAbsolutePath());
         System.out.println("Wrote " + csvOut.toAbsolutePath());
-        System.out.println("Wrote " + jsonOut.toAbsolutePath());
     }
 
     private static void emit(List<String> lines, String line) {
-        System.out.println(line);
         lines.add(line);
     }
 

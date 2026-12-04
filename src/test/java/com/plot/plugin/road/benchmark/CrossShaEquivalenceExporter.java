@@ -1,6 +1,5 @@
 package com.plot.plugin.road.benchmark;
 
-import com.plot.core.command.BlockRecord;
 import com.plot.infrastructure.event.block.BlockProjectionHandler;
 import com.plot.plugin.road.RoadGenerator;
 import com.plot.plugin.road.RoadNetworkGenerator;
@@ -65,16 +64,14 @@ public final class CrossShaEquivalenceExporter {
             com.plot.plugin.config.RoadSystemConfig config,
             com.plot.core.terrain.TerrainSampler terrain) throws Exception {
         RoadGenerator gen = new RoadGenerator(
-            config,
-            IdentityCoordinateService.INSTANCE,
-            BlockProjectionHandler.getInstance());
+                config,
+                IdentityCoordinateService.INSTANCE,
+                BlockProjectionHandler.getInstance());
         RoadNetworkGenerator netGen = new RoadNetworkGenerator(gen);
         var preview = netGen.generatePreview(network, terrain);
         List<String> lines = serialize(id, network, preview);
         Path outFile = outDir.resolve(id + ".canon.txt");
         Files.write(outFile, lines, StandardCharsets.UTF_8);
-        System.out.println("[CrossShaExport] " + id + " " + lines.getFirst() + " placements="
-            + preview.aggregate().placementRecords.size());
     }
 
     private static List<String> serialize(
