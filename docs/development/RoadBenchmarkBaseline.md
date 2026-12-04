@@ -393,6 +393,65 @@ JFR 采样显示 `JunctionFilletElevationLoft.build` / `indexRoadSurfaceYByEdge`
 
 ---
 
+## Phase 2.6.2.4 — 铁路授权索引、路径投影索引与 PGC01–PGC04 回归（PHA01–PHA04）
+
+> 基线提交：`5146b3e993163d07894d5d2c334a417ccb5589dd`；本阶段聚焦消除两处已量化的 $O(N^2)$ 复杂度热点，同时补齐铁路授权遗留边界与 PGC01–PGC04 正确性门禁。
+
+### 1. 实施改动（PHA01–PHA03 & PGC01–PGC04）
+
+- **PHA01（统一阶段级 `RailDesignIndex`）**：
+  - 新增 `RailDesignIndex`（不可变阶段快照，按 `BlockPos.asLong` 与 `(x, z)` 柱建索引），缓存于 `RoadGenerationResult.railDesignIndex()`（底层设计列表或路口授权变更时自动失效重建，避免逐格重建）。
+  - `RoadRailDesignAdjacency`、`RoadRailPlacementPass`、`RoadRailConnectivityValidator`、`TunnelFinalVoxelValidator.hasAuthorizedRailDesignForCavity` 与 `JunctionSeamReconciliationPass.isAuthorizedRailAt` 共用底层查询索引，但各自保留独立模块授权语义。
+- **PHA02（铁路授权正确性收口）**：
+  - 移除 `TunnelFinalVoxelValidator.hasAuthorizedRailDesignForCavity` 中 `railOwner.isBlank()` 自动放行漏洞；空来源边 ID 不再豁免有归属的隧道洞腔。
+  - `RoadVoxelRasterizer` 写入 `authorizedJunctionRails` 时同步记录参与边集合（`authorizedJunctionRailParticipants`）；隧道洞腔与接缝校验均验证当前胜出放置记录仍为 `MARKING` 层铁轨（过滤过期路口授权）且参与边覆盖全部隧道所有者。
+  - `Y±1` 偏移查找统一走 `RailDesignIndex.isAuthorizedBedRemap` 与 `isSharedEndpointJoin`，禁止跨道路 `Y±1` 借用道床或无关铁路静默豁免多所有者隧道期望。
+- **PHA03（`PathProjectionIndex` 局部路径投影二分索引）**：
+  - 在 `RoadMarkingGenerator` 新增一次性构建的 `PathProjectionIndex`（原始 `double[]` 预计算起止桩号、线段向量与长度），在 `generateLaneMarkings` 入口构建一次并贯穿整条边复用。
+  - 通过下界二分查找直接定位 `[hint - window, hint + window]` 窗口起点，严格保持累计长度定义、边界包含规则、距离并列裁决、`NaN` hint 全范围回退及零长/空片段行为。
+- **PGC01（节点标高快速求解回归）**：
+  - `NetworkNodeElevationResolver` 快速路径补齐 `!isStackGradeSeparated()` 排除，并新增 `resolveDetailedReferenceTwoPass` 原始两遍对照入口，覆盖平坦、起伏、跨水、等高固定端点（`STRICT_MANUAL`）、AUTO/STACK 立交与短陡不可行边 7 类场景。
+- **PGC02（多层铺装承重封口顺序无关化）**：
+  - `RoadSurfacePlacementPass.clearIntrudingFill` 中记录本轮新封底板集合，使 `resolveElevatedDeckSupportMaterial` 仅从封口前已存在的 `BRIDGE` 承重层继承材质，在保留单层 `Integer` 索引与 `BlockPos.Mutable` 零回归的前提下，保证 2/3 层混合材质桥面完全不依赖列遍历顺序。
+- **PGC03（`GenerationResultDigest` 补全与跨 SHA 导出）**：
+  - 补齐 `surfaceOverlayAuthorizations`、`junctionPlazaParticipantEdges`、`expectedBridgeDeckSurfaces`、`openRoadClearanceTops`、`acceptedRoadLamps`、节点标高、失败边、权威纵断面与桥/分隔带验收指标，并提供 `writeToFile` 与 `diffCanonicalFiles` 跨 Git SHA 规范化文件比对入口（供 Phase 2.6.2.5 使用）。
+- **PGC04（已知行为修正说明）**：
+  - 保留 `RoadJunctionMarkingGenerator.MarkingSurfaceIndex` 的显式确定性图层优先级（`ROAD > BIKE_LANE > SHOULDER > SIDEWALK > BRIDGE > MEDIAN` + 字典序 `minOwnerEdgeId`），并新增真实生产路口生成顺序交换回归测试；该项作为已知确定性行为修正记录，供 Phase 2.6.2.5 跨版本比对时核对。
+
+### 2. PHA04 微基准复测（Headless 离线基准）
+
+> **口径区分**：以下为微基准（Micro-benchmark）复杂度收益，直接衡量索引构建、累计查询耗时、实际访问量与内存开销；**不可等同于完整道路生成管线的整体加速倍数**（在 `F02` / `C04_SMOOTH` 等真实管线中，路径投影本就仅占整体预览耗时的一小部分，端到端变化主要体现于长曲线铁路与大规模铁路隧道混合场景）。
+
+#### 2.1 PFA03 铁路授权索引（100 / 500 / 1000 / 2500 / 5000 设计位置）
+
+| 规模（设计轨格） | 索引构建耗时 | 估算内存 | 旧版扫描访问量 | **索引访问量（Tunnel / Seam）** | **累计查询耗时（Tunnel / Seam）** | 访问量降幅 |
+|---:|---:|---:|---:|---:|---:|---:|
+| 100 | 0.135 ms | ~12 KB | 5,050 | **100 / 100** | 0.33 / 0.11 ms | **50.5×** |
+| 500 | 0.335 ms | ~62 KB | 125,250 | **500 / 500** | 0.71 / 0.28 ms | **250.5×** |
+| 1,000 | 0.784 ms | ~125 KB | 500,500 | **1,000 / 1,000** | 0.42 / 0.22 ms | **500.5×** |
+| 2,500 | 1.879 ms | ~312 KB | 3,126,250 | **2,500 / 2,500** | 1.21 / 0.60 ms | **1,250.5×** |
+| 5,000 | 4.054 ms | ~625 KB | 12,502,500 | **5,000 / 5,000** | 3.62 / 1.57 ms | **2,500.5×** |
+
+#### 2.2 PFA04 局部路径投影索引（100 / 500 / 1000 / 2500 / 5000 片段 + 拓扑变体 + 真实管线）
+
+| 用例 | 片段数 | 查询数 | 索引构建耗时 | 估算内存 | 遍历片段数 | 窗口内命中比 | 累计查询耗时 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `PFA04-LONG-100` | 100 | 100 | 0.014 ms | ~6 KB | 1,893 | **1.000** | 0.04 ms |
+| `PFA04-LONG-500` | 500 | 500 | 0.238 ms | ~31 KB | 9,768 | **1.000** | 0.46 ms |
+| `PFA04-LONG-1000` | 1,000 | 1,000 | 0.119 ms | ~62 KB | 19,608 | **1.000** | 0.88 ms |
+| `PFA04-LONG-2500` | 2,500 | 2,500 | 0.304 ms | ~156 KB | 49,137 | **1.000** | 1.01 ms |
+| `PFA04-LONG-5000` | 5,000 | 5,000 | 0.601 ms | ~312 KB | 98,395 | **1.000** | 2.67 ms |
+| `PFA04-UTURN-300` | 300 | 300 | 0.041 ms | ~18 KB | 4,988 | **1.000** | 0.10 ms |
+| `PFA04-LOOP-300` | 300 | 300 | 0.034 ms | ~18 KB | 5,028 | **1.000** | 0.07 ms |
+| `PFA04-REVERSE-300` | 300 | 300 | 0.037 ms | ~18 KB | 5,810 | **1.000** | 0.08 ms |
+| `PFA04-NONUNIT-300` | 300 | 300 | 0.044 ms | ~18 KB | 5,810 | **1.000** | 0.09 ms |
+| `PFA04-REAL-F02`（真实管线） | — | 153 | 含于单边生成 | — | 4,160 | **1.000** | 0.06 ms |
+| `PFA04-REAL-C04S`（真实管线） | — | 280 | 含于单边生成 | — | 7,773 | **1.000** | 0.12 ms |
+
+- 全部合成用例均在基准内执行了线性参考实现 vs 索引实现结果等价性校验（误差 $\le 10^{-12}$），并在 `Phase2624IndexAndCorrectnessTest` 中补齐退化/零长/NaN/U 形/S 形/LOOP/STEP/SMOOTH/反向/非单位比例回归。
+
+---
+
 ## 相关代码
 
 - `RoadBenchmarkHarness` — N 套件及通用场景执行与分阶段统计

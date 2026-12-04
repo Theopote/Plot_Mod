@@ -55,6 +55,24 @@ public final class NetworkNodeElevationResolver {
             RoadNetwork network,
             TerrainSampler terrain,
             JunctionMismatchLogger mismatchLogger) {
+        return resolveDetailedInternal(network, terrain, mismatchLogger, true);
+    }
+
+    /**
+     * PGC01: 原始两遍求解参考入口（禁用 Pass 2 快速路径），用于等价性回归对照。
+     */
+    public NetworkNodeElevationResult resolveDetailedReferenceTwoPass(
+            RoadNetwork network,
+            TerrainSampler terrain,
+            JunctionMismatchLogger mismatchLogger) {
+        return resolveDetailedInternal(network, terrain, mismatchLogger, false);
+    }
+
+    private NetworkNodeElevationResult resolveDetailedInternal(
+            RoadNetwork network,
+            TerrainSampler terrain,
+            JunctionMismatchLogger mismatchLogger,
+            boolean allowPass2FastPath) {
         Map<String, Integer> resolved = new LinkedHashMap<>();
         java.util.Set<String> hardConflicts = new java.util.LinkedHashSet<>();
         Map<String, List<Integer>> hardConflictSamples = new LinkedHashMap<>();
@@ -185,8 +203,9 @@ public final class NetworkNodeElevationResolver {
                 }
             }
         }
-        Map<String, List<Integer>> pinnedNaturalHeights =
-            collectNaturalHeights(network, terrain, resolved, pass1Memo, unanimousNodes);
+        Map<String, List<Integer>> pinnedNaturalHeights = allowPass2FastPath
+            ? collectNaturalHeights(network, terrain, resolved, pass1Memo, unanimousNodes)
+            : collectNaturalHeights(network, terrain, resolved, null, null);
         designed.targets().forEach((id, y) -> pinnedNaturalHeights.put(id, List.of(y)));
         Map<String, Integer> refined = JunctionFeasibleElevationResolver.refine(
             network,
@@ -308,7 +327,8 @@ public final class NetworkNodeElevationResolver {
                     && unanimousPass1Nodes.contains(endNode.getId())
                     && pinnedStart != null && pinnedStart == memo.startY()
                     && pinnedEnd != null && pinnedEnd == memo.endY()
-                    && !startNode.isGradeSeparated() && !endNode.isGradeSeparated()) {
+                    && !startNode.isGradeSeparated() && !endNode.isGradeSeparated()
+                    && !startNode.isStackGradeSeparated() && !endNode.isStackGradeSeparated()) {
                 collectNaturalHeightSample(
                     naturalHeightsByNode, startNode, edge, memo.startY(),
                     network, terrain, naturalRoadHeight);

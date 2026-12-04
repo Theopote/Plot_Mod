@@ -149,6 +149,10 @@ public final class RoadSurfacePlacementPass {
             }
         }
         BlockPos.Mutable probePos = new BlockPos.Mutable();
+        // PGC02: track columns sealed during this pass so resolveElevatedDeckSupportMaterial
+        // only inherits from pre-existing BRIDGE underlay blocks — making material selection
+        // 100% independent of openRoadClearanceTops / multiPavementYs traversal order.
+        java.util.Set<BlockPos> newlySealedSupports = null;
         if (!result.openRoadClearanceTops.isEmpty()) {
             for (var entry : result.openRoadClearanceTops.entrySet()) {
                 BlockPos surface = entry.getKey();
@@ -160,7 +164,14 @@ public final class RoadSurfacePlacementPass {
                     : top;
                 clearShaftColumn(result, probePos, surface.getX(), surface.getZ(), surface.getY(), clearTo, elevatedPavementY);
                 if (elevatedPavementY != null) {
-                    sealElevatedDeckSupport(result, surface.getX(), elevatedPavementY, surface.getZ());
+                    BlockPos sealed = sealElevatedDeckSupport(
+                        result, surface.getX(), elevatedPavementY, surface.getZ(), newlySealedSupports);
+                    if (sealed != null) {
+                        if (newlySealedSupports == null) {
+                            newlySealedSupports = new java.util.HashSet<>();
+                        }
+                        newlySealedSupports.add(sealed);
+                    }
                 }
             }
         }
@@ -182,7 +193,14 @@ public final class RoadSurfacePlacementPass {
                     }
                     int clearTo = elevatedY - JunctionTerrainClearance.ELEVATED_DECK_SUPPORT_DEPTH - 1;
                     clearShaftColumn(result, probePos, column.worldX(), column.worldZ(), lowerY, clearTo, elevatedY);
-                    sealElevatedDeckSupport(result, column.worldX(), elevatedY, column.worldZ());
+                    BlockPos sealed = sealElevatedDeckSupport(
+                        result, column.worldX(), elevatedY, column.worldZ(), newlySealedSupports);
+                    if (sealed != null) {
+                        if (newlySealedSupports == null) {
+                            newlySealedSupports = new java.util.HashSet<>();
+                        }
+                        newlySealedSupports.add(sealed);
+                    }
                 }
             }
         }
@@ -275,9 +293,18 @@ public final class RoadSurfacePlacementPass {
      * </ul>
      */
     static void sealElevatedDeckSupport(RoadGenerationResult result, int worldX, int elevatedPavementY, int worldZ) {
+        sealElevatedDeckSupport(result, worldX, elevatedPavementY, worldZ, null);
+    }
+
+    static BlockPos sealElevatedDeckSupport(
+            RoadGenerationResult result,
+            int worldX,
+            int elevatedPavementY,
+            int worldZ,
+            java.util.Set<BlockPos> excludedNewlySealed) {
         RoadSolidLayer pavementLayer = result.placementLayers.get(new BlockPos(worldX, elevatedPavementY, worldZ));
         if (pavementLayer != RoadSolidLayer.ROAD && pavementLayer != RoadSolidLayer.MARKING) {
-            return;
+            return null;
         }
         int supportY = elevatedPavementY - JunctionTerrainClearance.ELEVATED_DECK_SUPPORT_DEPTH;
         BlockPos support = new BlockPos(worldX, supportY, worldZ);
@@ -285,12 +312,12 @@ public final class RoadSurfacePlacementPass {
         var layer = result.placementLayers.get(support);
         if (record != null && !"minecraft:air".equals(record.newBlockId)
                 && isElevatedPavementLayer(layer)) {
-            return;
+            return null;
         }
         if (record != null
                 && layer == RoadSolidLayer.BRIDGE
                 && !isTerrainResidueBlock(record.newBlockId)) {
-            return;
+            return null;
         }
         // Legitimate tunnel/shelter lining under the deck — do not replace with bridge underlay.
         if (record != null
@@ -298,16 +325,17 @@ public final class RoadSurfacePlacementPass {
                 && record.newBlockId != null
                 && !"minecraft:air".equals(record.newBlockId)
                 && !isTerrainResidueBlock(record.newBlockId)) {
-            return;
+            return null;
         }
         String previous = record != null ? record.previousBlockId : "minecraft:air";
         if (previous == null || previous.isBlank()) {
             previous = "minecraft:air";
         }
-        String material = resolveElevatedDeckSupportMaterial(result, worldX, supportY, worldZ);
+        String material = resolveElevatedDeckSupportMaterial(result, worldX, supportY, worldZ, excludedNewlySealed);
         result.recordPlacementOverride(support, previous, material);
         result.placementLayers.put(support, RoadSolidLayer.BRIDGE);
         result.placementMaterialPriorities.put(support, RoadSolidMaterialPriority.STRUCTURAL);
+        return support;
     }
 
     /**
@@ -316,6 +344,15 @@ public final class RoadSurfacePlacementPass {
      */
     static String resolveElevatedDeckSupportMaterial(
             RoadGenerationResult result, int worldX, int supportY, int worldZ) {
+        return resolveElevatedDeckSupportMaterial(result, worldX, supportY, worldZ, null);
+    }
+
+    static String resolveElevatedDeckSupportMaterial(
+            RoadGenerationResult result,
+            int worldX,
+            int supportY,
+            int worldZ,
+            java.util.Set<BlockPos> excludedNewlySealed) {
         if (result == null) {
             return JunctionTerrainClearance.ELEVATED_DECK_SUPPORT_BLOCK;
         }
@@ -328,6 +365,9 @@ public final class RoadSurfacePlacementPass {
         };
         for (int[] dir : dirs) {
             BlockPos neighbor = new BlockPos(worldX + dir[0], supportY, worldZ + dir[1]);
+            if (excludedNewlySealed != null && excludedNewlySealed.contains(neighbor)) {
+                continue;
+            }
             if (result.placementLayers.get(neighbor) != RoadSolidLayer.BRIDGE) {
                 continue;
             }

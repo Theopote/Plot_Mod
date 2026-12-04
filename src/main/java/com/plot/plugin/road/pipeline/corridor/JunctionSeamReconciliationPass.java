@@ -644,24 +644,35 @@ public final class JunctionSeamReconciliationPass {
             return false;
         }
         BlockPos key = pos.toImmutable();
-        if (aggregate.authorizedJunctionRails != null && aggregate.authorizedJunctionRails.contains(key)) {
-            return true;
-        }
-        if (aggregate.expectedRailRuns == null) {
+        var index = aggregate.railDesignIndex();
+        if (index.isEmpty()) {
             return false;
         }
-        for (List<BlockPos> run : aggregate.expectedRailRuns) {
-            if (run == null) {
-                continue;
+        if (index.isValidAuthorizedJunctionRailRecord(aggregate, key)) {
+            if (railAuthProbeEnabled) {
+                railAuthProbeRunEntriesVisited++;
             }
-            for (BlockPos designPos : run) {
+            return true;
+        }
+        var exactEntries = index.exactEntriesAt(key);
+        if (!exactEntries.isEmpty()) {
+            if (railAuthProbeEnabled) {
+                railAuthProbeRunEntriesVisited++;
+            }
+            return true;
+        }
+        for (int dy = -1; dy <= 1; dy += 2) {
+            var shiftedEntries = index.exactEntriesAt(key.getX(), key.getY() + dy, key.getZ());
+            for (int i = 0; i < shiftedEntries.size(); i++) {
                 if (railAuthProbeEnabled) {
                     railAuthProbeRunEntriesVisited++;
                 }
-                if (designPos != null
-                        && designPos.getX() == key.getX()
-                        && designPos.getZ() == key.getZ()
-                        && Math.abs(designPos.getY() - key.getY()) <= 1) {
+                var entry = shiftedEntries.get(i);
+                boolean sharedEndpoint = index.isSharedEndpointJoin(aggregate, entry.pos(), key, entry.runIndex());
+                if (index.isClaimedExactByOtherRun(key, entry.runIndex()) && !sharedEndpoint) {
+                    continue;
+                }
+                if (index.isAuthorizedBedRemap(aggregate, entry.pos(), key, entry.edgeId(), sharedEndpoint, null, null)) {
                     return true;
                 }
             }

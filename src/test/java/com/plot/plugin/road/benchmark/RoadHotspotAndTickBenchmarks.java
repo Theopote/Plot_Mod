@@ -199,6 +199,8 @@ public final class RoadHotspotAndTickBenchmarks {
             int railPositions,
             int runCount,
             int queryCount,
+            double indexBuildMs,
+            long estimatedIndexBytes,
             long tunnelEntriesVisited,
             double tunnelQueryMs,
             long seamEntriesVisited,
@@ -207,9 +209,10 @@ public final class RoadHotspotAndTickBenchmarks {
 
         public String summary() {
             return String.format(
-                "PFA03-N%d rails=%d runs=%d queries=%d tunnelVisited=%d tunnelMs=%.2f "
+                "PFA03-N%d rails=%d runs=%d queries=%d indexBuildMs=%.3f indexKB=%d tunnelVisited=%d tunnelMs=%.2f "
                     + "seamVisited=%d seamMs=%.2f railPassMs=%.2f",
                 railPositions, railPositions, runCount, queryCount,
+                indexBuildMs, estimatedIndexBytes / 1024L,
                 tunnelEntriesVisited, tunnelQueryMs, seamEntriesVisited, seamQueryMs, railPlacementPassMs);
         }
     }
@@ -254,6 +257,14 @@ public final class RoadHotspotAndTickBenchmarks {
             result.addExpectedRailRun(run, edgeId);
         }
 
+        // Build RailDesignIndex once explicitly to measure index build time & memory footprint
+        result.invalidateRailDesignIndex();
+        var builtIndex = result.railDesignIndex();
+        double indexBuildMs = builtIndex.buildNanos() / 1_000_000.0;
+        // Estimate index heap: ~128 bytes per design entry across byPos + byColumn maps + Entry records
+        long estimatedIndexBytes = (long) builtIndex.totalDesignPositions() * 128L
+            + (long) builtIndex.authorizedJunctionRailCount() * 64L;
+
         // Measure TunnelFinalVoxelValidator.hasAuthorizedRailDesignForCavity across all positions
         TunnelFinalVoxelValidator.resetRailAuthProbe(true);
         long tStart = System.nanoTime();
@@ -295,6 +306,8 @@ public final class RoadHotspotAndTickBenchmarks {
             allRailPositions.size(),
             runCount,
             allRailPositions.size(),
+            indexBuildMs,
+            estimatedIndexBytes,
             tunnelVisited,
             tElapsed / 1_000_000.0,
             seamVisited,
@@ -310,6 +323,8 @@ public final class RoadHotspotAndTickBenchmarks {
             String caseId,
             int segmentCount,
             long calls,
+            double indexBuildMs,
+            long estimatedIndexBytes,
             long segmentsTraversed,
             long segmentsInWindow,
             double inWindowRatio,
@@ -317,17 +332,20 @@ public final class RoadHotspotAndTickBenchmarks {
 
         public String summary() {
             return String.format(
-                "%s segs=%d calls=%d traversed=%d inWindow=%d inWindowRatio=%.3f elapsedMs=%.2f",
-                caseId, segmentCount, calls, segmentsTraversed, segmentsInWindow, inWindowRatio, elapsedMs);
+                "%s segs=%d calls=%d indexBuildMs=%.3f indexKB=%d traversed=%d inWindow=%d inWindowRatio=%.3f elapsedMs=%.2f",
+                caseId, segmentCount, calls, indexBuildMs, estimatedIndexBytes / 1024L,
+                segmentsTraversed, segmentsInWindow, inWindowRatio, elapsedMs);
         }
     }
 
     public static List<PathProjectionMetrics> runPathProjectionBenchmarks() {
         List<PathProjectionMetrics> out = new ArrayList<>();
-        // Synthetic micro-benchmarks
-        out.add(measureSyntheticProjection("PFA04-LONG-200", buildPolylineSegments(200, false, false), 1.0));
+        // PHA04 synthetic micro-benchmarks: 100 / 500 / 1000 / 2500 / 5000 + topology variants
+        out.add(measureSyntheticProjection("PFA04-LONG-100", buildPolylineSegments(100, false, false), 1.0));
         out.add(measureSyntheticProjection("PFA04-LONG-500", buildPolylineSegments(500, false, false), 1.0));
         out.add(measureSyntheticProjection("PFA04-LONG-1000", buildPolylineSegments(1000, false, false), 1.0));
+        out.add(measureSyntheticProjection("PFA04-LONG-2500", buildPolylineSegments(2500, false, false), 1.0));
+        out.add(measureSyntheticProjection("PFA04-LONG-5000", buildPolylineSegments(5000, false, false), 1.0));
         out.add(measureSyntheticProjection("PFA04-UTURN-300", buildUTurnSegments(300), 1.0));
         out.add(measureSyntheticProjection("PFA04-LOOP-300", buildLoopSegments(300), 1.0));
         out.add(measureSyntheticProjection("PFA04-REVERSE-300", buildPolylineSegments(300, true, false), 1.0));
@@ -355,15 +373,28 @@ public final class RoadHotspotAndTickBenchmarks {
             totalLen += len;
         }
 
+        // Build PathProjectionIndex once & verify equivalence with linear reference on sampled points
+        var index = RoadMarkingGenerator.buildProjectionIndex(segments);
+        int checkStride = Math.max(1, queryPoints.size() / 20);
+        for (int i = 0; i < queryPoints.size(); i += checkStride) {
+            double linear = RoadMarkingGenerator.projectOntoSegmentsLocal(queryPoints.get(i), segments, hints[i], scale);
+            double indexed = RoadMarkingGenerator.projectOntoSegmentsLocal(queryPoints.get(i), index, hints[i], scale);
+            if (Math.abs(linear - indexed) > 1e-12) {
+                throw new IllegalStateException(
+                    "Indexed projection diverged from linear reference in " + caseId + " at " + i
+                        + ": linear=" + linear + " indexed=" + indexed);
+            }
+        }
+
         // Warmup
         for (int i = 0; i < Math.min(20, queryPoints.size()); i++) {
-            RoadMarkingGenerator.projectOntoSegmentsLocal(queryPoints.get(i), segments, hints[i], scale);
+            RoadMarkingGenerator.projectOntoSegmentsLocal(queryPoints.get(i), index, hints[i], scale);
         }
 
         RoadMarkingGenerator.resetProjectionProbe(true);
         double sink = 0.0;
         for (int i = 0; i < queryPoints.size(); i++) {
-            sink += RoadMarkingGenerator.projectOntoSegmentsLocal(queryPoints.get(i), segments, hints[i], scale);
+            sink += RoadMarkingGenerator.projectOntoSegmentsLocal(queryPoints.get(i), index, hints[i], scale);
         }
         RoadMarkingGenerator.ProjectionProbeSnapshot snap = RoadMarkingGenerator.snapshotProjectionProbe();
         RoadMarkingGenerator.resetProjectionProbe(false);
@@ -377,6 +408,8 @@ public final class RoadHotspotAndTickBenchmarks {
             caseId,
             segments.size(),
             snap.calls(),
+            index.buildNanos() / 1_000_000.0,
+            index.estimatedMemoryBytes(),
             snap.segmentsTraversed(),
             snap.segmentsInWindow(),
             ratio,
@@ -405,6 +438,8 @@ public final class RoadHotspotAndTickBenchmarks {
             caseId,
             0,
             snap.calls(),
+            0.0,
+            0L,
             snap.segmentsTraversed(),
             snap.segmentsInWindow(),
             ratio,

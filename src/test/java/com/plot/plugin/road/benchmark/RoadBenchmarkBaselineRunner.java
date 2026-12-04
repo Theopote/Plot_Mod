@@ -263,8 +263,9 @@ public final class RoadBenchmarkBaselineRunner {
         for (int i = 0; i < railAuthMetrics.size(); i++) {
             var m = railAuthMetrics.get(i);
             sb.append(String.format(Locale.ROOT,
-                "    {\"railPositions\": %d, \"runs\": %d, \"queries\": %d, \"tunnelVisited\": %d, \"tunnelMs\": %.3f, \"seamVisited\": %d, \"seamMs\": %.3f, \"railPassMs\": %.3f}%s\n",
-                m.railPositions(), m.runCount(), m.queryCount(), m.tunnelEntriesVisited(), m.tunnelQueryMs(),
+                "    {\"railPositions\": %d, \"runs\": %d, \"queries\": %d, \"indexBuildMs\": %.3f, \"indexKB\": %d, \"tunnelVisited\": %d, \"tunnelMs\": %.3f, \"seamVisited\": %d, \"seamMs\": %.3f, \"railPassMs\": %.3f}%s\n",
+                m.railPositions(), m.runCount(), m.queryCount(), m.indexBuildMs(), m.estimatedIndexBytes() / 1024L,
+                m.tunnelEntriesVisited(), m.tunnelQueryMs(),
                 m.seamEntriesVisited(), m.seamQueryMs(), m.railPlacementPassMs(),
                 i + 1 < railAuthMetrics.size() ? "," : ""));
         }
@@ -274,8 +275,9 @@ public final class RoadBenchmarkBaselineRunner {
         for (int i = 0; i < projectionMetrics.size(); i++) {
             var m = projectionMetrics.get(i);
             sb.append(String.format(Locale.ROOT,
-                "    {\"caseId\": %s, \"segments\": %d, \"calls\": %d, \"traversed\": %d, \"inWindow\": %d, \"inWindowRatio\": %.4f, \"elapsedMs\": %.3f}%s\n",
-                q(m.caseId()), m.segmentCount(), m.calls(), m.segmentsTraversed(), m.segmentsInWindow(),
+                "    {\"caseId\": %s, \"segments\": %d, \"calls\": %d, \"indexBuildMs\": %.3f, \"indexKB\": %d, \"traversed\": %d, \"inWindow\": %d, \"inWindowRatio\": %.4f, \"elapsedMs\": %.3f}%s\n",
+                q(m.caseId()), m.segmentCount(), m.calls(), m.indexBuildMs(), m.estimatedIndexBytes() / 1024L,
+                m.segmentsTraversed(), m.segmentsInWindow(),
                 m.inWindowRatio(), m.elapsedMs(),
                 i + 1 < projectionMetrics.size() ? "," : ""));
         }

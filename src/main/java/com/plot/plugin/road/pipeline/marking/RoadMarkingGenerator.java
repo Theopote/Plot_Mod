@@ -92,6 +92,7 @@ public final class RoadMarkingGenerator {
         final String[] prevRailMaterial = {null};
         var snapshot = coordinates != null ? coordinates.captureProjection() : null;
         String sleeperId = materialResolver.resolve(RAIL_SLEEPER_MATERIAL);
+        PathProjectionIndex projectionIndex = PathProjectionIndex.build(segments);
 
         List<Double> mandatoryLocals = crossSections.mandatoryGeometryLocals();
 
@@ -114,7 +115,7 @@ public final class RoadMarkingGenerator {
                     closeExpectedRun(expectedRuns, currentExpected);
                     flushSleeperSegment(
                         solids, trajectory, sleeperId, corridorPlan, columnResolver, coordinates, snapshot,
-                        segments, crossSections, scale);
+                        projectionIndex, crossSections, scale);
                     prevRailValid[0] = false;
                     prevDesignVoxel[0] = null;
                     return;
@@ -143,7 +144,7 @@ public final class RoadMarkingGenerator {
                     closeExpectedRun(expectedRuns, currentExpected);
                     flushSleeperSegment(
                         solids, trajectory, sleeperId, corridorPlan, columnResolver, coordinates, snapshot,
-                        segments, crossSections, scale);
+                        projectionIndex, crossSections, scale);
                     prevRailValid[0] = false;
                     prevDesignVoxel[0] = null;
                     for (RoadMarkingPasses.Pass pass : RoadMarkingPasses.fromCrossSection(crossSection)) {
@@ -180,11 +181,11 @@ public final class RoadMarkingGenerator {
                         point -> columnResolver != null ? columnResolver.toColumn(point) : null,
                         null, snapshot);
                     if (voxelCenter.isPresent()
-                            && !isLocalRailAuthorized(voxelCenter.get(), segments, crossSections, geometryLocal, scale)) {
+                            && !isLocalRailAuthorized(voxelCenter.get(), projectionIndex, crossSections, geometryLocal, scale)) {
                         closeExpectedRun(expectedRuns, currentExpected);
                         flushSleeperSegment(
                             solids, trajectory, sleeperId, corridorPlan, columnResolver, coordinates, snapshot,
-                            segments, crossSections, scale);
+                            projectionIndex, crossSections, scale);
                         prevRailValid[0] = false;
                         prevDesignVoxel[0] = null;
                         return;
@@ -193,7 +194,7 @@ public final class RoadMarkingGenerator {
                 if (prevDesignVoxel[0] != null) {
                     List<BlockPos> designBridge = selectBridgeColumns(
                         prevDesignVoxel[0], designVoxel, targetY, corridorPlan,
-                        columnResolver, coordinates, snapshot, segments, crossSections, railPoint,
+                        columnResolver, coordinates, snapshot, projectionIndex, crossSections, railPoint,
                         geometryLocal, scale);
                     for (int i = 1; i < designBridge.size() - 1; i++) {
                         BlockPos col = designBridge.get(i);
@@ -208,7 +209,7 @@ public final class RoadMarkingGenerator {
                     // Construction missing — keep design expected; end sleeper trajectory (RLD05).
                     flushSleeperSegment(
                         solids, trajectory, sleeperId, corridorPlan, columnResolver, coordinates, snapshot,
-                        segments, crossSections, scale);
+                        projectionIndex, crossSections, scale);
                     prevRailValid[0] = false;
                     return;
                 }
@@ -220,7 +221,7 @@ public final class RoadMarkingGenerator {
                     BlockPos prev = prevRailVoxel[0];
                     List<BlockPos> bridge = selectBridgeColumns(
                         prev, railVoxel, targetY, corridorPlan,
-                        columnResolver, coordinates, snapshot, segments, crossSections, railPoint,
+                        columnResolver, coordinates, snapshot, projectionIndex, crossSections, railPoint,
                         geometryLocal, scale);
                     for (int i = 1; i < bridge.size() - 1; i++) {
                         BlockPos col = bridge.get(i);
@@ -239,7 +240,7 @@ public final class RoadMarkingGenerator {
                             railPoint,
                             snapshot);
                         if (midPlan.isEmpty()
-                                || !isLocalRailAuthorized(midPlan.get(), segments, crossSections, geometryLocal, scale)) {
+                                || !isLocalRailAuthorized(midPlan.get(), projectionIndex, crossSections, geometryLocal, scale)) {
                             continue;
                         }
                         // RLD04: keep requested family; PlacementPass decides curve fallback.
@@ -260,7 +261,7 @@ public final class RoadMarkingGenerator {
         closeExpectedRun(expectedRuns, currentExpected);
         flushSleeperSegment(
             solids, trajectory, sleeperId, corridorPlan, columnResolver, coordinates, snapshot,
-            segments, crossSections, scale);
+            projectionIndex, crossSections, scale);
 
         // Ordinary (non-rail) marking candidates.
         for (Map.Entry<BlockPos, List<RoadMarkingDashResolver.Candidate>> entry : candidates.entrySet()) {
@@ -323,7 +324,7 @@ public final class RoadMarkingGenerator {
             ColumnResolver columnResolver,
             ICoordinateService coordinates,
             com.plot.api.world.WorldProjectionSnapshot snapshot,
-            List<com.plot.plugin.road.pipeline.geometry.PathSegment> segments,
+            PathProjectionIndex projectionIndex,
             CrossSectionBuildContext crossSections,
             double scale) {
         if (trajectory == null || trajectory.isEmpty()) {
@@ -331,7 +332,7 @@ public final class RoadMarkingGenerator {
         }
         placeSleepersForRails(
             solids, List.copyOf(trajectory), sleeperId, corridorPlan, columnResolver, coordinates, snapshot,
-            segments, crossSections, scale);
+            projectionIndex, crossSections, scale);
         trajectory.clear();
     }
 
@@ -371,7 +372,7 @@ public final class RoadMarkingGenerator {
             ColumnResolver columnResolver,
             ICoordinateService coordinates,
             com.plot.api.world.WorldProjectionSnapshot snapshot,
-            List<com.plot.plugin.road.pipeline.geometry.PathSegment> segments,
+            PathProjectionIndex projectionIndex,
             CrossSectionBuildContext crossSections,
             double scale) {
         if (trajectory == null || trajectory.isEmpty()) {
@@ -391,7 +392,7 @@ public final class RoadMarkingGenerator {
         for (int i = 0; i < ordered.size(); i++) {
             RailCell cell = ordered.get(i);
             double canonicalChainageBlocks = resolveCanonicalVoxelChainageBlocks(
-                cell, segments, crossSections, columnResolver, coordinates, snapshot, scale);
+                cell, projectionIndex, crossSections, columnResolver, coordinates, snapshot, scale);
             int chainageBlock = (int) Math.round(canonicalChainageBlocks);
             if (Math.floorMod(chainageBlock, RAIL_SLEEPER_EVERY_BLOCKS) != 0) {
                 continue;
@@ -426,7 +427,7 @@ public final class RoadMarkingGenerator {
                 }
                 // RFA03/RFB04: verify each final sleeper voxel projects to a local RAIL cross-section
                 // within the local chainage window around this rail cell.
-                if (!isLocalRailAuthorized(sleeperPlan.get(), segments, crossSections, cell.geometryLocal(), scale)) {
+                if (!isLocalRailAuthorized(sleeperPlan.get(), projectionIndex, crossSections, cell.geometryLocal(), scale)) {
                     continue;
                 }
                 solids.add(sleeperPlan.get(), sleeperY, RoadSolidLayer.MARKING, sleeperId);
@@ -436,13 +437,13 @@ public final class RoadMarkingGenerator {
 
     private static double resolveCanonicalVoxelChainageBlocks(
             RailCell cell,
-            List<com.plot.plugin.road.pipeline.geometry.PathSegment> segments,
+            PathProjectionIndex projectionIndex,
             CrossSectionBuildContext crossSections,
             ColumnResolver columnResolver,
             ICoordinateService coordinates,
             com.plot.api.world.WorldProjectionSnapshot snapshot,
             double scale) {
-        if (segments == null || segments.isEmpty() || crossSections == null) {
+        if (projectionIndex == null || projectionIndex.isEmpty() || crossSections == null) {
             return cell.chainageBlocks();
         }
         Optional<Vec2d> voxelCenter = RoadRailWorldPath.canvasForWorldColumn(
@@ -452,7 +453,7 @@ public final class RoadMarkingGenerator {
         if (voxelCenter.isEmpty()) {
             return cell.chainageBlocks();
         }
-        double local = projectOntoSegmentsLocal(voxelCenter.get(), segments, cell.geometryLocal(), scale);
+        double local = projectOntoSegmentsLocal(voxelCenter.get(), projectionIndex, cell.geometryLocal(), scale);
         if (!Double.isFinite(local)) {
             return cell.chainageBlocks();
         }
@@ -496,7 +497,7 @@ public final class RoadMarkingGenerator {
             ColumnResolver columnResolver,
             ICoordinateService coordinates,
             com.plot.api.world.WorldProjectionSnapshot snapshot,
-            List<com.plot.plugin.road.pipeline.geometry.PathSegment> segments,
+            PathProjectionIndex projectionIndex,
             CrossSectionBuildContext crossSections,
             Vec2d seedPlan,
             double hintGeometryLocal,
@@ -508,7 +509,7 @@ public final class RoadMarkingGenerator {
         BlockPos mid = canonical.get(1);
         if (isAuthorizedBridgeColumn(
                 mid.getX(), mid.getZ(), targetY, corridorPlan, columnResolver,
-                coordinates, snapshot, segments, crossSections, seedPlan, hintGeometryLocal, scale)) {
+                coordinates, snapshot, projectionIndex, crossSections, seedPlan, hintGeometryLocal, scale)) {
             return canonical;
         }
         BlockPos alt = (mid.getX() == prev.getX() && mid.getZ() == next.getZ())
@@ -516,7 +517,7 @@ public final class RoadMarkingGenerator {
             : new BlockPos(prev.getX(), 0, next.getZ());
         if (isAuthorizedBridgeColumn(
                 alt.getX(), alt.getZ(), targetY, corridorPlan, columnResolver,
-                coordinates, snapshot, segments, crossSections, seedPlan, hintGeometryLocal, scale)) {
+                coordinates, snapshot, projectionIndex, crossSections, seedPlan, hintGeometryLocal, scale)) {
             return List.of(canonical.get(0), alt, canonical.get(2));
         }
         return canonical;
@@ -530,7 +531,7 @@ public final class RoadMarkingGenerator {
             ColumnResolver columnResolver,
             ICoordinateService coordinates,
             com.plot.api.world.WorldProjectionSnapshot snapshot,
-            List<com.plot.plugin.road.pipeline.geometry.PathSegment> segments,
+            PathProjectionIndex projectionIndex,
             CrossSectionBuildContext crossSections,
             Vec2d seedPlan,
             double hintGeometryLocal,
@@ -543,18 +544,18 @@ public final class RoadMarkingGenerator {
             point -> columnResolver != null ? columnResolver.toColumn(point) : null,
             seedPlan, snapshot);
         return plan.isPresent()
-            && isLocalRailAuthorized(plan.get(), segments, crossSections, hintGeometryLocal, scale);
+            && isLocalRailAuthorized(plan.get(), projectionIndex, crossSections, hintGeometryLocal, scale);
     }
 
     /**
      * RFA02/RFA03/RFB04: Check whether a world-projected canvas point still belongs to a local
-     * {@link CenterLineStyle#RAIL} cross-section along {@code segments}.
+     * {@link CenterLineStyle#RAIL} cross-section along {@code projectionIndex}.
      * When {@code hintGeometryLocal} is finite, restrict projection to segments within a local
      * window so U-turns / self-approaching paths do not hijack opposite-leg cross-sections.
      */
     private static boolean isLocalRailAuthorized(
             Vec2d planPoint,
-            List<com.plot.plugin.road.pipeline.geometry.PathSegment> segments,
+            PathProjectionIndex projectionIndex,
             CrossSectionBuildContext crossSections,
             double hintGeometryLocal,
             double scale) {
@@ -564,10 +565,10 @@ public final class RoadMarkingGenerator {
         if (!crossSections.isVariable()) {
             return crossSections.fallback().centerLineStyle == CenterLineStyle.RAIL;
         }
-        if (planPoint == null || segments == null || segments.isEmpty()) {
+        if (planPoint == null || projectionIndex == null || projectionIndex.isEmpty()) {
             return false;
         }
-        double bestLocal = projectOntoSegmentsLocal(planPoint, segments, hintGeometryLocal, scale);
+        double bestLocal = projectOntoSegmentsLocal(planPoint, projectionIndex, hintGeometryLocal, scale);
         if (!Double.isFinite(bestLocal)) {
             return false;
         }
@@ -606,6 +607,208 @@ public final class RoadMarkingGenerator {
             projectionProbeSegmentsTraversed,
             projectionProbeSegmentsInWindow,
             projectionProbeNanos);
+    }
+
+    /**
+     * PHA03: 稳定路径的一次性累计桩号投影索引（O(N) 构建一次，O(log N + K) 二分定位局部窗口）。
+     */
+    public static final class PathProjectionIndex {
+        private static final PathProjectionIndex EMPTY = new PathProjectionIndex(
+            new double[0], new double[0], new double[0], new double[0],
+            new double[0], new double[0], new double[0], new double[0], 0L);
+
+        private final double[] startX;
+        private final double[] startY;
+        private final double[] abX;
+        private final double[] abY;
+        private final double[] lenSq;
+        private final double[] segLen;
+        private final double[] segStart;
+        private final double[] segEnd;
+        private final long buildNanos;
+
+        private PathProjectionIndex(
+                double[] startX,
+                double[] startY,
+                double[] abX,
+                double[] abY,
+                double[] lenSq,
+                double[] segLen,
+                double[] segStart,
+                double[] segEnd,
+                long buildNanos) {
+            this.startX = startX;
+            this.startY = startY;
+            this.abX = abX;
+            this.abY = abY;
+            this.lenSq = lenSq;
+            this.segLen = segLen;
+            this.segStart = segStart;
+            this.segEnd = segEnd;
+            this.buildNanos = buildNanos;
+        }
+
+        public static PathProjectionIndex build(
+                List<com.plot.plugin.road.pipeline.geometry.PathSegment> segments) {
+            if (segments == null || segments.isEmpty()) {
+                return EMPTY;
+            }
+            long started = System.nanoTime();
+            int rawSize = segments.size();
+            double[] sx = new double[rawSize];
+            double[] sy = new double[rawSize];
+            double[] dx = new double[rawSize];
+            double[] dy = new double[rawSize];
+            double[] lsq = new double[rawSize];
+            double[] sl = new double[rawSize];
+            double[] ss = new double[rawSize];
+            double[] se = new double[rawSize];
+            int count = 0;
+            double accumulated = 0.0;
+            for (int i = 0; i < rawSize; i++) {
+                var seg = segments.get(i);
+                if (seg == null || seg.start == null || seg.end == null) {
+                    continue;
+                }
+                double x0 = seg.start.x;
+                double y0 = seg.start.y;
+                double vx = seg.end.x - x0;
+                double vy = seg.end.y - y0;
+                double d2 = vx * vx + vy * vy;
+                double len = Math.sqrt(d2);
+                double s0 = accumulated;
+                double s1 = accumulated + len;
+                accumulated = s1;
+                sx[count] = x0;
+                sy[count] = y0;
+                dx[count] = vx;
+                dy[count] = vy;
+                lsq[count] = d2;
+                sl[count] = len;
+                ss[count] = s0;
+                se[count] = s1;
+                count++;
+            }
+            if (count == 0) {
+                return EMPTY;
+            }
+            if (count < rawSize) {
+                sx = java.util.Arrays.copyOf(sx, count);
+                sy = java.util.Arrays.copyOf(sy, count);
+                dx = java.util.Arrays.copyOf(dx, count);
+                dy = java.util.Arrays.copyOf(dy, count);
+                lsq = java.util.Arrays.copyOf(lsq, count);
+                sl = java.util.Arrays.copyOf(sl, count);
+                ss = java.util.Arrays.copyOf(ss, count);
+                se = java.util.Arrays.copyOf(se, count);
+            }
+            return new PathProjectionIndex(
+                sx, sy, dx, dy, lsq, sl, ss, se, Math.max(0L, System.nanoTime() - started));
+        }
+
+        public boolean isEmpty() {
+            return startX.length == 0;
+        }
+
+        public int segmentCount() {
+            return startX.length;
+        }
+
+        public long buildNanos() {
+            return buildNanos;
+        }
+
+        public long estimatedMemoryBytes() {
+            // 8 primitive double[] arrays of length segmentCount + object headers
+            return 64L + 8L * (16L + (long) startX.length * Double.BYTES);
+        }
+    }
+
+    public static PathProjectionIndex buildProjectionIndex(
+            List<com.plot.plugin.road.pipeline.geometry.PathSegment> segments) {
+        return PathProjectionIndex.build(segments);
+    }
+
+    public static double projectOntoSegmentsLocal(
+            Vec2d planPoint,
+            PathProjectionIndex index,
+            double hintGeometryLocal,
+            double scale) {
+        boolean probe = projectionProbeEnabled;
+        long probeStarted = probe ? System.nanoTime() : 0L;
+        if (probe) {
+            projectionProbeCalls++;
+        }
+        if (planPoint == null || index == null || index.isEmpty()) {
+            if (probe) {
+                projectionProbeNanos += Math.max(0L, System.nanoTime() - probeStarted);
+            }
+            return Double.NaN;
+        }
+        int n = index.startX.length;
+        boolean finiteHint = Double.isFinite(hintGeometryLocal);
+        double window = finiteHint ? Math.max(8.0, 12.0 * scale) : Double.POSITIVE_INFINITY;
+        double minStation = finiteHint ? hintGeometryLocal - window : Double.NEGATIVE_INFINITY;
+        double maxStation = finiteHint ? hintGeometryLocal + window : Double.POSITIVE_INFINITY;
+
+        int startIdx = 0;
+        if (finiteHint) {
+            // Lower-bound binary search for first segment with segEnd[i] >= minStation
+            int lo = 0;
+            int hi = n;
+            double[] se = index.segEnd;
+            while (lo < hi) {
+                int mid = (lo + hi) >>> 1;
+                if (se[mid] < minStation) {
+                    lo = mid + 1;
+                } else {
+                    hi = mid;
+                }
+            }
+            startIdx = lo;
+        }
+
+        double bestDistSq = Double.POSITIVE_INFINITY;
+        double bestLocal = Double.NaN;
+        double px = planPoint.x;
+        double py = planPoint.y;
+        double[] sx = index.startX;
+        double[] sy = index.startY;
+        double[] abx = index.abX;
+        double[] aby = index.abY;
+        double[] lsq = index.lenSq;
+        double[] sl = index.segLen;
+        double[] ss = index.segStart;
+
+        for (int i = startIdx; i < n; i++) {
+            double s0 = ss[i];
+            if (finiteHint && s0 > maxStation) {
+                break;
+            }
+            if (probe) {
+                projectionProbeSegmentsTraversed++;
+                projectionProbeSegmentsInWindow++;
+            }
+            double vx = abx[i];
+            double vy = aby[i];
+            double d2 = lsq[i];
+            double t = d2 > 1e-12
+                ? Math.max(0.0, Math.min(1.0, ((px - sx[i]) * vx + (py - sy[i]) * vy) / d2))
+                : 0.0;
+            double projX = sx[i] + vx * t;
+            double projY = sy[i] + vy * t;
+            double rx = px - projX;
+            double ry = py - projY;
+            double distSq = rx * rx + ry * ry;
+            if (distSq < bestDistSq) {
+                bestDistSq = distSq;
+                bestLocal = s0 + t * sl[i];
+            }
+        }
+        if (probe) {
+            projectionProbeNanos += Math.max(0L, System.nanoTime() - probeStarted);
+        }
+        return bestLocal;
     }
 
     public static double projectOntoSegmentsLocal(

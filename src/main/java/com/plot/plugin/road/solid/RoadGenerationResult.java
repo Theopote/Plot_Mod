@@ -201,10 +201,25 @@ public class RoadGenerationResult {
      */
     public final java.util.Set<BlockPos> authorizedJunctionRails = new java.util.LinkedHashSet<>();
     /**
+     * PHA01/PHA02: 路口授权铁轨格对应的同层参与边 ID 集合，供隧道洞腔与接缝授权精确校验。
+     */
+    public final java.util.Map<BlockPos, java.util.Set<String>> authorizedJunctionRailParticipants =
+        new java.util.HashMap<>();
+    /**
      * 可选：生成阶段写入的期望贯通轴线（世界 BlockPos → {@link com.plot.plugin.road.pipeline.marking.RoadRailShapeResolver.AxisHint}）。
      */
     public final Map<BlockPos, com.plot.plugin.road.pipeline.marking.RoadRailShapeResolver.AxisHint> railAxisHints =
         new LinkedHashMap<>();
+
+    private transient com.plot.plugin.road.pipeline.marking.RailDesignIndex cachedRailDesignIndex;
+    private transient int railDesignVersion;
+    private transient int cachedRailDesignVersion = -1;
+    private transient int cachedRailRunsCount = -1;
+    private transient int cachedRailEdgeIdsCount = -1;
+    private transient int cachedJunctionRailsCount = -1;
+    private transient int cachedJunctionRailParticipantsCount = -1;
+    private transient int cachedFirstRunSize = -1;
+    private transient int cachedLastRunSize = -1;
 
     public void addExpectedRailRun(java.util.List<BlockPos> run, String ownerEdgeId) {
         if (run == null || run.isEmpty()) {
@@ -216,6 +231,61 @@ public class RoadGenerationResult {
         }
         expectedRailRuns.add(java.util.List.copyOf(run));
         expectedRailRunEdgeIds.add(ownerEdgeId != null ? ownerEdgeId : "");
+        railDesignVersion++;
+        cachedRailDesignIndex = null;
+    }
+
+    public void recordAuthorizedJunctionRail(BlockPos pos, java.util.Set<String> participantEdgeIds) {
+        if (pos == null) {
+            return;
+        }
+        BlockPos key = pos.toImmutable();
+        authorizedJunctionRails.add(key);
+        if (participantEdgeIds != null && !participantEdgeIds.isEmpty()) {
+            authorizedJunctionRailParticipants
+                .computeIfAbsent(key, ignored -> new java.util.LinkedHashSet<>())
+                .addAll(participantEdgeIds);
+        }
+        railDesignVersion++;
+        cachedRailDesignIndex = null;
+    }
+
+    public void invalidateRailDesignIndex() {
+        railDesignVersion++;
+        cachedRailDesignIndex = null;
+    }
+
+    /**
+     * PHA01: 获取阶段级不可变铁路设计查询索引；当底层设计列表/路口授权未变更时直接复用，不重复建表。
+     */
+    public com.plot.plugin.road.pipeline.marking.RailDesignIndex railDesignIndex() {
+        int runsCount = expectedRailRuns.size();
+        int edgeIdsCount = expectedRailRunEdgeIds.size();
+        int junctionCount = authorizedJunctionRails.size();
+        int junctionPartCount = authorizedJunctionRailParticipants.size();
+        int firstSize = runsCount > 0 && expectedRailRuns.getFirst() != null ? expectedRailRuns.getFirst().size() : -1;
+        int lastSize = runsCount > 0 && expectedRailRuns.getLast() != null ? expectedRailRuns.getLast().size() : -1;
+        if (cachedRailDesignIndex != null
+                && cachedRailDesignVersion == railDesignVersion
+                && cachedRailRunsCount == runsCount
+                && cachedRailEdgeIdsCount == edgeIdsCount
+                && cachedJunctionRailsCount == junctionCount
+                && cachedJunctionRailParticipantsCount == junctionPartCount
+                && cachedFirstRunSize == firstSize
+                && cachedLastRunSize == lastSize) {
+            return cachedRailDesignIndex;
+        }
+        com.plot.plugin.road.pipeline.marking.RailDesignIndex built =
+            com.plot.plugin.road.pipeline.marking.RailDesignIndex.build(this);
+        cachedRailDesignIndex = built;
+        cachedRailDesignVersion = railDesignVersion;
+        cachedRailRunsCount = runsCount;
+        cachedRailEdgeIdsCount = edgeIdsCount;
+        cachedJunctionRailsCount = junctionCount;
+        cachedJunctionRailParticipantsCount = junctionPartCount;
+        cachedFirstRunSize = firstSize;
+        cachedLastRunSize = lastSize;
+        return built;
     }
 
     public String expectedRailRunEdgeId(int runIndex) {
@@ -318,6 +388,14 @@ public class RoadGenerationResult {
      * 不再采用“任意一个所有者匹配即放行”或“空 owner 全局放行”）。
      */
     public boolean canSurfaceSupersedeTunnelExpectation(BlockPos pos, String surfaceOwnerId, boolean cavity) {
+        return canSurfaceSupersedeTunnelExpectation(pos, surfaceOwnerId, null, cavity);
+    }
+
+    public boolean canSurfaceSupersedeTunnelExpectation(
+            BlockPos pos,
+            String surfaceOwnerId,
+            java.util.Set<String> explicitJunctionParticipants,
+            boolean cavity) {
         if (pos == null) {
             return false;
         }
@@ -327,7 +405,7 @@ public class RoadGenerationResult {
         if (owners == null || owners.isEmpty()) {
             return true;
         }
-        java.util.Set<String> participants = resolveParticipantsForSurface(key, surfaceOwnerId, null);
+        java.util.Set<String> participants = resolveParticipantsForSurface(key, surfaceOwnerId, explicitJunctionParticipants);
         for (String tunnelOwner : owners) {
             if (!isSingleTunnelOwnerAuthorized(key, surfaceOwnerId, participants, tunnelOwner)) {
                 return false;
@@ -902,6 +980,17 @@ public class RoadGenerationResult {
         if (source.authorizedJunctionRails != null && !source.authorizedJunctionRails.isEmpty()) {
             authorizedJunctionRails.addAll(source.authorizedJunctionRails);
         }
+        if (source.authorizedJunctionRailParticipants != null
+                && !source.authorizedJunctionRailParticipants.isEmpty()) {
+            for (var e : source.authorizedJunctionRailParticipants.entrySet()) {
+                if (e.getKey() != null && e.getValue() != null && !e.getValue().isEmpty()) {
+                    authorizedJunctionRailParticipants
+                        .computeIfAbsent(e.getKey().toImmutable(), ignored -> new java.util.LinkedHashSet<>())
+                        .addAll(e.getValue());
+                }
+            }
+        }
+        invalidateRailDesignIndex();
         railAxisHints.putAll(source.railAxisHints);
         pathLength += source.pathLength;
         constructionTypes.addAll(source.constructionTypes);

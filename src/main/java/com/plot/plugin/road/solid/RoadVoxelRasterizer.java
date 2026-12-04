@@ -327,7 +327,7 @@ public final class RoadVoxelRasterizer {
         if (placed
                 && primitive.layer() == RoadSolidLayer.MARKING
                 && com.plot.plugin.road.pipeline.marking.RoadRailShapeResolver.isRailBlockId(blockId)) {
-            result.authorizedJunctionRails.add(pos.toImmutable());
+            result.recordAuthorizedJunctionRail(pos, participantEdgeIds);
         }
     }
 

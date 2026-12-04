@@ -261,38 +261,49 @@ public final class TunnelFinalVoxelValidator {
             return false;
         }
         BlockPos key = pos.toImmutable();
-        if (result.authorizedJunctionRails != null && result.authorizedJunctionRails.contains(key)) {
-            return result.canSurfaceSupersedeTunnelExpectation(key, "", true);
-        }
-        if (result.expectedRailRuns == null || result.expectedRailRuns.isEmpty()) {
+        var index = result.railDesignIndex();
+        if (index.isEmpty()) {
             return false;
         }
-        for (int runIndex = 0; runIndex < result.expectedRailRuns.size(); runIndex++) {
-            List<BlockPos> run = result.expectedRailRuns.get(runIndex);
-            if (run == null || run.isEmpty()) {
-                continue;
+        // PHA01/PHA02: 路口授权铁轨需校验胜出放置记录与参与边归属，禁止过期授权或无参边豁免他路隧道。
+        if (index.isValidAuthorizedJunctionRailRecord(result, key)) {
+            if (railAuthProbeEnabled) {
+                railAuthProbeRunEntriesVisited++;
             }
-            boolean matchesPos = false;
-            for (BlockPos designPos : run) {
+            java.util.Set<String> participants = index.resolveJunctionRailParticipants(result, key);
+            if (result.canSurfaceSupersedeTunnelExpectation(key, "", participants, true)) {
+                return true;
+            }
+        }
+        // 精确坐标匹配（dy == 0）：禁止空 ownerId 自动豁免有归属的隧道洞腔。
+        var exactEntries = index.exactEntriesAt(key);
+        for (int i = 0; i < exactEntries.size(); i++) {
+            if (railAuthProbeEnabled) {
+                railAuthProbeRunEntriesVisited++;
+            }
+            var entry = exactEntries.get(i);
+            if (result.canSurfaceSupersedeTunnelExpectation(key, entry.edgeId(), true)) {
+                return true;
+            }
+        }
+        // Y±1 偏移匹配：必须具备合法道床或共享同层端点依据，且通过隧道洞腔多所有者授权。
+        for (int dy = -1; dy <= 1; dy += 2) {
+            var shiftedEntries = index.exactEntriesAt(key.getX(), key.getY() + dy, key.getZ());
+            for (int i = 0; i < shiftedEntries.size(); i++) {
                 if (railAuthProbeEnabled) {
                     railAuthProbeRunEntriesVisited++;
                 }
-                if (designPos == null) {
+                var entry = shiftedEntries.get(i);
+                boolean sharedEndpoint = index.isSharedEndpointJoin(result, entry.pos(), key, entry.runIndex());
+                if (index.isClaimedExactByOtherRun(key, entry.runIndex()) && !sharedEndpoint) {
                     continue;
                 }
-                if (designPos.getX() == key.getX()
-                        && designPos.getZ() == key.getZ()
-                        && Math.abs(designPos.getY() - key.getY()) <= 1) {
-                    matchesPos = true;
-                    break;
+                if (!index.isAuthorizedBedRemap(result, entry.pos(), key, entry.edgeId(), sharedEndpoint, null, null)) {
+                    continue;
                 }
-            }
-            if (!matchesPos) {
-                continue;
-            }
-            String railOwner = result.expectedRailRunEdgeId(runIndex);
-            if (railOwner.isBlank() || result.canSurfaceSupersedeTunnelExpectation(key, railOwner, true)) {
-                return true;
+                if (result.canSurfaceSupersedeTunnelExpectation(key, entry.edgeId(), true)) {
+                    return true;
+                }
             }
         }
         return false;

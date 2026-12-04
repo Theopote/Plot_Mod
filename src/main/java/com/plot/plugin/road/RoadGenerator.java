@@ -76,6 +76,10 @@ public class RoadGenerator {
         return pipelineHost.config();
     }
 
+    NetworkNodeElevationResolver nodeElevationResolver() {
+        return networkNodeElevationResolver;
+    }
+
     /** 测试专用：访问 pipeline host 以注入分块容量等参数。 */
     public RoadGenerationPipelineHost testPipelineHost() {
         return pipelineHost;
