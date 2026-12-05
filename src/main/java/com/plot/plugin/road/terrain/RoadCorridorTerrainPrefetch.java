@@ -74,6 +74,8 @@ public final class RoadCorridorTerrainPrefetch {
     private static String inflightPreviewConstructionWorldKeyId;
     /** LRB01: 自上次预览基线/全量重置以来累计已确认的局部脏区块集合（不随单次局部重采而过早丢失）。 */
     private static final Set<Long> confirmedDirtyChunksSinceBaseline = new LinkedHashSet<>();
+    /** APB05: 详细施工区块足迹尚未注册完成前的保守保护标志（此期间同维度任意方块变更直接递增 WORLD_TERRAIN_EPOCH）。 */
+    private static boolean inflightPreviewDependencyPending = false;
     private static volatile IClientWorldAccess clientWorldAccess = IClientWorldAccess.unavailable();
 
     // TCA04 / Section 9 性能与失效遥测计数（轻量只读快照，不引入用户配置）
@@ -140,6 +142,21 @@ public final class RoadCorridorTerrainPrefetch {
         }
     }
 
+    /** APB05: 在详细施工依赖区块集合计算完成前开启保守失效保护，消除点击预览到足迹注册之间的空窗。 */
+    public static void markInflightPreviewDependencyPending(String worldKeyId) {
+        synchronized (LOCK) {
+            inflightPreviewConstructionWorldKeyId = worldKeyId;
+            inflightPreviewDependencyPending = true;
+        }
+    }
+
+    /** APB05: 测试/诊断用，查询是否正处于详细施工依赖注册前的保守保护窗口。 */
+    public static boolean isInflightPreviewDependencyPending() {
+        synchronized (LOCK) {
+            return inflightPreviewDependencyPending;
+        }
+    }
+
     /** TCC02: 预览任务开始时立即注册保守在途施工依赖区块集合。 */
     public static void registerInflightPreviewConstructionChunks(String worldKeyId, Set<Long> chunkKeys) {
         synchronized (LOCK) {
@@ -147,6 +164,7 @@ public final class RoadCorridorTerrainPrefetch {
             inflightPreviewConstructionChunkKeys = chunkKeys != null && !chunkKeys.isEmpty()
                 ? Set.copyOf(chunkKeys)
                 : Set.of();
+            inflightPreviewDependencyPending = false;
         }
     }
 
@@ -155,6 +173,7 @@ public final class RoadCorridorTerrainPrefetch {
         synchronized (LOCK) {
             inflightPreviewConstructionChunkKeys = Set.of();
             inflightPreviewConstructionWorldKeyId = null;
+            inflightPreviewDependencyPending = false;
             confirmedDirtyChunksSinceBaseline.clear();
         }
     }
@@ -169,6 +188,7 @@ public final class RoadCorridorTerrainPrefetch {
                 : Set.of();
             inflightPreviewConstructionChunkKeys = Set.of();
             inflightPreviewConstructionWorldKeyId = null;
+            inflightPreviewDependencyPending = false;
             confirmedDirtyChunksSinceBaseline.clear();
         }
     }
@@ -524,9 +544,11 @@ public final class RoadCorridorTerrainPrefetch {
             boolean hitPreviewConstruction = !previewConstructionChunkKeys.isEmpty()
                 && worldKeyMatches(worldKeyId, previewConstructionWorldKeyId)
                 && previewConstructionChunkKeys.contains(chunkKey);
-            boolean hitInflightPreviewConstruction = !inflightPreviewConstructionChunkKeys.isEmpty()
-                && worldKeyMatches(worldKeyId, inflightPreviewConstructionWorldKeyId)
-                && inflightPreviewConstructionChunkKeys.contains(chunkKey);
+            boolean hitInflightPreviewConstruction =
+                (inflightPreviewDependencyPending && worldKeyMatches(worldKeyId, inflightPreviewConstructionWorldKeyId))
+                || (!inflightPreviewConstructionChunkKeys.isEmpty()
+                    && worldKeyMatches(worldKeyId, inflightPreviewConstructionWorldKeyId)
+                    && inflightPreviewConstructionChunkKeys.contains(chunkKey));
 
             if (hitCache || hitInflight || hitPreviewConstruction || hitInflightPreviewConstruction) {
                 long newEpoch = WORLD_TERRAIN_EPOCH.incrementAndGet();
@@ -796,6 +818,7 @@ public final class RoadCorridorTerrainPrefetch {
             previewConstructionWorldKeyId = null;
             inflightPreviewConstructionChunkKeys = Set.of();
             inflightPreviewConstructionWorldKeyId = null;
+            inflightPreviewDependencyPending = false;
             confirmedDirtyChunksSinceBaseline.clear();
         }
     }

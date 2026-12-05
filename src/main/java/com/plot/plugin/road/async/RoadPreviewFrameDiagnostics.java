@@ -5,9 +5,9 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * APA03 / APA04 / APA05: 主线程分帧预算、启动阶段与 Ghost 投影阶段耗时诊断采集器。
+ * APA03 / APA04 / APA05 / Section 11: 线程安全的主线程分帧预算、后台排队/计算、启动与 Ghost 投影诊断采集器。
  * <p>
- * 区分名义单帧预算（如 8ms / 6ms）与实际单次 tick 执行耗时，记录 P50/P95/P99/Max 与超预算次数。
+ * 所有读写均受内部互斥锁 {@code lock} 保护，支持主线程与后台工作线程安全协作记录。
  */
 public final class RoadPreviewFrameDiagnostics {
 
@@ -66,6 +66,7 @@ public final class RoadPreviewFrameDiagnostics {
 
     public record Snapshot(
             long requestSeq,
+            long requestCaptureNanos,
             long startupTotalNanos,
             long terrainFingerprintNanos,
             long preflightNanos,
@@ -74,8 +75,13 @@ public final class RoadPreviewFrameDiagnostics {
             long prepareTotalNanos,
             long maxSingleEdgeNanos,
             long maxSingleJunctionNanos,
+            long worldSnapshotCaptureNanos,
             long aggregationMergeNanos,
             long maxValidationTickNanos,
+            long backgroundQueueNanos,
+            long backgroundComputeNanos,
+            long mainThreadDeliveryNanos,
+            long cancelLatencyNanos,
             PercentileSummary allTicksSummary,
             GhostBreakdown ghostBreakdown) {
     }
@@ -83,7 +89,9 @@ public final class RoadPreviewFrameDiagnostics {
     public static final long DEFAULT_GEN_NOMINAL_BUDGET_NANOS = 8_000_000L;
     public static final long DEFAULT_GHOST_NOMINAL_BUDGET_NANOS = 6_000_000L;
 
+    private final Object lock = new Object();
     private final long requestSeq;
+    private long requestCaptureNanos;
     private long startupTotalNanos;
     private long terrainFingerprintNanos;
     private long preflightNanos;
@@ -92,8 +100,13 @@ public final class RoadPreviewFrameDiagnostics {
     private long prepareTotalNanos;
     private long maxSingleEdgeNanos;
     private long maxSingleJunctionNanos;
+    private long worldSnapshotCaptureNanos;
     private long aggregationMergeNanos;
     private long maxValidationTickNanos;
+    private long backgroundQueueNanos;
+    private long backgroundComputeNanos;
+    private long mainThreadDeliveryNanos;
+    private long cancelLatencyNanos;
     private final List<Long> tickNanos = new ArrayList<>(64);
 
     // Ghost breakdown
@@ -110,94 +123,169 @@ public final class RoadPreviewFrameDiagnostics {
         this.requestSeq = requestSeq;
     }
 
+    public void recordRequestCapture(long nanos) {
+        synchronized (lock) {
+            this.requestCaptureNanos = Math.max(0L, nanos);
+        }
+    }
+
     public void recordStartup(long totalNanos, long terrainFpNanos, long preflightNanos, long footprintNanos) {
-        this.startupTotalNanos = Math.max(0L, totalNanos);
-        this.terrainFingerprintNanos = Math.max(0L, terrainFpNanos);
-        this.preflightNanos = Math.max(0L, preflightNanos);
-        this.chunkFootprintNanos = Math.max(0L, footprintNanos);
+        synchronized (lock) {
+            this.startupTotalNanos = Math.max(0L, totalNanos);
+            this.terrainFingerprintNanos = Math.max(0L, terrainFpNanos);
+            this.preflightNanos = Math.max(0L, preflightNanos);
+            if (footprintNanos > 0L) {
+                this.chunkFootprintNanos = footprintNanos;
+            }
+        }
+    }
+
+    public void recordChunkFootprint(long nanos) {
+        synchronized (lock) {
+            this.chunkFootprintNanos = Math.max(0L, nanos);
+        }
     }
 
     public void recordBeginSession(long nanos) {
-        this.beginSessionNanos = Math.max(0L, nanos);
+        synchronized (lock) {
+            this.beginSessionNanos = Math.max(0L, nanos);
+        }
     }
 
     public void recordPrepare(long nanos) {
-        this.prepareTotalNanos = Math.max(0L, nanos);
+        synchronized (lock) {
+            this.prepareTotalNanos = Math.max(0L, nanos);
+        }
     }
 
     public void recordSingleEdge(long nanos) {
-        if (nanos > maxSingleEdgeNanos) {
-            maxSingleEdgeNanos = nanos;
+        synchronized (lock) {
+            if (nanos > maxSingleEdgeNanos) {
+                maxSingleEdgeNanos = nanos;
+            }
         }
     }
 
     public void recordSingleJunction(long nanos) {
-        if (nanos > maxSingleJunctionNanos) {
-            maxSingleJunctionNanos = nanos;
+        synchronized (lock) {
+            if (nanos > maxSingleJunctionNanos) {
+                maxSingleJunctionNanos = nanos;
+            }
+        }
+    }
+
+    public void recordWorldSnapshotCapture(long nanos) {
+        synchronized (lock) {
+            this.worldSnapshotCaptureNanos += Math.max(0L, nanos);
         }
     }
 
     public void recordAggregationMerge(long nanos) {
-        if (nanos > aggregationMergeNanos) {
-            aggregationMergeNanos = nanos;
+        synchronized (lock) {
+            if (nanos > aggregationMergeNanos) {
+                aggregationMergeNanos = nanos;
+            }
         }
     }
 
     public void recordValidationTick(long nanos) {
-        if (nanos > maxValidationTickNanos) {
-            maxValidationTickNanos = nanos;
+        synchronized (lock) {
+            if (nanos > maxValidationTickNanos) {
+                maxValidationTickNanos = nanos;
+            }
+        }
+    }
+
+    public void recordBackgroundTask(long queueNanos, long computeNanos) {
+        synchronized (lock) {
+            this.backgroundQueueNanos += Math.max(0L, queueNanos);
+            this.backgroundComputeNanos += Math.max(0L, computeNanos);
+        }
+    }
+
+    public void recordMainThreadDelivery(long nanos) {
+        synchronized (lock) {
+            this.mainThreadDeliveryNanos += Math.max(0L, nanos);
+        }
+    }
+
+    public void recordCancelLatency(long nanos) {
+        synchronized (lock) {
+            if (nanos > cancelLatencyNanos) {
+                cancelLatencyNanos = nanos;
+            }
         }
     }
 
     public void recordTick(long nanos) {
-        tickNanos.add(Math.max(0L, nanos));
+        synchronized (lock) {
+            tickNanos.add(Math.max(0L, nanos));
+        }
     }
 
     public void recordGhostBeginConvert(long nanos, int totalBlocks) {
-        this.ghostBeginConvertNanos = Math.max(0L, nanos);
-        this.ghostTotalBlocks = Math.max(0, totalBlocks);
+        synchronized (lock) {
+            this.ghostBeginConvertNanos = Math.max(0L, nanos);
+            this.ghostTotalBlocks = Math.max(0, totalBlocks);
+        }
     }
 
     public void recordGhostClearOld(long nanos) {
-        this.ghostClearOldNanos += Math.max(0L, nanos);
+        synchronized (lock) {
+            this.ghostClearOldNanos += Math.max(0L, nanos);
+        }
     }
 
     public void recordGhostBatch(long mapBuildNanos, long addBlocksNanos) {
-        this.ghostBatchMapBuildNanos += Math.max(0L, mapBuildNanos);
-        this.ghostAddBlocksNanos += Math.max(0L, addBlocksNanos);
-        this.ghostBatchCount++;
+        synchronized (lock) {
+            this.ghostBatchMapBuildNanos += Math.max(0L, mapBuildNanos);
+            this.ghostAddBlocksNanos += Math.max(0L, addBlocksNanos);
+            this.ghostBatchCount++;
+        }
     }
 
     public void recordGhostTick(long nanos) {
-        ghostTickNanos.add(Math.max(0L, nanos));
+        synchronized (lock) {
+            ghostTickNanos.add(Math.max(0L, nanos));
+        }
     }
 
     public void recordGhostFinalUiUpdate(long nanos) {
-        this.ghostFinalUiUpdateNanos += Math.max(0L, nanos);
+        synchronized (lock) {
+            this.ghostFinalUiUpdateNanos += Math.max(0L, nanos);
+        }
     }
 
     public Snapshot snapshot() {
-        return new Snapshot(
-            requestSeq,
-            startupTotalNanos,
-            terrainFingerprintNanos,
-            preflightNanos,
-            chunkFootprintNanos,
-            beginSessionNanos,
-            prepareTotalNanos,
-            maxSingleEdgeNanos,
-            maxSingleJunctionNanos,
-            aggregationMergeNanos,
-            maxValidationTickNanos,
-            PercentileSummary.fromNanos(tickNanos, DEFAULT_GEN_NOMINAL_BUDGET_NANOS),
-            new GhostBreakdown(
-                ghostBeginConvertNanos,
-                ghostClearOldNanos,
-                ghostBatchMapBuildNanos,
-                ghostAddBlocksNanos,
-                ghostFinalUiUpdateNanos,
-                ghostTotalBlocks,
-                ghostBatchCount,
-                PercentileSummary.fromNanos(ghostTickNanos, DEFAULT_GHOST_NOMINAL_BUDGET_NANOS)));
+        synchronized (lock) {
+            return new Snapshot(
+                requestSeq,
+                requestCaptureNanos,
+                startupTotalNanos,
+                terrainFingerprintNanos,
+                preflightNanos,
+                chunkFootprintNanos,
+                beginSessionNanos,
+                prepareTotalNanos,
+                maxSingleEdgeNanos,
+                maxSingleJunctionNanos,
+                worldSnapshotCaptureNanos,
+                aggregationMergeNanos,
+                maxValidationTickNanos,
+                backgroundQueueNanos,
+                backgroundComputeNanos,
+                mainThreadDeliveryNanos,
+                cancelLatencyNanos,
+                PercentileSummary.fromNanos(tickNanos, DEFAULT_GEN_NOMINAL_BUDGET_NANOS),
+                new GhostBreakdown(
+                    ghostBeginConvertNanos,
+                    ghostClearOldNanos,
+                    ghostBatchMapBuildNanos,
+                    ghostAddBlocksNanos,
+                    ghostFinalUiUpdateNanos,
+                    ghostTotalBlocks,
+                    ghostBatchCount,
+                    PercentileSummary.fromNanos(ghostTickNanos, DEFAULT_GHOST_NOMINAL_BUDGET_NANOS)));
+        }
     }
 }

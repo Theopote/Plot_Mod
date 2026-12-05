@@ -891,7 +891,15 @@ public class RoadSystemConfig {
         copy.selectedSidewalkMaterial = this.selectedSidewalkMaterial;
         copy.selectedPreset = this.selectedPreset;
         copy.roadThemeId = this.roadThemeId;
-        copy.presets = this.presets != null ? new ArrayList<>(this.presets) : null;
+        if (this.presets != null) {
+            List<RoadStyle> copiedPresets = new ArrayList<>(this.presets.size());
+            for (RoadStyle style : this.presets) {
+                copiedPresets.add(style != null ? style.copy() : null);
+            }
+            copy.presets = copiedPresets;
+        } else {
+            copy.presets = null;
+        }
         copy.maxSlope = this.maxSlope;
         copy.terrainStyle = this.terrainStyle;
         copy.bridgeThreshold = this.bridgeThreshold;

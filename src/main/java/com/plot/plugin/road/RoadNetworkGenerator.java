@@ -553,6 +553,186 @@ public class RoadNetworkGenerator {
     }
 
     /**
+     * Phase 2.6.4.2A (C + D): 100% 纯内存、零 World 访问的后台拓扑准备结果（施工足迹 + 交叉协调 + 物化 + 排序）。
+     */
+    public record PreparedPreviewTopology(
+            RoadNetwork generationNetwork,
+            NetworkGenerationResult networkResult,
+            List<RoadEdge> orderedEdges,
+            List<RoadNode> junctionNodes,
+            Set<Long> conservativeConstructionChunks,
+            long footprintNanos,
+            long materializeNanos) {
+    }
+
+    /**
+     * Phase 2.6.4.2A (C + D): 在后台线程安全执行保守施工区块足迹计算、交叉协调与路口物化。
+     * 严禁访问 {@code World} 或 {@code MinecraftClient}；调用方必须先确保 {@code snapshotCopy} 与 {@code frozenCoords} 已严格隔离。
+     */
+    public static PreparedPreviewTopology preparePreviewTopologyPure(
+            RoadNetwork snapshotCopy,
+            com.plot.api.world.ICoordinateService frozenCoords,
+            com.plot.plugin.config.RoadSystemConfig frozenConfig,
+            com.plot.plugin.road.async.RoadPreviewCancellationToken cancellationToken) {
+        var cancel = cancellationToken != null
+            ? cancellationToken
+            : com.plot.plugin.road.async.RoadPreviewCancellationToken.none();
+        cancel.throwIfCancelled();
+        if (snapshotCopy == null || snapshotCopy.getEdges().isEmpty()) {
+            return new PreparedPreviewTopology(
+                new RoadNetwork(), new NetworkGenerationResult(), List.of(), List.of(), Set.of(), 0L, 0L);
+        }
+        long fpT0 = System.nanoTime();
+        Set<Long> footprint = RoadCorridorTerrainPrefetch.computeConservativeNetworkChunkFootprint(
+            snapshotCopy, frozenCoords, frozenConfig, 1);
+        long fpElapsed = System.nanoTime() - fpT0;
+        cancel.throwIfCancelled();
+
+        long matT0 = System.nanoTime();
+        RoadNetwork workingCopy = snapshotCopy.snapshot();
+        NetworkGenerationResult networkResult = new NetworkGenerationResult();
+        IntersectionResult reconcileResult = reconcileCrossingsForGeneration(workingCopy);
+        cancel.throwIfCancelled();
+        RoadNetwork generationNetwork;
+        if (reconcileResult == IntersectionResult.INCOMPLETE) {
+            networkResult.recordCrossingReconcileIncomplete(
+                "crossing reconcile incomplete: unresolved match ambiguity");
+            generationNetwork = workingCopy;
+        } else {
+            SnapshotMaterialization materialization =
+                RoadCrossingMaterializer.materializeOwnedWorkingCopyWithReport(workingCopy);
+            generationNetwork = materialization.network();
+            networkResult.recordCrossingMaterialization(materialization.report());
+        }
+        cancel.throwIfCancelled();
+        List<RoadEdge> edges = RoadEdgeGenerationOrdering.sortForGeneration(
+            generationNetwork,
+            new ArrayList<>(generationNetwork.getEdges().values()));
+        List<RoadNode> junctionNodes = RoadNetworkPreviewSession.collectJunctionNodes(generationNetwork);
+        long matElapsed = System.nanoTime() - matT0;
+        return new PreparedPreviewTopology(
+            generationNetwork, networkResult, edges, junctionNodes, footprint, fpElapsed, matElapsed);
+    }
+
+    /** 主线程将后台已物化的拓扑结果与世界采样器及请求捕获的 clearEpoch 绑定为可执行会话。 */
+    public RoadNetworkPreviewSession beginPreviewSessionFromPreparedTopology(
+            RoadNetwork sourceNetwork,
+            PreparedPreviewTopology topology,
+            World world,
+            long requestClearEpoch) {
+        if (topology == null || topology.orderedEdges().isEmpty() || world == null) {
+            return RoadNetworkPreviewSession.empty(sourceNetwork);
+        }
+        TerrainSampler terrain = prepareTerrainForNetwork(topology.generationNetwork(), world);
+        return beginPreviewSessionFromPreparedTopology(sourceNetwork, topology, terrain, requestClearEpoch);
+    }
+
+    /** 离线/测试及统一内部入口：绑定后台物化拓扑、地形采样器与请求捕获的 clearEpoch。 */
+    public RoadNetworkPreviewSession beginPreviewSessionFromPreparedTopology(
+            RoadNetwork sourceNetwork,
+            PreparedPreviewTopology topology,
+            TerrainSampler terrain,
+            long requestClearEpoch) {
+        if (topology == null || topology.orderedEdges().isEmpty() || terrain == null) {
+            return RoadNetworkPreviewSession.empty(sourceNetwork);
+        }
+        RoadNetworkPreviewSession session = new RoadNetworkPreviewSession(
+            sourceNetwork,
+            topology.generationNetwork(),
+            topology.networkResult(),
+            terrain,
+            topology.orderedEdges(),
+            topology.junctionNodes());
+        session.recordBeginSessionNanos(topology.materializeNanos());
+        if (requestClearEpoch >= 0L) {
+            session.bindIncrementalCacheClearEpoch(requestClearEpoch);
+        }
+        return session;
+    }
+
+    /**
+     * Phase 2.6.4.2A (B + E): 后台纵断面图表装配与隔离快照全网合并结果。
+     */
+    public record PreparedAggregationResult(
+            Map<String, RoadProfileChartData> roadProfiles,
+            RoadGenerationResult aggregate,
+            long profileAssembleNanos,
+            long mergeTotalNanos) {
+    }
+
+    /**
+     * APB01: 在客户端主线程 / 世界所属线程预捕获全网合并（路口实体 + 路灯候选）所需的真实世界方块快照。
+     */
+    public com.plot.plugin.road.async.CapturedWorldBlockSnapshot captureWorldSnapshotForAggregation(
+            RoadNetworkPreviewSession session) {
+        if (session == null || !session.isValid()) {
+            return com.plot.plugin.road.async.CapturedWorldBlockSnapshot.empty();
+        }
+        return com.plot.plugin.road.async.CapturedWorldBlockSnapshot.captureForAggregation(
+            session.networkResult().getEdgeResults().values(),
+            session.networkResult().getJunctionResults(),
+            roadGenerator.coordinateTransformer(),
+            roadGenerator.testPipelineHost().projectionHandler());
+    }
+
+    /**
+     * Phase 2.6.4.2A (B + E): 在后台工作线程执行纵断面图表装配与全网合并。
+     * 通过 {@link com.plot.plugin.road.async.CapturedWorldBlockSnapshot#asSnapshotProjectionService()}
+     * 彻底隔离实时 {@code World} 读取；任何未捕获的世界方块读取将 fail-fast 抛出异常。
+     */
+    public PreparedAggregationResult computeProfilesAndMergePure(
+            RoadNetworkPreviewSession session,
+            com.plot.plugin.road.async.CapturedWorldBlockSnapshot worldSnapshot,
+            com.plot.plugin.road.async.RoadPreviewCancellationToken cancellationToken) {
+        var cancel = cancellationToken != null
+            ? cancellationToken
+            : com.plot.plugin.road.async.RoadPreviewCancellationToken.none();
+        cancel.throwIfCancelled();
+        long profilesStarted = System.nanoTime();
+        Map<String, RoadProfileChartData> roadProfiles = RoadProfileSamplingAssembler.assembleAll(
+            session.generationNetwork(),
+            session.networkResult().getEdgeResults(),
+            roadGenerator.getConfig());
+        long profileNanos = System.nanoTime() - profilesStarted;
+        cancel.throwIfCancelled();
+
+        com.plot.plugin.road.pipeline.RoadGenerationPipelineHost snapshotHost =
+            new com.plot.plugin.road.pipeline.RoadGenerationPipelineHost(
+                roadGenerator.getConfig(),
+                roadGenerator.coordinateTransformer(),
+                worldSnapshot != null
+                    ? worldSnapshot.asSnapshotProjectionService()
+                    : com.plot.plugin.road.async.CapturedWorldBlockSnapshot.empty().asSnapshotProjectionService());
+        long mergeStarted = System.nanoTime();
+        RoadGenerationResult aggregate = RoadGenerationResultAssembler.aggregateNetwork(
+            session.generationNetwork(),
+            session.networkResult().getEdgeResults().values(),
+            session.networkResult().getJunctionResults(),
+            snapshotHost,
+            false,
+            cancel);
+        long mergeNanos = System.nanoTime() - mergeStarted;
+        return new PreparedAggregationResult(roadProfiles, aggregate, profileNanos, mergeNanos);
+    }
+
+    /** 主线程将后台完成的纵断面装配与全网合并结果交接给会话，直接进入 VALIDATE 阶段。 */
+    public void applyPreparedAggregationToSession(
+            RoadNetworkPreviewSession session,
+            PreparedAggregationResult prepared) {
+        if (session == null || prepared == null) {
+            return;
+        }
+        session.recordProfileAssembleNanos(prepared.profileAssembleNanos());
+        session.setPendingRoadProfiles(prepared.roadProfiles());
+        session.recordMergeTotalNanos(prepared.mergeTotalNanos());
+        if (session.frameDiagnostics() != null) {
+            session.frameDiagnostics().recordAggregationMerge(prepared.mergeTotalNanos());
+        }
+        session.setPendingAggregate(prepared.aggregate());
+        session.setAggregationStep(RoadNetworkPreviewSession.AggregationStep.VALIDATE);
+    }
+
+    /**
      * 预览/纵断面采样前解析走廊地形：缓存命中则用服务端预取快照，否则非阻塞启动预取并先用客户端采样。
      */
     private TerrainSampler prepareTerrainForNetwork(RoadNetwork network, World world) {
@@ -579,8 +759,13 @@ public class RoadNetworkGenerator {
                 session.incrementalWorldSessionKey(),
                 session.terrainEpoch());
         }
-        // MCB05: 绑定当前 clearEpoch，确保若中途发生 clear()/purge 则该旧会话无法再写回缓存
-        session.bindIncrementalCacheClearEpoch(incrementalCache.clearEpoch());
+        // APB03 / IEC01: 若会话已在请求捕获时预绑定 incrementalCacheClearEpoch，严禁在延迟进入准备阶段时覆盖为新世代
+        if (session.incrementalCacheClearEpoch() < 0L) {
+            session.bindIncrementalCacheClearEpoch(incrementalCache.clearEpoch());
+        }
+        if (session.isCancelled()) {
+            return;
+        }
         long prepareStarted = System.nanoTime();
         long pStage = com.plot.plugin.road.pipeline.RoadEdgeStageProfiler.start();
         RoadNetwork generationNetwork = session.generationNetwork();

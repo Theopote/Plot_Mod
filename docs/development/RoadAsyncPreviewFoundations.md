@@ -22,9 +22,9 @@
 | `RoadNetworkGenerator` | `beginPreviewSession`（snapshot + reconcile + materialization） | **D**（纯拓扑部分 **C**） | `beginPreviewSession(network, World)` 内部先调用 `prepareTerrainForNetwork(network, world)`（**B/A**）；而纯 `snapshot()` + `RoadCrossingReconciler` + `RoadCrossingMaterializer` 不碰 `World`，拿到不可变 `RoadPreviewRequest` 后可 **C/D** 后台执行。 |
 | `RoadNetworkGenerator` | `preparePreviewSession`（派生中心线、纵断面预检、节点标高决议） | **D** | 依赖 `TerrainSampler`（真实世界下走 `MinecraftTerrainSampler` / `PrefetchedGroundTerrainSampler`）与 `RoadStationingReadCache`（`ThreadLocal` 激活，需在同一执行线程内 `try-with-resources` 配对释放）。 |
 | `RoadNetworkGenerator` | `tickPreviewSessionEdges` / `tickPreviewSessionJunctions` / `tickPreviewSessionTunnelConnectivity` | **D** | 单边与路口生成通过 `TerrainSampler` 进行大量 3D 方块/流体/重力方块查询；在真实世界下未构造三维不可变地形快照前**严禁直接迁入后台线程**。 |
-| `RoadNetworkGenerator` | `tickPreviewSessionAggregation`（纵断面装配、全网 MERGE、终态 VALIDATE） | **C / D** | **重点发现**：`RoadGenerationResultAssembler.aggregateNetwork(...)`（MERGE）与 `RoadProfileSamplingAssembler.assembleAll(...)` **完全不直接访问 `World` / `MinecraftClient`**，仅操作已生成的内存 `RoadGenerationResult` 与 `JunctionBlocks`，是 Phase 2.6.4.2 最高收益的后台迁移候选（N05 单次 MERGE 耗时 `1,583 ms`）！ |
-| `RoadGenerator` & `RoadGenerationPipeline` | 单边几何采样、构造分类、走廊清障、横断面、标线、家具/铁路、体素光栅化 | **D** | 无 `MinecraftClient` 依赖；通过 `TerrainSampler` 与 `ICoordinateService` 工作；`RoadSystemConfig` 与 `MaterialMix`/`TunnelStyle` 可变，必须通过 `RoadPreviewRequest` 深拷贝隔离。 |
-| `RoadGenerationResultAssembler` | `aggregateNetwork`、边/路口合并、接缝清理、下穿封顶、铁路连通校验 | **C** | 纯内存计算，无 `World` 访问；仅读只读 `BlockState` ID 字符串与坐标投影快照。 |
+| `RoadNetworkGenerator` | `tickPreviewSessionAggregation`（纵断面装配、全网 MERGE、终态 VALIDATE） | **D（需世界方块快照）** | **APB01 修正**：`RoadGenerationResultAssembler.aggregateNetwork(...)` **并非**零 World 访问纯计算，内部存在两条隐式世界读取路径：`mergeJunctionForNode → RoadVoxelRasterizer → projectionHandler.getBlockIdAt` 与 `RoadLampPlacementPass.apply → host.projectionHandler()::getSetBlockArgumentAt`。Phase 2.6.4.2A 通过主线程预捕获 `CapturedWorldBlockSnapshot`（仅覆盖路口实体与路灯候选体素，对未捕获坐标 fail-closed 抛异常）隔离后，安全迁移至后台工作线程。 |
+| `RoadGenerator` & `RoadGenerationPipeline` | 单边几何采样、构造分类、走廊清障、横断面、标线、家具/铁路、体素光栅化 | **D** | 无 `MinecraftClient` 依赖；通过 `TerrainSampler` 与 `ICoordinateService` 工作；`RoadSystemConfig` 与 `MaterialMix`/`TunnelStyle`/`RoadStyle` 可变，必须通过 `RoadPreviewRequest` 深拷贝隔离。 |
+| `RoadGenerationResultAssembler` | `aggregateNetwork`、边/路口合并、接缝清理、下穿封顶、铁路连通校验、路灯放置 | **D（需 `CapturedWorldBlockSnapshot`）** | 除 `mergeJunctionForNode` 与 `RoadLampPlacementPass` 通过 `IBlockProjectionService` 读取原始世界方块外，其余均为内存计算；绑定 `CapturedWorldBlockSnapshot.asSnapshotProjectionService()` 后可安全在后台执行，且支持协作式取消检查点。 |
 | `RoadCorridorTerrainPrefetch` | `resolve`、`computeConservativeNetworkChunkFootprint`、区块失效与服务端预取 | **B**（footprint 计算为 **C/D**） | 静态 `ConcurrentHashMap` / `AtomicLong` 维护跨线程状态；真实服务端区块采样必须在服务端线程（**B**）；纯几何足迹 `computeConservativeNetworkChunkFootprint` 仅读路网与坐标快照（**D**）。 |
 | `MinecraftTerrainSampler` | 所有 `World` 方块、水面、重力方块、区块加载查询 | **B / A** | 直接持有实时 `World` 与 `EngineeringTerrainService`；**绝对禁止在后台工作线程调用**。 |
 | `PrefetchedGroundTerrainSampler` | 列地表/水面查表 + 3D 查询 fallback | **B / A** | 虽持有不可变 `ColumnSnapshot`，但未命中列及所有 3D 方块查询（`isSolidBlock` / `isFluidBlock` / `isGravityAffectedBlock` / `isWireObstruction` / `isRoadClearableDecoration`）仍会回落到实时 `MinecraftTerrainSampler`；**不可假定其后台线程安全**。 |
@@ -94,3 +94,36 @@
    - 为走廊设计不可变三维/列级地形切片快照（在世界所属线程按区块分帧安全采样，生成只读快照后冻结交付后台线程）。
    - 在获得不可变地形快照后，将 `PREPARING`（`N05` `1,577 ms`）、`EDGES`（`M03` `213 ms` 单边长尾）、`JUNCTIONS` 与 `CONNECTIVITY` 整体迁入后台工作线程，并沿途检查 `RoadPreviewCancellationToken`。
 3. **验收标准**：所有迁移阶段必须通过 `Phase2635FinalEquivalenceAcceptanceTest`、`Phase2641AsyncPreviewFoundationsTest`、Golden Regression 与全部 15 项 Minecraft GameTest，并复测客户端主线程单帧最大耗时与取消延迟。
+
+---
+
+## 6. Phase 2.6.4.2A 实施收尾与实测对比（APB01–APB06 & A–E 后台迁移）
+
+### 6.1 APB01–APB06 修复摘要
+
+- **APB01（隔离聚合隐式 World 读取）**：新增 [CapturedWorldBlockSnapshot.java](file:///D:/development/PL/plot/src/main/java/com/plot/plugin/road/async/CapturedWorldBlockSnapshot.java)，在主线程精确预捕获路口实体与路灯候选体素对应的真实 `getBlockIdAt` / `getSetBlockArgumentAt` 状态，后台 `computeProfilesAndMergePure` 仅消费只读快照投影服务（未捕获位置立即 fail-closed 抛异常）；撤销用途的完整 BlockState 仍遵循 `GenerateRoadCommand` 施工期捕获契约。
+- **APB02（严格快照隔离）**：`RoadPreviewRequest` 移除直接暴露可变引用的 `frozenNetworkView()`；`freezeCoordinatesStrict` 对不可冻结的实时坐标服务标记 `isBackgroundEligible() == false`（禁止静默回退到实时 `CoordinateTransformer`）；`RoadSystemConfig.copyForSnapshot()` 对 `presets` 中每个 `RoadStyle` 调用 `style.copy()` 深拷贝。
+- **APB03（统一 8 维请求有效性门禁）**：新增 [RoadPreviewRequestValidity.java](file:///D:/development/PL/plot/src/main/java/com/plot/plugin/road/async/RoadPreviewRequestValidity.java)，统一校验 `requestId`、`requestSeq`、`projectId`、`networkEditVersion`（与 `terrainRevision` 解耦）、`configVersionFingerprint`、`projectionVersionFingerprint`、`worldSessionKey`、`terrainEpoch` 与取消状态，贯通后台交付、结果发布与 Ghost 上传；同时固定请求捕获的 `incrementalCacheClearEpoch`，禁止 `preparePreviewSession()` 延迟覆盖。
+- **APB04（统一请求序号源与有界交付）**：`RoadPreviewAsyncExecutor.nextRequestSeq()` 成为唯一序号源，`cancelAll()` 与新请求共享同一单调序列（彻底消除连续取消后新请求被误判过期）；拒绝 `requestSeq < latestAcceptedSeq` 的过期提交；主线程交付收敛为单槽位 `AtomicReference`；`job.cancel()` 仅发取消信号，不再跨线程修改后台正在使用的 `Session`。
+- **APB05（足迹注册前保守保护窗口与取消清理修复）**：`RoadCorridorTerrainPrefetch` 新增 `markInflightPreviewDependencyPending(worldKeyId)`，消除点击预览到后台足迹注册完成前的检测空窗；修复 `cancelPreviewJob()` / `cancelPreviewJobSilently()` 因 `isRunning()` 为 `false` 跳过清理在途依赖与执行器的漏洞。
+- **APB06（内部协作取消）**：在 `RoadGenerationResultAssembler.aggregateNetwork`、`preparePreviewTopologyPure`、`computeProfilesAndMergePure` 与 `buildGhostUploadBatchesPure` 内部循环加入取消检查点，`RoadNetworkPreviewJob` 显式区分 `CancellationException`（转 `CANCELLED`）与普通异常（转 `FAILED`）。
+
+### 6.2 Phase 2.6.4.2A 实测主线程耗时对比（`MAIN_ONLY` vs `HYBRID_2642A`）
+
+测试入口：`./gradlew benchmarkTest --tests com.plot.plugin.road.benchmark.Phase2641FrameTimeDiagnosticsBenchmarkTest`（离线无头 JVM，不含 Minecraft 渲染与真实区块 IO；`HYBRID_2642A` 已将 A: Ghost 分批转换、B: 纵断面图表装配、C: 交叉协调与物化、D: 施工足迹、E: 隔离快照全网合并迁入单后台工作线程）。
+
+| 场景 | 模式 | 总墙钟耗时 | 主线程累计耗时 | 请求捕获 | 世界快照捕获 | 后台排队 / 计算 | 主线程交付 | Prepare | 最大单边 | 总 Tick（超 8ms） | 主线程 Tick P50 / P95 / Max |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| **G02** | `MAIN_ONLY` | 1,175.21 ms | 1,175.03 ms | 0.00 ms | 0.00 ms | `0.00 / 0.00 ms` | 0.00 ms | 71.92 ms | 66.14 ms | `91 (84)` | `9.11 / 47.80 / 109.12 ms` |
+| **G02** | `HYBRID_2642A` | 810.15 ms | **687.21 ms** | 14.44 ms | 1.93 ms | `0.99 / 103.61 ms` | 0.87 ms | 32.03 ms | 39.03 ms | `77 (50)` | `8.58 / 18.70 / 39.07 ms` |
+| **G03** | `MAIN_ONLY` | 1,692.71 ms | 1,692.20 ms | 0.00 ms | 0.00 ms | `0.00 / 0.00 ms` | 0.00 ms | 115.78 ms | 11.29 ms | `219 (55)` | `5.80 / 12.06 / 119.91 ms` |
+| **G03** | `HYBRID_2642A` | 1,583.99 ms | **1,297.93 ms** | 1.73 ms | 2.62 ms | `0.12 / 280.26 ms` | 1.98 ms | 88.60 ms | 11.00 ms | `217 (35)` | `5.40 / 9.22 / 88.61 ms` |
+| **M03** | `MAIN_ONLY` | 638.68 ms | 638.66 ms | 0.00 ms | 0.00 ms | `0.00 / 0.00 ms` | 0.00 ms | 58.14 ms | 552.27 ms | `9 (4)` | `0.74 / 553.51 / 553.51 ms` |
+| **M03** | `HYBRID_2642A` | 268.33 ms | **247.21 ms** | 0.29 ms | 0.03 ms | `0.12 / 10.76 ms` | 0.12 ms | 43.48 ms | 198.19 ms | `8 (2)` | `0.11 / 198.23 / 198.23 ms` |
+| **M04** | `MAIN_ONLY` | 180.84 ms | 180.82 ms | 0.00 ms | 0.00 ms | `0.00 / 0.00 ms` | 0.00 ms | 9.50 ms | 33.90 ms | `14 (8)` | `8.39 / 39.12 / 39.12 ms` |
+| **M04** | `HYBRID_2642A` | 75.56 ms | **55.45 ms** | 0.19 ms | 0.06 ms | `0.12 / 8.29 ms` | 0.14 ms | 6.42 ms | 7.28 ms | `11 (4)` | `1.80 / 14.37 / 14.37 ms` |
+| **N05** | `MAIN_ONLY` | 10,463.20 ms | 10,461.44 ms | 0.00 ms | 0.00 ms | `0.00 / 0.00 ms` | 0.00 ms | 1,811.11 ms | 19.35 ms | `681 (249)` | `7.27 / 11.58 / 1,811.12 ms` |
+| **N05** | `HYBRID_2642A` | 10,605.37 ms | **7,238.41 ms** | 49.74 ms | 1.86 ms | `0.09 / 3,357.85 ms` | 41.61 ms | 1,809.60 ms | 17.21 ms | `660 (163)` | `6.94 / 10.47 / 1,809.61 ms` |
+
+- **核心收益**：N05 成功将 `3,357.85 ms`（Footprint + 交叉物化 + 纵断面装配 + 全网 MERGE + Ghost 分批转换）迁出主线程，主线程累计耗时减少 **3.22 秒**，超 8ms 帧数由 249 降至 163，而主线程世界快照捕获仅耗 `1.86 ms`；G03 最大单帧由 `119.91 ms` 降至 `88.61 ms`（剩余最大单帧均为 `Prepare` 全网标高求解或 `M03` 单条长隧道边，将在 **Phase 2.6.4.2B** 建立安全地形快照后整体迁入后台）。
+

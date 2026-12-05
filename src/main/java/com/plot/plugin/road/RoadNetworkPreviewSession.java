@@ -198,7 +198,7 @@ public final class RoadNetworkPreviewSession {
             && com.plot.plugin.road.terrain.RoadCorridorTerrainPrefetch.worldSessionNonce() == worldSessionNonce;
     }
 
-    void bindIncrementalCacheClearEpoch(long clearEpoch) {
+    public void bindIncrementalCacheClearEpoch(long clearEpoch) {
         this.incrementalCacheClearEpoch = clearEpoch;
     }
 

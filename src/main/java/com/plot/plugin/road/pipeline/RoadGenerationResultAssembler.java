@@ -42,6 +42,25 @@ public final class RoadGenerationResultAssembler {
             Map<String, JunctionBlocks> junctionResults,
             RoadGenerationPipelineHost host,
             boolean runFinalAcceptance) {
+        return aggregateNetwork(
+            network, edgeResults, junctionResults, host, runFinalAcceptance,
+            com.plot.plugin.road.async.RoadPreviewCancellationToken.none());
+    }
+
+    /**
+     * APB01 / APB06: 支持协作式取消检查点与隔离快照 {@link RoadGenerationPipelineHost} 的全网聚合入口。
+     */
+    public static RoadGenerationResult aggregateNetwork(
+            RoadNetwork network,
+            Iterable<RoadGenerationResult> edgeResults,
+            Map<String, JunctionBlocks> junctionResults,
+            RoadGenerationPipelineHost host,
+            boolean runFinalAcceptance,
+            com.plot.plugin.road.async.RoadPreviewCancellationToken cancellationToken) {
+        var cancel = cancellationToken != null
+            ? cancellationToken
+            : com.plot.plugin.road.async.RoadPreviewCancellationToken.none();
+        cancel.throwIfCancelled();
         RoadGenerationResult aggregate = new RoadGenerationResult(0);
         if (network != null) {
             aggregate.sameTopologyScope = (pos, edgeA, edgeB) ->
@@ -49,17 +68,27 @@ public final class RoadGenerationResultAssembler {
         }
         long t0 = System.nanoTime();
         if (edgeResults != null) {
+            int mergedEdges = 0;
             for (RoadGenerationResult edgeResult : edgeResults) {
+                if ((++mergedEdges & 0x3F) == 0) {
+                    cancel.throwIfCancelled();
+                }
                 mergeResult(aggregate, edgeResult);
             }
         }
+        cancel.throwIfCancelled();
         long t1 = System.nanoTime();
         RoadEdgeStageProfiler.record("agg_01_merge_edges", t0);
         if (network != null && junctionResults != null && host != null) {
+            int mergedJunctions = 0;
             for (Map.Entry<String, JunctionBlocks> entry : junctionResults.entrySet()) {
+                if ((++mergedJunctions & 0x07) == 0) {
+                    cancel.throwIfCancelled();
+                }
                 mergeJunctionForNode(aggregate, network.getNode(entry.getKey()), entry.getValue(), network, host);
             }
         }
+        cancel.throwIfCancelled();
         long t2 = System.nanoTime();
         RoadEdgeStageProfiler.record("agg_02_merge_junctions", t1);
         // 合并前一次规划重叠列设计 Y；接缝只消费，不再内嵌裁决。
@@ -67,20 +96,25 @@ public final class RoadGenerationResultAssembler {
             junctionResults, network);
         long tColPlan = System.nanoTime();
         RoadEdgeStageProfiler.record("agg_03_column_plan", t2);
+        cancel.throwIfCancelled();
         com.plot.plugin.road.pipeline.corridor.JunctionSeamReconciliationPass.apply(
             aggregate, junctionResults, columnPlan);
         long tSeam = System.nanoTime();
         RoadEdgeStageProfiler.record("agg_04_seam_reconcile", tColPlan);
+        cancel.throwIfCancelled();
         com.plot.plugin.road.pipeline.corridor.RoadSurfacePlacementPass.clearIntrudingFill(aggregate);
         long tClear = System.nanoTime();
         RoadEdgeStageProfiler.record("agg_05_clear_intruding_fill", tSeam);
+        cancel.throwIfCancelled();
         com.plot.plugin.road.pipeline.corridor.UnderpassPavementSealPass.apply(aggregate);
         long tSeal = System.nanoTime();
         RoadEdgeStageProfiler.record("agg_06_underpass_seal", tClear);
+        cancel.throwIfCancelled();
         // Shape pass first; connectivity after lamps so reports reflect final aggregate (FV05).
         RoadRailPlacementPass.apply(aggregate);
         long tRailPlace = System.nanoTime();
         RoadEdgeStageProfiler.record("agg_07_rail_placement", tSeal);
+        cancel.throwIfCancelled();
         if (!aggregate.roadLampCandidates.isEmpty() && host != null) {
             var junctionColumns = new java.util.HashSet<ColumnKey>();
             if (junctionResults != null) {
@@ -95,19 +129,23 @@ public final class RoadGenerationResultAssembler {
         }
         long tLamp = System.nanoTime();
         RoadEdgeStageProfiler.record("agg_08_lamp_placement", tRailPlace);
+        cancel.throwIfCancelled();
         // TFA03: sanitize tunnel lights whose mount was altered by junction/sealing passes.
         com.plot.plugin.road.pipeline.corridor.TunnelFinalVoxelValidator.sanitizeUnsupportedTunnelLights(aggregate);
         long tTunnelLight = System.nanoTime();
         RoadEdgeStageProfiler.record("agg_09_tunnel_light_sanitize", tLamp);
+        cancel.throwIfCancelled();
         // 合并阶段只做候选 scrub；这里再全表收一次，保证用途表不变量。
         aggregate.scrubStaleClearancePurposes();
         long tScrub = System.nanoTime();
         RoadEdgeStageProfiler.record("agg_10_clearance_scrub", tTunnelLight);
+        cancel.throwIfCancelled();
         RoadRailConnectivityValidator.validate(aggregate);
         long tRailConn = System.nanoTime();
         RoadEdgeStageProfiler.record("agg_11_rail_connectivity", tScrub);
         long acceptanceNanos = 0L;
         if (runFinalAcceptance) {
+            cancel.throwIfCancelled();
             // 边级完整性指标在 mergeFrom 后已滞后；用设计期望对照最终方块覆盖严重计数。
             long tAcc0 = System.nanoTime();
             com.plot.plugin.road.pipeline.corridor.FinalPlacementAcceptanceValidator.applyToAggregate(aggregate);

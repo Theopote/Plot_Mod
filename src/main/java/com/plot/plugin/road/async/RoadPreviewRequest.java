@@ -14,10 +14,12 @@ import java.util.Objects;
 import java.util.UUID;
 
 /**
- * APA02: 统一不可变预览请求快照。
+ * APA02 / APB02 / APB03: 统一不可变预览请求快照。
  * <p>
- * 构造时对 {@link RoadNetwork}、{@link RoadSystemConfig} 与 {@link ICoordinateService}
- * 执行深拷贝/投影冻结，确保请求创建后实时 UI 参数、全局配置或坐标投影变化不再污染在途生成。
+ * 构造时对 {@link RoadNetwork}、{@link RoadSystemConfig}（含嵌套可变 {@code MaterialMix} / {@code TunnelStyle} / {@code RoadStyle}）
+ * 与 {@link ICoordinateService} 执行严格深拷贝/投影冻结。
+ * 若源坐标服务无法冻结为不可变投影快照且非显式不可变实现，{@link #isBackgroundEligible()} 返回 {@code false}，
+ * 禁止静默回退到实时 {@code CoordinateTransformer} 执行后台计算。
  */
 public final class RoadPreviewRequest {
     private final UUID requestId;
@@ -26,8 +28,11 @@ public final class RoadPreviewRequest {
     private final RoadSystemConfig configSnapshot;
     private final ICoordinateService coordinateSnapshot;
     private final WorldProjectionSnapshot projectionSnapshot;
+    private final boolean backgroundEligible;
     private final String projectId;
     private final long networkEditVersion;
+    private final long configVersionFingerprint;
+    private final long projectionVersionFingerprint;
     private final String worldSessionKey;
     private final long terrainEpoch;
     private final long incrementalCacheClearEpoch;
@@ -42,8 +47,11 @@ public final class RoadPreviewRequest {
             RoadSystemConfig configSnapshot,
             ICoordinateService coordinateSnapshot,
             WorldProjectionSnapshot projectionSnapshot,
+            boolean backgroundEligible,
             String projectId,
             long networkEditVersion,
+            long configVersionFingerprint,
+            long projectionVersionFingerprint,
             String worldSessionKey,
             long terrainEpoch,
             long incrementalCacheClearEpoch,
@@ -55,8 +63,11 @@ public final class RoadPreviewRequest {
         this.configSnapshot = configSnapshot;
         this.coordinateSnapshot = coordinateSnapshot;
         this.projectionSnapshot = projectionSnapshot;
+        this.backgroundEligible = backgroundEligible;
         this.projectId = projectId != null ? projectId : "";
         this.networkEditVersion = networkEditVersion;
+        this.configVersionFingerprint = configVersionFingerprint;
+        this.projectionVersionFingerprint = projectionVersionFingerprint;
         this.worldSessionKey = worldSessionKey != null ? worldSessionKey : "";
         this.terrainEpoch = terrainEpoch;
         this.incrementalCacheClearEpoch = incrementalCacheClearEpoch;
@@ -66,7 +77,7 @@ public final class RoadPreviewRequest {
     }
 
     /**
-     * 从当前可变实时状态捕获一份完全隔离的不可变预览请求。
+     * 从当前可变实时状态捕获一份严格隔离的不可变预览请求。
      */
     public static RoadPreviewRequest capture(
             long requestSeq,
@@ -85,16 +96,21 @@ public final class RoadPreviewRequest {
         RoadNetwork netCopy = liveNetwork.snapshot();
         RoadSystemConfig cfgCopy = liveConfig.copyForSnapshot();
         WorldProjectionSnapshot projSnap = liveCoordinates.captureProjection();
-        ICoordinateService frozenCoords = freezeCoordinates(liveCoordinates, projSnap);
+        FrozenCoordinateResult frozen = freezeCoordinatesStrict(liveCoordinates, projSnap);
+        long cfgFp = computeConfigVersionFingerprint(cfgCopy);
+        long projFp = computeProjectionVersionFingerprint(projSnap, frozen.service());
         return new RoadPreviewRequest(
             UUID.randomUUID(),
             requestSeq,
             netCopy,
             cfgCopy,
-            frozenCoords,
+            frozen.service(),
             projSnap,
+            frozen.backgroundEligible(),
             projectId,
             networkEditVersion,
+            cfgFp,
+            projFp,
             worldSessionKey,
             terrainEpoch,
             incrementalCacheClearEpoch,
@@ -102,24 +118,108 @@ public final class RoadPreviewRequest {
             new RoadPreviewCancellationToken());
     }
 
-    private static ICoordinateService freezeCoordinates(
+    private record FrozenCoordinateResult(ICoordinateService service, boolean backgroundEligible) { }
+
+    /**
+     * APB02: 严格冻结坐标投影。仅允许 {@link SnapshotCoordinateService} 或显式无状态只读测试坐标服务进入后台；
+     * 无法冻结的实时 {@code CoordinateTransformer} 绝不标记为 {@code backgroundEligible}。
+     */
+    private static FrozenCoordinateResult freezeCoordinatesStrict(
             ICoordinateService source,
             WorldProjectionSnapshot captured) {
         if (source instanceof SnapshotCoordinateService) {
-            return source;
+            return new FrozenCoordinateResult(source, true);
         }
         if (captured != null && captured.isValid()) {
-            // 验证 snapshot 投影与源坐标服务语义一致（避免 IdentityCoordinateService 等测试替身被默认 800x600 视口改写）
             com.plot.api.geometry.Vec2d probeA = source.canvasToMinecraftWorld(new com.plot.api.geometry.Vec2d(0.0, 0.0));
             com.plot.api.geometry.Vec2d probeB = source.canvasToMinecraftWorld(new com.plot.api.geometry.Vec2d(100.0, 50.0));
             com.plot.api.geometry.Vec2d snapA = captured.toWorld(new com.plot.api.geometry.Vec2d(0.0, 0.0));
             com.plot.api.geometry.Vec2d snapB = captured.toWorld(new com.plot.api.geometry.Vec2d(100.0, 50.0));
             if (probeA != null && probeB != null && snapA != null && snapB != null
                     && probeA.distance(snapA) < 1e-4 && probeB.distance(snapB) < 1e-4) {
-                return new SnapshotCoordinateService(captured);
+                return new FrozenCoordinateResult(new SnapshotCoordinateService(captured), true);
             }
         }
-        return source;
+        // 显式允许离线无头单元测试使用的无状态恒等坐标服务进入后台；其余任何未冻结坐标服务（如实时 CoordinateTransformer）一律禁止后台执行
+        String clsName = source.getClass().getName();
+        boolean statelessIdentity = "com.plot.test.world.IdentityCoordinateService".equals(clsName);
+        return new FrozenCoordinateResult(source, statelessIdentity);
+    }
+
+    public static long computeConfigVersionFingerprint(RoadSystemConfig cfg) {
+        if (cfg == null) {
+            return 0L;
+        }
+        int h = Objects.hash(
+            cfg.getRoadWidth(),
+            cfg.isIncludeSidewalk(),
+            cfg.getSidewalkWidth(),
+            cfg.getSelectedMaterial() != null ? cfg.getSelectedMaterial().getPrimaryMaterial() : "",
+            cfg.getSelectedMaterial() != null ? cfg.getSelectedMaterial().getAccentMaterial() : "",
+            cfg.getSelectedMaterial() != null ? cfg.getSelectedMaterial().getAccentRatio() : 0f,
+            cfg.getSelectedSidewalkMaterial(),
+            cfg.getRoadThemeId(),
+            cfg.getMaxSlope(),
+            cfg.getTerrainStyle(),
+            cfg.getBridgeThreshold(),
+            cfg.isGenerateBridgePillars(),
+            cfg.getBridgePierSpacingBlocks(),
+            cfg.getBridgePierMaterial(),
+            cfg.getBridgePierStyle(),
+            cfg.getBridgePierDiameterBlocks(),
+            cfg.getBridgePierOffsetBlocks(),
+            cfg.isIncludeBridgeGuardrail(),
+            cfg.getBridgeGuardrailMaterial(),
+            cfg.getBridgeGuardrailHeightBlocks(),
+            cfg.getTunnelStyle(),
+            cfg.isIncludeShoulder(),
+            cfg.getShoulderWidth(),
+            cfg.getLaneCount(),
+            cfg.getDefaultLaneWidth(),
+            cfg.getLaneWidths(),
+            cfg.isIncludeBikeLane(),
+            cfg.getBikeLaneWidth(),
+            cfg.isIncludeMedian(),
+            cfg.getMedianWidth(),
+            cfg.getMedianHeight(),
+            cfg.isLaneDividers(),
+            cfg.getCenterLineStyle(),
+            cfg.isCenterLineSolid(),
+            cfg.getMarkingMaterial(),
+            cfg.getStreetlightSpacing(),
+            cfg.getRoadsideEdgeMode(),
+            cfg.getSlopeBatterMaxRunBlocks(),
+            cfg.getPathSampleDistance(),
+            cfg.getFillSlopeRatio(),
+            cfg.getCutSlopeRatio(),
+            cfg.getFillSlopeMaterial(),
+            cfg.getCutSlopeMaterial(),
+            cfg.getRetainingWallMaterial(),
+            cfg.getDefaultCornerRadius(),
+            cfg.getDefaultCrossingClearance());
+        return ((long) h << 32) ^ (cfg.generationInputsFingerprint() & 0xffffffffL);
+    }
+
+    public static long computeProjectionVersionFingerprint(
+            WorldProjectionSnapshot snap,
+            ICoordinateService coords) {
+        long h = 0x9E3779B97F4A7C15L;
+        if (snap != null && snap.isValid()) {
+            h = 31L * h + Objects.hashCode(snap);
+        }
+        if (coords != null) {
+            com.plot.api.geometry.Vec2d a = coords.canvasToMinecraftWorld(new com.plot.api.geometry.Vec2d(0.0, 0.0));
+            com.plot.api.geometry.Vec2d b = coords.canvasToMinecraftWorld(new com.plot.api.geometry.Vec2d(100.0, 100.0));
+            if (a != null) {
+                h = 31L * h + Double.doubleToLongBits(a.x);
+                h = 31L * h + Double.doubleToLongBits(a.y);
+            }
+            if (b != null) {
+                h = 31L * h + Double.doubleToLongBits(b.x);
+                h = 31L * h + Double.doubleToLongBits(b.y);
+            }
+        }
+        return h;
     }
 
     public UUID requestId() {
@@ -130,14 +230,17 @@ public final class RoadPreviewRequest {
         return requestSeq;
     }
 
-    /** 返回独立工作副本，避免调用方内部物化修改请求持有的原始快照。 */
+    /** 返回独立工作副本，绝不向外暴露内部持有的可变 {@link RoadNetwork} 引用。 */
     public RoadNetwork networkSnapshotCopy() {
         return networkSnapshot.snapshot();
     }
 
-    /** 只读访问请求冻结的路网快照（禁止修改）。 */
-    public RoadNetwork frozenNetworkView() {
-        return networkSnapshot;
+    public int snapshotNodeCount() {
+        return networkSnapshot.getNodes().size();
+    }
+
+    public int snapshotEdgeCount() {
+        return networkSnapshot.getEdges().size();
     }
 
     /** 返回隔离配置副本。 */
@@ -153,12 +256,25 @@ public final class RoadPreviewRequest {
         return projectionSnapshot;
     }
 
+    /** APB02: 是否满足严格不可变坐标前提，允许在后台工作线程执行纯计算。 */
+    public boolean isBackgroundEligible() {
+        return backgroundEligible;
+    }
+
     public String projectId() {
         return projectId;
     }
 
     public long networkEditVersion() {
         return networkEditVersion;
+    }
+
+    public long configVersionFingerprint() {
+        return configVersionFingerprint;
+    }
+
+    public long projectionVersionFingerprint() {
+        return projectionVersionFingerprint;
     }
 
     public String worldSessionKey() {

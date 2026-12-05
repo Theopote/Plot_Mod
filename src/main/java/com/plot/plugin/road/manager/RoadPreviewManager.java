@@ -14,6 +14,7 @@ import com.plot.plugin.road.RoadPlacementVisibility;
 import com.plot.plugin.road.async.RoadPreviewAsyncExecutor;
 import com.plot.plugin.road.async.RoadPreviewFrameDiagnostics;
 import com.plot.plugin.road.async.RoadPreviewRequest;
+import com.plot.plugin.road.async.RoadPreviewRequestValidity;
 import com.plot.plugin.road.model.Road;
 import com.plot.plugin.road.model.RoadNetwork;
 import com.plot.plugin.road.profile.RoadProfileChartData;
@@ -61,6 +62,8 @@ public final class RoadPreviewManager {
     private RoadGenerationResult lastGenerationResult;
     private RoadNetwork previewNetwork;
     private List<Map.Entry<net.minecraft.util.math.BlockPos, String>> pendingGhostUpload;
+    private List<Map<net.minecraft.util.math.BlockPos, String>> pendingPrebuiltGhostBatches;
+    private int pendingPrebuiltGhostBatchIndex;
     private int pendingGhostUploadIndex;
     private int pendingGhostUploadTotal;
     private boolean pendingGhostClear;
@@ -84,10 +87,13 @@ public final class RoadPreviewManager {
     private long terrainRevision = 0L;
     private boolean previewNeedsRecalc = false;
     private RoadNetworkPreviewJob previewJob;
-    /** APA02 / APA06: 单调递增预览请求序号与单后台有界工作线程执行器。 */
-    private long previewRequestSeq = 0L;
+    /** APB03 / APB04: 单后台有界执行器（统一请求序号源）、真实项目身份与路网编辑版本号。 */
     private final RoadPreviewAsyncExecutor previewAsyncExecutor =
         new RoadPreviewAsyncExecutor("Plot-RoadPreview-Worker");
+    private String activeProjectId = "default";
+    private long networkEditVersion = 0L;
+    private RoadPreviewRequest activePreviewRequest;
+    private RoadPreviewRequest lastPublishedPreviewRequest;
     private RoadPreviewFrameDiagnostics activeGhostDiagnostics;
     private RoadPreviewFrameDiagnostics.Snapshot lastPreviewDiagnostics;
     private long lastPreviewTerrainFingerprint = 0L;
@@ -1043,20 +1049,26 @@ public final class RoadPreviewManager {
         }
 
         cancelPreviewJobSilently();
-        long reqSeq = ++previewRequestSeq;
+        long reqSeq = previewAsyncExecutor.nextRequestSeq();
+        long reqCapT0 = System.nanoTime();
         RoadPreviewRequest request = RoadPreviewRequest.capture(
             reqSeq,
             network,
             networkGenerator.getConfig(),
             networkGenerator.coordinateTransformer(),
-            "",
-            terrainRevision,
+            activeProjectId,
+            networkEditVersion,
             currentWorldKey(),
             RoadCorridorTerrainPrefetch.worldTerrainEpoch(),
             networkGenerator.incrementalCache().clearEpoch(),
             autoProjectGhosts);
+        long reqCapElapsed = System.nanoTime() - reqCapT0;
+        activePreviewRequest = request;
+        // APB05: 详细施工区块足迹迁入后台前先开启保守保护标志，消除足迹注册完成前的检测空窗
+        RoadCorridorTerrainPrefetch.markInflightPreviewDependencyPending(
+            resolveCurrentWorldDimensionId(world));
         RoadPreviewFrameDiagnostics diagnostics = new RoadPreviewFrameDiagnostics(reqSeq);
-        // APA03: 保守施工区块依赖计算已迁入 RoadNetworkPreviewJob.beginSession()，减少点击预览时的同步阻塞
+        diagnostics.recordRequestCapture(reqCapElapsed);
         diagnostics.recordStartup(System.nanoTime() - startupT0, fpElapsed, preflightElapsed, 0L);
         activeGhostDiagnostics = diagnostics;
         previewJob = new RoadNetworkPreviewJob(
@@ -1067,6 +1079,63 @@ public final class RoadPreviewManager {
         }
         updatePreviewJobProgress(previewJob);
         return true;
+    }
+
+    /** APB03: 设置当前活跃项目身份（切项目时递增版本并取消所有旧后台任务）。 */
+    public void setActiveProjectId(String projectId) {
+        String normalized = projectId != null ? projectId : "";
+        if (!Objects.equals(this.activeProjectId, normalized)) {
+            this.activeProjectId = normalized;
+            this.networkEditVersion++;
+            cancelPreviewJobSilently();
+        }
+    }
+
+    /** APB03: 路网发生编辑时递增独立的编辑版本号（与 terrainRevision 解耦）。 */
+    public void markNetworkEdited() {
+        this.networkEditVersion++;
+    }
+
+    public long networkEditVersion() {
+        return networkEditVersion;
+    }
+
+    /** APB03: 统一 8 维请求有效性门禁，供后台交付、主线程发布、Ghost 上传与建造前校验复用。 */
+    public RoadPreviewRequestValidity.Result validatePreviewRequest(RoadPreviewRequest request) {
+        long cfgFp = networkGenerator != null
+            ? RoadPreviewRequest.computeConfigVersionFingerprint(networkGenerator.getConfig())
+            : 0L;
+        long projFp = networkGenerator != null && networkGenerator.coordinateTransformer() != null
+            ? RoadPreviewRequest.computeProjectionVersionFingerprint(
+                networkGenerator.coordinateTransformer().captureProjection(),
+                networkGenerator.coordinateTransformer())
+            : 0L;
+        RoadPreviewRequestValidity.CurrentContext ctx = new RoadPreviewRequestValidity.CurrentContext(
+            activePreviewRequest != null ? activePreviewRequest.requestId() : null,
+            activePreviewRequest != null ? activePreviewRequest.requestSeq() : 0L,
+            activeProjectId,
+            networkEditVersion,
+            cfgFp,
+            projFp,
+            currentWorldKey(),
+            RoadCorridorTerrainPrefetch.worldTerrainEpoch());
+        return RoadPreviewRequestValidity.validate(request, ctx);
+    }
+
+    boolean isPreviewRequestStillValid(RoadPreviewRequest request) {
+        return validatePreviewRequest(request).valid();
+    }
+
+    void recordFinalPreviewDiagnostics(RoadNetworkPreviewJob job) {
+        if (job != null && job.diagnostics() != null) {
+            lastPreviewDiagnostics = job.diagnostics().snapshot();
+        }
+    }
+
+    /** APB04: 插件关闭或销毁时优雅停止后台单工作线程。 */
+    public void shutdownAsyncExecutor() {
+        cancelPreviewJobSilently();
+        previewAsyncExecutor.shutdown();
     }
 
     String resolveDimensionIdForJob(World world) {
@@ -1090,23 +1159,59 @@ public final class RoadPreviewManager {
         }
     }
 
+    /** APB04 / APB05: 无论 job.isRunning() 状态如何，取消路径必须完整清理执行器、在途施工依赖与 Ghost 队列。 */
     public void cancelPreviewJob() {
         previewAsyncExecutor.cancelAll("user-cancelled");
         if (previewJob == null) {
+            cancelPendingGhostProjection();
+            RoadCorridorTerrainPrefetch.clearInflightPreviewConstructionChunks();
             return;
         }
-        previewJob.cancel();
-        cancelPendingGhostProjection();
-        if (previewJob.isRunning()) {
-            previewJob.tick();
-        } else {
-            previewJob = null;
-        }
+        RoadNetworkPreviewJob cancelledJob = previewJob;
+        cancelledJob.cancel();
+        finishCancelledPreviewJob(cancelledJob);
         status.info(PlotI18n.tr("plugin.road.preview_cancelled"));
     }
 
     void updatePreviewJobProgress(RoadNetworkPreviewJob job) {
         // 预览进度由建造 Tab「预览：计算中…」展示，不再刷顶部状态栏以免重复。
+    }
+
+    /** Phase 2.6.4.2A (A): 发布预览结果但将 Ghost 批次准备交由后台纯线程安全转换，避免主线程一次性构造大列表。 */
+    boolean completePreviewJobDeferringGhostPrep(
+            RoadNetworkPreviewJob job,
+            RoadNetworkGenerator.PreviewResult previewResult) {
+        if (previewJob != job) {
+            return false;
+        }
+        if (hasPendingNetworkEdit()) {
+            previewJob = null;
+            cancelPendingGhostProjection();
+            lastGenerationResult = null;
+            previewNetwork = null;
+            lastNetworkGenerationResult = null;
+            previewWorldTerrainEpoch = 0L;
+            previewNeedsRecalc = true;
+            clearGhostBlocksSafely();
+            job.markFailed();
+            status.warning(PlotI18n.tr("plugin.road.preview_blocked_pending_edit"));
+            return false;
+        }
+        if (job.request() != null && !isPreviewRequestStillValid(job.request())) {
+            invalidateStaleInflightPreviewJob(job);
+            job.markCancelled();
+            return false;
+        }
+        if (job.startWorldTerrainEpoch() != RoadCorridorTerrainPrefetch.worldTerrainEpoch()
+                || (!job.startWorldKey().isEmpty() && !job.startWorldKey().equals(currentWorldKey()))) {
+            invalidateStaleInflightPreviewJob(job);
+            job.markFailed();
+            return false;
+        }
+        RoadNetwork boundNet = job.request() != null ? job.request().networkSnapshotCopy() : job.sourceNetwork();
+        lastPublishedPreviewRequest = job.request();
+        applyPreviewResult(boundNet, previewResult, false, true, job.startWorldTerrainEpoch());
+        return true;
     }
 
     void completePreviewJob(
@@ -1130,6 +1235,12 @@ public final class RoadPreviewManager {
             status.warning(PlotI18n.tr("plugin.road.preview_blocked_pending_edit"));
             return;
         }
+        // APB03: 统一 8 维请求有效性门禁校验
+        if (job.request() != null && !isPreviewRequestStillValid(job.request())) {
+            invalidateStaleInflightPreviewJob(job);
+            job.markCancelled();
+            return;
+        }
         // TCA01/TCA03: 作业期间地形世代或世界会话已变更，禁止发布陈旧预览
         if (job.startWorldTerrainEpoch() != RoadCorridorTerrainPrefetch.worldTerrainEpoch()
                 || (!job.startWorldKey().isEmpty() && !job.startWorldKey().equals(currentWorldKey()))) {
@@ -1137,12 +1248,12 @@ public final class RoadPreviewManager {
             job.markFailed();
             return;
         }
-        // Keep job alive while ghost batches upload so progress UI stays visible.
-        // LRB03: 不在此提前清空在途依赖；交由 applyPreviewResult 原子交接给已完成预览依赖，消除空窗。
+        // APB03: 绑定请求冻结的路网快照而非可能已被修改的实时路网引用
+        RoadNetwork boundNet = job.request() != null ? job.request().networkSnapshotCopy() : job.sourceNetwork();
+        lastPublishedPreviewRequest = job.request();
         applyPreviewResult(
-            job.sourceNetwork(), previewResult, autoProjectGhosts, true, job.startWorldTerrainEpoch());
+            boundNet, previewResult, autoProjectGhosts, true, job.startWorldTerrainEpoch());
         if (!autoProjectGhosts || !hasPendingGhostProjection()) {
-            lastPreviewDiagnostics = job.diagnostics().snapshot();
             previewJob = null;
         }
     }
@@ -1206,24 +1317,23 @@ public final class RoadPreviewManager {
         }
         cancelPendingGhostProjection();
         RoadCorridorTerrainPrefetch.clearInflightPreviewConstructionChunks();
+        if (job != null && job.diagnostics() != null) {
+            lastPreviewDiagnostics = job.diagnostics().snapshot();
+        }
         previewJob = null;
     }
 
-    /** 静默取消预览 job（切 Tab / 失效预览时使用，不写入状态栏）。 */
+    /** APB04 / APB05: 静默取消预览 job（切 Tab / 切项目 / 失效预览时统一取消后台执行器并清理在途依赖）。 */
     public void cancelPreviewJobSilently() {
-        if (previewJob == null && pendingGhostUpload == null) {
-            return;
-        }
+        previewAsyncExecutor.cancelAll("silent-cancel");
         if (previewJob != null) {
-            previewJob.cancel();
-            if (previewJob.isRunning()) {
-                previewJob.tick();
-            } else {
-                previewJob = null;
-            }
+            RoadNetworkPreviewJob cancelledJob = previewJob;
+            cancelledJob.cancel();
+            finishCancelledPreviewJob(cancelledJob);
+        } else {
+            cancelPendingGhostProjection();
+            RoadCorridorTerrainPrefetch.clearInflightPreviewConstructionChunks();
         }
-        cancelPendingGhostProjection();
-        previewJob = null;
     }
 
     /**
@@ -1373,7 +1483,7 @@ public final class RoadPreviewManager {
     }
 
     boolean hasPendingGhostProjection() {
-        return pendingGhostUpload != null;
+        return pendingGhostUpload != null || pendingPrebuiltGhostBatches != null;
     }
 
     int ghostProjectionProcessed() {
@@ -1384,15 +1494,32 @@ public final class RoadPreviewManager {
         return pendingGhostUploadTotal;
     }
 
+    /** Phase 2.6.4.2A (A): 接收后台预构建的不可变 Ghost 批次列表，主线程无需再构造大列表与 LinkedHashMap。 */
+    void beginPrebuiltGhostProjection(
+            List<Map<net.minecraft.util.math.BlockPos, String>> batches,
+            int totalBlocks) {
+        cancelPendingGhostProjection();
+        if (batches == null || batches.isEmpty() || totalBlocks <= 0) {
+            clearGhostBlocksSafely();
+            return;
+        }
+        pendingPrebuiltGhostBatches = batches;
+        pendingPrebuiltGhostBatchIndex = 0;
+        pendingGhostUploadIndex = 0;
+        pendingGhostUploadTotal = totalBlocks;
+        pendingGhostClear = true;
+    }
+
     /**
      * @return true if more ghost batches remain
      */
     boolean tickGhostProjection() {
-        if (pendingGhostUpload == null) {
+        if (pendingGhostUpload == null && pendingPrebuiltGhostBatches == null) {
             return false;
         }
-        // TCB04: 若幽灵上传期间世界地形世代已变更，立即停止上传并清理旧幽灵
-        if (previewWorldTerrainEpoch > 0L && !previewTerrainEpochMatchesCurrent()) {
+        // APB03 / TCB04: 若幽灵上传期间请求失效或世界地形世代变更，立即停止上传并清理旧幽灵
+        if ((lastPublishedPreviewRequest != null && !isPreviewRequestStillValid(lastPublishedPreviewRequest))
+                || (previewWorldTerrainEpoch > 0L && !previewTerrainEpochMatchesCurrent())) {
             cancelPendingGhostProjection();
             clearGhostBlocksSafely();
             previewNeedsRecalc = true;
@@ -1416,6 +1543,33 @@ public final class RoadPreviewManager {
         }
         long started = System.nanoTime();
         int uploaded = 0;
+        if (pendingPrebuiltGhostBatches != null) {
+            while (pendingPrebuiltGhostBatchIndex < pendingPrebuiltGhostBatches.size()
+                    && uploaded < GHOST_BLOCKS_PER_TICK
+                    && (uploaded == 0 || System.nanoTime() - started < GHOST_UPLOAD_BUDGET_NANOS)) {
+                Map<net.minecraft.util.math.BlockPos, String> batch =
+                    pendingPrebuiltGhostBatches.get(pendingPrebuiltGhostBatchIndex++);
+                long addT0 = System.nanoTime();
+                ghostBlockManager.addGhostBlocks(GhostBlockOwners.ROAD, batch);
+                long addEnd = System.nanoTime();
+                if (activeGhostDiagnostics != null) {
+                    activeGhostDiagnostics.recordGhostBatch(0L, addEnd - addT0);
+                }
+                uploaded += batch.size();
+                pendingGhostUploadIndex += batch.size();
+            }
+            if (activeGhostDiagnostics != null) {
+                activeGhostDiagnostics.recordGhostTick(System.nanoTime() - started);
+            }
+            if (pendingPrebuiltGhostBatchIndex >= pendingPrebuiltGhostBatches.size()) {
+                pendingPrebuiltGhostBatches = null;
+                pendingPrebuiltGhostBatchIndex = 0;
+                pendingGhostUploadIndex = 0;
+                pendingGhostUploadTotal = 0;
+                return false;
+            }
+            return true;
+        }
         while (pendingGhostUploadIndex < pendingGhostUpload.size()
                 && uploaded < GHOST_BLOCKS_PER_TICK
                 && (uploaded == 0 || System.nanoTime() - started < GHOST_UPLOAD_BUDGET_NANOS)) {
@@ -1480,6 +1634,8 @@ public final class RoadPreviewManager {
 
     private void cancelPendingGhostProjection() {
         pendingGhostUpload = null;
+        pendingPrebuiltGhostBatches = null;
+        pendingPrebuiltGhostBatchIndex = 0;
         pendingGhostUploadIndex = 0;
         pendingGhostUploadTotal = 0;
         pendingGhostClear = false;

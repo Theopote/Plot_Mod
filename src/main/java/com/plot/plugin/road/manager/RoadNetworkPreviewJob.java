@@ -3,26 +3,33 @@ package com.plot.plugin.road.manager;
 import com.plot.infrastructure.event.block.BlockProjectionHandler;
 import com.plot.plugin.road.RoadNetworkGenerator;
 import com.plot.plugin.road.RoadNetworkPreviewSession;
+import com.plot.plugin.road.async.CapturedWorldBlockSnapshot;
+import com.plot.plugin.road.async.RoadPreviewAsyncExecutor;
 import com.plot.plugin.road.async.RoadPreviewCancellationToken;
 import com.plot.plugin.road.async.RoadPreviewFrameDiagnostics;
 import com.plot.plugin.road.async.RoadPreviewRequest;
 import com.plot.plugin.road.model.RoadNetwork;
 import com.plot.plugin.road.terrain.RoadCorridorTerrainPrefetch;
 import com.plot.plugin.ui.PluginJobProgressUi;
+import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CancellationException;
+
 /**
- * 路网预览分帧 job：每帧在主线程推进若干边/路口生成，避免 UI 长时间阻塞。
- * <p>
- * World 采样必须在主线程，故不使用后台线程；由 {@link RoadUIManager} 每帧 {@link #tick()}。
- * <p>
- * 进度覆盖准备、边/路口、隧道连通、汇总子步进与幽灵投影，避免「条已满仍卡住」。
+ * 路网预览混合异步/分帧 job：
+ * <ul>
+ *   <li>Phase 2.6.4.2A 已将 100% 线程安全、零实时 World 访问的计算（施工足迹、交叉协调与物化、纵断面图表装配、
+ *       经 {@link CapturedWorldBlockSnapshot} 隔离的全网合并、Ghost 纯批次数据转换）迁移至单后台有界工作线程；</li>
+ *   <li>依赖实时 {@code World} 的地形采样与单边/路口生成继续在客户端主线程分帧推进（待 Phase 2.6.4.2B 安全地形快照后迁移）；</li>
+ *   <li>主线程绝不阻塞等待后台结果，每帧非阻塞消费已完成回调并执行统一 {@code RoadPreviewRequestValidity} 门禁校验。</li>
+ * </ul>
  */
 public final class RoadNetworkPreviewJob {
 
-    /** 准备阶段计入进度的虚拟工作量。 */
     static final int PREPARE_WORK_UNITS = 1;
-    /** 壳层/连通每帧时间预算（纳秒）。 */
     static final long CONNECTIVITY_BUDGET_NANOS = 8_000_000L;
 
     public enum Phase {
@@ -52,6 +59,9 @@ public final class RoadNetworkPreviewJob {
     private Phase phase = Phase.PENDING;
     private RoadNetworkPreviewSession session;
     private volatile boolean cancelled;
+    private boolean waitingBackgroundTopology;
+    private boolean waitingBackgroundAggregation;
+    private boolean waitingBackgroundGhostPrep;
     private int ghostProcessed;
     private int ghostTotal;
 
@@ -103,12 +113,10 @@ public final class RoadNetworkPreviewJob {
         return diagnostics;
     }
 
-    /** TCA01: 任务启动时捕获的世界地形世代。 */
     public long startWorldTerrainEpoch() {
         return startWorldTerrainEpoch;
     }
 
-    /** TCA03: 任务启动时捕获的世界会话键。 */
     public String startWorldKey() {
         return startWorldKey;
     }
@@ -118,38 +126,42 @@ public final class RoadNetworkPreviewJob {
             return;
         }
         if (cancelled || cancellationToken.isCancelled()) {
-            cancelled = true;
-            cancellationToken.cancel("job-cancelled");
-            if (session != null) {
-                session.releaseIntermediateResults();
-            }
-            phase = Phase.CANCELLED;
-            manager.finishCancelledPreviewJob(this);
+            finishAsCancelled("job-cancelled");
             return;
         }
-        // TCA01/TCA03/TCB04: 预览及 PROJECTING 幽灵上传期间若世界地形世代变更或世界切换，立即终止在途作业并清理陈旧幽灵
-        if (RoadCorridorTerrainPrefetch.worldTerrainEpoch() != startWorldTerrainEpoch
-                || (!startWorldKey.isEmpty() && !startWorldKey.equals(manager.currentWorldKey()))) {
-            cancellationToken.cancel("terrain-or-world-changed");
-            if (session != null) {
-                session.releaseIntermediateResults();
-            }
+        // APB03 / TCA01 / TCA03: 统一请求有效性校验（地形世代、世界会话、项目、编辑/配置/投影版本）
+        if (request != null && manager != null && !manager.isPreviewRequestStillValid(request)) {
+            cancellationToken.cancel("request-invalidated");
+            releaseSessionIfOwnedByMainThread();
             phase = Phase.CANCELLED;
             manager.invalidateStaleInflightPreviewJob(this);
+            return;
+        }
+        if (RoadCorridorTerrainPrefetch.worldTerrainEpoch() != startWorldTerrainEpoch
+                || (!startWorldKey.isEmpty() && manager != null && !startWorldKey.equals(manager.currentWorldKey()))) {
+            cancellationToken.cancel("terrain-or-world-changed");
+            releaseSessionIfOwnedByMainThread();
+            phase = Phase.CANCELLED;
+            if (manager != null) {
+                manager.invalidateStaleInflightPreviewJob(this);
+            }
             return;
         }
 
         World world = RoadNetworkGenerator.getClientWorld();
         if (world == null || networkGenerator == null) {
             phase = Phase.FAILED;
-            manager.failPreviewJob(this);
+            if (manager != null) {
+                manager.failPreviewJob(this);
+            }
             return;
         }
 
         long tickStarted = System.nanoTime();
+        boolean terminalAfterTick = false;
         try {
             switch (phase) {
-                case PENDING -> beginSession(world);
+                case PENDING -> tickPending(world);
                 case PREPARING -> tickPrepare();
                 case EDGES -> tickEdges();
                 case JUNCTIONS -> tickJunctions();
@@ -159,51 +171,156 @@ public final class RoadNetworkPreviewJob {
                 default -> {
                 }
             }
+            terminalAfterTick = (phase == Phase.COMPLETED || phase == Phase.CANCELLED || phase == Phase.FAILED);
+        } catch (CancellationException ce) {
+            // APB06: 明确区分协作取消与普通生成失败
+            finishAsCancelled("cooperative-cancel");
+            terminalAfterTick = true;
         } catch (Throwable t) {
-            // 含 NoClassDefFoundError：增量编译/热替换时嵌套类短暂缺失不能每帧冒泡到 PlotScreen。
             cancellationToken.cancel("failed");
-            if (session != null) {
-                session.releaseIntermediateResults();
-            }
+            releaseSessionIfOwnedByMainThread();
             phase = Phase.FAILED;
-            manager.failPreviewJob(this, t);
+            if (manager != null) {
+                manager.failPreviewJob(this, t);
+            }
+            terminalAfterTick = true;
         } finally {
             diagnostics.recordTick(System.nanoTime() - tickStarted);
+            if (terminalAfterTick && manager != null) {
+                // Section 11: 最后一次 Tick 记入后再更新最终诊断快照
+                manager.recordFinalPreviewDiagnostics(this);
+            }
         }
     }
 
-    private void beginSession(World world) {
-        // APA03: 将保守施工区块依赖计算从点击按钮同步路径迁入 PENDING 帧，避免进度条出现前阻塞主线程
+    private void tickPending(World world) {
+        if (waitingBackgroundTopology) {
+            return;
+        }
+        if (request != null && request.isBackgroundEligible() && manager != null) {
+            waitingBackgroundTopology = true;
+            RoadNetwork netCopy = request.networkSnapshotCopy();
+            var coords = request.coordinateSnapshot();
+            var cfgCopy = request.configSnapshotCopy();
+            boolean accepted = manager.previewAsyncExecutor().submitLatest(
+                request.requestSeq(),
+                cancellationToken,
+                tok -> RoadNetworkGenerator.preparePreviewTopologyPure(netCopy, coords, cfgCopy, tok),
+                this::onBackgroundTopologyDelivered);
+            if (!accepted) {
+                waitingBackgroundTopology = false;
+                finishAsCancelled("topology-submit-rejected");
+            }
+            return;
+        }
+        // 非后台资格坐标服务回退主线程安全路径
         RoadNetwork targetNet = request != null ? request.networkSnapshotCopy() : sourceNetwork;
         long fpT0 = System.nanoTime();
         RoadCorridorTerrainPrefetch.registerInflightPreviewConstructionChunks(
             manager != null ? manager.resolveDimensionIdForJob(world) : "",
             RoadCorridorTerrainPrefetch.computeConservativeNetworkChunkFootprint(
                 targetNet, networkGenerator.coordinateTransformer(), networkGenerator.getConfig(), 1));
-        long fpElapsed = System.nanoTime() - fpT0;
+        diagnostics.recordChunkFootprint(System.nanoTime() - fpT0);
         long bsT0 = System.nanoTime();
         session = networkGenerator.beginPreviewSession(targetNet, world);
-        diagnostics.recordBeginSession((System.nanoTime() - bsT0) + fpElapsed);
+        diagnostics.recordBeginSession(System.nanoTime() - bsT0);
         if (!session.isValid()) {
             phase = Phase.FAILED;
-            manager.failPreviewJob(this);
+            if (manager != null) {
+                manager.failPreviewJob(this);
+            }
+            return;
+        }
+        if (request != null && request.incrementalCacheClearEpoch() >= 0L) {
+            session.bindIncrementalCacheClearEpoch(request.incrementalCacheClearEpoch());
+        }
+        session.bindCancellationToken(cancellationToken);
+        session.bindFrameDiagnostics(diagnostics);
+        phase = Phase.PREPARING;
+        if (manager != null) {
+            manager.updatePreviewJobProgress(this);
+        }
+    }
+
+    private void onBackgroundTopologyDelivered(
+            RoadPreviewAsyncExecutor.CompletedTask<RoadNetworkGenerator.PreparedPreviewTopology> done) {
+        long deliverT0 = System.nanoTime();
+        waitingBackgroundTopology = false;
+        diagnostics.recordBackgroundTask(done.queueNanos(), done.computeNanos());
+        if (cancelled || cancellationToken.isCancelled() || phase != Phase.PENDING) {
+            return;
+        }
+        if (request != null && manager != null && !manager.isPreviewRequestStillValid(request)) {
+            finishAsCancelled("stale-topology-delivery");
+            return;
+        }
+        if (!done.isSuccess() || done.result() == null) {
+            if (done.cancelled()) {
+                finishAsCancelled("topology-cancelled");
+            } else {
+                phase = Phase.FAILED;
+                if (manager != null) {
+                    manager.failPreviewJob(this, done.failure());
+                }
+            }
+            return;
+        }
+        World world = RoadNetworkGenerator.getClientWorld();
+        if (world == null) {
+            phase = Phase.FAILED;
+            if (manager != null) {
+                manager.failPreviewJob(this);
+            }
+            return;
+        }
+        RoadNetworkGenerator.PreparedPreviewTopology topo = done.result();
+        diagnostics.recordChunkFootprint(topo.footprintNanos());
+        diagnostics.recordBeginSession(topo.materializeNanos());
+        RoadCorridorTerrainPrefetch.registerInflightPreviewConstructionChunks(
+            manager != null ? manager.resolveDimensionIdForJob(world) : "",
+            topo.conservativeConstructionChunks());
+        session = networkGenerator.beginPreviewSessionFromPreparedTopology(
+            request != null ? request.networkSnapshotCopy() : sourceNetwork,
+            topo,
+            world,
+            request != null ? request.incrementalCacheClearEpoch() : -1L);
+        if (!session.isValid()) {
+            phase = Phase.FAILED;
+            if (manager != null) {
+                manager.failPreviewJob(this);
+            }
             return;
         }
         session.bindCancellationToken(cancellationToken);
         session.bindFrameDiagnostics(diagnostics);
         phase = Phase.PREPARING;
-        manager.updatePreviewJobProgress(this);
+        diagnostics.recordMainThreadDelivery(System.nanoTime() - deliverT0);
+        if (manager != null) {
+            manager.updatePreviewJobProgress(this);
+        }
     }
 
     private void tickPrepare() {
         networkGenerator.preparePreviewSession(session);
+        if (cancellationToken.isCancelled()) {
+            finishAsCancelled("cancelled-in-prepare");
+            return;
+        }
         phase = Phase.EDGES;
-        manager.updatePreviewJobProgress(this);
+        if (manager != null) {
+            manager.updatePreviewJobProgress(this);
+        }
     }
 
     private void tickEdges() {
         networkGenerator.tickPreviewSessionEdges(session, RoadNetworkGenerator.PREVIEW_EDGES_PER_TICK, 8_000_000L);
-        manager.updatePreviewJobProgress(this);
+        if (cancellationToken.isCancelled()) {
+            finishAsCancelled("cancelled-in-edges");
+            return;
+        }
+        if (manager != null) {
+            manager.updatePreviewJobProgress(this);
+        }
         if (!session.hasMoreEdges()) {
             phase = Phase.JUNCTIONS;
         }
@@ -211,9 +328,14 @@ public final class RoadNetworkPreviewJob {
 
     private void tickJunctions() {
         networkGenerator.tickPreviewSessionJunctions(session, RoadNetworkGenerator.PREVIEW_JUNCTIONS_PER_TICK, 8_000_000L);
-        manager.updatePreviewJobProgress(this);
+        if (cancellationToken.isCancelled()) {
+            finishAsCancelled("cancelled-in-junctions");
+            return;
+        }
+        if (manager != null) {
+            manager.updatePreviewJobProgress(this);
+        }
         if (!session.hasMoreJunctions()) {
-            // 路口权威高程场就绪后再写壳与连通清障。
             phase = Phase.CONNECTIVITY;
         }
     }
@@ -221,29 +343,90 @@ public final class RoadNetworkPreviewJob {
     private void tickConnectivity() {
         boolean done = networkGenerator.tickPreviewSessionTunnelConnectivity(
             session, CONNECTIVITY_BUDGET_NANOS);
-        manager.updatePreviewJobProgress(this);
+        if (cancellationToken.isCancelled()) {
+            finishAsCancelled("cancelled-in-connectivity");
+            return;
+        }
+        if (manager != null) {
+            manager.updatePreviewJobProgress(this);
+        }
         if (done) {
             phase = Phase.AGGREGATING;
         }
     }
 
     private void tickAggregate() {
+        if (waitingBackgroundAggregation) {
+            return;
+        }
+        // Phase 2.6.4.2A (B + E): 后台安全执行纵断面图表装配 + 经世界快照隔离的全网合并
+        if (request != null && request.isBackgroundEligible() && manager != null
+                && (session.aggregationStep() == RoadNetworkPreviewSession.AggregationStep.PENDING
+                    || session.aggregationStep() == RoadNetworkPreviewSession.AggregationStep.PROFILES)) {
+            long snapT0 = System.nanoTime();
+            CapturedWorldBlockSnapshot worldSnapshot =
+                networkGenerator.captureWorldSnapshotForAggregation(session);
+            diagnostics.recordWorldSnapshotCapture(System.nanoTime() - snapT0);
+            waitingBackgroundAggregation = true;
+            boolean accepted = manager.previewAsyncExecutor().submitLatest(
+                request.requestSeq(),
+                cancellationToken,
+                tok -> networkGenerator.computeProfilesAndMergePure(session, worldSnapshot, tok),
+                this::onBackgroundAggregationDelivered);
+            if (!accepted) {
+                waitingBackgroundAggregation = false;
+                finishAsCancelled("aggregation-submit-rejected");
+            }
+            return;
+        }
+
         boolean done = networkGenerator.tickPreviewSessionAggregation(session);
-        manager.updatePreviewJobProgress(this);
+        if (cancellationToken.isCancelled()) {
+            finishAsCancelled("cancelled-in-aggregate");
+            return;
+        }
+        if (manager != null) {
+            manager.updatePreviewJobProgress(this);
+        }
         if (!done) {
             return;
         }
         RoadNetworkGenerator.PreviewResult previewResult = session.completedPreview();
         if (previewResult == null) {
             phase = Phase.FAILED;
-            manager.failPreviewJob(this);
+            if (manager != null) {
+                manager.failPreviewJob(this);
+            }
             return;
         }
-        manager.completePreviewJob(this, previewResult, autoProjectGhosts);
+        // Phase 2.6.4.2A (A): 若需 Ghost 上传且具备后台资格，先在后台执行纯批次数据转换
+        if (autoProjectGhosts && request != null && request.isBackgroundEligible() && manager != null) {
+            if (!manager.completePreviewJobDeferringGhostPrep(this, previewResult)) {
+                return;
+            }
+            waitingBackgroundGhostPrep = true;
+            phase = Phase.PROJECTING;
+            ghostTotal = Math.max(1, previewResult.aggregate().placementRecords.size());
+            ghostProcessed = 0;
+            boolean accepted = manager.previewAsyncExecutor().submitLatest(
+                request.requestSeq(),
+                cancellationToken,
+                tok -> RoadPreviewAsyncExecutor.buildGhostUploadBatchesPure(previewResult.aggregate(), 512, tok),
+                this::onBackgroundGhostBatchesDelivered);
+            if (!accepted) {
+                waitingBackgroundGhostPrep = false;
+                finishAsCancelled("ghost-prep-submit-rejected");
+            }
+            return;
+        }
+
+        if (manager != null) {
+            manager.completePreviewJob(this, previewResult, autoProjectGhosts);
+        }
         if (phase == Phase.FAILED || phase == Phase.CANCELLED) {
             return;
         }
-        if (autoProjectGhosts && manager.hasPendingGhostProjection()) {
+        if (autoProjectGhosts && manager != null && manager.hasPendingGhostProjection()) {
             ghostTotal = Math.max(1, manager.ghostProjectionTotal());
             ghostProcessed = manager.ghostProjectionProcessed();
             phase = Phase.PROJECTING;
@@ -253,23 +436,123 @@ public final class RoadNetworkPreviewJob {
         }
     }
 
-    private void tickProjecting() {
-        boolean stillUploading = manager.tickGhostProjection();
-        ghostProcessed = manager.ghostProjectionProcessed();
-        ghostTotal = Math.max(ghostTotal, manager.ghostProjectionTotal());
-        manager.updatePreviewJobProgress(this);
-        if (!stillUploading) {
-            phase = Phase.COMPLETED;
-            manager.finishPreviewJobProjection(this);
+    private void onBackgroundAggregationDelivered(
+            RoadPreviewAsyncExecutor.CompletedTask<RoadNetworkGenerator.PreparedAggregationResult> done) {
+        long deliverT0 = System.nanoTime();
+        waitingBackgroundAggregation = false;
+        diagnostics.recordBackgroundTask(done.queueNanos(), done.computeNanos());
+        if (cancelled || cancellationToken.isCancelled() || phase != Phase.AGGREGATING) {
+            releaseSessionIfOwnedByMainThread();
+            return;
+        }
+        if (request != null && manager != null && !manager.isPreviewRequestStillValid(request)) {
+            finishAsCancelled("stale-aggregation-delivery");
+            return;
+        }
+        if (!done.isSuccess() || done.result() == null) {
+            if (done.cancelled()) {
+                finishAsCancelled("aggregation-cancelled");
+            } else {
+                phase = Phase.FAILED;
+                if (manager != null) {
+                    manager.failPreviewJob(this, done.failure());
+                }
+            }
+            return;
+        }
+        networkGenerator.applyPreparedAggregationToSession(session, done.result());
+        diagnostics.recordMainThreadDelivery(System.nanoTime() - deliverT0);
+        if (manager != null) {
+            manager.updatePreviewJobProgress(this);
         }
     }
 
+    private void onBackgroundGhostBatchesDelivered(
+            RoadPreviewAsyncExecutor.CompletedTask<List<Map<BlockPos, String>>> done) {
+        long deliverT0 = System.nanoTime();
+        waitingBackgroundGhostPrep = false;
+        diagnostics.recordBackgroundTask(done.queueNanos(), done.computeNanos());
+        if (cancelled || cancellationToken.isCancelled() || phase != Phase.PROJECTING) {
+            return;
+        }
+        if (request != null && manager != null && !manager.isPreviewRequestStillValid(request)) {
+            finishAsCancelled("stale-ghost-prep-delivery");
+            return;
+        }
+        if (!done.isSuccess() || done.result() == null) {
+            if (done.cancelled()) {
+                finishAsCancelled("ghost-prep-cancelled");
+            } else {
+                phase = Phase.FAILED;
+                if (manager != null) {
+                    manager.failPreviewJob(this, done.failure());
+                }
+            }
+            return;
+        }
+        List<Map<BlockPos, String>> batches = done.result();
+        int totalBlocks = 0;
+        for (Map<BlockPos, String> b : batches) {
+            totalBlocks += b.size();
+        }
+        diagnostics.recordGhostBeginConvert(done.computeNanos(), totalBlocks);
+        diagnostics.recordMainThreadDelivery(System.nanoTime() - deliverT0);
+        if (manager != null) {
+            manager.beginPrebuiltGhostProjection(batches, totalBlocks);
+            if (!manager.hasPendingGhostProjection()) {
+                phase = Phase.COMPLETED;
+                manager.finishPreviewJobProjection(this);
+            } else {
+                ghostTotal = Math.max(1, manager.ghostProjectionTotal());
+                ghostProcessed = manager.ghostProjectionProcessed();
+                manager.updatePreviewJobProgress(this);
+            }
+        }
+    }
+
+    private void tickProjecting() {
+        if (waitingBackgroundGhostPrep) {
+            return;
+        }
+        boolean stillUploading = manager != null && manager.tickGhostProjection();
+        if (manager != null) {
+            ghostProcessed = manager.ghostProjectionProcessed();
+            ghostTotal = Math.max(ghostTotal, manager.ghostProjectionTotal());
+            manager.updatePreviewJobProgress(this);
+        }
+        if (!stillUploading) {
+            phase = Phase.COMPLETED;
+            if (manager != null) {
+                manager.finishPreviewJobProjection(this);
+            }
+        }
+    }
+
+    private void finishAsCancelled(String reason) {
+        cancelled = true;
+        cancellationToken.cancel(reason);
+        long cancelledAt = cancellationToken.cancelledAtNanos();
+        if (cancelledAt > 0L) {
+            diagnostics.recordCancelLatency(Math.max(0L, System.nanoTime() - cancelledAt));
+        }
+        releaseSessionIfOwnedByMainThread();
+        phase = Phase.CANCELLED;
+        if (manager != null) {
+            manager.finishCancelledPreviewJob(this);
+        }
+    }
+
+    /** APB04: 仅在后台工作线程未占用 Session 时由主线程释放中间数据，避免跨线程并发修改 Session。 */
+    private void releaseSessionIfOwnedByMainThread() {
+        if (session != null && !waitingBackgroundAggregation) {
+            session.releaseIntermediateResults();
+        }
+    }
+
+    /** APB04: cancel() 仅设置协作式取消信号，绝不直接跨线程清理正在后台运行中的 Session 可变状态。 */
     public void cancel() {
         cancelled = true;
         cancellationToken.cancel("user-cancelled");
-        if (session != null) {
-            session.releaseIntermediateResults();
-        }
     }
 
     public boolean isRunning() {
@@ -320,7 +603,6 @@ public final class RoadNetworkPreviewJob {
         if (phase == Phase.PROJECTING || phase == Phase.COMPLETED) {
             total += Math.max(0, ghostTotal);
         } else if (autoProjectGhosts) {
-            // Reserve at least one unit so the bar cannot sit at 100% before projection.
             total += 1;
         }
         return Math.max(1, total);
