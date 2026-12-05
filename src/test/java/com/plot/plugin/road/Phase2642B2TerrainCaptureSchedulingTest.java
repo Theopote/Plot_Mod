@@ -35,9 +35,11 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.LockSupport;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -102,13 +104,14 @@ class Phase2642B2TerrainCaptureSchedulingTest {
 
         int l1CaptureTicks = 0;
         int l2CaptureTicks = 0;
-        for (int i = 0; i < 2000 && coordinator.stage() != Stage.GENERATION_READY; i++) {
+        long deadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        for (int i = 0; i < 50_000 && coordinator.stage() != Stage.GENERATION_READY; i++) {
             Stage before = coordinator.stage();
             if (before == Stage.COLUMN_CAPTURING) l1CaptureTicks++;
             if (before == Stage.VOLUME_CAPTURING) l2CaptureTicks++;
             coordinator.tickWorldCapture(worldThreadOnlyTerrain, null);
             fakeClock.addAndGet(1_000_000L);
-            Thread.yield();
+            awaitBackgroundProgress(coordinator, before, deadlineNs);
         }
 
         assertEquals(Stage.GENERATION_READY, coordinator.stage(),
@@ -309,9 +312,11 @@ class Phase2642B2TerrainCaptureSchedulingTest {
 
     private static void waitUntilStage(
             RoadTerrainCaptureCoordinator coordinator, TerrainSampler worldSampler, Stage target) {
-        for (int i = 0; i < 2000 && coordinator.stage() != target; i++) {
+        long deadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        for (int i = 0; i < 50_000 && coordinator.stage() != target; i++) {
+            Stage before = coordinator.stage();
             coordinator.tickWorldCapture(worldSampler, null);
-            Thread.yield();
+            awaitBackgroundProgress(coordinator, before, deadlineNs);
         }
         assertEquals(target, coordinator.stage(),
             "Expected stage " + target + ", got " + coordinator.stage() + " (" + coordinator.terminalReason() + ")");
@@ -319,12 +324,39 @@ class Phase2642B2TerrainCaptureSchedulingTest {
 
     private static void driveToTerminalOrReady(
             RoadTerrainCaptureCoordinator coordinator, TerrainSampler worldSampler) {
-        for (int i = 0; i < 4000; i++) {
+        long deadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        for (int i = 0; i < 50_000; i++) {
+            Stage before = coordinator.stage();
             Stage s = coordinator.tickWorldCapture(worldSampler, null);
             if (s == Stage.GENERATION_READY || s == Stage.CANCELLED || s == Stage.INVALIDATED
                     || s == Stage.UNLOADED_CHUNK || s == Stage.BUDGET_EXCEEDED || s == Stage.FAILED) {
                 return;
             }
+            awaitBackgroundProgress(coordinator, before, deadlineNs);
+        }
+    }
+
+    /**
+     * Background L1/L2 planning runs on the async worker. Under parallel Gradle forks,
+     * {@link Thread#yield()} alone can burn the wait loop before the worker finishes.
+     * Park briefly while still in a planning/validating stage so deliveries can arrive.
+     */
+    private static void awaitBackgroundProgress(
+            RoadTerrainCaptureCoordinator coordinator, Stage before, long deadlineNs) {
+        if (System.nanoTime() > deadlineNs) {
+            return;
+        }
+        Stage after = coordinator.stage();
+        if (after != before) {
+            return;
+        }
+        if (after == Stage.COLUMN_PLANNING
+                || after == Stage.COLUMN_VALIDATING
+                || after == Stage.VOLUME_PLANNING
+                || after == Stage.VOLUME_VALIDATING
+                || after == Stage.PENDING) {
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(2));
+        } else {
             Thread.yield();
         }
     }
