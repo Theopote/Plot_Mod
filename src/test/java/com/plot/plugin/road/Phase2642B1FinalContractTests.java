@@ -273,9 +273,9 @@ class Phase2642B1FinalContractTests {
         assertEquals(CaptureStatus.CANCELLED, cancelledPlan.status());
         assertNull(cancelledPlan.snapshot());
 
-        // L1 单独能通过，但 L1 + L2 合计超出统一硬预算 -> L2 必须被拒绝
+        // L1 单独能通过（2 tiles + 8KiB 指纹缓冲 < 20,000），但 L1 + L2 合计超出统一硬预算 -> L2 必须被拒绝
         TerrainSampler flat = new FlatTerrainSampler(64);
-        RoadTerrainMemoryBudget tightCombined = new RoadTerrainMemoryBudget(10_000L, 12_000L);
+        RoadTerrainMemoryBudget tightCombined = new RoadTerrainMemoryBudget(18_000L, 20_000L);
         RequestBudgetSession combinedSession = tightCombined.newRequestSession();
         RoadTerrainSnapshotIdentity id = RoadTerrainSnapshotIdentity.of(
             "comb-session", "minecraft:overworld", 1L, coords, true, true);

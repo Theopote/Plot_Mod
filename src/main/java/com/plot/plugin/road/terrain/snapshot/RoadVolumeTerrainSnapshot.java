@@ -2,7 +2,6 @@ package com.plot.plugin.road.terrain.snapshot;
 
 import com.plot.core.terrain.TerrainSampler;
 import com.plot.plugin.road.async.RoadPreviewCancellationToken;
-import com.plot.plugin.road.terrain.snapshot.RoadTerrainMemoryBudget.BudgetStatus;
 import com.plot.plugin.road.terrain.snapshot.RoadTerrainMemoryBudget.CaptureOutcome;
 import com.plot.plugin.road.terrain.snapshot.RoadTerrainMemoryBudget.RequestBudgetSession;
 import com.plot.plugin.road.terrain.snapshot.RoadTerrainSnapshotDiagnostics.VoxelFlagsReader;
@@ -13,21 +12,15 @@ import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 
 /**
- * Phase 2.6.4.2B.1-Final (B.1-02 / B.1-03 / TSF03 / TSF04 / TSF06 / TSF07 / Section 10):
+ * Phase 2.6.4.2B.2 (B.1-02 / B.1-03 / TSF03 / TSF07 / B2-01 / B2-04):
  * Level-2 稀疏 3D 施工体素不可变快照。
  * <p>
- * <ul>
- *   <li>TSF07: 区块段键采用无碰撞 {@code X22 / Z22 / Y20} 编码，覆盖 ±33,554,432 格（完整涵盖 ±30,000,000
- *       Minecraft 世界边界），超范围立即抛 {@link IllegalArgumentException}，禁止静默掩码截断。</li>
- *   <li>TSF03: 采用按升序 sectionKey 的确定性 SHA-256 指纹，覆盖世界高度边界、完整段坐标、
- *       全部 4096 格覆盖状态（区分已知空气/未捕获/未加载）与 4096 格属性数组，与采集顺序无关。</li>
- *   <li>Section 10: 支持通过 {@link VoxelFlagsReader} 单次读取底层 {@code BlockState} 后独立派生全部 6 个标志。</li>
- * </ul>
+ * 同步 {@link #captureFrom} 与分帧 {@link RoadVolumeTerrainCaptureJob} 共享同一采集核心与确定性 SHA-256 指纹实现，
+ * 保证分帧采集与同步采集 100% 等价；冻结时零拷贝移交区块段所有权。
  */
 public final class RoadVolumeTerrainSnapshot {
 
@@ -49,7 +42,7 @@ public final class RoadVolumeTerrainSnapshot {
 
     /** 单个 16×16×16 稀疏区块段的估算堆内存占用（2 * byte[4096] + 对象/Map 条目开销）。 */
     public static final long ESTIMATED_BYTES_PER_SECTION = (4096L * 2L) + 192L;
-    private static final long BASE_OBJECT_OVERHEAD_BYTES = 256L;
+    static final long BASE_OBJECT_OVERHEAD_BYTES = 256L;
 
     public enum VoxelCoverageState {
         CAPTURED,
@@ -71,9 +64,9 @@ public final class RoadVolumeTerrainSnapshot {
         }
     }
 
-    private static final byte STATE_UNCAPTURED = 0;
-    private static final byte STATE_CAPTURED = 1;
-    private static final byte STATE_UNLOADED_CHUNK = 2;
+    static final byte STATE_UNCAPTURED = 0;
+    static final byte STATE_CAPTURED = 1;
+    static final byte STATE_UNLOADED_CHUNK = 2;
 
     private final int worldBottomY;
     private final int worldTopExclusiveY;
@@ -109,10 +102,24 @@ public final class RoadVolumeTerrainSnapshot {
         this.underlyingBlockReads = underlyingBlockReads;
     }
 
-    /**
-     * TSF07: 将 3D 区块段坐标打包为 64 位无碰撞键（X22 / Z22 / Y20）。
-     * 超出合法范围时立即抛出 {@link IllegalArgumentException}，严禁静默截断产生坐标别名。
-     */
+    /** B2-04: 仅由 {@link RoadVolumeTerrainCaptureJob} 冻结所有权后零拷贝构造。 */
+    static RoadVolumeTerrainSnapshot fromFrozenSections(
+            int worldBottomY,
+            int worldTopExclusiveY,
+            RoadTerrainSnapshotIdentity identity,
+            Map<Long, ChunkSectionVoxels> ownedSections,
+            long capturedVoxelCount,
+            long unloadedVoxelCount,
+            long estimatedMemoryBytes,
+            long captureNanos,
+            long fingerprintNanos,
+            long underlyingBlockReads) {
+        return new RoadVolumeTerrainSnapshot(
+            worldBottomY, worldTopExclusiveY, identity, ownedSections,
+            capturedVoxelCount, unloadedVoxelCount, estimatedMemoryBytes,
+            captureNanos, fingerprintNanos, underlyingBlockReads);
+    }
+
     public static long packSection(int sectionX, int sectionY, int sectionZ) {
         if (sectionX < MIN_SECTION_XZ || sectionX > MAX_SECTION_XZ) {
             throw new IllegalArgumentException(
@@ -246,8 +253,7 @@ public final class RoadVolumeTerrainSnapshot {
     }
 
     /**
-     * 在主线程/安全调用点从实时 {@link TerrainSampler} 与可选单次读取 {@link VoxelFlagsReader}
-     * 按稀疏列 Y 区间一次性捕获 Level-2 体素快照。
+     * B2-01: 同步捕获直接委托给 {@link RoadVolumeTerrainCaptureJob}，保证单源语义与指纹 100% 一致。
      */
     public static CaptureOutcome<RoadVolumeTerrainSnapshot> captureFrom(
             TerrainSampler source,
@@ -256,163 +262,22 @@ public final class RoadVolumeTerrainSnapshot {
             RequestBudgetSession budgetSession,
             RoadPreviewCancellationToken cancellationToken,
             VoxelFlagsReader flagsReader) {
-        Objects.requireNonNull(source, "source");
-        RequestBudgetSession session = budgetSession != null
-            ? budgetSession
-            : RoadTerrainMemoryBudget.DEFAULT.newRequestSession();
-        RoadPreviewCancellationToken cancel = cancellationToken != null
-            ? cancellationToken
-            : RoadPreviewCancellationToken.none();
-        RoadTerrainSnapshotIdentity idBase = baseIdentity != null
-            ? baseIdentity
-            : RoadTerrainSnapshotIdentity.untrusted(null);
-        VoxelFlagsReader reader = flagsReader != null
-            ? flagsReader
-            : RoadTerrainSnapshotDiagnostics.fromTerrainSampler(source);
-
-        if (cancel.isCancelled()) {
-            return CaptureOutcome.cancelled(session.currentEstimatedBytes(), cancel.reason());
+        RoadVolumeTerrainCaptureJob job = new RoadVolumeTerrainCaptureJob(
+            source, columnRanges, baseIdentity, budgetSession, cancellationToken, flagsReader);
+        RoadVolumeTerrainCaptureJob.StepResult res = job.step(
+            Long.MAX_VALUE, Integer.MAX_VALUE, System::nanoTime, () -> true);
+        if (res.status() == RoadVolumeTerrainCaptureJob.StepStatus.BUDGET_EXCEEDED) {
+            return CaptureOutcome.budgetExceeded(job.budgetSession().peakEstimatedBytes(), res.detail());
         }
-
-        long tCaptureStart = System.nanoTime();
-        int bottomY = source.worldBottomY();
-        int topExclusiveY = source.worldTopExclusiveY();
-
-        if (!session.updateVolumeSnapshotBytes(BASE_OBJECT_OVERHEAD_BYTES)) {
-            return CaptureOutcome.budgetExceeded(
-                session.currentEstimatedBytes(),
-                "Level-2 base overhead exceeded unified hard budget (" + session.currentEstimatedBytes()
-                    + " > " + session.budget().hardBudgetBytes() + " bytes)");
+        if (res.status() == RoadVolumeTerrainCaptureJob.StepStatus.CANCELLED
+                || res.status() == RoadVolumeTerrainCaptureJob.StepStatus.INVALIDATED) {
+            return CaptureOutcome.cancelled(job.budgetSession().currentEstimatedBytes(), res.detail());
         }
-
-        if (columnRanges == null || columnRanges.isEmpty()) {
-            long captureNs = System.nanoTime() - tCaptureStart;
-            long tFp = System.nanoTime();
-            String fp = computeDeterministicFingerprint(bottomY, topExclusiveY, Map.of());
-            long fpNs = System.nanoTime() - tFp;
-            boolean complete = idBase.coverageComplete();
-            RoadVolumeTerrainSnapshot empty = new RoadVolumeTerrainSnapshot(
-                bottomY,
-                topExclusiveY,
-                idBase.withCoverageComplete(complete).withContentFingerprint(fp),
-                Map.of(),
-                0L, 0L,
-                BASE_OBJECT_OVERHEAD_BYTES,
-                captureNs,
-                fpNs,
-                0L);
-            return CaptureOutcome.complete(
-                empty, BASE_OBJECT_OVERHEAD_BYTES, session.currentBudgetStatus(), complete);
-        }
-
-        Map<Long, ChunkSectionVoxels> sections = new HashMap<>();
-        long estimatedBytes = BASE_OBJECT_OVERHEAD_BYTES;
-        long capturedVoxels = 0L;
-        long unloadedVoxels = 0L;
-        long blockReads = 0L;
-        int readsPerVoxel = Math.max(1, reader.underlyingReadsPerVoxel());
-        int colCounter = 0;
-
-        for (ColumnYRange range : columnRanges) {
-            if (range == null) {
-                continue;
-            }
-            if ((++colCounter & 0x3F) == 0 && cancel.isCancelled()) {
-                return CaptureOutcome.cancelled(session.currentEstimatedBytes(), cancel.reason());
-            }
-
-            int wx = range.worldX();
-            int wz = range.worldZ();
-            int clampedMinY = Math.max(bottomY, range.minY());
-            int clampedMaxY = Math.min(topExclusiveY - 1, range.maxY());
-            if (clampedMaxY < clampedMinY) {
-                continue;
-            }
-
-            boolean chunkLoaded = source.isChunkLoaded(wx, wz);
-            int sx = Math.floorDiv(wx, 16);
-            int sz = Math.floorDiv(wz, 16);
-            int lx = Math.floorMod(wx, 16);
-            int lz = Math.floorMod(wz, 16);
-
-            int currentSy = Integer.MIN_VALUE;
-            ChunkSectionVoxels currentSection = null;
-
-            for (int y = clampedMinY; y <= clampedMaxY; y++) {
-                int sy = Math.floorDiv(y, 16);
-                if (sy != currentSy) {
-                    currentSy = sy;
-                    long sectionKey = packSection(sx, sy, sz);
-                    currentSection = sections.get(sectionKey);
-                    if (currentSection == null) {
-                        long nextBytes = estimatedBytes + ESTIMATED_BYTES_PER_SECTION;
-                        if (!session.updateVolumeSnapshotBytes(nextBytes)) {
-                            return CaptureOutcome.budgetExceeded(
-                                session.currentEstimatedBytes(),
-                                "Level-2 volume snapshot exceeded unified hard budget (" + session.currentEstimatedBytes()
-                                    + " > " + session.budget().hardBudgetBytes() + " bytes)");
-                        }
-                        currentSection = new ChunkSectionVoxels();
-                        sections.put(sectionKey, currentSection);
-                        estimatedBytes = nextBytes;
-                    }
-                }
-
-                int ly = Math.floorMod(y, 16);
-                int idx = (ly << 8) | (lz << 4) | lx;
-                if (currentSection.coverage[idx] != STATE_UNCAPTURED) {
-                    continue;
-                }
-
-                if (!chunkLoaded) {
-                    currentSection.coverage[idx] = STATE_UNLOADED_CHUNK;
-                    currentSection.flags[idx] = 0;
-                    unloadedVoxels++;
-                    continue;
-                }
-
-                byte flags = reader.readVoxelFlags(wx, y, wz);
-                blockReads += readsPerVoxel;
-                currentSection.coverage[idx] = STATE_CAPTURED;
-                currentSection.flags[idx] = flags;
-                capturedVoxels++;
-            }
-        }
-
-        if (cancel.isCancelled()) {
-            return CaptureOutcome.cancelled(session.currentEstimatedBytes(), cancel.reason());
-        }
-        long captureNs = System.nanoTime() - tCaptureStart;
-
-        // TSF03: 按升序 sectionKey 的确定性 SHA-256 指纹（覆盖完整坐标、已捕获空气、未捕获、未加载、全部属性与世界高度）
-        long tFp = System.nanoTime();
-        String fp = computeDeterministicFingerprint(bottomY, topExclusiveY, sections);
-        long fpNs = System.nanoTime() - tFp;
-
-        boolean complete = idBase.coverageComplete() && unloadedVoxels == 0L;
-        RoadTerrainSnapshotIdentity finalId = idBase
-            .withCoverageComplete(complete)
-            .withContentFingerprint(fp);
-
-        RoadVolumeTerrainSnapshot snapshot = new RoadVolumeTerrainSnapshot(
-            bottomY,
-            topExclusiveY,
-            finalId,
-            sections,
-            capturedVoxels,
-            unloadedVoxels,
-            estimatedBytes,
-            captureNs,
-            fpNs,
-            blockReads);
-        BudgetStatus status = session.currentBudgetStatus();
-        return CaptureOutcome.complete(snapshot, estimatedBytes, status, complete);
+        return job.sealForBackgroundFingerprint().finalizeSnapshot();
     }
 
-    /**
-     * TSF03: 确定性全覆盖 SHA-256 指纹，严格区分已捕获空气与未捕获/未加载，并与遍历顺序无关。
-     */
-    private static String computeDeterministicFingerprint(
+    /** TSF03: 确定性全覆盖 SHA-256 指纹，严格区分已捕获空气与未捕获/未加载，并与遍历顺序无关。 */
+    static String computeDeterministicFingerprint(
             int bottomY, int topExclusiveY, Map<Long, ChunkSectionVoxels> sections) {
         try {
             MessageDigest md = MessageDigest.getInstance("SHA-256");
@@ -467,14 +332,14 @@ public final class RoadVolumeTerrainSnapshot {
             Math.floorDiv(worldZ, 16)));
     }
 
-    private static int localIndex(int worldX, int y, int worldZ) {
+    static int localIndex(int worldX, int y, int worldZ) {
         int lx = Math.floorMod(worldX, 16);
         int ly = Math.floorMod(y, 16);
         int lz = Math.floorMod(worldZ, 16);
         return (ly << 8) | (lz << 4) | lx;
     }
 
-    private static final class ChunkSectionVoxels {
+    static final class ChunkSectionVoxels {
         final byte[] flags = new byte[4096];
         final byte[] coverage = new byte[4096];
     }

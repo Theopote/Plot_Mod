@@ -1,78 +1,72 @@
-# Plot_Mod 道路系统不可变地形快照设计文档（Phase 2.6.4.2B.1-Final）
+# Plot_Mod 道路系统不可变地形快照与分帧采集设计文档（Phase 2.6.4.2B.2）
 
-本文档对应 **Phase 2.6.4.2B.1 & Phase 2.6.4.2B.1-Final — 不可变地形快照基础设施、安全契约与真实覆盖收尾**，记录全量 `TerrainSampler` 读取审计矩阵、两级不可变快照数据结构、紧凑 8 位 `VoxelFlags` 语义、TSF01–TSF08 安全收尾契约、真实同步查询覆盖验证（13 类场景 100% 覆盖 + 0-diff）、分阶段性能诊断与单次 `BlockState` 读取评估，以及向 Phase 2.6.4.2B.2 交接的边界。
+本文档覆盖 **Phase 2.6.4.2B.1 / B.1-Final / B.2**，记录不可变两级地形快照基础设施、TSF01–TSF13 安全契约收尾、世界线程分帧采集与生命周期协调架构、动态地形失效机制、统一线程安全内存预算，以及离线基准与真实 Minecraft `ServerWorld` GameTest 验证数据。
 
-> **阶段边界声明**：Phase 2.6.4.2B.1-Final 仅完成不可变地形快照安全契约、真实覆盖验证与分阶段性能诊断，**不**迁移生产道路生成流程，**不**修改原有道路几何/施工规则或 `TerrainSampler` 公共接口；世界线程分帧采集与动态失效属于 **Phase 2.6.4.2B.2**。
-
----
-
-## 1. `TerrainSampler` 全量读取审计矩阵（B.1-01）
-
-通过对 `src/main/java/com/plot/plugin/road/**` 的全量静态审计，道路系统全部 15 个 `TerrainSampler` 方法归类如下：
-
-| 类别 | 方法签名 | 快照层级 | 语义说明 |
-|---|---|---|---|
-| **世界高度边界** | `worldBottomY()`, `worldTopExclusiveY()` | Level-1 & Level-2 元数据 | 快照捕获时冻结并纳入确定性指纹 |
-| **增量缓存身份** | `incrementalCacheTerrainIdentity()` | `RoadTerrainSnapshotIdentity` | **TSF03**: 生产失效契约就绪前默认返回 `null`（`incrementalCacheOptIn = false`） |
-| **列级地表/水面/列顶/加载** | `sampleSurfaceY`, `sampleLoadedSurfaceY`, `findExposedWaterSurface`, `sampleColumnTopY`, `isChunkLoaded(int,int)`, `isChunkLoaded(Vec2d)` | **Level-1 (`RoadColumnTerrainSnapshot`)** | 16×16 区块瓦片原始数组存储；严格区分 `KNOWN_GROUND`、`KNOWN_NO_GROUND`、`UNLOADED_CHUNK`、`UNCAPTURED` |
-| **横断面地表（默认方法）** | `sampleCrossSectionGroundY`, `sampleLoadedCrossSectionGroundY` | **Level-1** | 委托 `sampleLoadedSurfaceY`/`sampleSurfaceY`，自动继承严格快照与冻结投影 |
-| **3D 施工体素标志** | `isSolidBlock`, `isFluidBlock`, `isGravityAffectedBlock`, `isRoadClearableDecoration`, `isConstructionVolumeObstruction`, `isWireObstruction` | **Level-2 (`RoadVolumeTerrainSnapshot`)** | 6 个标志位独立采样、互不推导 |
+> **阶段边界声明**：Phase 2.6.4.2B.2 完成世界线程分帧采集、后台规划、动态失效与快照生命周期编排，**不**在同一次修改中把 `Prepare`、`Edges`、`Junctions`、`Connectivity` 迁入后台生产流程（保留原有安全生成路径，留待 **Phase 2.6.4.2B.3 / B.4**），生产增量缓存仍默认不对新地形快照启用（`incrementalCacheOptIn = false`）。
 
 ---
 
-## 2. 两级不可变快照与 X22/Z22/Y20 完整世界编码（B.1-02 / B.1-03 / TSF07）
+## 1. 两级不可变快照与 TSF01–TSF13 安全契约总览
 
-- **Level-1（`RoadColumnTerrainSnapshot`）**：16×16 区块瓦片（`int[256] groundY/waterY/columnTopY` + `byte[256] state/waterPresent`，估算 3,712 B/瓦片），负坐标统一使用 `Math.floorDiv`/`Math.floorMod`。
-- **Level-2（`RoadVolumeTerrainSnapshot`）**：16×16×16 稀疏区块段（`byte[4096] flags` + `byte[4096] coverage`，估算 8,384 B/段），零 `BlockState` / `World` 引用。
-- **独立 8 位 `VoxelFlags`**：Bit 0 `ENGINEERING_SOLID`、Bit 1 `FLUID`、Bit 2 `GRAVITY`、Bit 3 `DECORATION`、Bit 4 `CONSTRUCTION_OBSTRUCTION`、Bit 5 `WIRE_OBSTRUCTION`、Bits 6–7 保留。
-- **TSF07 完整世界坐标编码**：`packSection(sectionX, sectionY, sectionZ)` 升级为无碰撞 **X22 / Z22 / Y20**（`X/Z ∈ [-2,097,152, +2,097,151]` 区块段 = **±33,554,432 格**，完整覆盖 ±30,000,000 Minecraft 世界边界；`Y ∈ [-524,288, +524,287]` 段）；超范围立即抛 `IllegalArgumentException`，禁止掩码截断产生坐标别名。
-
----
-
-## 3. TSF01–TSF08 安全收尾契约
-
-| 编号 | 安全契约 | 关键实现 |
+| 编号 | 契约要点 | 核心实现与验证 |
 |---|---|---|
-| **TSF01** | 未加载区块严格 fail-closed | `SnapshotTerrainSampler.isChunkLoaded(...)` 对 `UNLOADED_CHUNK` 返回 `false`；其他所有一/二级查询命中 `UNLOADED_CHUNK` 一律抛出 `IncompleteTerrainSnapshotException(Reason.UNLOADED_CHUNK)`，绝不伪装成海平面、已知空气或无障碍物 |
-| **TSF02** | 两级快照共同世界身份校验 | `SnapshotTerrainSampler` 构造器强制校验两级快照的 `worldBottomY`/`worldTopExclusiveY` 以及 `hasSameCaptureContext`（`worldSessionKey`、`dimensionId`、`terrainEpoch`、`projectionFingerprint`、`semanticVersion`），不要求内容指纹相等 |
-| **TSF03** | 确定性全覆盖 SHA-256 指纹 + 默认禁用增量缓存 | 按升序 `chunkKey`/`sectionKey` 对世界高度边界、完整坐标、全部覆盖状态（含已捕获空气/未捕获/未加载）与属性数组计算 128 位 SHA-256 指纹，与采集顺序无关；`incrementalCacheOptIn` 默认 `false` |
-| **TSF04** | 明确区分采集结束、覆盖完整与生成就绪 | `CaptureOutcome` 区分 `isCaptureFinished()` 与 `isCoverageComplete()`；新增 `RoadTerrainSnapshotReadiness.evaluate(...)` 统一校验采集完成、覆盖完整、共同世界身份、有效投影、未取消、地形世代未变、投影未漂移、预算未超限与未失效 |
-| **TSF05** | 真实道路生成地形查询覆盖验证 | 新增 `RecordingTerrainSampler` 与 `Phase2642B1FinalRealQueryCoverageTest` 覆盖 13 类真实场景；依据真实漏采点精准完善 `RoadTerrainCapturePlan`（手动纵断面 PVI 极值、竖曲线弦偏余量、路口/立交 `groundY + 24` 高大植被清障高度），不扩大整网 AABB、不改动生成算法 |
-| **TSF06** | 统一请求内存预算 | 新增 `RoadTerrainMemoryBudget.RequestBudgetSession` 统一追踪 `M_peak = max(M_column + M_volume + M_plan_and_temp)`；规划循环内动态检查预算与取消令牌，L1+L2 共享 128 MiB 硬预算，超限立刻终止且不返回截断快照 |
-| **TSF07** | X22/Z22/Y20 完整世界编码 | 覆盖 ±30,000,000 格，验证相距 33,554,432 格无别名、超范围显式拒绝 |
-| **TSF08** | 冻结坐标强制契约 | 复用 `RoadPreviewRequest.isVerifiedFrozenCoordinateService`；`SnapshotTerrainSampler` 拒绝未经验证的实时可变坐标服务；`projectionFingerprintOf` 排除 `null`/NaN/Infinity/退化矩阵并返回 `unavailable`，禁止进入可信身份 |
+| **TSF01** | 未加载区块 fail-closed | `isChunkLoaded` 返回 `false`；其他所有一/二级查询抛 `IncompleteTerrainSnapshotException(UNLOADED_CHUNK)` |
+| **TSF02** | 两级共同采集上下文 | `SnapshotTerrainSampler` 校验世界高度上下界与 `hasSameCaptureContext`（会话/维度/世代/投影/语义版本） |
+| **TSF03** | 确定性 SHA-256 指纹 + 默认禁缓存 | 升序键哈希完整坐标、覆盖状态（含空气/未捕获/未加载）、全部属性与世界高度；`incrementalCacheOptIn = false` |
+| **TSF04 / TSF09 / TSF11** | 两级门禁与对象同一性 | `RoadTerrainSnapshotReadiness` 区分 `COLUMN_READY` 与 `GENERATION_READY`；强制校验 `sampler.columnSnapshot() == l1Outcome.snapshot()`（引用同一性）及非空完整 `ProductionContext`（禁止 `null` 或 `terrainEpoch <= 0` 跳过） |
+| **TSF05 / TSF12** | 真实查询覆盖与生产阶段顺序 | `RecordingTerrainSampler` 验证 13 类场景 0 漏采 + 0-diff；`TSF12` 严格按 `L1 -> COLUMN_READY -> L1-only Prepare -> L2 -> GENERATION_READY` 执行并验证隧道/桥梁/路灯（`F01`）/铁路（`F02`）正向产出 |
+| **TSF06 / B2-06** | 线程安全统一内存预算 | `RequestBudgetSession`（内部锁）分桶追踪 `l1Plan / l1Builder / columnSnapshot / l2Plan / l2Builder / volumeSnapshot / fingerprintTemp`，对象存活期间不提前释放，超 128 MiB 硬预算立即终止 |
+| **TSF07** | X22 / Z22 / Y20 编码 | 覆盖 ±33,554,432 格（完整涵盖 ±30,000,000 Minecraft 世界边界），超范围显式抛异常 |
+| **TSF08 / TSF10** | 冻结坐标与投影交叉校验 | 强制 `RoadPreviewRequest.isVerifiedFrozenCoordinateService` 并交叉比对冻结坐标实际投影指纹与快照采集指纹 |
+| **TSF13** | 真实世界单次读取审计 | `RoadTerrainSnapshotDiagnostics.singleReadFromWorld(World)` 包装 `TerrainBlockReader` 精确计数含 `NaturalTreeClassifier` 邻近查询在内的全部真实 `World.getBlockState` 调用，并经真实 Minecraft GameTest 验证 6 标志 100% 等价 |
 
 ---
 
-## 4. TSF05 真实道路生成地形查询覆盖结果
+## 2. Phase 2.6.4.2B.2 分帧采集与生命周期状态机（B2-01–B2-08）
 
-全部 13 类真实场景均达到 **Level-1 0 漏采、Level-2 0 漏采，且严格 fail-closed `SnapshotTerrainSampler` 重跑与同步生成 0-diff 等价**：
+`RoadTerrainCaptureCoordinator` 复用现有 `RoadPreviewAsyncExecutor`（单后台 Worker、最新请求优先，绝不通过 `Future.get`/`join` 阻塞世界线程）：
 
-- `S01_FLAT_STRAIGHT`（平坦直路）、`S02_S_CURVE`（S 曲线）、`S03_VCS_SMOOTH`（可变横断面）、`S04_MANUAL_PROFILE`（手动 PVI 纵断面）、`S05_LARGE_ELEVATION_DIFF`（大高差坡道）、`S06_SHORT_TUNNEL`（短隧道）、`S07_LONG_TUNNEL`（160m 长隧道）、`S08_TUNNEL_GRAVITY_CROWN`（隧道顶板重力块）、`S09_VALLEY_BRIDGE`（山谷桥梁与桥墩）、`S10_GRADE_SEP_AND_FILLETS`（平交+立交+倒圆角）、`S11_SHARP_TURN_SLOPE`（急转弯边坡）、`S12_RAILWAY_AND_DENSE_LAMPS`（铁路+高密度路灯）、`S13_NEGATIVE_NON_UNIT_SCALE`（负坐标+2× 非单位缩放）。
+```
+PENDING
+  └─▶ COLUMN_PLANNING    (后台 Worker: RoadTerrainCapturePlan.planColumnsWithBudget)
+        └─▶ COLUMN_CAPTURING   (世界线程: RoadColumnTerrainCaptureJob, 默认 3ms / 512列/步)
+              └─▶ COLUMN_VALIDATING  (零拷贝 seal → 后台 SHA-256 指纹 → 控制线程 COLUMN_READY 门禁)
+                    └─▶ COLUMN_READY (允许仅 L1 标高/纵断面求解; B.3 接入点)
+                          └─▶ VOLUME_PLANNING    (后台 Worker: RoadTerrainCapturePlan.planVolumesWithBudget)
+                                └─▶ VOLUME_CAPTURING   (世界线程: RoadVolumeTerrainCaptureJob, 默认 3ms / 4096体素/步)
+                                      └─▶ VOLUME_VALIDATING  (零拷贝 seal → 后台 SHA-256 指纹 → GENERATION_READY 门禁)
+                                            └─▶ GENERATION_READY (交付验证通过的 SnapshotTerrainSampler)
+```
 
----
-
-## 5. 分阶段性能诊断、统一峰值内存与单次读取评估（Section 10）
-
-`Phase2642B1TerrainSnapshotMemoryBenchmarkTest` 在 64 MiB 软预算 / 128 MiB 硬预算下的实测拆分结果：
-
-| 场景 | L1 (MiB) | L2 (MiB) | 统一峰值 (MiB) | 整网 AABB (MiB) | L1 规划 (ms) | L1 捕获 (ms) | L1 指纹 (ms) | L2 规划 (ms) | L2 捕获 6× (ms) | L2 捕获 1× (ms) | L2 指纹 (ms) | 底层读取 (6× → 1×) | 预算状态 |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| **G02** | 0.59 | 3.91 | **7.61** | 27.63 | 348.3 | 11.7 | 4.4 | 514.9 | 31.7 | 74.7 | 2.4 | 7,095,690 → 1,182,615 | `WITHIN_SOFT` |
-| **G03** | 1.43 | 9.52 | **19.53** | 76.76 | 1,044.8 | 12.4 | 2.0 | 2,021.5 | 20.0 | 15.6 | 4.8 | 19,552,890 → 3,258,815 | `WITHIN_SOFT` |
-| **M03** | 0.35 | 2.88 | **4.95** | 19.57 | 4.9 | 4.6 | 0.4 | 10.5 | 17.0 | 16.1 | 1.5 | 4,191,474 → 698,579 | `WITHIN_SOFT` |
-| **M04** | 0.34 | 2.65 | **4.74** | 25.33 | 15.0 | 1.1 | 0.3 | 41.6 | 5.3 | 4.2 | 1.3 | 4,458,012 → 743,002 | `WITHIN_SOFT` |
-| **N05** | 1.46 | 9.74 | **18.97** | 78.29 | 124.6 | 25.3 | 1.3 | 203.9 | 29.4 | 27.5 | 5.2 | 17,687,250 → 2,947,875 | `WITHIN_SOFT` |
-
-### 关键结论（直接指导 Phase 2.6.4.2B.2 架构）
-1. **耗时瓶颈定位**：`G03` 上 98%+ 的耗时位于纯 CPU 的 `L1Plan`（1.04s）与 `L2Plan`（2.02s），二者**不依赖实时 `World`**，在 B.2 可完全放入后台线程执行；而真正需要在世界线程执行的捕获与指纹仅需几十毫秒（并可分帧时间预算化）。
-2. **单次 `BlockState` 读取可行性**：新增 `RoadTerrainSnapshotDiagnostics.VoxelFlagsReader` 及 `singleReadFromWorld(World)`（复用 `BlockPos.Mutable`，按 `EngineeringTerrainService` 原语义独立派生全部 6 个标志），将底层方块读取次数精确降低 **6×**（如 `G03` 从 1,955 万次降至 326 万次），且快照 SHA-256 指纹 100% 等价。
+- **动态失效（B2-05）**：在采集前、每次分帧步进前与步进中、冻结前、后台交付与最终门禁 5 个节点均校验 `ProductionContext`（`worldSessionKey`、`dimensionId`、`terrainEpoch`、`projectionFingerprint`）与取消令牌；任意变更立即终止并调用 `abortAndRelease()` + `budgetSession.releaseAllLiveBytes()`。
+- **最小用户反馈（B2-08）**：仅输出面向用户的简洁中文进度与状态（`正在分析道路范围` / `正在读取地形` / `正在计算纵断面` / `正在准备道路` / `地形已变化，请重新生成` / `存在尚未加载的区块` / `道路范围过大`），不暴露内部区块段数量、哈希或内存调试参数。
 
 ---
 
-## 6. 向 Phase 2.6.4.2B.2 交接边界
+## 3. B2-10 性能基准结果（离线与真实 Minecraft 分别报告）
 
-Phase 2.6.4.2B.2 将在本次收尾契约之上实施：
-1. 后台执行 `RoadTerrainCapturePlan`（纯几何规划），世界线程仅执行分帧/时间预算化的 `RoadColumnTerrainSnapshot` 与 `RoadVolumeTerrainSnapshot`（基于 `singleReadFromWorld`）采集；
-2. 接入 `RoadTerrainSnapshotReadiness.evaluate(...)` 作为唯一 `GENERATION_READY` 门禁，任何未加载区块、地形世代变化或 `BUDGET_EXCEEDED` 均显式拒绝发布可施工预览；
-3. 生产环境动态地形失效联动后再逐步开放 `incrementalCacheOptIn`。
+### 3.1 离线多 Tick 分帧调度基准（`Phase2642B2TerrainCaptureBenchmarkTest`，3 ms 单步预算）
+
+| 场景 | L1 后台规划 (ms) | L2 后台规划 (ms) | 世界线程累计采集 (ms) | 单步 P50 / P95 / Max (ms) | 超预算步数 | 采集 Tick 数 | 总耗时 (ms) | 指纹 (ms) | 统一峰值 (MiB) | 底层读取数 |
+|---|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|
+| **G02** | 563.5 | 875.6 | 133.7 | 0.26 / 0.90 / 3.59 | 1 | 354 | 1,636 | 9.6 | **7.61** | 7,230,846 |
+| **G03** | 1,903.7 | 3,941.0 | 208.7 | 0.18 / 0.43 / 2.06 | 0 | 976 | 6,085 | 9.3 | **19.53** | 19,925,326 |
+| **M03** | 9.5 | 24.1 | 161.7 | 0.92 / 2.07 / 3.19 | 1 | 207 | 200 | 3.0 | **4.95** | 4,265,926 |
+| **M04** | 19.9 | 52.9 | 37.2 | 0.18 / 0.21 / 1.51 | 0 | 218 | 114 | 2.4 | **4.74** | 4,533,812 |
+| **N05** | 247.9 | 402.3 | 150.5 | 0.19 / 0.20 / 7.16 | 1 | 884 | 815 | 6.3 | **18.97** | 18,024,150 |
+| **STRESS_MIXED** | 12.2 | 25.8 | 69.7 | 0.30 / 0.62 / 2.21 | 0 | 190 | 111 | 1.5 | **4.50** | 3,809,228 |
+
+- **取消响应延迟**：`0.031 ms`（取消后存活内存即时归零 `remainingBytes = 0`）。
+- 全部 6 组场景均远低于 64 MiB 软预算与 128 MiB 硬预算；最大城市网格 `G03` 上世界线程单步 P95 仅 `0.43 ms`、Max `2.06 ms`（0 步超预算）。
+
+### 3.2 真实 Minecraft `ServerWorld` GameTest 验证（`RoadTerrainSnapshotGameTest`，TSF13）
+
+在 Minecraft 1.21.10 真实 `ServerWorld` 中布置 10×6×8 = **480 体素**（覆盖石块、空气、水、含水橡木楼梯、沙子、沙砾、混凝土粉末、树叶、自然橡树原木、圆石/木板构筑物、草丛）：
+- **等价性**：`singleReadFromWorld(world)` + 分帧采集器产出的两级快照与 `MinecraftTerrainSampler` 在全部列级查询和 6 类 3D 体素标志上 **0 差异**，SHA-256 指纹 100% 一致；
+- **真实底层读取审计**：480 个体素上 `singleReadFromWorld` 实测触发 **3,721 次真实 `World.getBlockState`**（480 次主体素读取 + **3,241 次**来自 2 格自然橡木原木触发的 `NaturalTreeClassifier` 邻近方块遍历）。这印证了 TSF13 的审计结论：自然树判定会产生显著的间接世界读取，因此 B.2 计数必须追踪真实底层 `TerrainBlockReader`，且不可在未优化树分类缓存前宣称固定 6× 耗时收益。
+
+---
+
+## 4. 向 Phase 2.6.4.2B.3 交接边界
+
+Phase 2.6.4.2B.3 将在本次分帧采集与 `COLUMN_READY` 门禁之上，正式将全网节点标高与纵断面求解（`Prepare`）迁入后台线程，仅消费通过 `COLUMN_READY` 门禁的 L1 `SnapshotTerrainSampler`，完成后再触发 `coordinator.beginVolumeStage(solvedElevations)` 进入 L2 规划与分帧采集。

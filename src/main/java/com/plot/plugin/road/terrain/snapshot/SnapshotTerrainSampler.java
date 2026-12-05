@@ -15,16 +15,17 @@ import java.util.Objects;
 import java.util.OptionalInt;
 
 /**
- * Phase 2.6.4.2B.1-Final (B.1-04 / TSF01 / TSF02 / TSF08): 严格不可变快照地形采样器。
+ * Phase 2.6.4.2B.2 (B.1-04 / TSF01 / TSF02 / TSF08 / TSF10): 严格不可变快照地形采样器。
  * <p>
  * <ul>
  *   <li>TSF08: 构造器强制校验 {@link RoadPreviewRequest#isVerifiedFrozenCoordinateService}，
  *       拒绝任何实时可变 {@code CoordinateTransformer}。</li>
+ *   <li>TSF10: 构造器强制交叉校验传入的冻结坐标服务实际投影指纹与快照身份记录的
+ *       {@code projectionFingerprint} 一致（拒绝比例、平移、旋转及组合变换不一致）。</li>
  *   <li>TSF02: 两级快照同时传入时，强制校验世界高度上下界与共同采集上下文
  *       （{@code worldSessionKey / dimensionId / terrainEpoch / projectionFingerprint / semanticVersion}）。</li>
  *   <li>TSF01: {@link #isChunkLoaded} 对未加载区块返回 {@code false}；其他所有一/二级地形查询命中
- *       {@code UNLOADED_CHUNK} 时一律抛出 {@link IncompleteTerrainSnapshotException}（{@code Reason.UNLOADED_CHUNK}），
- *       绝不把未知地形伪装成海平面、已知空气或无障碍物。</li>
+ *       {@code UNLOADED_CHUNK} 时一律抛出 {@link IncompleteTerrainSnapshotException}（{@code Reason.UNLOADED_CHUNK}）。</li>
  * </ul>
  */
 public final class SnapshotTerrainSampler implements TerrainSampler {
@@ -47,6 +48,17 @@ public final class SnapshotTerrainSampler implements TerrainSampler {
         this.frozenCoordinates = frozenCoordinates;
         this.columnSnapshot = Objects.requireNonNull(columnSnapshot, "columnSnapshot");
         this.volumeSnapshot = volumeSnapshot;
+
+        // TSF10: 交叉校验冻结坐标服务实际投影指纹与快照采集投影指纹一致
+        String actualProjFp = RoadTerrainSnapshotIdentity.projectionFingerprintOf(frozenCoordinates);
+        String colProjFp = columnSnapshot.identity().projectionFingerprint();
+        if (!RoadTerrainSnapshotIdentity.isValidProjectionFingerprint(actualProjFp)
+                || !Objects.equals(actualProjFp, colProjFp)) {
+            throw new IllegalArgumentException(
+                "TSF10: Frozen coordinate projection fingerprint (" + actualProjFp
+                    + ") does not match Level-1 snapshot projection fingerprint (" + colProjFp + ")");
+        }
+
         if (volumeSnapshot != null) {
             if (volumeSnapshot.worldBottomY() != columnSnapshot.worldBottomY()
                     || volumeSnapshot.worldTopExclusiveY() != columnSnapshot.worldTopExclusiveY()) {
@@ -60,6 +72,12 @@ public final class SnapshotTerrainSampler implements TerrainSampler {
                 throw new IllegalArgumentException(
                     "TSF02: Column and volume snapshots do not share the same capture context: column="
                         + columnSnapshot.identity() + " vs volume=" + volumeSnapshot.identity());
+            }
+            if (!Objects.equals(actualProjFp, volumeSnapshot.identity().projectionFingerprint())) {
+                throw new IllegalArgumentException(
+                    "TSF10: Frozen coordinate projection fingerprint (" + actualProjFp
+                        + ") does not match Level-2 snapshot projection fingerprint ("
+                        + volumeSnapshot.identity().projectionFingerprint() + ")");
             }
         }
     }
@@ -75,6 +93,10 @@ public final class SnapshotTerrainSampler implements TerrainSampler {
             RoadColumnTerrainSnapshot columnSnapshot,
             RoadVolumeTerrainSnapshot volumeSnapshot) {
         return new SnapshotTerrainSampler(frozenCoordinates, columnSnapshot, volumeSnapshot);
+    }
+
+    public ICoordinateService frozenCoordinates() {
+        return frozenCoordinates;
     }
 
     public RoadColumnTerrainSnapshot columnSnapshot() {

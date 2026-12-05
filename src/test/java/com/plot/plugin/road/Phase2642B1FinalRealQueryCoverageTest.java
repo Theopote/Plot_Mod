@@ -113,6 +113,112 @@ class Phase2642B1FinalRealQueryCoverageTest {
         assertEquals(List.of(), failures, "TSF05 uncovered or mismatched scenarios:\n" + String.join("\n", failures));
     }
 
+    /**
+     * TSF12: 严格按未来生产阶段顺序验证：
+     * L1 规划 -> L1 捕获 -> COLUMN_READY（仅 L1 快照，无 L2）-> preparePreviewSession（零 3D 体素查询！）
+     * -> 取求解节点标高 -> L2 规划 -> L2 捕获 -> GENERATION_READY -> 完整生成（0-diff）+ 正向结构产出断言。
+     */
+    @Test
+    void tsf12StrictProductionStageOrderL1OnlyPrepareAndPositiveStructureAssertions() {
+        ICoordinateService coords = IdentityCoordinateService.INSTANCE;
+        String projFp = RoadTerrainSnapshotIdentity.projectionFingerprintOf(coords);
+
+        // 1. 短隧道（验证隧道实际产出）
+        var shortTunnel = findSpec(RoadBenchmarkScenarioCatalog.mixedTerrainScenarios(), "M02");
+        var tunnelRes = runStrictProductionOrderAndVerify("TSF12_TUNNEL",
+            shortTunnel.networkSupplier().get(), shortTunnel.terrain(), shortTunnel.config(), coords, projFp);
+        assertTrue(tunnelRes.networkResult().getEdgeResults().values().stream()
+            .anyMatch(er -> !er.expectedTunnelLining.isEmpty() && !er.tunnelBlocks.isEmpty()),
+            "TSF12: Tunnel scenario must positively produce tunnel lining structures");
+
+        // 2. 山谷桥梁（验证桥梁实际产出）
+        var valleyBridge = findSpec(RoadBenchmarkScenarioCatalog.mixedTerrainScenarios(), "M01");
+        var bridgeRes = runStrictProductionOrderAndVerify("TSF12_BRIDGE",
+            valleyBridge.networkSupplier().get(), valleyBridge.terrain(), valleyBridge.config(), coords, projFp);
+        assertTrue(bridgeRes.networkResult().getEdgeResults().values().stream()
+            .anyMatch(er -> !er.bridgeBlocks.isEmpty()),
+            "TSF12: Bridge scenario must positively produce bridge structures");
+
+        // 3. 真实高密度路灯（F01）与真实铁路（F02），验证路灯候选与铁轨均实际产出
+        var lampSpec = findSpec(RoadBenchmarkScenarioCatalog.facilityScenarios(), "F01");
+        var lampRes = runStrictProductionOrderAndVerify("TSF12_LAMPS",
+            lampSpec.networkSupplier().get(), lampSpec.terrain(), lampSpec.config(), coords, projFp);
+        assertTrue(lampRes.networkResult().getEdgeResults().values().stream()
+            .anyMatch(er -> !er.roadLampCandidates.isEmpty()),
+            "TSF12: Streetlight scenario F01 must positively produce road lamp candidates");
+
+        var railSpec = findSpec(RoadBenchmarkScenarioCatalog.facilityScenarios(), "F02");
+        var railRes = runStrictProductionOrderAndVerify("TSF12_RAIL",
+            railSpec.networkSupplier().get(), railSpec.terrain(), railSpec.config(), coords, projFp);
+        assertTrue(railRes.networkResult().getEdgeResults().values().stream()
+            .anyMatch(er -> er.placementRecords.values().stream()
+                .anyMatch(r -> r.newBlockId != null && r.newBlockId.contains("rail"))),
+            "TSF12: Railway scenario F02 must positively produce rail placements");
+    }
+
+    private static RoadNetworkGenerator.PreviewResult runStrictProductionOrderAndVerify(
+            String idTag,
+            RoadNetwork network,
+            TerrainSampler rawTerrain,
+            RoadSystemConfig config,
+            ICoordinateService frozenCoords,
+            String projFp) {
+        TerrainSampler snapped = blockSnapped(rawTerrain, frozenCoords);
+        RoadNetworkGenerator seedGen = new RoadNetworkGenerator(
+            new RoadGenerator(config, frozenCoords, BlockProjectionHandler.getInstance()));
+        seedGen.setIncrementalCacheEnabled(false);
+        RoadNetwork materialized = seedGen.beginPreviewSession(network.snapshot(), snapped).generationNetwork();
+
+        // 同步对照基线
+        RoadNetworkGenerator syncGen = new RoadNetworkGenerator(
+            new RoadGenerator(config, frozenCoords, BlockProjectionHandler.getInstance()));
+        RoadNetworkGenerator.PreviewResult syncResult = syncGen.generatePreview(materialized.snapshot(), snapped);
+
+        // 阶段 1: L1 规划 + L1 捕获 + COLUMN_READY 门禁（无 L2！）
+        var budgetSession = RoadTerrainMemoryBudget.DEFAULT.newRequestSession();
+        var prodCtx = new com.plot.plugin.road.terrain.snapshot.RoadTerrainSnapshotReadiness.ProductionContext(
+            "tsf12-" + idTag, "minecraft:overworld", 1L, projFp);
+        var snapId = RoadTerrainSnapshotIdentity.of("tsf12-" + idTag, "minecraft:overworld", 1L, frozenCoords, true, true);
+
+        var l1Plan = RoadTerrainCapturePlan.planColumnsWithBudget(
+            materialized, frozenCoords, config, budgetSession, RoadPreviewCancellationToken.none());
+        assertTrue(l1Plan.isCaptureFinished());
+        var l1Out = RoadColumnTerrainSnapshot.captureFrom(
+            snapped, frozenCoords, l1Plan.snapshot().columnKeys(), snapId, budgetSession, RoadPreviewCancellationToken.none());
+        var colEval = com.plot.plugin.road.terrain.snapshot.RoadTerrainSnapshotReadiness
+            .evaluateAndCreateColumnSampler(l1Out, frozenCoords, budgetSession, RoadPreviewCancellationToken.none(), prodCtx);
+        assertTrue(colEval.isColumnReady(), idTag + " L1 must reach COLUMN_READY: " + colEval.detail());
+        SnapshotTerrainSampler l1OnlySampler = colEval.validatedSampler();
+
+        // 阶段 2: 仅使用 L1-only Sampler 执行 preparePreviewSession（若有隐藏 3D 查询会立刻抛 VOLUME_SNAPSHOT_MISSING！）
+        RoadNetworkGenerator prepGen = new RoadNetworkGenerator(
+            new RoadGenerator(config, frozenCoords, BlockProjectionHandler.getInstance()));
+        RoadNetworkPreviewSession prepSession = prepGen.beginPreviewSession(materialized.snapshot(), l1OnlySampler);
+        prepGen.preparePreviewSession(prepSession);
+        Map<String, Integer> solvedElevations = prepSession.networkResult().getNodeElevations();
+
+        // 阶段 3: 基于 L1 求解标高执行 L2 规划 + L2 捕获 + GENERATION_READY 门禁
+        var l2Plan = RoadTerrainCapturePlan.planVolumesWithBudget(
+            materialized, solvedElevations, frozenCoords, config, l1Out.snapshot(),
+            budgetSession, RoadPreviewCancellationToken.none());
+        assertTrue(l2Plan.isCaptureFinished());
+        var l2Out = RoadVolumeTerrainSnapshot.captureFrom(
+            snapped, l2Plan.snapshot().columnRanges(), snapId, budgetSession, RoadPreviewCancellationToken.none());
+        var genEval = com.plot.plugin.road.terrain.snapshot.RoadTerrainSnapshotReadiness
+            .evaluateAndCreateGenerationSampler(l1Out, l2Out, frozenCoords, budgetSession, RoadPreviewCancellationToken.none(), prodCtx);
+        assertTrue(genEval.isGenerationReady(), idTag + " L1+L2 must reach GENERATION_READY: " + genEval.detail());
+
+        // 阶段 4: 使用严格完整两级快照生成，验证 0-diff
+        RoadNetworkGenerator snapGen = new RoadNetworkGenerator(
+            new RoadGenerator(config, frozenCoords, BlockProjectionHandler.getInstance()));
+        RoadNetworkGenerator.PreviewResult snapResult =
+            snapGen.generatePreview(materialized.snapshot(), genEval.validatedSampler());
+        assertEquals(List.of(),
+            GenerationResultDigest.capture(snapResult).diff(GenerationResultDigest.capture(syncResult), 20),
+            idTag + " strict production-order L1->Prepare->L2 generation must match sync with 0 diffs");
+        return snapResult;
+    }
+
     private static void verifyScenario(
             String scenarioId,
             RoadNetwork network,

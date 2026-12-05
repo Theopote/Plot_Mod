@@ -3,11 +3,11 @@ package com.plot.plugin.road.terrain.snapshot;
 import java.util.Objects;
 
 /**
- * Phase 2.6.4.2B.1-Final (B.1-07 / TSF04 / TSF06): 不可变地形快照统一请求内存软/硬预算与显式捕获结果契约。
+ * Phase 2.6.4.2B.2 (B.1-07 / TSF04 / TSF06 / B2-06): 不可变地形快照统一请求内存软/硬预算与线程安全所有权会话。
  * <p>
- * 默认软预算 64 MiB、硬预算 128 MiB。同一预览请求的 Level-1、Level-2、采集计划与临时集合共享一份
- * {@link RequestBudgetSession}；任意环节估算峰值超出硬预算时立即终止并返回显式
- * {@link CaptureStatus#BUDGET_EXCEEDED}（{@code snapshot == null}），严禁静默截断。
+ * B2-06: {@link RequestBudgetSession} 采用内部锁保证后台规划线程与世界采集线程交接时的线程安全，
+ * 并分别追踪存活的 L1 计划、L1 Builder、L1 快照、L2 计划、L2 Builder、L2 快照与指纹临时内存，
+ * 确保对象仍存活期间不提前释放其预算占用。
  */
 public record RoadTerrainMemoryBudget(long softBudgetBytes, long hardBudgetBytes) {
 
@@ -30,13 +30,18 @@ public record RoadTerrainMemoryBudget(long softBudgetBytes, long hardBudgetBytes
     }
 
     /**
-     * TSF06: 统一请求级内存预算会话，追踪：
-     * {@code M_peak = max(M_column + M_volume + M_plan_and_temp)}。
+     * TSF06 / B2-06: 线程安全统一请求级内存预算会话，追踪所有存活对象的实时总占用与历史峰值。
      */
     public static final class RequestBudgetSession {
+        private final Object lock = new Object();
         private final RoadTerrainMemoryBudget budget;
+        private long l1PlanBytes;
+        private long l1BuilderBytes;
         private long columnSnapshotBytes;
+        private long l2PlanBytes;
+        private long l2BuilderBytes;
         private long volumeSnapshotBytes;
+        private long fingerprintTempBytes;
         private long activePlanTempBytes;
         private long peakEstimatedBytes;
         private long budgetCheckNanos;
@@ -51,97 +56,181 @@ public record RoadTerrainMemoryBudget(long softBudgetBytes, long hardBudgetBytes
         }
 
         public long columnSnapshotBytes() {
-            return columnSnapshotBytes;
+            synchronized (lock) {
+                return columnSnapshotBytes;
+            }
         }
 
         public long volumeSnapshotBytes() {
-            return volumeSnapshotBytes;
+            synchronized (lock) {
+                return volumeSnapshotBytes;
+            }
+        }
+
+        public long l1PlanBytes() {
+            synchronized (lock) {
+                return l1PlanBytes;
+            }
+        }
+
+        public long l2PlanBytes() {
+            synchronized (lock) {
+                return l2PlanBytes;
+            }
         }
 
         public long activePlanTempBytes() {
-            return activePlanTempBytes;
+            synchronized (lock) {
+                return activePlanTempBytes + l1PlanBytes + l2PlanBytes + l1BuilderBytes + l2BuilderBytes + fingerprintTempBytes;
+            }
         }
 
         public long currentEstimatedBytes() {
-            return columnSnapshotBytes + volumeSnapshotBytes + activePlanTempBytes;
+            synchronized (lock) {
+                return sumLocked();
+            }
         }
 
         public long peakEstimatedBytes() {
-            return peakEstimatedBytes;
+            synchronized (lock) {
+                return peakEstimatedBytes;
+            }
         }
 
         public long budgetCheckNanos() {
-            return budgetCheckNanos;
+            synchronized (lock) {
+                return budgetCheckNanos;
+            }
         }
 
         public boolean isHardBudgetExceeded() {
-            return hardBudgetExceeded;
+            synchronized (lock) {
+                return hardBudgetExceeded;
+            }
         }
 
         public BudgetStatus currentBudgetStatus() {
-            return budget.evaluate(peakEstimatedBytes);
+            synchronized (lock) {
+                return budget.evaluate(peakEstimatedBytes);
+            }
         }
 
-        /** 规划过程中动态更新临时计划内存占用并校验硬预算。返回 {@code false} 表示超限，必须立即终止。 */
+        /** B2-06: 更新 L1 存活计划占用（仅在 L1 捕获结束并丢弃计划引用后才可归零）。 */
+        public boolean updateL1PlanBytes(long bytes) {
+            return updateLocked(() -> this.l1PlanBytes = Math.max(0L, bytes));
+        }
+
+        public void releaseL1PlanBytes() {
+            synchronized (lock) {
+                this.l1PlanBytes = 0L;
+            }
+        }
+
+        /** B2-06: 更新 L1 采集 Builder 占用。 */
+        public boolean updateL1BuilderBytes(long bytes) {
+            return updateLocked(() -> this.l1BuilderBytes = Math.max(0L, bytes));
+        }
+
+        /** B2-06: 将 L1 Builder 所有权零拷贝转移为不可变 L1 快照（不重复计费，不提前释放）。 */
+        public boolean promoteL1BuilderToSnapshot(long snapshotBytes) {
+            return updateLocked(() -> {
+                this.l1BuilderBytes = 0L;
+                this.columnSnapshotBytes = Math.max(0L, snapshotBytes);
+            });
+        }
+
+        /** B2-06: 更新 L2 存活计划占用。 */
+        public boolean updateL2PlanBytes(long bytes) {
+            return updateLocked(() -> this.l2PlanBytes = Math.max(0L, bytes));
+        }
+
+        public void releaseL2PlanBytes() {
+            synchronized (lock) {
+                this.l2PlanBytes = 0L;
+            }
+        }
+
+        /** B2-06: 更新 L2 采集 Builder 占用。 */
+        public boolean updateL2BuilderBytes(long bytes) {
+            return updateLocked(() -> this.l2BuilderBytes = Math.max(0L, bytes));
+        }
+
+        /** B2-06: 将 L2 Builder 所有权零拷贝转移为不可变 L2 快照。 */
+        public boolean promoteL2BuilderToSnapshot(long snapshotBytes) {
+            return updateLocked(() -> {
+                this.l2BuilderBytes = 0L;
+                this.volumeSnapshotBytes = Math.max(0L, snapshotBytes);
+            });
+        }
+
+        /** B2-06: 更新指纹计算临时缓冲区占用。 */
+        public boolean updateFingerprintTempBytes(long bytes) {
+            return updateLocked(() -> this.fingerprintTempBytes = Math.max(0L, bytes));
+        }
+
+        public void releaseFingerprintTempBytes() {
+            synchronized (lock) {
+                this.fingerprintTempBytes = 0L;
+            }
+        }
+
+        /** 取消或失效时释放全部未完成临时结构与快照占用（保留 peakEstimatedBytes 供诊断）。 */
+        public void releaseAllLiveBytes() {
+            synchronized (lock) {
+                this.l1PlanBytes = 0L;
+                this.l1BuilderBytes = 0L;
+                this.columnSnapshotBytes = 0L;
+                this.l2PlanBytes = 0L;
+                this.l2BuilderBytes = 0L;
+                this.volumeSnapshotBytes = 0L;
+                this.fingerprintTempBytes = 0L;
+                this.activePlanTempBytes = 0L;
+            }
+        }
+
+        /** 兼容旧调用：动态更新规划期临时占用并校验硬预算。 */
         public boolean updatePlanTempBytes(long tempBytes) {
-            long t0 = System.nanoTime();
-            try {
-                this.activePlanTempBytes = Math.max(0L, tempBytes);
-                long current = currentEstimatedBytes();
-                if (current > peakEstimatedBytes) {
-                    peakEstimatedBytes = current;
-                }
-                if (budget.exceedsHardBudget(current)) {
-                    hardBudgetExceeded = true;
-                    return false;
-                }
-                return true;
-            } finally {
-                budgetCheckNanos += (System.nanoTime() - t0);
-            }
+            return updateLocked(() -> this.activePlanTempBytes = Math.max(0L, tempBytes));
         }
 
-        /** 规划临时结构释放后归零（不影响已记录的 {@link #peakEstimatedBytes()}）。 */
         public void releasePlanTempBytes() {
-            this.activePlanTempBytes = 0L;
+            synchronized (lock) {
+                this.activePlanTempBytes = 0L;
+            }
         }
 
-        /** 捕获 Level-1 快照过程中动态更新列快照占用并校验统一硬预算。 */
         public boolean updateColumnSnapshotBytes(long bytes) {
+            return updateLocked(() -> this.columnSnapshotBytes = Math.max(0L, bytes));
+        }
+
+        public boolean updateVolumeSnapshotBytes(long bytes) {
+            return updateLocked(() -> this.volumeSnapshotBytes = Math.max(0L, bytes));
+        }
+
+        private boolean updateLocked(Runnable mutator) {
             long t0 = System.nanoTime();
-            try {
-                this.columnSnapshotBytes = Math.max(0L, bytes);
-                long current = currentEstimatedBytes();
-                if (current > peakEstimatedBytes) {
-                    peakEstimatedBytes = current;
+            synchronized (lock) {
+                try {
+                    mutator.run();
+                    long current = sumLocked();
+                    if (current > peakEstimatedBytes) {
+                        peakEstimatedBytes = current;
+                    }
+                    if (budget.exceedsHardBudget(current)) {
+                        hardBudgetExceeded = true;
+                        return false;
+                    }
+                    return true;
+                } finally {
+                    budgetCheckNanos += (System.nanoTime() - t0);
                 }
-                if (budget.exceedsHardBudget(current)) {
-                    hardBudgetExceeded = true;
-                    return false;
-                }
-                return true;
-            } finally {
-                budgetCheckNanos += (System.nanoTime() - t0);
             }
         }
 
-        /** 捕获 Level-2 快照过程中动态更新体素快照占用并校验统一硬预算（叠加 Level-1）。 */
-        public boolean updateVolumeSnapshotBytes(long bytes) {
-            long t0 = System.nanoTime();
-            try {
-                this.volumeSnapshotBytes = Math.max(0L, bytes);
-                long current = currentEstimatedBytes();
-                if (current > peakEstimatedBytes) {
-                    peakEstimatedBytes = current;
-                }
-                if (budget.exceedsHardBudget(current)) {
-                    hardBudgetExceeded = true;
-                    return false;
-                }
-                return true;
-            } finally {
-                budgetCheckNanos += (System.nanoTime() - t0);
-            }
+        private long sumLocked() {
+            return l1PlanBytes + l1BuilderBytes + columnSnapshotBytes
+                + l2PlanBytes + l2BuilderBytes + volumeSnapshotBytes
+                + fingerprintTempBytes + activePlanTempBytes;
         }
     }
 
@@ -177,10 +266,6 @@ public record RoadTerrainMemoryBudget(long softBudgetBytes, long hardBudgetBytes
             return isCaptureFinished() && coverageComplete;
         }
 
-        /**
-         * 兼容旧调用点：等价于 {@link #isCaptureFinished()}。
-         * 调度层判断是否允许进入后台道路生成必须使用 {@link RoadTerrainSnapshotReadiness#evaluate}。
-         */
         public boolean isComplete() {
             return isCaptureFinished();
         }
