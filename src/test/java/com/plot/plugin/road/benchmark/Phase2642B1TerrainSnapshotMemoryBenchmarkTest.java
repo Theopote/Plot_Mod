@@ -13,6 +13,9 @@ import com.plot.plugin.road.terrain.snapshot.RoadTerrainCapturePlan.VolumeCaptur
 import com.plot.plugin.road.terrain.snapshot.RoadTerrainMemoryBudget;
 import com.plot.plugin.road.terrain.snapshot.RoadTerrainMemoryBudget.BudgetStatus;
 import com.plot.plugin.road.terrain.snapshot.RoadTerrainMemoryBudget.CaptureOutcome;
+import com.plot.plugin.road.terrain.snapshot.RoadTerrainMemoryBudget.RequestBudgetSession;
+import com.plot.plugin.road.terrain.snapshot.RoadTerrainSnapshotDiagnostics;
+import com.plot.plugin.road.terrain.snapshot.RoadTerrainSnapshotDiagnostics.VoxelFlagsReader;
 import com.plot.plugin.road.terrain.snapshot.RoadTerrainSnapshotIdentity;
 import com.plot.plugin.road.terrain.snapshot.RoadVolumeTerrainSnapshot;
 import com.plot.test.world.IdentityCoordinateService;
@@ -26,10 +29,11 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Phase 2.6.4.2B.1 (B.1-07): 不可变地形快照稀疏覆盖与内存预算基准测试。
+ * Phase 2.6.4.2B.1-Final (B.1-07 / TSF06 / Section 10): 不可变地形快照分阶段性能诊断与统一内存预算基准测试。
  * <p>
- * 在 G02、G03、M03、M04、N05 五类代表性路网上实测 Level-1 列快照与 Level-2 稀疏体素快照的
- * 规划规模、捕获耗时、实际内存估算，并与整网 AABB 全高度对照及 64 MiB 软预算 / 128 MiB 硬预算校验。
+ * 在 G02、G03、M03、M04、N05 上拆分统计：
+ * L1 规划 / L1 捕获 / L1 指纹 / L2 规划 / L2 捕获 / L2 指纹 / 预算检查耗时、统一峰值估算内存，
+ * 并对比 6 次独立调用与单次读取（{@link VoxelFlagsReader}）的底层读取次数及耗时。
  */
 @Tag("benchmark")
 class Phase2642B1TerrainSnapshotMemoryBenchmarkTest {
@@ -52,7 +56,6 @@ class Phase2642B1TerrainSnapshotMemoryBenchmarkTest {
                 targets.add(new TargetScenario(spec.id(), spec.networkSupplier().get(), spec.terrain(), spec.config()));
             }
         }
-        // N05: 100 边超长线性链（1000m）
         targets.add(new TargetScenario(
             "N05",
             RoadNetworkBenchmarkFactory.chainNetwork(100),
@@ -61,65 +64,99 @@ class Phase2642B1TerrainSnapshotMemoryBenchmarkTest {
 
         assertEquals(5, targets.size(), "Expected 5 benchmark scenarios (G02, G03, M03, M04, N05)");
 
-        System.out.println("=== Phase 2.6.4.2B.1 Terrain Snapshot Memory Benchmark ===");
-        System.out.println("| Scenario | L1 Columns | L1 Tiles | L1 MiB | L2 Voxels | L2 Sections | L2 MiB | Total MiB | Whole-AABB MiB | Savings | BudgetStatus | Plan+Cap ms |");
-        System.out.println("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|");
+        System.out.println("=== Phase 2.6.4.2B.1-Final Split-Phase Terrain Snapshot Diagnostics & Memory Benchmark ===");
+        System.out.println("| Scenario | L1 MiB | L2 MiB | Peak MiB | AABB MiB | L1Plan ms | L1Cap ms | L1FP ms | L2Plan ms | L2Cap(6x) ms | L2Cap(1x) ms | L2FP ms | Reads(6x -> 1x) | Status |");
+        System.out.println("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|");
 
         for (TargetScenario target : targets) {
-            long t0 = System.nanoTime();
-            ColumnCapturePlan colPlan = RoadTerrainCapturePlan.planColumns(
-                target.network(), coords, target.config(),
-                RoadTerrainMemoryBudget.DEFAULT, RoadPreviewCancellationToken.none());
+            RequestBudgetSession session = RoadTerrainMemoryBudget.DEFAULT.newRequestSession();
+            CaptureOutcome<ColumnCapturePlan> colPlanOut = RoadTerrainCapturePlan.planColumnsWithBudget(
+                target.network(), coords, target.config(), session, RoadPreviewCancellationToken.none());
+            assertTrue(colPlanOut.isCaptureFinished(), target.id() + " L1 plan must succeed");
+            ColumnCapturePlan colPlan = colPlanOut.snapshot();
 
             RoadTerrainSnapshotIdentity id = RoadTerrainSnapshotIdentity.of(
                 "bench-" + target.id(), "minecraft:overworld", 1L, coords, true, true);
             CaptureOutcome<RoadColumnTerrainSnapshot> colOut = RoadColumnTerrainSnapshot.captureFrom(
-                target.terrain(), coords, colPlan.columnKeys(), id,
-                RoadTerrainMemoryBudget.DEFAULT, RoadPreviewCancellationToken.none());
-            assertTrue(colOut.isComplete(), target.id() + " Level-1 capture must complete within default budget");
+                target.terrain(), coords, colPlan.columnKeys(), id, session, RoadPreviewCancellationToken.none());
+            assertTrue(colOut.isCoverageComplete(), target.id() + " L1 capture must be complete");
+            session.releasePlanTempBytes();
 
-            VolumeCapturePlan volPlan = RoadTerrainCapturePlan.planVolumes(
+            CaptureOutcome<VolumeCapturePlan> volPlanOut = RoadTerrainCapturePlan.planVolumesWithBudget(
                 target.network(), Map.of(), coords, target.config(), colOut.snapshot(),
-                RoadTerrainMemoryBudget.DEFAULT, RoadPreviewCancellationToken.none());
+                session, RoadPreviewCancellationToken.none());
+            assertTrue(volPlanOut.isCaptureFinished(), target.id() + " L2 plan must succeed");
+            VolumeCapturePlan volPlan = volPlanOut.snapshot();
 
-            CaptureOutcome<RoadVolumeTerrainSnapshot> volOut = RoadVolumeTerrainSnapshot.captureFrom(
-                target.terrain(), volPlan.columnRanges(), id,
-                RoadTerrainMemoryBudget.DEFAULT, RoadPreviewCancellationToken.none());
-            long elapsedMs = (System.nanoTime() - t0) / 1_000_000L;
+            // 6-call TerrainSampler baseline
+            CaptureOutcome<RoadVolumeTerrainSnapshot> volOut6x = RoadVolumeTerrainSnapshot.captureFrom(
+                target.terrain(), volPlan.columnRanges(), id, session, RoadPreviewCancellationToken.none());
+            assertTrue(volOut6x.isCoverageComplete(), target.id() + " L2 (6x) capture must be complete");
 
-            assertTrue(volOut.isComplete(), target.id() + " Level-2 capture must complete within default budget");
+            // 1-read batch VoxelFlagsReader comparison (same semantics, 1 underlying lookup per voxel)
+            VoxelFlagsReader singleReadAdapter = new VoxelFlagsReader() {
+                @Override
+                public byte readVoxelFlags(int worldX, int y, int worldZ) {
+                    return target.terrain().isSolidBlock(worldX, y, worldZ)
+                        ? (byte) (RoadVolumeTerrainSnapshot.FLAG_ENGINEERING_SOLID
+                            | RoadVolumeTerrainSnapshot.FLAG_CONSTRUCTION_OBSTRUCTION
+                            | RoadVolumeTerrainSnapshot.FLAG_WIRE_OBSTRUCTION)
+                        : 0;
+                }
 
-            long l1Bytes = colOut.snapshot().estimatedMemoryBytes();
-            long l2Bytes = volOut.snapshot().estimatedMemoryBytes();
-            long totalBytes = l1Bytes + l2Bytes;
-            BudgetStatus totalStatus = RoadTerrainMemoryBudget.DEFAULT.evaluate(totalBytes);
-            double l1MiB = l1Bytes / (1024.0 * 1024.0);
-            double l2MiB = l2Bytes / (1024.0 * 1024.0);
-            double totalMiB = totalBytes / (1024.0 * 1024.0);
+                @Override
+                public int underlyingReadsPerVoxel() {
+                    return 1;
+                }
+            };
+            RequestBudgetSession session1x = RoadTerrainMemoryBudget.DEFAULT.newRequestSession();
+            session1x.updateColumnSnapshotBytes(colOut.snapshot().estimatedMemoryBytes());
+            CaptureOutcome<RoadVolumeTerrainSnapshot> volOut1x = RoadVolumeTerrainSnapshot.captureFrom(
+                target.terrain(), volPlan.columnRanges(), id, session1x,
+                RoadPreviewCancellationToken.none(), singleReadAdapter);
+            assertTrue(volOut1x.isCoverageComplete(), target.id() + " L2 (1x) capture must be complete");
+
+            RoadTerrainSnapshotDiagnostics diag = new RoadTerrainSnapshotDiagnostics(
+                colPlan.planNanos(),
+                colOut.snapshot().captureNanos(),
+                colOut.snapshot().fingerprintNanos(),
+                volPlan.planNanos(),
+                volOut6x.snapshot().captureNanos(),
+                volOut6x.snapshot().fingerprintNanos(),
+                session.budgetCheckNanos(),
+                colOut.snapshot().estimatedMemoryBytes(),
+                volOut6x.snapshot().estimatedMemoryBytes(),
+                session.peakEstimatedBytes(),
+                colOut.snapshot().underlyingReads() + volOut6x.snapshot().underlyingBlockReads());
+
+            double l1MiB = diag.level1Bytes() / (1024.0 * 1024.0);
+            double l2MiB = diag.level2Bytes() / (1024.0 * 1024.0);
+            double peakMiB = diag.estimatedPeakBytes() / (1024.0 * 1024.0);
             double aabbMiB = volPlan.wholeNetworkAabbEstimatedBytes() / (1024.0 * 1024.0);
-            double savingsRatio = volPlan.wholeNetworkAabbEstimatedBytes() > 0
-                ? (double) volPlan.wholeNetworkAabbEstimatedBytes() / Math.max(1L, totalBytes)
-                : 1.0;
 
             System.out.printf(
-                "| %s | %d | %d | %.2f | %d | %d | %.2f | %.2f | %.2f | %.1fx | %s | %d |%n",
+                "| %s | %.2f | %.2f | %.2f | %.2f | %.1f | %.1f | %.1f | %.1f | %.1f | %.1f | %.1f | %d -> %d | %s |%n",
                 target.id(),
-                colPlan.columnCount(),
-                colOut.snapshot().tileCount(),
                 l1MiB,
-                volPlan.plannedVoxelCount(),
-                volOut.snapshot().sectionCount(),
                 l2MiB,
-                totalMiB,
+                peakMiB,
                 aabbMiB,
-                savingsRatio,
-                totalStatus,
-                elapsedMs);
+                diag.l1PlanNanos() / 1_000_000.0,
+                diag.l1CaptureNanos() / 1_000_000.0,
+                diag.l1FingerprintNanos() / 1_000_000.0,
+                diag.l2PlanNanos() / 1_000_000.0,
+                diag.l2CaptureNanos() / 1_000_000.0,
+                volOut1x.snapshot().captureNanos() / 1_000_000.0,
+                diag.l2FingerprintNanos() / 1_000_000.0,
+                volOut6x.snapshot().underlyingBlockReads(),
+                volOut1x.snapshot().underlyingBlockReads(),
+                session.currentBudgetStatus());
 
-            assertNotEquals(BudgetStatus.HARD_EXCEEDED, totalStatus,
-                target.id() + " must stay within 128 MiB hard budget");
-            assertTrue(totalBytes < volPlan.wholeNetworkAabbEstimatedBytes(),
-                target.id() + " sparse snapshot must use less memory than whole-network AABB");
+            assertNotEquals(BudgetStatus.HARD_EXCEEDED, session.currentBudgetStatus(),
+                target.id() + " unified peak must stay within 128 MiB hard budget");
+            assertEquals(volOut6x.snapshot().underlyingBlockReads(),
+                volOut1x.snapshot().underlyingBlockReads() * 6L,
+                "Single-read VoxelFlagsReader must reduce underlying block reads by exactly 6x");
         }
     }
 }

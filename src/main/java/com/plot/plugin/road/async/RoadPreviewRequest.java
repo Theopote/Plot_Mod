@@ -121,6 +121,38 @@ public final class RoadPreviewRequest {
     private record FrozenCoordinateResult(ICoordinateService service, boolean backgroundEligible) { }
 
     /**
+     * TSF08: 判断坐标服务是否已验证为严格不可变/无状态冻结实现，允许进入后台线程。
+     * 严禁实时 {@code CoordinateTransformer} 或任意未知可变实现直接进入后台。
+     */
+    public static boolean isVerifiedFrozenCoordinateService(ICoordinateService service) {
+        if (service == null) {
+            return false;
+        }
+        if (service instanceof SnapshotCoordinateService) {
+            return true;
+        }
+        return "com.plot.test.world.IdentityCoordinateService".equals(service.getClass().getName());
+    }
+
+    /**
+     * TSF08: 尝试复用既有严格冻结逻辑冻结坐标服务；若无法冻结为不可变实现则立即抛异常。
+     */
+    public static ICoordinateService requireFrozenCoordinateService(ICoordinateService source) {
+        Objects.requireNonNull(source, "coordinateService");
+        if (isVerifiedFrozenCoordinateService(source)) {
+            return source;
+        }
+        WorldProjectionSnapshot captured = source.captureProjection();
+        FrozenCoordinateResult frozen = freezeCoordinatesStrict(source, captured);
+        if (!frozen.backgroundEligible() || !isVerifiedFrozenCoordinateService(frozen.service())) {
+            throw new IllegalArgumentException(
+                "Coordinate service is not frozen and cannot be used in SnapshotTerrainSampler: "
+                    + source.getClass().getName());
+        }
+        return frozen.service();
+    }
+
+    /**
      * APB02: 严格冻结坐标投影。仅允许 {@link SnapshotCoordinateService} 或显式无状态只读测试坐标服务进入后台；
      * 无法冻结的实时 {@code CoordinateTransformer} 绝不标记为 {@code backgroundEligible}。
      */

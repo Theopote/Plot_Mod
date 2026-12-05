@@ -4,6 +4,7 @@ import com.plot.api.geometry.Vec2d;
 import com.plot.api.world.ICoordinateService;
 import com.plot.core.geometry.WorldCoordinateUtils;
 import com.plot.core.terrain.TerrainSampler;
+import com.plot.plugin.road.async.RoadPreviewRequest;
 import com.plot.plugin.road.terrain.snapshot.IncompleteTerrainSnapshotException.QueryKind;
 import com.plot.plugin.road.terrain.snapshot.IncompleteTerrainSnapshotException.Reason;
 import com.plot.plugin.road.terrain.snapshot.RoadColumnTerrainSnapshot.ColumnState;
@@ -14,15 +15,16 @@ import java.util.Objects;
 import java.util.OptionalInt;
 
 /**
- * Phase 2.6.4.2B.1 (B.1-04): 严格不可变快照地形采样器。
+ * Phase 2.6.4.2B.1-Final (B.1-04 / TSF01 / TSF02 / TSF08): 严格不可变快照地形采样器。
  * <p>
- * 仅从冻结的 {@link ICoordinateService}、{@link RoadColumnTerrainSnapshot}（Level-1）与可选的
- * {@link RoadVolumeTerrainSnapshot}（Level-2）回答所有 {@link TerrainSampler} 查询：
  * <ul>
- *   <li>零实时 {@code World} / {@code MinecraftTerrainSampler} / {@code PrefetchedGroundTerrainSampler} 回退；</li>
- *   <li>命中未捕获列、未捕获 3D 体素、Y 越界、缺少 Level-2 快照或快照已失效时，立刻抛出
- *       {@link IncompleteTerrainSnapshotException}（fail-closed）；</li>
- *   <li>仅当快照未失效且底层身份满足完整 + 可信条件时返回非空 {@link #incrementalCacheTerrainIdentity()}。</li>
+ *   <li>TSF08: 构造器强制校验 {@link RoadPreviewRequest#isVerifiedFrozenCoordinateService}，
+ *       拒绝任何实时可变 {@code CoordinateTransformer}。</li>
+ *   <li>TSF02: 两级快照同时传入时，强制校验世界高度上下界与共同采集上下文
+ *       （{@code worldSessionKey / dimensionId / terrainEpoch / projectionFingerprint / semanticVersion}）。</li>
+ *   <li>TSF01: {@link #isChunkLoaded} 对未加载区块返回 {@code false}；其他所有一/二级地形查询命中
+ *       {@code UNLOADED_CHUNK} 时一律抛出 {@link IncompleteTerrainSnapshotException}（{@code Reason.UNLOADED_CHUNK}），
+ *       绝不把未知地形伪装成海平面、已知空气或无障碍物。</li>
  * </ul>
  */
 public final class SnapshotTerrainSampler implements TerrainSampler {
@@ -36,17 +38,29 @@ public final class SnapshotTerrainSampler implements TerrainSampler {
             ICoordinateService frozenCoordinates,
             RoadColumnTerrainSnapshot columnSnapshot,
             RoadVolumeTerrainSnapshot volumeSnapshot) {
+        if (!RoadPreviewRequest.isVerifiedFrozenCoordinateService(frozenCoordinates)) {
+            throw new IllegalArgumentException(
+                "TSF08: SnapshotTerrainSampler requires a verified frozen ICoordinateService "
+                    + "(SnapshotCoordinateService or IdentityCoordinateService), got: "
+                    + (frozenCoordinates == null ? "null" : frozenCoordinates.getClass().getName()));
+        }
         this.frozenCoordinates = frozenCoordinates;
         this.columnSnapshot = Objects.requireNonNull(columnSnapshot, "columnSnapshot");
         this.volumeSnapshot = volumeSnapshot;
-        if (volumeSnapshot != null
-                && (volumeSnapshot.worldBottomY() != columnSnapshot.worldBottomY()
-                    || volumeSnapshot.worldTopExclusiveY() != columnSnapshot.worldTopExclusiveY())) {
-            throw new IllegalArgumentException(
-                "Column and volume snapshot world Y bounds mismatch: column=["
-                    + columnSnapshot.worldBottomY() + "," + columnSnapshot.worldTopExclusiveY()
-                    + ") vs volume=["
-                    + volumeSnapshot.worldBottomY() + "," + volumeSnapshot.worldTopExclusiveY() + ")");
+        if (volumeSnapshot != null) {
+            if (volumeSnapshot.worldBottomY() != columnSnapshot.worldBottomY()
+                    || volumeSnapshot.worldTopExclusiveY() != columnSnapshot.worldTopExclusiveY()) {
+                throw new IllegalArgumentException(
+                    "TSF02: Column and volume snapshot world Y bounds mismatch: column=["
+                        + columnSnapshot.worldBottomY() + "," + columnSnapshot.worldTopExclusiveY()
+                        + ") vs volume=["
+                        + volumeSnapshot.worldBottomY() + "," + volumeSnapshot.worldTopExclusiveY() + ")");
+            }
+            if (!columnSnapshot.identity().hasSameCaptureContext(volumeSnapshot.identity())) {
+                throw new IllegalArgumentException(
+                    "TSF02: Column and volume snapshots do not share the same capture context: column="
+                        + columnSnapshot.identity() + " vs volume=" + volumeSnapshot.identity());
+            }
         }
     }
 
@@ -120,7 +134,7 @@ public final class SnapshotTerrainSampler implements TerrainSampler {
             return DEFAULT_SEA_LEVEL;
         }
         BlockPos col = WorldCoordinateUtils.canvasToBlockXZ(planPoint, frozenCoordinates);
-        ColumnState state = requireCapturedColumn(QueryKind.SURFACE_Y, col.getX(), col.getZ());
+        ColumnState state = requireLoadedColumn(QueryKind.SURFACE_Y, col.getX(), col.getZ());
         if (state == ColumnState.KNOWN_GROUND) {
             return columnSnapshot.groundSurfaceY(col.getX(), col.getZ()).orElse(DEFAULT_SEA_LEVEL);
         }
@@ -134,7 +148,7 @@ public final class SnapshotTerrainSampler implements TerrainSampler {
             return OptionalInt.empty();
         }
         BlockPos col = WorldCoordinateUtils.canvasToBlockXZ(planPoint, frozenCoordinates);
-        ColumnState state = requireCapturedColumn(QueryKind.LOADED_SURFACE_Y, col.getX(), col.getZ());
+        ColumnState state = requireLoadedColumn(QueryKind.LOADED_SURFACE_Y, col.getX(), col.getZ());
         if (state == ColumnState.KNOWN_GROUND) {
             return columnSnapshot.groundSurfaceY(col.getX(), col.getZ());
         }
@@ -148,7 +162,7 @@ public final class SnapshotTerrainSampler implements TerrainSampler {
             return OptionalInt.empty();
         }
         BlockPos col = WorldCoordinateUtils.canvasToBlockXZ(planPoint, frozenCoordinates);
-        requireCapturedColumn(QueryKind.WATER_SURFACE, col.getX(), col.getZ());
+        requireLoadedColumn(QueryKind.WATER_SURFACE, col.getX(), col.getZ());
         return columnSnapshot.exposedWaterSurfaceY(col.getX(), col.getZ());
     }
 
@@ -159,7 +173,7 @@ public final class SnapshotTerrainSampler implements TerrainSampler {
             return DEFAULT_SEA_LEVEL;
         }
         BlockPos col = WorldCoordinateUtils.canvasToBlockXZ(planPoint, frozenCoordinates);
-        requireCapturedColumn(QueryKind.COLUMN_TOP_Y, col.getX(), col.getZ());
+        requireLoadedColumn(QueryKind.COLUMN_TOP_Y, col.getX(), col.getZ());
         return columnSnapshot.columnTopY(col.getX(), col.getZ());
     }
 
@@ -227,7 +241,9 @@ public final class SnapshotTerrainSampler implements TerrainSampler {
         VoxelCoverageState coverage = volumeSnapshot.coverageState(worldX, y, worldZ);
         return switch (coverage) {
             case CAPTURED -> volumeSnapshot.hasFlag(worldX, y, worldZ, flagMask);
-            case UNLOADED_CHUNK -> false;
+            case UNLOADED_CHUNK -> throw new IncompleteTerrainSnapshotException(
+                kind, Reason.UNLOADED_CHUNK, worldX, y, worldZ,
+                "TSF01: Chunk is unloaded; unknown 3D voxel must not be disguised as air/obstacle-free");
             case OUT_OF_RANGE -> throw new IncompleteTerrainSnapshotException(
                 kind, Reason.OUT_OF_RANGE, worldX, y, worldZ,
                 "Y outside snapshot world bounds [" + worldBottomY() + ", " + worldTopExclusiveY() + ")");
@@ -243,6 +259,16 @@ public final class SnapshotTerrainSampler implements TerrainSampler {
             throw new IncompleteTerrainSnapshotException(
                 kind, Reason.UNCAPTURED, worldX, 0, worldZ,
                 "Column was not included in Level-1 terrain snapshot");
+        }
+        return state;
+    }
+
+    private ColumnState requireLoadedColumn(QueryKind kind, int worldX, int worldZ) {
+        ColumnState state = requireCapturedColumn(kind, worldX, worldZ);
+        if (state == ColumnState.UNLOADED_CHUNK) {
+            throw new IncompleteTerrainSnapshotException(
+                kind, Reason.UNLOADED_CHUNK, worldX, 0, worldZ,
+                "TSF01: Chunk is unloaded; unknown column must not be disguised as sea level or known no-water");
         }
         return state;
     }

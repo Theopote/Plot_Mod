@@ -131,7 +131,7 @@ class Phase2642B1TerrainSnapshotFoundationsTest {
         assertEquals(ColumnState.KNOWN_NO_GROUND, colOut.snapshot().columnState(2, 0));
         assertEquals(ColumnState.UNLOADED_CHUNK, colOut.snapshot().columnState(3, 0));
 
-        for (int x = 0; x <= 3; x++) {
+        for (int x = 0; x <= 2; x++) {
             Vec2d p = new Vec2d(x, 0);
             assertEquals(source.isChunkLoaded(x, 0), snap.isChunkLoaded(x, 0), "isChunkLoaded x=" + x);
             assertEquals(source.isChunkLoaded(p), snap.isChunkLoaded(p), "isChunkLoaded(Vec2d) x=" + x);
@@ -140,6 +140,17 @@ class Phase2642B1TerrainSnapshotFoundationsTest {
             assertEquals(source.findExposedWaterSurface(p), snap.findExposedWaterSurface(p), "water x=" + x);
             assertEquals(source.sampleColumnTopY(p), snap.sampleColumnTopY(p), "columnTopY x=" + x);
         }
+        // TSF01: 未加载区块 (3, 0) 保留 isChunkLoaded == false，其他查询一律 fail-closed 抛 UNLOADED_CHUNK
+        assertFalse(snap.isChunkLoaded(3, 0));
+        assertFalse(snap.isChunkLoaded(new Vec2d(3, 0)));
+        assertEquals(Reason.UNLOADED_CHUNK,
+            assertThrows(IncompleteTerrainSnapshotException.class, () -> snap.sampleSurfaceY(new Vec2d(3, 0))).reason());
+        assertEquals(Reason.UNLOADED_CHUNK,
+            assertThrows(IncompleteTerrainSnapshotException.class, () -> snap.sampleLoadedSurfaceY(new Vec2d(3, 0))).reason());
+        assertEquals(Reason.UNLOADED_CHUNK,
+            assertThrows(IncompleteTerrainSnapshotException.class, () -> snap.findExposedWaterSurface(new Vec2d(3, 0))).reason());
+        assertEquals(Reason.UNLOADED_CHUNK,
+            assertThrows(IncompleteTerrainSnapshotException.class, () -> snap.sampleColumnTopY(new Vec2d(3, 0))).reason());
 
         // 横断面默认方法也走快照并等价（切向 (0,1) -> 法向 (-1,0)/(+1,0)，探测 (0,0)/(1,0)/(2,0)）
         assertEquals(
@@ -168,8 +179,17 @@ class Phase2642B1TerrainSnapshotFoundationsTest {
         // 已知空气（0, 65, 0）返回 false 且不抛异常
         assertFalse(snap.isSolidBlock(0, 65, 0));
         assertFalse(snap.isFluidBlock(0, 65, 0));
-        // 未加载区块（3, 64, 0）返回 false 且快照自动降级为 coverageComplete == false
-        assertFalse(snap.isSolidBlock(3, 64, 0));
+        // TSF01: 未加载区块（3, 64, 0）3D 查询一律抛 UNLOADED_CHUNK（绝不伪装成空气/无障碍），且快照降级为不完整
+        assertEquals(Reason.UNLOADED_CHUNK,
+            assertThrows(IncompleteTerrainSnapshotException.class, () -> snap.isSolidBlock(3, 64, 0)).reason());
+        assertEquals(Reason.UNLOADED_CHUNK,
+            assertThrows(IncompleteTerrainSnapshotException.class, () -> snap.isFluidBlock(3, 64, 0)).reason());
+        assertEquals(Reason.UNLOADED_CHUNK,
+            assertThrows(IncompleteTerrainSnapshotException.class, () -> snap.isGravityAffectedBlock(3, 64, 0)).reason());
+        assertEquals(Reason.UNLOADED_CHUNK,
+            assertThrows(IncompleteTerrainSnapshotException.class, () -> snap.isConstructionVolumeObstruction(3, 64, 0)).reason());
+        assertFalse(colOut.isCoverageComplete());
+        assertFalse(volOut.isCoverageComplete());
         assertFalse(colOut.snapshot().identity().coverageComplete());
         assertNull(snap.incrementalCacheTerrainIdentity(),
             "Snapshot containing unloaded chunks must never claim trusted incremental cache identity");
@@ -187,7 +207,7 @@ class Phase2642B1TerrainSnapshotFoundationsTest {
         source.setVoxel(0, 65, 0, false, false, false, false, false, false);
 
         RoadTerrainSnapshotIdentity id = RoadTerrainSnapshotIdentity.of(
-            "session-2", "minecraft:overworld", 7L, coords, true, true);
+            "session-2", "minecraft:overworld", 7L, coords, true, true).withIncrementalCacheOptIn(true);
         RoadColumnTerrainSnapshot colSnap = RoadColumnTerrainSnapshot.captureFrom(
             source, coords, Set.of(RoadColumnTerrainSnapshot.packColumn(0, 0)),
             id, RoadTerrainMemoryBudget.DEFAULT, RoadPreviewCancellationToken.none()).snapshot();
@@ -447,14 +467,19 @@ class Phase2642B1TerrainSnapshotFoundationsTest {
         SyntheticTerrain source = new SyntheticTerrain(coords, -64, 320);
         source.setColumn(0, 0, true, OptionalInt.of(64), OptionalInt.empty(), 64);
 
-        RoadTerrainSnapshotIdentity trustedComplete = RoadTerrainSnapshotIdentity.of(
+        RoadTerrainSnapshotIdentity defaultDisabled = RoadTerrainSnapshotIdentity.of(
             "world-A", "minecraft:overworld", 5L, coords, true, true);
+        // TSF03: 默认禁用增量缓存身份，除非显式 opt-in
+        assertNull(defaultDisabled.incrementalCacheTerrainIdentityOrNull(),
+            "TSF03: Incremental cache identity must be disabled by default until production invalidation gate is ready");
+
+        RoadTerrainSnapshotIdentity trustedComplete = defaultDisabled.withIncrementalCacheOptIn(true);
         RoadTerrainSnapshotIdentity incomplete = RoadTerrainSnapshotIdentity.of(
-            "world-A", "minecraft:overworld", 5L, coords, false, true);
+            "world-A", "minecraft:overworld", 5L, coords, false, true).withIncrementalCacheOptIn(true);
         RoadTerrainSnapshotIdentity untrusted = RoadTerrainSnapshotIdentity.of(
-            "world-A", "minecraft:overworld", 5L, coords, true, false);
+            "world-A", "minecraft:overworld", 5L, coords, true, false).withIncrementalCacheOptIn(true);
         RoadTerrainSnapshotIdentity blankSession = RoadTerrainSnapshotIdentity.of(
-            "   ", "minecraft:overworld", 5L, coords, true, true);
+            "   ", "minecraft:overworld", 5L, coords, true, true).withIncrementalCacheOptIn(true);
 
         assertNotNull(trustedComplete.incrementalCacheTerrainIdentityOrNull());
         assertNull(incomplete.incrementalCacheTerrainIdentityOrNull());
@@ -479,7 +504,7 @@ class Phase2642B1TerrainSnapshotFoundationsTest {
         // 不同投影指纹必须产生不同缓存身份
         ICoordinateService scaled = SnapshotCoordinateService.uniformScale(2.0);
         RoadTerrainSnapshotIdentity scaledId = RoadTerrainSnapshotIdentity.of(
-            "world-A", "minecraft:overworld", 5L, scaled, true, true);
+            "world-A", "minecraft:overworld", 5L, scaled, true, true).withIncrementalCacheOptIn(true);
         assertNotEquals(
             trustedComplete.incrementalCacheTerrainIdentityOrNull(),
             scaledId.incrementalCacheTerrainIdentityOrNull());

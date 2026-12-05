@@ -6,7 +6,11 @@ import com.plot.core.terrain.TerrainSampler;
 import com.plot.plugin.road.async.RoadPreviewCancellationToken;
 import com.plot.plugin.road.terrain.snapshot.RoadTerrainMemoryBudget.BudgetStatus;
 import com.plot.plugin.road.terrain.snapshot.RoadTerrainMemoryBudget.CaptureOutcome;
+import com.plot.plugin.road.terrain.snapshot.RoadTerrainMemoryBudget.RequestBudgetSession;
 
+import java.nio.ByteBuffer;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
@@ -16,17 +20,11 @@ import java.util.OptionalInt;
 import java.util.Set;
 
 /**
- * Phase 2.6.4.2B.1 (B.1-02): Level-1 不可变列级地形快照。
+ * Phase 2.6.4.2B.1-Final (B.1-02 / TSF03 / TSF04 / TSF06): Level-1 不可变列级地形快照。
  * <p>
- * 按 16×16 区块瓦片（{@link ChunkColumnTile}）以原始数组紧凑存储走廊覆盖列的：
- * <ul>
- *   <li>工程地表高程（{@code sampleLoadedSurfaceY} / {@code sampleSurfaceY}）</li>
- *   <li>裸露水面高程（{@code findExposedWaterSurface}）</li>
- *   <li>列顶高程（{@code sampleColumnTopY}）</li>
- *   <li>显式覆盖与加载状态（{@link ColumnState}）：区分已知地面、已知无地面、未加载区块与未捕获</li>
- * </ul>
- * 本快照不持有任何实时 {@code World}、{@code TerrainSampler} 或可变缓存引用，构造后完全不可变，
- * 可安全跨越后台线程并发只读访问。
+ * 按 16×16 区块瓦片（{@link ChunkColumnTile}）以原始数组紧凑存储走廊覆盖列，
+ * 采用按排序区块键的确定性 SHA-256 内容指纹（覆盖完整坐标、状态、地表/水面/列顶与世界高度边界，
+ * 与输入遍历顺序无关）。
  */
 public final class RoadColumnTerrainSnapshot {
 
@@ -55,6 +53,9 @@ public final class RoadColumnTerrainSnapshot {
     private final int knownNoGroundCount;
     private final int unloadedColumnCount;
     private final long estimatedMemoryBytes;
+    private final long captureNanos;
+    private final long fingerprintNanos;
+    private final long underlyingReads;
 
     private RoadColumnTerrainSnapshot(
             int worldBottomY,
@@ -65,7 +66,10 @@ public final class RoadColumnTerrainSnapshot {
             int knownGroundCount,
             int knownNoGroundCount,
             int unloadedColumnCount,
-            long estimatedMemoryBytes) {
+            long estimatedMemoryBytes,
+            long captureNanos,
+            long fingerprintNanos,
+            long underlyingReads) {
         this.worldBottomY = worldBottomY;
         this.worldTopExclusiveY = worldTopExclusiveY;
         this.identity = Objects.requireNonNull(identity, "identity");
@@ -75,6 +79,9 @@ public final class RoadColumnTerrainSnapshot {
         this.knownNoGroundCount = knownNoGroundCount;
         this.unloadedColumnCount = unloadedColumnCount;
         this.estimatedMemoryBytes = estimatedMemoryBytes;
+        this.captureNanos = captureNanos;
+        this.fingerprintNanos = fingerprintNanos;
+        this.underlyingReads = underlyingReads;
     }
 
     public static long packColumn(int worldX, int worldZ) {
@@ -91,6 +98,14 @@ public final class RoadColumnTerrainSnapshot {
 
     public static long packChunk(int chunkX, int chunkZ) {
         return ((long) chunkX << 32) ^ (chunkZ & 0xffffffffL);
+    }
+
+    public static int unpackChunkX(long chunkKey) {
+        return (int) (chunkKey >> 32);
+    }
+
+    public static int unpackChunkZ(long chunkKey) {
+        return (int) chunkKey;
     }
 
     public int worldBottomY() {
@@ -129,6 +144,18 @@ public final class RoadColumnTerrainSnapshot {
         return estimatedMemoryBytes;
     }
 
+    public long captureNanos() {
+        return captureNanos;
+    }
+
+    public long fingerprintNanos() {
+        return fingerprintNanos;
+    }
+
+    public long underlyingReads() {
+        return underlyingReads;
+    }
+
     public boolean isCaptured(int worldX, int worldZ) {
         return columnState(worldX, worldZ) != ColumnState.UNCAPTURED;
     }
@@ -158,17 +185,13 @@ public final class RoadColumnTerrainSnapshot {
         return OptionalInt.empty();
     }
 
-    /**
-     * 仅对已捕获列返回 {@code sampleSurfaceY} 对应值（{@code KNOWN_NO_GROUND} 返回捕获时的回退高度，
-     * {@code UNLOADED_CHUNK} 返回 {@link TerrainSampler#DEFAULT_SEA_LEVEL}）。
-     */
+    /** 仅对已加载列返回 {@code sampleSurfaceY} 对应值。 */
     public int fallbackSurfaceY(int worldX, int worldZ) {
         ChunkColumnTile tile = tileAt(worldX, worldZ);
         if (tile == null) {
             return TerrainSampler.DEFAULT_SEA_LEVEL;
         }
-        int idx = localIndex(worldX, worldZ);
-        return tile.groundY[idx];
+        return tile.groundY[localIndex(worldX, worldZ)];
     }
 
     public OptionalInt exposedWaterSurfaceY(int worldX, int worldZ) {
@@ -192,11 +215,6 @@ public final class RoadColumnTerrainSnapshot {
         return tile.columnTopY[localIndex(worldX, worldZ)];
     }
 
-    /**
-     * 在主线程/安全调用点从实时 {@link TerrainSampler} 一次性捕获 Level-1 不可变列级快照。
-     * 超出硬预算时立即返回 {@link RoadTerrainMemoryBudget.CaptureStatus#BUDGET_EXCEEDED}，
-     * 绝不返回截断快照。
-     */
     public static CaptureOutcome<RoadColumnTerrainSnapshot> captureFrom(
             TerrainSampler source,
             ICoordinateService frozenCoordinates,
@@ -204,8 +222,26 @@ public final class RoadColumnTerrainSnapshot {
             RoadTerrainSnapshotIdentity baseIdentity,
             RoadTerrainMemoryBudget budget,
             RoadPreviewCancellationToken cancellationToken) {
-        Objects.requireNonNull(source, "source");
         RoadTerrainMemoryBudget effectiveBudget = budget != null ? budget : RoadTerrainMemoryBudget.DEFAULT;
+        return captureFrom(source, frozenCoordinates, worldColumnKeys, baseIdentity,
+            effectiveBudget.newRequestSession(), cancellationToken);
+    }
+
+    /**
+     * 在主线程/安全调用点从实时 {@link TerrainSampler} 一次性捕获 Level-1 不可变列级快照。
+     * 共享统一 {@link RequestBudgetSession}；超硬预算时返回显式 {@code BUDGET_EXCEEDED} 且不返回截断快照。
+     */
+    public static CaptureOutcome<RoadColumnTerrainSnapshot> captureFrom(
+            TerrainSampler source,
+            ICoordinateService frozenCoordinates,
+            Set<Long> worldColumnKeys,
+            RoadTerrainSnapshotIdentity baseIdentity,
+            RequestBudgetSession budgetSession,
+            RoadPreviewCancellationToken cancellationToken) {
+        Objects.requireNonNull(source, "source");
+        RequestBudgetSession session = budgetSession != null
+            ? budgetSession
+            : RoadTerrainMemoryBudget.DEFAULT.newRequestSession();
         RoadPreviewCancellationToken cancel = cancellationToken != null
             ? cancellationToken
             : RoadPreviewCancellationToken.none();
@@ -214,21 +250,38 @@ public final class RoadColumnTerrainSnapshot {
             : RoadTerrainSnapshotIdentity.untrusted(frozenCoordinates);
 
         if (cancel.isCancelled()) {
-            return CaptureOutcome.cancelled(0L, cancel.reason());
+            return CaptureOutcome.cancelled(session.currentEstimatedBytes(), cancel.reason());
         }
 
+        long tCaptureStart = System.nanoTime();
         int bottomY = source.worldBottomY();
         int topExclusiveY = source.worldTopExclusiveY();
+
+        if (!session.updateColumnSnapshotBytes(BASE_OBJECT_OVERHEAD_BYTES)) {
+            return CaptureOutcome.budgetExceeded(
+                session.currentEstimatedBytes(),
+                "Level-1 base overhead exceeded unified hard budget (" + session.currentEstimatedBytes()
+                    + " > " + session.budget().hardBudgetBytes() + " bytes)");
+        }
+
         if (worldColumnKeys == null || worldColumnKeys.isEmpty()) {
+            long captureNs = System.nanoTime() - tCaptureStart;
+            long tFp = System.nanoTime();
+            String fp = computeDeterministicFingerprint(bottomY, topExclusiveY, Map.of());
+            long fpNs = System.nanoTime() - tFp;
+            boolean complete = idBase.coverageComplete();
             RoadColumnTerrainSnapshot empty = new RoadColumnTerrainSnapshot(
                 bottomY,
                 topExclusiveY,
-                idBase.withContentFingerprint("col:empty"),
+                idBase.withCoverageComplete(complete).withContentFingerprint(fp),
                 Map.of(),
                 0, 0, 0, 0,
-                BASE_OBJECT_OVERHEAD_BYTES);
+                BASE_OBJECT_OVERHEAD_BYTES,
+                captureNs,
+                fpNs,
+                0L);
             return CaptureOutcome.complete(
-                empty, BASE_OBJECT_OVERHEAD_BYTES, effectiveBudget.evaluate(BASE_OBJECT_OVERHEAD_BYTES));
+                empty, BASE_OBJECT_OVERHEAD_BYTES, session.currentBudgetStatus(), complete);
         }
 
         AffineInverse inverse = AffineInverse.of(frozenCoordinates);
@@ -238,13 +291,12 @@ public final class RoadColumnTerrainSnapshot {
         int knownGround = 0;
         int knownNoGround = 0;
         int unloaded = 0;
-        long fpHi = 0x9E3779B97F4A7C15L;
-        long fpLo = 0xBF58476D1CE4E5B9L;
+        long reads = 0L;
         int processed = 0;
 
         for (long columnKey : worldColumnKeys) {
             if ((++processed & 0xFF) == 0 && cancel.isCancelled()) {
-                return CaptureOutcome.cancelled(estimatedBytes, cancel.reason());
+                return CaptureOutcome.cancelled(session.currentEstimatedBytes(), cancel.reason());
             }
             int wx = unpackColumnX(columnKey);
             int wz = unpackColumnZ(columnKey);
@@ -255,11 +307,11 @@ public final class RoadColumnTerrainSnapshot {
             ChunkColumnTile tile = tiles.get(chunkKey);
             if (tile == null) {
                 long nextBytes = estimatedBytes + ESTIMATED_BYTES_PER_TILE;
-                if (effectiveBudget.exceedsHardBudget(nextBytes)) {
+                if (!session.updateColumnSnapshotBytes(nextBytes)) {
                     return CaptureOutcome.budgetExceeded(
-                        nextBytes,
-                        "Level-1 column snapshot exceeded hard budget (" + nextBytes
-                            + " > " + effectiveBudget.hardBudgetBytes() + " bytes)");
+                        session.currentEstimatedBytes(),
+                        "Level-1 column snapshot exceeded unified hard budget (" + session.currentEstimatedBytes()
+                            + " > " + session.budget().hardBudgetBytes() + " bytes)");
                 }
                 tile = new ChunkColumnTile();
                 tiles.put(chunkKey, tile);
@@ -272,34 +324,34 @@ public final class RoadColumnTerrainSnapshot {
             }
 
             boolean loaded = source.isChunkLoaded(wx, wz);
+            reads++;
             if (!loaded) {
                 tile.state[idx] = STATE_UNLOADED_CHUNK;
-                tile.groundY[idx] = TerrainSampler.DEFAULT_SEA_LEVEL;
-                tile.columnTopY[idx] = TerrainSampler.DEFAULT_SEA_LEVEL;
+                tile.groundY[idx] = Integer.MIN_VALUE;
+                tile.columnTopY[idx] = Integer.MIN_VALUE;
                 tile.waterPresent[idx] = 0;
                 tile.waterY[idx] = Integer.MIN_VALUE;
                 unloaded++;
                 captured++;
-                fpHi = mix64(fpHi ^ columnKey ^ 0x33L);
                 continue;
             }
 
             Vec2d planPoint = inverse.worldColumnToCanvas(wx, wz);
             OptionalInt ground = source.sampleLoadedSurfaceY(planPoint);
-            int groundVal;
+            reads++;
             if (ground.isPresent()) {
-                groundVal = ground.getAsInt();
                 tile.state[idx] = STATE_KNOWN_GROUND;
-                tile.groundY[idx] = groundVal;
+                tile.groundY[idx] = ground.getAsInt();
                 knownGround++;
             } else {
-                groundVal = source.sampleSurfaceY(planPoint);
                 tile.state[idx] = STATE_KNOWN_NO_GROUND;
-                tile.groundY[idx] = groundVal;
+                tile.groundY[idx] = source.sampleSurfaceY(planPoint);
+                reads++;
                 knownNoGround++;
             }
 
             OptionalInt water = source.findExposedWaterSurface(planPoint);
+            reads++;
             if (water.isPresent()) {
                 tile.waterPresent[idx] = 1;
                 tile.waterY[idx] = water.getAsInt();
@@ -308,25 +360,21 @@ public final class RoadColumnTerrainSnapshot {
                 tile.waterY[idx] = Integer.MIN_VALUE;
             }
 
-            int topY = source.sampleColumnTopY(planPoint);
-            tile.columnTopY[idx] = topY;
+            tile.columnTopY[idx] = source.sampleColumnTopY(planPoint);
+            reads++;
             captured++;
-
-            long sampleHash = columnKey * 31L
-                ^ ((long) groundVal << 16)
-                ^ ((long) topY << 4)
-                ^ (tile.waterPresent[idx] != 0 ? ((long) tile.waterY[idx] << 32) : 0x55AA55AAL)
-                ^ tile.state[idx];
-            fpHi = mix64(fpHi ^ sampleHash);
-            fpLo = mix64(fpLo + sampleHash + 0x94D049BB133111EBL);
         }
 
         if (cancel.isCancelled()) {
-            return CaptureOutcome.cancelled(estimatedBytes, cancel.reason());
+            return CaptureOutcome.cancelled(session.currentEstimatedBytes(), cancel.reason());
         }
+        long captureNs = System.nanoTime() - tCaptureStart;
 
-        String fp = String.format("%016x%016x", fpHi, fpLo);
-        // 含未加载区块时视为覆盖不完整（不能标记为可信增量缓存身份）
+        // TSF03: 确定性顺序全覆盖 SHA-256 指纹（与采集顺序无关）
+        long tFp = System.nanoTime();
+        String fp = computeDeterministicFingerprint(bottomY, topExclusiveY, tiles);
+        long fpNs = System.nanoTime() - tFp;
+
         boolean complete = idBase.coverageComplete() && unloaded == 0;
         RoadTerrainSnapshotIdentity finalId = idBase
             .withCoverageComplete(complete)
@@ -341,9 +389,72 @@ public final class RoadColumnTerrainSnapshot {
             knownGround,
             knownNoGround,
             unloaded,
-            estimatedBytes);
-        BudgetStatus status = effectiveBudget.evaluate(estimatedBytes);
-        return CaptureOutcome.complete(snapshot, estimatedBytes, status);
+            estimatedBytes,
+            captureNs,
+            fpNs,
+            reads);
+        BudgetStatus status = session.currentBudgetStatus();
+        return CaptureOutcome.complete(snapshot, estimatedBytes, status, complete);
+    }
+
+    /**
+     * TSF03: 按升序 chunkKey 确定性哈希世界 Y 边界、完整区块坐标与全部 256 格状态及属性，
+     * 严格区分已捕获/未捕获/未加载，并与输入遍历顺序无关。
+     */
+    private static String computeDeterministicFingerprint(
+            int bottomY, int topExclusiveY, Map<Long, ChunkColumnTile> tiles) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            ByteBuffer header = ByteBuffer.allocate(16);
+            header.putInt(0x4C31434F); // "L1CO"
+            header.putInt(bottomY);
+            header.putInt(topExclusiveY);
+            header.putInt(tiles.size());
+            md.update(header.array());
+
+            if (!tiles.isEmpty()) {
+                long[] sortedKeys = new long[tiles.size()];
+                int k = 0;
+                for (Long key : tiles.keySet()) {
+                    sortedKeys[k++] = key;
+                }
+                Arrays.sort(sortedKeys);
+
+                ByteBuffer tileBuf = ByteBuffer.allocate(8 + 256 * 2 + 256 * 4 * 3);
+                for (long chunkKey : sortedKeys) {
+                    ChunkColumnTile tile = tiles.get(chunkKey);
+                    tileBuf.clear();
+                    tileBuf.putInt(unpackChunkX(chunkKey));
+                    tileBuf.putInt(unpackChunkZ(chunkKey));
+                    tileBuf.put(tile.state);
+                    tileBuf.put(tile.waterPresent);
+                    for (int i = 0; i < 256; i++) {
+                        tileBuf.putInt(tile.groundY[i]);
+                    }
+                    for (int i = 0; i < 256; i++) {
+                        tileBuf.putInt(tile.waterY[i]);
+                    }
+                    for (int i = 0; i < 256; i++) {
+                        tileBuf.putInt(tile.columnTopY[i]);
+                    }
+                    md.update(tileBuf.array());
+                }
+            }
+            return toHex128(md.digest());
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
+    }
+
+    private static String toHex128(byte[] digest) {
+        char[] hex = "0123456789abcdef".toCharArray();
+        char[] out = new char[32];
+        for (int i = 0; i < 16; i++) {
+            int v = digest[i] & 0xFF;
+            out[i * 2] = hex[v >>> 4];
+            out[i * 2 + 1] = hex[v & 0x0F];
+        }
+        return new String(out);
     }
 
     private ChunkColumnTile tileAt(int worldX, int worldZ) {
@@ -363,12 +474,6 @@ public final class RoadColumnTerrainSnapshot {
         };
     }
 
-    private static long mix64(long z) {
-        z = (z ^ (z >>> 30)) * 0xBF58476D1CE4E5B9L;
-        z = (z ^ (z >>> 27)) * 0x94D049BB133111EBL;
-        return z ^ (z >>> 31);
-    }
-
     private static final class ChunkColumnTile {
         final int[] groundY = new int[256];
         final int[] waterY = new int[256];
@@ -377,15 +482,14 @@ public final class RoadColumnTerrainSnapshot {
         final byte[] waterPresent = new byte[256];
 
         ChunkColumnTile() {
-            Arrays.fill(groundY, TerrainSampler.DEFAULT_SEA_LEVEL);
+            Arrays.fill(groundY, Integer.MIN_VALUE);
             Arrays.fill(waterY, Integer.MIN_VALUE);
-            Arrays.fill(columnTopY, TerrainSampler.DEFAULT_SEA_LEVEL);
+            Arrays.fill(columnTopY, Integer.MIN_VALUE);
         }
     }
 
     /**
-     * 冻结坐标投影的仿射逆变换，将世界列坐标 {@code (worldX, worldZ)} 反算为画布平面点，
-     * 保证在非单位缩放/平移/旋转下仍能通过 {@link TerrainSampler} 的 {@code Vec2d} API 精确采样目标列。
+     * 冻结坐标投影的仿射逆变换，将世界列坐标 {@code (worldX, worldZ)} 反算为画布平面点。
      */
     private static final class AffineInverse {
         private final boolean identity;
@@ -424,7 +528,7 @@ public final class RoadColumnTerrainSnapshot {
             double c = ux.y - o.y;
             double d = uz.y - o.y;
             double det = a * d - b * c;
-            if (Math.abs(det) < 1e-12) {
+            if (!Double.isFinite(det) || Math.abs(det) < 1e-12) {
                 return new AffineInverse(true, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0);
             }
             return new AffineInverse(

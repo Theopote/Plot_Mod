@@ -14,6 +14,8 @@ import com.plot.plugin.road.model.RoadNetwork;
 import com.plot.plugin.road.model.RoadNode;
 import com.plot.plugin.road.station.RoadStationingReadCache;
 import com.plot.plugin.road.terrain.snapshot.RoadTerrainMemoryBudget.BudgetStatus;
+import com.plot.plugin.road.terrain.snapshot.RoadTerrainMemoryBudget.CaptureOutcome;
+import com.plot.plugin.road.terrain.snapshot.RoadTerrainMemoryBudget.RequestBudgetSession;
 import com.plot.plugin.road.terrain.snapshot.RoadVolumeTerrainSnapshot.ColumnYRange;
 import net.minecraft.util.math.BlockPos;
 
@@ -28,22 +30,26 @@ import java.util.OptionalInt;
 import java.util.Set;
 
 /**
- * Phase 2.6.4.2B.1 (B.1-05): 保守但稀疏的道路走廊地形捕获规划器。
+ * Phase 2.6.4.2B.1-Final (B.1-05 / TSF05 / TSF06): 保守但稀疏的道路走廊地形捕获规划器。
  * <p>
- * 严禁使用整个路网的全局 AABB 做 3D 捕获；改为沿每条边中心线和每个节点路口区域做局部稀疏走廊扫描：
- * <ul>
- *   <li>Level-1 ({@link ColumnCapturePlan}): 仅覆盖道路本体（含 VCS 最大半宽）、边坡最大水平跑距、
- *       路口广场/转弯倒圆角与外缘安全余量的 XZ 列集合。</li>
- *   <li>Level-2 ({@link VolumeCapturePlan}): 结合节点高程与 Level-1 地表高程，仅沿走廊列按紧凑 Y 区间
- *       （覆盖路基、桥梁墩柱落底、隧道洞室/衬砌/顶板重力块检查、护栏与路灯净空）规划 16×16×16 稀疏体素段。</li>
- * </ul>
+ * 严禁使用整个路网的全局 AABB 做 3D 捕获；并在规划循环中动态检查统一 {@link RequestBudgetSession}
+ * 与取消令牌，一旦估算峰值（快照 + 计划 + 临时集合）超过硬预算立刻中止并返回显式
+ * {@code BUDGET_EXCEEDED}，不再等待完整计划构造结束。
  */
 public final class RoadTerrainCapturePlan {
 
     private static final int STRUCTURE_HORIZONTAL_MARGIN_BLOCKS = 4;
-    private static final int DEFAULT_SUBGRADE_BELOW_BLOCKS = 4;
+    private static final int DEFAULT_SUBGRADE_BELOW_BLOCKS = 6;
     private static final int DEFAULT_CLEARANCE_ABOVE_DECK_BLOCKS = 12;
     private static final int TUNNEL_OVERBURDEN_GRAVITY_MARGIN_BLOCKS = 6;
+    /** JunctionCrossSectionFill 清理高大植被最高探测到 groundY + 24。 */
+    private static final int JUNCTION_DECORATION_CLEARANCE_ABOVE_GROUND = 24;
+
+    /** TSF06: 规划期临时集合估算字节数（LinkedHashSet<Long> 节点 ~64B，HashMap<Long,int[]> 条目 ~88B）。 */
+    private static final long BYTES_PER_PLAN_COLUMN_ENTRY = 64L;
+    private static final long BYTES_PER_PLAN_TILE_ENTRY = 48L;
+    private static final long BYTES_PER_VOLUME_RANGE_ENTRY = 96L;
+    private static final long BYTES_PER_PLAN_SECTION_ENTRY = 48L;
 
     private RoadTerrainCapturePlan() {
     }
@@ -57,7 +63,8 @@ public final class RoadTerrainCapturePlan {
             int maxWorldX,
             int minWorldZ,
             int maxWorldZ,
-            long wholeNetworkAabbColumns) {
+            long wholeNetworkAabbColumns,
+            long planNanos) {
 
         public ColumnCapturePlan {
             columnKeys = columnKeys != null ? Collections.unmodifiableSet(columnKeys) : Set.of();
@@ -77,7 +84,8 @@ public final class RoadTerrainCapturePlan {
             long combinedEstimatedBytes,
             BudgetStatus budgetStatus,
             long wholeNetworkAabbVoxels,
-            long wholeNetworkAabbEstimatedBytes) {
+            long wholeNetworkAabbEstimatedBytes,
+            long planNanos) {
 
         public VolumeCapturePlan {
             columnRanges = columnRanges != null ? List.copyOf(columnRanges) : List.of();
@@ -85,9 +93,7 @@ public final class RoadTerrainCapturePlan {
         }
     }
 
-    /**
-     * 规划 Level-1 稀疏走廊列集合。
-     */
+    /** 兼容旧调用：直接返回规划结果（预算超限时仍会通过 budgetStatus 体现或使用 {@link #planColumnsWithBudget} 获取显式 outcome）。 */
     public static ColumnCapturePlan planColumns(
             RoadNetwork network,
             ICoordinateService frozenCoordinates,
@@ -95,13 +101,38 @@ public final class RoadTerrainCapturePlan {
             RoadTerrainMemoryBudget budget,
             RoadPreviewCancellationToken cancellationToken) {
         RoadTerrainMemoryBudget effectiveBudget = budget != null ? budget : RoadTerrainMemoryBudget.DEFAULT;
+        CaptureOutcome<ColumnCapturePlan> outcome = planColumnsWithBudget(
+            network, frozenCoordinates, config, effectiveBudget.newRequestSession(), cancellationToken);
+        if (outcome.isCaptureFinished()) {
+            return outcome.snapshot();
+        }
+        return new ColumnCapturePlan(Set.of(), 0, outcome.estimatedBytes(), outcome.budgetStatus(), 0, 0, 0, 0, 0L, 0L);
+    }
+
+    /**
+     * TSF06: 规划 Level-1 稀疏走廊列集合，并在栅格化循环中动态检查统一预算与取消令牌。
+     */
+    public static CaptureOutcome<ColumnCapturePlan> planColumnsWithBudget(
+            RoadNetwork network,
+            ICoordinateService frozenCoordinates,
+            RoadSystemConfig config,
+            RequestBudgetSession budgetSession,
+            RoadPreviewCancellationToken cancellationToken) {
+        RequestBudgetSession session = budgetSession != null
+            ? budgetSession
+            : RoadTerrainMemoryBudget.DEFAULT.newRequestSession();
         RoadPreviewCancellationToken cancel = cancellationToken != null
             ? cancellationToken
             : RoadPreviewCancellationToken.none();
-        cancel.throwIfCancelled();
+        if (cancel.isCancelled()) {
+            return CaptureOutcome.cancelled(session.currentEstimatedBytes(), cancel.reason());
+        }
 
+        long t0 = System.nanoTime();
         if (network == null) {
-            return new ColumnCapturePlan(Set.of(), 0, 256L, effectiveBudget.evaluate(256L), 0, 0, 0, 0, 0L);
+            ColumnCapturePlan empty = new ColumnCapturePlan(
+                Set.of(), 0, 256L, session.currentBudgetStatus(), 0, 0, 0, 0, 0L, System.nanoTime() - t0);
+            return CaptureOutcome.complete(empty, 256L, session.currentBudgetStatus(), true);
         }
 
         double slopeMaxRun = (config != null && config.isIncludeSlopeBatter())
@@ -110,15 +141,16 @@ public final class RoadTerrainCapturePlan {
         LinkedHashSet<Long> columns = new LinkedHashSet<>();
         Set<Long> tiles = new HashSet<>();
         int[] bounds = new int[] { Integer.MAX_VALUE, Integer.MIN_VALUE, Integer.MAX_VALUE, Integer.MIN_VALUE };
+        int[] opCounter = new int[1];
 
         var localScope = RoadStationingReadCache.activeFor(network) == null
             ? new RoadStationingReadCache(network).activate()
             : null;
         try {
-            int nodeIdx = 0;
             for (RoadNode node : network.getNodes().values()) {
-                if ((++nodeIdx & 0x3F) == 0) {
-                    cancel.throwIfCancelled();
+                if (cancel.isCancelled()) {
+                    session.releasePlanTempBytes();
+                    return CaptureOutcome.cancelled(session.currentEstimatedBytes(), cancel.reason());
                 }
                 if (node == null || node.getPosition() == null) {
                     continue;
@@ -128,13 +160,22 @@ public final class RoadTerrainCapturePlan {
                     node.getEffectivePlazaRadius(4.0),
                     node.getEffectiveCornerRadius(0.0)) + slopeMaxRun + STRUCTURE_HORIZONTAL_MARGIN_BLOCKS;
                 int r = Math.max(2, (int) Math.ceil(nodeRadius));
-                rasterizeDisk(columns, tiles, bounds, bp.getX(), bp.getZ(), r);
+                if (!rasterizeDiskBudgeted(columns, tiles, bounds, bp.getX(), bp.getZ(), r, session, cancel, opCounter)) {
+                    long peak = session.peakEstimatedBytes();
+                    session.releasePlanTempBytes();
+                    if (cancel.isCancelled()) {
+                        return CaptureOutcome.cancelled(peak, cancel.reason());
+                    }
+                    return CaptureOutcome.budgetExceeded(peak,
+                        "Level-1 column planning exceeded unified hard budget (" + peak
+                            + " > " + session.budget().hardBudgetBytes() + " bytes)");
+                }
             }
 
-            int edgeIdx = 0;
             for (RoadEdge edge : network.getEdges().values()) {
-                if ((++edgeIdx & 0x0F) == 0) {
-                    cancel.throwIfCancelled();
+                if (cancel.isCancelled()) {
+                    session.releasePlanTempBytes();
+                    return CaptureOutcome.cancelled(session.currentEstimatedBytes(), cancel.reason());
                 }
                 if (edge == null) {
                     continue;
@@ -155,11 +196,20 @@ public final class RoadTerrainCapturePlan {
                         continue;
                     }
                     BlockPos curr = WorldCoordinateUtils.canvasToBlockXZ(pt, frozenCoordinates);
-                    if (prev == null) {
-                        rasterizeDisk(columns, tiles, bounds, curr.getX(), curr.getZ(), corridorRadius);
-                    } else {
-                        rasterizeCapsule(columns, tiles, bounds, prev.getX(), prev.getZ(),
-                            curr.getX(), curr.getZ(), corridorRadius);
+                    boolean ok = (prev == null)
+                        ? rasterizeDiskBudgeted(columns, tiles, bounds, curr.getX(), curr.getZ(),
+                            corridorRadius, session, cancel, opCounter)
+                        : rasterizeCapsuleBudgeted(columns, tiles, bounds, prev.getX(), prev.getZ(),
+                            curr.getX(), curr.getZ(), corridorRadius, session, cancel, opCounter);
+                    if (!ok) {
+                        long peak = session.peakEstimatedBytes();
+                        session.releasePlanTempBytes();
+                        if (cancel.isCancelled()) {
+                            return CaptureOutcome.cancelled(peak, cancel.reason());
+                        }
+                        return CaptureOutcome.budgetExceeded(peak,
+                            "Level-1 column planning exceeded unified hard budget (" + peak
+                                + " > " + session.budget().hardBudgetBytes() + " bytes)");
                     }
                     prev = curr;
                 }
@@ -170,30 +220,44 @@ public final class RoadTerrainCapturePlan {
             }
         }
 
+        // 终态计划内存校验（计划临时集合 + 预计 L1 快照大小）
+        long tempBytes = estimateL1PlanTempBytes(columns.size(), tiles.size());
+        long estimatedSnapshotBytes = 256L + (long) tiles.size() * RoadColumnTerrainSnapshot.ESTIMATED_BYTES_PER_TILE;
+        if (!session.updatePlanTempBytes(tempBytes + estimatedSnapshotBytes)) {
+            long peak = session.peakEstimatedBytes();
+            session.releasePlanTempBytes();
+            return CaptureOutcome.budgetExceeded(peak,
+                "Level-1 planned peak exceeded unified hard budget (" + peak
+                    + " > " + session.budget().hardBudgetBytes() + " bytes)");
+        }
+        session.updatePlanTempBytes(tempBytes);
+
+        long planNs = System.nanoTime() - t0;
         if (columns.isEmpty()) {
-            return new ColumnCapturePlan(Set.of(), 0, 256L, effectiveBudget.evaluate(256L), 0, 0, 0, 0, 0L);
+            ColumnCapturePlan empty = new ColumnCapturePlan(
+                Set.of(), 0, 256L, session.currentBudgetStatus(), 0, 0, 0, 0, 0L, planNs);
+            return CaptureOutcome.complete(empty, 256L, session.currentBudgetStatus(), true);
         }
 
-        long estimatedBytes = 256L + (long) tiles.size() * RoadColumnTerrainSnapshot.ESTIMATED_BYTES_PER_TILE;
         long aabbWidth = (long) bounds[1] - bounds[0] + 1L;
         long aabbDepth = (long) bounds[3] - bounds[2] + 1L;
         long aabbCols = Math.max(0L, aabbWidth) * Math.max(0L, aabbDepth);
 
-        return new ColumnCapturePlan(
+        ColumnCapturePlan plan = new ColumnCapturePlan(
             columns,
             tiles.size(),
-            estimatedBytes,
-            effectiveBudget.evaluate(estimatedBytes),
+            estimatedSnapshotBytes,
+            session.currentBudgetStatus(),
             bounds[0],
             bounds[1],
             bounds[2],
             bounds[3],
-            aabbCols);
+            aabbCols,
+            planNs);
+        return CaptureOutcome.complete(plan, estimatedSnapshotBytes, session.currentBudgetStatus(), true);
     }
 
-    /**
-     * 基于节点高程与 Level-1 列级快照规划稀疏、Y 区间紧致的 Level-2 3D 体素捕获计划。
-     */
+    /** 兼容旧调用：直接返回 Level-2 规划结果。 */
     public static VolumeCapturePlan planVolumes(
             RoadNetwork network,
             Map<String, Integer> nodeElevations,
@@ -203,18 +267,52 @@ public final class RoadTerrainCapturePlan {
             RoadTerrainMemoryBudget budget,
             RoadPreviewCancellationToken cancellationToken) {
         RoadTerrainMemoryBudget effectiveBudget = budget != null ? budget : RoadTerrainMemoryBudget.DEFAULT;
+        RequestBudgetSession session = effectiveBudget.newRequestSession();
+        if (columnSnapshot != null) {
+            session.updateColumnSnapshotBytes(columnSnapshot.estimatedMemoryBytes());
+        }
+        CaptureOutcome<VolumeCapturePlan> outcome = planVolumesWithBudget(
+            network, nodeElevations, frozenCoordinates, config, columnSnapshot, session, cancellationToken);
+        if (outcome.isCaptureFinished()) {
+            return outcome.snapshot();
+        }
+        return new VolumeCapturePlan(List.of(), 0L, 0, outcome.estimatedBytes(), outcome.estimatedBytes(),
+            outcome.budgetStatus(), 0L, 0L, 0L);
+    }
+
+    /**
+     * TSF06: 基于节点高程、道路纵断面与 Level-1 列级快照规划稀疏 Level-2 体素捕获计划，
+     * 在规划过程中动态检查统一请求预算与取消令牌。
+     */
+    public static CaptureOutcome<VolumeCapturePlan> planVolumesWithBudget(
+            RoadNetwork network,
+            Map<String, Integer> nodeElevations,
+            ICoordinateService frozenCoordinates,
+            RoadSystemConfig config,
+            RoadColumnTerrainSnapshot columnSnapshot,
+            RequestBudgetSession budgetSession,
+            RoadPreviewCancellationToken cancellationToken) {
+        RequestBudgetSession session = budgetSession != null
+            ? budgetSession
+            : RoadTerrainMemoryBudget.DEFAULT.newRequestSession();
         RoadPreviewCancellationToken cancel = cancellationToken != null
             ? cancellationToken
             : RoadPreviewCancellationToken.none();
-        cancel.throwIfCancelled();
+        if (cancel.isCancelled()) {
+            return CaptureOutcome.cancelled(session.currentEstimatedBytes(), cancel.reason());
+        }
 
+        long t0 = System.nanoTime();
+        long level1Bytes = columnSnapshot != null ? columnSnapshot.estimatedMemoryBytes() : 0L;
         if (network == null) {
-            return new VolumeCapturePlan(List.of(), 0L, 0, 256L, 256L, effectiveBudget.evaluate(256L), 0L, 0L);
+            long combined = level1Bytes + 256L;
+            VolumeCapturePlan empty = new VolumeCapturePlan(
+                List.of(), 0L, 0, 256L, combined, session.currentBudgetStatus(), 0L, 0L, System.nanoTime() - t0);
+            return CaptureOutcome.complete(empty, combined, session.currentBudgetStatus(), true);
         }
 
         int worldBottomY = columnSnapshot != null ? columnSnapshot.worldBottomY() : -64;
         int worldTopExclusiveY = columnSnapshot != null ? columnSnapshot.worldTopExclusiveY() : 320;
-        long level1Bytes = columnSnapshot != null ? columnSnapshot.estimatedMemoryBytes() : 0L;
 
         double slopeMaxRun = (config != null && config.isIncludeSlopeBatter())
             ? Math.max(0.0, config.getSlopeBatterMaxRunBlocks())
@@ -223,34 +321,52 @@ public final class RoadTerrainCapturePlan {
         int belowDeckMargin = DEFAULT_SUBGRADE_BELOW_BLOCKS;
 
         Map<Long, int[]> yRangeByColumn = new HashMap<>();
+        Set<Long> sections = new HashSet<>();
         int[] xzBounds = new int[] { Integer.MAX_VALUE, Integer.MIN_VALUE, Integer.MAX_VALUE, Integer.MIN_VALUE };
+        int[] opCounter = new int[1];
 
         var localScope = RoadStationingReadCache.activeFor(network) == null
             ? new RoadStationingReadCache(network).activate()
             : null;
         try {
-            int nodeIdx = 0;
             for (RoadNode node : network.getNodes().values()) {
-                if ((++nodeIdx & 0x3F) == 0) {
-                    cancel.throwIfCancelled();
+                if (cancel.isCancelled()) {
+                    session.releasePlanTempBytes();
+                    return CaptureOutcome.cancelled(session.currentEstimatedBytes(), cancel.reason());
                 }
                 if (node == null || node.getPosition() == null) {
                     continue;
                 }
                 BlockPos bp = WorldCoordinateUtils.canvasToBlockXZ(node.getPosition(), frozenCoordinates);
                 int nodeY = resolveNodeElevation(node, nodeElevations, columnSnapshot, bp.getX(), bp.getZ());
+                int nodeAboveMargin = Math.max(aboveDeckMargin, JUNCTION_DECORATION_CLEARANCE_ABOVE_GROUND + 4);
+                if (node.isGradeSeparated() || node.isStackGradeSeparated()) {
+                    double clearance = config != null ? config.getDefaultCrossingClearance() : 5.0;
+                    nodeAboveMargin = Math.max(nodeAboveMargin,
+                        JUNCTION_DECORATION_CLEARANCE_ABOVE_GROUND + (int) Math.ceil(clearance) + 6);
+                }
                 double nodeRadius = Math.max(
                     node.getEffectivePlazaRadius(4.0),
                     node.getEffectiveCornerRadius(0.0)) + slopeMaxRun + STRUCTURE_HORIZONTAL_MARGIN_BLOCKS;
                 int r = Math.max(2, (int) Math.ceil(nodeRadius));
-                expandDiskYRange(yRangeByColumn, xzBounds, bp.getX(), bp.getZ(), r,
-                    nodeY, belowDeckMargin, aboveDeckMargin, columnSnapshot, worldBottomY, worldTopExclusiveY);
+                if (!expandDiskYRangeBudgeted(yRangeByColumn, sections, xzBounds, bp.getX(), bp.getZ(), r,
+                        nodeY, nodeY, belowDeckMargin, nodeAboveMargin, columnSnapshot, worldBottomY, worldTopExclusiveY,
+                        session, cancel, opCounter)) {
+                    long peak = session.peakEstimatedBytes();
+                    session.releasePlanTempBytes();
+                    if (cancel.isCancelled()) {
+                        return CaptureOutcome.cancelled(peak, cancel.reason());
+                    }
+                    return CaptureOutcome.budgetExceeded(peak,
+                        "Level-2 volume planning exceeded unified hard budget (" + peak
+                            + " > " + session.budget().hardBudgetBytes() + " bytes)");
+                }
             }
 
-            int edgeIdx = 0;
             for (RoadEdge edge : network.getEdges().values()) {
-                if ((++edgeIdx & 0x0F) == 0) {
-                    cancel.throwIfCancelled();
+                if (cancel.isCancelled()) {
+                    session.releasePlanTempBytes();
+                    return CaptureOutcome.cancelled(session.currentEstimatedBytes(), cancel.reason());
                 }
                 if (edge == null) {
                     continue;
@@ -268,13 +384,25 @@ public final class RoadTerrainCapturePlan {
                 BlockPos endBp = WorldCoordinateUtils.canvasToBlockXZ(path.get(path.size() - 1), frozenCoordinates);
                 int startY = resolveNodeElevation(startNode, nodeElevations, columnSnapshot, startBp.getX(), startBp.getZ());
                 int endY = resolveNodeElevation(endNode, nodeElevations, columnSnapshot, endBp.getX(), endBp.getZ());
+                // TSF05: 纳入平滑竖曲线与坡度限制导致的中段偏离以及手动纵断面 PVI 高程极值
+                int chordSlack = Math.min(16, Math.abs(endY - startY) / 2);
+                int[] pviMinMax = resolveRoadManualProfileMinMax(network.getRoadForEdge(edge));
+                int edgeBelowMargin = belowDeckMargin + chordSlack;
+                int edgeAboveMargin = aboveDeckMargin + chordSlack;
+                if (startNode != null && (startNode.isGradeSeparated() || startNode.isStackGradeSeparated())
+                        || endNode != null && (endNode.isGradeSeparated() || endNode.isStackGradeSeparated())) {
+                    double clearance = config != null ? config.getDefaultCrossingClearance() : 5.0;
+                    edgeAboveMargin = Math.max(edgeAboveMargin,
+                        JUNCTION_DECORATION_CLEARANCE_ABOVE_GROUND + (int) Math.ceil(clearance) + 6);
+                }
 
                 double maxHalfWidth = computeMaxEdgeHalfWidth(network, edge, config);
                 int corridorRadius = Math.max(2, (int) Math.ceil(
                     maxHalfWidth + slopeMaxRun + STRUCTURE_HORIZONTAL_MARGIN_BLOCKS));
                 int n = path.size();
                 BlockPos prev = null;
-                int prevY = startY;
+                int prevMinRefY = startY;
+                int prevMaxRefY = startY;
                 for (int i = 0; i < n; i++) {
                     Vec2d pt = path.get(i);
                     if (pt == null) {
@@ -282,17 +410,31 @@ public final class RoadTerrainCapturePlan {
                     }
                     double t = n > 1 ? (double) i / (double) (n - 1) : 0.0;
                     int currY = (int) Math.round(startY + (endY - startY) * t);
+                    int currMinRefY = pviMinMax != null ? Math.min(currY, pviMinMax[0]) : currY;
+                    int currMaxRefY = pviMinMax != null ? Math.max(currY, pviMinMax[1]) : currY;
                     BlockPos curr = WorldCoordinateUtils.canvasToBlockXZ(pt, frozenCoordinates);
-                    if (prev == null) {
-                        expandDiskYRange(yRangeByColumn, xzBounds, curr.getX(), curr.getZ(), corridorRadius,
-                            currY, belowDeckMargin, aboveDeckMargin, columnSnapshot, worldBottomY, worldTopExclusiveY);
-                    } else {
-                        expandCapsuleYRange(yRangeByColumn, xzBounds, prev.getX(), prev.getZ(), prevY,
-                            curr.getX(), curr.getZ(), currY, corridorRadius,
-                            belowDeckMargin, aboveDeckMargin, columnSnapshot, worldBottomY, worldTopExclusiveY);
+                    boolean ok = (prev == null)
+                        ? expandDiskYRangeBudgeted(yRangeByColumn, sections, xzBounds, curr.getX(), curr.getZ(),
+                            corridorRadius, currMinRefY, currMaxRefY, edgeBelowMargin, edgeAboveMargin,
+                            columnSnapshot, worldBottomY, worldTopExclusiveY, session, cancel, opCounter)
+                        : expandCapsuleYRangeBudgeted(yRangeByColumn, sections, xzBounds,
+                            prev.getX(), prev.getZ(), prevMinRefY, prevMaxRefY,
+                            curr.getX(), curr.getZ(), currMinRefY, currMaxRefY,
+                            corridorRadius, edgeBelowMargin, edgeAboveMargin, columnSnapshot,
+                            worldBottomY, worldTopExclusiveY, session, cancel, opCounter);
+                    if (!ok) {
+                        long peak = session.peakEstimatedBytes();
+                        session.releasePlanTempBytes();
+                        if (cancel.isCancelled()) {
+                            return CaptureOutcome.cancelled(peak, cancel.reason());
+                        }
+                        return CaptureOutcome.budgetExceeded(peak,
+                            "Level-2 volume planning exceeded unified hard budget (" + peak
+                                + " > " + session.budget().hardBudgetBytes() + " bytes)");
                     }
                     prev = curr;
-                    prevY = currY;
+                    prevMinRefY = currMinRefY;
+                    prevMaxRefY = currMaxRefY;
                 }
             }
         } finally {
@@ -303,14 +445,13 @@ public final class RoadTerrainCapturePlan {
 
         if (yRangeByColumn.isEmpty()) {
             long combined = level1Bytes + 256L;
-            return new VolumeCapturePlan(
-                List.of(), 0L, 0, 256L, combined, effectiveBudget.evaluate(combined), 0L, 0L);
+            VolumeCapturePlan empty = new VolumeCapturePlan(
+                List.of(), 0L, 0, 256L, combined, session.currentBudgetStatus(), 0L, 0L, System.nanoTime() - t0);
+            return CaptureOutcome.complete(empty, combined, session.currentBudgetStatus(), true);
         }
 
         List<ColumnYRange> ranges = new ArrayList<>(yRangeByColumn.size());
-        Set<Long> sections = new HashSet<>();
         long plannedVoxels = 0L;
-
         for (Map.Entry<Long, int[]> entry : yRangeByColumn.entrySet()) {
             long key = entry.getKey();
             int wx = RoadColumnTerrainSnapshot.unpackColumnX(key);
@@ -319,20 +460,20 @@ public final class RoadTerrainCapturePlan {
             int maxY = entry.getValue()[1];
             ranges.add(new ColumnYRange(wx, wz, minY, maxY));
             plannedVoxels += (long) (maxY - minY + 1);
-
-            int sx = Math.floorDiv(wx, 16);
-            int sz = Math.floorDiv(wz, 16);
-            int minSy = Math.floorDiv(minY, 16);
-            int maxSy = Math.floorDiv(maxY, 16);
-            for (int sy = minSy; sy <= maxSy; sy++) {
-                sections.add(RoadVolumeTerrainSnapshot.packSection(sx, sy, sz));
-            }
         }
 
         long level2Bytes = 256L + (long) sections.size() * RoadVolumeTerrainSnapshot.ESTIMATED_BYTES_PER_SECTION;
-        long combinedBytes = level1Bytes + level2Bytes;
+        long tempBytes = estimateL2PlanTempBytes(yRangeByColumn.size(), sections.size());
+        if (!session.updatePlanTempBytes(tempBytes + level2Bytes)) {
+            long peak = session.peakEstimatedBytes();
+            session.releasePlanTempBytes();
+            return CaptureOutcome.budgetExceeded(peak,
+                "Level-2 planned peak exceeded unified hard budget (" + peak
+                    + " > " + session.budget().hardBudgetBytes() + " bytes)");
+        }
+        session.updatePlanTempBytes(tempBytes);
 
-        // 诊断对照：如果错误采用整网全局 AABB 全高度 3D 捕获所需的体素数与估算内存
+        long combinedBytes = level1Bytes + level2Bytes;
         long aabbWidth = Math.max(0L, (long) xzBounds[1] - xzBounds[0] + 1L);
         long aabbDepth = Math.max(0L, (long) xzBounds[3] - xzBounds[2] + 1L);
         long worldHeight = Math.max(1L, (long) worldTopExclusiveY - worldBottomY);
@@ -343,15 +484,25 @@ public final class RoadTerrainCapturePlan {
         long aabbBytes = 256L + (aabbSectionsX * aabbSectionsZ * aabbSectionsY)
             * RoadVolumeTerrainSnapshot.ESTIMATED_BYTES_PER_SECTION;
 
-        return new VolumeCapturePlan(
+        VolumeCapturePlan plan = new VolumeCapturePlan(
             ranges,
             plannedVoxels,
             sections.size(),
             level2Bytes,
             combinedBytes,
-            effectiveBudget.evaluate(combinedBytes),
+            session.currentBudgetStatus(),
             aabbVoxels,
-            aabbBytes);
+            aabbBytes,
+            System.nanoTime() - t0);
+        return CaptureOutcome.complete(plan, combinedBytes, session.currentBudgetStatus(), true);
+    }
+
+    private static long estimateL1PlanTempBytes(int colCount, int tileCount) {
+        return colCount * BYTES_PER_PLAN_COLUMN_ENTRY + tileCount * BYTES_PER_PLAN_TILE_ENTRY;
+    }
+
+    private static long estimateL2PlanTempBytes(int rangeCount, int sectionCount) {
+        return rangeCount * BYTES_PER_VOLUME_RANGE_ENTRY + sectionCount * BYTES_PER_PLAN_SECTION_ENTRY;
     }
 
     private static int computeAboveDeckMargin(RoadSystemConfig config) {
@@ -408,8 +559,9 @@ public final class RoadTerrainCapturePlan {
         return maxHalf;
     }
 
-    private static void rasterizeDisk(
-            Set<Long> columns, Set<Long> tiles, int[] bounds, int cx, int cz, int radius) {
+    private static boolean rasterizeDiskBudgeted(
+            Set<Long> columns, Set<Long> tiles, int[] bounds, int cx, int cz, int radius,
+            RequestBudgetSession session, RoadPreviewCancellationToken cancel, int[] opCounter) {
         int r2 = radius * radius;
         for (int dz = -radius; dz <= radius; dz++) {
             int z = cz + dz;
@@ -418,13 +570,25 @@ public final class RoadTerrainCapturePlan {
                     continue;
                 }
                 addColumn(columns, tiles, bounds, cx + dx, z);
+                if ((++opCounter[0] & 0x3FF) == 0) {
+                    if (cancel.isCancelled()) {
+                        return false;
+                    }
+                    long estTemp = estimateL1PlanTempBytes(columns.size(), tiles.size());
+                    long estSnap = 256L + (long) tiles.size() * RoadColumnTerrainSnapshot.ESTIMATED_BYTES_PER_TILE;
+                    if (!session.updatePlanTempBytes(estTemp + estSnap)) {
+                        return false;
+                    }
+                }
             }
         }
+        return true;
     }
 
-    private static void rasterizeCapsule(
+    private static boolean rasterizeCapsuleBudgeted(
             Set<Long> columns, Set<Long> tiles, int[] bounds,
-            int x0, int z0, int x1, int z1, int radius) {
+            int x0, int z0, int x1, int z1, int radius,
+            RequestBudgetSession session, RoadPreviewCancellationToken cancel, int[] opCounter) {
         double dx = x1 - x0;
         double dz = z1 - z0;
         double len = Math.hypot(dx, dz);
@@ -433,8 +597,11 @@ public final class RoadTerrainCapturePlan {
             double t = (double) i / (double) steps;
             int px = (int) Math.round(x0 + dx * t);
             int pz = (int) Math.round(z0 + dz * t);
-            rasterizeDisk(columns, tiles, bounds, px, pz, radius);
+            if (!rasterizeDiskBudgeted(columns, tiles, bounds, px, pz, radius, session, cancel, opCounter)) {
+                return false;
+            }
         }
+        return true;
     }
 
     private static void addColumn(
@@ -450,18 +617,39 @@ public final class RoadTerrainCapturePlan {
         }
     }
 
-    private static void expandDiskYRange(
+    private static int[] resolveRoadManualProfileMinMax(Road road) {
+        if (road == null || road.getVerticalAlignment() == null || road.getVerticalAlignment().isEmpty()) {
+            return null;
+        }
+        int minY = Integer.MAX_VALUE;
+        int maxY = Integer.MIN_VALUE;
+        for (var pvi : road.getVerticalAlignment().getPvis()) {
+            if (pvi != null) {
+                int y = (int) Math.round(pvi.getElevation());
+                if (y < minY) minY = y;
+                if (y > maxY) maxY = y;
+            }
+        }
+        return minY <= maxY ? new int[] { minY, maxY } : null;
+    }
+
+    private static boolean expandDiskYRangeBudgeted(
             Map<Long, int[]> yRangeByColumn,
+            Set<Long> sections,
             int[] xzBounds,
             int cx,
             int cz,
             int radius,
-            int roadY,
+            int minRefY,
+            int maxRefY,
             int belowMargin,
             int aboveMargin,
             RoadColumnTerrainSnapshot columnSnapshot,
             int worldBottomY,
-            int worldTopExclusiveY) {
+            int worldTopExclusiveY,
+            RequestBudgetSession session,
+            RoadPreviewCancellationToken cancel,
+            int[] opCounter) {
         int r2 = radius * radius;
         for (int dz = -radius; dz <= radius; dz++) {
             int wz = cz + dz;
@@ -470,23 +658,38 @@ public final class RoadTerrainCapturePlan {
                     continue;
                 }
                 int wx = cx + dx;
-                expandColumnYRange(yRangeByColumn, xzBounds, wx, wz, roadY,
+                expandColumnYRange(yRangeByColumn, sections, xzBounds, wx, wz, minRefY, maxRefY,
                     belowMargin, aboveMargin, columnSnapshot, worldBottomY, worldTopExclusiveY);
+                if ((++opCounter[0] & 0x3FF) == 0) {
+                    if (cancel.isCancelled()) {
+                        return false;
+                    }
+                    long estTemp = estimateL2PlanTempBytes(yRangeByColumn.size(), sections.size());
+                    long estSnap = 256L + (long) sections.size() * RoadVolumeTerrainSnapshot.ESTIMATED_BYTES_PER_SECTION;
+                    if (!session.updatePlanTempBytes(estTemp + estSnap)) {
+                        return false;
+                    }
+                }
             }
         }
+        return true;
     }
 
-    private static void expandCapsuleYRange(
+    private static boolean expandCapsuleYRangeBudgeted(
             Map<Long, int[]> yRangeByColumn,
+            Set<Long> sections,
             int[] xzBounds,
-            int x0, int z0, int y0,
-            int x1, int z1, int y1,
+            int x0, int z0, int minRefY0, int maxRefY0,
+            int x1, int z1, int minRefY1, int maxRefY1,
             int radius,
             int belowMargin,
             int aboveMargin,
             RoadColumnTerrainSnapshot columnSnapshot,
             int worldBottomY,
-            int worldTopExclusiveY) {
+            int worldTopExclusiveY,
+            RequestBudgetSession session,
+            RoadPreviewCancellationToken cancel,
+            int[] opCounter) {
         double dx = x1 - x0;
         double dz = z1 - z0;
         double len = Math.hypot(dx, dz);
@@ -495,46 +698,74 @@ public final class RoadTerrainCapturePlan {
             double t = (double) i / (double) steps;
             int px = (int) Math.round(x0 + dx * t);
             int pz = (int) Math.round(z0 + dz * t);
-            int py = (int) Math.round(y0 + (y1 - y0) * t);
-            expandDiskYRange(yRangeByColumn, xzBounds, px, pz, radius, py,
-                belowMargin, aboveMargin, columnSnapshot, worldBottomY, worldTopExclusiveY);
+            int pMin = (int) Math.round(minRefY0 + (minRefY1 - minRefY0) * t);
+            int pMax = (int) Math.round(maxRefY0 + (maxRefY1 - maxRefY0) * t);
+            if (!expandDiskYRangeBudgeted(yRangeByColumn, sections, xzBounds, px, pz, radius, pMin, pMax,
+                    belowMargin, aboveMargin, columnSnapshot, worldBottomY, worldTopExclusiveY,
+                    session, cancel, opCounter)) {
+                return false;
+            }
         }
+        return true;
     }
 
     private static void expandColumnYRange(
             Map<Long, int[]> yRangeByColumn,
+            Set<Long> sections,
             int[] xzBounds,
             int wx,
             int wz,
-            int roadY,
+            int minRefY,
+            int maxRefY,
             int belowMargin,
             int aboveMargin,
             RoadColumnTerrainSnapshot columnSnapshot,
             int worldBottomY,
             int worldTopExclusiveY) {
-        int groundY = roadY;
+        int groundY = minRefY;
+        int colTopY = maxRefY;
         if (columnSnapshot != null) {
             OptionalInt g = columnSnapshot.groundSurfaceY(wx, wz);
             if (g.isPresent()) {
                 groundY = g.getAsInt();
             }
+            if (columnSnapshot.isChunkLoaded(wx, wz)) {
+                colTopY = columnSnapshot.columnTopY(wx, wz);
+            }
         }
-        int minY = Math.max(worldBottomY, Math.min(roadY - belowMargin, groundY - belowMargin));
-        int maxY = Math.min(worldTopExclusiveY - 1, Math.max(roadY + aboveMargin, groundY + 4));
+        int minY = Math.max(worldBottomY, Math.min(minRefY - belowMargin, groundY - belowMargin));
+        int maxY = Math.min(worldTopExclusiveY - 1, Math.max(Math.max(maxRefY + aboveMargin, groundY + 4), colTopY + 2));
         if (maxY < minY) {
             return;
         }
         long colKey = RoadColumnTerrainSnapshot.packColumn(wx, wz);
         int[] existing = yRangeByColumn.get(colKey);
+        int sx = Math.floorDiv(wx, 16);
+        int sz = Math.floorDiv(wz, 16);
         if (existing == null) {
             yRangeByColumn.put(colKey, new int[] { minY, maxY });
             if (wx < xzBounds[0]) xzBounds[0] = wx;
             if (wx > xzBounds[1]) xzBounds[1] = wx;
             if (wz < xzBounds[2]) xzBounds[2] = wz;
             if (wz > xzBounds[3]) xzBounds[3] = wz;
+            for (int sy = Math.floorDiv(minY, 16); sy <= Math.floorDiv(maxY, 16); sy++) {
+                sections.add(RoadVolumeTerrainSnapshot.packSection(sx, sy, sz));
+            }
         } else {
-            if (minY < existing[0]) existing[0] = minY;
-            if (maxY > existing[1]) existing[1] = maxY;
+            int oldMinSy = Math.floorDiv(existing[0], 16);
+            int oldMaxSy = Math.floorDiv(existing[1], 16);
+            if (minY < existing[0]) {
+                existing[0] = minY;
+                for (int sy = Math.floorDiv(minY, 16); sy < oldMinSy; sy++) {
+                    sections.add(RoadVolumeTerrainSnapshot.packSection(sx, sy, sz));
+                }
+            }
+            if (maxY > existing[1]) {
+                existing[1] = maxY;
+                for (int sy = oldMaxSy + 1; sy <= Math.floorDiv(maxY, 16); sy++) {
+                    sections.add(RoadVolumeTerrainSnapshot.packSection(sx, sy, sz));
+                }
+            }
         }
     }
 }
