@@ -26,7 +26,11 @@ import java.util.function.Function;
  *       并重新校验 {@code shutdown}、{@code requestSeq} 与 {@code cancellationToken}，消除取消遗漏窗口；</li>
  *   <li>在统一 {@code stateLock} 保护下原子完成 {@code activeSlot -> latestDelivery} 的完成交接，
  *       消除 {@link #hasPendingOrActiveWork()} 的短暂错误空闲状态；</li>
- *   <li>{@code shutdown} 与 {@code submitLatest} 共享同一临界区，绝不在锁内执行耗时计算。</li>
+ *   <li>{@code shutdown} 与 {@code submitLatest} 共享同一临界区，绝不在锁内执行耗时计算；</li>
+ *   <li><b>APB13 控制线程契约</b>：{@link #submitLatest}、{@link #cancelAll}、{@link #shutdown} 与
+ *       {@link #drainMainThreadDeliveries} 由客户端控制线程协调；后台工作线程仅执行纯计算与交付槽位写入；
+ *       来自服务端/其他线程的地形或世界失效事件必须通过独立的 {@code WORLD_TERRAIN_EPOCH} /
+ *       {@code RoadPreviewRequestValidity} 门禁在控制线程拦截发布，避免任意线程并发驱动取消与交付。</li>
  * </ul>
  */
 public final class RoadPreviewAsyncExecutor {

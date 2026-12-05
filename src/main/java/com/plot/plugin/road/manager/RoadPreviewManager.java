@@ -1821,11 +1821,19 @@ public final class RoadPreviewManager {
         invalidatePreview();
     }
 
+    /** APB12: 统一推进路网编辑版本并使异步预览请求身份失效（与是否保留纵断面采样解耦）。 */
+    private void invalidateRequestIdentity() {
+        networkEditVersion++;
+        activePreviewRequest = null;
+        lastPublishedPreviewRequest = null;
+        cancelPreviewJobSilently();
+    }
+
     /**
      * 使建造预览过期，但保留 {@link #lastEdgeResults} 供纵断面编辑器继续使用。
      */
     public void markBuildPreviewStalePreservingProfile() {
-        cancelPreviewJobSilently();
+        invalidateRequestIdentity();
         boolean hadBuildPreview = lastGenerationResult != null;
         lastGenerationResult = null;
         lastNetworkGenerationResult = null;
@@ -1843,10 +1851,7 @@ public final class RoadPreviewManager {
      * 同时清除虚影，避免界面上仍显示与当前路网不一致的投影。
      */
     public void invalidatePreview() {
-        networkEditVersion++;
-        activePreviewRequest = null;
-        lastPublishedPreviewRequest = null;
-        cancelPreviewJobSilently();
+        invalidateRequestIdentity();
         boolean hadPreview = lastGenerationResult != null || !lastEdgeResults.isEmpty();
         clearProfileSamplingState();
         lastNetworkGenerationResult = null;
