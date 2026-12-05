@@ -14,32 +14,41 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * APB01: 在客户端主线程 / 世界所属线程预先捕获全网聚合（路口体素合并 + 路灯放置）所需的真实世界原始方块状态快照。
+ * APB01 / APB08 / APB10: 在客户端主线程 / 世界所属线程预先捕获全网聚合所需的真实世界原始方块状态快照。
  * <p>
- * 后台线程仅通过 {@link #asSnapshotProjectionService()} 读取冻结的不可变 Map，
- * 绝不访问实时 {@code MinecraftClient} 或 {@code World}；若后台意外查询未捕获坐标，立即 fail-fast 抛出异常。
+ * APB08 严格语义契约：
+ * <ul>
+ *   <li>{@code getBlockIdAt(pos)} 仅查询 {@code blockIdsByPos}，绝不跨 Map 回退到 {@code setBlockArgsByPos}；</li>
+ *   <li>{@code getSetBlockArgumentAt(pos)} 仅查询 {@code setBlockArgsByPos}，绝不跨 Map 回退到 {@code blockIdsByPos}；</li>
+ *   <li>任何未捕获坐标或类型缺失均立即 fail-closed 抛出 {@link IllegalStateException}，绝不回退实时 World 读取。</li>
+ * </ul>
  */
 public final class CapturedWorldBlockSnapshot {
     private final Map<BlockPos, String> blockIdsByPos;
     private final Map<BlockPos, String> setBlockArgsByPos;
+    private final int rawBlockIdQueries;
+    private final int rawSetBlockArgQueries;
+    private final long captureNanos;
 
     private CapturedWorldBlockSnapshot(
             Map<BlockPos, String> blockIdsByPos,
-            Map<BlockPos, String> setBlockArgsByPos) {
+            Map<BlockPos, String> setBlockArgsByPos,
+            int rawBlockIdQueries,
+            int rawSetBlockArgQueries,
+            long captureNanos) {
         this.blockIdsByPos = Collections.unmodifiableMap(blockIdsByPos);
         this.setBlockArgsByPos = Collections.unmodifiableMap(setBlockArgsByPos);
+        this.rawBlockIdQueries = rawBlockIdQueries;
+        this.rawSetBlockArgQueries = rawSetBlockArgQueries;
+        this.captureNanos = captureNanos;
     }
 
     public static CapturedWorldBlockSnapshot empty() {
-        return new CapturedWorldBlockSnapshot(Map.of(), Map.of());
+        return new CapturedWorldBlockSnapshot(Map.of(), Map.of(), 0, 0, 0L);
     }
 
     /**
-     * 在主线程/世界线程精确捕获聚合阶段会读取的所有位置：
-     * <ol>
-     *   <li>所有 {@link JunctionBlocks} 实体（地面 + 立交上层）对应的世界方块 ID（供 {@code RoadVoxelRasterizer} 记录 {@code previousBlockId}）；</li>
-     *   <li>所有 {@link RoadLampPlan} 候选体素对应的完整 {@code /setblock} 参数（供 {@code RoadLampPlacementPass} 判定空间可占性与原始方块）。</li>
-     * </ol>
+     * 在主线程/世界线程精确捕获聚合阶段会读取的所有位置，并记录 APB10 诊断统计（去重前后查询数与读取耗时）。
      */
     public static CapturedWorldBlockSnapshot captureForAggregation(
             Iterable<RoadGenerationResult> edgeResults,
@@ -49,16 +58,19 @@ public final class CapturedWorldBlockSnapshot {
         if (liveProjection == null || coordinates == null) {
             return empty();
         }
+        long started = System.nanoTime();
         Map<BlockPos, String> blockIds = new HashMap<>();
         Map<BlockPos, String> setBlockArgs = new HashMap<>();
+        int rawBlockIds = 0;
+        int rawSetBlockArgs = 0;
 
         if (junctionResults != null && !junctionResults.isEmpty()) {
             for (JunctionBlocks jb : junctionResults.values()) {
                 if (jb == null) {
                     continue;
                 }
-                captureSolidPrimitives(jb.getSolids().primitives(), coordinates, liveProjection, blockIds);
-                captureSolidPrimitives(jb.getElevatedSolids().primitives(), coordinates, liveProjection, blockIds);
+                rawBlockIds += captureSolidPrimitives(jb.getSolids().primitives(), coordinates, liveProjection, blockIds);
+                rawBlockIds += captureSolidPrimitives(jb.getElevatedSolids().primitives(), coordinates, liveProjection, blockIds);
             }
         }
         if (edgeResults != null) {
@@ -75,6 +87,7 @@ public final class CapturedWorldBlockSnapshot {
                         if (pos == null) {
                             continue;
                         }
+                        rawSetBlockArgs++;
                         BlockPos key = pos.toImmutable();
                         if (!setBlockArgs.containsKey(key)) {
                             setBlockArgs.put(key, liveProjection.getSetBlockArgumentAt(key));
@@ -83,27 +96,31 @@ public final class CapturedWorldBlockSnapshot {
                 }
             }
         }
-        return new CapturedWorldBlockSnapshot(blockIds, setBlockArgs);
+        return new CapturedWorldBlockSnapshot(
+            blockIds, setBlockArgs, rawBlockIds, rawSetBlockArgs, System.nanoTime() - started);
     }
 
-    private static void captureSolidPrimitives(
+    private static int captureSolidPrimitives(
             Iterable<RoadSolidPrimitive> primitives,
             ICoordinateService coordinates,
             IBlockProjectionService liveProjection,
             Map<BlockPos, String> blockIds) {
         if (primitives == null) {
-            return;
+            return 0;
         }
+        int raw = 0;
         for (RoadSolidPrimitive primitive : primitives) {
             if (primitive == null || primitive.planPoint() == null) {
                 continue;
             }
+            raw++;
             BlockPos pos = RoadVoxelRasterizer.toBlockPos(
                 primitive.planPoint(), primitive.elevation(), coordinates).toImmutable();
             if (!blockIds.containsKey(pos)) {
                 blockIds.put(pos, liveProjection.getBlockIdAt(pos));
             }
         }
+        return raw;
     }
 
     public int capturedBlockIdCount() {
@@ -114,8 +131,26 @@ public final class CapturedWorldBlockSnapshot {
         return setBlockArgsByPos.size();
     }
 
+    public int rawBlockIdQueryCount() {
+        return rawBlockIdQueries;
+    }
+
+    public int rawSetBlockArgQueryCount() {
+        return rawSetBlockArgQueries;
+    }
+
+    public int totalRawQueryCount() {
+        return rawBlockIdQueries + rawSetBlockArgQueries;
+    }
+
+    public long captureNanos() {
+        return captureNanos;
+    }
+
     /**
-     * 返回仅允许读取已冻结快照的只读投影服务；后台线程任何越界读取或写入调用均会立即抛出 {@link IllegalStateException}。
+     * APB08: 严格语义隔离的只读快照投影服务。
+     * {@code getBlockIdAt} 仅查 {@code blockIdsByPos}，{@code getSetBlockArgumentAt} 仅查 {@code setBlockArgsByPos}，
+     * 严禁跨 Map 静默回退。
      */
     public IBlockProjectionService asSnapshotProjectionService() {
         return new IBlockProjectionService() {
@@ -128,11 +163,8 @@ public final class CapturedWorldBlockSnapshot {
                 if (blockIdsByPos.containsKey(key)) {
                     return blockIdsByPos.get(key);
                 }
-                if (setBlockArgsByPos.containsKey(key)) {
-                    return setBlockArgsByPos.get(key);
-                }
                 throw new IllegalStateException(
-                    "APB01 fail-closed: background aggregation attempted uncaptured getBlockIdAt(" + key + ")");
+                    "APB08 fail-closed: background aggregation attempted uncaptured BlockId read getBlockIdAt(" + key + ")");
             }
 
             @Override
@@ -144,21 +176,18 @@ public final class CapturedWorldBlockSnapshot {
                 if (setBlockArgsByPos.containsKey(key)) {
                     return setBlockArgsByPos.get(key);
                 }
-                if (blockIdsByPos.containsKey(key)) {
-                    return blockIdsByPos.get(key);
-                }
                 throw new IllegalStateException(
-                    "APB01 fail-closed: background aggregation attempted uncaptured getSetBlockArgumentAt(" + key + ")");
+                    "APB08 fail-closed: background aggregation attempted uncaptured SetBlockArgument read getSetBlockArgumentAt(" + key + ")");
             }
 
             @Override
             public boolean setBlockAt(BlockPos pos, String blockId) {
-                throw new IllegalStateException("APB01 fail-closed: background snapshot projection is read-only");
+                throw new IllegalStateException("APB08 fail-closed: background snapshot projection is read-only");
             }
 
             @Override
             public PlacementReadiness checkWorldModificationReadiness() {
-                throw new IllegalStateException("APB01 fail-closed: background snapshot projection cannot check client readiness");
+                throw new IllegalStateException("APB08 fail-closed: background snapshot projection cannot check client readiness");
             }
         };
     }

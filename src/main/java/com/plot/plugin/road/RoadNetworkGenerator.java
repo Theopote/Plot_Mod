@@ -584,14 +584,14 @@ public class RoadNetworkGenerator {
         }
         long fpT0 = System.nanoTime();
         Set<Long> footprint = RoadCorridorTerrainPrefetch.computeConservativeNetworkChunkFootprint(
-            snapshotCopy, frozenCoords, frozenConfig, 1);
+            snapshotCopy, frozenCoords, frozenConfig, 1, cancel);
         long fpElapsed = System.nanoTime() - fpT0;
         cancel.throwIfCancelled();
 
         long matT0 = System.nanoTime();
         RoadNetwork workingCopy = snapshotCopy.snapshot();
         NetworkGenerationResult networkResult = new NetworkGenerationResult();
-        IntersectionResult reconcileResult = reconcileCrossingsForGeneration(workingCopy);
+        IntersectionResult reconcileResult = reconcileCrossingsForGeneration(workingCopy, cancel);
         cancel.throwIfCancelled();
         RoadNetwork generationNetwork;
         if (reconcileResult == IntersectionResult.INCOMPLETE) {
@@ -600,7 +600,7 @@ public class RoadNetworkGenerator {
             generationNetwork = workingCopy;
         } else {
             SnapshotMaterialization materialization =
-                RoadCrossingMaterializer.materializeOwnedWorkingCopyWithReport(workingCopy);
+                RoadCrossingMaterializer.materializeOwnedWorkingCopyWithReport(workingCopy, cancel);
             generationNetwork = materialization.network();
             networkResult.recordCrossingMaterialization(materialization.report());
         }
@@ -692,7 +692,8 @@ public class RoadNetworkGenerator {
         Map<String, RoadProfileChartData> roadProfiles = RoadProfileSamplingAssembler.assembleAll(
             session.generationNetwork(),
             session.networkResult().getEdgeResults(),
-            roadGenerator.getConfig());
+            roadGenerator.getConfig(),
+            cancel);
         long profileNanos = System.nanoTime() - profilesStarted;
         cancel.throwIfCancelled();
 
@@ -1417,10 +1418,23 @@ public class RoadNetworkGenerator {
      * Returns {@link IntersectionResult#INCOMPLETE} when either pass reports ambiguity.
      */
     private static IntersectionResult reconcileCrossingsForGeneration(RoadNetwork network) {
+        return reconcileCrossingsForGeneration(
+            network, com.plot.plugin.road.async.RoadPreviewCancellationToken.none());
+    }
+
+    /** APB09: 支持协作取消检查点的交叉协调入口。 */
+    private static IntersectionResult reconcileCrossingsForGeneration(
+            RoadNetwork network,
+            com.plot.plugin.road.async.RoadPreviewCancellationToken cancellationToken) {
+        var cancel = cancellationToken != null
+            ? cancellationToken
+            : com.plot.plugin.road.async.RoadPreviewCancellationToken.none();
+        cancel.throwIfCancelled();
         if (network == null) {
             return IntersectionResult.COMPLETE;
         }
-        CrossingReconcileResult twoRoad = RoadCrossingReconciler.reconcileCrossingsDetailed(network);
+        CrossingReconcileResult twoRoad = RoadCrossingReconciler.reconcileCrossingsDetailed(network, cancel);
+        cancel.throwIfCancelled();
         RoadStackCrossingReconciler.StackCrossingReconcileResult stacks =
             RoadStackCrossingReconciler.reconcileStackCrossingsDetailed(network);
         if (twoRoad.result() == IntersectionResult.INCOMPLETE

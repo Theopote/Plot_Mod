@@ -366,7 +366,11 @@ public final class RoadNetworkPreviewJob {
             long snapT0 = System.nanoTime();
             CapturedWorldBlockSnapshot worldSnapshot =
                 networkGenerator.captureWorldSnapshotForAggregation(session);
-            diagnostics.recordWorldSnapshotCapture(System.nanoTime() - snapT0);
+            diagnostics.recordWorldSnapshotCapture(
+                System.nanoTime() - snapT0,
+                worldSnapshot.capturedBlockIdCount(),
+                worldSnapshot.capturedSetBlockArgCount(),
+                worldSnapshot.totalRawQueryCount());
             waitingBackgroundAggregation = true;
             boolean accepted = manager.previewAsyncExecutor().submitLatest(
                 request.requestSeq(),

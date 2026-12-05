@@ -226,6 +226,22 @@ public final class RoadCorridorTerrainPrefetch {
             ICoordinateService coordinates,
             RoadSystemConfig config,
             int extraChunkMargin) {
+        return computeConservativeNetworkChunkFootprint(
+            network, coordinates, config, extraChunkMargin,
+            com.plot.plugin.road.async.RoadPreviewCancellationToken.none());
+    }
+
+    /** APB09: 支持协作式取消检查点的保守施工区块足迹计算（节点/边遍历内周期性检查取消）。 */
+    public static Set<Long> computeConservativeNetworkChunkFootprint(
+            RoadNetwork network,
+            ICoordinateService coordinates,
+            RoadSystemConfig config,
+            int extraChunkMargin,
+            com.plot.plugin.road.async.RoadPreviewCancellationToken cancellationToken) {
+        var cancel = cancellationToken != null
+            ? cancellationToken
+            : com.plot.plugin.road.async.RoadPreviewCancellationToken.none();
+        cancel.throwIfCancelled();
         if (network == null) {
             return Set.of();
         }
@@ -238,7 +254,11 @@ public final class RoadCorridorTerrainPrefetch {
             ? new com.plot.plugin.road.station.RoadStationingReadCache(network).activate()
             : null;
         try {
+            int nodeCount = 0;
             for (RoadNode node : network.getNodes().values()) {
+                if ((++nodeCount & 0x3F) == 0) {
+                    cancel.throwIfCancelled();
+                }
                 if (node != null && node.getPosition() != null) {
                     BlockPos bp = WorldCoordinateUtils.canvasToBlockXZ(node.getPosition(), coordinates);
                     double nodeExtent = Math.max(
@@ -248,7 +268,12 @@ public final class RoadCorridorTerrainPrefetch {
                     addChunkWithMargin(chunks, bp.getX() >> 4, bp.getZ() >> 4, nodeMargin);
                 }
             }
+            cancel.throwIfCancelled();
+            int edgeCount = 0;
             for (RoadEdge edge : network.getEdges().values()) {
+                if ((++edgeCount & 0x0F) == 0) {
+                    cancel.throwIfCancelled();
+                }
                 if (edge == null) {
                     continue;
                 }

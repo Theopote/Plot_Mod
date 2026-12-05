@@ -19,11 +19,27 @@ public final class RoadProfileSamplingAssembler {
             RoadNetwork profileNetwork,
             Map<String, RoadGenerationResult> edgeResults,
             RoadSystemConfig config) {
+        return assembleAll(
+            profileNetwork, edgeResults, config,
+            com.plot.plugin.road.async.RoadPreviewCancellationToken.none());
+    }
+
+    /** APB09: 支持协作取消检查点的 road-level 纵断面图预组装。 */
+    public static Map<String, RoadProfileChartData> assembleAll(
+            RoadNetwork profileNetwork,
+            Map<String, RoadGenerationResult> edgeResults,
+            RoadSystemConfig config,
+            com.plot.plugin.road.async.RoadPreviewCancellationToken cancellationToken) {
+        var cancel = cancellationToken != null
+            ? cancellationToken
+            : com.plot.plugin.road.async.RoadPreviewCancellationToken.none();
+        cancel.throwIfCancelled();
         Map<String, RoadProfileChartData> roadProfiles = new LinkedHashMap<>();
         if (profileNetwork == null || edgeResults == null || config == null || edgeResults.isEmpty()) {
             return roadProfiles;
         }
         for (Road road : profileNetwork.getRoads().values()) {
+            cancel.throwIfCancelled();
             long t0 = com.plot.plugin.road.pipeline.RoadEdgeStageProfiler.start();
             boolean stationable = RoadStationing.isStationable(profileNetwork, road);
             t0 = com.plot.plugin.road.pipeline.RoadEdgeStageProfiler.record("profile_01_is_stationable", t0);

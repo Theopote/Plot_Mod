@@ -76,6 +76,10 @@ public final class RoadPreviewFrameDiagnostics {
             long maxSingleEdgeNanos,
             long maxSingleJunctionNanos,
             long worldSnapshotCaptureNanos,
+            long maxWorldSnapshotCaptureNanos,
+            int worldSnapshotBlockIdCount,
+            int worldSnapshotSetBlockArgCount,
+            int worldSnapshotRawQueryCount,
             long aggregationMergeNanos,
             long maxValidationTickNanos,
             long backgroundQueueNanos,
@@ -101,6 +105,10 @@ public final class RoadPreviewFrameDiagnostics {
     private long maxSingleEdgeNanos;
     private long maxSingleJunctionNanos;
     private long worldSnapshotCaptureNanos;
+    private long maxWorldSnapshotCaptureNanos;
+    private int worldSnapshotBlockIdCount;
+    private int worldSnapshotSetBlockArgCount;
+    private int worldSnapshotRawQueryCount;
     private long aggregationMergeNanos;
     private long maxValidationTickNanos;
     private long backgroundQueueNanos;
@@ -175,8 +183,24 @@ public final class RoadPreviewFrameDiagnostics {
     }
 
     public void recordWorldSnapshotCapture(long nanos) {
+        recordWorldSnapshotCapture(nanos, 0, 0, 0);
+    }
+
+    /** APB10: 记录真实世界快照采集耗时、最大单次采集耗时、Block ID/SetBlock 参数捕获数与去重前查询数。 */
+    public void recordWorldSnapshotCapture(
+            long nanos,
+            int blockIdCount,
+            int setBlockArgCount,
+            int rawQueryCount) {
         synchronized (lock) {
-            this.worldSnapshotCaptureNanos += Math.max(0L, nanos);
+            long clamped = Math.max(0L, nanos);
+            this.worldSnapshotCaptureNanos += clamped;
+            if (clamped > this.maxWorldSnapshotCaptureNanos) {
+                this.maxWorldSnapshotCaptureNanos = clamped;
+            }
+            this.worldSnapshotBlockIdCount += Math.max(0, blockIdCount);
+            this.worldSnapshotSetBlockArgCount += Math.max(0, setBlockArgCount);
+            this.worldSnapshotRawQueryCount += Math.max(0, rawQueryCount);
         }
     }
 
@@ -270,6 +294,10 @@ public final class RoadPreviewFrameDiagnostics {
                 maxSingleEdgeNanos,
                 maxSingleJunctionNanos,
                 worldSnapshotCaptureNanos,
+                maxWorldSnapshotCaptureNanos,
+                worldSnapshotBlockIdCount,
+                worldSnapshotSetBlockArgCount,
+                worldSnapshotRawQueryCount,
                 aggregationMergeNanos,
                 maxValidationTickNanos,
                 backgroundQueueNanos,

@@ -177,9 +177,8 @@ class Phase2642ASafeBackgroundComputationTest {
             assertThrows(IllegalStateException.class, () ->
                 worldSnapshot.asSnapshotProjectionService().getBlockIdAt(new BlockPos(999999, 100, 999999)));
 
-            // Step B+E on background worker (ZERO live projection or World access!)
-            long seq2 = executor.nextRequestSeq();
-            var aggRef = runOnWorkerAndDrain(executor, seq2, req.cancellationToken(),
+            // Step B+E on background worker (SAME requestSeq, ZERO live projection or World access!)
+            var aggRef = runOnWorkerAndDrain(executor, seq, req.cancellationToken(),
                 tok -> hybridGen.computeProfilesAndMergePure(session, worldSnapshot, tok));
             hybridGen.applyPreparedAggregationToSession(session, aggRef);
 
@@ -196,15 +195,21 @@ class Phase2642ASafeBackgroundComputationTest {
             assertEquals(List.of(), diffs,
                 "APB01: Hybrid background topology+merge must match sync with 0 digest diffs");
 
-            // Step A on background worker (Ghost pure batch prep)
-            long seq3 = executor.nextRequestSeq();
-            List<Map<BlockPos, String>> batches = runOnWorkerAndDrain(executor, seq3, req.cancellationToken(),
+            // Step A on background worker (SAME requestSeq, full BlockPos -> BlockState content equality!)
+            List<Map<BlockPos, String>> batches = runOnWorkerAndDrain(executor, seq, req.cancellationToken(),
                 tok -> RoadPreviewAsyncExecutor.buildGhostUploadBatchesPure(hybridRes.aggregate(), 512, tok));
-            Map<BlockPos, String> flatGhost = new LinkedHashMap<>();
+            Map<BlockPos, String> actualGhost = new LinkedHashMap<>();
             for (Map<BlockPos, String> b : batches) {
-                flatGhost.putAll(b);
+                actualGhost.putAll(b);
             }
-            assertEquals(hybridRes.aggregate().placementRecords.size(), flatGhost.size());
+            Map<BlockPos, String> expectedGhost = new LinkedHashMap<>();
+            for (var rec : syncRes.aggregate().placementRecords.values()) {
+                if (rec != null && rec.pos != null && rec.newBlockId != null) {
+                    expectedGhost.put(rec.pos, rec.newBlockId);
+                }
+            }
+            assertEquals(expectedGhost, actualGhost,
+                "APB11: Background Ghost batches must match full BlockPos -> BlockState map identically");
         } finally {
             executor.shutdown();
         }
@@ -392,8 +397,7 @@ class Phase2642ASafeBackgroundComputationTest {
                 while (!hybridGen.tickPreviewSessionTunnelConnectivity(session, Long.MAX_VALUE)) {}
 
                 CapturedWorldBlockSnapshot worldSnap = hybridGen.captureWorldSnapshotForAggregation(session);
-                long seq2 = executor.nextRequestSeq();
-                var agg = runOnWorkerAndDrain(executor, seq2, req.cancellationToken(),
+                var agg = runOnWorkerAndDrain(executor, seq, req.cancellationToken(),
                     tok -> hybridGen.computeProfilesAndMergePure(session, worldSnap, tok));
                 hybridGen.applyPreparedAggregationToSession(session, agg);
                 while (!hybridGen.tickPreviewSessionAggregation(session, Long.MAX_VALUE)) {}
@@ -405,6 +409,311 @@ class Phase2642ASafeBackgroundComputationTest {
         } finally {
             executor.shutdown();
         }
+    }
+
+    // =========================================================================
+    // APB07: 执行器原子状态转移（pending->active->delivery 无空窗、取消已算完未交付任务、shutdown 一致性）
+    // =========================================================================
+
+    @Test
+    void apb07ExecutorAtomicTransitionsAndZeroFalseIdleWindowWithCountDownLatch() throws Exception {
+        RoadPreviewAsyncExecutor executor = new RoadPreviewAsyncExecutor("APB07-Worker");
+        try {
+            CountDownLatch entered = new CountDownLatch(1);
+            CountDownLatch release = new CountDownLatch(1);
+            CountDownLatch workerDone = new CountDownLatch(1);
+
+            long seq1 = executor.nextRequestSeq();
+            RoadPreviewCancellationToken tok1 = new RoadPreviewCancellationToken();
+            AtomicReference<String> delivered = new AtomicReference<>();
+
+            assertTrue(executor.submitLatest(seq1, tok1, tok -> {
+                entered.countDown();
+                try {
+                    release.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException ignored) {
+                }
+                return "DONE_1";
+            }, done -> delivered.set(done.result())));
+
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+            assertTrue(executor.hasPendingOrActiveWork(), "APB07: Must report active while worker is running");
+
+            // 放行 worker，但主线程暂不 drain；确认 activeSlot -> latestDelivery 交接期间无错误空闲窗口
+            release.countDown();
+            // 提交一个不会覆盖 seq1 的检查：等待 worker 完成计算后 latestDelivery 仍在，hasPendingOrActiveWork 仍为 true
+            long seqProbe = executor.nextRequestSeq();
+            // 先不覆盖，轮询一小段让 worker 进入 delivery 槽位，再验证 cancelAll 在交付前取消会彻底拦截回调
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (System.nanoTime() < deadline) {
+                assertTrue(executor.hasPendingOrActiveWork(),
+                    "APB07: hasPendingOrActiveWork() must NEVER drop to false between activeSlot clear and latestDelivery publish");
+                // 一旦 worker 线程离开 activeSlot，cancelAll 会直接清掉 latestDelivery
+                // 用另一条任务探测：先保持简单，等 20ms 后检查取消未交付结果
+                if (System.nanoTime() - (deadline - TimeUnit.SECONDS.toNanos(5)) > TimeUnit.MILLISECONDS.toNanos(30)) {
+                    break;
+                }
+            }
+            // 在主线程尚未 drain 之前取消：回调绝不可执行
+            executor.cancelAll("cancel-before-drain");
+            assertEquals(0, executor.drainMainThreadDeliveries(),
+                "APB07/APB11: Cancelled undelivered result must not be delivered on drain");
+            assertNull(delivered.get());
+
+            // 后台异常传播测试（不吞异常、不污染后续任务）
+            long seqErr = executor.nextRequestSeq();
+            AtomicReference<Throwable> errRef = new AtomicReference<>();
+            CountDownLatch errLatch = new CountDownLatch(1);
+            assertTrue(executor.submitLatest(seqErr, new RoadPreviewCancellationToken(), tok -> {
+                throw new IllegalStateException("simulated-bg-failure");
+            }, done -> {
+                errRef.set(done.failure());
+                errLatch.countDown();
+            }));
+            long errDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (errLatch.getCount() > 0 && System.nanoTime() < errDeadline) {
+                executor.drainMainThreadDeliveries();
+                Thread.sleep(2);
+            }
+            assertTrue(errLatch.await(1, TimeUnit.SECONDS));
+            assertInstanceOf(IllegalStateException.class, errRef.get());
+
+            // shutdown 后状态与 submitLatest 一致
+            executor.shutdown();
+            assertTrue(executor.isShutdown());
+            assertFalse(executor.hasPendingOrActiveWork());
+            assertFalse(executor.submitLatest(executor.nextRequestSeq(), new RoadPreviewCancellationToken(), tok -> "NO", null));
+            workerDone.countDown();
+        } finally {
+            executor.shutdown();
+        }
+    }
+
+    // =========================================================================
+    // APB08: 严格区分 BlockId 与 SetBlockArgument（含 axis/facing/waterlogged 属性，禁止跨 Map 回退）
+    // =========================================================================
+
+    @Test
+    void apb08StrictBlockIdVsSetBlockArgumentSeparationWithBlockStateProperties() {
+        Thread mainThread = Thread.currentThread();
+        IBlockProjectionService statefulProjection = new IBlockProjectionService() {
+            @Override
+            public String getBlockIdAt(BlockPos pos) {
+                assertSame(mainThread, Thread.currentThread());
+                if (pos.getY() == 64) return "minecraft:oak_log";
+                if (pos.getY() == 65) return "minecraft:oak_stairs";
+                return "minecraft:air";
+            }
+
+            @Override
+            public String getSetBlockArgumentAt(BlockPos pos) {
+                assertSame(mainThread, Thread.currentThread());
+                if (pos.getY() == 64) return "minecraft:oak_log[axis=x]";
+                if (pos.getY() == 65) return "minecraft:oak_stairs[facing=north,waterlogged=true]";
+                return "minecraft:air";
+            }
+
+            @Override public boolean setBlockAt(BlockPos pos, String blockId) { return false; }
+            @Override public PlacementReadiness checkWorldModificationReadiness() { return PlacementReadiness.ok(); }
+        };
+
+        RoadSystemConfig cfg = new RoadSystemConfig("apb08");
+        cfg.setRoadWidth(7);
+        cfg.setStreetlightSpacing(12);
+        RoadNetwork net = buildRichFacilityNetwork();
+        TerrainSampler flat = new FlatTerrainSampler(64);
+
+        RoadNetworkGenerator gen = new RoadNetworkGenerator(new RoadGenerator(
+            cfg, IdentityCoordinateService.INSTANCE, statefulProjection));
+        gen.setIncrementalCacheEnabled(false);
+
+        RoadNetworkPreviewSession session = gen.beginPreviewSession(net, flat);
+        gen.preparePreviewSession(session);
+        while (session.hasMoreEdges()) gen.tickPreviewSessionEdges(session, 16, Long.MAX_VALUE);
+        while (session.hasMoreJunctions()) gen.tickPreviewSessionJunctions(session, 8, Long.MAX_VALUE);
+        while (!gen.tickPreviewSessionTunnelConnectivity(session, Long.MAX_VALUE)) {}
+
+        CapturedWorldBlockSnapshot snap = gen.captureWorldSnapshotForAggregation(session);
+        assertTrue(snap.capturedBlockIdCount() > 0);
+        assertTrue(snap.capturedSetBlockArgCount() > 0);
+        assertTrue(snap.totalRawQueryCount() >= snap.capturedBlockIdCount() + snap.capturedSetBlockArgCount());
+        assertTrue(snap.captureNanos() >= 0L);
+
+        IBlockProjectionService ro = snap.asSnapshotProjectionService();
+        // 找一个仅在路口实体捕获、未在路灯候选捕获的位置，验证 getBlockIdAt 成功而 getSetBlockArgumentAt 严格抛异常（禁止跨 Map 回退）
+        BlockPos junctionOnlyPos = null;
+        for (var jb : session.networkResult().getJunctionResults().values()) {
+            for (var prim : jb.getSolids().primitives()) {
+                BlockPos p = com.plot.plugin.road.solid.RoadVoxelRasterizer.toBlockPos(
+                    prim.planPoint(), prim.elevation(), IdentityCoordinateService.INSTANCE).toImmutable();
+                try {
+                    ro.getBlockIdAt(p);
+                    try {
+                        ro.getSetBlockArgumentAt(p);
+                    } catch (IllegalStateException expected) {
+                        junctionOnlyPos = p;
+                        break;
+                    }
+                } catch (IllegalStateException ignored) {
+                }
+            }
+            if (junctionOnlyPos != null) break;
+        }
+        assertNotNull(junctionOnlyPos, "APB08: Must find junction-only pos where getSetBlockArgumentAt strictly fails closed");
+        final BlockPos jPos = junctionOnlyPos;
+        assertNotNull(ro.getBlockIdAt(jPos));
+        assertThrows(IllegalStateException.class, () -> ro.getSetBlockArgumentAt(jPos),
+            "APB08: getSetBlockArgumentAt must NEVER silently fall back to blockIdsByPos");
+
+        // 找一个仅在路灯候选捕获的位置，验证 getSetBlockArgumentAt 保留完整属性且 getBlockIdAt 严格抛异常
+        BlockPos lampOnlyPos = null;
+        for (var er : session.networkResult().getEdgeResults().values()) {
+            for (var lamp : er.roadLampCandidates) {
+                for (var v : lamp.voxels()) {
+                    BlockPos p = v.position().toImmutable();
+                    try {
+                        ro.getSetBlockArgumentAt(p);
+                        try {
+                            ro.getBlockIdAt(p);
+                        } catch (IllegalStateException expected) {
+                            lampOnlyPos = p;
+                            break;
+                        }
+                    } catch (IllegalStateException ignored) {
+                    }
+                }
+                if (lampOnlyPos != null) break;
+            }
+            if (lampOnlyPos != null) break;
+        }
+        assertNotNull(lampOnlyPos, "APB08: Must find lamp-only pos where getBlockIdAt strictly fails closed");
+        final BlockPos lPos = lampOnlyPos;
+        assertNotNull(ro.getSetBlockArgumentAt(lPos));
+        assertThrows(IllegalStateException.class, () -> ro.getBlockIdAt(lPos),
+            "APB08: getBlockIdAt must NEVER silently fall back to setBlockArgsByPos");
+
+        // 同步 vs 快照聚合 0-diff
+        var syncRes = gen.generatePreview(net, flat);
+        var bgAgg = gen.computeProfilesAndMergePure(session, snap, RoadPreviewCancellationToken.none());
+        gen.applyPreparedAggregationToSession(session, bgAgg);
+        while (!gen.tickPreviewSessionAggregation(session, Long.MAX_VALUE)) {}
+        assertEquals(List.of(),
+            GenerationResultDigest.capture(session.completedPreview()).diff(GenerationResultDigest.capture(syncRes), 20),
+            "APB08: Stateful world snapshot aggregation must match sync with 0 diffs");
+    }
+
+    // =========================================================================
+    // APB09: 内部协作取消检查点（footprint / reconcile / materialize / profiles）与 Worker 停止延迟
+    // =========================================================================
+
+    @Test
+    void apb09DeepInternalCancellationStopsAllPureStagesAndRecordsWorkerStopLatency() throws Exception {
+        RoadNetwork net = buildRichFacilityNetwork();
+        RoadSystemConfig cfg = new RoadSystemConfig("apb09");
+        RoadPreviewCancellationToken cancelled = new RoadPreviewCancellationToken();
+        cancelled.cancel("user-cancelled");
+
+        assertThrows(CancellationException.class, () ->
+            RoadCorridorTerrainPrefetch.computeConservativeNetworkChunkFootprint(
+                net, IdentityCoordinateService.INSTANCE, cfg, 1, cancelled));
+        assertThrows(CancellationException.class, () ->
+            com.plot.plugin.road.crossing.RoadCrossingReconciler.reconcileCrossings(net.snapshot(), cancelled));
+        assertThrows(CancellationException.class, () ->
+            com.plot.plugin.road.crossing.RoadCrossingMaterializer.materializeOwnedWorkingCopyWithReport(net.snapshot(), cancelled));
+        assertThrows(CancellationException.class, () ->
+            com.plot.plugin.road.profile.RoadProfileSamplingAssembler.assembleAll(net, Map.of(), cfg, cancelled));
+
+        // 确定性验证 Worker 在收到取消后停止并记录 lastWorkerStopLatencyNanos
+        RoadPreviewAsyncExecutor executor = new RoadPreviewAsyncExecutor("APB09-CancelLatency");
+        try {
+            CountDownLatch started = new CountDownLatch(1);
+            CountDownLatch cancelledSignal = new CountDownLatch(1);
+            long seq = executor.nextRequestSeq();
+            RoadPreviewCancellationToken tok = new RoadPreviewCancellationToken();
+            assertTrue(executor.submitLatest(seq, tok, t -> {
+                started.countDown();
+                try {
+                    cancelledSignal.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException ignored) {
+                }
+                t.throwIfCancelled();
+                return "SHOULD_NOT_COMPLETE";
+            }, done -> fail("Cancelled task must never deliver")));
+
+            assertTrue(started.await(5, TimeUnit.SECONDS));
+            executor.cancelAll("user-cancel-mid-work");
+            cancelledSignal.countDown();
+
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (executor.hasPendingOrActiveWork() && System.nanoTime() < deadline) {
+                Thread.sleep(2);
+            }
+            assertFalse(executor.hasPendingOrActiveWork());
+            assertTrue(executor.lastWorkerStopLatencyNanos() > 0L,
+                "APB09: Executor must record worker stop latency after cooperative cancellation");
+        } finally {
+            executor.shutdown();
+        }
+    }
+
+    // =========================================================================
+    // APB11: 生产入口 RoadPreviewManager 8 维有效性门禁接线验证
+    // =========================================================================
+
+    @Test
+    void apb11ProductionManagerWiresNetworkEditVersionProjectIdAndInvalidationIntoValidityGate() {
+        RoadSystemConfig cfg = new RoadSystemConfig("apb11");
+        RoadNetworkGenerator netGen = new RoadNetworkGenerator(new RoadGenerator(
+            cfg, SnapshotCoordinateService.uniformScale(1.0), BlockProjectionHandler.getInstance()));
+        com.plot.plugin.road.manager.RoadProjectStatus status = new com.plot.plugin.road.manager.RoadProjectStatus();
+        com.plot.plugin.road.manager.RoadPreviewManager manager =
+            new com.plot.plugin.road.manager.RoadPreviewManager(
+                status,
+                com.plot.core.context.PluginContext.from(com.plot.core.context.ApplicationContext.getInstance()));
+        manager.setNetworkGenerator(netGen);
+        manager.setActiveProjectId("project-alpha");
+
+        RoadNetwork net = buildRichFacilityNetwork();
+        long editBefore = manager.networkEditVersion();
+        RoadPreviewRequest req = RoadPreviewRequest.capture(
+            manager.previewAsyncExecutor().nextRequestSeq(),
+            net, cfg, SnapshotCoordinateService.uniformScale(1.0),
+            "project-alpha", editBefore, "", RoadCorridorTerrainPrefetch.worldTerrainEpoch(),
+            netGen.incrementalCache().clearEpoch(), false);
+
+        assertTrue(manager.validatePreviewRequest(req).valid(),
+            "APB11: Fresh request matching manager state must pass production validity gate");
+
+        // 1. 生产 invalidatePreview() 必须推进 networkEditVersion 并使旧请求失效
+        manager.invalidatePreview();
+        assertTrue(manager.networkEditVersion() > editBefore,
+            "APB11: invalidatePreview() must increment networkEditVersion");
+        assertFalse(manager.validatePreviewRequest(req).valid(),
+            "APB11: Old request must be rejected after invalidatePreview()");
+
+        // 2. 切项目 setActiveProjectId() 必须使旧项目请求失效
+        RoadPreviewRequest req2 = RoadPreviewRequest.capture(
+            manager.previewAsyncExecutor().nextRequestSeq(),
+            net, cfg, SnapshotCoordinateService.uniformScale(1.0),
+            "project-alpha", manager.networkEditVersion(), "", RoadCorridorTerrainPrefetch.worldTerrainEpoch(),
+            netGen.incrementalCache().clearEpoch(), false);
+        assertTrue(manager.validatePreviewRequest(req2).valid());
+        manager.setActiveProjectId("project-beta");
+        assertFalse(manager.validatePreviewRequest(req2).valid(),
+            "APB11: Switching project must reject old project's preview request");
+
+        // 3. 修改全局配置必须使旧配置请求失效
+        RoadPreviewRequest req3 = RoadPreviewRequest.capture(
+            manager.previewAsyncExecutor().nextRequestSeq(),
+            net, cfg, SnapshotCoordinateService.uniformScale(1.0),
+            "project-beta", manager.networkEditVersion(), "", RoadCorridorTerrainPrefetch.worldTerrainEpoch(),
+            netGen.incrementalCache().clearEpoch(), false);
+        assertTrue(manager.validatePreviewRequest(req3).valid());
+        cfg.setRoadWidth(11);
+        assertFalse(manager.validatePreviewRequest(req3).valid(),
+            "APB11: Mutating live RoadSystemConfig must reject old preview request");
+
+        manager.shutdownAsyncExecutor();
     }
 
     private static <T> T runOnWorkerAndDrain(
@@ -438,6 +747,12 @@ class Phase2642ASafeBackgroundComputationTest {
     private static RoadNetwork buildRichFacilityNetwork() {
         RoadNetwork net = new RoadNetwork();
         Road main = net.createRoad("apb01-main");
+        main.setIncludeSidewalk(true);
+        main.setSidewalkWidth(3);
+        var lampStyle = com.plot.plugin.road.lamp.RoadLampPresets.ALL.getFirst().style();
+        main.getCrossSection().getStreetFurniture().setRoadLampPlacement(
+            new com.plot.plugin.road.lamp.RoadLampPlacement(
+                lampStyle, com.plot.plugin.road.lamp.RoadLampPlacement.Sides.BOTH, 12, 0, 2, true, false));
         Road branch = net.createRoad("apb01-branch");
 
         RoadNode w = net.createNode(new Vec2d(-80, 0));

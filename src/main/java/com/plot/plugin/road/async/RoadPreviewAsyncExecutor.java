@@ -13,21 +13,20 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CancellationException;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
 /**
- * APA06 / APB04: 单后台工作线程 + 统一序号来源 + 最新请求优先（Latest-Request-Wins）有界执行器。
+ * APA06 / APB04 / APB07: 单后台工作线程 + 统一序号源 + 原子状态转移（Latest-Request-Wins）有界执行器。
  * <p>
- * APB04 关键修复：
+ * APB07 关键修复：
  * <ul>
- *   <li>统一请求序号生成源 {@link #nextRequestSeq()}：{@code cancelAll()} 与新请求共用同一单调递增序列，
- *       彻底消除「连续取消后新请求序号反而落后于执行器内部序号」的漂移缺陷；</li>
- *   <li>拒绝过期提交：{@link #submitLatest} 若收到 {@code requestSeq < latestSeq} 的陈旧请求，直接取消并丢弃，绝不覆盖较新待办；</li>
- *   <li>待发布结果同样有界：使用单槽位 {@code latestMainThreadDelivery} 替代无界队列，避免未消费结果堆积。</li>
+ *   <li>在统一 {@code stateLock} 保护下原子完成 {@code pendingSlot -> activeSlot} 的所有权转移，
+ *       并重新校验 {@code shutdown}、{@code requestSeq} 与 {@code cancellationToken}，消除取消遗漏窗口；</li>
+ *   <li>在统一 {@code stateLock} 保护下原子完成 {@code activeSlot -> latestDelivery} 的完成交接，
+ *       消除 {@link #hasPendingOrActiveWork()} 的短暂错误空闲状态；</li>
+ *   <li>{@code shutdown} 与 {@code submitLatest} 共享同一临界区，绝不在锁内执行耗时计算。</li>
  * </ul>
  */
 public final class RoadPreviewAsyncExecutor {
@@ -66,19 +65,19 @@ public final class RoadPreviewAsyncExecutor {
         }
     }
 
-    private record DeliverySlot(long requestSeq, Runnable action) { }
+    private record DeliverySlot(long requestSeq, RoadPreviewCancellationToken token, Runnable action) { }
 
-    private final Object wakeLock = new Object();
-    private final Object submitLock = new Object();
+    /** APB07: 统一状态锁，原子保护 shutdown / pendingSlot / activeSlot / latestDelivery / latestAcceptedSeq。 */
+    private final Object stateLock = new Object();
     private final AtomicLong seqGenerator = new AtomicLong(0L);
-    private final AtomicLong latestAcceptedSeq = new AtomicLong(0L);
-    private final AtomicReference<SlotTask<?>> pendingSlot = new AtomicReference<>();
-    private final AtomicReference<SlotTask<?>> activeSlot = new AtomicReference<>();
-    /** APB04: 有界单槽位主线程交付，避免无界完成队列堆积陈旧结果。 */
-    private final AtomicReference<DeliverySlot> latestDelivery = new AtomicReference<>();
-    private final AtomicLong supersededCount = new AtomicLong(0L);
-    private final AtomicLong staleDroppedCount = new AtomicLong(0L);
-    private final AtomicBoolean shutdown = new AtomicBoolean(false);
+    private long latestAcceptedSeq = 0L;
+    private SlotTask<?> pendingSlot;
+    private SlotTask<?> activeSlot;
+    private DeliverySlot latestDelivery;
+    private boolean shutdown = false;
+    private long supersededCount = 0L;
+    private long staleDroppedCount = 0L;
+    private long lastWorkerStopLatencyNanos = 0L;
     private final String threadName;
     private Thread workerThread;
 
@@ -95,9 +94,8 @@ public final class RoadPreviewAsyncExecutor {
 
     /**
      * 以最新请求优先策略提交纯后台任务（绝不阻塞调用线程）。
-     * 若 {@code requestSeq} 小于已接受的最新序号（或已取消），直接拒绝并丢弃，绝不覆盖较新待办。
-     *
-     * @return true 表示接受提交；false 表示因过期/取消/关闭被拒绝
+     * 同一 {@code requestSeq} 允许按阶段顺序提交（Topology → Aggregation → Ghost Prep）；
+     * 若 {@code requestSeq < latestAcceptedSeq} 或已取消/关闭，直接拒绝并丢弃。
      */
     public <T> boolean submitLatest(
             long requestSeq,
@@ -106,65 +104,59 @@ public final class RoadPreviewAsyncExecutor {
             Consumer<CompletedTask<T>> mainThreadCallback) {
         Objects.requireNonNull(token, "token");
         Objects.requireNonNull(work, "work");
-        if (shutdown.get() || token.isCancelled()) {
-            token.cancel("executor-shutdown-or-cancelled");
-            staleDroppedCount.incrementAndGet();
-            return false;
-        }
-        synchronized (submitLock) {
-            // 确保内部生成器不落后于外部传入的显式序号（兼容直接单测传入 1, 2, 3）
-            seqGenerator.accumulateAndGet(requestSeq, Math::max);
-            long currentLatest = latestAcceptedSeq.get();
-            if (requestSeq < currentLatest) {
-                token.cancel("stale-submission-" + requestSeq + "-behind-" + currentLatest);
-                staleDroppedCount.incrementAndGet();
+        synchronized (stateLock) {
+            if (shutdown || token.isCancelled()) {
+                token.cancel("executor-shutdown-or-cancelled");
+                staleDroppedCount++;
                 return false;
             }
-            latestAcceptedSeq.set(requestSeq);
+            seqGenerator.accumulateAndGet(requestSeq, Math::max);
+            if (requestSeq < latestAcceptedSeq) {
+                token.cancel("stale-submission-" + requestSeq + "-behind-" + latestAcceptedSeq);
+                staleDroppedCount++;
+                return false;
+            }
+            latestAcceptedSeq = requestSeq;
             SlotTask<T> next = new SlotTask<>(requestSeq, token, work, mainThreadCallback);
-            SlotTask<?> replaced = pendingSlot.getAndSet(next);
-            if (replaced != null) {
-                replaced.token.cancel("superseded-by-" + requestSeq);
-                supersededCount.incrementAndGet();
+            if (pendingSlot != null) {
+                pendingSlot.token.cancel("superseded-by-" + requestSeq);
+                supersededCount++;
             }
-            SlotTask<?> running = activeSlot.get();
-            if (running != null && running.requestSeq < requestSeq) {
-                running.token.cancel("superseded-by-" + requestSeq);
+            pendingSlot = next;
+            if (activeSlot != null && activeSlot.requestSeq < requestSeq) {
+                activeSlot.token.cancel("superseded-by-" + requestSeq);
             }
-            // 若交付槽位中滞留了更旧结果的回调，立即丢弃
-            DeliverySlot oldDelivery = latestDelivery.get();
-            if (oldDelivery != null && oldDelivery.requestSeq() < requestSeq) {
-                if (latestDelivery.compareAndSet(oldDelivery, null)) {
-                    staleDroppedCount.incrementAndGet();
-                }
+            if (latestDelivery != null && latestDelivery.requestSeq() < requestSeq) {
+                latestDelivery = null;
+                staleDroppedCount++;
             }
-        }
-        synchronized (wakeLock) {
             ensureWorkerStartedLocked();
-            wakeLock.notifyAll();
+            stateLock.notifyAll();
+            return true;
         }
-        return true;
     }
 
     /**
-     * APB04: 取消当前待办与在途任务，并清空待交付槽位。
-     * 使用同一 {@link #nextRequestSeq()} 推进取消水位线，确保下一次 {@link #nextRequestSeq()} 必然严格大于本次取消水位线。
+     * APB04 / APB07: 原子取消当前待办与在途任务，并清空待交付槽位。
      */
     public void cancelAll(String reason) {
-        synchronized (submitLock) {
+        synchronized (stateLock) {
             long cancelWatermark = seqGenerator.incrementAndGet();
-            latestAcceptedSeq.accumulateAndGet(cancelWatermark, Math::max);
-            SlotTask<?> pending = pendingSlot.getAndSet(null);
-            if (pending != null) {
-                pending.token.cancel(reason != null ? reason : "cancelled-" + cancelWatermark);
+            if (cancelWatermark > latestAcceptedSeq) {
+                latestAcceptedSeq = cancelWatermark;
             }
-            SlotTask<?> running = activeSlot.get();
-            if (running != null) {
-                running.token.cancel(reason != null ? reason : "cancelled-" + cancelWatermark);
+            String msg = reason != null ? reason : "cancelled-" + cancelWatermark;
+            if (pendingSlot != null) {
+                pendingSlot.token.cancel(msg);
+                pendingSlot = null;
             }
-            DeliverySlot oldDelivery = latestDelivery.getAndSet(null);
-            if (oldDelivery != null) {
-                staleDroppedCount.incrementAndGet();
+            if (activeSlot != null) {
+                activeSlot.token.cancel(msg);
+            }
+            if (latestDelivery != null) {
+                latestDelivery.token().cancel(msg);
+                latestDelivery = null;
+                staleDroppedCount++;
             }
         }
     }
@@ -173,37 +165,83 @@ public final class RoadPreviewAsyncExecutor {
      * 在客户端主线程非阻塞消费最新已完成交付回调（至多 1 条，严格有界）。
      */
     public int drainMainThreadDeliveries() {
-        DeliverySlot slot = latestDelivery.getAndSet(null);
-        if (slot == null) {
-            return 0;
+        DeliverySlot slot;
+        synchronized (stateLock) {
+            slot = latestDelivery;
+            latestDelivery = null;
+            if (slot == null) {
+                return 0;
+            }
+            if (shutdown || slot.requestSeq() < latestAcceptedSeq || slot.token().isCancelled()) {
+                staleDroppedCount++;
+                return 0;
+            }
         }
         slot.action().run();
         return 1;
     }
 
     public long latestRequestSeq() {
-        return latestAcceptedSeq.get();
+        synchronized (stateLock) {
+            return latestAcceptedSeq;
+        }
     }
 
     public long supersededCount() {
-        return supersededCount.get();
+        synchronized (stateLock) {
+            return supersededCount;
+        }
     }
 
     public long staleDroppedCount() {
-        return staleDroppedCount.get();
+        synchronized (stateLock) {
+            return staleDroppedCount;
+        }
     }
 
+    /** APB09: 最近一次被取消的后台任务从发出取消信号到 Worker 实际停止计算的延迟（纳秒）。 */
+    public long lastWorkerStopLatencyNanos() {
+        synchronized (stateLock) {
+            return lastWorkerStopLatencyNanos;
+        }
+    }
+
+    /** APB07: 原子查询是否存在待办、执行中或待主线程消费的交付任务（无 active -> delivery 空窗）。 */
     public boolean hasPendingOrActiveWork() {
-        return pendingSlot.get() != null || activeSlot.get() != null || latestDelivery.get() != null;
+        synchronized (stateLock) {
+            return pendingSlot != null || activeSlot != null || latestDelivery != null;
+        }
+    }
+
+    public boolean isShutdown() {
+        synchronized (stateLock) {
+            return shutdown;
+        }
     }
 
     public void shutdown() {
-        if (!shutdown.compareAndSet(false, true)) {
-            return;
-        }
-        cancelAll("executor-shutdown");
-        synchronized (wakeLock) {
-            wakeLock.notifyAll();
+        synchronized (stateLock) {
+            if (shutdown) {
+                return;
+            }
+            shutdown = true;
+            long cancelWatermark = seqGenerator.incrementAndGet();
+            if (cancelWatermark > latestAcceptedSeq) {
+                latestAcceptedSeq = cancelWatermark;
+            }
+            if (pendingSlot != null) {
+                pendingSlot.token.cancel("executor-shutdown");
+                pendingSlot = null;
+            }
+            if (activeSlot != null) {
+                activeSlot.token.cancel("executor-shutdown");
+            }
+            if (latestDelivery != null) {
+                latestDelivery.token().cancel("executor-shutdown");
+                latestDelivery = null;
+                staleDroppedCount++;
+            }
+            stateLock.notifyAll();
         }
     }
 
@@ -218,32 +256,47 @@ public final class RoadPreviewAsyncExecutor {
     }
 
     private void workerLoop() {
-        while (!shutdown.get()) {
-            SlotTask<?> task = pendingSlot.getAndSet(null);
+        while (true) {
+            SlotTask<?> task = claimNextTaskAtomically();
             if (task == null) {
-                synchronized (wakeLock) {
-                    if (pendingSlot.get() == null && !shutdown.get()) {
-                        try {
-                            wakeLock.wait(250L);
-                        } catch (InterruptedException ignored) {
-                            if (shutdown.get()) {
-                                break;
-                            }
-                        }
-                    }
-                }
-                continue;
+                return;
             }
-            executeTask(task);
+            executeClaimedTask(task);
         }
     }
 
-    private <T> void executeTask(SlotTask<T> task) {
-        if (task.token.isCancelled() || task.requestSeq < latestAcceptedSeq.get()) {
-            staleDroppedCount.incrementAndGet();
-            return;
+    /**
+     * APB07: 在 stateLock 内原子完成 pendingSlot -> activeSlot 所有权转移，并重检 shutdown / requestSeq / cancel。
+     */
+    private SlotTask<?> claimNextTaskAtomically() {
+        synchronized (stateLock) {
+            while (true) {
+                if (shutdown) {
+                    return null;
+                }
+                if (pendingSlot == null) {
+                    try {
+                        stateLock.wait(250L);
+                    } catch (InterruptedException ignored) {
+                        if (shutdown) {
+                            return null;
+                        }
+                    }
+                    continue;
+                }
+                SlotTask<?> candidate = pendingSlot;
+                pendingSlot = null;
+                if (candidate.token.isCancelled() || candidate.requestSeq < latestAcceptedSeq) {
+                    staleDroppedCount++;
+                    continue;
+                }
+                activeSlot = candidate;
+                return candidate;
+            }
         }
-        activeSlot.set(task);
+    }
+
+    private <T> void executeClaimedTask(SlotTask<T> task) {
         long startNanos = System.nanoTime();
         long queueNanos = Math.max(0L, startNanos - task.submittedAtNanos);
         T result = null;
@@ -252,7 +305,7 @@ public final class RoadPreviewAsyncExecutor {
         try {
             task.token.throwIfCancelled();
             result = task.work.apply(task.token);
-            if (task.token.isCancelled() || task.requestSeq < latestAcceptedSeq.get()) {
+            if (task.token.isCancelled()) {
                 cancelled = true;
                 result = null;
             }
@@ -266,33 +319,43 @@ public final class RoadPreviewAsyncExecutor {
                 failure = t;
                 LOGGER.warn("后台预览子任务失败 requestSeq={}", task.requestSeq, t);
             }
-        } finally {
-            activeSlot.compareAndSet(task, null);
         }
-        long computeNanos = System.nanoTime() - startNanos;
-        if (cancelled || task.requestSeq < latestAcceptedSeq.get()) {
-            staleDroppedCount.incrementAndGet();
-            return;
-        }
-        CompletedTask<T> completed = new CompletedTask<>(
-            task.requestSeq, task.token, result, failure, false, queueNanos, computeNanos);
-        if (task.mainThreadCallback != null) {
-            DeliverySlot nextDelivery = new DeliverySlot(task.requestSeq, () -> {
-                if (completed.requestSeq() < latestAcceptedSeq.get() || completed.token().isCancelled()) {
-                    staleDroppedCount.incrementAndGet();
-                    return;
+        long finishedNanos = System.nanoTime();
+        long computeNanos = finishedNanos - startNanos;
+
+        // APB07: 在同一 stateLock 临界区内原子完成 activeSlot 清空 -> latestDelivery 写入，消除错误空闲空窗
+        synchronized (stateLock) {
+            if (activeSlot == task) {
+                activeSlot = null;
+            }
+            if (cancelled || task.token.isCancelled()) {
+                long cancelAt = task.token.cancelledAtNanos();
+                if (cancelAt > 0L) {
+                    lastWorkerStopLatencyNanos = Math.max(0L, finishedNanos - cancelAt);
                 }
-                task.mainThreadCallback.accept(completed);
-            });
-            synchronized (submitLock) {
-                if (task.requestSeq < latestAcceptedSeq.get() || task.token.isCancelled()) {
-                    staleDroppedCount.incrementAndGet();
-                    return;
+                staleDroppedCount++;
+                return;
+            }
+            if (shutdown || task.requestSeq < latestAcceptedSeq) {
+                staleDroppedCount++;
+                return;
+            }
+            if (task.mainThreadCallback != null) {
+                CompletedTask<T> completed = new CompletedTask<>(
+                    task.requestSeq, task.token, result, failure, false, queueNanos, computeNanos);
+                DeliverySlot nextDelivery = new DeliverySlot(task.requestSeq, task.token, () -> {
+                    synchronized (stateLock) {
+                        if (shutdown || completed.requestSeq() < latestAcceptedSeq || completed.token().isCancelled()) {
+                            staleDroppedCount++;
+                            return;
+                        }
+                    }
+                    task.mainThreadCallback.accept(completed);
+                });
+                if (latestDelivery != null) {
+                    staleDroppedCount++;
                 }
-                DeliverySlot prev = latestDelivery.getAndSet(nextDelivery);
-                if (prev != null) {
-                    staleDroppedCount.incrementAndGet();
-                }
+                latestDelivery = nextDelivery;
             }
         }
     }

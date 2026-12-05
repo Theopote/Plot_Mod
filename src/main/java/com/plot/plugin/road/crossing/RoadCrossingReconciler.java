@@ -43,15 +43,33 @@ public final class RoadCrossingReconciler {
     }
 
     public static IntersectionResult reconcileCrossings(RoadNetwork network) {
-        return reconcileCrossingsDetailed(network).result();
+        return reconcileCrossingsDetailed(network, com.plot.plugin.road.async.RoadPreviewCancellationToken.none()).result();
+    }
+
+    /** APB09: 支持内部协作取消检查点的交叉协调入口。 */
+    public static IntersectionResult reconcileCrossings(
+            RoadNetwork network,
+            com.plot.plugin.road.async.RoadPreviewCancellationToken cancellationToken) {
+        return reconcileCrossingsDetailed(network, cancellationToken).result();
     }
 
     public static CrossingReconcileResult reconcileCrossingsDetailed(RoadNetwork network) {
+        return reconcileCrossingsDetailed(network, com.plot.plugin.road.async.RoadPreviewCancellationToken.none());
+    }
+
+    public static CrossingReconcileResult reconcileCrossingsDetailed(
+            RoadNetwork network,
+            com.plot.plugin.road.async.RoadPreviewCancellationToken cancellationToken) {
+        var cancel = cancellationToken != null
+            ? cancellationToken
+            : com.plot.plugin.road.async.RoadPreviewCancellationToken.none();
+        cancel.throwIfCancelled();
         if (network == null) {
             return new CrossingReconcileResult(IntersectionResult.COMPLETE, 0, 0, 0, 0);
         }
         List<RoadCrossing> existingCrossings = List.copyOf(network.getCrossings().values());
         List<RoadCrossing> detected = RoadCrossingDetector.detectAll(network);
+        cancel.throwIfCancelled();
         Map<String, RoadCrossing> existingById = new HashMap<>();
         for (RoadCrossing crossing : existingCrossings) {
             existingById.put(crossing.id(), crossing);
@@ -59,6 +77,7 @@ public final class RoadCrossingReconciler {
 
         List<CrossingMatchAssignment> assignments =
             RoadCrossingMatcher.matchAll(detected, existingCrossings);
+        cancel.throwIfCancelled();
 
         Set<String> matchedExistingIds = new HashSet<>();
         Set<String> ambiguousExistingIds = new HashSet<>();
@@ -66,7 +85,11 @@ public final class RoadCrossingReconciler {
         int updated = 0;
         int ambiguous = 0;
 
+        int assignCount = 0;
         for (CrossingMatchAssignment assignment : assignments) {
+            if ((++assignCount & 0x07) == 0) {
+                cancel.throwIfCancelled();
+            }
             RoadCrossing detectedCrossing = detected.get(assignment.detectedIndex());
             if (assignment.outcome() == CrossingMatchOutcome.AMBIGUOUS) {
                 ambiguous++;

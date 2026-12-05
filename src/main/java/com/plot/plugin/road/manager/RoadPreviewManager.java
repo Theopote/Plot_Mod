@@ -1843,6 +1843,9 @@ public final class RoadPreviewManager {
      * 同时清除虚影，避免界面上仍显示与当前路网不一致的投影。
      */
     public void invalidatePreview() {
+        networkEditVersion++;
+        activePreviewRequest = null;
+        lastPublishedPreviewRequest = null;
         cancelPreviewJobSilently();
         boolean hadPreview = lastGenerationResult != null || !lastEdgeResults.isEmpty();
         clearProfileSamplingState();
@@ -1869,7 +1872,8 @@ public final class RoadPreviewManager {
             status.error(PlotI18n.tr("plugin.road.build_blocked_pending_edit"));
             return;
         }
-        if (!previewTerrainEpochMatchesCurrent()) {
+        if ((lastPublishedPreviewRequest != null && !isPreviewRequestStillValid(lastPublishedPreviewRequest))
+                || !previewTerrainEpochMatchesCurrent()) {
             invalidatePreview();
             status.error(PlotI18n.tr("plugin.road.build_blocked_stale_preview"));
             return;

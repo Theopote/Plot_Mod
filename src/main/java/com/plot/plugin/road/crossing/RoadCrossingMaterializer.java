@@ -57,6 +57,18 @@ public final class RoadCrossingMaterializer {
      * 不可把同一 post-split 实例同时当作 source/snapshot，否则签名会因分裂而判 stale 并跳过重绑定。
      */
     public static SnapshotMaterialization materializeOwnedWorkingCopyWithReport(RoadNetwork workingCopy) {
+        return materializeOwnedWorkingCopyWithReport(
+            workingCopy, com.plot.plugin.road.async.RoadPreviewCancellationToken.none());
+    }
+
+    /** APB09: 支持协作取消检查点的就地交叉物化入口。 */
+    public static SnapshotMaterialization materializeOwnedWorkingCopyWithReport(
+            RoadNetwork workingCopy,
+            com.plot.plugin.road.async.RoadPreviewCancellationToken cancellationToken) {
+        var cancel = cancellationToken != null
+            ? cancellationToken
+            : com.plot.plugin.road.async.RoadPreviewCancellationToken.none();
+        cancel.throwIfCancelled();
         if (workingCopy == null) {
             return new SnapshotMaterialization(new RoadNetwork(), CrossingMaterializationReport.empty());
         }
@@ -65,25 +77,37 @@ public final class RoadCrossingMaterializer {
         }
         RoadNetwork preSplit = null;
         for (Road road : workingCopy.getRoads().values()) {
+            cancel.throwIfCancelled();
             if (com.plot.plugin.road.vertical.ResolvedProfileAuthority.usesEditedProfileForGeneration(
                     workingCopy, road)) {
                 preSplit = workingCopy.deepCopy();
                 break;
             }
         }
+        cancel.throwIfCancelled();
         CrossingMaterializationReport crossingReport =
-            materializeAllCrossings(workingCopy, workingCopy.getCrossings().values());
+            materializeAllCrossings(workingCopy, workingCopy.getCrossings().values(), cancel);
+        cancel.throwIfCancelled();
         CrossingMaterializationReport stackReport =
             RoadStackCrossingMaterializer.materializeAll(workingCopy, workingCopy.getStackCrossings().values());
+        cancel.throwIfCancelled();
         if (preSplit != null) {
-            preserveEditedProfilesAcrossSplits(preSplit, workingCopy);
+            preserveEditedProfilesAcrossSplits(preSplit, workingCopy, cancel);
         }
         return new SnapshotMaterialization(workingCopy, crossingReport.merge(stackReport));
     }
 
     /** Splitting instance edges at a crossing does not edit the logical road path. */
     private static void preserveEditedProfilesAcrossSplits(RoadNetwork source, RoadNetwork snapshot) {
+        preserveEditedProfilesAcrossSplits(source, snapshot, com.plot.plugin.road.async.RoadPreviewCancellationToken.none());
+    }
+
+    private static void preserveEditedProfilesAcrossSplits(
+            RoadNetwork source,
+            RoadNetwork snapshot,
+            com.plot.plugin.road.async.RoadPreviewCancellationToken cancel) {
         for (Road road : source.getRoads().values()) {
+            cancel.throwIfCancelled();
             if (!com.plot.plugin.road.vertical.ResolvedProfileAuthority.usesEditedProfileForGeneration(source, road)) continue;
             Road copy = snapshot.getRoad(road.getId());
             if (copy == null || !RoadStationing.isStationable(snapshot, copy)) continue;
@@ -116,10 +140,19 @@ public final class RoadCrossingMaterializer {
     private static CrossingMaterializationReport materializeAllCrossings(
             RoadNetwork network,
             Iterable<RoadCrossing> crossings) {
+        return materializeAllCrossings(
+            network, crossings, com.plot.plugin.road.async.RoadPreviewCancellationToken.none());
+    }
+
+    private static CrossingMaterializationReport materializeAllCrossings(
+            RoadNetwork network,
+            Iterable<RoadCrossing> crossings,
+            com.plot.plugin.road.async.RoadPreviewCancellationToken cancel) {
         int attempted = 0;
         int succeeded = 0;
         List<CrossingMaterializationFailure> failures = new ArrayList<>();
         for (RoadCrossing crossing : crossings) {
+            cancel.throwIfCancelled();
             attempted++;
             Optional<CrossingMaterializationFailure> failure = materializeCrossing(network, crossing);
             if (failure.isPresent()) {

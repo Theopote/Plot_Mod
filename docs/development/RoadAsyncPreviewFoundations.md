@@ -127,3 +127,12 @@
 
 - **核心收益**：N05 成功将 `3,357.85 ms`（Footprint + 交叉物化 + 纵断面装配 + 全网 MERGE + Ghost 分批转换）迁出主线程，主线程累计耗时减少 **3.22 秒**，超 8ms 帧数由 249 降至 163，而主线程世界快照捕获仅耗 `1.86 ms`；G03 最大单帧由 `119.91 ms` 降至 `88.61 ms`（剩余最大单帧均为 `Prepare` 全网标高求解或 `M03` 单条长隧道边，将在 **Phase 2.6.4.2B** 建立安全地形快照后整体迁入后台）。
 
+### 6.3 Phase 2.6.4.2A-Final 收尾（APB07–APB11）
+
+- **APB07（执行器任务生命周期原子化）**：`RoadPreviewAsyncExecutor` 合并为统一 `stateLock`，在锁内原子完成 `pendingSlot → activeSlot` 所有权转移（重检 `shutdown` / `requestSeq` / `cancellationToken`）与 `activeSlot → latestDelivery` 交付交接，彻底消除取消遗漏窗口与 `hasPendingOrActiveWork()` 短暂错误空闲状态；全程不持锁执行耗时计算，并由 `CountDownLatch` 确定性并发测试覆盖。
+- **APB08（严格快照读取语义）**：`CapturedWorldBlockSnapshot.asSnapshotProjectionService()` 严格隔离 `getBlockIdAt`（仅查 `blockIdsByPos`）与 `getSetBlockArgumentAt`（仅查 `setBlockArgsByPos`），移除跨 Map 静默回退；缺失对应类型数据直接 fail-closed 抛异常，并通过含 `axis=x` / `facing=north,waterlogged=true` 的专项测试验证同步与后台聚合 0 diff。
+- **APB09（内部协作式取消检查点）**：取消检查已深入 `computeConservativeNetworkChunkFootprint`（节点/边循环）、`RoadCrossingReconciler.reconcileCrossingsDetailed`、`RoadCrossingMaterializer.materializeOwnedWorkingCopyWithReport`、`RoadProfileSamplingAssembler.assembleAll` 与 `RoadGenerationResultAssembler.aggregateNetwork` 内部高成本循环，并在执行器记录 `lastWorkerStopLatencyNanos`。
+- **APB10（世界快照采集诊断）**：`CapturedWorldBlockSnapshot` 与 `RoadPreviewFrameDiagnostics` 记录 Block ID 捕获数、完整 SetBlock 参数捕获数、去重前总查询数及主线程读取耗时/最大单次采集耗时。离线基准复测实得：`G02` `2.38 ms (id=1,920/arg=0/raw=1,920)`、`G03` `4.05 ms (id=8,160/arg=0/raw=8,160)`、`M03` `0.03 ms (0/0/0)`、`M04` `0.10 ms (id=96/arg=0/raw=97)`、`N05` `1.98 ms (0/0/0)`（N05 最大单帧由 `2,002.64 ms` 降至 `1,496.61 ms`，剩余为 `Prepare` 阶段，分帧地形快照采集留待 Phase 2.6.4.2B 统一实施）。
+- **APB11（生产调度路径测试与门禁接线）**：`RoadPreviewManager.invalidatePreview()` 自动推进 `networkEditVersion`，`buildRoadInWorld()` 接入统一 8 维 `isPreviewRequestStillValid(...)` 门禁；`Phase2642ASafeBackgroundComputationTest`（10/10）覆盖同一 `requestSeq` 顺序三阶段交付（`Topology → Aggregation → Ghost Prep`）、完整 `Map<BlockPos, String>` Ghost 内容等价、取消/替换/异常/`shutdown`/`clearEpoch` 以及真实 `RoadPreviewManager` 门禁接线。
+
+

@@ -188,11 +188,15 @@ class Phase2641FrameTimeDiagnosticsBenchmarkTest {
         long snapT0 = System.nanoTime();
         CapturedWorldBlockSnapshot worldSnap = gen.captureWorldSnapshotForAggregation(session);
         long snapElapsed = System.nanoTime() - snapT0;
-        diag.recordWorldSnapshotCapture(snapElapsed);
+        diag.recordWorldSnapshotCapture(
+            snapElapsed,
+            worldSnap.capturedBlockIdCount(),
+            worldSnap.capturedSetBlockArgCount(),
+            worldSnap.totalRawQueryCount());
         diag.recordTick(snapElapsed);
 
-        long seq2 = executor.nextRequestSeq();
-        var aggDone = runBg(executor, seq2, req.cancellationToken(),
+        // APB11: 使用同一个 request.requestSeq() 顺序执行 Topology -> Aggregation -> Ghost Prep
+        var aggDone = runBg(executor, seq, req.cancellationToken(),
             tok -> gen.computeProfilesAndMergePure(session, worldSnap, tok));
         diag.recordBackgroundTask(aggDone.queueNanos(), aggDone.computeNanos());
 
@@ -211,10 +215,9 @@ class Phase2641FrameTimeDiagnosticsBenchmarkTest {
         RoadNetworkGenerator.PreviewResult result = session.completedPreview();
         assertNotNull(result);
 
-        // Background A (Ghost pure batch prep)
-        long seq3 = executor.nextRequestSeq();
+        // Background A (Ghost pure batch prep, same requestSeq!)
         RoadGenerationResult agg = result.aggregate();
-        var ghostDone = runBg(executor, seq3, req.cancellationToken(),
+        var ghostDone = runBg(executor, seq, req.cancellationToken(),
             tok -> RoadPreviewAsyncExecutor.buildGhostUploadBatchesPure(agg, 512, tok));
         diag.recordBackgroundTask(ghostDone.queueNanos(), ghostDone.computeNanos());
 
@@ -249,13 +252,16 @@ class Phase2641FrameTimeDiagnosticsBenchmarkTest {
             RoadPreviewFrameDiagnostics.Snapshot snap) {
         var t = snap.allTicksSummary();
         System.out.printf(Locale.ROOT,
-            "%s | %s | %.2f ms | %.2f ms | %.2f ms | %.2f ms | %.2f ms | %.2f ms | %.2f ms | %.2f ms | %.2f ms | %.2f ms | %d(%d) | %.2f / %.2f / %.2f ms%n",
+            "%s | %s | %.2f ms | %.2f ms | %.2f ms | %.2f ms (id=%d/arg=%d/raw=%d) | %.2f ms | %.2f ms | %.2f ms | %.2f ms | %.2f ms | %.2f ms | %d(%d) | %.2f / %.2f / %.2f ms%n",
             label,
             mode,
             totalWallMs,
             t.totalMs(),
             snap.requestCaptureNanos() / 1_000_000.0,
             snap.worldSnapshotCaptureNanos() / 1_000_000.0,
+            snap.worldSnapshotBlockIdCount(),
+            snap.worldSnapshotSetBlockArgCount(),
+            snap.worldSnapshotRawQueryCount(),
             snap.backgroundQueueNanos() / 1_000_000.0,
             snap.backgroundComputeNanos() / 1_000_000.0,
             snap.mainThreadDeliveryNanos() / 1_000_000.0,
