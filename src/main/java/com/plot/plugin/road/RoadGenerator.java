@@ -196,12 +196,27 @@ public class RoadGenerator {
      */
     public com.plot.plugin.road.pipeline.profile.NetworkNodeElevationResult
             resolveNetworkNodeElevationsDetailed(RoadNetwork network, TerrainSampler terrain) {
+        return resolveNetworkNodeElevationsDetailed(
+            network,
+            terrain,
+            com.plot.plugin.road.async.RoadPreviewCancellationToken.none());
+    }
+
+    /**
+     * Phase 2.6.4.2B.3 (B3-05): 支持协作式取消检查点的节点标高求解入口。
+     */
+    public com.plot.plugin.road.pipeline.profile.NetworkNodeElevationResult
+            resolveNetworkNodeElevationsDetailed(
+                    RoadNetwork network,
+                    TerrainSampler terrain,
+                    com.plot.plugin.road.async.RoadPreviewCancellationToken cancellationToken) {
         return networkNodeElevationResolver.resolveDetailed(
             network,
             terrain,
             (nodeId, samples, spread, height) -> LOGGER.info(
                     "路口/节点 {} 自然高程散布较大 {}（spread={}），统一到 Y={}",
-                nodeId, samples, spread, height));
+                nodeId, samples, spread, height),
+            cancellationToken);
     }
 
     int getTargetHeightAtNode(RoadEdge edge, RoadNode node, RoadNetwork network, TerrainSampler terrain) {

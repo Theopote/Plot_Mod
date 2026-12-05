@@ -27,6 +27,9 @@ import com.plot.plugin.road.profile.terrain.TerrainProfileKey;
 import com.plot.plugin.road.station.RoadStationing;
 import com.plot.plugin.road.terrain.RoadCorridorTerrainPrefetch;
 import com.plot.plugin.road.terrain.RoadWorldTerrainProbe;
+import com.plot.plugin.road.terrain.snapshot.RoadTerrainSnapshotDiagnostics;
+import com.plot.plugin.road.terrain.snapshot.RoadTerrainSnapshotIdentity;
+import com.plot.plugin.road.terrain.snapshot.RoadTerrainSnapshotReadiness;
 import com.plot.utils.PlotI18n;
 import net.minecraft.world.World;
 import org.slf4j.Logger;
@@ -119,6 +122,8 @@ public final class RoadPreviewManager {
     private Supplier<RoadNetwork> liveNetworkLookup = () -> null;
     /** 测试可覆盖世界键；生产默认识别当前客户端世界。 */
     private Supplier<String> worldKeyLookup;
+    /** Phase 2.6.4.2B.3 (B3-08): 离线/无头测试注入的地形采集钩子（生产恒为 null）。 */
+    private OfflinePreviewTerrainHooks offlinePreviewTerrainHooks;
     /** 纵断面「地形与预览」就地反馈（取消/失败等），不走顶栏。 */
     private String terrainUiMessage = "";
     private RoadStatus.Severity terrainUiSeverity = RoadStatus.Severity.INFO;
@@ -153,6 +158,46 @@ public final class RoadPreviewManager {
         this.worldKeyLookup = worldKeyLookup != null
             ? worldKeyLookup
             : this::detectCurrentWorldKey;
+    }
+
+    /**
+     * Phase 2.6.4.2B.3 (B3-08): 离线/无头测试专用地形采集注入钩子，
+     * 允许测试在无 OpenGL 客户端世界下完整驱动真实生产 {@link RoadPreviewManager} + {@link RoadNetworkPreviewJob} 调度路径。
+     */
+    public record OfflinePreviewTerrainHooks(
+            Supplier<RoadTerrainSnapshotReadiness.ProductionContext> productionContextSupplier,
+            Supplier<com.plot.core.terrain.TerrainSampler> liveSamplerSupplier,
+            Supplier<RoadTerrainSnapshotDiagnostics.VoxelFlagsReader> voxelReaderSupplier,
+            String dimensionId) {
+    }
+
+    /** 测试专用：注入离线地形采集上下文；传 {@code null} 恢复真实客户端世界路径。 */
+    public void setOfflinePreviewTerrainHooksForTest(OfflinePreviewTerrainHooks hooks) {
+        this.offlinePreviewTerrainHooks = hooks;
+    }
+
+    OfflinePreviewTerrainHooks offlinePreviewTerrainHooks() {
+        return offlinePreviewTerrainHooks;
+    }
+
+    /** 测试专用：访问当前在途预览任务以验收阶段、会话与零重复 Prepare 契约。 */
+    public RoadNetworkPreviewJob activePreviewJobForTest() {
+        return previewJob;
+    }
+
+    RoadTerrainSnapshotReadiness.ProductionContext currentTerrainProductionContext(World world) {
+        if (offlinePreviewTerrainHooks != null && offlinePreviewTerrainHooks.productionContextSupplier() != null) {
+            return offlinePreviewTerrainHooks.productionContextSupplier().get();
+        }
+        if (world == null || networkGenerator == null || networkGenerator.coordinateTransformer() == null) {
+            return null;
+        }
+        String worldKey = currentWorldKey();
+        String dimId = resolveCurrentWorldDimensionId(world);
+        long epoch = RoadCorridorTerrainPrefetch.worldTerrainEpoch();
+        String projFp = RoadTerrainSnapshotIdentity.projectionFingerprintOf(
+            networkGenerator.coordinateTransformer());
+        return new RoadTerrainSnapshotReadiness.ProductionContext(worldKey, dimId, epoch, projFp);
     }
 
     private void bumpOverviewChartCache() {
@@ -1018,7 +1063,8 @@ public final class RoadPreviewManager {
         }
 
         World world = RoadNetworkGenerator.getClientWorld();
-        if (world == null || networkGenerator == null) {
+        boolean hasOfflineHooks = offlinePreviewTerrainHooks != null;
+        if ((world == null && !hasOfflineHooks) || networkGenerator == null) {
             LOGGER.warn("世界或生成器未就绪");
             status.error(PlotI18n.tr("plugin.road.generate_world_unavailable"));
             return false;
@@ -1028,13 +1074,15 @@ public final class RoadPreviewManager {
         // 预取已就绪且走廊地表指纹未变时复用缓存，避免「预取刚完成又被强制冲刷」导致边生成冷采样卡顿。
         // 中段改地仍依赖 notifyWorldTerrainChanged / 地表探针；无法确认时继续强制重采样。
         long fpT0 = System.nanoTime();
-        if (shouldForceTerrainResampleForPreview(network, world)) {
-            forceWorldTerrainResample();
-        } else {
-            syncWorldTerrainPrefetchEpoch(network);
-            LOGGER.debug("走廊地形预取仍有效，跳过强制重采样");
+        if (world != null) {
+            if (shouldForceTerrainResampleForPreview(network, world)) {
+                forceWorldTerrainResample();
+            } else {
+                syncWorldTerrainPrefetchEpoch(network);
+                LOGGER.debug("走廊地形预取仍有效，跳过强制重采样");
+            }
+            invalidateManualProfilesIfTerrainChanged(network);
         }
-        invalidateManualProfilesIfTerrainChanged(network);
         long fpElapsed = System.nanoTime() - fpT0;
 
         long preflightT0 = System.nanoTime();
@@ -1065,15 +1113,19 @@ public final class RoadPreviewManager {
         long reqCapElapsed = System.nanoTime() - reqCapT0;
         activePreviewRequest = request;
         // APB05: 详细施工区块足迹迁入后台前先开启保守保护标志，消除足迹注册完成前的检测空窗
-        RoadCorridorTerrainPrefetch.markInflightPreviewDependencyPending(
-            resolveCurrentWorldDimensionId(world));
+        String dimId = world != null
+            ? resolveCurrentWorldDimensionId(world)
+            : (offlinePreviewTerrainHooks != null && offlinePreviewTerrainHooks.dimensionId() != null
+                ? offlinePreviewTerrainHooks.dimensionId()
+                : "");
+        RoadCorridorTerrainPrefetch.markInflightPreviewDependencyPending(dimId);
         RoadPreviewFrameDiagnostics diagnostics = new RoadPreviewFrameDiagnostics(reqSeq);
         diagnostics.recordRequestCapture(reqCapElapsed);
         diagnostics.recordStartup(System.nanoTime() - startupT0, fpElapsed, preflightElapsed, 0L);
         activeGhostDiagnostics = diagnostics;
         previewJob = new RoadNetworkPreviewJob(
             network, request, diagnostics, autoProjectGhosts, networkGenerator, this);
-        if (!RoadCorridorTerrainPrefetch.isCacheReady(
+        if (world != null && !RoadCorridorTerrainPrefetch.isCacheReady(
                 network, world, networkGenerator.getConfig(), networkGenerator.coordinateTransformer())) {
             pendingFullPreviewTerrainRefresh = true;
         }
@@ -1168,7 +1220,7 @@ public final class RoadPreviewManager {
             return;
         }
         RoadNetworkPreviewJob cancelledJob = previewJob;
-        cancelledJob.cancel();
+        cancelledJob.cancelAndReleaseOnMainThread("user-cancelled");
         finishCancelledPreviewJob(cancelledJob);
         status.info(PlotI18n.tr("plugin.road.preview_cancelled"));
     }
@@ -1328,7 +1380,7 @@ public final class RoadPreviewManager {
         previewAsyncExecutor.cancelAll("silent-cancel");
         if (previewJob != null) {
             RoadNetworkPreviewJob cancelledJob = previewJob;
-            cancelledJob.cancel();
+            cancelledJob.cancelAndReleaseOnMainThread("silent-cancel");
             finishCancelledPreviewJob(cancelledJob);
         } else {
             cancelPendingGhostProjection();
@@ -1686,7 +1738,10 @@ public final class RoadPreviewManager {
         if (lastGenerationResult == null) {
             return null;
         }
-        return RoadPlacementVisibility.analyze(lastGenerationResult, host.coordinates());
+        ICoordinateService coords = (offlinePreviewTerrainHooks != null && networkGenerator != null)
+            ? networkGenerator.coordinateTransformer()
+            : host.coordinates();
+        return RoadPlacementVisibility.analyze(lastGenerationResult, coords);
     }
 
     public String formatVisibilityWarning() {
@@ -2005,6 +2060,9 @@ public final class RoadPreviewManager {
     }
 
     private RoadElevationBounds validationElevationBounds() {
+        if (offlinePreviewTerrainHooks != null && networkGenerator != null) {
+            return RoadElevationBoundsResolver.resolveClientWorld(networkGenerator.coordinateTransformer());
+        }
         return RoadElevationBoundsResolver.resolveClientWorld(host.coordinates());
     }
 

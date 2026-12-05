@@ -34,7 +34,21 @@ public final class RoadColumnTerrainCaptureJob {
 
     public static final long DEFAULT_STEP_TIME_BUDGET_NANOS = 3_000_000L;
     public static final int DEFAULT_MAX_WORK_UNITS_PER_STEP = 512;
+    /** B3-06: 自适应工作单元上限（防止低耗时步数受固定 512 限制拖长总等待时间）。 */
+    public static final int MAX_ADAPTIVE_WORK_UNITS_PER_STEP = 4096;
     private static final long FINGERPRINT_TEMP_BUFFER_BYTES = 8192L;
+
+    /** TSC02: 独立轻量诊断摘要（任务释放后不保留 Job/Sampler/数组引用）。 */
+    public record StepStats(
+            int totalUnits,
+            int completedUnits,
+            long cumulativeCaptureNanos,
+            int overTimeBudgetStepCount,
+            List<Long> stepDurationsNanos) {
+        public StepStats {
+            stepDurationsNanos = stepDurationsNanos != null ? List.copyOf(stepDurationsNanos) : List.of();
+        }
+    }
 
     public enum StepStatus {
         IN_PROGRESS,
@@ -158,14 +172,16 @@ public final class RoadColumnTerrainCaptureJob {
         }
     }
 
-    private final TerrainSampler source;
+    private TerrainSampler source;
     private final RoadTerrainSnapshotIdentity baseIdentity;
     private final RequestBudgetSession budgetSession;
     private final RoadPreviewCancellationToken cancellationToken;
     private final AffineInverse inverse;
-    private final long[] columnKeys;
+    private long[] columnKeys;
+    private final int totalColumnCount;
     private final int worldBottomY;
     private final int worldTopExclusiveY;
+    private int adaptiveUnitCap = DEFAULT_MAX_WORK_UNITS_PER_STEP;
 
     private Map<Long, ChunkColumnTile> tiles;
     private int nextIndex;
@@ -182,10 +198,11 @@ public final class RoadColumnTerrainCaptureJob {
     private final List<Long> stepDurationsNanos = new ArrayList<>();
     private int overTimeBudgetStepCount;
 
+    /** TSC03: 直接消费后台预构建的 {@code packedColumnKeys}（世界线程零 O(N) 复制）。 */
     public RoadColumnTerrainCaptureJob(
             TerrainSampler source,
             ICoordinateService frozenCoordinates,
-            Set<Long> worldColumnKeys,
+            long[] prebuiltColumnKeys,
             RoadTerrainSnapshotIdentity baseIdentity,
             RequestBudgetSession budgetSession,
             RoadPreviewCancellationToken cancellationToken) {
@@ -202,16 +219,53 @@ public final class RoadColumnTerrainCaptureJob {
         this.inverse = AffineInverse.of(frozenCoordinates);
         this.worldBottomY = source.worldBottomY();
         this.worldTopExclusiveY = source.worldTopExclusiveY();
-        if (worldColumnKeys == null || worldColumnKeys.isEmpty()) {
-            this.columnKeys = new long[0];
-        } else {
-            this.columnKeys = new long[worldColumnKeys.size()];
-            int i = 0;
-            for (Long key : worldColumnKeys) {
-                this.columnKeys[i++] = key;
+        this.columnKeys = prebuiltColumnKeys != null ? prebuiltColumnKeys : new long[0];
+        this.totalColumnCount = this.columnKeys.length;
+        this.tiles = new HashMap<>();
+    }
+
+    public RoadColumnTerrainCaptureJob(
+            TerrainSampler source,
+            ICoordinateService frozenCoordinates,
+            Set<Long> worldColumnKeys,
+            RoadTerrainSnapshotIdentity baseIdentity,
+            RequestBudgetSession budgetSession,
+            RoadPreviewCancellationToken cancellationToken) {
+        this(source, frozenCoordinates, toPackedArray(worldColumnKeys), baseIdentity, budgetSession, cancellationToken);
+    }
+
+    private static long[] toPackedArray(Set<Long> keys) {
+        if (keys == null || keys.isEmpty()) {
+            return new long[0];
+        }
+        long[] arr = new long[keys.size()];
+        int i = 0;
+        for (Long key : keys) {
+            arr[i++] = key;
+        }
+        return arr;
+    }
+
+    public StepStats snapshotStats() {
+        return new StepStats(totalColumnCount, nextIndex, cumulativeCaptureNanos, overTimeBudgetStepCount, stepDurationsNanos);
+    }
+
+    /** B3-06: 自适应工作单元步进，依据近期单步耗时在 [baseCap, MAX_ADAPTIVE] 区间动态调节吞吐。 */
+    public StepResult stepAdaptive(
+            long timeBudgetNanos,
+            int baseMaxWorkUnits,
+            LongSupplier nanoClock,
+            BooleanSupplier validityCheck) {
+        int cap = Math.max(Math.max(1, baseMaxWorkUnits), adaptiveUnitCap);
+        StepResult res = step(timeBudgetNanos, cap, nanoClock, validityCheck);
+        if (res.status() == StepStatus.IN_PROGRESS && timeBudgetNanos < Long.MAX_VALUE) {
+            if (res.overTimeBudget()) {
+                adaptiveUnitCap = Math.max(Math.max(1, baseMaxWorkUnits), cap / 2);
+            } else if (res.unitsThisStep() >= cap && res.stepNanos() < (timeBudgetNanos / 2L)) {
+                adaptiveUnitCap = Math.min(MAX_ADAPTIVE_WORK_UNITS_PER_STEP, cap * 2);
             }
         }
-        this.tiles = new HashMap<>();
+        return res;
     }
 
     public RequestBudgetSession budgetSession() {
@@ -219,7 +273,7 @@ public final class RoadColumnTerrainCaptureJob {
     }
 
     public int totalUnits() {
-        return columnKeys.length;
+        return totalColumnCount;
     }
 
     public int completedUnits() {
@@ -343,7 +397,6 @@ public final class RoadColumnTerrainCaptureJob {
                     tile.waterPresent[idx] = 0;
                     tile.waterY[idx] = Integer.MIN_VALUE;
                     unloadedColumns++;
-                    capturedColumns++;
                 } else {
                     Vec2d planPoint = inverse.worldColumnToCanvas(wx, wz);
                     OptionalInt ground = source.sampleLoadedSurfaceY(planPoint);
@@ -371,8 +424,8 @@ public final class RoadColumnTerrainCaptureJob {
 
                     tile.columnTopY[idx] = source.sampleColumnTopY(planPoint);
                     underlyingReads++;
-                    capturedColumns++;
                 }
+                capturedColumns++;
             }
 
             unitsThisStep++;
@@ -384,7 +437,7 @@ public final class RoadColumnTerrainCaptureJob {
         long elapsed = Math.max(0L, clock.getAsLong() - tStart);
         cumulativeCaptureNanos += elapsed;
         stepDurationsNanos.add(elapsed);
-        boolean overBudget = budgetNs < Long.MAX_VALUE && elapsed > budgetNs;
+        boolean overBudget = elapsed > budgetNs;
         if (overBudget) {
             overTimeBudgetStepCount++;
         }
@@ -428,13 +481,15 @@ public final class RoadColumnTerrainCaptureJob {
             cancellationToken);
     }
 
-    /** 取消、失效或异常时立即释放可变 Builder 引用与对应预算占位。 */
+    /** TSC02: 取消、失效或异常时立即释放可变 Builder、实时 TerrainSampler 与列数组引用。 */
     public void abortAndRelease() {
         aborted = true;
         if (tiles != null) {
             tiles.clear();
             tiles = null;
         }
+        this.source = null;
+        this.columnKeys = new long[0];
         budgetSession.updateL1BuilderBytes(0L);
     }
 }

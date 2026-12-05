@@ -56,6 +56,7 @@ public final class RoadTerrainCapturePlan {
 
     public record ColumnCapturePlan(
             Set<Long> columnKeys,
+            long[] packedColumnKeys,
             int uniqueTileCount,
             long estimatedBytes,
             BudgetStatus budgetStatus,
@@ -68,11 +69,18 @@ public final class RoadTerrainCapturePlan {
 
         public ColumnCapturePlan {
             columnKeys = columnKeys != null ? Collections.unmodifiableSet(columnKeys) : Set.of();
+            if (packedColumnKeys == null) {
+                packedColumnKeys = new long[columnKeys.size()];
+                int i = 0;
+                for (Long k : columnKeys) {
+                    packedColumnKeys[i++] = k;
+                }
+            }
             budgetStatus = budgetStatus != null ? budgetStatus : BudgetStatus.WITHIN_SOFT;
         }
 
         public int columnCount() {
-            return columnKeys.size();
+            return packedColumnKeys.length;
         }
     }
 
@@ -106,7 +114,7 @@ public final class RoadTerrainCapturePlan {
         if (outcome.isCaptureFinished()) {
             return outcome.snapshot();
         }
-        return new ColumnCapturePlan(Set.of(), 0, outcome.estimatedBytes(), outcome.budgetStatus(), 0, 0, 0, 0, 0L, 0L);
+        return new ColumnCapturePlan(Set.of(), new long[0], 0, outcome.estimatedBytes(), outcome.budgetStatus(), 0, 0, 0, 0, 0L, 0L);
     }
 
     /**
@@ -131,7 +139,7 @@ public final class RoadTerrainCapturePlan {
         long t0 = System.nanoTime();
         if (network == null) {
             ColumnCapturePlan empty = new ColumnCapturePlan(
-                Set.of(), 0, 256L, session.currentBudgetStatus(), 0, 0, 0, 0, 0L, System.nanoTime() - t0);
+                Set.of(), new long[0], 0, 256L, session.currentBudgetStatus(), 0, 0, 0, 0, 0L, System.nanoTime() - t0);
             return CaptureOutcome.complete(empty, 256L, session.currentBudgetStatus(), true);
         }
 
@@ -232,10 +240,17 @@ public final class RoadTerrainCapturePlan {
         }
         session.updatePlanTempBytes(tempBytes);
 
+        // TSC03: 在后台规划阶段直接预构建 long[]，消除世界线程 O(N) 初始化复制
+        long[] packed = new long[columns.size()];
+        int pkIdx = 0;
+        for (Long k : columns) {
+            packed[pkIdx++] = k;
+        }
+
         long planNs = System.nanoTime() - t0;
         if (columns.isEmpty()) {
             ColumnCapturePlan empty = new ColumnCapturePlan(
-                Set.of(), 0, 256L, session.currentBudgetStatus(), 0, 0, 0, 0, 0L, planNs);
+                Set.of(), new long[0], 0, 256L, session.currentBudgetStatus(), 0, 0, 0, 0, 0L, planNs);
             return CaptureOutcome.complete(empty, 256L, session.currentBudgetStatus(), true);
         }
 
@@ -245,6 +260,7 @@ public final class RoadTerrainCapturePlan {
 
         ColumnCapturePlan plan = new ColumnCapturePlan(
             columns,
+            packed,
             tiles.size(),
             estimatedSnapshotBytes,
             session.currentBudgetStatus(),
@@ -380,8 +396,8 @@ public final class RoadTerrainCapturePlan {
                 }
                 RoadNode startNode = network.getNode(edge.getStartNodeId());
                 RoadNode endNode = network.getNode(edge.getEndNodeId());
-                BlockPos startBp = WorldCoordinateUtils.canvasToBlockXZ(path.get(0), frozenCoordinates);
-                BlockPos endBp = WorldCoordinateUtils.canvasToBlockXZ(path.get(path.size() - 1), frozenCoordinates);
+                BlockPos startBp = WorldCoordinateUtils.canvasToBlockXZ(path.getFirst(), frozenCoordinates);
+                BlockPos endBp = WorldCoordinateUtils.canvasToBlockXZ(path.getLast(), frozenCoordinates);
                 int startY = resolveNodeElevation(startNode, nodeElevations, columnSnapshot, startBp.getX(), startBp.getZ());
                 int endY = resolveNodeElevation(endNode, nodeElevations, columnSnapshot, endBp.getX(), endBp.getZ());
                 // TSF05: 纳入平滑竖曲线与坡度限制导致的中段偏离以及手动纵断面 PVI 高程极值
@@ -734,7 +750,9 @@ public final class RoadTerrainCapturePlan {
             }
         }
         int minY = Math.max(worldBottomY, Math.min(minRefY - belowMargin, groundY - belowMargin));
-        int maxY = Math.min(worldTopExclusiveY - 1, Math.max(Math.max(maxRefY + aboveMargin, groundY + 4), colTopY + 2));
+        // 挖方段（groundY > minRefY）路口清障会向上扫描至 Math.max(colTopY, groundY + 24) 清理悬空装饰/树冠
+        int groundClearTop = groundY > minRefY ? groundY + 24 : groundY + 4;
+        int maxY = Math.min(worldTopExclusiveY - 1, Math.max(Math.max(maxRefY + aboveMargin, groundClearTop), colTopY + 2));
         if (maxY < minY) {
             return;
         }

@@ -31,7 +31,21 @@ public final class RoadVolumeTerrainCaptureJob {
 
     public static final long DEFAULT_STEP_TIME_BUDGET_NANOS = 3_000_000L;
     public static final int DEFAULT_MAX_VOXELS_PER_STEP = 4096;
+    /** B3-06: 自适应工作单元上限，在 3ms 软时间预算内减少高密度路网总采集 Tick 数。 */
+    public static final int MAX_ADAPTIVE_VOXELS_PER_STEP = 32_768;
     private static final long FINGERPRINT_TEMP_BUFFER_BYTES = 16_384L;
+
+    /** TSC02: 独立轻量诊断摘要（任务释放后不保留 Job/Sampler/Reader/Range 列表引用）。 */
+    public record StepStats(
+            long totalVoxels,
+            long completedVoxels,
+            long cumulativeCaptureNanos,
+            int overTimeBudgetStepCount,
+            List<Long> stepDurationsNanos) {
+        public StepStats {
+            stepDurationsNanos = stepDurationsNanos != null ? List.copyOf(stepDurationsNanos) : List.of();
+        }
+    }
 
     public enum StepStatus {
         IN_PROGRESS,
@@ -146,15 +160,16 @@ public final class RoadVolumeTerrainCaptureJob {
         }
     }
 
-    private final TerrainSampler source;
-    private final VoxelFlagsReader reader;
+    private TerrainSampler source;
+    private VoxelFlagsReader reader;
     private final RoadTerrainSnapshotIdentity baseIdentity;
     private final RequestBudgetSession budgetSession;
     private final RoadPreviewCancellationToken cancellationToken;
-    private final List<ColumnYRange> ranges;
+    private List<ColumnYRange> ranges;
     private final int worldBottomY;
     private final int worldTopExclusiveY;
     private final long totalPlannedVoxels;
+    private int adaptiveVoxelCap = DEFAULT_MAX_VOXELS_PER_STEP;
 
     private Map<Long, ChunkSectionVoxels> sections;
     private int rangeIndex;
@@ -173,6 +188,35 @@ public final class RoadVolumeTerrainCaptureJob {
     private boolean aborted;
     private final List<Long> stepDurationsNanos = new ArrayList<>();
     private int overTimeBudgetStepCount;
+
+    /** TSC03: 直接消费后台预规范化的 {@link RoadTerrainCapturePlan.VolumeCapturePlan}（世界线程 O(1) 初始化）。 */
+    public RoadVolumeTerrainCaptureJob(
+            TerrainSampler source,
+            RoadTerrainCapturePlan.VolumeCapturePlan prebuiltPlan,
+            RoadTerrainSnapshotIdentity baseIdentity,
+            RequestBudgetSession budgetSession,
+            RoadPreviewCancellationToken cancellationToken,
+            VoxelFlagsReader flagsReader) {
+        this.source = Objects.requireNonNull(source, "source");
+        this.reader = flagsReader != null
+            ? flagsReader
+            : RoadTerrainSnapshotDiagnostics.fromTerrainSampler(source);
+        this.baseIdentity = baseIdentity != null
+            ? baseIdentity
+            : RoadTerrainSnapshotIdentity.untrusted(null);
+        this.budgetSession = budgetSession != null
+            ? budgetSession
+            : RoadTerrainMemoryBudget.DEFAULT.newRequestSession();
+        this.cancellationToken = cancellationToken != null
+            ? cancellationToken
+            : RoadPreviewCancellationToken.none();
+        this.worldBottomY = source.worldBottomY();
+        this.worldTopExclusiveY = source.worldTopExclusiveY();
+        this.readerBaselineReads = Math.max(0L, this.reader.actualUnderlyingReads());
+        this.ranges = prebuiltPlan != null ? prebuiltPlan.columnRanges() : List.of();
+        this.totalPlannedVoxels = prebuiltPlan != null ? prebuiltPlan.plannedVoxelCount() : 0L;
+        this.sections = new HashMap<>();
+    }
 
     public RoadVolumeTerrainCaptureJob(
             TerrainSampler source,
@@ -360,7 +404,7 @@ public final class RoadVolumeTerrainCaptureJob {
 
                 int ly = Math.floorMod(currentY, 16);
                 int idx = (ly << 8) | (lz << 4) | lx;
-                if (currentSection.coverage[idx] == RoadVolumeTerrainSnapshot.STATE_UNCAPTURED) {
+                if (currentSection != null && currentSection.coverage[idx] == RoadVolumeTerrainSnapshot.STATE_UNCAPTURED) {
                     if (!currentColumnLoaded) {
                         currentSection.coverage[idx] = RoadVolumeTerrainSnapshot.STATE_UNLOADED_CHUNK;
                         currentSection.flags[idx] = 0;
@@ -438,12 +482,38 @@ public final class RoadVolumeTerrainCaptureJob {
             cancellationToken);
     }
 
+    public StepStats snapshotStats() {
+        return new StepStats(totalPlannedVoxels, processedVoxels, cumulativeCaptureNanos, overTimeBudgetStepCount, stepDurationsNanos);
+    }
+
+    /** B3-06: 自适应工作单元步进，在时间预算内动态放大/收敛每步体素上限。 */
+    public StepResult stepAdaptive(
+            long timeBudgetNanos,
+            int baseMaxVoxelUnits,
+            LongSupplier nanoClock,
+            BooleanSupplier validityCheck) {
+        int cap = Math.max(Math.max(1, baseMaxVoxelUnits), adaptiveVoxelCap);
+        StepResult res = step(timeBudgetNanos, cap, nanoClock, validityCheck);
+        if (res.status() == StepStatus.IN_PROGRESS && timeBudgetNanos < Long.MAX_VALUE) {
+            if (res.overTimeBudget()) {
+                adaptiveVoxelCap = Math.max(Math.max(1, baseMaxVoxelUnits), cap / 2);
+            } else if (res.voxelsThisStep() >= cap && res.stepNanos() < (timeBudgetNanos / 2L)) {
+                adaptiveVoxelCap = Math.min(MAX_ADAPTIVE_VOXELS_PER_STEP, cap * 2);
+            }
+        }
+        return res;
+    }
+
+    /** TSC02: 取消、失效或异常时立即释放 Builder、实时 TerrainSampler、VoxelFlagsReader 与范围列表引用。 */
     public void abortAndRelease() {
         aborted = true;
         if (sections != null) {
             sections.clear();
             sections = null;
         }
+        this.source = null;
+        this.reader = null;
+        this.ranges = List.of();
         budgetSession.updateL2BuilderBytes(0L);
     }
 }

@@ -19,6 +19,7 @@ import com.plot.plugin.road.terrain.snapshot.RoadTerrainSnapshotReadiness.Readin
 import java.util.Collections;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
@@ -72,6 +73,17 @@ public final class RoadTerrainCaptureCoordinator {
             RoadVolumeTerrainCaptureJob.DEFAULT_MAX_VOXELS_PER_STEP);
     }
 
+    /** TSC02: 终止或完成后保留的独立轻量诊断摘要（绝不持有 Job/Sampler/Reader/Snapshot/数组引用）。 */
+    public record CaptureDiagnosticsSnapshot(
+            long requestSeq,
+            Stage finalStage,
+            long l1PlanNanos,
+            long l2PlanNanos,
+            RoadColumnTerrainCaptureJob.StepStats l1StepStats,
+            RoadVolumeTerrainCaptureJob.StepStats l2StepStats,
+            long peakEstimatedBytes) {
+    }
+
     private final RoadPreviewAsyncExecutor executor;
     private final RoadTerrainMemoryBudget memoryBudget;
     private final StepBudgetConfig stepBudget;
@@ -80,6 +92,7 @@ public final class RoadTerrainCaptureCoordinator {
     private ActiveCapture active;
     private Stage lastTerminalStage = Stage.IDLE;
     private String lastTerminalReason = "";
+    private CaptureDiagnosticsSnapshot lastDiagnostics;
 
     private static final class ActiveCapture {
         final long requestSeq;
@@ -91,8 +104,10 @@ public final class RoadTerrainCaptureCoordinator {
         final RequestBudgetSession budgetSession;
         final RoadPreviewCancellationToken cancellationToken;
         final Supplier<ProductionContext> liveContextSupplier;
+        final BooleanSupplier externalRequestValidityCheck;
         final Function<SnapshotTerrainSampler, Map<String, Integer>> nodeElevationSolver;
         final boolean autoProceedToVolume;
+        final boolean adaptiveSteps;
 
         Stage stage = Stage.PENDING;
         String terminalReason = "";
@@ -120,8 +135,10 @@ public final class RoadTerrainCaptureCoordinator {
                 RequestBudgetSession budgetSession,
                 RoadPreviewCancellationToken cancellationToken,
                 Supplier<ProductionContext> liveContextSupplier,
+                BooleanSupplier externalRequestValidityCheck,
                 Function<SnapshotTerrainSampler, Map<String, Integer>> nodeElevationSolver,
-                boolean autoProceedToVolume) {
+                boolean autoProceedToVolume,
+                boolean adaptiveSteps) {
             this.requestSeq = requestSeq;
             this.frozenNetwork = frozenNetwork;
             this.frozenConfig = frozenConfig;
@@ -137,8 +154,10 @@ public final class RoadTerrainCaptureCoordinator {
             this.budgetSession = budgetSession;
             this.cancellationToken = cancellationToken;
             this.liveContextSupplier = liveContextSupplier;
+            this.externalRequestValidityCheck = externalRequestValidityCheck;
             this.nodeElevationSolver = nodeElevationSolver;
             this.autoProceedToVolume = autoProceedToVolume;
+            this.adaptiveSteps = adaptiveSteps;
         }
     }
 
@@ -158,7 +177,86 @@ public final class RoadTerrainCaptureCoordinator {
     }
 
     /**
-     * 提交新的两级地形快照捕获请求；自动取消并释放旧请求，并立即在后台 Worker 启动 L1 范围规划。
+     * TSC01 / TSC05: 生产预览任务专用入口。
+     * <p>
+     * 严格复用已有 {@link RoadPreviewRequest}、{@code requestSeq}、{@code CancellationToken} 与八维有效性门禁，
+     * 绝不独立创建第二套预览请求身份，也绝不在控制线程同步执行标高求解（固定在 {@code COLUMN_READY} 暂停，
+     * 交由调用方通过 {@code RoadPreviewAsyncExecutor} 提交后台 Prepare 任务）。
+     */
+    public long startCaptureForRequest(
+            RoadPreviewRequest request,
+            RoadNetwork preparedTopologyNetwork,
+            Supplier<ProductionContext> liveContextSupplier,
+            BooleanSupplier externalRequestValidityCheck) {
+        Objects.requireNonNull(request, "request");
+        Objects.requireNonNull(preparedTopologyNetwork, "preparedTopologyNetwork");
+        Objects.requireNonNull(liveContextSupplier, "liveContextSupplier");
+
+        if (active != null && !isTerminal(active.stage)) {
+            terminateActive(Stage.CANCELLED, "superseded-by-newer-request");
+        }
+
+        ICoordinateService frozenCoords = RoadPreviewRequest.requireFrozenCoordinateService(request.coordinateSnapshot());
+        ProductionContext initialCtx = liveContextSupplier.get();
+        if (initialCtx == null || !initialCtx.isCompleteAndValid()) {
+            this.active = null;
+            this.lastTerminalStage = Stage.INVALIDATED;
+            this.lastTerminalReason = "invalid-initial-production-context";
+            return -1L;
+        }
+        String actualProjFp = RoadTerrainSnapshotIdentity.projectionFingerprintOf(frozenCoords);
+        if (!Objects.equals(actualProjFp, initialCtx.currentProjectionFingerprint())) {
+            this.active = null;
+            this.lastTerminalStage = Stage.INVALIDATED;
+            this.lastTerminalReason = "initial-projection-fingerprint-mismatch";
+            return -1L;
+        }
+        if (externalRequestValidityCheck != null && !externalRequestValidityCheck.getAsBoolean()) {
+            this.active = null;
+            this.lastTerminalStage = Stage.INVALIDATED;
+            this.lastTerminalReason = "request-already-invalid";
+            return -1L;
+        }
+
+        long seq = request.requestSeq();
+        RoadPreviewCancellationToken token = request.cancellationToken();
+        RequestBudgetSession budgetSession = memoryBudget.newRequestSession();
+        ActiveCapture capture = new ActiveCapture(
+            seq,
+            preparedTopologyNetwork,
+            request.configSnapshotCopy(),
+            frozenCoords,
+            initialCtx,
+            budgetSession,
+            token,
+            liveContextSupplier,
+            externalRequestValidityCheck,
+            null,
+            false,
+            true);
+        this.active = capture;
+        this.lastTerminalStage = Stage.PENDING;
+        this.lastTerminalReason = "";
+
+        capture.stage = Stage.COLUMN_PLANNING;
+        boolean accepted = executor.submitLatest(
+            seq,
+            token,
+            tok -> RoadTerrainCapturePlan.planColumnsWithBudget(
+                capture.frozenNetwork,
+                capture.frozenCoordinates,
+                capture.frozenConfig,
+                capture.budgetSession,
+                tok),
+            completed -> onColumnPlanDelivered(capture, completed));
+        if (!accepted) {
+            terminate(capture, Stage.CANCELLED, "executor-rejected-l1-plan");
+        }
+        return seq;
+    }
+
+    /**
+     * 离线/独立采集测试便利入口（生产预览任务请统一使用 {@link #startCaptureForRequest}）。
      */
     public long startCapture(
             RoadNetwork liveNetwork,
@@ -172,7 +270,6 @@ public final class RoadTerrainCaptureCoordinator {
         Objects.requireNonNull(liveCoordinates, "liveCoordinates");
         Objects.requireNonNull(liveContextSupplier, "liveContextSupplier");
 
-        // 替换旧请求：先取消并释放旧请求所有 Builder/Plan/快照内存
         if (active != null && !isTerminal(active.stage)) {
             terminateActive(Stage.CANCELLED, "superseded-by-newer-request");
         }
@@ -205,8 +302,10 @@ public final class RoadTerrainCaptureCoordinator {
             budgetSession,
             token,
             liveContextSupplier,
+            null,
             nodeElevationSolver,
-            autoProceedToVolume);
+            autoProceedToVolume,
+            false);
         this.active = capture;
         this.lastTerminalStage = Stage.PENDING;
         this.lastTerminalReason = "";
@@ -244,12 +343,16 @@ public final class RoadTerrainCaptureCoordinator {
     }
 
     /**
-     * 在世界所属线程（客户端主线程或集成服线程）每 Tick 推进一次：
-     * 1. 先消费后台已交付的规划/指纹结果（非阻塞）；
-     * 2. 若正处于 {@code COLUMN_CAPTURING} 或 {@code VOLUME_CAPTURING}，执行单次受时间/工作单元预算约束的步进采集。
+     * TSC06: 仅在指定客户端控制线程消费后台交付槽位（不触碰实时 World）。
      */
-    public Stage tickWorldCapture(TerrainSampler liveWorldSampler, VoxelFlagsReader optionalVolumeReader) {
+    public void drainControlThreadDeliveries() {
         executor.drainMainThreadDeliveries();
+    }
+
+    /**
+     * TSC06: 仅在世界所属线程推进分帧地形采集（不跨线程消费执行器交付槽位）。
+     */
+    public Stage stepWorldCaptureOnly(TerrainSampler liveWorldSampler, VoxelFlagsReader optionalVolumeReader) {
         ActiveCapture c = this.active;
         if (c == null) {
             return lastTerminalStage;
@@ -265,19 +368,26 @@ public final class RoadTerrainCaptureCoordinator {
         if (c.stage == Stage.COLUMN_CAPTURING) {
             Objects.requireNonNull(liveWorldSampler, "liveWorldSampler");
             if (c.l1Job == null) {
+                // TSC03: 直接消费后台预构建的 packedColumnKeys，世界线程 O(1) 初始化
                 c.l1Job = new RoadColumnTerrainCaptureJob(
                     liveWorldSampler,
                     c.frozenCoordinates,
-                    c.l1Plan.columnKeys(),
+                    c.l1Plan.packedColumnKeys(),
                     c.baseIdentity,
                     c.budgetSession,
                     c.cancellationToken);
             }
-            var stepRes = c.l1Job.step(
-                stepBudget.columnTimeBudgetNanos(),
-                stepBudget.columnMaxUnitsPerStep(),
-                nanoClock,
-                () -> isContextStillValid(c));
+            var stepRes = c.adaptiveSteps
+                ? c.l1Job.stepAdaptive(
+                    stepBudget.columnTimeBudgetNanos(),
+                    stepBudget.columnMaxUnitsPerStep(),
+                    nanoClock,
+                    () -> isContextStillValid(c))
+                : c.l1Job.step(
+                    stepBudget.columnTimeBudgetNanos(),
+                    stepBudget.columnMaxUnitsPerStep(),
+                    nanoClock,
+                    () -> isContextStillValid(c));
             switch (stepRes.status()) {
                 case IN_PROGRESS -> {
                     return c.stage;
@@ -299,7 +409,6 @@ public final class RoadTerrainCaptureCoordinator {
                         terminate(c, Stage.INVALIDATED, "context-invalidated-before-l1-freeze");
                         return c.stage;
                     }
-                    // B2-04 & B2-06: 停止写入、零拷贝移交所有权给后台计算指纹；此时才释放 L1 计划引用
                     var frozenData = c.l1Job.sealForBackgroundFingerprint();
                     c.l1Plan = null;
                     c.budgetSession.releaseL1PlanBytes();
@@ -318,9 +427,10 @@ public final class RoadTerrainCaptureCoordinator {
         } else if (c.stage == Stage.VOLUME_CAPTURING) {
             Objects.requireNonNull(liveWorldSampler, "liveWorldSampler");
             if (c.l2Job == null) {
+                // TSC03: 直接消费后台预规范化的 VolumeCapturePlan，世界线程 O(1) 初始化
                 c.l2Job = new RoadVolumeTerrainCaptureJob(
                     liveWorldSampler,
-                    c.l2Plan.columnRanges(),
+                    c.l2Plan,
                     c.baseIdentity,
                     c.budgetSession,
                     c.cancellationToken,
@@ -328,11 +438,17 @@ public final class RoadTerrainCaptureCoordinator {
                         ? optionalVolumeReader
                         : RoadTerrainSnapshotDiagnostics.fromTerrainSampler(liveWorldSampler));
             }
-            var stepRes = c.l2Job.step(
-                stepBudget.volumeTimeBudgetNanos(),
-                stepBudget.volumeMaxVoxelsPerStep(),
-                nanoClock,
-                () -> isContextStillValid(c));
+            var stepRes = c.adaptiveSteps
+                ? c.l2Job.stepAdaptive(
+                    stepBudget.volumeTimeBudgetNanos(),
+                    stepBudget.volumeMaxVoxelsPerStep(),
+                    nanoClock,
+                    () -> isContextStillValid(c))
+                : c.l2Job.step(
+                    stepBudget.volumeTimeBudgetNanos(),
+                    stepBudget.volumeMaxVoxelsPerStep(),
+                    nanoClock,
+                    () -> isContextStillValid(c));
             switch (stepRes.status()) {
                 case IN_PROGRESS -> {
                     return c.stage;
@@ -374,6 +490,14 @@ public final class RoadTerrainCaptureCoordinator {
     }
 
     /**
+     * 仅在「客户端控制线程 == 客户端世界采集线程」时使用的便捷单线程 Tick 入口。
+     */
+    public Stage tickWorldCapture(TerrainSampler liveWorldSampler, VoxelFlagsReader optionalVolumeReader) {
+        drainControlThreadDeliveries();
+        return stepWorldCaptureOnly(liveWorldSampler, optionalVolumeReader);
+    }
+
+    /**
      * 当 {@code autoProceedToVolume == false} 且处于 {@code COLUMN_READY} 时，
      * 由控制线程显式触发 L2 后台规划与采集（供 B.3 接入异步标高求解后使用）。
      */
@@ -405,13 +529,54 @@ public final class RoadTerrainCaptureCoordinator {
         return active != null ? active.requestSeq : -1L;
     }
 
-    /** TSF11: 仅当处于 {@code COLUMN_READY} 或 {@code GENERATION_READY} 时返回已通过门禁的 L1 采样器。 */
+    /** TSF11 / TSC04: 消费一级快照前必须重新检查实时上下文与请求有效性。 */
     public SnapshotTerrainSampler validatedColumnSamplerOrNull() {
         ActiveCapture c = this.active;
         if (c == null || (c.stage != Stage.COLUMN_READY && c.stage != Stage.GENERATION_READY)) {
             return null;
         }
+        if (!isContextStillValid(c)) {
+            terminate(c, Stage.INVALIDATED, "context-changed-before-l1-consume");
+            return null;
+        }
         return c.l1Sampler;
+    }
+
+    public CaptureDiagnosticsSnapshot lastDiagnosticsSnapshot() {
+        return lastDiagnostics;
+    }
+
+    /** TSC02: 预览消费完成（不再需要快照）后释放实时内存预算与大对象引用，保留轻量诊断摘要。 */
+    public void releaseCompletedSession() {
+        ActiveCapture c = this.active;
+        if (c == null) {
+            return;
+        }
+        this.lastDiagnostics = new CaptureDiagnosticsSnapshot(
+            c.requestSeq,
+            c.stage,
+            c.l1PlanNanos,
+            c.l2PlanNanos,
+            c.l1Job != null ? c.l1Job.snapshotStats() : null,
+            c.l2Job != null ? c.l2Job.snapshotStats() : null,
+            c.budgetSession.peakEstimatedBytes());
+        if (c.l1Job != null) {
+            c.l1Job.abortAndRelease();
+            c.l1Job = null;
+        }
+        if (c.l2Job != null) {
+            c.l2Job.abortAndRelease();
+            c.l2Job = null;
+        }
+        c.l1Plan = null;
+        c.l2Plan = null;
+        c.l1Outcome = null;
+        c.l2Outcome = null;
+        c.l1Sampler = null;
+        c.finalSampler = null;
+        c.solvedNodeElevations = Collections.emptyMap();
+        c.budgetSession.releaseAllLiveBytes();
+        this.active = null;
     }
 
     /** TSF04 / TSF09: 仅当处于 {@code GENERATION_READY} 且仍有效时返回已通过门禁的完整两级采样器。 */
@@ -429,6 +594,11 @@ public final class RoadTerrainCaptureCoordinator {
 
     public RequestBudgetSession activeBudgetSessionOrNull() {
         return active != null ? active.budgetSession : null;
+    }
+
+    /** TSC02: 返回当前协调器持有的实时内存预算占用（释放或终止后恒为 0）。 */
+    public long currentLiveBudgetBytes() {
+        return active != null ? active.budgetSession.currentEstimatedBytes() : 0L;
     }
 
     public RoadColumnTerrainCaptureJob activeColumnJobOrNull() {
@@ -663,6 +833,9 @@ public final class RoadTerrainCaptureCoordinator {
         if (c.cancellationToken.isCancelled()) {
             return false;
         }
+        if (c.externalRequestValidityCheck != null && !c.externalRequestValidityCheck.getAsBoolean()) {
+            return false;
+        }
         ProductionContext now = c.liveContextSupplier.get();
         if (now == null || !now.isCompleteAndValid()) {
             return false;
@@ -683,11 +856,24 @@ public final class RoadTerrainCaptureCoordinator {
         c.stage = terminalStage;
         c.terminalReason = reason != null ? reason : terminalStage.name();
         c.cancellationToken.cancel(c.terminalReason);
-        if (c.l1Job != null && !c.l1Job.isSealed() && !c.l1Job.isAborted()) {
-            c.l1Job.abortAndRelease();
+        // TSC02: 先提取独立轻量诊断摘要，再彻底清除 l1Job/l2Job/Sampler/Reader/Plan/Snapshot 全部引用
+        RoadColumnTerrainCaptureJob.StepStats l1Stats = c.l1Job != null ? c.l1Job.snapshotStats() : null;
+        RoadVolumeTerrainCaptureJob.StepStats l2Stats = c.l2Job != null ? c.l2Job.snapshotStats() : null;
+        if (c.l1Job != null) {
+            if (!c.l1Job.isSealed() && !c.l1Job.isAborted()) {
+                c.l1Job.abortAndRelease();
+            } else {
+                c.l1Job.abortAndRelease();
+            }
+            c.l1Job = null;
         }
-        if (c.l2Job != null && !c.l2Job.isSealed() && !c.l2Job.isAborted()) {
-            c.l2Job.abortAndRelease();
+        if (c.l2Job != null) {
+            if (!c.l2Job.isSealed() && !c.l2Job.isAborted()) {
+                c.l2Job.abortAndRelease();
+            } else {
+                c.l2Job.abortAndRelease();
+            }
+            c.l2Job = null;
         }
         if (c.l1Sampler != null) {
             c.l1Sampler.invalidate();
@@ -701,10 +887,14 @@ public final class RoadTerrainCaptureCoordinator {
         c.l2Plan = null;
         c.l1Outcome = null;
         c.l2Outcome = null;
+        c.solvedNodeElevations = Collections.emptyMap();
+        long peakBytes = c.budgetSession.peakEstimatedBytes();
         c.budgetSession.releaseAllLiveBytes();
         if (c == this.active) {
             this.lastTerminalStage = terminalStage;
             this.lastTerminalReason = c.terminalReason;
+            this.lastDiagnostics = new CaptureDiagnosticsSnapshot(
+                c.requestSeq, terminalStage, c.l1PlanNanos, c.l2PlanNanos, l1Stats, l2Stats, peakBytes);
         }
     }
 

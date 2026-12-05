@@ -52,6 +52,8 @@ public final class RoadNetworkPreviewSession {
     private int edgeIndex;
     private int junctionIndex;
     private boolean prepared;
+    private int prepareInvocationCount;
+    private boolean preparedInBackground;
     private boolean tunnelConnectivityApplied;
     /** 0=壳层分帧，1=连通分帧，2=完成。 */
     private int tunnelPassStage;
@@ -275,8 +277,23 @@ public final class RoadNetworkPreviewSession {
         return prepared;
     }
 
+    public int prepareInvocationCount() {
+        return prepareInvocationCount;
+    }
+
+    public boolean isPreparedInBackground() {
+        return preparedInBackground;
+    }
+
     void markPrepared() {
         prepared = true;
+        prepareInvocationCount++;
+    }
+
+    void markPreparedFromBackground() {
+        prepared = true;
+        preparedInBackground = true;
+        prepareInvocationCount++;
     }
 
     public boolean isTunnelConnectivityApplied() {

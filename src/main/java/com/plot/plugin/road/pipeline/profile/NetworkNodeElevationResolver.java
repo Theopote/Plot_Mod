@@ -8,6 +8,7 @@ import com.plot.plugin.road.alignment.RoadPlanGeometry;
 import com.plot.plugin.road.pipeline.geometry.PathSegment;
 import com.plot.plugin.road.RoadSlopeUtils;
 import com.plot.core.terrain.TerrainSampler;
+import com.plot.plugin.road.async.RoadPreviewCancellationToken;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -60,7 +61,18 @@ public final class NetworkNodeElevationResolver {
             RoadNetwork network,
             TerrainSampler terrain,
             JunctionMismatchLogger mismatchLogger) {
-        return resolveDetailedInternal(network, terrain, mismatchLogger, true);
+        return resolveDetailed(network, terrain, mismatchLogger, RoadPreviewCancellationToken.none());
+    }
+
+    /**
+     * Phase 2.6.4.2B.3 (B3-05): 支持协作式取消检查点的全网节点标高求解。
+     */
+    public NetworkNodeElevationResult resolveDetailed(
+            RoadNetwork network,
+            TerrainSampler terrain,
+            JunctionMismatchLogger mismatchLogger,
+            RoadPreviewCancellationToken cancellationToken) {
+        return resolveDetailedInternal(network, terrain, mismatchLogger, true, cancellationToken);
     }
 
     /**
@@ -70,14 +82,19 @@ public final class NetworkNodeElevationResolver {
             RoadNetwork network,
             TerrainSampler terrain,
             JunctionMismatchLogger mismatchLogger) {
-        return resolveDetailedInternal(network, terrain, mismatchLogger, false);
+        return resolveDetailedInternal(network, terrain, mismatchLogger, false, RoadPreviewCancellationToken.none());
     }
 
     private NetworkNodeElevationResult resolveDetailedInternal(
             RoadNetwork network,
             TerrainSampler terrain,
             JunctionMismatchLogger mismatchLogger,
-            boolean allowPass2FastPath) {
+            boolean allowPass2FastPath,
+            RoadPreviewCancellationToken cancellationToken) {
+        RoadPreviewCancellationToken cancel = cancellationToken != null
+            ? cancellationToken
+            : RoadPreviewCancellationToken.none();
+        cancel.throwIfCancelled();
         Map<String, Integer> resolved = new LinkedHashMap<>();
         java.util.Set<String> hardConflicts = new java.util.LinkedHashSet<>();
         Map<String, List<Integer>> hardConflictSamples = new LinkedHashMap<>();
@@ -86,11 +103,14 @@ public final class NetworkNodeElevationResolver {
         }
 
         Map<String, Pass1EdgeMemo> pass1Memo = new LinkedHashMap<>();
-        Map<String, List<Integer>> naturalHeightsByNode = collectNaturalHeights(network, terrain, Map.of(), pass1Memo, null);
-        DesignedElevationConsensus designed = collectDesignedTargets(network, terrain);
+        Map<String, List<Integer>> naturalHeightsByNode = collectNaturalHeights(
+            network, terrain, Map.of(), pass1Memo, null, cancel);
+        cancel.throwIfCancelled();
+        DesignedElevationConsensus designed = collectDesignedTargets(network, terrain, cancel);
         designed.targets().forEach((id, y) -> naturalHeightsByNode.put(id, List.of(y)));
+        cancel.throwIfCancelled();
         Map<String, List<JunctionFeasibleElevationResolver.ApproachConstraint>> approachConstraints =
-            collectApproachConstraints(network);
+            collectApproachConstraints(network, cancel);
 
         Integer uniformY = null;
         if (com.plot.plugin.road.vertical.NetworkElevationAuthority.isUniformFlat(network)) {
@@ -98,6 +118,7 @@ public final class NetworkNodeElevationResolver {
         }
 
         for (RoadNode node : network.getNodes().values()) {
+            cancel.throwIfCancelled();
             if (uniformY != null && (node == null || !node.isGradeSeparated())) {
                 if (node != null) {
                     resolved.put(node.getId(), uniformY);
@@ -208,10 +229,12 @@ public final class NetworkNodeElevationResolver {
                 }
             }
         }
+        cancel.throwIfCancelled();
         lastPass2FastPathHits = 0;
         Map<String, List<Integer>> pinnedNaturalHeights = allowPass2FastPath
-            ? collectNaturalHeights(network, terrain, resolved, pass1Memo, unanimousNodes)
-            : collectNaturalHeights(network, terrain, resolved, null, null);
+            ? collectNaturalHeights(network, terrain, resolved, pass1Memo, unanimousNodes, cancel)
+            : collectNaturalHeights(network, terrain, resolved, null, null, cancel);
+        cancel.throwIfCancelled();
         designed.targets().forEach((id, y) -> pinnedNaturalHeights.put(id, List.of(y)));
         Map<String, Integer> refined = JunctionFeasibleElevationResolver.refine(
             network,
@@ -219,6 +242,7 @@ public final class NetworkNodeElevationResolver {
             approachConstraints,
             resolved,
             designedPinned);
+        cancel.throwIfCancelled();
         Map<String, Integer> projected =
             AutomaticNodeElevationContinuity.project(network, approachConstraints, refined);
         return new NetworkNodeElevationResult(projected, hardConflicts, hardConflictSamples);
@@ -231,9 +255,13 @@ public final class NetworkNodeElevationResolver {
     }
 
     /** A saved design is a constraint; an AUTO terrain estimate is only a preference. */
-    private DesignedElevationConsensus collectDesignedTargets(RoadNetwork network, TerrainSampler terrain) {
+    private DesignedElevationConsensus collectDesignedTargets(
+            RoadNetwork network,
+            TerrainSampler terrain,
+            RoadPreviewCancellationToken cancel) {
         Map<String, List<Integer>> samples = new LinkedHashMap<>();
         for (RoadEdge edge : network.getEdges().values()) {
+            cancel.throwIfCancelled();
             for (String id : List.of(edge.getStartNodeId(), edge.getEndNodeId())) {
                 RoadNode node = network.getNode(id);
                 if (node == null || gradeSeparation.shouldExcludeElevatedRoadFromNaturalConsensus(
@@ -285,13 +313,15 @@ public final class NetworkNodeElevationResolver {
             TerrainSampler terrain,
             Map<String, Integer> junctionHeights,
             Map<String, Pass1EdgeMemo> pass1Memo,
-            java.util.Set<String> unanimousPass1Nodes) {
+            java.util.Set<String> unanimousPass1Nodes,
+            RoadPreviewCancellationToken cancel) {
         Map<String, List<Integer>> naturalHeightsByNode = new LinkedHashMap<>();
         GradeSeparationPolicy.NaturalRoadHeightAtNode naturalRoadHeight =
             nodeTargetHeights.naturalRoadHeightAtNode();
         boolean isPass1 = junctionHeights.isEmpty();
 
         for (RoadEdge edge : network.getEdges().values()) {
+            cancel.throwIfCancelled();
             RoadNode startNode = network.getNode(edge.getStartNodeId());
             RoadNode endNode = network.getNode(edge.getEndNodeId());
             if (startNode == null || endNode == null) {
@@ -403,7 +433,8 @@ public final class NetworkNodeElevationResolver {
     }
 
     private Map<String, List<JunctionFeasibleElevationResolver.ApproachConstraint>> collectApproachConstraints(
-            RoadNetwork network) {
+            RoadNetwork network,
+            RoadPreviewCancellationToken cancel) {
         Map<String, List<JunctionFeasibleElevationResolver.ApproachConstraint>> constraints =
             new LinkedHashMap<>();
         if (network == null) {
@@ -411,6 +442,7 @@ public final class NetworkNodeElevationResolver {
         }
         var config = context.roadConfig();
         for (RoadEdge edge : network.getEdges().values()) {
+            cancel.throwIfCancelled();
             RoadNode startNode = network.getNode(edge.getStartNodeId());
             RoadNode endNode = network.getNode(edge.getEndNodeId());
             if (startNode == null || endNode == null) {

@@ -70,3 +70,61 @@ PENDING
 ## 4. 向 Phase 2.6.4.2B.3 交接边界
 
 Phase 2.6.4.2B.3 将在本次分帧采集与 `COLUMN_READY` 门禁之上，正式将全网节点标高与纵断面求解（`Prepare`）迁入后台线程，仅消费通过 `COLUMN_READY` 门禁的 L1 `SnapshotTerrainSampler`，完成后再触发 `coordinator.beginVolumeStage(solvedElevations)` 进入 L2 规划与分帧采集。
+
+
+---
+
+## Phase 2.6.4.2B.3 — 全网标高与纵断面后台求解及生产调度接入
+
+### 1. B3-01 `preparePreviewSession` 依赖审计矩阵
+
+| 子阶段 | 核心职责 | 数据依赖 | 地形层级需求 | 是否访问实时 `World` / `Session` | 后台迁移结论 |
+|---|---|---|---|---|---|
+| `prep_01_confirmed_profiles` | 识别权威设计纵断面道路集合 | 隔离 `generationNetwork` | 无 | 否 | 纯内存安全迁移 |
+| `prep_02_strip_non_authority` | 剥离非权威设计纵断面 | 隔离 `generationNetwork` | 无 | 否 | 纯内存安全迁移 |
+| `prep_03_sync_centerlines` | `DerivedCenterlineSynchronizer.synchronizeAll` | 隔离 `generationNetwork` + 冻结 `config` | 无 | 否 | 纯内存安全迁移 |
+| `prep_04_preflight_domain_map` | 桩号域图可靠性预检（fail-closed） | 隔离 `generationNetwork` + Worker 独立 `RoadStationingReadCache` | 无 | 否 | 纯内存安全迁移 |
+| `prep_05_resolve_node_elevations` | `RoadGenerator.resolveNetworkNodeElevationsDetailed` | 隔离 `generationNetwork` + 冻结 `config`/`coords` + L1 `SnapshotTerrainSampler` | **仅 L1（`COLUMN_READY`）** | 否（0 次 3D 体素读取、0 次实时 World 读取） | 纯内存安全迁移 |
+| `prep_06_hard_conflicts` | 写入硬标高冲突与失败边消息 | `NetworkNodeElevationResult` | 无 | 否 | 纯内存安全迁移 |
+
+### 2. TSC01–TSC06 遗留项收口
+
+- **TSC01（统一请求与取消机制）**：新增 `RoadTerrainCaptureCoordinator.startCaptureForRequest(RoadPreviewRequest, RoadNetwork, Supplier<ProductionContext>, BooleanSupplier)`，直接复用 `RoadNetworkPreviewJob` 冻结的 `RoadPreviewRequest`、`requestSeq`、`RoadPreviewCancellationToken` 与 8 维有效性门禁（`manager.isPreviewRequestStillValid(request)`），消除双份序号源与双份快照拷贝。
+- **TSC02（取消与终止彻底释放资源）**：`RoadColumnTerrainCaptureJob` / `RoadVolumeTerrainCaptureJob` 新增轻量 `StepStats` 摘要并在 `abortAndRelease()` 中置空 `source`/`reader`/`columnKeys`/`ranges`；`RoadTerrainCaptureCoordinator.terminate(...)` 与 `releaseCompletedSession()` 先提取轻量 `CaptureDiagnosticsSnapshot` 后彻底置空 `l1Job`/`l2Job`/`l1Plan`/`l2Plan`/`l1Outcome`/`l2Outcome`/`l1Sampler`/`finalSampler`/`solvedNodeElevations` 并归零 `budgetSession`；`RoadPreviewManager.cancelPreviewJob()` / `cancelPreviewJobSilently()` 改为调用 `RoadNetworkPreviewJob.cancelAndReleaseOnMainThread(...)`，确保取消时立即进入 `CANCELLED` 并归零内存占用。
+- **TSC03（世界线程 Job 初始化 O(1) 化）**：`ColumnCapturePlan` 在后台线程预构建排序后的 `long[] packedColumnKeys`，世界线程仅通过 O(1) 引用接收预构建计划，消除初始化尖峰。
+- **TSC04（消费 L1 采样器前实时重校验）**：`validatedColumnSamplerOrNull()` 与 `validatedGenerationSamplerOrNull()` 消费前均重新校验 `isContextStillValid(c)`，上下文失效立即终止并返回 `null`。
+- **TSC05（生产路径禁用同步 `nodeElevationSolver`）**：`startCaptureForRequest(...)` 强制 `autoProceedToVolume = false` 且 `nodeElevationSolver = null`，L1 就绪后仅停在 `COLUMN_READY`，由 `RoadNetworkPreviewJob` 提交后台 `prepareElevationPure` 后再显式调用 `beginVolumeStage(preparedElevation.nodeElevations())`。
+- **TSC06（控制线程与世界采集线程职责边界）**：将交付消费 `drainControlThreadDeliveries()` 与世界线程分帧采集 `stepWorldCaptureOnly(...)` 分离；`RoadNetworkPreviewJob` 仅在控制线程消费交付并记录完整主线程 Tick 耗时。
+
+### 3. 生产调度流水线与结果复用（B3-02 / B3-03 / B3-04 / B3-05 / B3-06）
+
+- **不可变 `PreparedElevationResult`（B3-02）**：`RoadNetworkGenerator.prepareElevationPure(...)` 在后台 Worker 线程使用隔离 `generationNetwork.snapshot()`、空 fail-closed 快照投影服务及 Worker-local `try-with-resources` 的 `RoadStationingReadCache`（B3-04）完成求解，输出不可变 `PreparedElevationResult`；主线程通过 `beginPreviewSessionFromPreparedElevation(...)` 直接复用并 `markPreparedFromBackground()`，确保 `prepareInvocationCount == 1`（**0 次重复 Prepare 求解**）。
+- **协作式取消检查点（B3-05）**：在 `NetworkNodeElevationResolver` 与 `prepareElevationPure` 全部子阶段与循环内埋入 `cancellationToken.throwIfCancelled()`。
+- **自适应分帧预算（B3-06）**：`RoadColumnTerrainCaptureJob.stepAdaptive(...)` 与 `RoadVolumeTerrainCaptureJob.stepAdaptive(...)` 在严格保持 3 ms 时间预算下，根据单单元实测耗时动态放宽单步上限（最高 4,096 列 / 32,768 体素），在不暴露用户性能设置的前提下显著减少等待帧数。
+- **挖方路口净空覆盖修正**：在 `RoadTerrainCapturePlan.expandColumnYRange` 中，针对 `groundY > minRefY` 的挖方列将上界扩展至 `groundY + 24`（匹配 `JunctionCrossSectionFill` 对悬空装饰的清理范围），平地与桥梁列保持紧凑上界不变。
+
+### 4. B3-07 `NaturalTreeClassifier` 性能审计（仅审计，不改动判定规则）
+
+- 审计位置：`com.plot.core.terrain.NaturalTreeClassifier`（L18–L64）。
+- 现象根因：在真实 Minecraft 世界中，每个属于 `BlockTags.LOGS` 的体素都会触发 `looksLikeNaturalTree(...)`，调用 `countNearby(seedLog, TREE_LEAF_SEARCH_RADIUS=3, 16, isLeaf)`。对于无树叶的人工原木构筑物（木柱/木梁），该邻域搜索会扫描完整 `7 × 7 × 17 = 833` 个邻域方块才能返回 `false`，导致 GameTest 实测底层 `World.getBlockState` 读取数远高于网格体素数。
+- 后续建议（不改变 `TREE_LEAF_SEARCH_RADIUS=3` / `MIN_NEARBY_LEAVES=3` / `TRUNK_BASE_SEARCH_DEPTH=8` 规则）：可在后续阶段于单次采集的 `VoxelFlagsReader` 内对 `BlockState` / `LOGS` / `LEAVES` 判定增加临时块坐标缓存，在证明与原判定 100% 等价后启用。本阶段严格保持原判定逻辑不变。
+
+### 5. B3-09 性能基准对比（离线模拟，Prior 2.6.4.2A 混合路径 vs Phase 2.6.4.2B.3 生产路径）
+
+测试类：`Phase2642B3PerformanceBenchmarkTest`（`./gradlew benchmarkTest --tests com.plot.plugin.road.benchmark.Phase2642B3PerformanceBenchmarkTest`）。
+
+| Scenario | Prior MainPrep ms | B3 BgPrep ms | B3 MainPrep ms | Capture ms | Full Tick P50/P95/Max ms | OverBudget | Total ms | Peak MiB | DupPrep |
+|---|---:|---:|---:|---:|---|---:|---:|---:|---:|
+| G02 | 200.81 | 65.99 | 0.00 | 138.3 | 2.28 / 11.67 / 231.90 | 3 | 4636 | 7.61 | 0 |
+| G03 | 129.43 | 122.77 | 0.00 | 200.4 | 0.08 / 8.94 / 71.81 | 1 | 11689 | 19.53 | 0 |
+| M03 | 45.40 | 27.82 | 0.00 | 71.2 | 1.78 / 8.37 / 511.08 | 2 | 1386 | 5.48 | 0 |
+| M04 | 12.40 | 7.57 | 0.00 | 46.8 | 1.74 / 18.58 / 43.56 | 0 | 913 | 4.74 | 0 |
+| N05 | 6.14 | 7.70 | 0.00 | 164.1 | 1.69 / 7.11 / 10.87 | 1 | 2847 | 18.97 | 0 |
+| STRESS_MIXED | 1.89 | 2.07 | 0.00 | 55.4 | 2.02 / 3.15 / 12.92 | 0 | 673 | 4.50 | 0 |
+
+> 说明：离线基准中 `M03` 单帧 Max（511.08 ms）来自仍在主线程执行的单条长隧道边生成（`edge durationMs=508`），该部分按阶段边界属于 Phase 2.6.4.2B.4 迁移范围；全网 `Prepare` 主线程耗时已全部归零（`0.00 ms`），且重复 `Prepare` 求解次数恒为 `0`。
+
+### 6. 阶段边界（B.3 → B.4）
+
+- 本阶段保持 `Edges`、`Junctions`、`Connectivity` 继续在主线程按帧执行，且新快照生产路径增量缓存继续默认关闭（`incrementalCacheOptIn = false`）。
+- Phase 2.6.4.2B.4 将基于本阶段已验证通过的 `GENERATION_READY` 不可变两级快照与 `PreparedElevationResult`，把 `Edges` / `Junctions` / `Connectivity` 安全迁入后台 Worker 线程。
