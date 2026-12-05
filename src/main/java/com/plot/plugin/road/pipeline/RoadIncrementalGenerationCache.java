@@ -233,7 +233,7 @@ public final class RoadIncrementalGenerationCache {
         }
     }
 
-    /** MCA03: O(1) 维护的缓存遥测快照（调用 stats() 绝不遍历全表）。 */
+    /** MCA03 / IEC02: O(1) 维护的缓存遥测快照（调用 stats() 绝不遍历全表）。 */
     public record StatsSnapshot(
             boolean enabled,
             int cachedEdgeCount,
@@ -251,10 +251,16 @@ public final class RoadIncrementalGenerationCache {
             long currentTotalWeight,
             long peakTotalWeight,
             long evictionCount,
+            long countEvictionCount,
+            long domainWeightEvictionCount,
+            long totalWeightEvictionCount,
             long oversizeRejectionCount,
-            long staleEpochPurgeCount) {
+            long staleEpochPurgeCount,
+            long staleEpochWriteRejectionCount) {
     }
 
+    /** IEC01: 内部互斥锁，原子保护 access-order LinkedHashMap、重量计数、clearEpoch 与世代门禁提交。 */
+    private final Object lock = new Object();
     private final int maxEdgeEntries;
     private final int maxJunctionEntries;
     private final long maxEdgeWeight;
@@ -265,7 +271,7 @@ public final class RoadIncrementalGenerationCache {
     private final LinkedHashMap<JunctionCacheKey, CachedJunctionEntry> junctionCache;
     private boolean enabled = true;
 
-    // MCA03: O(1) maintained telemetry
+    // MCA03 / IEC02: O(1) maintained telemetry
     private long edgeHits;
     private long edgeMisses;
     private long junctionHits;
@@ -278,9 +284,13 @@ public final class RoadIncrementalGenerationCache {
     private long peakTotalWeight;
     private long approximateCachedRecords;
     private long evictionCount;
+    private long countEvictionCount;
+    private long domainWeightEvictionCount;
+    private long totalWeightEvictionCount;
     private long oversizeRejectionCount;
     private long staleEpochPurgeCount;
-    /** MCB05: 每次 clear() 或实际发生 purgeStaleEntries() 时递增，防止过期在途会话在清理后写回陈旧结果。 */
+    private long staleEpochWriteRejectionCount;
+    /** MCB05 / IEC01: 每次 clear() 或实际发生 purgeStaleEntries() 时在 lock 内递增。 */
     private long clearEpoch;
 
     public RoadIncrementalGenerationCache() {
@@ -321,29 +331,43 @@ public final class RoadIncrementalGenerationCache {
     }
 
     public boolean isEnabled() {
-        return enabled;
+        synchronized (lock) {
+            return enabled;
+        }
     }
 
     public void setEnabled(boolean enabled) {
-        this.enabled = enabled;
+        synchronized (lock) {
+            this.enabled = enabled;
+        }
     }
 
     public void clear() {
-        edgeCache.clear();
-        junctionCache.clear();
-        currentEdgeWeight = 0L;
-        currentJunctionWeight = 0L;
-        approximateCachedRecords = 0L;
-        clearEpoch++;
-        resetStats();
+        synchronized (lock) {
+            edgeCache.clear();
+            junctionCache.clear();
+            currentEdgeWeight = 0L;
+            currentJunctionWeight = 0L;
+            approximateCachedRecords = 0L;
+            clearEpoch++;
+            resetStatsLocked();
+        }
     }
 
-    /** MCB05: 返回当前缓存清理世代号（用于拦截在途旧会话于 clear/purge 后写回）。 */
+    /** MCB05 / IEC01: 返回当前缓存清理世代号（用于原子拦截在途旧会话于 clear/purge 后写回）。 */
     public long clearEpoch() {
-        return clearEpoch;
+        synchronized (lock) {
+            return clearEpoch;
+        }
     }
 
     public void resetStats() {
+        synchronized (lock) {
+            resetStatsLocked();
+        }
+    }
+
+    private void resetStatsLocked() {
         edgeHits = 0L;
         edgeMisses = 0L;
         junctionHits = 0L;
@@ -353,42 +377,56 @@ public final class RoadIncrementalGenerationCache {
         cacheReadCopyNanos = 0L;
         peakTotalWeight = currentEdgeWeight + currentJunctionWeight;
         evictionCount = 0L;
+        countEvictionCount = 0L;
+        domainWeightEvictionCount = 0L;
+        totalWeightEvictionCount = 0L;
         oversizeRejectionCount = 0L;
         staleEpochPurgeCount = 0L;
+        staleEpochWriteRejectionCount = 0L;
     }
 
     public void recordKeyComputeNanos(long nanos) {
         if (nanos > 0L) {
-            keyComputeNanos += nanos;
+            synchronized (lock) {
+                keyComputeNanos += nanos;
+            }
         }
     }
 
     /** MCA03: O(1) 返回维护中的近似缓存记录数（无遍历）。 */
     public long approximateCachedPlacementRecords() {
-        return approximateCachedRecords;
+        synchronized (lock) {
+            return approximateCachedRecords;
+        }
     }
 
     public StatsSnapshot stats() {
-        long totalWeight = currentEdgeWeight + currentJunctionWeight;
-        return new StatsSnapshot(
-            enabled,
-            edgeCache.size(),
-            junctionCache.size(),
-            edgeHits,
-            edgeMisses,
-            junctionHits,
-            junctionMisses,
-            keyComputeNanos,
-            cacheWriteCopyNanos,
-            cacheReadCopyNanos,
-            approximateCachedRecords,
-            currentEdgeWeight,
-            currentJunctionWeight,
-            totalWeight,
-            peakTotalWeight,
-            evictionCount,
-            oversizeRejectionCount,
-            staleEpochPurgeCount);
+        synchronized (lock) {
+            long totalWeight = currentEdgeWeight + currentJunctionWeight;
+            return new StatsSnapshot(
+                enabled,
+                edgeCache.size(),
+                junctionCache.size(),
+                edgeHits,
+                edgeMisses,
+                junctionHits,
+                junctionMisses,
+                keyComputeNanos,
+                cacheWriteCopyNanos,
+                cacheReadCopyNanos,
+                approximateCachedRecords,
+                currentEdgeWeight,
+                currentJunctionWeight,
+                totalWeight,
+                peakTotalWeight,
+                evictionCount,
+                countEvictionCount,
+                domainWeightEvictionCount,
+                totalWeightEvictionCount,
+                oversizeRejectionCount,
+                staleEpochPurgeCount,
+                staleEpochWriteRejectionCount);
+        }
     }
 
     /**
@@ -451,55 +489,77 @@ public final class RoadIncrementalGenerationCache {
      * @return 本次清理的条目总数
      */
     public int purgeStaleEntries(String activeWorldSessionKey, long activeTerrainEpoch) {
-        if (edgeCache.isEmpty() && junctionCache.isEmpty()) {
-            return 0;
-        }
-        int purged = 0;
-        Iterator<Map.Entry<EdgeCacheKey, CachedEdgeEntry>> edgeIt = edgeCache.entrySet().iterator();
-        while (edgeIt.hasNext()) {
-            CachedEdgeEntry e = edgeIt.next().getValue();
-            if (e.terrainEpoch() != activeTerrainEpoch
-                    || !Objects.equals(e.worldSessionKey(), activeWorldSessionKey)) {
-                edgeIt.remove();
-                currentEdgeWeight = Math.max(0L, currentEdgeWeight - e.weight());
-                approximateCachedRecords = Math.max(0L, approximateCachedRecords - e.recordCount());
-                purged++;
+        synchronized (lock) {
+            if (edgeCache.isEmpty() && junctionCache.isEmpty()) {
+                return 0;
             }
-        }
-        Iterator<Map.Entry<JunctionCacheKey, CachedJunctionEntry>> jIt = junctionCache.entrySet().iterator();
-        while (jIt.hasNext()) {
-            CachedJunctionEntry j = jIt.next().getValue();
-            if (j.terrainEpoch() != activeTerrainEpoch
-                    || !Objects.equals(j.worldSessionKey(), activeWorldSessionKey)) {
-                jIt.remove();
-                currentJunctionWeight = Math.max(0L, currentJunctionWeight - j.weight());
-                approximateCachedRecords = Math.max(0L, approximateCachedRecords - j.recordCount());
-                purged++;
+            int purged = 0;
+            Iterator<Map.Entry<EdgeCacheKey, CachedEdgeEntry>> edgeIt = edgeCache.entrySet().iterator();
+            while (edgeIt.hasNext()) {
+                CachedEdgeEntry e = edgeIt.next().getValue();
+                if (e.terrainEpoch() != activeTerrainEpoch
+                        || !Objects.equals(e.worldSessionKey(), activeWorldSessionKey)) {
+                    edgeIt.remove();
+                    currentEdgeWeight = Math.max(0L, currentEdgeWeight - e.weight());
+                    approximateCachedRecords = Math.max(0L, approximateCachedRecords - e.recordCount());
+                    purged++;
+                }
             }
+            Iterator<Map.Entry<JunctionCacheKey, CachedJunctionEntry>> jIt = junctionCache.entrySet().iterator();
+            while (jIt.hasNext()) {
+                CachedJunctionEntry j = jIt.next().getValue();
+                if (j.terrainEpoch() != activeTerrainEpoch
+                        || !Objects.equals(j.worldSessionKey(), activeWorldSessionKey)) {
+                    jIt.remove();
+                    currentJunctionWeight = Math.max(0L, currentJunctionWeight - j.weight());
+                    approximateCachedRecords = Math.max(0L, approximateCachedRecords - j.recordCount());
+                    purged++;
+                }
+            }
+            if (purged > 0) {
+                staleEpochPurgeCount += purged;
+                clearEpoch++;
+            }
+            return purged;
         }
-        if (purged > 0) {
-            staleEpochPurgeCount += purged;
-            clearEpoch++;
-        }
-        return purged;
     }
 
-    /** IGB03: 查找并返回无损完全隔离副本；未命中返回 null。 */
+    /** IGB03 / IEC01: 查找并返回无损完全隔离副本；未命中返回 null。 */
     public EdgeGenerationResult getEdge(EdgeCacheKey key) {
-        if (!enabled || key == null) {
-            edgeMisses++;
-            return null;
+        return getEdgeInternal(key, false, 0L);
+    }
+
+    /** IEC01: 在同一互斥临界区内校验 clearEpoch 后读取单边缓存。 */
+    public EdgeGenerationResult getEdgeIfEpochMatches(EdgeCacheKey key, long expectedClearEpoch) {
+        return getEdgeInternal(key, true, expectedClearEpoch);
+    }
+
+    private EdgeGenerationResult getEdgeInternal(
+            EdgeCacheKey key,
+            boolean checkEpoch,
+            long expectedClearEpoch) {
+        RoadGenerationResult sourceGeometry;
+        synchronized (lock) {
+            if (!enabled || key == null || (checkEpoch && clearEpoch != expectedClearEpoch)) {
+                edgeMisses++;
+                return null;
+            }
+            CachedEdgeEntry cached = edgeCache.get(key);
+            if (cached == null || cached.outcome() == null || !cached.outcome().isSuccess()
+                    || cached.outcome().geometry() == null) {
+                edgeMisses++;
+                return null;
+            }
+            edgeHits++;
+            // cached.outcome().geometry() 是放入缓存时已隔离的只读副本，可在锁外执行深拷贝避免长持锁
+            sourceGeometry = cached.outcome().geometry();
         }
-        CachedEdgeEntry cached = edgeCache.get(key);
-        if (cached == null || cached.outcome() == null || !cached.outcome().isSuccess()
-                || cached.outcome().geometry() == null) {
-            edgeMisses++;
-            return null;
-        }
-        edgeHits++;
         long t0 = System.nanoTime();
-        EdgeGenerationResult copy = EdgeGenerationResult.success(cached.outcome().geometry().copyForIncrementalReuse());
-        cacheReadCopyNanos += System.nanoTime() - t0;
+        EdgeGenerationResult copy = EdgeGenerationResult.success(sourceGeometry.copyForIncrementalReuse());
+        long elapsed = System.nanoTime() - t0;
+        synchronized (lock) {
+            cacheReadCopyNanos += elapsed;
+        }
         return copy;
     }
 
@@ -509,7 +569,7 @@ public final class RoadIncrementalGenerationCache {
     }
 
     /**
-     * IGB03 / MCA02: 仅缓存成功且无丢弃实体的单边结果；
+     * IGB03 / MCA02 / IEC01: 仅缓存成功且无丢弃实体的单边结果；
      * 在执行隔离复制之前先做超重预判，避免为必然被拒绝的超大条目分配大副本。
      */
     public void putEdge(
@@ -517,52 +577,116 @@ public final class RoadIncrementalGenerationCache {
             EdgeGenerationResult outcome,
             String worldSessionKey,
             long terrainEpoch) {
-        if (!enabled || key == null || outcome == null || !outcome.isSuccess()) {
-            return;
+        putEdgeInternal(key, outcome, worldSessionKey, terrainEpoch, false, 0L);
+    }
+
+    /**
+     * IEC01: 原子门禁写入。在同一互斥临界区内完成 clearEpoch 校验与缓存提交，
+     * 消除后台写入线程与主线程 clear()/purgeStaleEntries() 之间的 TOCTOU 竞态。
+     *
+     * @return true 表示成功提交到缓存；false 表示被禁用、无效、超重或因 clearEpoch 过期被拒绝
+     */
+    public boolean putEdgeIfEpochMatches(
+            EdgeCacheKey key,
+            EdgeGenerationResult outcome,
+            String worldSessionKey,
+            long terrainEpoch,
+            long expectedClearEpoch) {
+        return putEdgeInternal(key, outcome, worldSessionKey, terrainEpoch, true, expectedClearEpoch);
+    }
+
+    private boolean putEdgeInternal(
+            EdgeCacheKey key,
+            EdgeGenerationResult outcome,
+            String worldSessionKey,
+            long terrainEpoch,
+            boolean checkEpoch,
+            long expectedClearEpoch) {
+        if (key == null || outcome == null || !outcome.isSuccess()) {
+            return false;
         }
         RoadGenerationResult res = outcome.geometry();
         if (res == null || res.droppedSolidCount > 0) {
-            return;
+            return false;
         }
         long weight = estimateEdgeWeight(res);
-        // MCA02: 复制前先检查单条超重与预算资格
-        if (weight > maxSingleEntryWeight || weight > maxEdgeWeight || weight > maxTotalWeight) {
-            oversizeRejectionCount++;
-            return;
+        synchronized (lock) {
+            if (!enabled) {
+                return false;
+            }
+            if (checkEpoch && clearEpoch != expectedClearEpoch) {
+                staleEpochWriteRejectionCount++;
+                return false;
+            }
+            // MCA02: 复制前先检查单条超重与预算资格
+            if (weight > maxSingleEntryWeight || weight > maxEdgeWeight || weight > maxTotalWeight) {
+                oversizeRejectionCount++;
+                return false;
+            }
         }
         long recordCount = res.placementRecords.size();
         long t0 = System.nanoTime();
         EdgeGenerationResult storedOutcome = EdgeGenerationResult.success(res.copyForIncrementalReuse());
-        cacheWriteCopyNanos += System.nanoTime() - t0;
+        long copyElapsed = System.nanoTime() - t0;
 
-        CachedEdgeEntry prev = edgeCache.put(
-            key,
-            new CachedEdgeEntry(storedOutcome, weight, recordCount, worldSessionKey != null ? worldSessionKey : "", terrainEpoch));
-        if (prev != null) {
-            currentEdgeWeight = Math.max(0L, currentEdgeWeight - prev.weight());
-            approximateCachedRecords = Math.max(0L, approximateCachedRecords - prev.recordCount());
+        synchronized (lock) {
+            cacheWriteCopyNanos += copyElapsed;
+            if (!enabled) {
+                return false;
+            }
+            if (checkEpoch && clearEpoch != expectedClearEpoch) {
+                staleEpochWriteRejectionCount++;
+                return false;
+            }
+            CachedEdgeEntry prev = edgeCache.put(
+                key,
+                new CachedEdgeEntry(storedOutcome, weight, recordCount, worldSessionKey != null ? worldSessionKey : "", terrainEpoch));
+            if (prev != null) {
+                currentEdgeWeight = Math.max(0L, currentEdgeWeight - prev.weight());
+                approximateCachedRecords = Math.max(0L, approximateCachedRecords - prev.recordCount());
+            }
+            currentEdgeWeight += weight;
+            approximateCachedRecords += recordCount;
+            enforceBudgetsLocked();
+            updatePeakWeightLocked();
+            return true;
         }
-        currentEdgeWeight += weight;
-        approximateCachedRecords += recordCount;
-        enforceBudgets();
-        updatePeakWeight();
     }
 
-    /** IGB04: 查找并返回完全隔离的局部路口蓝图副本；未命中返回 null。 */
+    /** IGB04 / IEC01: 查找并返回完全隔离的局部路口蓝图副本；未命中返回 null。 */
     public JunctionBlocks getJunction(JunctionCacheKey key) {
-        if (!enabled || key == null) {
-            junctionMisses++;
-            return null;
+        return getJunctionInternal(key, false, 0L);
+    }
+
+    /** IEC01: 在同一互斥临界区内校验 clearEpoch 后读取路口缓存。 */
+    public JunctionBlocks getJunctionIfEpochMatches(JunctionCacheKey key, long expectedClearEpoch) {
+        return getJunctionInternal(key, true, expectedClearEpoch);
+    }
+
+    private JunctionBlocks getJunctionInternal(
+            JunctionCacheKey key,
+            boolean checkEpoch,
+            long expectedClearEpoch) {
+        JunctionBlocks sourceBlocks;
+        synchronized (lock) {
+            if (!enabled || key == null || (checkEpoch && clearEpoch != expectedClearEpoch)) {
+                junctionMisses++;
+                return null;
+            }
+            CachedJunctionEntry cached = junctionCache.get(key);
+            if (cached == null || cached.blocks() == null) {
+                junctionMisses++;
+                return null;
+            }
+            junctionHits++;
+            sourceBlocks = cached.blocks();
         }
-        CachedJunctionEntry cached = junctionCache.get(key);
-        if (cached == null || cached.blocks() == null) {
-            junctionMisses++;
-            return null;
-        }
-        junctionHits++;
         long t0 = System.nanoTime();
-        JunctionBlocks copy = cached.blocks().copyForIncrementalReuse();
-        cacheReadCopyNanos += System.nanoTime() - t0;
+        JunctionBlocks copy = sourceBlocks.copyForIncrementalReuse();
+        long elapsed = System.nanoTime() - t0;
+        synchronized (lock) {
+            cacheReadCopyNanos += elapsed;
+        }
         return copy;
     }
 
@@ -572,7 +696,7 @@ public final class RoadIncrementalGenerationCache {
     }
 
     /**
-     * IGB04 / MCA02: 仅缓存非 fail-closed 且无丢弃实体的完整局部路口结果；
+     * IGB04 / MCA02 / IEC01: 仅缓存非 fail-closed 且无丢弃实体的完整局部路口结果；
      * 复制前先检查单条超重与预算资格。
      */
     public void putJunction(
@@ -580,62 +704,127 @@ public final class RoadIncrementalGenerationCache {
             JunctionBlocks blocks,
             String worldSessionKey,
             long terrainEpoch) {
-        if (!enabled || key == null || blocks == null) {
-            return;
+        putJunctionInternal(key, blocks, worldSessionKey, terrainEpoch, false, 0L);
+    }
+
+    /** IEC01: 原子门禁写入，消除路口缓存提交与 clear()/purge 之间的竞态。 */
+    public boolean putJunctionIfEpochMatches(
+            JunctionCacheKey key,
+            JunctionBlocks blocks,
+            String worldSessionKey,
+            long terrainEpoch,
+            long expectedClearEpoch) {
+        return putJunctionInternal(key, blocks, worldSessionKey, terrainEpoch, true, expectedClearEpoch);
+    }
+
+    private boolean putJunctionInternal(
+            JunctionCacheKey key,
+            JunctionBlocks blocks,
+            String worldSessionKey,
+            long terrainEpoch,
+            boolean checkEpoch,
+            long expectedClearEpoch) {
+        if (key == null || blocks == null) {
+            return false;
         }
         if (blocks.constructionContext() != null && blocks.constructionContext().failClosed()) {
-            return;
+            return false;
         }
         if (blocks.getSolids().getDroppedDueToLimit() > 0
                 || blocks.getElevatedSolids().getDroppedDueToLimit() > 0) {
-            return;
+            return false;
         }
         long weight = estimateJunctionWeight(blocks);
-        if (weight > maxSingleEntryWeight || weight > maxJunctionWeight || weight > maxTotalWeight) {
-            oversizeRejectionCount++;
-            return;
+        synchronized (lock) {
+            if (!enabled) {
+                return false;
+            }
+            if (checkEpoch && clearEpoch != expectedClearEpoch) {
+                staleEpochWriteRejectionCount++;
+                return false;
+            }
+            if (weight > maxSingleEntryWeight || weight > maxJunctionWeight || weight > maxTotalWeight) {
+                oversizeRejectionCount++;
+                return false;
+            }
         }
         long recordCount = blocks.getSolids().primitives().size() + blocks.getElevatedSolids().primitives().size();
         long t0 = System.nanoTime();
         JunctionBlocks storedBlocks = blocks.copyForIncrementalReuse();
-        cacheWriteCopyNanos += System.nanoTime() - t0;
+        long copyElapsed = System.nanoTime() - t0;
 
-        CachedJunctionEntry prev = junctionCache.put(
-            key,
-            new CachedJunctionEntry(storedBlocks, weight, recordCount, worldSessionKey != null ? worldSessionKey : "", terrainEpoch));
-        if (prev != null) {
-            currentJunctionWeight = Math.max(0L, currentJunctionWeight - prev.weight());
-            approximateCachedRecords = Math.max(0L, approximateCachedRecords - prev.recordCount());
+        synchronized (lock) {
+            cacheWriteCopyNanos += copyElapsed;
+            if (!enabled) {
+                return false;
+            }
+            if (checkEpoch && clearEpoch != expectedClearEpoch) {
+                staleEpochWriteRejectionCount++;
+                return false;
+            }
+            CachedJunctionEntry prev = junctionCache.put(
+                key,
+                new CachedJunctionEntry(storedBlocks, weight, recordCount, worldSessionKey != null ? worldSessionKey : "", terrainEpoch));
+            if (prev != null) {
+                currentJunctionWeight = Math.max(0L, currentJunctionWeight - prev.weight());
+                approximateCachedRecords = Math.max(0L, approximateCachedRecords - prev.recordCount());
+            }
+            currentJunctionWeight += weight;
+            approximateCachedRecords += recordCount;
+            enforceBudgetsLocked();
+            updatePeakWeightLocked();
+            return true;
         }
-        currentJunctionWeight += weight;
-        approximateCachedRecords += recordCount;
-        enforceBudgets();
-        updatePeakWeight();
     }
 
-    private void enforceBudgets() {
-        while (edgeCache.size() > maxEdgeEntries || currentEdgeWeight > maxEdgeWeight) {
-            if (!evictOldestEdge()) {
+    private void enforceBudgetsLocked() {
+        while (edgeCache.size() > maxEdgeEntries) {
+            if (!evictOldestEdgeLocked(EvictionCause.ENTRY_COUNT)) {
                 break;
             }
         }
-        while (junctionCache.size() > maxJunctionEntries || currentJunctionWeight > maxJunctionWeight) {
-            if (!evictOldestJunction()) {
+        while (currentEdgeWeight > maxEdgeWeight) {
+            if (!evictOldestEdgeLocked(EvictionCause.DOMAIN_WEIGHT)) {
+                break;
+            }
+        }
+        while (junctionCache.size() > maxJunctionEntries) {
+            if (!evictOldestJunctionLocked(EvictionCause.ENTRY_COUNT)) {
+                break;
+            }
+        }
+        while (currentJunctionWeight > maxJunctionWeight) {
+            if (!evictOldestJunctionLocked(EvictionCause.DOMAIN_WEIGHT)) {
                 break;
             }
         }
         while (currentEdgeWeight + currentJunctionWeight > maxTotalWeight) {
             // 优先淘汰当前占重更大的分域最旧条目
             boolean evicted = (currentEdgeWeight >= currentJunctionWeight)
-                ? (evictOldestEdge() || evictOldestJunction())
-                : (evictOldestJunction() || evictOldestEdge());
+                ? (evictOldestEdgeLocked(EvictionCause.TOTAL_WEIGHT) || evictOldestJunctionLocked(EvictionCause.TOTAL_WEIGHT))
+                : (evictOldestJunctionLocked(EvictionCause.TOTAL_WEIGHT) || evictOldestEdgeLocked(EvictionCause.TOTAL_WEIGHT));
             if (!evicted) {
                 break;
             }
         }
     }
 
-    private boolean evictOldestEdge() {
+    private enum EvictionCause {
+        ENTRY_COUNT,
+        DOMAIN_WEIGHT,
+        TOTAL_WEIGHT
+    }
+
+    private void recordEvictionLocked(EvictionCause cause) {
+        evictionCount++;
+        switch (cause) {
+            case ENTRY_COUNT -> countEvictionCount++;
+            case DOMAIN_WEIGHT -> domainWeightEvictionCount++;
+            case TOTAL_WEIGHT -> totalWeightEvictionCount++;
+        }
+    }
+
+    private boolean evictOldestEdgeLocked(EvictionCause cause) {
         Iterator<Map.Entry<EdgeCacheKey, CachedEdgeEntry>> it = edgeCache.entrySet().iterator();
         if (!it.hasNext()) {
             return false;
@@ -644,11 +833,11 @@ public final class RoadIncrementalGenerationCache {
         it.remove();
         currentEdgeWeight = Math.max(0L, currentEdgeWeight - eldest.weight());
         approximateCachedRecords = Math.max(0L, approximateCachedRecords - eldest.recordCount());
-        evictionCount++;
+        recordEvictionLocked(cause);
         return true;
     }
 
-    private boolean evictOldestJunction() {
+    private boolean evictOldestJunctionLocked(EvictionCause cause) {
         Iterator<Map.Entry<JunctionCacheKey, CachedJunctionEntry>> it = junctionCache.entrySet().iterator();
         if (!it.hasNext()) {
             return false;
@@ -657,11 +846,11 @@ public final class RoadIncrementalGenerationCache {
         it.remove();
         currentJunctionWeight = Math.max(0L, currentJunctionWeight - eldest.weight());
         approximateCachedRecords = Math.max(0L, approximateCachedRecords - eldest.recordCount());
-        evictionCount++;
+        recordEvictionLocked(cause);
         return true;
     }
 
-    private void updatePeakWeight() {
+    private void updatePeakWeightLocked() {
         long total = currentEdgeWeight + currentJunctionWeight;
         if (total > peakTotalWeight) {
             peakTotalWeight = total;

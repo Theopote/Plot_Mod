@@ -69,6 +69,9 @@ public final class RoadNetworkPreviewSession {
     private Map<String, RoadProfileChartData> pendingRoadProfiles = Map.of();
     private RoadGenerationResult pendingAggregate;
     private RoadNetworkGenerator.PreviewResult completedPreview;
+    private com.plot.plugin.road.async.RoadPreviewCancellationToken cancellationToken =
+        com.plot.plugin.road.async.RoadPreviewCancellationToken.none();
+    private com.plot.plugin.road.async.RoadPreviewFrameDiagnostics frameDiagnostics;
     private long beginSessionNanos;
     private long prepareSessionNanos;
     private long edgeGenerationNanos;
@@ -197,6 +200,39 @@ public final class RoadNetworkPreviewSession {
 
     void bindIncrementalCacheClearEpoch(long clearEpoch) {
         this.incrementalCacheClearEpoch = clearEpoch;
+    }
+
+    public long incrementalCacheClearEpoch() {
+        return incrementalCacheClearEpoch;
+    }
+
+    public void bindCancellationToken(com.plot.plugin.road.async.RoadPreviewCancellationToken token) {
+        this.cancellationToken = token != null
+            ? token
+            : com.plot.plugin.road.async.RoadPreviewCancellationToken.none();
+    }
+
+    public boolean isCancelled() {
+        return cancellationToken.isCancelled();
+    }
+
+    public void bindFrameDiagnostics(com.plot.plugin.road.async.RoadPreviewFrameDiagnostics diagnostics) {
+        this.frameDiagnostics = diagnostics;
+    }
+
+    public com.plot.plugin.road.async.RoadPreviewFrameDiagnostics frameDiagnostics() {
+        return frameDiagnostics;
+    }
+
+    /** APA07: 取消后立即释放不再使用的中间汇总结果与索引，避免旧会话滞留大对象。 */
+    public void releaseIntermediateResults() {
+        this.pendingAggregate = null;
+        this.pendingRoadProfiles = Map.of();
+        this.completedPreview = null;
+        this.validationColumnIndex = null;
+        this.validationFinalIndex = null;
+        this.sharedClearancePermissions = null;
+        this.edgeCacheKeys.clear();
     }
 
     boolean isIncrementalCacheClearEpochValid(long currentClearEpoch) {

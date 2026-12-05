@@ -347,18 +347,28 @@ public final class GenerationResultDigest {
                     var ctx = jb.constructionContext();
                     List<String> elevEdges = new ArrayList<>(jb.elevatedParticipantEdgeIds());
                     elevEdges.sort(String::compareTo);
+                    String solidsSig = hashCanonicalCollection(jb.getSolids().primitives());
+                    String elevSolidsSig = hashCanonicalCollection(jb.getElevatedSolids().primitives());
+                    String surfExpSig = m != null ? hashCanonicalCollection(m.surfaceExpectations()) : "none";
+                    String protSig = m != null ? hashCanonicalCollection(m.expectedProtectedBlocks()) : "none";
+                    String portalSig = m != null ? hashCanonicalCollection(m.tunnelPortalSeeds()) : "none";
                     junctionManifests.put(e.getKey(), String.format(Locale.ROOT,
-                        "solids=%d elevSolids=%d elevRoad=%s elevEdges=%s failClosed=%s jY=%d deckY=%s surfExp=%d prot=%d portals=%d",
+                        "solids=%d(%s) elevSolids=%d(%s) elevRoad=%s elevEdges=%s failClosed=%s jY=%d deckY=%s surfExp=%d(%s) prot=%d(%s) portals=%d(%s)",
                         jb.getSolids().primitives().size(),
+                        solidsSig,
                         jb.getElevatedSolids().primitives().size(),
+                        elevSolidsSig,
                         jb.resolvedElevatedRoadId(),
                         elevEdges,
                         ctx != null && ctx.failClosed(),
                         m != null ? m.junctionY() : 0,
                         m != null ? m.elevatedDeckY() : null,
                         m != null ? m.surfaceExpectations().size() : 0,
+                        surfExpSig,
                         m != null ? m.expectedProtectedBlocks().size() : 0,
-                        m != null ? m.tunnelPortalSeeds().size() : 0));
+                        protSig,
+                        m != null ? m.tunnelPortalSeeds().size() : 0,
+                        portalSig));
                 }
             }
         }
@@ -752,5 +762,34 @@ public final class GenerationResultDigest {
 
     private static String formatPos(BlockPos pos) {
         return pos == null ? "null" : "(" + pos.getX() + "," + pos.getY() + "," + pos.getZ() + ")";
+    }
+
+    /** IEC04: 对集合元素按确定性字典序计算内容指纹（覆盖位置、材质、归属与方向，而非仅比较数量）。 */
+    private static String hashCanonicalCollection(Iterable<?> items) {
+        if (items == null) {
+            return "empty";
+        }
+        List<String> canonical = new ArrayList<>();
+        for (Object item : items) {
+            canonical.add(String.valueOf(item));
+        }
+        if (canonical.isEmpty()) {
+            return "empty";
+        }
+        canonical.sort(String::compareTo);
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            for (String s : canonical) {
+                update(md, s + "\n");
+            }
+            byte[] digest = md.digest();
+            StringBuilder hex = new StringBuilder(16);
+            for (int i = 0; i < 8; i++) {
+                hex.append(String.format("%02x", digest[i]));
+            }
+            return hex.toString();
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
     }
 }

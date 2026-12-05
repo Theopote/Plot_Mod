@@ -323,8 +323,8 @@
 | **M03（长隧道）** | 569.38 ms | 374.76 ms | 308,235 | 3,907 | 19,756 | 11.39 ms | **0** |
 | **M04（立交桥隧）** | 213.96 ms | 111.34 ms | 90,072 | 3,546 | 8,970 | 3.03 ms | **0** |
 
-- **MCB03（N05 极限高容量压力与同环境开关对照）**：
-  - `Phase2634MemoryAndCapacityBenchmarkTest` 新增 `N05`（5,000 边）同环境缓存关闭基线 vs 缓存开启高容量双轮材质切换对照，真实推高权重触及默认上限 `1,200,000` 并触发 **4,000** 次加权 LRU 淘汰；同时将堆峰值明确标注为 `SampledPeakMB`（轮间采样峰值，非精确瞬时分配峰值）。
+- **MCB03 / IEC02（N05 高容量压力、同环境开关对照与淘汰原因分类）**：
+  - `Phase2634MemoryAndCapacityBenchmarkTest` 新增 `N05`（5,000 边）同环境缓存关闭基线（1 轮）vs 缓存开启高容量双轮材质切换对照，明确标注堆峰值为 `SampledPeakMB`（轮间采样峰值，非精确瞬时分配峰值）。注意：N05 双轮共产生 10,000 条单边，单边默认条目上限为 6,000，因此该测试触发的 4,000 次淘汰属于**条目数上限淘汰**（保留重量 `1,056,000 / 1,200,000`）；为独立验证重量上限淘汰，`RoadIncrementalGenerationCache.StatsSnapshot` 已拆分 `countEvictionCount` / `domainWeightEvictionCount` / `totalWeightEvictionCount`，并在 `M03_WEIGHT_CAP_ONLY`（条目数远低于 6,000）中正向验证了 `domainWeightEvictionCount > 0` 且 `countEvictionCount == 0`。
   - 实测结果（`./gradlew benchmarkTest --tests com.plot.plugin.road.benchmark.Phase2634MemoryAndCapacityBenchmarkTest`）：
 
 | 场景 | 轮次 | 平均耗时 | 命中率 | 终态 / 峰值权重 | 淘汰 / 超重 / 旧世代清理 | 堆占用（前 → SampledPeakMB → 清空后） | GC（次数 / 耗时） |
@@ -349,10 +349,10 @@
 
 - **IEA01（`GenerationResultDigest` 完整覆盖）**：补齐 `constructionTypes`、`portalFoundCount` / `portalNotFoundCount`、`cutVolume` / `fillVolume` / `bridgeCount` / `tunnelCount` / `droppedSolidCount`、`pathLength` / `bridgeLength` / `tunnelLength` / `normalRoadLength`、全部 5 项边坡诊断计数（`slopeBatterWidthCapCount` / `brokenSlopeSurfaceCount` / `unresolvedSlopeConstructionCount` / `needsRetainingWallCount` / `shoulderTraceGapCount`）、`junctionManifests` 以及 `skippedEdge` / `skippedJunction` / `failClosedJunction` 状态，确保增量复用与冷生成在数据统计、诊断及校验清单维度无任何盲区。
 - **IEA02（全 7 种隧道断面 + 全扩展混合场景目录 0 diff）**：
-  - 覆盖全部 7 种 `TunnelShape`（含山体重力方块覆盖与内嵌/凸出照明），逐一验证缓存冷写与二次命中均与冷生成 **0 diff**。
-  - 覆盖 `RoadBenchmarkScenarioCatalog.allExtendedScenarios(false)` 全部扩展复杂混合场景（曲率、变断面、桥隧、立交、铁路、护栏、挡土墙、路灯、10×10 城市路网），全部场景冷写与二次命中均 **0 diff** 且每场景均达成真实单边缓存命中。
+  - 覆盖全部 7 种 `TunnelShape`（交替验证内嵌与凸出照明，并正向断言每项均真实产出隧道、衬砌与照明方块/设计），冷写与二次命中均 **0 diff**。
+  - 覆盖 `RoadBenchmarkScenarioCatalog.allExtendedScenarios(false)` 全部扩展复杂混合场景（并正向断言目录覆盖桥梁、隧道与铁路方块），全部场景冷写与二次命中均 **0 diff** 且每场景均达成真实单边缓存命中。
   - *附注（立交物化 UUID 行为）*：`M04` 含未物化的立交交叉，若每次从原始未物化路网调用 `generatePreview`，`RoadCrossingMaterializer` 会为分裂子边分配新的随机 UUID，导致安全缓存未命中（不会错误复用）；固定一次物化拓扑后可稳定命中且全字段 0 diff。
-- **IEA03（50 轮固定种子连续编辑等价验证）**：使用固定种子 `Random(20261204L)` 在含隧道、桥梁、圆角、路口标线、护栏与标高变化的混合 3×3 路网上执行 50 轮连续随机编辑（移动节点、改手动标高、改圆角、改路宽/材质、切换路口标线、增删附着边），**全部 50 轮每一步均与全量冷生成 0 diff** 且持续达成真实单边与路口缓存命中。
+- **IEA03（50 轮固定种子连续编辑等价验证）**：使用固定种子 `Random(20261204L)` 在 3×3 网格路网（配合起伏地形）上执行 50 轮连续随机编辑（材质、车道数、圆角、人行横道、节点手动标高、路灯间距、中央分隔带以及增删独立道路），**全部 50 轮每一步均与全量冷生成 0 diff** 且持续达成真实单边与路口缓存命中。
 - **IEA04 / IEA05（容量/淘汰/失效全矩阵 + 真实未验证地形 fail-closed 门禁）**：
   - 覆盖缓存关闭、默认容量、极小容量频繁淘汰、单条超重拒绝、清空重建、地形世代递增与世界会话切换全场景，每一步均与冷生成 **0 diff**。
   - 明确验证真实/未验证地形（`incrementalCacheTerrainIdentity() == null`）始终 **0 写入、0 命中**，且生成结果与冷生成 **0 diff**。
@@ -373,7 +373,7 @@
    - `RoadPreviewManager`：负责 UI/主线程防抖、请求序号递增、旧后台任务取消、以及将已完成的预览结果安全发布到主线程与 Ghost 批量上传（丢弃过期 `requestSeq` 结果）。
    - `RoadNetworkPreviewJob` / `RoadNetworkPreviewSession`：确保准备阶段与单边/路口计算可响应取消并在任意检查点快速退出，不把已取消或过期的会话结果写回 `RoadIncrementalGenerationCache`。
    - `RoadCorridorTerrainPrefetch`：保持所有真实 Minecraft `World` 方块/高度图读取仅在主线程或服务端线程执行，后台预览线程只消费不可变地形快照（`PrefetchedColumnSnapshot`）。
-3. **缓存线程安全与发布一致性**：后台线程访问 `RoadIncrementalGenerationCache` 已具备 `synchronized` 锁保护与深拷贝隔离，但 Phase 2.6.4 需补充并发取消/清空压力测试，确保新旧异步任务交替执行时无结果串台、无陈旧 Ghost 残留、无主线程掉帧。
+3. **缓存线程安全与发布一致性（IEC01 已落地）**：`RoadIncrementalGenerationCache` 已补充内部互斥锁 `lock` 保护所有 `LinkedHashMap` 读写、重量/统计计数与 `clearEpoch`，并提供原子门禁接口 `getEdgeIfEpochMatches` / `putEdgeIfEpochMatches` / `getJunctionIfEpochMatches` / `putJunctionIfEpochMatches`，在同一临界区内完成世代校验与缓存提交，消除后台写入与主线程 `clear()` / `purgeStaleEntries()` 之间的竞态。Phase 2.6.4.1 同步补充并发清理/读写/旧任务延迟回写压力测试。
 
 
 

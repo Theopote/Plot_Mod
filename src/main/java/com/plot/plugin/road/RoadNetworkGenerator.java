@@ -437,9 +437,14 @@ public class RoadNetworkGenerator {
         return incrementalCache;
     }
 
+    /** APA02 / MCA06: 绑定共享的线程安全增量缓存实例（供隔离预览请求生成器或容量测试使用）。 */
+    public void setIncrementalCache(RoadIncrementalGenerationCache cache) {
+        this.incrementalCache = cache != null ? cache : new RoadIncrementalGenerationCache();
+    }
+
     /** MCA06: 供等价性测试注入小容量加权缓存（生产默认使用有界默认预算）。 */
     void replaceIncrementalCacheForTest(RoadIncrementalGenerationCache cache) {
-        this.incrementalCache = cache != null ? cache : new RoadIncrementalGenerationCache();
+        setIncrementalCache(cache);
     }
 
     public void clearIncrementalCache() {
@@ -563,7 +568,7 @@ public class RoadNetworkGenerator {
 
     /** 准备阶段：同步派生中心线并决议节点标高。 */
     public void preparePreviewSession(RoadNetworkPreviewSession session) {
-        if (session == null || !session.isValid() || session.isPrepared()) {
+        if (session == null || !session.isValid() || session.isPrepared() || session.isCancelled()) {
             return;
         }
         // MCA04: 新会话启动前主动释放已确认永不再命中的旧地形世代/旧世界会话条目
@@ -660,7 +665,11 @@ public class RoadNetworkGenerator {
             com.plot.plugin.road.pipeline.RoadEdgeStageProfiler.record("prep_06_hard_conflicts", pStage);
             session.markPrepared();
         }
-        session.recordPrepareSessionNanos(System.nanoTime() - prepareStarted);
+        long prepareElapsed = System.nanoTime() - prepareStarted;
+        session.recordPrepareSessionNanos(prepareElapsed);
+        if (session.frameDiagnostics() != null) {
+            session.frameDiagnostics().recordPrepare(prepareElapsed);
+        }
     }
 
     /** @return 本帧处理的边数 */
@@ -693,6 +702,7 @@ public class RoadNetworkGenerator {
             n -> roadGenerator.resolveElevatedRoadId(n, generationNetwork, session.terrain());
         try (var ignored = session.stationingCache().activate()) {
             for (RoadEdge edge : batch) {
+                if (session.isCancelled()) break;
                 if (processed > 0 && System.nanoTime() - started >= budgetNanos) break;
                 processed++;
                 // Preflight already blocked this edge — do not regenerate or overwrite FAIL.
@@ -704,7 +714,9 @@ public class RoadNetworkGenerator {
                 RoadNode end = generationNetwork.getNode(edge.getEndNodeId());
                 EdgeGenerationResult edgeOutcome = null;
                 RoadIncrementalGenerationCache.EdgeCacheKey edgeCacheKey = null;
-                // IGB05 / MCB05: 会话中途地形变化、世界重置或缓存被清理后立即停止读取与写入缓存
+                // IGB05 / MCB05 / IEC01: 会话中途地形变化、世界重置或缓存被清理后立即停止读取与写入缓存；
+                // 使用原子 clearEpoch 门禁读写，避免跨线程 clear/purge 竞态。
+                long boundClearEpoch = session.incrementalCacheClearEpoch();
                 boolean useIncrementalCache = terrainCacheEligible
                     && session.isTerrainSessionStillValid()
                     && session.isIncrementalCacheClearEpochValid(incrementalCache.clearEpoch());
@@ -724,22 +736,31 @@ public class RoadNetworkGenerator {
                         session.incrementalKeyContext(),
                         elevatedResolver);
                     incrementalCache.recordKeyComputeNanos(System.nanoTime() - keyT0);
-                    edgeOutcome = incrementalCache.getEdge(edgeCacheKey);
+                    edgeOutcome = boundClearEpoch >= 0L
+                        ? incrementalCache.getEdgeIfEpochMatches(edgeCacheKey, boundClearEpoch)
+                        : incrementalCache.getEdge(edgeCacheKey);
                 }
                 if (edgeOutcome == null) {
                     edgeOutcome = roadGenerator.generateEdgeOutcome(
                         generationNetwork, edge, start, end, session.terrain(), nodeElevations);
-                    if (useIncrementalCache && edgeCacheKey != null
-                            && session.isTerrainSessionStillValid()
-                            && session.isIncrementalCacheClearEpochValid(incrementalCache.clearEpoch())) {
-                        incrementalCache.putEdge(edgeCacheKey, edgeOutcome, worldSessionKey, sessionTerrainEpoch);
+                    if (useIncrementalCache && edgeCacheKey != null && session.isTerrainSessionStillValid()) {
+                        if (boundClearEpoch >= 0L) {
+                            incrementalCache.putEdgeIfEpochMatches(
+                                edgeCacheKey, edgeOutcome, worldSessionKey, sessionTerrainEpoch, boundClearEpoch);
+                        } else {
+                            incrementalCache.putEdge(edgeCacheKey, edgeOutcome, worldSessionKey, sessionTerrainEpoch);
+                        }
                     }
                 }
                 if (edgeCacheKey != null) {
                     session.recordEdgeCacheKey(edge.getId(), edgeCacheKey);
                 }
                 networkResult.recordEdgeOutcome(edge.getId(), edgeOutcome);
-                long edgeMs = (System.nanoTime() - edgeStarted) / 1_000_000L;
+                long edgeElapsed = System.nanoTime() - edgeStarted;
+                if (session.frameDiagnostics() != null) {
+                    session.frameDiagnostics().recordSingleEdge(edgeElapsed);
+                }
+                long edgeMs = edgeElapsed / 1_000_000L;
                 if (edgeMs >= 500L) {
                     LOGGER.info("预览边生成较慢 edge={} durationMs={}", edge.getId(), edgeMs);
                 }
@@ -782,6 +803,7 @@ public class RoadNetworkGenerator {
             n -> roadGenerator.resolveElevatedRoadId(n, generationNetwork, session.terrain());
         try (var ignored = session.stationingCache().activate()) {
             for (RoadNode node : batch) {
+                if (session.isCancelled()) break;
                 if (processed > 0 && System.nanoTime() - started >= budgetNanos) break;
                 processed++;
                 long junctionStarted = System.nanoTime();
@@ -793,6 +815,7 @@ public class RoadNetworkGenerator {
                 }
                 JunctionBlocks junctionBlocks = null;
                 RoadIncrementalGenerationCache.JunctionCacheKey junctionCacheKey = null;
+                long boundClearEpoch = session.incrementalCacheClearEpoch();
                 boolean useIncrementalCache = terrainCacheEligible
                     && session.isTerrainSessionStillValid()
                     && session.isIncrementalCacheClearEpochValid(incrementalCache.clearEpoch());
@@ -812,7 +835,9 @@ public class RoadNetworkGenerator {
                         session.incrementalKeyContext(),
                         elevatedResolver);
                     incrementalCache.recordKeyComputeNanos(System.nanoTime() - keyT0);
-                    junctionBlocks = incrementalCache.getJunction(junctionCacheKey);
+                    junctionBlocks = boundClearEpoch >= 0L
+                        ? incrementalCache.getJunctionIfEpochMatches(junctionCacheKey, boundClearEpoch)
+                        : incrementalCache.getJunction(junctionCacheKey);
                 }
                 if (junctionBlocks == null) {
                     junctionBlocks =
@@ -822,10 +847,13 @@ public class RoadNetworkGenerator {
                             session.terrain(),
                             nodeElevations,
                             networkResult.getEdgeResults());
-                    if (useIncrementalCache && junctionCacheKey != null
-                            && session.isTerrainSessionStillValid()
-                            && session.isIncrementalCacheClearEpochValid(incrementalCache.clearEpoch())) {
-                        incrementalCache.putJunction(junctionCacheKey, junctionBlocks, worldSessionKey, sessionTerrainEpoch);
+                    if (useIncrementalCache && junctionCacheKey != null && session.isTerrainSessionStillValid()) {
+                        if (boundClearEpoch >= 0L) {
+                            incrementalCache.putJunctionIfEpochMatches(
+                                junctionCacheKey, junctionBlocks, worldSessionKey, sessionTerrainEpoch, boundClearEpoch);
+                        } else {
+                            incrementalCache.putJunction(junctionCacheKey, junctionBlocks, worldSessionKey, sessionTerrainEpoch);
+                        }
                     }
                 }
                 // 立交下层可能故意不铺广场（仅清障）；只要已写出校验清单就视为已生成，
@@ -846,7 +874,11 @@ public class RoadNetworkGenerator {
                 if (junctionBlocks.report() != null) {
                     networkResult.mergeJunctionReport(junctionBlocks.report());
                 }
-                long junctionMs = (System.nanoTime() - junctionStarted) / 1_000_000L;
+                long junctionElapsed = System.nanoTime() - junctionStarted;
+                if (session.frameDiagnostics() != null) {
+                    session.frameDiagnostics().recordSingleJunction(junctionElapsed);
+                }
+                long junctionMs = junctionElapsed / 1_000_000L;
                 if (junctionMs >= 500L) {
                     LOGGER.info("预览路口生成较慢 junction={} durationMs={}", node.getId(), junctionMs);
                 }
@@ -942,7 +974,7 @@ public class RoadNetworkGenerator {
     }
 
     public boolean tickPreviewSessionAggregation(RoadNetworkPreviewSession session, long budgetNanos) {
-        if (session == null || !session.isValid()) {
+        if (session == null || !session.isValid() || session.isCancelled()) {
             return true;
         }
         if (session.aggregationStep() == RoadNetworkPreviewSession.AggregationStep.DONE
@@ -970,6 +1002,9 @@ public class RoadNetworkGenerator {
                         session.generationNetwork(), session.networkResult(), false);
                     long mergeElapsed = System.nanoTime() - mergeStarted;
                     session.recordMergeTotalNanos(mergeElapsed);
+                    if (session.frameDiagnostics() != null) {
+                        session.frameDiagnostics().recordAggregationMerge(mergeElapsed);
+                    }
                     session.setPendingAggregate(aggregate);
                     LOGGER.info(
                         "预览汇总合并完成 placements={} mergeEdgesMs={} mergeJunctionsMs={} seamMs={} clearMs={} sealMs={} railMs={} totalMs={}",
@@ -987,7 +1022,11 @@ public class RoadNetworkGenerator {
                 case VALIDATE -> {
                     long validateStarted = System.nanoTime();
                     boolean done = tickPreviewSessionValidation(session, budgetNanos);
-                    session.recordValidateTotalNanos(System.nanoTime() - validateStarted);
+                    long validateElapsed = System.nanoTime() - validateStarted;
+                    session.recordValidateTotalNanos(validateElapsed);
+                    if (session.frameDiagnostics() != null) {
+                        session.frameDiagnostics().recordValidationTick(validateElapsed);
+                    }
                     return done;
                 }
                 case DONE -> {

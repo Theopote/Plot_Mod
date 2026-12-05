@@ -1,8 +1,13 @@
 package com.plot.plugin.road.manager;
 
+import com.plot.infrastructure.event.block.BlockProjectionHandler;
 import com.plot.plugin.road.RoadNetworkGenerator;
 import com.plot.plugin.road.RoadNetworkPreviewSession;
+import com.plot.plugin.road.async.RoadPreviewCancellationToken;
+import com.plot.plugin.road.async.RoadPreviewFrameDiagnostics;
+import com.plot.plugin.road.async.RoadPreviewRequest;
 import com.plot.plugin.road.model.RoadNetwork;
+import com.plot.plugin.road.terrain.RoadCorridorTerrainPrefetch;
 import com.plot.plugin.ui.PluginJobProgressUi;
 import net.minecraft.world.World;
 
@@ -35,6 +40,9 @@ public final class RoadNetworkPreviewJob {
     }
 
     private final RoadNetwork sourceNetwork;
+    private final RoadPreviewRequest request;
+    private final RoadPreviewCancellationToken cancellationToken;
+    private final RoadPreviewFrameDiagnostics diagnostics;
     private final boolean autoProjectGhosts;
     private final RoadPreviewManager manager;
     private final RoadNetworkGenerator networkGenerator;
@@ -52,12 +60,47 @@ public final class RoadNetworkPreviewJob {
             boolean autoProjectGhosts,
             RoadNetworkGenerator networkGenerator,
             RoadPreviewManager manager) {
+        this(sourceNetwork, null, null, autoProjectGhosts, networkGenerator, manager);
+    }
+
+    RoadNetworkPreviewJob(
+            RoadNetwork sourceNetwork,
+            RoadPreviewRequest request,
+            RoadPreviewFrameDiagnostics diagnostics,
+            boolean autoProjectGhosts,
+            RoadNetworkGenerator networkGenerator,
+            RoadPreviewManager manager) {
         this.sourceNetwork = sourceNetwork;
+        this.request = request;
+        this.cancellationToken = request != null ? request.cancellationToken() : new RoadPreviewCancellationToken();
+        this.diagnostics = diagnostics != null
+            ? diagnostics
+            : new RoadPreviewFrameDiagnostics(request != null ? request.requestSeq() : 0L);
         this.autoProjectGhosts = autoProjectGhosts;
-        this.networkGenerator = networkGenerator;
+        this.networkGenerator = request != null && networkGenerator != null
+            ? request.createIsolatedGenerator(
+                BlockProjectionHandler.getInstance(),
+                networkGenerator.incrementalCache())
+            : networkGenerator;
         this.manager = manager;
-        this.startWorldTerrainEpoch = com.plot.plugin.road.terrain.RoadCorridorTerrainPrefetch.worldTerrainEpoch();
-        this.startWorldKey = manager != null ? manager.currentWorldKey() : "";
+        this.startWorldTerrainEpoch = request != null
+            ? request.terrainEpoch()
+            : RoadCorridorTerrainPrefetch.worldTerrainEpoch();
+        this.startWorldKey = request != null && !request.worldSessionKey().isEmpty()
+            ? request.worldSessionKey()
+            : (manager != null ? manager.currentWorldKey() : "");
+    }
+
+    public RoadPreviewRequest request() {
+        return request;
+    }
+
+    public RoadPreviewCancellationToken cancellationToken() {
+        return cancellationToken;
+    }
+
+    public RoadPreviewFrameDiagnostics diagnostics() {
+        return diagnostics;
     }
 
     /** TCA01: 任务启动时捕获的世界地形世代。 */
@@ -74,14 +117,23 @@ public final class RoadNetworkPreviewJob {
         if (phase == Phase.COMPLETED || phase == Phase.CANCELLED || phase == Phase.FAILED) {
             return;
         }
-        if (cancelled) {
+        if (cancelled || cancellationToken.isCancelled()) {
+            cancelled = true;
+            cancellationToken.cancel("job-cancelled");
+            if (session != null) {
+                session.releaseIntermediateResults();
+            }
             phase = Phase.CANCELLED;
             manager.finishCancelledPreviewJob(this);
             return;
         }
         // TCA01/TCA03/TCB04: 预览及 PROJECTING 幽灵上传期间若世界地形世代变更或世界切换，立即终止在途作业并清理陈旧幽灵
-        if (com.plot.plugin.road.terrain.RoadCorridorTerrainPrefetch.worldTerrainEpoch() != startWorldTerrainEpoch
+        if (RoadCorridorTerrainPrefetch.worldTerrainEpoch() != startWorldTerrainEpoch
                 || (!startWorldKey.isEmpty() && !startWorldKey.equals(manager.currentWorldKey()))) {
+            cancellationToken.cancel("terrain-or-world-changed");
+            if (session != null) {
+                session.releaseIntermediateResults();
+            }
             phase = Phase.CANCELLED;
             manager.invalidateStaleInflightPreviewJob(this);
             return;
@@ -94,6 +146,7 @@ public final class RoadNetworkPreviewJob {
             return;
         }
 
+        long tickStarted = System.nanoTime();
         try {
             switch (phase) {
                 case PENDING -> beginSession(world);
@@ -108,18 +161,36 @@ public final class RoadNetworkPreviewJob {
             }
         } catch (Throwable t) {
             // 含 NoClassDefFoundError：增量编译/热替换时嵌套类短暂缺失不能每帧冒泡到 PlotScreen。
+            cancellationToken.cancel("failed");
+            if (session != null) {
+                session.releaseIntermediateResults();
+            }
             phase = Phase.FAILED;
             manager.failPreviewJob(this, t);
+        } finally {
+            diagnostics.recordTick(System.nanoTime() - tickStarted);
         }
     }
 
     private void beginSession(World world) {
-        session = networkGenerator.beginPreviewSession(sourceNetwork, world);
+        // APA03: 将保守施工区块依赖计算从点击按钮同步路径迁入 PENDING 帧，避免进度条出现前阻塞主线程
+        RoadNetwork targetNet = request != null ? request.networkSnapshotCopy() : sourceNetwork;
+        long fpT0 = System.nanoTime();
+        RoadCorridorTerrainPrefetch.registerInflightPreviewConstructionChunks(
+            manager != null ? manager.resolveDimensionIdForJob(world) : "",
+            RoadCorridorTerrainPrefetch.computeConservativeNetworkChunkFootprint(
+                targetNet, networkGenerator.coordinateTransformer(), networkGenerator.getConfig(), 1));
+        long fpElapsed = System.nanoTime() - fpT0;
+        long bsT0 = System.nanoTime();
+        session = networkGenerator.beginPreviewSession(targetNet, world);
+        diagnostics.recordBeginSession((System.nanoTime() - bsT0) + fpElapsed);
         if (!session.isValid()) {
             phase = Phase.FAILED;
             manager.failPreviewJob(this);
             return;
         }
+        session.bindCancellationToken(cancellationToken);
+        session.bindFrameDiagnostics(diagnostics);
         phase = Phase.PREPARING;
         manager.updatePreviewJobProgress(this);
     }
@@ -195,6 +266,10 @@ public final class RoadNetworkPreviewJob {
 
     public void cancel() {
         cancelled = true;
+        cancellationToken.cancel("user-cancelled");
+        if (session != null) {
+            session.releaseIntermediateResults();
+        }
     }
 
     public boolean isRunning() {

@@ -11,6 +11,9 @@ import com.plot.plugin.road.RoadNetworkValidationReport;
 import com.plot.plugin.road.validation.RoadElevationBoundsResolver;
 import com.plot.plugin.road.vertical.RoadElevationBounds;
 import com.plot.plugin.road.RoadPlacementVisibility;
+import com.plot.plugin.road.async.RoadPreviewAsyncExecutor;
+import com.plot.plugin.road.async.RoadPreviewFrameDiagnostics;
+import com.plot.plugin.road.async.RoadPreviewRequest;
 import com.plot.plugin.road.model.Road;
 import com.plot.plugin.road.model.RoadNetwork;
 import com.plot.plugin.road.profile.RoadProfileChartData;
@@ -81,6 +84,12 @@ public final class RoadPreviewManager {
     private long terrainRevision = 0L;
     private boolean previewNeedsRecalc = false;
     private RoadNetworkPreviewJob previewJob;
+    /** APA02 / APA06: 单调递增预览请求序号与单后台有界工作线程执行器。 */
+    private long previewRequestSeq = 0L;
+    private final RoadPreviewAsyncExecutor previewAsyncExecutor =
+        new RoadPreviewAsyncExecutor("Plot-RoadPreview-Worker");
+    private RoadPreviewFrameDiagnostics activeGhostDiagnostics;
+    private RoadPreviewFrameDiagnostics.Snapshot lastPreviewDiagnostics;
     private long lastPreviewTerrainFingerprint = 0L;
     /** 道路几何指纹（节点/中心线）；仅几何变化时不冲刷世界地形世代。 */
     private long lastRoadGeometryFingerprint = 0L;
@@ -1009,8 +1018,10 @@ public final class RoadPreviewManager {
             return false;
         }
 
+        long startupT0 = System.nanoTime();
         // 预取已就绪且走廊地表指纹未变时复用缓存，避免「预取刚完成又被强制冲刷」导致边生成冷采样卡顿。
         // 中段改地仍依赖 notifyWorldTerrainChanged / 地表探针；无法确认时继续强制重采样。
+        long fpT0 = System.nanoTime();
         if (shouldForceTerrainResampleForPreview(network, world)) {
             forceWorldTerrainResample();
         } else {
@@ -1018,10 +1029,13 @@ public final class RoadPreviewManager {
             LOGGER.debug("走廊地形预取仍有效，跳过强制重采样");
         }
         invalidateManualProfilesIfTerrainChanged(network);
+        long fpElapsed = System.nanoTime() - fpT0;
 
+        long preflightT0 = System.nanoTime();
         RoadElevationBounds elevationBounds = validationElevationBounds();
         RoadNetworkValidationReport preflight =
             RoadNetworkEngineeringValidator.analyzePreGeneration(network, elevationBounds);
+        long preflightElapsed = System.nanoTime() - preflightT0;
         if (preflight.blocksBuild()) {
             invalidatePreview();
             status.error(PlotI18n.tr("plugin.road.preview_blocked_validation"));
@@ -1029,12 +1043,24 @@ public final class RoadPreviewManager {
         }
 
         cancelPreviewJobSilently();
-        // TCC02/LRB02: 预览任务启动前立即注册连续区块级保守在途施工依赖（含道路宽与边坡扩展）
-        RoadCorridorTerrainPrefetch.registerInflightPreviewConstructionChunks(
-            resolveCurrentWorldDimensionId(world),
-            RoadCorridorTerrainPrefetch.computeConservativeNetworkChunkFootprint(
-                network, networkGenerator.coordinateTransformer(), networkGenerator.getConfig(), 1));
-        previewJob = new RoadNetworkPreviewJob(network, autoProjectGhosts, networkGenerator, this);
+        long reqSeq = ++previewRequestSeq;
+        RoadPreviewRequest request = RoadPreviewRequest.capture(
+            reqSeq,
+            network,
+            networkGenerator.getConfig(),
+            networkGenerator.coordinateTransformer(),
+            "",
+            terrainRevision,
+            currentWorldKey(),
+            RoadCorridorTerrainPrefetch.worldTerrainEpoch(),
+            networkGenerator.incrementalCache().clearEpoch(),
+            autoProjectGhosts);
+        RoadPreviewFrameDiagnostics diagnostics = new RoadPreviewFrameDiagnostics(reqSeq);
+        // APA03: 保守施工区块依赖计算已迁入 RoadNetworkPreviewJob.beginSession()，减少点击预览时的同步阻塞
+        diagnostics.recordStartup(System.nanoTime() - startupT0, fpElapsed, preflightElapsed, 0L);
+        activeGhostDiagnostics = diagnostics;
+        previewJob = new RoadNetworkPreviewJob(
+            network, request, diagnostics, autoProjectGhosts, networkGenerator, this);
         if (!RoadCorridorTerrainPrefetch.isCacheReady(
                 network, world, networkGenerator.getConfig(), networkGenerator.coordinateTransformer())) {
             pendingFullPreviewTerrainRefresh = true;
@@ -1043,13 +1069,29 @@ public final class RoadPreviewManager {
         return true;
     }
 
+    String resolveDimensionIdForJob(World world) {
+        return resolveCurrentWorldDimensionId(world);
+    }
+
+    /** APA04/APA05: 返回最近一次预览的帧耗时与 Ghost 阶段诊断快照。 */
+    public RoadPreviewFrameDiagnostics.Snapshot lastPreviewDiagnostics() {
+        return lastPreviewDiagnostics;
+    }
+
+    /** APA06: 访问单后台有界工作线程执行器（供生命周期清理或专项测试使用）。 */
+    public RoadPreviewAsyncExecutor previewAsyncExecutor() {
+        return previewAsyncExecutor;
+    }
+
     public void tickPreviewJob() {
+        previewAsyncExecutor.drainMainThreadDeliveries();
         if (previewJob != null && previewJob.isRunning()) {
             previewJob.tick();
         }
     }
 
     public void cancelPreviewJob() {
+        previewAsyncExecutor.cancelAll("user-cancelled");
         if (previewJob == null) {
             return;
         }
@@ -1100,6 +1142,7 @@ public final class RoadPreviewManager {
         applyPreviewResult(
             job.sourceNetwork(), previewResult, autoProjectGhosts, true, job.startWorldTerrainEpoch());
         if (!autoProjectGhosts || !hasPendingGhostProjection()) {
+            lastPreviewDiagnostics = job.diagnostics().snapshot();
             previewJob = null;
         }
     }
@@ -1127,8 +1170,11 @@ public final class RoadPreviewManager {
         if (previewJob != job) {
             return;
         }
+        long uiT0 = System.nanoTime();
         previewJob = null;
         applyPreviewReadyStatus();
+        job.diagnostics().recordGhostFinalUiUpdate(System.nanoTime() - uiT0);
+        lastPreviewDiagnostics = job.diagnostics().snapshot();
     }
 
     void failPreviewJob(RoadNetworkPreviewJob job) {
@@ -1358,7 +1404,12 @@ public final class RoadPreviewManager {
             return false;
         }
         if (pendingGhostClear) {
+            long clearT0 = System.nanoTime();
             ghostBlockManager.clearGhostBlocks(GhostBlockOwners.ROAD);
+            if (activeGhostDiagnostics != null) {
+                activeGhostDiagnostics.recordGhostClearOld(System.nanoTime() - clearT0);
+                activeGhostDiagnostics.recordGhostTick(System.nanoTime() - clearT0);
+            }
             pendingGhostClear = false;
             // 清完后本帧让出，避免与大批量上传叠在同一帧。
             return true;
@@ -1371,15 +1422,24 @@ public final class RoadPreviewManager {
             int end = Math.min(
                 pendingGhostUploadIndex + Math.min(512, GHOST_BLOCKS_PER_TICK - uploaded),
                 pendingGhostUpload.size());
+            long mapT0 = System.nanoTime();
             Map<net.minecraft.util.math.BlockPos, String> batch =
                 new LinkedHashMap<>(end - pendingGhostUploadIndex);
             for (int i = pendingGhostUploadIndex; i < end; i++) {
                 Map.Entry<net.minecraft.util.math.BlockPos, String> entry = pendingGhostUpload.get(i);
                 batch.put(entry.getKey(), entry.getValue());
             }
+            long addT0 = System.nanoTime();
             ghostBlockManager.addGhostBlocks(GhostBlockOwners.ROAD, batch);
+            long addEnd = System.nanoTime();
+            if (activeGhostDiagnostics != null) {
+                activeGhostDiagnostics.recordGhostBatch(addT0 - mapT0, addEnd - addT0);
+            }
             uploaded += end - pendingGhostUploadIndex;
             pendingGhostUploadIndex = end;
+        }
+        if (activeGhostDiagnostics != null) {
+            activeGhostDiagnostics.recordGhostTick(System.nanoTime() - started);
         }
         if (pendingGhostUploadIndex >= pendingGhostUpload.size()) {
             pendingGhostUpload = null;
@@ -1396,12 +1456,17 @@ public final class RoadPreviewManager {
             clearGhostBlocksSafely();
             return;
         }
+        long convT0 = System.nanoTime();
         List<Map.Entry<net.minecraft.util.math.BlockPos, String>> entries =
             new ArrayList<>(result.placementRecords.size());
         for (BlockRecord record : result.placementRecords.values()) {
             if (record != null && record.pos != null && record.newBlockId != null) {
                 entries.add(Map.entry(record.pos, record.newBlockId));
             }
+        }
+        long convElapsed = System.nanoTime() - convT0;
+        if (activeGhostDiagnostics != null) {
+            activeGhostDiagnostics.recordGhostBeginConvert(convElapsed, entries.size());
         }
         if (entries.isEmpty()) {
             clearGhostBlocksSafely();

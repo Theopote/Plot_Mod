@@ -188,6 +188,17 @@ class Phase2635FinalEquivalenceAcceptanceTest {
             road.setTunnelStyle(ts);
 
             RoadNetworkGenerator.PreviewResult coldOn = incGen.generatePreview(net, mountainWithGravity);
+            assertTrue(coldOn.aggregate().tunnelCount > 0,
+                "IEC03: Tunnel shape " + shape + " must actually produce a tunnel");
+            assertFalse(coldOn.aggregate().expectedTunnelLining.isEmpty(),
+                "IEC03: Tunnel shape " + shape + " must emit tunnel lining");
+            long lightBlocks = coldOn.aggregate().placementRecords.values().stream()
+                .filter(r -> r != null && r.newBlockId != null
+                    && (r.newBlockId.contains("lantern") || r.newBlockId.contains("glowstone")
+                        || r.newBlockId.contains("lamp") || r.newBlockId.contains("light")))
+                .count();
+            assertTrue(lightBlocks > 0 || !coldOn.aggregate().embeddedTunnelLightDesigns.isEmpty(),
+                "IEC03: Tunnel shape " + shape + " must emit tunnel lighting");
             incGen.incrementalCache().resetStats();
             RoadNetworkGenerator.PreviewResult repeat = incGen.generatePreview(net, mountainWithGravity);
             assertEquals(1L, incGen.incrementalCache().stats().edgeHits(),
@@ -203,6 +214,9 @@ class Phase2635FinalEquivalenceAcceptanceTest {
         List<RoadBenchmarkScenarioCatalog.ScenarioSpec> specs = RoadBenchmarkScenarioCatalog.allExtendedScenarios(false);
         assertFalse(specs.isEmpty(), "Catalog must contain extended mixed scenarios");
         long totalRepeatEdgeHits = 0L;
+        int totalBridges = 0;
+        int totalTunnels = 0;
+        long totalRailBlocks = 0L;
         for (RoadBenchmarkScenarioCatalog.ScenarioSpec spec : specs) {
             String id = spec.id();
             RoadSystemConfig config = spec.config();
@@ -212,6 +226,11 @@ class Phase2635FinalEquivalenceAcceptanceTest {
             RoadNetwork net = incGen.beginPreviewSession(spec.networkSupplier().get(), stableTerrain).generationNetwork();
 
             RoadNetworkGenerator.PreviewResult coldOn = incGen.generatePreview(net, stableTerrain);
+            totalBridges += coldOn.aggregate().bridgeCount;
+            totalTunnels += coldOn.aggregate().tunnelCount;
+            totalRailBlocks += coldOn.aggregate().placementRecords.values().stream()
+                .filter(r -> r != null && r.newBlockId != null && r.newBlockId.contains("rail"))
+                .count();
             incGen.incrementalCache().resetStats();
             RoadNetworkGenerator.PreviewResult repeat = incGen.generatePreview(net, stableTerrain);
             assertTrue(incGen.incrementalCache().stats().edgeHits() > 0L,
@@ -222,6 +241,9 @@ class Phase2635FinalEquivalenceAcceptanceTest {
         }
         assertTrue(totalRepeatEdgeHits > 150L,
             "Extended catalog repeat runs must achieve real edge hits across scenarios (got " + totalRepeatEdgeHits + ")");
+        assertTrue(totalBridges > 0 && totalTunnels > 0 && totalRailBlocks > 0L,
+            "IEC03: Extended catalog must positively cover bridges=" + totalBridges
+                + ", tunnels=" + totalTunnels + ", rails=" + totalRailBlocks);
     }
 
     // =========================================================================

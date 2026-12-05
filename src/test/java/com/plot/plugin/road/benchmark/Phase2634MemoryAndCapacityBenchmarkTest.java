@@ -54,6 +54,45 @@ class Phase2634MemoryAndCapacityBenchmarkTest {
         runContinuousEditStress("M03_TUNNEL", 50);
         runContinuousEditStress("F02_RAIL", 50);
         runHighCapacityN05CacheOnVsOffComparison();
+        runPureWeightCapEvictionVerification();
+    }
+
+    /** IEC02: 条目数远低于上限（6,000）但真实触发分域重量上限淘汰（domainWeightEvictionCount > 0）。 */
+    private static void runPureWeightCapEvictionVerification() {
+        RoadBenchmarkScenarioCatalog.ScenarioSpec m03 = RoadBenchmarkScenarioCatalog.findById("M03");
+        RoadNetwork net = m03.networkSupplier().get();
+        RoadSystemConfig config = m03.config();
+        TerrainSampler terrain = wrapWithIdentity(m03.terrain(), "iec02-m03-weight-cap");
+        // 允许 6,000 条边（绝不触发条目数上限），但单边分域重量上限设为 100,000（M03 单边约 38,000 重，4 次换材质即可超过 100,000）
+        RoadNetworkGenerator gen = new RoadNetworkGenerator(new RoadGenerator(
+            config, IdentityCoordinateService.INSTANCE, BlockProjectionHandler.getInstance()));
+        gen.setIncrementalCache(new RoadIncrementalGenerationCache(
+            6_000, 2_000, 100_000L, 350_000L, 1_500_000L, 150_000L));
+        String[] mats = {
+            "minecraft:gray_concrete", "minecraft:black_concrete",
+            "minecraft:stone_bricks", "minecraft:deepslate_bricks", "minecraft:polished_andesite"
+        };
+        for (String mat : mats) {
+            net.getRoads().values().iterator().next().getCrossSection().getCarriageway()
+                .setMaterial(MaterialMix.single(mat));
+            gen.generatePreview(net, terrain);
+        }
+        var st = gen.incrementalCache().stats();
+        System.out.printf(Locale.ROOT,
+            "M03_WEIGHT_CAP_ONLY | %d | - | - | %d / %d | total=%d (cnt=%d/domW=%d/totW=%d) | %d | %d | - | -%n",
+            mats.length,
+            st.currentTotalWeight(),
+            st.peakTotalWeight(),
+            st.evictionCount(),
+            st.countEvictionCount(),
+            st.domainWeightEvictionCount(),
+            st.totalWeightEvictionCount(),
+            st.oversizeRejectionCount(),
+            st.staleEpochPurgeCount());
+        assertEquals(0L, st.countEvictionCount(),
+            "IEC02: Entry count is far below 6,000 so countEvictionCount must be 0");
+        assertTrue(st.domainWeightEvictionCount() > 0L,
+            "IEC02: Heavy M03 tunnel edges must trigger real domain-weight evictions (domainWeightEvictionCount > 0)");
     }
 
     /** MCB03: N05 (5,000 边) 逼近默认重量上限的高容量压力与同环境缓存开关内存对照。 */
@@ -97,11 +136,14 @@ class Phase2634MemoryAndCapacityBenchmarkTest {
             "N05_OFF_BASELINE | 1 | %.2f ms | 0.0%% | 0 / 0 | 0 | 0 | 0 | %.1f -> %.1f -> %.1f MB | -%n",
             offMs, offBefore, offPeak, offAfter);
         System.out.printf(Locale.ROOT,
-            "N05_ON_HIGH_CAP | 2 | %.2f ms | 0.0%% | %d / %d | %d | %d | %d | %.1f -> %.1f -> %.1f MB | %d / %d ms%n",
+            "N05_ON_HIGH_CAP | 2 | %.2f ms | 0.0%% | %d / %d | total=%d (cnt=%d/domW=%d/totW=%d) | %d | %d | %.1f -> %.1f -> %.1f MB | %d / %d ms%n",
             onTotalMs / 2.0,
             st.currentTotalWeight(),
             st.peakTotalWeight(),
             st.evictionCount(),
+            st.countEvictionCount(),
+            st.domainWeightEvictionCount(),
+            st.totalWeightEvictionCount(),
             st.oversizeRejectionCount(),
             st.staleEpochPurgeCount(),
             onBefore, peakOn, onAfter,
@@ -109,7 +151,7 @@ class Phase2634MemoryAndCapacityBenchmarkTest {
             totalGcTimeMs() - gcMsBefore);
 
         assertTrue(st.evictionCount() > 0,
-            "MCB03: N05 two-pass high-capacity pressure must exceed default 1.2M edge weight budget and trigger real weighted evictions");
+            "MCB03/IEC02: N05 two-pass high-capacity pressure must trigger real bounded LRU evictions");
         assertTrue(st.currentTotalWeight() <= RoadIncrementalGenerationCache.DEFAULT_MAX_TOTAL_WEIGHT);
     }
 
@@ -120,18 +162,7 @@ class Phase2634MemoryAndCapacityBenchmarkTest {
         RoadSystemConfig config = spec.config();
         // Wrap deterministic scenario terrain with explicit identity so M03/F02 also exercise incremental cache in offline stress test
         TerrainSampler baseTerrain = spec.terrain();
-        TerrainSampler stableTerrain = baseTerrain.incrementalCacheTerrainIdentity() != null
-            ? baseTerrain
-            : new TerrainSampler() {
-                @Override public int worldBottomY() { return baseTerrain.worldBottomY(); }
-                @Override public int worldTopExclusiveY() { return baseTerrain.worldTopExclusiveY(); }
-                @Override public int sampleSurfaceY(com.plot.api.geometry.Vec2d p) { return baseTerrain.sampleSurfaceY(p); }
-                @Override public java.util.OptionalInt findExposedWaterSurface(com.plot.api.geometry.Vec2d p) { return baseTerrain.findExposedWaterSurface(p); }
-                @Override public boolean isSolidBlock(int x, int y, int z) { return baseTerrain.isSolidBlock(x, y, z); }
-                @Override public boolean isFluidBlock(int x, int y, int z) { return baseTerrain.isFluidBlock(x, y, z); }
-                @Override public boolean isGravityAffectedBlock(int x, int y, int z) { return baseTerrain.isGravityAffectedBlock(x, y, z); }
-                @Override public String incrementalCacheTerrainIdentity() { return "offline-bench:" + catalogId; }
-            };
+        TerrainSampler stableTerrain = wrapWithIdentity(baseTerrain, "offline-bench:" + catalogId);
 
         RoadNetworkGenerator gen = new RoadNetworkGenerator(new RoadGenerator(
             config, IdentityCoordinateService.INSTANCE, BlockProjectionHandler.getInstance()));
@@ -219,6 +250,29 @@ class Phase2634MemoryAndCapacityBenchmarkTest {
             Thread.currentThread().interrupt();
         }
         return currentHeapMb();
+    }
+
+    private static TerrainSampler wrapWithIdentity(TerrainSampler delegate, String identity) {
+        if (delegate.incrementalCacheTerrainIdentity() != null) {
+            return delegate;
+        }
+        return new TerrainSampler() {
+            @Override public int worldBottomY() { return delegate.worldBottomY(); }
+            @Override public int worldTopExclusiveY() { return delegate.worldTopExclusiveY(); }
+            @Override public int sampleSurfaceY(com.plot.api.geometry.Vec2d p) { return delegate.sampleSurfaceY(p); }
+            @Override public int sampleColumnTopY(com.plot.api.geometry.Vec2d p) { return delegate.sampleColumnTopY(p); }
+            @Override public java.util.OptionalInt findExposedWaterSurface(com.plot.api.geometry.Vec2d p) { return delegate.findExposedWaterSurface(p); }
+            @Override public boolean isSolidBlock(int x, int y, int z) { return delegate.isSolidBlock(x, y, z); }
+            @Override public boolean isWireObstruction(int x, int y, int z) { return delegate.isWireObstruction(x, y, z); }
+            @Override public boolean isFluidBlock(int x, int y, int z) { return delegate.isFluidBlock(x, y, z); }
+            @Override public boolean isGravityAffectedBlock(int x, int y, int z) { return delegate.isGravityAffectedBlock(x, y, z); }
+            @Override public boolean isConstructionVolumeObstruction(int x, int y, int z) { return delegate.isConstructionVolumeObstruction(x, y, z); }
+            @Override public boolean isRoadClearableDecoration(int x, int y, int z) { return delegate.isRoadClearableDecoration(x, y, z); }
+            @Override public boolean isChunkLoaded(int x, int z) { return delegate.isChunkLoaded(x, z); }
+            @Override public boolean isChunkLoaded(com.plot.api.geometry.Vec2d p) { return delegate.isChunkLoaded(p); }
+            @Override public java.util.OptionalInt sampleLoadedSurfaceY(com.plot.api.geometry.Vec2d p) { return delegate.sampleLoadedSurfaceY(p); }
+            @Override public String incrementalCacheTerrainIdentity() { return identity; }
+        };
     }
 
     private static long totalGcCount() {

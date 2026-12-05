@@ -873,4 +873,64 @@ public class RoadSystemConfig {
         this.selectedSidewalkMaterial = resolvedSidewalkMaterial;
         this.selectedPreset = style.id;
     }
+
+    /**
+     * APA02: 生成深拷贝隔离配置快照，确保预览/后台任务执行期间修改实时 UI 配置不会污染在途任务。
+     */
+    public RoadSystemConfig copyForSnapshot() {
+        RoadSystemConfig copy = new RoadSystemConfig(this.pluginId);
+        copy.roadWidth = this.roadWidth;
+        copy.includeSidewalk = this.includeSidewalk;
+        copy.sidewalkWidth = this.sidewalkWidth;
+        copy.selectedMaterial = this.selectedMaterial != null
+            ? new MaterialMix(
+                this.selectedMaterial.getPrimaryMaterial(),
+                this.selectedMaterial.getAccentMaterial(),
+                this.selectedMaterial.getAccentRatio())
+            : MaterialMix.single(RoadMaterialUtils.DEFAULT_ROAD_BLOCK);
+        copy.selectedSidewalkMaterial = this.selectedSidewalkMaterial;
+        copy.selectedPreset = this.selectedPreset;
+        copy.roadThemeId = this.roadThemeId;
+        copy.presets = this.presets != null ? new ArrayList<>(this.presets) : null;
+        copy.maxSlope = this.maxSlope;
+        copy.terrainStyle = this.terrainStyle;
+        copy.bridgeThreshold = this.bridgeThreshold;
+        copy.generateBridgePillars = this.generateBridgePillars;
+        copy.bridgePierSpacingBlocks = this.bridgePierSpacingBlocks;
+        copy.bridgePierMaterial = this.bridgePierMaterial;
+        copy.bridgePierStyle = this.bridgePierStyle;
+        copy.bridgePierDiameterBlocks = this.bridgePierDiameterBlocks;
+        copy.bridgePierOffsetBlocks = this.bridgePierOffsetBlocks;
+        copy.includeBridgeGuardrail = this.includeBridgeGuardrail;
+        copy.bridgeGuardrailMaterial = this.bridgeGuardrailMaterial;
+        copy.bridgeGuardrailHeightBlocks = this.bridgeGuardrailHeightBlocks;
+        copy.tunnelStyle = this.tunnelStyle != null ? this.tunnelStyle.copy() : new TunnelStyle();
+        copy.includeShoulder = this.includeShoulder;
+        copy.shoulderWidth = this.shoulderWidth;
+        copy.laneCount = this.laneCount;
+        copy.defaultLaneWidth = this.defaultLaneWidth;
+        copy.laneWidths = this.laneWidths != null ? new ArrayList<>(this.laneWidths) : new ArrayList<>();
+        copy.includeBikeLane = this.includeBikeLane;
+        copy.bikeLaneWidth = this.bikeLaneWidth;
+        copy.includeMedian = this.includeMedian;
+        copy.medianWidth = this.medianWidth;
+        copy.medianHeight = this.medianHeight;
+        copy.laneDividers = this.laneDividers;
+        copy.centerLineStyle = this.centerLineStyle;
+        copy.centerLineSolid = this.centerLineSolid;
+        copy.markingMaterial = this.markingMaterial;
+        copy.streetlightSpacing = this.streetlightSpacing;
+        copy.includeSlopeBatter = this.includeSlopeBatter;
+        copy.roadsideEdgeMode = this.roadsideEdgeMode;
+        copy.slopeBatterMaxRunBlocks = this.slopeBatterMaxRunBlocks;
+        copy.pathSampleDistance = this.pathSampleDistance;
+        copy.fillSlopeRatio = this.fillSlopeRatio;
+        copy.cutSlopeRatio = this.cutSlopeRatio;
+        copy.fillSlopeMaterial = this.fillSlopeMaterial;
+        copy.cutSlopeMaterial = this.cutSlopeMaterial;
+        copy.retainingWallMaterial = this.retainingWallMaterial;
+        copy.defaultCornerRadius = this.defaultCornerRadius;
+        copy.defaultCrossingClearance = this.defaultCrossingClearance;
+        return copy;
+    }
 }
