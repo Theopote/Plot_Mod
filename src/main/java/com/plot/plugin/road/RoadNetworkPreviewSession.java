@@ -58,6 +58,9 @@ public final class RoadNetworkPreviewSession {
     private boolean junctionsGeneratedInBackground;
     private int junctionGenerationInvocationCount;
     private boolean tunnelConnectivityApplied;
+    private boolean tunnelConnectivityAppliedInBackground;
+    private int tunnelShellInvocationCount;
+    private int tunnelConnectivityInvocationCount;
     /** 0=壳层分帧，1=连通分帧，2=完成。 */
     private int tunnelPassStage;
     private int tunnelShellIndex;
@@ -336,9 +339,39 @@ public final class RoadNetworkPreviewSession {
         return tunnelConnectivityApplied;
     }
 
+    public boolean isTunnelConnectivityAppliedInBackground() {
+        return tunnelConnectivityAppliedInBackground;
+    }
+
+    public int tunnelShellInvocationCount() {
+        return tunnelShellInvocationCount;
+    }
+
+    public int tunnelConnectivityInvocationCount() {
+        return tunnelConnectivityInvocationCount;
+    }
+
+    void recordMainThreadTunnelShellInvocation() {
+        tunnelShellInvocationCount++;
+    }
+
+    void recordMainThreadTunnelConnectivityInvocation() {
+        tunnelConnectivityInvocationCount++;
+    }
+
     void markTunnelConnectivityApplied() {
         tunnelConnectivityApplied = true;
         tunnelPassStage = 2;
+    }
+
+    void markTunnelConnectivityAppliedFromBackground() {
+        tunnelConnectivityApplied = true;
+        tunnelConnectivityAppliedInBackground = true;
+        tunnelPassStage = 2;
+        tunnelShellIndex = junctionNodes.size();
+        tunnelConnectivityIndex = junctionNodes.size();
+        tunnelShellInvocationCount++;
+        tunnelConnectivityInvocationCount++;
     }
 
     int tunnelPassStage() {
@@ -367,6 +400,10 @@ public final class RoadNetworkPreviewSession {
 
     List<RoadNode> junctionNodes() {
         return Collections.unmodifiableList(junctionNodes);
+    }
+
+    public boolean hasJunctionNodes() {
+        return !junctionNodes.isEmpty();
     }
 
     int validationJunctionIndex() {

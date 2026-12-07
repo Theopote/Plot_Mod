@@ -147,6 +147,21 @@ public final class CapturedWorldBlockSnapshot {
         return captureNanos;
     }
 
+    /** BJG01: 返回本次世界方块快照涉及的全部区块键（与 RoadCorridorTerrainPrefetch.packChunkKey 同形）。 */
+    public java.util.Set<Long> capturedChunkKeys() {
+        if (blockIdsByPos.isEmpty() && setBlockArgsByPos.isEmpty()) {
+            return java.util.Set.of();
+        }
+        java.util.Set<Long> chunks = new java.util.LinkedHashSet<>();
+        for (BlockPos pos : blockIdsByPos.keySet()) {
+            chunks.add(com.plot.plugin.road.terrain.RoadCorridorTerrainPrefetch.packChunkKey(pos.getX(), pos.getZ()));
+        }
+        for (BlockPos pos : setBlockArgsByPos.keySet()) {
+            chunks.add(com.plot.plugin.road.terrain.RoadCorridorTerrainPrefetch.packChunkKey(pos.getX(), pos.getZ()));
+        }
+        return java.util.Set.copyOf(chunks);
+    }
+
     /**
      * APB08: 严格语义隔离的只读快照投影服务。
      * {@code getBlockIdAt} 仅查 {@code blockIdsByPos}，{@code getSetBlockArgumentAt} 仅查 {@code setBlockArgsByPos}，

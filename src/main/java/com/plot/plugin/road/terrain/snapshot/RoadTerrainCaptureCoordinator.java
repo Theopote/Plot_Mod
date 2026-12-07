@@ -130,12 +130,16 @@ public final class RoadTerrainCaptureCoordinator {
     }
 
     /**
-     * BGE01: 跨请求内存重叠诊断与总预算保护器（由 {@code RoadPreviewManager} 持有并在多个预览请求间共享）。
+     * BGE01 / BJG03: 跨请求地形快照内存重叠诊断与快照预算追踪器（由 {@code RoadPreviewManager} 持有）。
+     * <p>
+     * 明确边界：本追踪器仅统计 L1/L2 地形快照与采集规划估算字节数，不代表完整 JVM Heap
+     * （道路边体素、路口原语、Connectivity、聚合结果与 Ghost 批次内存另行在轻量诊断与 Phase 2.6.4.3 实测）。
      */
     public static final class CrossRequestBudgetTracker {
         private final long hardOverlapLimitBytes;
         private final ConcurrentLinkedDeque<RoadTerrainCaptureCoordinator> coordinators = new ConcurrentLinkedDeque<>();
         private final AtomicLong peakOverlapBytes = new AtomicLong(0L);
+        private final Object reservationLock = new Object();
 
         public CrossRequestBudgetTracker() {
             this(RoadTerrainMemoryBudget.DEFAULT.hardBudgetBytes() * 2L);
@@ -197,6 +201,14 @@ public final class RoadTerrainCaptureCoordinator {
         public boolean isWithinOverlapBudget() {
             return totalLiveBytes() < hardOverlapLimitBytes;
         }
+
+        /** BJG03: 原子检查现有跨请求快照存活占用 + 本次预分配增量是否仍在快照重叠上限内。 */
+        public boolean canAccommodateSnapshotAllocation(long additionalBytes) {
+            synchronized (reservationLock) {
+                long current = totalLiveBytes();
+                return current + Math.max(0L, additionalBytes) <= hardOverlapLimitBytes;
+            }
+        }
     }
 
     private final RoadPreviewAsyncExecutor executor;
@@ -204,6 +216,8 @@ public final class RoadTerrainCaptureCoordinator {
     private final StepBudgetConfig stepBudget;
     private final LongSupplier nanoClock;
     private volatile CrossRequestBudgetTracker crossRequestTracker;
+    /** BJG01: L1/L2 规划交付后、首次真实世界读取前立即回调注册依赖区块（含邻域裕量），消除采集期保护空窗。 */
+    private volatile java.util.function.Consumer<Set<Long>> plannedChunksRegistrationCallback;
 
     private volatile ActiveCapture active;
     /** BEP03: 已发出取消/终止但后台 Worker 仍持有对象/临时内存的旧会话队列，Worker 退出后自动归零并移出。 */
@@ -308,6 +322,11 @@ public final class RoadTerrainCaptureCoordinator {
         if (tracker != null) {
             tracker.register(this);
         }
+    }
+
+    /** BJG01: 绑定规划交付即刻注册回调（在进入 COLUMN_CAPTURING / VOLUME_CAPTURING 之前立即注册）。 */
+    public void setPlannedChunksRegistrationCallback(java.util.function.Consumer<Set<Long>> callback) {
+        this.plannedChunksRegistrationCallback = callback;
     }
 
     /**
@@ -907,11 +926,14 @@ public final class RoadTerrainCaptureCoordinator {
         }
         c.l1Plan = outcome.snapshot();
         c.l1PlanNanos = c.l1Plan.planNanos();
+        // BJG01: 纳入 L1 采集区块及其 1-chunk 邻域（覆盖自然树木等邻域方块分类查询），并在首次世界读取前立刻注册
         for (long colKey : c.l1Plan.columnKeys()) {
-            c.capturedChunkKeys.add(com.plot.plugin.road.terrain.RoadCorridorTerrainPrefetch.packChunkKey(
+            addChunkWithNeighborMargin(
+                c.capturedChunkKeys,
                 RoadColumnTerrainSnapshot.unpackColumnX(colKey),
-                RoadColumnTerrainSnapshot.unpackColumnZ(colKey)));
+                RoadColumnTerrainSnapshot.unpackColumnZ(colKey));
         }
+        notifyPlannedChunksRegistered(c);
         // B2-06: 计划在被 L1 捕获消费期间保持占用，不提前释放
         long livePlanBytes = (long) c.l1Plan.columnCount() * 64L + (long) c.l1Plan.uniqueTileCount() * 48L;
         c.budgetSession.releasePlanTempBytes();
@@ -1055,10 +1077,11 @@ public final class RoadTerrainCaptureCoordinator {
         }
         c.l2Plan = outcome.snapshot();
         c.l2PlanNanos = c.l2Plan.planNanos();
+        // BJG01: 纳入 L2 采集区块及其 1-chunk 邻域，并在进入 VOLUME_CAPTURING 首次世界读取前立刻注册
         for (RoadVolumeTerrainSnapshot.ColumnYRange range : c.l2Plan.columnRanges()) {
-            c.capturedChunkKeys.add(com.plot.plugin.road.terrain.RoadCorridorTerrainPrefetch.packChunkKey(
-                range.worldX(), range.worldZ()));
+            addChunkWithNeighborMargin(c.capturedChunkKeys, range.worldX(), range.worldZ());
         }
+        notifyPlannedChunksRegistered(c);
         long livePlanBytes = (long) c.l2Plan.columnRanges().size() * 96L
             + (long) c.l2Plan.uniqueSectionCount() * 48L;
         c.budgetSession.releasePlanTempBytes();
@@ -1211,6 +1234,24 @@ public final class RoadTerrainCaptureCoordinator {
                  WORLD_IDENTITY_INVALID, PROJECTION_INVALID, SNAPSHOT_INVALIDATED -> Stage.INVALIDATED;
             default -> Stage.FAILED;
         };
+    }
+
+    private void notifyPlannedChunksRegistered(ActiveCapture c) {
+        java.util.function.Consumer<Set<Long>> cb = this.plannedChunksRegistrationCallback;
+        if (cb != null && c != null && !c.capturedChunkKeys.isEmpty()) {
+            cb.accept(Set.copyOf(c.capturedChunkKeys));
+        }
+    }
+
+    private static void addChunkWithNeighborMargin(Set<Long> out, int worldX, int worldZ) {
+        int baseChunkX = worldX >> 4;
+        int baseChunkZ = worldZ >> 4;
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                out.add(com.plot.plugin.road.terrain.RoadCorridorTerrainPrefetch.packChunkKey(
+                    (baseChunkX + dx) << 4, (baseChunkZ + dz) << 4));
+            }
+        }
     }
 
     private static boolean isTerminal(Stage s) {

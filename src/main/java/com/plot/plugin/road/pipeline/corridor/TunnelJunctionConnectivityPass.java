@@ -174,6 +174,7 @@ public final class TunnelJunctionConnectivityPass {
         Map<String, JunctionBlocks> junctions =
             junctionResults != null ? junctionResults : Map.of();
         for (RoadNode node : network.getNodes().values()) {
+            com.plot.plugin.road.pipeline.RoadEdgeCancellation.check();
             if (!qualifiesForConnectivity(node)) {
                 continue;
             }
@@ -639,7 +640,11 @@ public final class TunnelJunctionConnectivityPass {
         }
         int blocked = 0;
         int protectedConflicts = 0;
+        int iter = 0;
         for (BlockPos pos : openVolume) {
+            if ((++iter & 63) == 0) {
+                com.plot.plugin.road.pipeline.RoadEdgeCancellation.check();
+            }
             if (hasProtectedPlacement(edgeResults, pos)) {
                 protectedConflicts++;
                 blocked++;

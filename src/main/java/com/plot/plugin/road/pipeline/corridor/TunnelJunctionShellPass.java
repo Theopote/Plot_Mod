@@ -132,6 +132,7 @@ public final class TunnelJunctionShellPass {
         int tunnelThreshold = RoadConstructionHeuristics.tunnelThreshold(config);
 
         for (RoadNode node : network.getNodes().values()) {
+            com.plot.plugin.road.pipeline.RoadEdgeCancellation.check();
             if (node == null || node.getDegree() < 3) {
                 continue;
             }
@@ -301,7 +302,11 @@ public final class TunnelJunctionShellPass {
                 coordinateTransformer);
 
             // Phase A/B — 先写墙/顶，再按掩膜清洞腔（旧衬砌落在 CAVITY_AIR 必清）。
+            int shellIter = 0;
             for (BlockPos pos : roles.get(VoxelRole.WALL_LINING)) {
+                if ((++shellIter & 63) == 0) {
+                    com.plot.plugin.road.pipeline.RoadEdgeCancellation.check();
+                }
                 Vec2d plan = planPoint(footprint, new ColumnKey(pos.getX(), pos.getZ()), coordinateTransformer);
                 if (yAtOrAboveNaturalSurface(terrain, plan, pos.getY())) {
                     continue;
@@ -312,6 +317,9 @@ public final class TunnelJunctionShellPass {
                 writeLining(carriers, pos, liningId, previousBlockResolver);
             }
             for (BlockPos pos : roles.get(VoxelRole.ROOF_LINING)) {
+                if ((++shellIter & 63) == 0) {
+                    com.plot.plugin.road.pipeline.RoadEdgeCancellation.check();
+                }
                 Vec2d plan = planPoint(footprint, new ColumnKey(pos.getX(), pos.getZ()), coordinateTransformer);
                 if (yAtOrAboveNaturalSurface(terrain, plan, pos.getY())) {
                     continue;
@@ -322,6 +330,9 @@ public final class TunnelJunctionShellPass {
                 writeLining(carriers, pos, liningId, previousBlockResolver);
             }
             for (ColumnKey column : finalCavityColumns) {
+                if ((++shellIter & 63) == 0) {
+                    com.plot.plugin.road.pipeline.RoadEdgeCancellation.check();
+                }
                 if (wallColumns.contains(column)) {
                     continue;
                 }
@@ -337,6 +348,9 @@ public final class TunnelJunctionShellPass {
             keepLining.addAll(roles.get(VoxelRole.WALL_LINING));
             keepLining.addAll(roles.get(VoxelRole.ROOF_LINING));
             for (BlockPos pos : roles.get(VoxelRole.CAVITY_AIR)) {
+                if ((++shellIter & 63) == 0) {
+                    com.plot.plugin.road.pipeline.RoadEdgeCancellation.check();
+                }
                 Vec2d plan = planPoint(footprint, new ColumnKey(pos.getX(), pos.getZ()), coordinateTransformer);
                 if (yAtOrAboveNaturalSurface(terrain, plan, pos.getY())) {
                     continue;

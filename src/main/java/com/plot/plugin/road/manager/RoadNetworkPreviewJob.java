@@ -68,16 +68,23 @@ public final class RoadNetworkPreviewJob {
     private boolean waitingBackgroundElevation;
     private boolean waitingBackgroundEdges;
     private boolean waitingBackgroundJunctions;
+    private boolean waitingBackgroundConnectivity;
     private boolean waitingBackgroundAggregation;
     private boolean waitingBackgroundGhostPrep;
     private final java.util.concurrent.atomic.AtomicInteger backgroundEdgesProgress =
         new java.util.concurrent.atomic.AtomicInteger(0);
     private final java.util.concurrent.atomic.AtomicInteger backgroundJunctionsProgress =
         new java.util.concurrent.atomic.AtomicInteger(0);
+    private final java.util.concurrent.atomic.AtomicInteger backgroundConnectivityProgress =
+        new java.util.concurrent.atomic.AtomicInteger(0);
     private String captureDimensionId = "";
     private long lastBackgroundJunctionInputNanos;
     private long lastBackgroundJunctionDeliveryNanos;
     private long lastBackgroundJunctionComputeNanos;
+    private long lastBackgroundConnectivityInputNanos;
+    private long lastBackgroundConnectivityDeliveryNanos;
+    private long lastBackgroundShellNanos;
+    private long lastBackgroundConnectivityNanos;
     private String terminalFailureReason = "";
     private boolean usingSnapshotPipeline;
     private RoadNetworkGenerator.PreparedPreviewTopology preparedTopology;
@@ -173,6 +180,10 @@ public final class RoadNetworkPreviewJob {
         return waitingBackgroundJunctions;
     }
 
+    public boolean isWaitingBackgroundConnectivity() {
+        return waitingBackgroundConnectivity;
+    }
+
     public long lastBackgroundJunctionInputNanos() {
         return lastBackgroundJunctionInputNanos;
     }
@@ -183,6 +194,22 @@ public final class RoadNetworkPreviewJob {
 
     public long lastBackgroundJunctionComputeNanos() {
         return lastBackgroundJunctionComputeNanos;
+    }
+
+    public long lastBackgroundConnectivityInputNanos() {
+        return lastBackgroundConnectivityInputNanos;
+    }
+
+    public long lastBackgroundConnectivityDeliveryNanos() {
+        return lastBackgroundConnectivityDeliveryNanos;
+    }
+
+    public long lastBackgroundShellNanos() {
+        return lastBackgroundShellNanos;
+    }
+
+    public long lastBackgroundConnectivityNanos() {
+        return lastBackgroundConnectivityNanos;
     }
 
     public void tick() {
@@ -351,6 +378,9 @@ public final class RoadNetworkPreviewJob {
             this.usingSnapshotPipeline = true;
             this.captureCoordinator = new RoadTerrainCaptureCoordinator(manager.previewAsyncExecutor());
             this.captureCoordinator.attachCrossRequestTracker(manager.terrainBudgetTracker());
+            // BJG01: L1/L2 规划交付后、首次真实世界读取之前立刻将新增依赖区块（含邻域）注册到在途保护集
+            this.captureCoordinator.setPlannedChunksRegistrationCallback(chunks ->
+                RoadCorridorTerrainPrefetch.expandInflightPreviewConstructionChunks(captureDimensionId, chunks));
             long captureSeq = captureCoordinator.startCaptureForRequest(
                 request,
                 topo.generationNetwork(),
@@ -435,25 +465,16 @@ public final class RoadNetworkPreviewJob {
                         finishAsCancelled("l1-sampler-invalidated");
                         return;
                     }
-                    // BGE01: 为后台标高求解申请 L1 快照资源租约，确保任务退出前预算不提前归零
-                    RoadTerrainCaptureCoordinator.SnapshotConsumerLease lease =
-                        captureCoordinator.acquireSnapshotConsumerLease("elevation");
-                    if (lease == null) {
-                        finishAsCancelled("l1-lease-unavailable");
-                        return;
-                    }
-                    waitingBackgroundElevation = true;
+                    // BJG02: 先完成全部输入捕获，再申请租约并在 try/finally 中原子移交执行器
                     RoadNetwork topoNet = preparedTopology.generationNetwork();
                     var cfgCopy = request.configSnapshotCopy();
                     var coords = request.coordinateSnapshot();
-                    boolean accepted = manager.previewAsyncExecutor().submitLatest(
-                        request.requestSeq(),
-                        cancellationToken,
+                    waitingBackgroundElevation = true;
+                    boolean accepted = submitWithSnapshotLease(
+                        "elevation",
                         tok -> RoadNetworkGenerator.prepareElevationPure(topoNet, cfgCopy, coords, l1Sampler, tok),
-                        this::onBackgroundElevationDelivered,
-                        lease::release);
+                        this::onBackgroundElevationDelivered);
                     if (!accepted) {
-                        lease.release();
                         waitingBackgroundElevation = false;
                         finishAsCancelled("elevation-submit-rejected");
                     }
@@ -575,36 +596,23 @@ public final class RoadNetworkPreviewJob {
                 finishAsFailed("invalid-session-before-edges", null);
                 return;
             }
-            // BGE01: 为后台 Edges 申请两级快照资源租约
-            RoadTerrainCaptureCoordinator.SnapshotConsumerLease lease = captureCoordinator != null
-                ? captureCoordinator.acquireSnapshotConsumerLease("edges")
-                : null;
-            if (captureCoordinator != null && lease == null) {
-                finishAsCancelled("edges-lease-unavailable", false);
-                return;
-            }
-            waitingBackgroundEdges = true;
+            // BJG02: 先捕获全部后台输入，再申请租约并在 try/finally 中原子移交执行器
             backgroundEdgesProgress.set(0);
             RoadNetworkGenerator.BackgroundEdgeInput edgeInput =
                 RoadNetworkGenerator.captureBackgroundEdgeInput(session);
             var cfgCopy = request.configSnapshotCopy();
             var coords = request.coordinateSnapshot();
-            Runnable cleanup = lease != null ? lease::release : null;
-            boolean accepted = manager.previewAsyncExecutor().submitLatest(
-                request.requestSeq(),
-                cancellationToken,
+            waitingBackgroundEdges = true;
+            boolean accepted = submitWithSnapshotLease(
+                "edges",
                 tok -> RoadNetworkGenerator.generateEdgesPure(
                     edgeInput,
                     cfgCopy,
                     coords,
                     tok,
                     backgroundEdgesProgress),
-                this::onBackgroundEdgesDelivered,
-                cleanup);
+                this::onBackgroundEdgesDelivered);
             if (!accepted) {
-                if (lease != null) {
-                    lease.release();
-                }
                 waitingBackgroundEdges = false;
                 finishAsCancelled("edges-submit-rejected", false);
             }
@@ -680,14 +688,7 @@ public final class RoadNetworkPreviewJob {
                 }
                 return;
             }
-            RoadTerrainCaptureCoordinator.SnapshotConsumerLease lease = captureCoordinator != null
-                ? captureCoordinator.acquireSnapshotConsumerLease("junctions")
-                : null;
-            if (captureCoordinator != null && lease == null) {
-                finishAsCancelled("junctions-lease-unavailable", false);
-                return;
-            }
-            waitingBackgroundJunctions = true;
+            // BJG02: 先构造输入，再申请租约并在 try/finally 中原子移交执行器
             backgroundJunctionsProgress.set(0);
             long inputT0 = System.nanoTime();
             RoadNetworkGenerator.BackgroundJunctionInput junctionInput =
@@ -695,22 +696,17 @@ public final class RoadNetworkPreviewJob {
             lastBackgroundJunctionInputNanos = System.nanoTime() - inputT0;
             var cfgCopy = request.configSnapshotCopy();
             var coords = request.coordinateSnapshot();
-            Runnable cleanup = lease != null ? lease::release : null;
-            boolean accepted = manager.previewAsyncExecutor().submitLatest(
-                request.requestSeq(),
-                cancellationToken,
+            waitingBackgroundJunctions = true;
+            boolean accepted = submitWithSnapshotLease(
+                "junctions",
                 tok -> RoadNetworkGenerator.generateJunctionsPure(
                     junctionInput,
                     cfgCopy,
                     coords,
                     tok,
                     backgroundJunctionsProgress),
-                this::onBackgroundJunctionsDelivered,
-                cleanup);
+                this::onBackgroundJunctionsDelivered);
             if (!accepted) {
-                if (lease != null) {
-                    lease.release();
-                }
                 waitingBackgroundJunctions = false;
                 finishAsCancelled("junctions-submit-rejected", false);
             }
@@ -770,6 +766,51 @@ public final class RoadNetworkPreviewJob {
     }
 
     private void tickConnectivity() {
+        // Phase 2.6.4.2B.4.3 (BJG04 / BJG05 / B43-03 / B43-07):
+        // 将全网两阶段 Tunnel Shell → Tunnel Connectivity 迁移至单后台 Worker 线程，
+        // 明确移交可变生成上下文唯一所有权（零大型体素深拷贝），交付前执行完整有效性门禁后进入 AGGREGATING。
+        if (usingSnapshotPipeline && request != null && request.isBackgroundEligible() && manager != null) {
+            if (waitingBackgroundConnectivity) {
+                return;
+            }
+            if (session == null || !session.isValid()) {
+                finishAsFailed("invalid-session-before-connectivity", null);
+                return;
+            }
+            if (session.isTunnelConnectivityApplied() || !session.hasJunctionNodes()) {
+                if (!session.isTunnelConnectivityApplied()) {
+                    networkGenerator.applyPreparedConnectivityToSession(
+                        session, RoadNetworkGenerator.PreparedConnectivityResult.empty());
+                }
+                phase = Phase.AGGREGATING;
+                if (manager != null) {
+                    manager.updatePreviewJobProgress(this);
+                }
+                return;
+            }
+            backgroundConnectivityProgress.set(0);
+            long inputT0 = System.nanoTime();
+            RoadNetworkGenerator.BackgroundConnectivityInput connectivityInput =
+                RoadNetworkGenerator.captureBackgroundConnectivityInput(session);
+            lastBackgroundConnectivityInputNanos = System.nanoTime() - inputT0;
+            var cfgCopy = request.configSnapshotCopy();
+            var coords = request.coordinateSnapshot();
+            waitingBackgroundConnectivity = true;
+            boolean accepted = submitWithSnapshotLease(
+                "connectivity",
+                tok -> RoadNetworkGenerator.generateConnectivityPure(
+                    connectivityInput,
+                    cfgCopy,
+                    coords,
+                    tok,
+                    backgroundConnectivityProgress),
+                this::onBackgroundConnectivityDelivered);
+            if (!accepted) {
+                waitingBackgroundConnectivity = false;
+                finishAsCancelled("connectivity-submit-rejected", false);
+            }
+            return;
+        }
         boolean done = networkGenerator.tickPreviewSessionTunnelConnectivity(
             session, CONNECTIVITY_BUDGET_NANOS);
         if (cancellationToken.isCancelled()) {
@@ -784,6 +825,77 @@ public final class RoadNetworkPreviewJob {
         }
     }
 
+    private void onBackgroundConnectivityDelivered(
+            RoadPreviewAsyncExecutor.CompletedTask<RoadNetworkGenerator.PreparedConnectivityResult> done) {
+        long deliverT0 = System.nanoTime();
+        waitingBackgroundConnectivity = false;
+        diagnostics.recordBackgroundTask(done.queueNanos(), done.computeNanos());
+        if (cancelled || cancellationToken.isCancelled() || phase != Phase.CONNECTIVITY) {
+            releaseCaptureResources("stale-connectivity-delivery", false);
+            releaseSessionIfOwnedByMainThread();
+            return;
+        }
+        if (request != null && manager != null && !manager.isPreviewRequestStillValid(request)) {
+            finishAsCancelled("stale-connectivity-delivery", true);
+            return;
+        }
+        if (RoadCorridorTerrainPrefetch.worldTerrainEpoch() != startWorldTerrainEpoch
+                || (!startWorldKey.isEmpty() && manager != null && !startWorldKey.equals(manager.currentWorldKey()))) {
+            finishAsCancelled("terrain-or-world-changed-connectivity-delivery", true);
+            return;
+        }
+        if (!done.isSuccess() || done.result() == null) {
+            if (done.cancelled()) {
+                finishAsCancelled("connectivity-cancelled", false);
+            } else {
+                finishAsFailed("connectivity-failed", done.failure());
+            }
+            return;
+        }
+        RoadNetworkGenerator.PreparedConnectivityResult res = done.result();
+        lastBackgroundShellNanos = res.shellNanos();
+        lastBackgroundConnectivityNanos = res.connectivityNanos();
+        networkGenerator.applyPreparedConnectivityToSession(session, res);
+        phase = Phase.AGGREGATING;
+        long deliveryElapsed = System.nanoTime() - deliverT0;
+        lastBackgroundConnectivityDeliveryNanos = deliveryElapsed;
+        diagnostics.recordMainThreadDelivery(deliveryElapsed);
+        if (manager != null) {
+            manager.updatePreviewJobProgress(this);
+        }
+    }
+
+    /**
+     * BJG02: 统一原子快照租约申请与执行器所有权移交辅助方法。
+     * 若申请租约后、提交执行器前发生任何异常或被执行器拒绝，{@code finally} 必然归还租约，杜绝租约泄漏。
+     */
+    private <T> boolean submitWithSnapshotLease(
+            String consumerTag,
+            java.util.function.Function<RoadPreviewCancellationToken, T> work,
+            java.util.function.Consumer<RoadPreviewAsyncExecutor.CompletedTask<T>> delivery) {
+        RoadTerrainCaptureCoordinator.SnapshotConsumerLease lease = captureCoordinator != null
+            ? captureCoordinator.acquireSnapshotConsumerLease(consumerTag)
+            : null;
+        if (captureCoordinator != null && lease == null) {
+            return false;
+        }
+        boolean handedOff = false;
+        try {
+            Runnable cleanup = lease != null ? lease::release : null;
+            handedOff = manager.previewAsyncExecutor().submitLatest(
+                request.requestSeq(),
+                cancellationToken,
+                work,
+                delivery,
+                cleanup);
+            return handedOff;
+        } finally {
+            if (!handedOff && lease != null) {
+                lease.release();
+            }
+        }
+    }
+
     private void tickAggregate() {
         if (waitingBackgroundAggregation) {
             return;
@@ -795,26 +907,20 @@ public final class RoadNetworkPreviewJob {
             long snapT0 = System.nanoTime();
             CapturedWorldBlockSnapshot worldSnapshot =
                 networkGenerator.captureWorldSnapshotForAggregation(session);
+            // BJG01: 将聚合阶段额外捕获的真实世界方块依赖区块并入在途保护集
+            RoadCorridorTerrainPrefetch.expandInflightPreviewConstructionChunks(
+                captureDimensionId, worldSnapshot.capturedChunkKeys());
             diagnostics.recordWorldSnapshotCapture(
                 System.nanoTime() - snapT0,
                 worldSnapshot.capturedBlockIdCount(),
                 worldSnapshot.capturedSetBlockArgCount(),
                 worldSnapshot.totalRawQueryCount());
-            // BGE01: 若仍有快照协调器存活，为后台聚合申请资源租约以防提前释放
-            RoadTerrainCaptureCoordinator.SnapshotConsumerLease aggLease = captureCoordinator != null
-                ? captureCoordinator.acquireSnapshotConsumerLease("aggregation")
-                : null;
             waitingBackgroundAggregation = true;
-            boolean accepted = manager.previewAsyncExecutor().submitLatest(
-                request.requestSeq(),
-                cancellationToken,
+            boolean accepted = submitWithSnapshotLease(
+                "aggregation",
                 tok -> networkGenerator.computeProfilesAndMergePure(session, worldSnapshot, tok),
-                this::onBackgroundAggregationDelivered,
-                aggLease != null ? aggLease::release : null);
+                this::onBackgroundAggregationDelivered);
             if (!accepted) {
-                if (aggLease != null) {
-                    aggLease.release();
-                }
                 waitingBackgroundAggregation = false;
                 finishAsCancelled("aggregation-submit-rejected");
             }
@@ -1034,9 +1140,13 @@ public final class RoadNetworkPreviewJob {
         cachedLiveVoxelReader = null;
     }
 
-    /** APB04 / B41-04 / B42-03: 仅在后台工作线程未占用 Session 时由主线程释放中间数据，避免跨线程并发修改 Session。 */
+    /** APB04 / B41-04 / B42-03 / B43-06: 仅在后台工作线程未占用 Session 时由主线程释放中间数据，避免跨线程并发修改 Session。 */
     private void releaseSessionIfOwnedByMainThread() {
-        if (session != null && !waitingBackgroundAggregation && !waitingBackgroundEdges && !waitingBackgroundJunctions) {
+        if (session != null
+                && !waitingBackgroundAggregation
+                && !waitingBackgroundEdges
+                && !waitingBackgroundJunctions
+                && !waitingBackgroundConnectivity) {
             session.releaseIntermediateResults();
         }
     }
@@ -1091,7 +1201,9 @@ public final class RoadNetworkPreviewJob {
             processed += session.processedWorkUnits();
         }
         if (phase == Phase.CONNECTIVITY) {
-            processed += session.processedTunnelConnectivityWorkUnits();
+            processed += waitingBackgroundConnectivity
+                ? backgroundConnectivityProgress.get()
+                : session.processedTunnelConnectivityWorkUnits();
         } else if (phase.ordinal() > Phase.CONNECTIVITY.ordinal()) {
             processed += session.tunnelConnectivityWorkUnits();
         }

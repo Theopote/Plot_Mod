@@ -239,3 +239,54 @@ Phase 2.6.4.2B.3 将在本次分帧采集与 `COLUMN_READY` 门禁之上，正�
 
 - 本阶段严格保持 `CONNECTIVITY`（隧道壳层与连通协调）在主线程分帧执行，未修改任何原有道路几何、倒圆角、隧道或边坡设计规则，未启用生产快照增量缓存，未新增用户可见性能参数，继续保持单后台 Worker 架构。
 - 下一阶段：**Phase 2.6.4.2B.4.3** 迁移 `Connectivity` 至后台。
+
+---
+
+## Phase 2.6.4.2B.4.3 — 隧道路口壳层及连通性后台迁移与 BJG01–BJG05 收尾
+
+### 1. BJG01–BJG05 收口摘要
+
+- **BJG01（关闭采集期间地形依赖保护空窗）**：
+  - `RoadTerrainCaptureCoordinator` 新增 `setPlannedChunksRegistrationCallback(...)`，在 `onColumnPlanDelivered` / `onVolumePlanDelivered`（进入 `COLUMN_CAPTURING` / `VOLUME_CAPTURING` 首次真实世界读取之前）即刻注册全部 L1/L2 计划区块及其 `±1` 区块邻域（覆盖自然树木分类等邻域方块读取）；
+  - `CapturedWorldBlockSnapshot` 新增 `capturedChunkKeys()`，`RoadNetworkPreviewJob.tickAggregate()` 同步将其并入 `RoadCorridorTerrainPrefetch.expandInflightPreviewConstructionChunks`，在途到已完成预览交接原子保留。
+- **BJG02（完整租约所有权移交）**：
+  - `RoadNetworkPreviewJob` 抽取统一 `submitWithSnapshotLease(...)`，全部输入构造完成后才申请 `SnapshotConsumerLease`，并以 `boolean handedOff = false; try { ... } finally { if (!handedOff && lease != null) lease.release(); }` 覆盖 **标高求解、Edges、Junctions、Connectivity、Aggregation** 全部 5 类后台消费者，确保提交前异常、拒绝、待办替换、执行中取消与 Worker 异常零租约泄漏。
+- **BJG03（跨请求快照预算契约澄清）**：
+  - 明确 `CrossRequestBudgetTracker` 仅统计 L1/L2 地形快照与采集规划估算字节数，不代表完整 JVM Heap（完整 Heap 实测留至 Phase 2.6.4.3），并补充原子预检方法 `canAccommodateSnapshotAllocation(long)`。
+- **BJG04（Connectivity 方块查询彻底审计与隔离）**：
+  - 逐一审计 `TunnelJunctionShellPass`（`writeLining`、`writeAir`）与 `TunnelJunctionConnectivityPass`（`openVolume`、`replaceTunnelLiningWithAir`）中全部 4 处 `previousBlockResolver` 调用，确认 **100% 仅用于填充 `BlockRecord.previousBlockId` 撤销占位**，零施工/几何/衬砌/连通决策依赖；
+  - 同步路径迁至 `projectionHandler()::getPreviewUndoPlaceholderBlockIdAt`（真实世界默认委托 `getBlockIdAt`，0-diff），后台路径仅传递 `BACKGROUND_PREVIEW_PROJECTION_SERVICE::getPreviewUndoPlaceholderBlockIdAt`，而 `getBlockIdAt` / `getSetBlockArgumentAt` 保持严格 fail-closed。
+- **BJG05（严格保持全网两阶段顺序）**：
+  - `RoadNetworkGenerator.generateConnectivityPure` 在单后台 Worker 线程内严格按 **第一阶段：全网有序路口 `TunnelJunctionShellPass` → 第二阶段：全网有序路口 `TunnelJunctionConnectivityPass`** 顺序执行，绝不按单路口交替或并行修改共享体素。
+
+### 2. B43-01 Connectivity 调用链依赖审计矩阵
+
+| 环节 | 核心类/方法 | 实时 `World` / `MinecraftClient` | `IBlockProjectionService` | 可变状态与所有权 | 后台迁移处理 |
+|---|---|---|---|---|---|
+| 入口编排 | `RoadNetworkGenerator.tickPreviewSessionTunnelConnectivity` / `generateConnectivityPure` | 无 | 无 | 移交 `BackgroundConnectivityInput` 唯一所有权（零大型体素深拷贝） | 后台运行期间控制线程通过 `waitingBackgroundConnectivity` 禁止读写/释放 Session |
+| 第一阶段：全网壳层 | `TunnelJunctionShellPass.apply`（`writeLining` / `writeAir` / `stabilizeBelowSurface`） | 仅经 `GENERATION_READY` `SnapshotTerrainSampler` | 仅 `previousBlockId` 撤销占位（`getPreviewUndoPlaceholderBlockIdAt`） | 修改 `ownedEdgeResults` 内 `placementRecords` / `tunnelBlocks` / `expectedTunnelLining` / `expectedTunnelCavity` | 埋入 `RoadEdgeCancellation.check()`，按 `orderedJunctionNodeIds` 串行完成全部路口 |
+| 第二阶段：全网连通 | `TunnelJunctionConnectivityPass.apply`（`openVolume` / `replaceTunnelLiningWithAir`） | 仅经 `GENERATION_READY` `SnapshotTerrainSampler` | 仅 `previousBlockId` 撤销占位（`getPreviewUndoPlaceholderBlockIdAt`） | 修改 `ownedEdgeResults`、`ownedJunctionReports` | 埋入 `RoadEdgeCancellation.check()`，全部 Shell 完成后按 `orderedJunctionNodeIds` 串行执行 |
+| 控制线程交付 | `RoadNetworkPreviewJob.onBackgroundConnectivityDelivered` | 无 | 无 | 恢复控制线程唯一所有权，标记 `tunnelConnectivityApplied = true` | 交付前执行完整有效性门禁；后续 `AGGREGATING` 不再重复执行 Shell/Connectivity |
+
+### 3. B43-11 性能基准对比（离线模拟，非 Minecraft 真机 FPS）
+
+测试类：`Phase2642B43PerformanceBenchmarkTest`（`./gradlew benchmarkTest --tests com.plot.plugin.road.benchmark.Phase2642B43PerformanceBenchmarkTest`）。
+
+| Scenario | 原主线程 Conn ms | 后台 Shell ms | 后台 Conn ms | 输入准备 ms | 主线程交付 ms | 完整 Preview Job Tick P50/P95/Max ms | 总预览等待 ms | 跨请求快照峰值 MiB | 实际世界读取次数 |
+|---|---:|---:|---:|---:|---:|---|---:|---:|---:|
+| G02 | 23.53 | 5.28 | 4.50 | 1.157 | 0.068 | 0.10 / 3.22 / 52.86 | 3780 | 7.61 | 1,250,193 |
+| G03 | 22.24 | 22.30 | 20.73 | 0.186 | 0.040 | 0.04 / 2.39 / 78.63 | 9840 | 19.53 | 3,445,033 |
+| M03 | 0.06 | 0.00 | 0.00 | 0.000 | 0.000 | 1.19 / 3.11 / 12.01 | 1062 | 5.48 | 971,425 |
+| M04 | 2.70 | 0.14 | 0.06 | 0.058 | 0.032 | 1.37 / 6.48 / 11.71 | 774 | 4.74 | 807,860 |
+| N05 | 0.04 | 0.00 | 0.00 | 0.000 | 0.000 | 1.47 / 2.70 / 26.74 | 2621 | 18.97 | 3,116,325 |
+| STRESS_MIXED | 0.02 | 0.00 | 0.00 | 0.000 | 0.000 | 1.38 / 7.86 / 17.67 | 693 | 4.50 | 661,562 |
+| URBAN_4x4 | 0.50 | 0.51 | 0.48 | 0.028 | 0.051 | 0.23 / 4.37 / 7.23 | 717 | 2.82 | 454,545 |
+| TUNNEL_FILLET | 67.02 | 13.80 | 11.18 | 0.026 | 0.029 | 0.19 / 2.83 / 23.15 | 773 | 3.96 | 642,825 |
+
+> 关键变化：**TUNNEL_FILLET** 原主线程 `67.02 ms` Connectivity 计算完全迁出主线程（后台 Shell `13.80 ms` + Conn `11.18 ms`，控制线程输入准备 `0.026 ms`、交付 `0.029 ms`），**P95 Tick 从 B.4.2 的 `19.02 ms` 降至 `2.83 ms`（−85.1%），Max Tick 从 `43.56 ms` 降至 `23.15 ms`（−46.9%）**；`URBAN_4x4` Max Tick 降至 **`7.23 ms`**；`G02` P95 降至 **`3.22 ms`**。G02/G03/TUNNEL_FILLET 剩余的单帧长尾主要归因于 `AGGREGATING` 合并后校验（`tickPreviewSessionValidation`）与 `captureWorldSnapshotForAggregation`，将在后续真机验收与专项优化中评估。
+
+### 4. 阶段边界（B.4.3 → Phase 2.6.4.3）
+
+- 至此，道路预览主链路全部核心纯计算（**Topology、Elevation Prepare、Edges、Junctions、Tunnel Shell、Tunnel Connectivity、Aggregation Merge、Ghost Batch Prep**）已全部迁移至单后台 Worker 线程，世界线程仅执行受时间预算约束的 L1/L2 分帧采集与轻量控制交付。
+- 全量 `com.plot.plugin.road.*` 单元测试（4,473 项）、Golden 回归、`Phase2642B43BackgroundConnectivityAcceptanceTest` 与 Minecraft GameTest 均通过。
+- 下一阶段进入 **Phase 2.6.4.3（完整真机性能及生成等价性验收）**。

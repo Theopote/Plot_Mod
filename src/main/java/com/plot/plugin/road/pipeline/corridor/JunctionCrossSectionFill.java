@@ -170,23 +170,6 @@ public final class JunctionCrossSectionFill {
     }
 
     /**
-     * Stamp with a generation-local {@link JunctionBandContext} so beyond-hard outer bands
-     * only apply inside real fillet / seam columns.
-     */
-    public static Optional<RoadSolidLayer> fillCellResult(
-            RoadSolidModel solids, Vec2d cellPoint, int junctionY, String nodeId,
-            List<RoadEdge> edges, RoadNetwork network, RoadSystemConfig config, MaterialResolver materials,
-            RoadTerrainClearanceUtils.BlockColumnResolver columnResolver, double unitsPerBlock,
-            TerrainSampler terrain, int tunnelThreshold, int bridgeThreshold, String fillMaterialId,
-            Integer maxClearY, int surfaceY, Function<RoadEdge, List<Vec2d>> centerlineResolver,
-            JunctionBandContext bandContext) {
-        return fillCellResult(
-            solids, cellPoint, junctionY, nodeId, edges, network, config, materials,
-            columnResolver, unitsPerBlock, terrain, tunnelThreshold, bridgeThreshold, fillMaterialId,
-            maxClearY, surfaceY, centerlineResolver, bandContext, null);
-    }
-
-    /**
      * Full stamp path. When {@code hints} carries a pre-resolved widest edge/section, skip
      * per-voxel widest-road queries (SBC06).
      */

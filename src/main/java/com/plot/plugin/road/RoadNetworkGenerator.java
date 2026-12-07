@@ -1630,6 +1630,193 @@ public class RoadNetworkGenerator {
         session.markJunctionsGeneratedInBackground();
     }
 
+    /**
+     * Phase 2.6.4.2B.4.3 (B43-03 / BJG05): 后台单 Worker 按全网两阶段顺序（全部路口 Shell → 全部路口 Connectivity）
+     * 执行隧道壳层与连通协调后的结果摘要。
+     */
+    public record PreparedConnectivityResult(
+            int processedShellNodeCount,
+            int processedConnectivityNodeCount,
+            long shellNanos,
+            long connectivityNanos,
+            long totalNanos) {
+
+        public PreparedConnectivityResult {
+            processedShellNodeCount = Math.max(0, processedShellNodeCount);
+            processedConnectivityNodeCount = Math.max(0, processedConnectivityNodeCount);
+            shellNanos = Math.max(0L, shellNanos);
+            connectivityNanos = Math.max(0L, connectivityNanos);
+            totalNanos = Math.max(0L, totalNanos);
+        }
+
+        public static PreparedConnectivityResult empty() {
+            return new PreparedConnectivityResult(0, 0, 0L, 0L, 0L);
+        }
+    }
+
+    /**
+     * Phase 2.6.4.2B.4.3 (B43-03): 明确转移唯一所有权的后台 Connectivity 工作上下文。
+     * <p>
+     * 避免为线程隔离深度复制整份大型道路边体素结果（{@code ownedEdgeResults}）与路口原语（{@code ownedJunctionResults}）；
+     * 在后台 Worker 独占执行期间，控制线程通过 {@code waitingBackgroundConnectivity} 禁止访问或修改这些可变集合，
+     * UI 仅允许读取独立原子进度计数。
+     */
+    public record BackgroundConnectivityInput(
+            RoadNetwork ownedGenerationNetwork,
+            List<String> orderedJunctionNodeIds,
+            Map<String, Integer> nodeElevations,
+            Map<String, RoadGenerationResult> ownedEdgeResults,
+            Map<String, JunctionBlocks> ownedJunctionResults,
+            Map<String, com.plot.plugin.road.pipeline.corridor.JunctionConstructionReport> ownedJunctionReports,
+            TerrainSampler generationTerrain) {
+
+        public BackgroundConnectivityInput {
+            orderedJunctionNodeIds = orderedJunctionNodeIds == null ? List.of() : List.copyOf(orderedJunctionNodeIds);
+            nodeElevations = nodeElevations == null ? Map.of() : Map.copyOf(nodeElevations);
+        }
+    }
+
+    /** B43-03: 控制线程移交 Connectivity 唯一所有权工作上下文（零大型体素深拷贝）。 */
+    public static BackgroundConnectivityInput captureBackgroundConnectivityInput(RoadNetworkPreviewSession session) {
+        if (session == null || !session.isValid()) {
+            return new BackgroundConnectivityInput(
+                new RoadNetwork(), List.of(), Map.of(), Map.of(), Map.of(), Map.of(), null);
+        }
+        List<RoadNode> nodes = session.junctionNodes();
+        List<String> nodeIds = new ArrayList<>(nodes.size());
+        for (RoadNode node : nodes) {
+            if (node != null && node.getId() != null) {
+                nodeIds.add(node.getId());
+            }
+        }
+        NetworkGenerationResult nr = session.networkResult();
+        return new BackgroundConnectivityInput(
+            session.generationNetwork(),
+            nodeIds,
+            Map.copyOf(session.nodeElevations()),
+            nr.getEdgeResults(),
+            nr.getJunctionResults(),
+            nr.junctionReports,
+            session.terrain());
+    }
+
+    /**
+     * Phase 2.6.4.2B.4.3 (BJG04 / BJG05 / B43-04 / B43-05 / B43-06):
+     * 在单后台 Worker 线程严格按两阶段顺序执行全网隧道壳层与连通协调：
+     * <ol>
+     *   <li>第一阶段：按原有序路口节点列表依次完成全部路口 {@link TunnelJunctionShellPass}；</li>
+     *   <li>第二阶段：按原有序路口节点列表依次完成全部路口 {@link TunnelJunctionConnectivityPass}；</li>
+     * </ol>
+     * 严禁按单路口交替执行 Shell 与 Connectivity；撤销占位仅通过
+     * {@link #BACKGROUND_PREVIEW_PROJECTION_SERVICE}{@code ::getPreviewUndoPlaceholderBlockIdAt} 供给，
+     * 严禁访问实时 {@code World} 或真实 {@code BlockProjectionHandler}。
+     */
+    public static PreparedConnectivityResult generateConnectivityPure(
+            BackgroundConnectivityInput ownedInput,
+            com.plot.plugin.config.RoadSystemConfig frozenConfig,
+            com.plot.api.world.ICoordinateService frozenCoords,
+            com.plot.plugin.road.async.RoadPreviewCancellationToken cancellationToken,
+            java.util.concurrent.atomic.AtomicInteger progressCounter) {
+        var cancel = cancellationToken != null
+            ? cancellationToken
+            : com.plot.plugin.road.async.RoadPreviewCancellationToken.none();
+        cancel.throwIfCancelled();
+        if (ownedInput == null
+                || ownedInput.ownedGenerationNetwork() == null
+                || ownedInput.orderedJunctionNodeIds().isEmpty()
+                || ownedInput.ownedEdgeResults() == null
+                || ownedInput.ownedEdgeResults().isEmpty()
+                || frozenConfig == null
+                || frozenCoords == null
+                || ownedInput.generationTerrain() == null) {
+            return PreparedConnectivityResult.empty();
+        }
+        long totalStarted = System.nanoTime();
+        RoadNetwork network = ownedInput.ownedGenerationNetwork();
+        RoadGenerator pureRoadGenerator = new RoadGenerator(
+            frozenConfig,
+            frozenCoords,
+            BACKGROUND_PREVIEW_PROJECTION_SERVICE);
+        TunnelJunctionConnectivityPass.PreviousBlockResolver undoPlaceholderResolver =
+            BACKGROUND_PREVIEW_PROJECTION_SERVICE::getPreviewUndoPlaceholderBlockIdAt;
+
+        int shellProcessed = 0;
+        int connProcessed = 0;
+        long shellNanos;
+        long connectivityNanos;
+        try (var ignoredStationing = new com.plot.plugin.road.station.RoadStationingReadCache(network).activate();
+             var ignoredCancel = com.plot.plugin.road.pipeline.RoadEdgeCancellation.activate(cancel)) {
+            // 第一阶段（BJG05）：全网全部路口 Tunnel Shell
+            long shellT0 = System.nanoTime();
+            for (String nodeId : ownedInput.orderedJunctionNodeIds()) {
+                cancel.throwIfCancelled();
+                if (nodeId == null) {
+                    continue;
+                }
+                TunnelJunctionShellPass.apply(
+                    network,
+                    ownedInput.ownedEdgeResults(),
+                    ownedInput.nodeElevations(),
+                    frozenConfig,
+                    frozenCoords,
+                    pureRoadGenerator::estimateCanvasUnitsPerBlock,
+                    ownedInput.generationTerrain(),
+                    pureRoadGenerator::getBlockIdFromMaterial,
+                    undoPlaceholderResolver,
+                    ownedInput.ownedJunctionResults(),
+                    Set.of(nodeId));
+                shellProcessed++;
+                if (progressCounter != null) {
+                    progressCounter.set(shellProcessed);
+                }
+            }
+            shellNanos = System.nanoTime() - shellT0;
+
+            // 第二阶段（BJG05）：全网全部路口 Tunnel Connectivity
+            long connT0 = System.nanoTime();
+            for (String nodeId : ownedInput.orderedJunctionNodeIds()) {
+                cancel.throwIfCancelled();
+                if (nodeId == null) {
+                    continue;
+                }
+                TunnelJunctionConnectivityPass.apply(
+                    network,
+                    ownedInput.ownedEdgeResults(),
+                    ownedInput.nodeElevations(),
+                    frozenConfig,
+                    frozenCoords,
+                    pureRoadGenerator::estimateCanvasUnitsPerBlock,
+                    undoPlaceholderResolver,
+                    ownedInput.ownedJunctionReports(),
+                    ownedInput.generationTerrain(),
+                    Set.of(nodeId),
+                    ownedInput.ownedJunctionResults());
+                connProcessed++;
+                if (progressCounter != null) {
+                    progressCounter.set(shellProcessed + connProcessed);
+                }
+            }
+            connectivityNanos = System.nanoTime() - connT0;
+        }
+        long totalElapsed = System.nanoTime() - totalStarted;
+        return new PreparedConnectivityResult(
+            shellProcessed, connProcessed, shellNanos, connectivityNanos, totalElapsed);
+    }
+
+    /**
+     * Phase 2.6.4.2B.4.3 (B43-07): 在客户端控制线程恢复所有权并标记 {@code tunnelConnectivityApplied}，
+     * 避免后续 Aggregation 阶段重复执行 Shell/Connectivity。
+     */
+    public void applyPreparedConnectivityToSession(
+            RoadNetworkPreviewSession session,
+            PreparedConnectivityResult preparedConnectivity) {
+        if (session == null || !session.isValid() || preparedConnectivity == null) {
+            return;
+        }
+        session.recordTunnelConnectivityNanos(preparedConnectivity.totalNanos());
+        session.markTunnelConnectivityAppliedFromBackground();
+    }
+
     /** @return 本帧处理的边数 */
     public int tickPreviewSessionEdges(RoadNetworkPreviewSession session, int maxEdges) {
         return tickPreviewSessionEdges(session, maxEdges, Long.MAX_VALUE);
@@ -2234,6 +2421,8 @@ public class RoadNetworkGenerator {
         }
         // 圆角弧形侧墙/顶衬须在连通清障之前写入，避免只剩挖空而无壳。
         // 路口已生成时传入 elevationField，顶衬与圆角铺装共用同一路面基准。
+        // BJG04: 经审计 TunnelJunctionShellPass 仅使用 previousBlockResolver 填充撤销占位字段，
+        // 显式走 getPreviewUndoPlaceholderBlockIdAt（真实世界路径默认委托 getBlockIdAt，0-diff）。
         TunnelJunctionShellPass.apply(
             session.generationNetwork(),
             session.networkResult().getEdgeResults(),
@@ -2243,9 +2432,10 @@ public class RoadNetworkGenerator {
             roadGenerator::estimateCanvasUnitsPerBlock,
             session.terrain(),
             roadGenerator::getBlockIdFromMaterial,
-            roadGenerator.projectionHandler()::getBlockIdAt,
+            roadGenerator.projectionHandler()::getPreviewUndoPlaceholderBlockIdAt,
             session.networkResult().getJunctionResults(),
             onlyNodeIds);
+        session.recordMainThreadTunnelShellInvocation();
     }
 
     private void applyTunnelJunctionConnectivityForNodes(
@@ -2254,6 +2444,8 @@ public class RoadNetworkGenerator {
         if (session == null || !session.isPrepared()) {
             return;
         }
+        // BJG04: 经审计 TunnelJunctionConnectivityPass 仅使用 previousBlockResolver 填充撤销占位字段，
+        // 显式走 getPreviewUndoPlaceholderBlockIdAt。
         TunnelJunctionConnectivityPass.apply(
             session.generationNetwork(),
             session.networkResult().getEdgeResults(),
@@ -2261,11 +2453,12 @@ public class RoadNetworkGenerator {
             roadGenerator.getConfig(),
             roadGenerator.coordinateTransformer(),
             roadGenerator::estimateCanvasUnitsPerBlock,
-            roadGenerator.projectionHandler()::getBlockIdAt,
+            roadGenerator.projectionHandler()::getPreviewUndoPlaceholderBlockIdAt,
             session.networkResult().junctionReports,
             session.terrain(),
             onlyNodeIds,
             session.networkResult().getJunctionResults());
+        session.recordMainThreadTunnelConnectivityInvocation();
     }
 
     /**

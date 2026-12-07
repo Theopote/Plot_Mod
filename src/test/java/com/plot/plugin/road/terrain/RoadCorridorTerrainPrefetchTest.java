@@ -8,6 +8,7 @@ import com.plot.plugin.road.model.RoadNetwork;
 import com.plot.plugin.road.model.RoadNode;
 import net.minecraft.util.math.BlockPos;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -21,6 +22,11 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RoadCorridorTerrainPrefetchTest {
+
+    @BeforeEach
+    void setUp() {
+        RoadCorridorTerrainPrefetch.clear();
+    }
 
     @AfterEach
     void tearDown() {

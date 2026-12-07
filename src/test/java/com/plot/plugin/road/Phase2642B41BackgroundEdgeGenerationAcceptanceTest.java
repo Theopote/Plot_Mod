@@ -75,6 +75,8 @@ class Phase2642B41BackgroundEdgeGenerationAcceptanceTest {
             manager = null;
         }
         RoadCorridorTerrainPrefetch.clearInflightPreviewConstructionChunks();
+        RoadCorridorTerrainPrefetch.clearPreviewConstructionChunks();
+        RoadCorridorTerrainPrefetch.clearInflightPreviewConstructionChunks();
     }
 
     // =========================================================================
