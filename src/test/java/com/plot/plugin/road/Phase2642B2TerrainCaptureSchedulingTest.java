@@ -215,6 +215,12 @@ class Phase2642B2TerrainCaptureSchedulingTest {
         assertTrue(seq2 > seq1);
         c4.cancelCurrent("user-stop");
         assertEquals(Stage.CANCELLED, c4.stage());
+        // BEP03: 等待后台 Worker 实际退出并释放计划临时内存后，预算才真正归零
+        long c4Deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (!c4.isBudgetReleased() && System.nanoTime() < c4Deadline) {
+            LockSupport.parkNanos(200_000L);
+        }
+        assertTrue(c4.isBudgetReleased(), "BEP03: Cancelled capture must release budget after worker exits");
         assertEquals(0L, c4.activeBudgetSessionOrNull().currentEstimatedBytes());
 
         // E. 超硬预算 -> BUDGET_EXCEEDED + 最小用户反馈文案

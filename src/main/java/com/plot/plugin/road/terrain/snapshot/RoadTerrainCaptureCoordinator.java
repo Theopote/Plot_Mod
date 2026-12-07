@@ -812,14 +812,9 @@ public final class RoadTerrainCaptureCoordinator {
         boolean accepted = executor.submitLatest(
             c.requestSeq,
             c.cancellationToken,
-            tok -> {
-                try {
-                    return task.apply(tok);
-                } finally {
-                    onWorkerTaskExited(c);
-                }
-            },
-            delivery);
+            task,
+            delivery,
+            () -> onWorkerTaskExited(c));
         if (!accepted) {
             onWorkerTaskExited(c);
         }

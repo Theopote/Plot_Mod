@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -55,17 +56,31 @@ public final class RoadPreviewAsyncExecutor {
         final RoadPreviewCancellationToken token;
         final Function<RoadPreviewCancellationToken, T> work;
         final Consumer<CompletedTask<T>> mainThreadCallback;
+        final Runnable onTerminalCleanup;
+        private final AtomicBoolean cleanupInvoked = new AtomicBoolean(false);
 
         SlotTask(
                 long requestSeq,
                 RoadPreviewCancellationToken token,
                 Function<RoadPreviewCancellationToken, T> work,
-                Consumer<CompletedTask<T>> mainThreadCallback) {
+                Consumer<CompletedTask<T>> mainThreadCallback,
+                Runnable onTerminalCleanup) {
             this.requestSeq = requestSeq;
             this.submittedAtNanos = System.nanoTime();
             this.token = token;
             this.work = work;
             this.mainThreadCallback = mainThreadCallback;
+            this.onTerminalCleanup = onTerminalCleanup;
+        }
+
+        void runCleanupOnce() {
+            if (onTerminalCleanup != null && cleanupInvoked.compareAndSet(false, true)) {
+                try {
+                    onTerminalCleanup.run();
+                } catch (Throwable t) {
+                    LOGGER.warn("后台预览子任务终端清理回调异常 requestSeq={}", requestSeq, t);
+                }
+            }
         }
     }
 
@@ -106,8 +121,22 @@ public final class RoadPreviewAsyncExecutor {
             RoadPreviewCancellationToken token,
             Function<RoadPreviewCancellationToken, T> work,
             Consumer<CompletedTask<T>> mainThreadCallback) {
+        return submitLatest(requestSeq, token, work, mainThreadCallback, null);
+    }
+
+    /**
+     * BEP03: 带终端清理回调的提交重载。凡本方法返回 {@code true} 接受的任务，无论是在待办槽被替换/取消/丢弃，
+     * 还是由 Worker 线程执行完毕/取消/异常退出，都保证在锁外恰好执行一次 {@code onTerminalCleanup}。
+     */
+    public <T> boolean submitLatest(
+            long requestSeq,
+            RoadPreviewCancellationToken token,
+            Function<RoadPreviewCancellationToken, T> work,
+            Consumer<CompletedTask<T>> mainThreadCallback,
+            Runnable onTerminalCleanup) {
         Objects.requireNonNull(token, "token");
         Objects.requireNonNull(work, "work");
+        SlotTask<?> supersededPending = null;
         synchronized (stateLock) {
             if (shutdown || token.isCancelled()) {
                 token.cancel("executor-shutdown-or-cancelled");
@@ -121,9 +150,10 @@ public final class RoadPreviewAsyncExecutor {
                 return false;
             }
             latestAcceptedSeq = requestSeq;
-            SlotTask<T> next = new SlotTask<>(requestSeq, token, work, mainThreadCallback);
+            SlotTask<T> next = new SlotTask<>(requestSeq, token, work, mainThreadCallback, onTerminalCleanup);
             if (pendingSlot != null) {
                 pendingSlot.token.cancel("superseded-by-" + requestSeq);
+                supersededPending = pendingSlot;
                 supersededCount++;
             }
             pendingSlot = next;
@@ -136,14 +166,18 @@ public final class RoadPreviewAsyncExecutor {
             }
             ensureWorkerStartedLocked();
             stateLock.notifyAll();
-            return true;
         }
+        if (supersededPending != null) {
+            supersededPending.runCleanupOnce();
+        }
+        return true;
     }
 
     /**
      * APB04 / APB07: 原子取消当前待办与在途任务，并清空待交付槽位。
      */
     public void cancelAll(String reason) {
+        SlotTask<?> cancelledPending = null;
         synchronized (stateLock) {
             long cancelWatermark = seqGenerator.incrementAndGet();
             if (cancelWatermark > latestAcceptedSeq) {
@@ -152,6 +186,7 @@ public final class RoadPreviewAsyncExecutor {
             String msg = reason != null ? reason : "cancelled-" + cancelWatermark;
             if (pendingSlot != null) {
                 pendingSlot.token.cancel(msg);
+                cancelledPending = pendingSlot;
                 pendingSlot = null;
             }
             if (activeSlot != null) {
@@ -162,6 +197,9 @@ public final class RoadPreviewAsyncExecutor {
                 latestDelivery = null;
                 staleDroppedCount++;
             }
+        }
+        if (cancelledPending != null) {
+            cancelledPending.runCleanupOnce();
         }
     }
 
@@ -224,6 +262,7 @@ public final class RoadPreviewAsyncExecutor {
     }
 
     public void shutdown() {
+        SlotTask<?> cancelledPending = null;
         synchronized (stateLock) {
             if (shutdown) {
                 return;
@@ -235,6 +274,7 @@ public final class RoadPreviewAsyncExecutor {
             }
             if (pendingSlot != null) {
                 pendingSlot.token.cancel("executor-shutdown");
+                cancelledPending = pendingSlot;
                 pendingSlot = null;
             }
             if (activeSlot != null) {
@@ -246,6 +286,9 @@ public final class RoadPreviewAsyncExecutor {
                 staleDroppedCount++;
             }
             stateLock.notifyAll();
+        }
+        if (cancelledPending != null) {
+            cancelledPending.runCleanupOnce();
         }
     }
 
@@ -273,8 +316,9 @@ public final class RoadPreviewAsyncExecutor {
      * APB07: 在 stateLock 内原子完成 pendingSlot -> activeSlot 所有权转移，并重检 shutdown / requestSeq / cancel。
      */
     private SlotTask<?> claimNextTaskAtomically() {
-        synchronized (stateLock) {
-            while (true) {
+        while (true) {
+            SlotTask<?> droppedCandidate = null;
+            synchronized (stateLock) {
                 if (shutdown) {
                     return null;
                 }
@@ -292,75 +336,86 @@ public final class RoadPreviewAsyncExecutor {
                 pendingSlot = null;
                 if (candidate.token.isCancelled() || candidate.requestSeq < latestAcceptedSeq) {
                     staleDroppedCount++;
-                    continue;
+                    droppedCandidate = candidate;
+                } else {
+                    activeSlot = candidate;
+                    return candidate;
                 }
-                activeSlot = candidate;
-                return candidate;
+            }
+            if (droppedCandidate != null) {
+                droppedCandidate.runCleanupOnce();
             }
         }
     }
 
     private <T> void executeClaimedTask(SlotTask<T> task) {
-        long startNanos = System.nanoTime();
-        long queueNanos = Math.max(0L, startNanos - task.submittedAtNanos);
-        T result = null;
-        Throwable failure = null;
-        boolean cancelled = false;
         try {
-            task.token.throwIfCancelled();
-            result = task.work.apply(task.token);
-            if (task.token.isCancelled()) {
+            long startNanos = System.nanoTime();
+            long queueNanos = Math.max(0L, startNanos - task.submittedAtNanos);
+            T result = null;
+            Throwable failure = null;
+            boolean cancelled = false;
+            try {
+                task.token.throwIfCancelled();
+                result = task.work.apply(task.token);
+                if (task.token.isCancelled()) {
+                    cancelled = true;
+                    result = null;
+                }
+            } catch (CancellationException ce) {
                 cancelled = true;
                 result = null;
+            } catch (Throwable t) {
+                if (task.token.isCancelled()) {
+                    cancelled = true;
+                } else {
+                    failure = t;
+                    LOGGER.warn("后台预览子任务失败 requestSeq={}", task.requestSeq, t);
+                }
+            } finally {
+                // BEP03: 在发布 latestDelivery 给主线程之前先触发终端清理，确保交付回调执行时 inflightWorkerTasks 已归零
+                task.runCleanupOnce();
             }
-        } catch (CancellationException ce) {
-            cancelled = true;
-            result = null;
-        } catch (Throwable t) {
-            if (task.token.isCancelled()) {
-                cancelled = true;
-            } else {
-                failure = t;
-                LOGGER.warn("后台预览子任务失败 requestSeq={}", task.requestSeq, t);
-            }
-        }
-        long finishedNanos = System.nanoTime();
-        long computeNanos = finishedNanos - startNanos;
+            long finishedNanos = System.nanoTime();
+            long computeNanos = finishedNanos - startNanos;
 
-        // APB07: 在同一 stateLock 临界区内原子完成 activeSlot 清空 -> latestDelivery 写入，消除错误空闲空窗
-        synchronized (stateLock) {
-            if (activeSlot == task) {
-                activeSlot = null;
-            }
-            if (cancelled || task.token.isCancelled()) {
-                long cancelAt = task.token.cancelledAtNanos();
-                if (cancelAt > 0L) {
-                    lastWorkerStopLatencyNanos = Math.max(0L, finishedNanos - cancelAt);
+            // APB07: 在同一 stateLock 临界区内原子完成 activeSlot 清空 -> latestDelivery 写入，消除错误空闲空窗
+            synchronized (stateLock) {
+                if (activeSlot == task) {
+                    activeSlot = null;
                 }
-                staleDroppedCount++;
-                return;
-            }
-            if (shutdown || task.requestSeq < latestAcceptedSeq) {
-                staleDroppedCount++;
-                return;
-            }
-            if (task.mainThreadCallback != null) {
-                CompletedTask<T> completed = new CompletedTask<>(
-                    task.requestSeq, task.token, result, failure, false, queueNanos, computeNanos);
-                DeliverySlot nextDelivery = new DeliverySlot(task.requestSeq, task.token, () -> {
-                    synchronized (stateLock) {
-                        if (shutdown || completed.requestSeq() < latestAcceptedSeq || completed.token().isCancelled()) {
-                            staleDroppedCount++;
-                            return;
-                        }
+                if (cancelled || task.token.isCancelled()) {
+                    long cancelAt = task.token.cancelledAtNanos();
+                    if (cancelAt > 0L) {
+                        lastWorkerStopLatencyNanos = Math.max(0L, finishedNanos - cancelAt);
                     }
-                    task.mainThreadCallback.accept(completed);
-                });
-                if (latestDelivery != null) {
                     staleDroppedCount++;
+                    return;
                 }
-                latestDelivery = nextDelivery;
+                if (shutdown || task.requestSeq < latestAcceptedSeq) {
+                    staleDroppedCount++;
+                    return;
+                }
+                if (task.mainThreadCallback != null) {
+                    CompletedTask<T> completed = new CompletedTask<>(
+                        task.requestSeq, task.token, result, failure, false, queueNanos, computeNanos);
+                    DeliverySlot nextDelivery = new DeliverySlot(task.requestSeq, task.token, () -> {
+                        synchronized (stateLock) {
+                            if (shutdown || completed.requestSeq() < latestAcceptedSeq || completed.token().isCancelled()) {
+                                staleDroppedCount++;
+                                return;
+                            }
+                        }
+                        task.mainThreadCallback.accept(completed);
+                    });
+                    if (latestDelivery != null) {
+                        staleDroppedCount++;
+                    }
+                    latestDelivery = nextDelivery;
+                }
             }
+        } finally {
+            task.runCleanupOnce();
         }
     }
 

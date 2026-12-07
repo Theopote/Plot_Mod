@@ -344,6 +344,7 @@ class Phase2642B3BackgroundElevationAcceptanceTest {
         assertEquals(RoadNetworkPreviewJob.Phase.CANCELLED, job.phase());
         assertNull(job.captureCoordinator().activeColumnJobOrNull(), "TSC02: l1Job must be released on cancel");
         assertNull(job.captureCoordinator().activeVolumeJobOrNull(), "TSC02: l2Job must be released on cancel");
+        awaitBudgetReleased(job.captureCoordinator());
         assertEquals(0L, job.captureCoordinator().currentLiveBudgetBytes(),
             "TSC02: Budget must return to 0 on cancel");
         assertNotNull(job.captureCoordinator().lastDiagnosticsSnapshot());
@@ -360,6 +361,7 @@ class Phase2642B3BackgroundElevationAcceptanceTest {
         manager.tickPreviewJob();
         assertEquals(RoadNetworkPreviewJob.Phase.CANCELLED, job2.phase(),
             "Terrain epoch bump must invalidate inflight preview job");
+        awaitBudgetReleased(job2.captureCoordinator());
         assertEquals(0L, job2.captureCoordinator().currentLiveBudgetBytes(),
             "TSC02: Budget must return to 0 on terrain invalidation");
     }
@@ -416,18 +418,22 @@ class Phase2642B3BackgroundElevationAcceptanceTest {
         String projFp = RoadTerrainSnapshotIdentity.projectionFingerprintOf(coords);
         ProductionContext ctx = new ProductionContext("b3-adaptive", "minecraft:overworld", 1L, projFp);
 
-        // 1. 固定每步上限 512 列（非自适应）
+        // 使用确定性虚拟时钟，避免 CI CPU 负载 / JaCoCo 插桩干扰时间预算判定
+        AtomicLong fixedClock = new AtomicLong(1_000_000L);
         RoadTerrainCaptureCoordinator fixedCoord = new RoadTerrainCaptureCoordinator(
-            executor, RoadTerrainMemoryBudget.DEFAULT, StepBudgetConfig.DEFAULT, System::nanoTime);
+            executor, RoadTerrainMemoryBudget.DEFAULT, StepBudgetConfig.DEFAULT,
+            () -> fixedClock.addAndGet(500L));
         fixedCoord.startCapture(net, cfg, coords, () -> ctx, null, false);
         int fixedTicks = driveCoordinatorToStageCountingCaptureTicks(fixedCoord, Stage.COLUMN_READY, terrain);
         fixedCoord.releaseCompletedSession();
 
-        // 2. B3-06 自适应步长（同 3ms 时间预算，允许动态提升至 4096 列/步）
+        // B3-06 自适应步长（同 3ms 虚拟时间预算，允许动态提升至 4096 列/步）
+        AtomicLong adaptiveClock = new AtomicLong(1_000_000L);
         RoadPreviewRequest req = RoadPreviewRequest.capture(
             executor.nextRequestSeq(), net, cfg, coords, "proj-adapt", 1L, "b3-adaptive", 1L, 0L, false);
         RoadTerrainCaptureCoordinator adaptiveCoord = new RoadTerrainCaptureCoordinator(
-            executor, RoadTerrainMemoryBudget.DEFAULT, StepBudgetConfig.DEFAULT, System::nanoTime);
+            executor, RoadTerrainMemoryBudget.DEFAULT, StepBudgetConfig.DEFAULT,
+            () -> adaptiveClock.addAndGet(500L));
         adaptiveCoord.startCaptureForRequest(req, net, () -> ctx, () -> true);
         int adaptiveTicks = driveCoordinatorToStageCountingCaptureTicks(adaptiveCoord, Stage.COLUMN_READY, terrain);
         adaptiveCoord.releaseCompletedSession();
@@ -435,6 +441,15 @@ class Phase2642B3BackgroundElevationAcceptanceTest {
         assertTrue(adaptiveTicks < fixedTicks,
             "B3-06: Adaptive step budget should require fewer capture ticks ("
                 + adaptiveTicks + ") than fixed 512 cap (" + fixedTicks + ")");
+    }
+
+    private static void awaitBudgetReleased(RoadTerrainCaptureCoordinator coord) {
+        if (coord == null) return;
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (!coord.isBudgetReleased() && System.nanoTime() < deadline) {
+            LockSupport.parkNanos(200_000L);
+        }
+        assertTrue(coord.isBudgetReleased(), "BEP03: Worker must exit and release capture budget");
     }
 
     // =========================================================================
