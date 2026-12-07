@@ -137,12 +137,13 @@ class Phase2642B41BackgroundEdgeGenerationAcceptanceTest {
             List.of(HorizontalAlignmentElement.circularArc(60.0, 60.0, TurnDirection.LEFT)));
         List<Vec2d> trueSamples = com.plot.plugin.road.alignment.HorizontalAlignmentGeometry.sample(ha, 10.0);
         Vec2d arcEnd = trueSamples.getLast();
-        // 构造起点/终点一致但中段向内偏移的旧折线，使 DerivedCenterlineSynchronizer 在准备期产生显著几何修正
-        List<Vec2d> stalePolyline = new ArrayList<>();
-        stalePolyline.add(new Vec2d(0, 0));
-        stalePolyline.add(new Vec2d(arcEnd.x * 0.33, arcEnd.y * 0.33));
-        stalePolyline.add(new Vec2d(arcEnd.x * 0.67, arcEnd.y * 0.67));
-        stalePolyline.add(arcEnd);
+        // 构造与圆弧总长一致（60.0）且角度平缓的反向偏移旧折线，保证通过预检并触发 DerivedCenterlineSynchronizer 显著几何修正
+        double chord = Math.hypot(arcEnd.x, arcEnd.y);
+        double h = Math.sqrt(Math.max(1.0, 30.0 * 30.0 - (chord * 0.5) * (chord * 0.5)));
+        double nx = -arcEnd.y / chord;
+        double ny = arcEnd.x / chord;
+        Vec2d oppositeMid = new Vec2d(arcEnd.x * 0.5 - nx * h, arcEnd.y * 0.5 - ny * h);
+        List<Vec2d> stalePolyline = List.of(new Vec2d(0, 0), oppositeMid, arcEnd);
         RoadNetwork net = new RoadNetwork();
         Road road = net.createRoad("curved-ha-road");
         RoadNode n0 = net.createNode(new Vec2d(0, 0));
@@ -418,10 +419,8 @@ class Phase2642B41BackgroundEdgeGenerationAcceptanceTest {
 
             @Override
             public int sampleSurfaceY(Vec2d p) {
-                Vec2d w = coords.canvasToMinecraftWorld(p);
-                int wx = (int) Math.floor(w.x);
-                int wz = (int) Math.floor(w.y);
-                return surfaceAtWorld(wx, wz);
+                var col = com.plot.core.geometry.WorldCoordinateUtils.canvasToBlockXZ(p, coords);
+                return surfaceAtWorld(col.getX(), col.getZ());
             }
 
             @Override public boolean isChunkLoaded(int x, int z) { return true; }
