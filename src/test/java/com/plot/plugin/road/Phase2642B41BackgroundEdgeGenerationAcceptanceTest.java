@@ -325,7 +325,7 @@ class Phase2642B41BackgroundEdgeGenerationAcceptanceTest {
         var preflight = RoadNetworkEngineeringValidator.analyzePreGeneration(
             sourceNet, com.plot.plugin.road.validation.RoadElevationBoundsResolver.resolveClientWorld(coords));
         assertTrue(manager.startNetworkPreview(sourceNet.snapshot(), false),
-            label + ": start failed (preflight=" + preflight.messages() + ")");
+            label + ": start failed (preflight=" + preflight + ")");
         RoadNetworkPreviewJob job = manager.activePreviewJobForTest();
         assertNotNull(job);
         drivePreviewManagerToTerminal(manager, job, 20);
