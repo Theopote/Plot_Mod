@@ -181,7 +181,7 @@ public final class RoadTerrainCapturePlan {
             return CaptureOutcome.complete(empty, 256L, session.currentBudgetStatus(), true);
         }
 
-        double slopeMaxRun = (config != null && config.isIncludeSlopeBatter())
+        double globalSlopeMaxRun = (config != null && config.isIncludeSlopeBatter())
             ? Math.max(0.0, config.getSlopeBatterMaxRunBlocks())
             : 0.0;
         LinkedHashSet<Long> columns = new LinkedHashSet<>();
@@ -202,9 +202,10 @@ public final class RoadTerrainCapturePlan {
                     continue;
                 }
                 BlockPos bp = WorldCoordinateUtils.canvasToBlockXZ(node.getPosition(), frozenCoordinates);
+                double nodeSlopeRun = computeMaxNodeSlopeRun(network, node, config, globalSlopeMaxRun);
                 double nodeRadius = Math.max(
                     node.getEffectivePlazaRadius(4.0),
-                    node.getEffectiveCornerRadius(0.0)) + slopeMaxRun + STRUCTURE_HORIZONTAL_MARGIN_BLOCKS;
+                    node.getEffectiveCornerRadius(0.0)) + nodeSlopeRun + STRUCTURE_HORIZONTAL_MARGIN_BLOCKS;
                 int r = Math.max(2, (int) Math.ceil(nodeRadius));
                 if (!rasterizeDiskBudgeted(columns, tiles, bounds, bp.getX(), bp.getZ(), r, session, cancel, opCounter)) {
                     long peak = session.peakEstimatedBytes();
@@ -234,8 +235,9 @@ public final class RoadTerrainCapturePlan {
                     continue;
                 }
                 double maxHalfWidth = computeMaxEdgeHalfWidth(network, edge, config);
+                double edgeSlopeRun = computeMaxEdgeSlopeRun(network, edge, config, globalSlopeMaxRun);
                 int corridorRadius = Math.max(2, (int) Math.ceil(
-                    maxHalfWidth + slopeMaxRun + STRUCTURE_HORIZONTAL_MARGIN_BLOCKS));
+                    maxHalfWidth + edgeSlopeRun + STRUCTURE_HORIZONTAL_MARGIN_BLOCKS));
                 BlockPos prev = null;
                 for (Vec2d pt : path) {
                     if (pt == null) {
@@ -372,7 +374,7 @@ public final class RoadTerrainCapturePlan {
         int worldBottomY = columnSnapshot != null ? columnSnapshot.worldBottomY() : -64;
         int worldTopExclusiveY = columnSnapshot != null ? columnSnapshot.worldTopExclusiveY() : 320;
 
-        double slopeMaxRun = (config != null && config.isIncludeSlopeBatter())
+        double globalSlopeMaxRun = (config != null && config.isIncludeSlopeBatter())
             ? Math.max(0.0, config.getSlopeBatterMaxRunBlocks())
             : 0.0;
         int aboveDeckMargin = computeAboveDeckMargin(config);
@@ -403,9 +405,10 @@ public final class RoadTerrainCapturePlan {
                     nodeAboveMargin = Math.max(nodeAboveMargin,
                         JUNCTION_DECORATION_CLEARANCE_ABOVE_GROUND + (int) Math.ceil(clearance) + 6);
                 }
+                double nodeSlopeRun = computeMaxNodeSlopeRun(network, node, config, globalSlopeMaxRun);
                 double nodeRadius = Math.max(
                     node.getEffectivePlazaRadius(4.0),
-                    node.getEffectiveCornerRadius(0.0)) + slopeMaxRun + STRUCTURE_HORIZONTAL_MARGIN_BLOCKS;
+                    node.getEffectiveCornerRadius(0.0)) + nodeSlopeRun + STRUCTURE_HORIZONTAL_MARGIN_BLOCKS;
                 int r = Math.max(2, (int) Math.ceil(nodeRadius));
                 if (!expandDiskYRangeBudgeted(yRangeByColumn, sections, xzBounds, bp.getX(), bp.getZ(), r,
                         nodeY, nodeY, belowDeckMargin, nodeAboveMargin, columnSnapshot, worldBottomY, worldTopExclusiveY,
@@ -455,8 +458,9 @@ public final class RoadTerrainCapturePlan {
                 }
 
                 double maxHalfWidth = computeMaxEdgeHalfWidth(network, edge, config);
+                double edgeSlopeRun = computeMaxEdgeSlopeRun(network, edge, config, globalSlopeMaxRun);
                 int corridorRadius = Math.max(2, (int) Math.ceil(
-                    maxHalfWidth + slopeMaxRun + STRUCTURE_HORIZONTAL_MARGIN_BLOCKS));
+                    maxHalfWidth + edgeSlopeRun + STRUCTURE_HORIZONTAL_MARGIN_BLOCKS));
                 int n = path.size();
                 BlockPos prev = null;
                 int prevMinRefY = startY;
@@ -661,6 +665,46 @@ public final class RoadTerrainCapturePlan {
             }
         }
         return maxHalf;
+    }
+
+    /** 合并单条道路横断面覆盖与变截面站点的最大边坡放坡水平延伸（含 +2 格边界探针余量）。 */
+    private static double computeMaxEdgeSlopeRun(
+            RoadNetwork network, RoadEdge edge, RoadSystemConfig config, double fallbackGlobalRun) {
+        double maxRun = fallbackGlobalRun;
+        if (config != null && edge != null) {
+            var resolved = RoadModelUtils.resolveCrossSection(network, edge, config);
+            if (resolved.includeSlopeBatter) {
+                maxRun = Math.max(maxRun, resolved.slopeBatterMaxRunBlocks);
+            }
+            Road road = network.getRoadForEdge(edge);
+            if (road != null && road.getVariableCrossSections() != null
+                    && !road.getVariableCrossSections().isEmpty()) {
+                for (var stationSection : road.getVariableCrossSections().getStations()) {
+                    if (stationSection != null && stationSection.getCrossSection() != null) {
+                        var stationResolved = stationSection.getCrossSection().resolve(config);
+                        if (stationResolved.includeSlopeBatter) {
+                            maxRun = Math.max(maxRun, stationResolved.slopeBatterMaxRunBlocks);
+                        }
+                    }
+                }
+            }
+        }
+        return maxRun > 0.0 ? maxRun + 2.0 : 0.0;
+    }
+
+    private static double computeMaxNodeSlopeRun(
+            RoadNetwork network, RoadNode node, RoadSystemConfig config, double fallbackGlobalRun) {
+        double maxRun = fallbackGlobalRun > 0.0 ? fallbackGlobalRun + 2.0 : 0.0;
+        if (network == null || node == null) {
+            return maxRun;
+        }
+        for (String edgeId : node.getConnectedEdgeIds()) {
+            RoadEdge edge = network.getEdge(edgeId);
+            if (edge != null) {
+                maxRun = Math.max(maxRun, computeMaxEdgeSlopeRun(network, edge, config, fallbackGlobalRun));
+            }
+        }
+        return maxRun;
     }
 
     private static boolean rasterizeDiskBudgeted(
