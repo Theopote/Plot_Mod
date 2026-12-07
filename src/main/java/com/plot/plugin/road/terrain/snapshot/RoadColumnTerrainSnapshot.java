@@ -357,6 +357,7 @@ public final class RoadColumnTerrainSnapshot {
 
     static final class AffineInverse {
         private final boolean identity;
+        private final com.plot.api.world.WorldProjectionSnapshot exactProjection;
         private final double oX;
         private final double oZ;
         private final double inv00;
@@ -366,9 +367,11 @@ public final class RoadColumnTerrainSnapshot {
 
         private AffineInverse(
                 boolean identity,
+                com.plot.api.world.WorldProjectionSnapshot exactProjection,
                 double oX, double oZ,
                 double inv00, double inv01, double inv10, double inv11) {
             this.identity = identity;
+            this.exactProjection = exactProjection;
             this.oX = oX;
             this.oZ = oZ;
             this.inv00 = inv00;
@@ -379,28 +382,36 @@ public final class RoadColumnTerrainSnapshot {
 
         static AffineInverse of(ICoordinateService coordinates) {
             if (coordinates == null) {
-                return new AffineInverse(true, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0);
+                return new AffineInverse(true, null, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0);
             }
+            var captured = coordinates.captureProjection();
+            if (captured != null && captured.isValid()) {
+                return new AffineInverse(false, captured, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0);
+            }
+            double step = 1000.0;
             Vec2d o = coordinates.canvasToMinecraftWorld(new Vec2d(0.0, 0.0));
-            Vec2d ux = coordinates.canvasToMinecraftWorld(new Vec2d(1.0, 0.0));
-            Vec2d uz = coordinates.canvasToMinecraftWorld(new Vec2d(0.0, 1.0));
+            Vec2d ux = coordinates.canvasToMinecraftWorld(new Vec2d(step, 0.0));
+            Vec2d uz = coordinates.canvasToMinecraftWorld(new Vec2d(0.0, step));
             if (o == null || ux == null || uz == null) {
-                return new AffineInverse(true, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0);
+                return new AffineInverse(true, null, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0);
             }
-            double a = ux.x - o.x;
-            double b = uz.x - o.x;
-            double c = ux.y - o.y;
-            double d = uz.y - o.y;
+            double a = (ux.x - o.x) / step;
+            double b = (uz.x - o.x) / step;
+            double c = (ux.y - o.y) / step;
+            double d = (uz.y - o.y) / step;
             double det = a * d - b * c;
             if (!Double.isFinite(det) || Math.abs(det) < 1e-12) {
-                return new AffineInverse(true, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0);
+                return new AffineInverse(true, null, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0);
             }
             return new AffineInverse(
-                false, o.x, o.y,
+                false, null, o.x, o.y,
                 d / det, -b / det, -c / det, a / det);
         }
 
         Vec2d worldColumnToCanvas(int worldX, int worldZ) {
+            if (exactProjection != null) {
+                return exactProjection.toCanvas(new Vec2d(worldX, worldZ));
+            }
             if (identity) {
                 return new Vec2d(worldX, worldZ);
             }

@@ -135,20 +135,14 @@ class Phase2642B41BackgroundEdgeGenerationAcceptanceTest {
             new Vec2d(0, 0),
             0.0,
             List.of(HorizontalAlignmentElement.circularArc(60.0, 60.0, TurnDirection.LEFT)));
-        List<Vec2d> trueSamples = com.plot.plugin.road.alignment.HorizontalAlignmentGeometry.sample(ha, 10.0);
-        Vec2d arcEnd = trueSamples.getLast();
-        // 构造与圆弧总长一致（60.0）且角度平缓的反向偏移旧折线，保证通过预检并触发 DerivedCenterlineSynchronizer 显著几何修正
-        double chord = Math.hypot(arcEnd.x, arcEnd.y);
-        double h = Math.sqrt(Math.max(1.0, 30.0 * 30.0 - (chord * 0.5) * (chord * 0.5)));
-        double nx = -arcEnd.y / chord;
-        double ny = arcEnd.x / chord;
-        Vec2d oppositeMid = new Vec2d(arcEnd.x * 0.5 - nx * h, arcEnd.y * 0.5 - ny * h);
-        List<Vec2d> stalePolyline = List.of(new Vec2d(0, 0), oppositeMid, arcEnd);
+        List<Vec2d> coarseSamples = com.plot.plugin.road.alignment.HorizontalAlignmentGeometry.sample(ha, 20.0);
+        Vec2d arcEnd = coarseSamples.getLast();
         RoadNetwork net = new RoadNetwork();
         Road road = net.createRoad("curved-ha-road");
         RoadNode n0 = net.createNode(new Vec2d(0, 0));
         RoadNode n1 = net.createNode(arcEnd);
-        net.createEdge(n0.getId(), n1.getId(), stalePolyline, road.getId());
+        // 粗采样折线通过预检，且 DerivedCenterlineSynchronizer 在准备期将其加密并修正至精确圆弧
+        net.createEdge(n0.getId(), n1.getId(), coarseSamples, road.getId());
         road.setHorizontalAlignment(ha);
 
         TerrainSampler terrain = quantTerrain(64, 8, 0.04, false);

@@ -128,3 +128,52 @@ Phase 2.6.4.2B.3 将在本次分帧采集与 `COLUMN_READY` 门禁之上，正�
 
 - 本阶段保持 `Edges`、`Junctions`、`Connectivity` 继续在主线程按帧执行，且新快照生产路径增量缓存继续默认关闭（`incrementalCacheOptIn = false`）。
 - Phase 2.6.4.2B.4 将基于本阶段已验证通过的 `GENERATION_READY` 不可变两级快照与 `PreparedElevationResult`，把 `Edges` / `Junctions` / `Connectivity` 安全迁入后台 Worker 线程。
+
+
+---
+
+## Phase 2.6.4.2B.4.1 — 单条道路边后台生成与生产预览生命周期收尾
+
+### 1. BEP01–BEP05 收口摘要
+
+- **BEP01（统一实际生成路网与几何基准）**：
+  - 将不依赖地形的几何同步（`synchronizeGenerationGeometryPure`：权威纵断面判定 + 非权威剖面剥离 + `DerivedCenterlineSynchronizer.synchronizeAll`）提前至 `preparePreviewTopologyPure` 末尾执行，保证 **L1 规划** 已使用同步后的真实中心线；
+  - `RoadTerrainCaptureCoordinator.beginVolumeStage(PreparedElevationResult)` 同时接收权威 `synchronizedGenerationNetwork` 与 `nodeElevations`，保证 **L1 采集、标高求解、L2 采集与道路边生成四者共享同一权威几何基准**；
+  - 同步修复 `RoadColumnTerrainSnapshot.AffineInverse` 在非单位投影下 1-unit 有限差分受 `WorldProjectionSnapshot.toWorld` 两位小数舍入漂移的问题，改为直接调用精确 `WorldProjectionSnapshot.toCanvas(...)`。
+- **BEP02（共享 Prepare 计算核心）**：提取唯一权威核心 `RoadNetworkGenerator.prepareElevationCore(...)`，同步入口 `preparePreviewSession(...)` 与后台入口 `prepareElevationPure(...)` 共享同一套纵断面权威判定、中心线同步、桩号域预检、节点标高决议与硬冲突处理规则。
+- **BEP03（真实内存生命周期）**：`RoadTerrainCaptureCoordinator` 在 `ActiveCapture` 上引入 `inflightWorkerTasks` 租约计数与 `pendingWorkerReleaseCaptures` 队列，明确区分「取消信号发出 / Worker 实际退出 / 主线程对象释放 / 预算归零」，Worker 未退出前不提前宣称全部内存预算已释放，且 `hasInflightWorkerTasks()` / `isBudgetReleased()` / `currentLiveBudgetBytes()` 如实反映旧任务存活占用。
+- **BEP04（统一幂等任务终止处理）**：`RoadNetworkPreviewJob` 将全部取消、失效与异常路径统一收口到幂等的 `finishAsCancelled(reason, invalidated)`、`finishAsFailed(reason, cause)` 与 `cancelAndReleaseOnMainThread(reason)`，覆盖拓扑、快照规划、世界采集、标高、道路边、聚合与 Ghost 准备全部阶段；修正 `UNLOADED_CHUNK` / `BUDGET_EXCEEDED` / `FAILED` 不再被误判为 `CANCELLED`。
+- **BEP05（扩大主线程完整 Tick 统计边界）**：将 `RoadNetworkPreviewJob.tick()` 的 `tickStarted` 提前至方法最顶部，完整涵盖有效性校验、地形世代校验、世界检查与阶段推进，并在基准中分别报告 Capture Step、Preview Job Tick 与 Main-Thread Delivery。
+
+### 2. B41-01 道路边完整调用链依赖审计矩阵
+
+| 环节 | 核心类/方法 | 实时 `World` / `MinecraftClient` | `BlockProjectionHandler` | 坐标 / 缓存依赖 | 后台迁移处理 |
+|---|---|---|---|---|---|
+| 入口编排 | `RoadEdgeBuildOrchestrator.generateEdge` | 无 | 透传至 `PipelineHost` | `RoadStationingReadCache` (ThreadLocal) | 显式透传 `CancellationException` 与 `IncompleteTerrainSnapshotException` |
+| 几何采样与分类 | `RoadGeometrySampler`、`RoadConstructionClassifier`、`WaterCrossingConstructionResolver` | 仅经 `TerrainSampler` | 无 | 冻结 `ICoordinateService` | 仅消费 `GENERATION_READY` `SnapshotTerrainSampler` |
+| 纵断面求解 | `RoadProfileSolveCoordinator`、`BuildHeightProfile` | 仅经 `TerrainSampler` | 无 | 冻结配置与坐标 | 纯内存执行 |
+| 走廊规划与清障 | `RoadCorridorPlanBuilder`、`RoadCorridorClearancePass`、`TunnelInteriorClearancePass`、`RoadCorridorSolidEmitter` | 仅经 `TerrainSampler` | 无 | 冻结配置与坐标 | 埋入 `RoadEdgeCancellation.check()` |
+| 横断面/标线/附属/隧道 | `RoadCrossSectionBuilder`、`RoadMarkingGenerator`、`RoadFurnitureGenerator`、`RoadStationFacilityGenerator`、`TunnelStructureGenerator`、`TunnelPortalBackfillPass` | 仅经 `TerrainSampler` | 无 | 冻结配置与坐标 | 埋入 `RoadEdgeCancellation.check()` |
+| 光栅化与表层落盘 | `RoadVoxelRasterizerPass`、`RoadVoxelRasterizer`、`RoadSurfacePlacementPass` | 无 | 仅调 `getBlockIdAt(pos)` 填预览撤销占位 `previousBlockId` | 冻结坐标 | 使用 `BACKGROUND_EDGE_PROJECTION_SERVICE`（`getBlockIdAt` 返回 `"minecraft:air"`，禁止任何实时读取/写入）；施工撤销由 `GenerateRoadCommand` 执行时实采 |
+| 路灯规划与放置 | `RoadLampPlanner`（边内）、`RoadLampPlacementPass`（聚合期） | 边内无；聚合期消费 `CapturedWorldBlockSnapshot` | 边内不调用 `RoadLampPlacementPass` | 聚合期已由主线程预捕获 | `RoadLampPlacementPass` 对 `previousBlockId` 占位补充核对 `worldBlock.apply(pos)`，保证与同步 0-diff |
+| 铁路与校验 | `RoadRailPlacementPass`、`RoadGenerationIntegrityValidator`、`TunnelFinalVoxelValidator` | 仅经 `TerrainSampler` | 无 | 纯内存 | 安全在 Worker 线程执行 |
+
+### 3. B41-09 性能基准对比（离线模拟，B.3 主线程 Edges vs B.4.1 后台 Edges）
+
+测试类：`Phase2642B41PerformanceBenchmarkTest`（`./gradlew benchmarkTest --tests com.plot.plugin.road.benchmark.Phase2642B41PerformanceBenchmarkTest`）。
+
+| Scenario | B3 MainEdges ms | B41 BgEdges ms | B41 MainEdges ms | Capture ms | Job Tick P50/P95/Max ms | Delivery ms | Total ms | Peak MiB | DupPrep |
+|---|---:|---:|---:|---:|---|---:|---:|---:|---:|
+| G02 | 811.9 | 384.8 | 0.00 | 136.2 | 0.19 / 9.51 / 76.85 | 17.21 | 3771 | 7.61 | 0 |
+| G03 | 776.2 | 963.0 | 0.00 | 323.4 | 0.05 / 6.19 / 52.88 | 2.52 | 11839 | 19.53 | 0 |
+| M03 | 460.1 | 167.4 | 0.00 | 64.8 | 0.89 / 2.81 / 11.18 | 0.50 | 964 | 5.48 | 0 |
+| M04 | 89.1 | 67.1 | 0.00 | 43.6 | 0.95 / 4.03 / 24.03 | 0.39 | 843 | 4.74 | 0 |
+| N05 | 79.7 | 63.8 | 0.00 | 237.8 | 1.20 / 3.07 / 11.38 | 0.82 | 3180 | 18.97 | 0 |
+| STRESS_MIXED | 32.7 | 17.0 | 0.00 | 55.3 | 1.41 / 3.05 / 3.33 | 0.40 | 696 | 4.50 | 0 |
+
+> 关键收益：**M03 长隧道单帧最大耗时从 B.3 的 `511.08 ms` 降至 `11.18 ms`**（低于 60 FPS 的 `16.67 ms` 帧预算，降幅 **45×**）；`G02` 单帧最大耗时从 `231.90 ms` 降至 `76.85 ms`（剩余主线程耗时主要来自仍在主线程执行的 `Junctions` 与 `Connectivity`，属 B.4.2 / B.4.3 迁移范围）；全场景主线程 `Edges` 均为 `0.00 ms`，`DupPrep = 0`。
+
+### 4. 阶段边界（B.4.1 → B.4.2 / B.4.3）
+
+- 本阶段严格保持 `Junctions` 与 `Connectivity` 在主线程执行，不改变任何道路生成顺序、施工冲突优先级或几何规则，不启用新快照增量缓存，不新增用户可见性能设置。
+- 后续按阶段推进：**Phase 2.6.4.2B.4.2** 迁移 `Junctions`（路口及倒圆角）至后台，**Phase 2.6.4.2B.4.3** 迁移 `Connectivity`（隧道连通协调）至后台。
