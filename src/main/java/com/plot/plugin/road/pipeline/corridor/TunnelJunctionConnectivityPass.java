@@ -247,8 +247,9 @@ public final class TunnelJunctionConnectivityPass {
                     coordinateTransformer,
                     roadYAt);
                 // 膨胀可能把空气顶到自然地表或设计洞顶以上；连通清障必须同时夹地表与洞腔顶。
+                Set<BlockPos> rawOpenVolume = openVolume;
                 openVolume = retainBelowDesignEnvelope(
-                    openVolume, terrain, coordinateTransformer, roadYAt, resolvedClear);
+                    rawOpenVolume, terrain, coordinateTransformer, roadYAt, resolvedClear);
                 if (openVolume.isEmpty()) {
                     continue;
                 }
@@ -260,8 +261,11 @@ public final class TunnelJunctionConnectivityPass {
 
                 List<BlockPos> seeds = TunnelJunctionSeedResolver.collectApproachEntrySeeds(
                     layerApproaches, polygon, coordinateTransformer);
+                // 连通性检查纳入露天自然空气（不向露天写入 air 方块，仅允许 BFS 穿过无遮挡露天广场）
+                Set<BlockPos> walkableVolume = augmentWithNaturalOpenAir(
+                    openVolume, rawOpenVolume, terrain, coordinateTransformer);
                 TunnelJunctionAirConnectivityValidator.Result flood =
-                    TunnelJunctionAirConnectivityValidator.validate(openVolume, seeds);
+                    TunnelJunctionAirConnectivityValidator.validate(walkableVolume, seeds);
                 disconnectedComponents = Math.max(disconnectedComponents, flood.disconnectedComponentCount());
             }
 
@@ -330,6 +334,42 @@ public final class TunnelJunctionConnectivityPass {
             kept.add(pos);
         }
         return kept;
+    }
+
+    /**
+     * 为连通性 BFS 补入被 {@link #retainBelowDesignEnvelope} 过滤掉的自然露天无遮挡空气格，
+     * 不改变实际写入世界的 {@code openVolume}，仅避免半露天山地洞口路口被误判为断开。
+     */
+    private static Set<BlockPos> augmentWithNaturalOpenAir(
+            Set<BlockPos> undergroundOpen,
+            Set<BlockPos> rawVolume,
+            TerrainSampler terrain,
+            ICoordinateService coordinateTransformer) {
+        if (terrain == null || rawVolume == null || rawVolume.isEmpty() || rawVolume.size() == undergroundOpen.size()) {
+            return undergroundOpen;
+        }
+        Set<BlockPos> combined = new LinkedHashSet<>(undergroundOpen);
+        Map<ColumnKey, Integer> surfaceYByColumn = new HashMap<>();
+        for (BlockPos pos : rawVolume) {
+            if (pos == null || combined.contains(pos)) {
+                continue;
+            }
+            if (!terrain.isChunkLoaded(pos.getX(), pos.getZ())) {
+                continue;
+            }
+            ColumnKey column = new ColumnKey(pos.getX(), pos.getZ());
+            int surfaceY = surfaceYByColumn.computeIfAbsent(column, key -> {
+                Vec2d plan = TunnelJunctionSeedResolver.planPointForBlock(pos, coordinateTransformer);
+                return terrain.sampleSurfaceY(plan != null ? plan : new Vec2d(key.worldX() + 0.5, key.worldZ() + 0.5));
+            });
+            if (pos.getY() > surfaceY
+                    && !terrain.isSolidBlock(pos.getX(), pos.getY(), pos.getZ())
+                    && !terrain.isFluidBlock(pos.getX(), pos.getY(), pos.getZ())
+                    && !terrain.isConstructionVolumeObstruction(pos.getX(), pos.getY(), pos.getZ())) {
+                combined.add(pos);
+            }
+        }
+        return combined;
     }
 
     /**

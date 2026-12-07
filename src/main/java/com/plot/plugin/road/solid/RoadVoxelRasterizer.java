@@ -8,8 +8,10 @@ import com.plot.plugin.road.pipeline.corridor.ExpectedRoadSurface;
 import net.minecraft.util.math.BlockPos;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -184,15 +186,23 @@ public final class RoadVoxelRasterizer {
         Set<String> safeParticipants = participantEdgeIds != null ? participantEdgeIds : Set.of();
 
         Set<BlockPos> protectedPlacements = new LinkedHashSet<>(upperPlacements);
+        Map<com.plot.plugin.road.pipeline.corridor.ColumnKey, Integer> junctionPlazaMinYByColumn = new HashMap<>();
         for (var primitive : solids.primitives()) {
-            if (isJunctionPlazaSurface(primitive.layer())) protectedPlacements.add(
-                toBlockPos(primitive.planPoint(), primitive.elevation(), transformer));
+            if (isJunctionPlazaSurface(primitive.layer())) {
+                BlockPos pos = toBlockPos(primitive.planPoint(), primitive.elevation(), transformer);
+                protectedPlacements.add(pos);
+                junctionPlazaMinYByColumn.merge(
+                    new com.plot.plugin.road.pipeline.corridor.ColumnKey(pos.getX(), pos.getZ()),
+                    pos.getY(),
+                    Math::min);
+            }
         }
         // 提取公共逻辑：先处理非隧道，再处理隧道
         flushSolidsByLayer(result, solids, transformer, projectionHandler,
             (res, prim, trans, handler) ->
                 writeJunctionPlacementRecord(res, prim, trans, handler,
-                    roadBlockId, sidewalkBlockId, markingBlockId, protectedPlacements, safeParticipants));
+                    roadBlockId, sidewalkBlockId, markingBlockId,
+                    protectedPlacements, junctionPlazaMinYByColumn, safeParticipants));
     }
 
     /**
@@ -268,6 +278,7 @@ public final class RoadVoxelRasterizer {
             String sidewalkBlockId,
             String markingBlockId,
             Set<BlockPos> protectedPlacements,
+            Map<com.plot.plugin.road.pipeline.corridor.ColumnKey, Integer> junctionPlazaMinYByColumn,
             Set<String> participantEdgeIds) {
         // MKC04: explicit MARKING material on the primitive outranks the junction-wide default.
         String blockId = null;
@@ -322,6 +333,26 @@ public final class RoadVoxelRasterizer {
                     || primitive.layer() == RoadSolidLayer.TUNNEL
                     || primitive.layer() == RoadSolidLayer.SUBGRADE
                     || primitive.layer() == RoadSolidLayer.BRIDGE)) return;
+
+        // 稳定化修复：路口清障空气（TUNNEL/AIR）在未铺设广场的列中不得抹除已有边路结构路面（如人行道/自行车道）；
+        // 若本路口确实在同列更低标高铺设了权威广场，则允许清掉上方悬空的参与边过渡格，并同步作废其陈旧期望。
+        boolean clearingSupersededApproachSurface = false;
+        if ("minecraft:air".equals(blockId)) {
+            com.plot.core.command.BlockRecord existingRec = result.placementRecords.get(pos);
+            RoadSolidLayer existingLayer = result.placementLayers.get(pos);
+            boolean existingEdgeSurface = existingRec != null
+                && existingRec.newBlockId != null
+                && !"minecraft:air".equals(existingRec.newBlockId)
+                && isProtectedEdgeSurfaceLayer(existingLayer);
+            if (existingEdgeSurface) {
+                Integer plazaY = junctionPlazaMinYByColumn.get(
+                    new com.plot.plugin.road.pipeline.corridor.ColumnKey(pos.getX(), pos.getZ()));
+                if (plazaY == null || pos.getY() <= plazaY) {
+                    return;
+                }
+                clearingSupersededApproachSurface = true;
+            }
+        }
         boolean placed = result.recordPlacementByLayerPriority(
             pos,
             projectionHandler.getPreviewUndoPlaceholderBlockIdAt(pos),
@@ -329,11 +360,29 @@ public final class RoadVoxelRasterizer {
             primitive.layer(),
             primitive.materialPriority(),
             primitive.clearancePurpose(), primitive.overlayAuthorization());
+        if (placed && clearingSupersededApproachSurface) {
+            ExpectedRoadSurface existingExpected = result.expectedRoadSurfaces.get(pos);
+            if (existingExpected != null
+                    && (participantEdgeIds.isEmpty()
+                        || existingExpected.roadId() == null
+                        || existingExpected.roadId().isBlank()
+                        || participantEdgeIds.contains(existingExpected.roadId()))) {
+                result.revokeSurfaceExpectation(pos);
+            }
+        }
         if (placed
                 && primitive.layer() == RoadSolidLayer.MARKING
                 && com.plot.plugin.road.pipeline.marking.RoadRailShapeResolver.isRailBlockId(blockId)) {
             result.recordAuthorizedJunctionRail(pos, participantEdgeIds);
         }
+    }
+
+    private static boolean isProtectedEdgeSurfaceLayer(RoadSolidLayer layer) {
+        return layer == RoadSolidLayer.ROAD
+            || layer == RoadSolidLayer.SHOULDER
+            || layer == RoadSolidLayer.SIDEWALK
+            || layer == RoadSolidLayer.BIKE_LANE
+            || layer == RoadSolidLayer.BRIDGE;
     }
 
     private static boolean isJunctionPlazaSurface(RoadSolidLayer layer) {

@@ -3,6 +3,7 @@ package com.plot.plugin.road.pipeline.corridor;
 import com.plot.api.geometry.Vec2d;
 import com.plot.api.world.ICoordinateService;
 import com.plot.core.command.BlockRecord;
+import com.plot.core.terrain.TerrainSampler;
 import com.plot.plugin.road.RoadGeometryUtils;
 import com.plot.plugin.road.solid.RoadGenerationResult;
 import com.plot.plugin.road.solid.RoadSolidLayer;
@@ -47,6 +48,16 @@ public final class JunctionFinalVoxelValidator {
             PlacementRecordColumnIndex index,
             FinalPlacementIndex finalIndex,
             ICoordinateService coordinateTransformer) {
+        return validateNode(manifest, aggregate, index, finalIndex, coordinateTransformer, null);
+    }
+
+    public static PostMergeReport validateNode(
+            JunctionValidationManifest manifest,
+            RoadGenerationResult aggregate,
+            PlacementRecordColumnIndex index,
+            FinalPlacementIndex finalIndex,
+            ICoordinateService coordinateTransformer,
+            TerrainSampler terrain) {
         if (manifest == null || aggregate == null || index == null) {
             return PostMergeReport.CLEAN;
         }
@@ -57,7 +68,7 @@ public final class JunctionFinalVoxelValidator {
         int crossLayerLeaks = countCrossLayerLeaks(
             manifest, aggregate, index, footprintColumns);
         int disconnected = countDisconnectedTunnelComponents(
-            manifest, aggregate, index, footprintColumns);
+            manifest, aggregate, index, footprintColumns, coordinateTransformer, terrain);
         int protrusions = countUndesignedProtrusions(manifest, aggregate, index);
         return new PostMergeReport(
             surface.missingColumns() + expectedPavement.missingColumns(),
@@ -344,7 +355,9 @@ public final class JunctionFinalVoxelValidator {
             JunctionValidationManifest manifest,
             RoadGenerationResult aggregate,
             PlacementRecordColumnIndex index,
-            Set<ColumnKey> footprintColumns) {
+            Set<ColumnKey> footprintColumns,
+            ICoordinateService coordinateTransformer,
+            TerrainSampler terrain) {
         if (!manifest.hasTunnelValidation() || footprintColumns.isEmpty()) {
             return 0;
         }
@@ -358,7 +371,7 @@ public final class JunctionFinalVoxelValidator {
             return 0;
         }
         Set<BlockPos> openVolume = collectPostMergeOpenVolume(
-            manifest, aggregate, index, footprintColumns);
+            manifest, aggregate, index, footprintColumns, coordinateTransformer, terrain);
         if (openVolume.isEmpty()) {
             return seeds.size();
         }
@@ -385,15 +398,43 @@ public final class JunctionFinalVoxelValidator {
             JunctionValidationManifest manifest,
             RoadGenerationResult aggregate,
             PlacementRecordColumnIndex index,
-            Set<ColumnKey> footprintColumns) {
+            Set<ColumnKey> footprintColumns,
+            ICoordinateService coordinateTransformer,
+            TerrainSampler terrain) {
         Set<BlockPos> openVolume = new HashSet<>();
+        int yMin = manifest.underpassYMin();
+        int yMax = manifest.underpassYMax();
         for (ColumnKey column : footprintColumns) {
             for (BlockPos pos : index.positionsInColumn(column.worldX(), column.worldZ())) {
-                if (pos.getY() < manifest.underpassYMin() || pos.getY() > manifest.underpassYMax()) {
+                if (pos.getY() < yMin || pos.getY() > yMax) {
                     continue;
                 }
                 if (index.isTunnelAir(pos, aggregate)) {
                     openVolume.add(pos);
+                }
+            }
+            // 山地洞口/半露天平交路口：自然地表之上且无施工实体与障碍方块的露天空气本身可通行，
+            // 纳入连通体素集合，避免将两处隧道口之间的露天广场误判为 disconnectedTunnel。
+            if (terrain != null && yMin <= yMax && terrain.isChunkLoaded(column.worldX(), column.worldZ())) {
+                Vec2d plan = TunnelJunctionSeedResolver.planPointForBlock(
+                    new BlockPos(column.worldX(), yMin, column.worldZ()), coordinateTransformer);
+                int surfaceY = terrain.sampleSurfaceY(
+                    plan != null ? plan : new Vec2d(column.worldX() + 0.5, column.worldZ() + 0.5));
+                int openStartY = Math.max(yMin, surfaceY + 1);
+                for (int y = openStartY; y <= yMax; y++) {
+                    BlockPos p = new BlockPos(column.worldX(), y, column.worldZ());
+                    if (openVolume.contains(p)) {
+                        continue;
+                    }
+                    BlockRecord rec = aggregate.placementRecords.get(p);
+                    if (rec != null && rec.newBlockId != null && !"minecraft:air".equals(rec.newBlockId)) {
+                        continue;
+                    }
+                    if (!terrain.isSolidBlock(column.worldX(), y, column.worldZ())
+                            && !terrain.isFluidBlock(column.worldX(), y, column.worldZ())
+                            && !terrain.isConstructionVolumeObstruction(column.worldX(), y, column.worldZ())) {
+                        openVolume.add(p);
+                    }
                 }
             }
         }
