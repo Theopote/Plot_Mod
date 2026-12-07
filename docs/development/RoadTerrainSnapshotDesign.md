@@ -290,3 +290,20 @@ Phase 2.6.4.2B.3 将在本次分帧采集与 `COLUMN_READY` 门禁之上，正�
 - 至此，道路预览主链路全部核心纯计算（**Topology、Elevation Prepare、Edges、Junctions、Tunnel Shell、Tunnel Connectivity、Aggregation Merge、Ghost Batch Prep**）已全部迁移至单后台 Worker 线程，世界线程仅执行受时间预算约束的 L1/L2 分帧采集与轻量控制交付。
 - 全量 `com.plot.plugin.road.*` 单元测试（4,473 项）、Golden 回归、`Phase2642B43BackgroundConnectivityAcceptanceTest` 与 Minecraft GameTest 均通过。
 - 下一阶段进入 **Phase 2.6.4.3（完整真机性能及生成等价性验收）**。
+
+---
+
+## Phase 2.6.4.3 — 完整性能及生成等价性验收与 BCG01–BCG05 收口
+
+### 1. 本阶段核心架构收尾（BCG01–BCG05）
+
+- **BCG04（`P643-02`，后台去重预计算地形依赖区块）**：`ColumnCapturePlan` 与 `VolumeCapturePlan` 新增 `dependentChunkKeys()`，在后台规划阶段先对基础区块去重再展开 `±1` 区块邻域，消除控制线程 `onColumnPlanDelivered` / `onVolumePlanDelivered` 的 `O(9 × columns)` 重复展开开销。
+- **BCG02（`P643-03`，预览聚合世界快照仅采集路灯候选）**：新增 `CapturedWorldBlockSnapshot.captureForPreviewAggregation(...)`，跳过路口实体 `getBlockIdAt` 读取（路口光栅化已使用 `getPreviewUndoPlaceholderBlockIdAt` 占位），仅采集去重后的 `roadLampCandidates` `getSetBlockArgumentAt`，同时保持 `getBlockIdAt` 严格 fail-closed。
+- **BCG01（`P643-04`，合并后 7 步校验迁入后台 Aggregation）**：在 `RoadNetworkGenerator.computeProfilesAndMergePure(...)` 中（当消费不可变 `SnapshotTerrainSampler` 时）直接完成覆土剥离、索引重建、逐路口合并后校验、隧道最终体素校验、验收校验与相邻路口纵断面连续性校验，保留全部协作式取消检查点；主线程交付仅做引用交接。
+- **BCG03 / BCG05（`P643-01` / `P643-05`–`P643-12`）**：新增 `Phase2643AcceptanceAndEquivalenceTest` 与 `Phase2643PerformanceAcceptanceBenchmarkTest`，完成 10 场景多轮预热基准、JVM Heap/GC 统计、20 轮高频取消零泄漏压测、预览→施工→撤销→重做闭环与过期地形拒绝验证。
+
+### 2. 验收结论与下一步
+
+- 全量 `com.plot.plugin.road.*` 单元测试（**4,477** 项）与真实 Minecraft 1.21.10 `runGameTest`（**16/16** 项）全部通过；10 场景离线预热基准 `P95 ≤ 3.04 ms`、`P99 ≤ 4.71 ms`（`G02` Max Tick 降至 `11.20 ms` / −78.8%，`G03` Max Tick 降至 `39.35 ms` / −50.0%，`TUNNEL_FILLET` 降至 `4.98 ms` / −88.6%）。
+- 详细验收报告见 `docs/development/RoadPreviewPerformanceAcceptanceReport.md`。
+- 道路预览后台计算异步化主线已收口，下一阶段进入 **Phase 2.6.4.4（Ghost 渲染性能优化）**。

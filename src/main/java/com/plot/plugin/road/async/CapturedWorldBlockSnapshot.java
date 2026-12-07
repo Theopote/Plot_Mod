@@ -29,22 +29,69 @@ public final class CapturedWorldBlockSnapshot {
     private final int rawBlockIdQueries;
     private final int rawSetBlockArgQueries;
     private final long captureNanos;
+    private final boolean allowPreviewUndoPlaceholder;
 
     private CapturedWorldBlockSnapshot(
             Map<BlockPos, String> blockIdsByPos,
             Map<BlockPos, String> setBlockArgsByPos,
             int rawBlockIdQueries,
             int rawSetBlockArgQueries,
-            long captureNanos) {
+            long captureNanos,
+            boolean allowPreviewUndoPlaceholder) {
         this.blockIdsByPos = Collections.unmodifiableMap(blockIdsByPos);
         this.setBlockArgsByPos = Collections.unmodifiableMap(setBlockArgsByPos);
         this.rawBlockIdQueries = rawBlockIdQueries;
         this.rawSetBlockArgQueries = rawSetBlockArgQueries;
         this.captureNanos = captureNanos;
+        this.allowPreviewUndoPlaceholder = allowPreviewUndoPlaceholder;
     }
 
     public static CapturedWorldBlockSnapshot empty() {
-        return new CapturedWorldBlockSnapshot(Map.of(), Map.of(), 0, 0, 0L);
+        return new CapturedWorldBlockSnapshot(Map.of(), Map.of(), 0, 0, 0L, false);
+    }
+
+    /**
+     * P643-03 / BCG02: 预览聚合专用轻量世界方块快照。
+     * <p>
+     * 路口光栅化已通过 {@code getPreviewUndoPlaceholderBlockIdAt} 显式使用撤销占位语义（不触发真实世界读取），
+     * 本方法仅对真正参与路灯放置与避让决策的去重路灯候选位置采集 {@code getSetBlockArgumentAt}，
+     * 显著降低大规模路网控制线程聚合前同步采集耗时。
+     */
+    public static CapturedWorldBlockSnapshot captureForPreviewAggregation(
+            Iterable<RoadGenerationResult> edgeResults,
+            ICoordinateService coordinates,
+            IBlockProjectionService liveProjection) {
+        if (liveProjection == null || coordinates == null) {
+            return new CapturedWorldBlockSnapshot(Map.of(), Map.of(), 0, 0, 0L, true);
+        }
+        long started = System.nanoTime();
+        Map<BlockPos, String> setBlockArgs = new HashMap<>();
+        int rawSetBlockArgs = 0;
+        if (edgeResults != null) {
+            for (RoadGenerationResult edgeResult : edgeResults) {
+                if (edgeResult == null || edgeResult.roadLampCandidates.isEmpty()) {
+                    continue;
+                }
+                for (var lamp : edgeResult.roadLampCandidates) {
+                    if (lamp == null) {
+                        continue;
+                    }
+                    for (var voxel : lamp.voxels()) {
+                        BlockPos pos = voxel.position();
+                        if (pos == null) {
+                            continue;
+                        }
+                        rawSetBlockArgs++;
+                        BlockPos key = pos.toImmutable();
+                        if (!setBlockArgs.containsKey(key)) {
+                            setBlockArgs.put(key, liveProjection.getSetBlockArgumentAt(key));
+                        }
+                    }
+                }
+            }
+        }
+        return new CapturedWorldBlockSnapshot(
+            Map.of(), setBlockArgs, 0, rawSetBlockArgs, System.nanoTime() - started, true);
     }
 
     /**
@@ -97,7 +144,7 @@ public final class CapturedWorldBlockSnapshot {
             }
         }
         return new CapturedWorldBlockSnapshot(
-            blockIds, setBlockArgs, rawBlockIds, rawSetBlockArgs, System.nanoTime() - started);
+            blockIds, setBlockArgs, rawBlockIds, rawSetBlockArgs, System.nanoTime() - started, false);
     }
 
     private static int captureSolidPrimitives(
@@ -180,6 +227,14 @@ public final class CapturedWorldBlockSnapshot {
                 }
                 throw new IllegalStateException(
                     "APB08 fail-closed: background aggregation attempted uncaptured BlockId read getBlockIdAt(" + key + ")");
+            }
+
+            @Override
+            public String getPreviewUndoPlaceholderBlockIdAt(BlockPos pos) {
+                if (allowPreviewUndoPlaceholder) {
+                    return "minecraft:air";
+                }
+                return getBlockIdAt(pos);
             }
 
             @Override

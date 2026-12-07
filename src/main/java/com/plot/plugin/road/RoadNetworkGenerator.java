@@ -662,28 +662,43 @@ public class RoadNetworkGenerator {
             Map<String, RoadProfileChartData> roadProfiles,
             RoadGenerationResult aggregate,
             long profileAssembleNanos,
-            long mergeTotalNanos) {
+            long mergeTotalNanos,
+            boolean validationCompleted,
+            long validateTotalNanos,
+            long overburdenStripNanos,
+            long indexBuildNanos,
+            long junctionValidateNanos,
+            long acceptanceNanos) {
+
+        public PreparedAggregationResult(
+                Map<String, RoadProfileChartData> roadProfiles,
+                RoadGenerationResult aggregate,
+                long profileAssembleNanos,
+                long mergeTotalNanos) {
+            this(roadProfiles, aggregate, profileAssembleNanos, mergeTotalNanos, false, 0L, 0L, 0L, 0L, 0L);
+        }
     }
 
     /**
-     * APB01: 在客户端主线程 / 世界所属线程预捕获全网合并（路口实体 + 路灯候选）所需的真实世界方块快照。
+     * APB01 / P643-03 (BCG02): 在客户端主线程 / 世界所属线程仅预捕获真正影响聚合结果的去重路灯世界状态；
+     * 路口光栅化撤销占位走 {@code getPreviewUndoPlaceholderBlockIdAt}，不再同步扫描全部路口 Solid 原语。
      */
     public com.plot.plugin.road.async.CapturedWorldBlockSnapshot captureWorldSnapshotForAggregation(
             RoadNetworkPreviewSession session) {
         if (session == null || !session.isValid()) {
             return com.plot.plugin.road.async.CapturedWorldBlockSnapshot.empty();
         }
-        return com.plot.plugin.road.async.CapturedWorldBlockSnapshot.captureForAggregation(
+        return com.plot.plugin.road.async.CapturedWorldBlockSnapshot.captureForPreviewAggregation(
             session.networkResult().getEdgeResults().values(),
-            session.networkResult().getJunctionResults(),
             roadGenerator.coordinateTransformer(),
             roadGenerator.testPipelineHost().projectionHandler());
     }
 
     /**
-     * Phase 2.6.4.2A (B + E): 在后台工作线程执行纵断面图表装配与全网合并。
-     * 通过 {@link com.plot.plugin.road.async.CapturedWorldBlockSnapshot#asSnapshotProjectionService()}
-     * 彻底隔离实时 {@code World} 读取；任何未捕获的世界方块读取将 fail-fast 抛出异常。
+     * Phase 2.6.4.2A (B + E) + Phase 2.6.4.3 (P643-04 / BCG01):
+     * 在后台单 Worker 线程执行纵断面图表装配、全网合并，以及当使用不可变 {@link SnapshotTerrainSampler} 时的
+     * 完整 7 步纯内存终态校验（严格保留原顺序：全网聚合 → 非法覆土清理 → 构建最终索引 → 路口完整性校验 →
+     * 隧道终态校验 → 最终施工验收 → 相邻路口纵断连续性检查）。
      */
     public PreparedAggregationResult computeProfilesAndMergePure(
             RoadNetworkPreviewSession session,
@@ -718,10 +733,85 @@ public class RoadNetworkGenerator {
             false,
             cancel);
         long mergeNanos = System.nanoTime() - mergeStarted;
+        cancel.throwIfCancelled();
+
+        // P643-04 (BCG01): 仅当地形为不可变 SnapshotTerrainSampler 时在后台完成全部终态校验，零实时 World 读取
+        if (session.terrain() instanceof com.plot.plugin.road.terrain.snapshot.SnapshotTerrainSampler) {
+            long valStarted = System.nanoTime();
+            RoadNetwork profileNetwork = session.generationNetwork();
+            NetworkGenerationResult networkResult = session.networkResult();
+            List<RoadNode> junctions = session.junctionNodes();
+            Set<String> skipped = networkResult.getSkippedJunctionIds();
+
+            try (var ignoredStationing = new com.plot.plugin.road.station.RoadStationingReadCache(profileNetwork).activate();
+                 var ignoredCancel = com.plot.plugin.road.pipeline.RoadEdgeCancellation.activate(cancel)) {
+                // Step 2: 非法覆土清理（FVD06 共享权限索引）
+                long stripT0 = System.nanoTime();
+                var preStripPerms = JunctionProtectedOverburdenValidator.ClearancePermissions.build(aggregate);
+                for (RoadNode node : junctions) {
+                    cancel.throwIfCancelled();
+                    if (node == null || node.getDegree() < 3 || skipped.contains(node.getId())) {
+                        continue;
+                    }
+                    JunctionBlocks jb = networkResult.getJunctionResults().get(node.getId());
+                    if (jb == null) {
+                        continue;
+                    }
+                    int stripped = JunctionProtectedOverburdenValidator.stripUnauthorizedOverburdenAir(
+                        jb, aggregate, preStripPerms);
+                    if (stripped > 0) {
+                        LOGGER.info("路口 {} 已剔除封闭洞顶以上非法覆土空气 {} 格", node.getId(), stripped);
+                    }
+                }
+                long stripNanos = System.nanoTime() - stripT0;
+                cancel.throwIfCancelled();
+
+                // Step 3: 构建最终索引
+                long idxT0 = System.nanoTime();
+                var postStripPerms = JunctionProtectedOverburdenValidator.ClearancePermissions.build(aggregate);
+                FinalPlacementIndex finalIndex = FinalPlacementIndex.build(aggregate);
+                PlacementRecordColumnIndex columnIndex = finalIndex.placements();
+                long idxNanos = System.nanoTime() - idxT0;
+                cancel.throwIfCancelled();
+
+                // Step 4: 路口完整性校验
+                long jValT0 = System.nanoTime();
+                for (RoadNode node : junctions) {
+                    cancel.throwIfCancelled();
+                    if (node == null || node.getDegree() < 3 || skipped.contains(node.getId())) {
+                        continue;
+                    }
+                    validateOneJunctionPostMerge(
+                        node, networkResult, aggregate, columnIndex, finalIndex, session.terrain(), postStripPerms);
+                }
+                long jValNanos = System.nanoTime() - jValT0;
+                cancel.throwIfCancelled();
+
+                // Step 5 & 6: 隧道终态校验 + 最终施工验收 + 相邻路口纵断连续性
+                long accT0 = System.nanoTime();
+                TunnelFinalVoxelValidator.applyReportToResult(
+                    aggregate, TunnelFinalVoxelValidator.validate(aggregate, session.terrain()));
+                FinalPlacementAcceptanceValidator.Report acceptance =
+                    FinalPlacementAcceptanceValidator.applyToAggregate(aggregate, finalIndex);
+                long accNanos = System.nanoTime() - accT0;
+                aggregate.assembleAcceptanceNanos = accNanos;
+                networkResult.recordFinalPlacementAcceptance(acceptance, aggregate, session.terrain());
+                networkResult.recordAdjacentJunctionProfileViolations(
+                    AdjacentJunctionProfileContinuity.find(
+                        profileNetwork,
+                        networkResult.getNodeElevations(),
+                        roadGenerator.getConfig()));
+                long valTotalNanos = System.nanoTime() - valStarted;
+                return new PreparedAggregationResult(
+                    roadProfiles, aggregate, profileNanos, mergeNanos,
+                    true, valTotalNanos, stripNanos, idxNanos, jValNanos, accNanos);
+            }
+        }
+
         return new PreparedAggregationResult(roadProfiles, aggregate, profileNanos, mergeNanos);
     }
 
-    /** 主线程将后台完成的纵断面装配与全网合并结果交接给会话，直接进入 VALIDATE 阶段。 */
+    /** 主线程将后台完成的纵断面装配、全网合并（及可选后台终态校验）结果交接给会话。 */
     public void applyPreparedAggregationToSession(
             RoadNetworkPreviewSession session,
             PreparedAggregationResult prepared) {
@@ -735,7 +825,20 @@ public class RoadNetworkGenerator {
             session.frameDiagnostics().recordAggregationMerge(prepared.mergeTotalNanos());
         }
         session.setPendingAggregate(prepared.aggregate());
-        session.setAggregationStep(RoadNetworkPreviewSession.AggregationStep.VALIDATE);
+        if (prepared.validationCompleted()) {
+            session.recordValidateTotalNanos(prepared.validateTotalNanos());
+            session.setOverburdenStripComplete(true);
+            session.setCompletedPreview(new PreviewResult(
+                session.generationNetwork(),
+                prepared.aggregate(),
+                session.networkResult().getEdgeResults(),
+                session.networkResult().getNodeElevations(),
+                session.networkResult(),
+                prepared.roadProfiles()));
+            session.setAggregationStep(RoadNetworkPreviewSession.AggregationStep.DONE);
+        } else {
+            session.setAggregationStep(RoadNetworkPreviewSession.AggregationStep.VALIDATE);
+        }
     }
 
     /**

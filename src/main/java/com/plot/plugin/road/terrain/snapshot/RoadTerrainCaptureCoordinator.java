@@ -926,13 +926,8 @@ public final class RoadTerrainCaptureCoordinator {
         }
         c.l1Plan = outcome.snapshot();
         c.l1PlanNanos = c.l1Plan.planNanos();
-        // BJG01: 纳入 L1 采集区块及其 1-chunk 邻域（覆盖自然树木等邻域方块分类查询），并在首次世界读取前立刻注册
-        for (long colKey : c.l1Plan.columnKeys()) {
-            addChunkWithNeighborMargin(
-                c.capturedChunkKeys,
-                RoadColumnTerrainSnapshot.unpackColumnX(colKey),
-                RoadColumnTerrainSnapshot.unpackColumnZ(colKey));
-        }
+        // P643-02 / BCG04: 直接复用后台规划预计算的去重依赖区块集合（含 ±1 邻域），控制线程 O(unique chunks) 注册
+        c.capturedChunkKeys.addAll(c.l1Plan.dependentChunkKeys());
         notifyPlannedChunksRegistered(c);
         // B2-06: 计划在被 L1 捕获消费期间保持占用，不提前释放
         long livePlanBytes = (long) c.l1Plan.columnCount() * 64L + (long) c.l1Plan.uniqueTileCount() * 48L;
@@ -1077,10 +1072,8 @@ public final class RoadTerrainCaptureCoordinator {
         }
         c.l2Plan = outcome.snapshot();
         c.l2PlanNanos = c.l2Plan.planNanos();
-        // BJG01: 纳入 L2 采集区块及其 1-chunk 邻域，并在进入 VOLUME_CAPTURING 首次世界读取前立刻注册
-        for (RoadVolumeTerrainSnapshot.ColumnYRange range : c.l2Plan.columnRanges()) {
-            addChunkWithNeighborMargin(c.capturedChunkKeys, range.worldX(), range.worldZ());
-        }
+        // P643-02 / BCG04: 直接复用后台规划预计算的去重依赖区块集合（含 ±1 邻域）
+        c.capturedChunkKeys.addAll(c.l2Plan.dependentChunkKeys());
         notifyPlannedChunksRegistered(c);
         long livePlanBytes = (long) c.l2Plan.columnRanges().size() * 96L
             + (long) c.l2Plan.uniqueSectionCount() * 48L;

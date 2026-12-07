@@ -85,6 +85,12 @@ public final class RoadNetworkPreviewJob {
     private long lastBackgroundConnectivityDeliveryNanos;
     private long lastBackgroundShellNanos;
     private long lastBackgroundConnectivityNanos;
+    private long lastBackgroundValidationNanos;
+    private long lastBackgroundOverburdenStripNanos;
+    private long lastBackgroundIndexBuildNanos;
+    private long lastBackgroundJunctionValidateNanos;
+    private long lastBackgroundAcceptanceNanos;
+    private boolean validatedInBackground;
     private String terminalFailureReason = "";
     private boolean usingSnapshotPipeline;
     private RoadNetworkGenerator.PreparedPreviewTopology preparedTopology;
@@ -210,6 +216,30 @@ public final class RoadNetworkPreviewJob {
 
     public long lastBackgroundConnectivityNanos() {
         return lastBackgroundConnectivityNanos;
+    }
+
+    public long lastBackgroundValidationNanos() {
+        return lastBackgroundValidationNanos;
+    }
+
+    public long lastBackgroundOverburdenStripNanos() {
+        return lastBackgroundOverburdenStripNanos;
+    }
+
+    public long lastBackgroundIndexBuildNanos() {
+        return lastBackgroundIndexBuildNanos;
+    }
+
+    public long lastBackgroundJunctionValidateNanos() {
+        return lastBackgroundJunctionValidateNanos;
+    }
+
+    public long lastBackgroundAcceptanceNanos() {
+        return lastBackgroundAcceptanceNanos;
+    }
+
+    public boolean isValidatedInBackground() {
+        return validatedInBackground;
     }
 
     public void tick() {
@@ -1006,7 +1036,14 @@ public final class RoadNetworkPreviewJob {
             }
             return;
         }
-        networkGenerator.applyPreparedAggregationToSession(session, done.result());
+        RoadNetworkGenerator.PreparedAggregationResult aggResult = done.result();
+        this.validatedInBackground = aggResult.validationCompleted();
+        this.lastBackgroundValidationNanos = aggResult.validateTotalNanos();
+        this.lastBackgroundOverburdenStripNanos = aggResult.overburdenStripNanos();
+        this.lastBackgroundIndexBuildNanos = aggResult.indexBuildNanos();
+        this.lastBackgroundJunctionValidateNanos = aggResult.junctionValidateNanos();
+        this.lastBackgroundAcceptanceNanos = aggResult.acceptanceNanos();
+        networkGenerator.applyPreparedAggregationToSession(session, aggResult);
         diagnostics.recordMainThreadDelivery(System.nanoTime() - deliverT0);
         if (manager != null) {
             manager.updatePreviewJobProgress(this);

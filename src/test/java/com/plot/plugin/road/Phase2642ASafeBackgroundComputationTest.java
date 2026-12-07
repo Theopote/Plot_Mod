@@ -166,12 +166,15 @@ class Phase2642ASafeBackgroundComputationTest {
                 // advance
             }
 
-            // Main-thread World block snapshot capture for APB01
+            // Main-thread World block snapshot capture for APB01 (P643-03: skips junction BlockId reads, captures lamp args only)
             int readsBefore = mainThreadProjectionReads.get();
             CapturedWorldBlockSnapshot worldSnapshot = hybridGen.captureWorldSnapshotForAggregation(session);
             assertTrue(mainThreadProjectionReads.get() > readsBefore,
-                "Main thread must actually capture junction/lamp world blocks into snapshot");
-            assertTrue(worldSnapshot.capturedBlockIdCount() > 0);
+                "Main thread must actually capture lamp world blocks into snapshot");
+            assertEquals(0, worldSnapshot.capturedBlockIdCount(),
+                "P643-03: preview aggregation snapshot skips junction getBlockIdAt reads");
+            assertTrue(worldSnapshot.capturedSetBlockArgCount() > 0,
+                "Preview aggregation snapshot must still capture lamp candidate SetBlockArguments");
 
             // Fail-closed check on uncaptured pos
             assertThrows(IllegalStateException.class, () ->
@@ -533,7 +536,11 @@ class Phase2642ASafeBackgroundComputationTest {
         while (session.hasMoreJunctions()) gen.tickPreviewSessionJunctions(session, 8, Long.MAX_VALUE);
         while (!gen.tickPreviewSessionTunnelConnectivity(session, Long.MAX_VALUE)) {}
 
-        CapturedWorldBlockSnapshot snap = gen.captureWorldSnapshotForAggregation(session);
+        CapturedWorldBlockSnapshot snap = CapturedWorldBlockSnapshot.captureForAggregation(
+            session.networkResult().getEdgeResults().values(),
+            session.networkResult().getJunctionResults(),
+            IdentityCoordinateService.INSTANCE,
+            statefulProjection);
         assertTrue(snap.capturedBlockIdCount() > 0);
         assertTrue(snap.capturedSetBlockArgCount() > 0);
         assertTrue(snap.totalRawQueryCount() >= snap.capturedBlockIdCount() + snap.capturedSetBlockArgCount());

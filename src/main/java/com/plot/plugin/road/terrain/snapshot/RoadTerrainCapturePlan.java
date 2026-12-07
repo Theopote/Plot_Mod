@@ -65,7 +65,24 @@ public final class RoadTerrainCapturePlan {
             int minWorldZ,
             int maxWorldZ,
             long wholeNetworkAabbColumns,
-            long planNanos) {
+            long planNanos,
+            Set<Long> dependentChunkKeys) {
+
+        public ColumnCapturePlan(
+                Set<Long> columnKeys,
+                long[] packedColumnKeys,
+                int uniqueTileCount,
+                long estimatedBytes,
+                BudgetStatus budgetStatus,
+                int minWorldX,
+                int maxWorldX,
+                int minWorldZ,
+                int maxWorldZ,
+                long wholeNetworkAabbColumns,
+                long planNanos) {
+            this(columnKeys, packedColumnKeys, uniqueTileCount, estimatedBytes, budgetStatus,
+                minWorldX, maxWorldX, minWorldZ, maxWorldZ, wholeNetworkAabbColumns, planNanos, Set.of());
+        }
 
         public ColumnCapturePlan {
             columnKeys = columnKeys != null ? Collections.unmodifiableSet(columnKeys) : Set.of();
@@ -77,6 +94,9 @@ public final class RoadTerrainCapturePlan {
                 }
             }
             budgetStatus = budgetStatus != null ? budgetStatus : BudgetStatus.WITHIN_SOFT;
+            dependentChunkKeys = dependentChunkKeys != null && !dependentChunkKeys.isEmpty()
+                ? Set.copyOf(dependentChunkKeys)
+                : Set.of();
         }
 
         public int columnCount() {
@@ -93,11 +113,29 @@ public final class RoadTerrainCapturePlan {
             BudgetStatus budgetStatus,
             long wholeNetworkAabbVoxels,
             long wholeNetworkAabbEstimatedBytes,
-            long planNanos) {
+            long planNanos,
+            Set<Long> dependentChunkKeys) {
+
+        public VolumeCapturePlan(
+                List<ColumnYRange> columnRanges,
+                long plannedVoxelCount,
+                int uniqueSectionCount,
+                long estimatedBytes,
+                long combinedEstimatedBytes,
+                BudgetStatus budgetStatus,
+                long wholeNetworkAabbVoxels,
+                long wholeNetworkAabbEstimatedBytes,
+                long planNanos) {
+            this(columnRanges, plannedVoxelCount, uniqueSectionCount, estimatedBytes, combinedEstimatedBytes,
+                budgetStatus, wholeNetworkAabbVoxels, wholeNetworkAabbEstimatedBytes, planNanos, Set.of());
+        }
 
         public VolumeCapturePlan {
             columnRanges = columnRanges != null ? List.copyOf(columnRanges) : List.of();
             budgetStatus = budgetStatus != null ? budgetStatus : BudgetStatus.WITHIN_SOFT;
+            dependentChunkKeys = dependentChunkKeys != null && !dependentChunkKeys.isEmpty()
+                ? Set.copyOf(dependentChunkKeys)
+                : Set.of();
         }
     }
 
@@ -258,6 +296,9 @@ public final class RoadTerrainCapturePlan {
         long aabbDepth = (long) bounds[3] - bounds[2] + 1L;
         long aabbCols = Math.max(0L, aabbWidth) * Math.max(0L, aabbDepth);
 
+        // P643-02 / BCG04: 在后台规划阶段按唯一 Chunk 先去重再扩展 ±1 邻域，消除控制线程 O(9×columns) 交付尖峰
+        Set<Long> dependentChunks = computeDependentChunksWithNeighborMarginFromColumns(packed);
+
         ColumnCapturePlan plan = new ColumnCapturePlan(
             columns,
             packed,
@@ -269,7 +310,8 @@ public final class RoadTerrainCapturePlan {
             bounds[2],
             bounds[3],
             aabbCols,
-            planNs);
+            planNs,
+            dependentChunks);
         return CaptureOutcome.complete(plan, estimatedSnapshotBytes, session.currentBudgetStatus(), true);
     }
 
@@ -500,6 +542,9 @@ public final class RoadTerrainCapturePlan {
         long aabbBytes = 256L + (aabbSectionsX * aabbSectionsZ * aabbSectionsY)
             * RoadVolumeTerrainSnapshot.ESTIMATED_BYTES_PER_SECTION;
 
+        // P643-02 / BCG04: 在后台规划阶段按唯一 Chunk 先去重再扩展 ±1 邻域
+        Set<Long> dependentChunks = computeDependentChunksWithNeighborMarginFromRanges(ranges);
+
         VolumeCapturePlan plan = new VolumeCapturePlan(
             ranges,
             plannedVoxels,
@@ -509,8 +554,51 @@ public final class RoadTerrainCapturePlan {
             session.currentBudgetStatus(),
             aabbVoxels,
             aabbBytes,
-            System.nanoTime() - t0);
+            System.nanoTime() - t0,
+            dependentChunks);
         return CaptureOutcome.complete(plan, combinedBytes, session.currentBudgetStatus(), true);
+    }
+
+    private static Set<Long> computeDependentChunksWithNeighborMarginFromColumns(long[] packedColumns) {
+        if (packedColumns == null || packedColumns.length == 0) {
+            return Set.of();
+        }
+        Set<Long> baseChunks = new HashSet<>();
+        for (long colKey : packedColumns) {
+            int cx = RoadColumnTerrainSnapshot.unpackColumnX(colKey) >> 4;
+            int cz = RoadColumnTerrainSnapshot.unpackColumnZ(colKey) >> 4;
+            baseChunks.add(RoadColumnTerrainSnapshot.packChunk(cx, cz));
+        }
+        return expandUniqueChunksWithNeighborMargin(baseChunks);
+    }
+
+    private static Set<Long> computeDependentChunksWithNeighborMarginFromRanges(List<ColumnYRange> ranges) {
+        if (ranges == null || ranges.isEmpty()) {
+            return Set.of();
+        }
+        Set<Long> baseChunks = new HashSet<>();
+        for (ColumnYRange range : ranges) {
+            baseChunks.add(RoadColumnTerrainSnapshot.packChunk(range.worldX() >> 4, range.worldZ() >> 4));
+        }
+        return expandUniqueChunksWithNeighborMargin(baseChunks);
+    }
+
+    private static Set<Long> expandUniqueChunksWithNeighborMargin(Set<Long> uniqueBaseChunks) {
+        if (uniqueBaseChunks.isEmpty()) {
+            return Set.of();
+        }
+        Set<Long> expanded = new HashSet<>(uniqueBaseChunks.size() * 4);
+        for (long packedChunk : uniqueBaseChunks) {
+            int cx = RoadColumnTerrainSnapshot.unpackChunkX(packedChunk);
+            int cz = RoadColumnTerrainSnapshot.unpackChunkZ(packedChunk);
+            for (int dx = -1; dx <= 1; dx++) {
+                for (int dz = -1; dz <= 1; dz++) {
+                    expanded.add(com.plot.plugin.road.terrain.RoadCorridorTerrainPrefetch.packChunkKey(
+                        (cx + dx) << 4, (cz + dz) << 4));
+                }
+            }
+        }
+        return Set.copyOf(expanded);
     }
 
     private static long estimateL1PlanTempBytes(int colCount, int tileCount) {
