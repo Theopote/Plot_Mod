@@ -311,9 +311,17 @@ public class CoordinateTransformer implements com.plot.api.world.ICoordinateServ
                 return canvasToMinecraftWorldSimple(canvasPos, playerX, playerZ);
             }
 
-            // 先映射到相机局部视野坐标，再叠加玩家世界坐标作为原点
-            Vec2d relativePos = mapCanvasToCameraView(canvasPos, canvasRegion, cameraBounds);
-            Vec2d minecraftPos = new Vec2d(relativePos.x + playerX, relativePos.y + playerZ);
+            // 与 WorldProjectionSnapshot.toWorld() 保持完全一致的投影与舍入公式，
+            // 确保真机任意小数玩家坐标下冻结快照与实时坐标转换位级等价（避免后台异步预览静默回退主线程）。
+            double minX = playerX + cameraBounds.left;
+            double maxX = playerX + cameraBounds.right;
+            double minZ = playerZ + cameraBounds.bottom;
+            double maxZ = playerZ + cameraBounds.top;
+            double worldX = minX + (canvasPos.x / canvasRegion.width) * (maxX - minX);
+            double worldZ = minZ + (canvasPos.y / canvasRegion.height) * (maxZ - minZ);
+            worldX = Math.round(worldX * 100.0) / 100.0;
+            worldZ = Math.round(worldZ * 100.0) / 100.0;
+            Vec2d minecraftPos = new Vec2d(worldX, worldZ);
 
             // 【新增】坐标验证：检查是否在Minecraft合理范围内
             if (!isValidMinecraftCoordinate(minecraftPos)) {
@@ -321,8 +329,8 @@ public class CoordinateTransformer implements com.plot.api.world.ICoordinateServ
                 return null;
             }
 
-                    LOGGER.debug("坐标转换: 画布({}, {}) → 相对位置({}, {}) → Minecraft({}, {}), 玩家位置=({}, {})", 
-                        canvasPos.x, canvasPos.y, relativePos.x, relativePos.y, minecraftPos.x, minecraftPos.y, playerX, playerZ);
+            LOGGER.debug("坐标转换: 画布({}, {}) → Minecraft({}, {}), 玩家位置=({}, {})",
+                canvasPos.x, canvasPos.y, minecraftPos.x, minecraftPos.y, playerX, playerZ);
 
             return minecraftPos;
 

@@ -18,6 +18,8 @@ import com.plot.plugin.road.terrain.snapshot.SnapshotTerrainSampler;
 import com.plot.plugin.ui.PluginJobProgressUi;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.List;
 import java.util.Map;
@@ -34,6 +36,7 @@ import java.util.concurrent.CancellationException;
  */
 public final class RoadNetworkPreviewJob {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger("Plot/RoadPreviewJob");
     static final int PREPARE_WORK_UNITS = 1;
     static final long CONNECTIVITY_BUDGET_NANOS = 8_000_000L;
 
@@ -335,6 +338,12 @@ public final class RoadNetworkPreviewJob {
             return;
         }
         // 非后台资格坐标服务回退主线程安全路径
+        LOGGER.warn("道路预览未满足后台冻结资格，回退主线程同步路径: requestSeq={}, backgroundEligible={}, coordClass={}",
+            request != null ? request.requestSeq() : -1L,
+            request != null && request.isBackgroundEligible(),
+            networkGenerator != null && networkGenerator.coordinateTransformer() != null
+                ? networkGenerator.coordinateTransformer().getClass().getName()
+                : "null");
         RoadNetwork targetNet = request != null ? request.networkSnapshotCopy() : sourceNetwork;
         long fpT0 = System.nanoTime();
         RoadCorridorTerrainPrefetch.registerInflightPreviewConstructionChunks(
@@ -404,6 +413,8 @@ public final class RoadNetworkPreviewJob {
         RoadTerrainSnapshotReadiness.ProductionContext initialCtx =
             manager != null ? manager.currentTerrainProductionContext(world) : null;
         if (request != null && manager != null && initialCtx != null && initialCtx.isCompleteAndValid()) {
+            LOGGER.info("道路预览进入两级不可变地形快照 + 后台 Worker 管线: requestSeq={}, world={}, dim={}, epoch={}",
+                request.requestSeq(), initialCtx.worldSessionKey(), initialCtx.dimensionId(), initialCtx.currentTerrainEpoch());
             this.preparedTopology = topo;
             this.usingSnapshotPipeline = true;
             this.captureCoordinator = new RoadTerrainCaptureCoordinator(manager.previewAsyncExecutor());
@@ -427,6 +438,8 @@ public final class RoadNetworkPreviewJob {
             return;
         }
 
+        LOGGER.warn("道路预览地形快照上下文未就绪，回退主线程同步路径: requestSeq={}, initialCtx={}",
+            request != null ? request.requestSeq() : -1L, initialCtx);
         if (world == null) {
             finishAsFailed("world-unavailable-legacy-fallback", null);
             return;

@@ -16,6 +16,7 @@ import com.plot.core.terrain.TerrainSampler;
 import com.plot.infrastructure.event.EventBus;
 import com.plot.infrastructure.event.block.GhostBlockManager;
 import com.plot.plugin.config.RoadSystemConfig;
+import com.plot.plugin.road.async.RoadPreviewRequest;
 import com.plot.plugin.road.benchmark.RoadBenchmarkHarness;
 import com.plot.plugin.road.benchmark.RoadNetworkBenchmarkFactory;
 import com.plot.plugin.road.manager.RoadNetworkPreviewJob;
@@ -377,6 +378,47 @@ class Phase2644GhostAndProductionClosedLoopTest {
         assertTrue(manager.hasValidPreview());
         assertTrue(ghosts.getVisibleGhostBlockCount(GhostBlockOwners.ROAD) > 0);
         assertEquals(0L, manager.currentCrossRequestTerrainMemoryBytes());
+    }
+
+    @Test
+    void realClientFractionalPlayerCoordinatesFreezeCleanlyAndMatchProjectionFingerprintBitForBit() {
+        // 复现真机客户端小数玩家坐标 (-1676.4931502845334, 42567.47784306463)
+        double playerX = -1676.4931502845334;
+        double playerZ = 42567.47784306463;
+        float left = -165.5f, right = 165.5f, bottom = -93.09f, top = 93.09f;
+        float canvasW = 1920f, canvasH = 1080f;
+        var bounds = new com.plot.api.world.WorldViewBounds(
+            playerX + left, playerX + right, playerZ + bottom, playerZ + top);
+        var snap = new com.plot.api.world.WorldProjectionSnapshot(bounds, 331f, 1.0f, canvasW, canvasH);
+
+        ICoordinateService clientLikeCoords = new ICoordinateService() {
+            @Override
+            public Vec2d canvasToMinecraftWorld(Vec2d canvasPos) {
+                double wx = bounds.minX() + (canvasPos.x / canvasW) * (bounds.maxX() - bounds.minX());
+                double wz = bounds.minZ() + (canvasPos.y / canvasH) * (bounds.maxZ() - bounds.minZ());
+                return new Vec2d(Math.round(wx * 100.0) / 100.0, Math.round(wz * 100.0) / 100.0);
+            }
+
+            @Override
+            public com.plot.api.world.WorldViewBounds getMinecraftWorldViewBounds() {
+                return bounds;
+            }
+
+            @Override
+            public com.plot.api.world.WorldProjectionSnapshot captureProjection() {
+                return snap;
+            }
+        };
+
+        RoadPreviewRequest req = RoadPreviewRequest.capture(
+            1L, simpleCrossNetwork(), RoadBenchmarkHarness.benchmarkConfig(), clientLikeCoords,
+            "default", 1L, "singleplayer:test", 1L, 0L, true);
+        assertTrue(req.isBackgroundEligible(),
+            "Fractional player coordinates must freeze into SnapshotCoordinateService and stay backgroundEligible");
+        assertEquals(
+            RoadTerrainSnapshotIdentity.projectionFingerprintOf(clientLikeCoords),
+            RoadTerrainSnapshotIdentity.projectionFingerprintOf(req.coordinateSnapshot()),
+            "Live CoordinateTransformer and frozen SnapshotCoordinateService must produce bit-for-bit identical projectionFingerprint");
     }
 
     private RoadPreviewManager createHeadlessPreviewManager(
