@@ -93,6 +93,10 @@ public final class RoadPreviewManager {
     /** APB03 / APB04: 单后台有界执行器（统一请求序号源）、真实项目身份与路网编辑版本号。 */
     private final RoadPreviewAsyncExecutor previewAsyncExecutor =
         new RoadPreviewAsyncExecutor("Plot-RoadPreview-Worker");
+    /** BGE01: 跨请求地形快照内存重叠追踪与总预算保护。 */
+    private final com.plot.plugin.road.terrain.snapshot.RoadTerrainCaptureCoordinator.CrossRequestBudgetTracker
+        terrainBudgetTracker =
+            new com.plot.plugin.road.terrain.snapshot.RoadTerrainCaptureCoordinator.CrossRequestBudgetTracker();
     private String activeProjectId = "default";
     private long networkEditVersion = 0L;
     private RoadPreviewRequest activePreviewRequest;
@@ -1202,6 +1206,19 @@ public final class RoadPreviewManager {
     /** APA06: 访问单后台有界工作线程执行器（供生命周期清理或专项测试使用）。 */
     public RoadPreviewAsyncExecutor previewAsyncExecutor() {
         return previewAsyncExecutor;
+    }
+
+    /** BGE01: 跨请求地形快照内存重叠追踪器。 */
+    public com.plot.plugin.road.terrain.snapshot.RoadTerrainCaptureCoordinator.CrossRequestBudgetTracker terrainBudgetTracker() {
+        return terrainBudgetTracker;
+    }
+
+    public long currentCrossRequestTerrainMemoryBytes() {
+        return terrainBudgetTracker.totalLiveBytes();
+    }
+
+    public long peakCrossRequestTerrainMemoryBytes() {
+        return terrainBudgetTracker.peakOverlapBytes();
     }
 
     public void tickPreviewJob() {

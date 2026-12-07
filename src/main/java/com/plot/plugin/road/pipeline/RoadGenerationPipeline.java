@@ -236,7 +236,7 @@ public final class RoadGenerationPipeline {
             stageStarted = stage("rasterize", stageStarted, edgeId);
             var projection = host instanceof RoadGenerationPipelineHost concrete ? concrete.projectionHandler() : null;
             java.util.function.Function<net.minecraft.util.math.BlockPos, String> previousBlockId =
-                projection != null ? projection::getBlockIdAt : null;
+                projection != null ? projection::getPreviewUndoPlaceholderBlockIdAt : null;
             com.plot.plugin.road.pipeline.corridor.RoadSurfacePlacementPass.apply(
                 result,
                 plan,

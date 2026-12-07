@@ -415,6 +415,7 @@ public final class JunctionCrossSectionFill {
         List<SlopeProfileSample> samples = new ArrayList<>();
         long rayId = rayIdBase + 1_000L;
         for (int filletIndex = 0; filletIndex < fillets.size(); filletIndex++) {
+            com.plot.plugin.road.pipeline.RoadEdgeCancellation.check();
             JunctionGeometryResult.FilletCorner fillet = fillets.get(filletIndex);
             if (fillet == null
                     || fillet.center() == null
@@ -768,7 +769,11 @@ public final class JunctionCrossSectionFill {
         ColumnClearCapResolver clearCap = columnClearCap != null
             ? columnClearCap
             : constantClearCap(null);
+        int slopeIter = 0;
         for (var entry : plan.slopeEntries()) {
+            if ((++slopeIter & 63) == 0) {
+                com.plot.plugin.road.pipeline.RoadEdgeCancellation.check();
+            }
             ColumnKey key = entry.getKey();
             if (plan.isSlopeColumnIncomplete(key)) {
                 continue;

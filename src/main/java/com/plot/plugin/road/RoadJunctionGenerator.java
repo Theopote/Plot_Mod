@@ -84,6 +84,7 @@ public class RoadJunctionGenerator {
             Map<String, Integer> networkNodeElevations,
             Map<String, RoadGenerationResult> edgeResults) {
         JunctionBlocks blocks = new JunctionBlocks();
+        com.plot.plugin.road.pipeline.RoadEdgeCancellation.check();
         if (generator != null) {
             blocks.getSolids().setCoordinateService(generator.coordinateTransformer());
             blocks.getElevatedSolids().setCoordinateService(generator.coordinateTransformer());
@@ -835,7 +836,11 @@ public class RoadJunctionGenerator {
             widestSection);
 
         if (stampSurface) {
+            int stampIter = 0;
             for (Vec2d point : stamp) {
+                if ((++stampIter & 63) == 0) {
+                    com.plot.plugin.road.pipeline.RoadEdgeCancellation.check();
+                }
                 if (point == null) {
                     continue;
                 }
@@ -883,7 +888,11 @@ public class RoadJunctionGenerator {
                 overheadCells.addAll(stamp);
                 overheadCells = dedupePlanCellsByWorldColumn(overheadCells);
             }
+            int clearIter = 0;
             for (Vec2d point : overheadCells) {
+                if ((++clearIter & 63) == 0) {
+                    com.plot.plugin.road.pipeline.RoadEdgeCancellation.check();
+                }
                 if (point == null) {
                     continue;
                 }
@@ -937,6 +946,7 @@ public class RoadJunctionGenerator {
             false));
 
         // 开敞进口/街角放坡；隧道进口路肩禁止露天切坡，深覆土圆角交给隧道壳。
+        com.plot.plugin.road.pipeline.RoadEdgeCancellation.check();
         if (stampSurface) {
             java.util.Set<String> tunnelEdgeIds = new java.util.LinkedHashSet<>();
             for (TunnelJunctionSeedResolver.TunnelApproach approach : tunnelApproaches) {
@@ -991,6 +1001,7 @@ public class RoadJunctionGenerator {
                 constructionColumns.add(new ColumnKey(column.getX(), column.getZ()));
             }
         }
+        com.plot.plugin.road.pipeline.RoadEdgeCancellation.check();
         List<BlockPos> expectedProtected = JunctionExpectedProtectedCollector.collect(
             network,
             node,

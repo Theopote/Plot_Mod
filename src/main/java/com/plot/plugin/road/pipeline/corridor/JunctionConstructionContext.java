@@ -423,7 +423,11 @@ public final class JunctionConstructionContext {
         Set<ColumnKey> protectedColumns = new LinkedHashSet<>();
 
         if (gradeSeparated && !hasApproaches) {
+            int iter = 0;
             for (ColumnKey column : safeFootprint.paveColumns()) {
+                if ((++iter & 63) == 0) {
+                    com.plot.plugin.road.pipeline.RoadEdgeCancellation.check();
+                }
                 int designY = field.surfaceY(column);
                 int surfaceY = sampleSurface(terrain, safeFootprint, column, coordinateTransformer);
                 rules.put(column, new ColumnRule(
@@ -441,7 +445,11 @@ public final class JunctionConstructionContext {
 
         if (!hasApproaches) {
             if (failClosed) {
+                int iter = 0;
                 for (ColumnKey column : safeFootprint.paveColumns()) {
+                    if ((++iter & 63) == 0) {
+                        com.plot.plugin.road.pipeline.RoadEdgeCancellation.check();
+                    }
                     int designY = field.surfaceY(column);
                     int surfaceY = sampleSurface(terrain, safeFootprint, column, coordinateTransformer);
                     rules.put(column, new ColumnRule(

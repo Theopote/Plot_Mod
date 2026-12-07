@@ -177,3 +177,65 @@ Phase 2.6.4.2B.3 将在本次分帧采集与 `COLUMN_READY` 门禁之上，正�
 
 - 本阶段严格保持 `Junctions` 与 `Connectivity` 在主线程执行，不改变任何道路生成顺序、施工冲突优先级或几何规则，不启用新快照增量缓存，不新增用户可见性能设置。
 - 后续按阶段推进：**Phase 2.6.4.2B.4.2** 迁移 `Junctions`（路口及倒圆角）至后台，**Phase 2.6.4.2B.4.3** 迁移 `Connectivity`（隧道连通协调）至后台。
+
+---
+
+## Phase 2.6.4.2B.4.2 — 道路交叉口及倒圆角后台生成与 BGE01–BGE05 收尾
+
+### 1. BGE01–BGE05 收口摘要
+
+- **BGE01（完整快照资源租约与跨请求内存重叠保护）**：
+  - `RoadTerrainCaptureCoordinator` 新增幂等 `SnapshotConsumerLease` 与 `CrossRequestBudgetTracker`，并绑定至 `RoadPreviewManager.terrainBudgetTracker()`；
+  - `RoadNetworkPreviewJob` 将 **后台标高求解、后台 Edges、后台 Junctions、后台聚合** 全部纳入 `SnapshotConsumerLease`，通过 `RoadPreviewAsyncExecutor.submitLatest(..., onTerminalCleanup)` 保证无论任务被替换、拒绝、取消、异常还是正常退出，都在 `stateLock` 锁外恰好归还一次租约；
+  - `terminate(...)` 与 `releaseCompletedSession()` 在 `inflightWorkerTasks > 0`（含任意未归还消费者租约）期间保留 L1/L2 快照字节占位，绝不提前归零预算，直至最后消费者退出后在 `onWorkerTaskExited` 真正归零。
+- **BGE02（真实方块查询与预览撤销占位彻底分离）**：
+  - `IBlockProjectionService` 新增 `getPreviewUndoPlaceholderBlockIdAt(BlockPos)`（默认委托 `getBlockIdAt(BlockPos)`，同步路径 0 行为变化）；
+  - `RoadVoxelRasterizer` 与 `RoadGenerationPipeline` 的预览 `previousBlockId` 撤销占位改为显式调用 `getPreviewUndoPlaceholderBlockIdAt(pos)`；
+  - `RoadNetworkGenerator.BACKGROUND_PREVIEW_PROJECTION_SERVICE` 仅在 `getPreviewUndoPlaceholderBlockIdAt` 返回 `"minecraft:air"`，而 `getBlockIdAt` 与 `getSetBlockArgumentAt` 一律 fail-closed 抛出 `UnsupportedOperationException`，杜绝后台真实方块查询误将未知方块当作空气。
+- **BGE03（几何同步后的失效区块足迹）**：
+  - `RoadNetworkGenerator.preparePreviewTopologyPure` 将 `computeConservativeNetworkChunkFootprint` 调整至交叉协调、物化与 `synchronizeGenerationGeometryPure` 之后、基于权威 `generationNetwork` 计算；
+  - `RoadTerrainCaptureCoordinator` 在 L1/L2 规划交付时记录 `capturedChunkKeys()`，`RoadNetworkPreviewJob` 在 `COLUMN_READY` / `GENERATION_READY` 通过 `RoadCorridorTerrainPrefetch.expandInflightPreviewConstructionChunks` 并入在途保护集，并在 `promoteInflightToCompletedPreviewConstructionChunks` 原子保留至已完成预览保护集。
+- **BGE04（消除后台 Edges 重复路网复制）**：
+  - `BackgroundEdgeInput` 明确持有唯一所有权 `ownedWorkerNetwork` 与不可变 `List<String> orderedEdgeIds`（零主线程 `RoadEdge` 引用）；
+  - 新增 `RoadNetworkGenerator.generateEdgesPure(BackgroundEdgeInput, ...)` 直接消费唯一所有权工作路网，消除重复 `RoadNetwork.snapshot()` 复制。
+- **BGE05（真实后台运行中门禁取消验证）**：
+  - `Phase2642B42BackgroundJunctionAcceptanceTest` 使用 `CountDownLatch` 门禁确保 Worker 已真正进入后台计算后再发出取消，分别验证取消 API 返回耗时、取消后未退出前租约与预算仍存活、Worker 实际退出后租约归还与预算归零、以及新请求立即可启动且零过期结果发布。
+
+### 2. B42-01 路口调用链依赖审计矩阵
+
+| 环节 | 核心类/方法 | 实时 `World` / `MinecraftClient` | `IBlockProjectionService` | 输入与可变状态依赖 | 后台迁移处理 |
+|---|---|---|---|---|---|
+| 路口调度入口 | `RoadNetworkGenerator.tickPreviewSessionJunctions` | 无 | 无 | `session.generationNetwork()`、`nodeElevations`、`networkResult.getEdgeResults()` | 新增 `BackgroundJunctionInput` + `generateJunctionsPure` + `applyPreparedJunctionsToSession` |
+| 节点上跨钉定 | `RoadJunctionGenerator.pinResolvedElevatedRoadId` | 仅经 `TerrainSampler` | 无 | **写 `node.setElevatedRoadId(...)`** | Worker 在独立 `ownedWorkerNetwork` 上执行，结果通过 `PreparedJunctionsResult.pinnedElevatedRoadIds` 交付后同步回主线程会话 |
+| 几何与倒圆角 | `RoadJunctionGeometry.buildJunctionGeometry`、`JunctionWorldFootprint`、`collectFilletGoreCells`、`fillSurfaceSeamGaps` | 无 | 无 | 冻结配置、冻结坐标、`RoadStationingReadCache` (ThreadLocal) | 纯内存计算，Worker 线程独立激活 `RoadStationingReadCache` |
+| 施工上下文与保护 | `TunnelJunctionSeedResolver`、`JunctionFilletElevationLoft`、`JunctionElevationField`、`JunctionConstructionContext` | 仅经 `TerrainSampler` | 无 | 只读消费 `edgeResultsView`（零复制大型体素 Map） | 埋入 `RoadEdgeCancellation.check()`，消费 `GENERATION_READY` 完整两级快照 |
+| 铺装/清障/边坡 | `JunctionCrossSectionFill`、`JunctionTerrainClearance`、`stampApproachSlopeBatters` | 仅经 `TerrainSampler` | 无 | 写入隔离 `JunctionBlocks`（`RoadSolidCollection` 原语，不光栅化） | 埋入 `RoadEdgeCancellation.check()`，按原有顺序在单 Worker 串行执行 |
+| 标线与上层铁路 | `RoadJunctionMarkingGenerator`、`JunctionExpectedProtectedCollector` | 仅经 `TerrainSampler` | 无 | 只读消费 `edgeResultsView` 与 `ownedWorkerNetwork` | 保持原顺序，与同步路径 0-diff |
+
+### 3. B42-05 / B42-08 / B42-09 验收覆盖
+
+- **B42-05 真实地形查询覆盖**（`Phase2642B42BackgroundJunctionAcceptanceTest.b4205RealJunctionQueryCoverageZeroUncapturedAcrossAllThirteenScenarios`）：使用 `RecordingTerrainSampler` 覆盖十字路口、丁字路口、斜交、不等宽、不同标高、大倒圆角、隧道内路口、隧道出入口附近路口、开敞路口边坡、开放空间立交（M04）、隧道与开敞交叉、负坐标与非单位投影（1.5x）、高大植被与重力方块全部 **13 类路口场景**，**L1/L2 漏采 = 0**，严格 fail-closed 后台执行 0 异常。
+- **B42-08 历史缺陷专项回归**：验证倒圆角连续无镂空、路口标高平滑过渡、隧道顶板覆土完整保留（山顶零误挖）、开放空间立交零误衬砌、重力方块保护 0-diff，以及完整坐标/方块 ID/状态/图层归属/边结果/路口结果/聚合结果 0-diff。
+- **B42-09 生产调度与真机测试**：真实 `RoadPreviewManager` 路径确认 `areJunctionsGeneratedInBackground == true`、`junctionGenerationInvocationCount == 1`；全量 `com.plot.plugin.road.*` 单元测试、Golden 回归与 **16/16 Minecraft GameTest**（`runGameTest`）全部通过。
+
+### 4. B42-10 性能基准对比（离线模拟，非 Minecraft 真机 FPS）
+
+测试类：`Phase2642B42PerformanceBenchmarkTest`（`./gradlew benchmarkTest --tests com.plot.plugin.road.benchmark.Phase2642B42PerformanceBenchmarkTest`）。
+
+| Scenario | 原主线程 Junctions ms | 后台 Junctions ms | 输入准备 ms | 主线程交付 ms | 完整 Preview Job Tick P50/P95/Max ms | 总预览等待 ms | 跨请求峰值内存 MiB | 实际世界读取次数 |
+|---|---:|---:|---:|---:|---|---:|---:|---:|
+| G02 | 369.95 | 198.28 | 1.91 | 0.21 | 0.14 / 4.99 / 59.37 | 3620 | 7.61 | 1,250,193 |
+| G03 | 448.86 | 537.81 | 1.71 | 0.37 | 0.05 / 2.41 / 60.15 | 9745 | 19.53 | 3,445,033 |
+| M03 | 0.00 | 0.00 | 0.00 | 0.00 | 1.30 / 3.40 / 15.58 | 1075 | 5.48 | 971,425 |
+| M04 | 33.19 | 10.69 | 0.07 | 0.08 | 1.31 / 2.00 / 6.55 | 769 | 4.74 | 807,860 |
+| N05 | 0.00 | 0.00 | 0.00 | 0.00 | 1.78 / 1.96 / 11.96 | 2582 | 18.97 | 3,116,325 |
+| STRESS_MIXED | 0.00 | 0.00 | 0.00 | 0.00 | 1.21 / 2.81 / 3.32 | 654 | 4.50 | 661,562 |
+| URBAN_4x4 | 66.87 | 65.10 | 0.11 | 0.06 | 0.38 / 2.44 / 10.42 | 748 | 2.82 | 454,545 |
+| TUNNEL_FILLET | 65.91 | 33.31 | 0.08 | 0.05 | 0.79 / 19.02 / 43.56 | 870 | 3.96 | 642,825 |
+
+> 关键变化：**M04** 最大 Preview Job Tick 从 B.4.1 的 `24.03 ms` 降至 **`6.55 ms`**（降幅 **72.7%**）；**G02** 从 `76.85 ms` 降至 **`59.37 ms`**，总等待时间同步降至 `3620 ms`；**G03** 总等待时间从 `11839 ms` 降至 **`9745 ms`**（−17.7%）；**URBAN_4x4** 密集城市交叉口最大 Tick 仅 **`10.42 ms`**，路口后台输入准备与主线程交付均低于 `2 ms`。`TUNNEL_FILLET` 剩余 `43.56 ms` 峰值来自尚未迁移的 `CONNECTIVITY` 隧道壳层/连通协调阶段（下一阶段 **Phase 2.6.4.2B.4.3** 目标）。
+
+### 5. 阶段边界（B.4.2 → B.4.3）
+
+- 本阶段严格保持 `CONNECTIVITY`（隧道壳层与连通协调）在主线程分帧执行，未修改任何原有道路几何、倒圆角、隧道或边坡设计规则，未启用生产快照增量缓存，未新增用户可见性能参数，继续保持单后台 Worker 架构。
+- 下一阶段：**Phase 2.6.4.2B.4.3** 迁移 `Connectivity` 至后台。

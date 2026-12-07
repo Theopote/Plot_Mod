@@ -168,6 +168,34 @@ public final class RoadCorridorTerrainPrefetch {
         }
     }
 
+    /** BGE03: 将 L1/L2 实际采集依赖区块与额外世界方块查询依赖并入在途保护集合（只增不减）。 */
+    public static void expandInflightPreviewConstructionChunks(String worldKeyId, Set<Long> additionalChunkKeys) {
+        if (additionalChunkKeys == null || additionalChunkKeys.isEmpty()) {
+            return;
+        }
+        synchronized (LOCK) {
+            if (inflightPreviewConstructionWorldKeyId != null
+                    && worldKeyId != null
+                    && !inflightPreviewConstructionWorldKeyId.equals(worldKeyId)) {
+                return;
+            }
+            if (inflightPreviewConstructionWorldKeyId == null && worldKeyId != null) {
+                inflightPreviewConstructionWorldKeyId = worldKeyId;
+            }
+            LinkedHashSet<Long> merged = new LinkedHashSet<>(inflightPreviewConstructionChunkKeys);
+            merged.addAll(additionalChunkKeys);
+            inflightPreviewConstructionChunkKeys = Set.copyOf(merged);
+            inflightPreviewDependencyPending = false;
+        }
+    }
+
+    /** BGE03: 诊断/测试用，返回当前在途保护区块集合只读快照。 */
+    public static Set<Long> inflightPreviewConstructionChunksSnapshot() {
+        synchronized (LOCK) {
+            return inflightPreviewConstructionChunkKeys;
+        }
+    }
+
     /** TCC02: 清空在途预览任务的施工依赖区块集合。 */
     public static void clearInflightPreviewConstructionChunks() {
         synchronized (LOCK) {
@@ -178,13 +206,23 @@ public final class RoadCorridorTerrainPrefetch {
         }
     }
 
-    /** LRB03: 原子交接在途施工依赖到已完成预览施工依赖（同一把锁内完成，无检测空窗）。 */
+    /** LRB03 / BGE03: 原子交接在途施工依赖到已完成预览施工依赖（并入在途已扩展的 L1/L2 依赖区块，无检测空窗）。 */
     public static void promoteInflightToCompletedPreviewConstructionChunks(
             String worldKeyId, Set<Long> completedChunks) {
         synchronized (LOCK) {
+            LinkedHashSet<Long> merged = new LinkedHashSet<>();
+            if (completedChunks != null) {
+                merged.addAll(completedChunks);
+            }
+            if (!inflightPreviewConstructionChunkKeys.isEmpty()
+                    && (inflightPreviewConstructionWorldKeyId == null
+                        || worldKeyId == null
+                        || inflightPreviewConstructionWorldKeyId.equals(worldKeyId))) {
+                merged.addAll(inflightPreviewConstructionChunkKeys);
+            }
             previewConstructionWorldKeyId = worldKeyId;
-            previewConstructionChunkKeys = completedChunks != null && !completedChunks.isEmpty()
-                ? Set.copyOf(completedChunks)
+            previewConstructionChunkKeys = !merged.isEmpty()
+                ? Set.copyOf(merged)
                 : Set.of();
             inflightPreviewConstructionChunkKeys = Set.of();
             inflightPreviewConstructionWorldKeyId = null;

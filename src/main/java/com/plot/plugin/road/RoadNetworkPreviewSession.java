@@ -55,6 +55,8 @@ public final class RoadNetworkPreviewSession {
     private int prepareInvocationCount;
     private boolean preparedInBackground;
     private boolean edgesGeneratedInBackground;
+    private boolean junctionsGeneratedInBackground;
+    private int junctionGenerationInvocationCount;
     private boolean tunnelConnectivityApplied;
     /** 0=壳层分帧，1=连通分帧，2=完成。 */
     private int tunnelPassStage;
@@ -296,6 +298,23 @@ public final class RoadNetworkPreviewSession {
 
     void markEdgesGeneratedInBackground() {
         edgesGeneratedInBackground = true;
+    }
+
+    public boolean areJunctionsGeneratedInBackground() {
+        return junctionsGeneratedInBackground;
+    }
+
+    public int junctionGenerationInvocationCount() {
+        return junctionGenerationInvocationCount;
+    }
+
+    void markJunctionsGeneratedInBackground() {
+        junctionsGeneratedInBackground = true;
+        junctionGenerationInvocationCount++;
+    }
+
+    void recordMainThreadJunctionTickInvocation() {
+        junctionGenerationInvocationCount++;
     }
 
     List<RoadEdge> orderedEdgesSnapshot() {

@@ -18,10 +18,14 @@ import com.plot.plugin.road.terrain.snapshot.RoadTerrainSnapshotReadiness.Produc
 import com.plot.plugin.road.terrain.snapshot.RoadTerrainSnapshotReadiness.ReadinessStatus;
 
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedDeque;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
@@ -87,12 +91,121 @@ public final class RoadTerrainCaptureCoordinator {
             long peakEstimatedBytes) {
     }
 
+    /**
+     * BGE01: 快照消费者资源租约。
+     * <p>
+     * 凡消费 L1/L2 快照采样器的后台任务（标高求解、Edges、Junctions、聚合等）必须在提交前申请租约，
+     * 并在任务真正退出（包括待办被替换/取消/丢弃或 Worker 执行结束）时通过幂等 {@link #release()} 归还。
+     * 只要仍有未归还租约，对应快照内存预算绝不提前归零。
+     */
+    public static final class SnapshotConsumerLease {
+        private final RoadTerrainCaptureCoordinator owner;
+        private final ActiveCapture capture;
+        private final String consumerTag;
+        private final AtomicBoolean released = new AtomicBoolean(false);
+
+        private SnapshotConsumerLease(
+                RoadTerrainCaptureCoordinator owner,
+                ActiveCapture capture,
+                String consumerTag) {
+            this.owner = owner;
+            this.capture = capture;
+            this.consumerTag = consumerTag != null ? consumerTag : "consumer";
+        }
+
+        public String consumerTag() {
+            return consumerTag;
+        }
+
+        public boolean isReleased() {
+            return released.get();
+        }
+
+        /** 幂等归还租约；多次调用安全。 */
+        public void release() {
+            if (released.compareAndSet(false, true) && owner != null && capture != null) {
+                owner.onWorkerTaskExited(capture);
+            }
+        }
+    }
+
+    /**
+     * BGE01: 跨请求内存重叠诊断与总预算保护器（由 {@code RoadPreviewManager} 持有并在多个预览请求间共享）。
+     */
+    public static final class CrossRequestBudgetTracker {
+        private final long hardOverlapLimitBytes;
+        private final ConcurrentLinkedDeque<RoadTerrainCaptureCoordinator> coordinators = new ConcurrentLinkedDeque<>();
+        private final AtomicLong peakOverlapBytes = new AtomicLong(0L);
+
+        public CrossRequestBudgetTracker() {
+            this(RoadTerrainMemoryBudget.DEFAULT.hardBudgetBytes() * 2L);
+        }
+
+        public CrossRequestBudgetTracker(long hardOverlapLimitBytes) {
+            this.hardOverlapLimitBytes = Math.max(1L, hardOverlapLimitBytes);
+        }
+
+        public void register(RoadTerrainCaptureCoordinator coordinator) {
+            if (coordinator == null) {
+                return;
+            }
+            pruneReleased();
+            if (!coordinators.contains(coordinator)) {
+                coordinators.add(coordinator);
+            }
+            sampleOverlap();
+        }
+
+        public void pruneReleased() {
+            coordinators.removeIf(c -> c == null || (c.active == null && c.isBudgetReleased()));
+        }
+
+        public long totalLiveBytes() {
+            long total = 0L;
+            for (RoadTerrainCaptureCoordinator c : coordinators) {
+                if (c != null) {
+                    total += c.currentLiveBudgetBytes();
+                }
+            }
+            peakOverlapBytes.accumulateAndGet(total, Math::max);
+            return total;
+        }
+
+        public void sampleOverlap() {
+            totalLiveBytes();
+        }
+
+        public long peakOverlapBytes() {
+            return peakOverlapBytes.get();
+        }
+
+        public int activeCoordinatorCount() {
+            pruneReleased();
+            int count = 0;
+            for (RoadTerrainCaptureCoordinator c : coordinators) {
+                if (c != null && !c.isBudgetReleased()) {
+                    count++;
+                }
+            }
+            return count;
+        }
+
+        public long hardOverlapLimitBytes() {
+            return hardOverlapLimitBytes;
+        }
+
+        public boolean isWithinOverlapBudget() {
+            return totalLiveBytes() < hardOverlapLimitBytes;
+        }
+    }
+
     private final RoadPreviewAsyncExecutor executor;
     private final RoadTerrainMemoryBudget memoryBudget;
     private final StepBudgetConfig stepBudget;
     private final LongSupplier nanoClock;
+    private volatile CrossRequestBudgetTracker crossRequestTracker;
 
-    private ActiveCapture active;
+    private volatile ActiveCapture active;
     /** BEP03: 已发出取消/终止但后台 Worker 仍持有对象/临时内存的旧会话队列，Worker 退出后自动归零并移出。 */
     private final ConcurrentLinkedDeque<ActiveCapture> pendingWorkerReleaseCaptures = new ConcurrentLinkedDeque<>();
     private Stage lastTerminalStage = Stage.IDLE;
@@ -128,6 +241,8 @@ public final class RoadTerrainCaptureCoordinator {
         CaptureOutcome<RoadColumnTerrainSnapshot> l1Outcome;
         SnapshotTerrainSampler l1Sampler;
         Map<String, Integer> solvedNodeElevations = Collections.emptyMap();
+        /** BGE03: L1/L2 实际采集覆盖的区块键集合（与 RoadCorridorTerrainPrefetch.packChunkKey 同形）。 */
+        final Set<Long> capturedChunkKeys = new LinkedHashSet<>();
 
         VolumeCapturePlan l2Plan;
         RoadVolumeTerrainCaptureJob l2Job;
@@ -185,6 +300,55 @@ public final class RoadTerrainCaptureCoordinator {
 
     public RoadTerrainCaptureCoordinator(RoadPreviewAsyncExecutor executor) {
         this(executor, RoadTerrainMemoryBudget.DEFAULT, StepBudgetConfig.DEFAULT, System::nanoTime);
+    }
+
+    /** BGE01: 绑定跨请求内存重叠追踪器。 */
+    public void attachCrossRequestTracker(CrossRequestBudgetTracker tracker) {
+        this.crossRequestTracker = tracker;
+        if (tracker != null) {
+            tracker.register(this);
+        }
+    }
+
+    /**
+     * BGE01: 为消费 L1/L2 快照的外部后台任务（标高求解、Edges、Junctions、聚合）申请资源租约。
+     * 若当前无活跃采集会话或已终止，返回 {@code null}。
+     */
+    public SnapshotConsumerLease acquireSnapshotConsumerLease(String consumerTag) {
+        ActiveCapture c = this.active;
+        if (c == null || c.terminated || isTerminal(c.stage)) {
+            return null;
+        }
+        c.inflightWorkerTasks.incrementAndGet();
+        if (c.terminated || isTerminal(c.stage)) {
+            onWorkerTaskExited(c);
+            return null;
+        }
+        CrossRequestBudgetTracker tracker = this.crossRequestTracker;
+        if (tracker != null) {
+            tracker.sampleOverlap();
+        }
+        return new SnapshotConsumerLease(this, c, consumerTag);
+    }
+
+    /** BGE01: 返回当前仍在途的 Worker 任务与外部快照消费者租约总数。 */
+    public int activeSnapshotConsumerLeaseCount() {
+        int total = active != null ? Math.max(0, active.inflightWorkerTasks.get()) : 0;
+        for (ActiveCapture pending : pendingWorkerReleaseCaptures) {
+            if (pending != active) {
+                total += Math.max(0, pending.inflightWorkerTasks.get());
+            }
+        }
+        return total;
+    }
+
+    /** BGE03: 返回 L1/L2 实际采集覆盖的区块键只读集合（与 {@code RoadCorridorTerrainPrefetch.packChunkKey} 同形）。 */
+    public Set<Long> capturedChunkKeys() {
+        ActiveCapture c = this.active;
+        if (c == null || c.capturedChunkKeys.isEmpty()) {
+            return Set.of();
+        }
+        return Set.copyOf(c.capturedChunkKeys);
     }
 
     /**
@@ -607,8 +771,28 @@ public final class RoadTerrainCaptureCoordinator {
         c.l1Sampler = null;
         c.finalSampler = null;
         c.solvedNodeElevations = Collections.emptyMap();
-        c.budgetSession.releaseAllLiveBytes();
+        c.terminated = true;
+        // BGE01: 若仍有外部消费者租约未归还，保留预算占位直至最后消费者退出
+        if (c.inflightWorkerTasks.get() <= 0) {
+            c.budgetSession.releaseAllLiveBytes();
+            c.budgetReleased = true;
+            pendingWorkerReleaseCaptures.remove(c);
+        } else {
+            if (!pendingWorkerReleaseCaptures.contains(c)) {
+                pendingWorkerReleaseCaptures.add(c);
+            }
+            if (c.inflightWorkerTasks.get() <= 0) {
+                c.budgetSession.releaseAllLiveBytes();
+                c.budgetReleased = true;
+                pendingWorkerReleaseCaptures.remove(c);
+            }
+        }
         this.active = null;
+        CrossRequestBudgetTracker tracker = this.crossRequestTracker;
+        if (tracker != null) {
+            tracker.sampleOverlap();
+            tracker.pruneReleased();
+        }
     }
 
     /** TSF04 / TSF09: 仅当处于 {@code GENERATION_READY} 且仍有效时返回已通过门禁的完整两级采样器。 */
@@ -723,6 +907,11 @@ public final class RoadTerrainCaptureCoordinator {
         }
         c.l1Plan = outcome.snapshot();
         c.l1PlanNanos = c.l1Plan.planNanos();
+        for (long colKey : c.l1Plan.columnKeys()) {
+            c.capturedChunkKeys.add(com.plot.plugin.road.terrain.RoadCorridorTerrainPrefetch.packChunkKey(
+                RoadColumnTerrainSnapshot.unpackColumnX(colKey),
+                RoadColumnTerrainSnapshot.unpackColumnZ(colKey)));
+        }
         // B2-06: 计划在被 L1 捕获消费期间保持占用，不提前释放
         long livePlanBytes = (long) c.l1Plan.columnCount() * 64L + (long) c.l1Plan.uniqueTileCount() * 48L;
         c.budgetSession.releasePlanTempBytes();
@@ -827,6 +1016,11 @@ public final class RoadTerrainCaptureCoordinator {
             c.budgetReleased = true;
             pendingWorkerReleaseCaptures.remove(c);
         }
+        CrossRequestBudgetTracker tracker = this.crossRequestTracker;
+        if (tracker != null) {
+            tracker.sampleOverlap();
+            tracker.pruneReleased();
+        }
     }
 
     private void onVolumePlanDelivered(
@@ -861,6 +1055,10 @@ public final class RoadTerrainCaptureCoordinator {
         }
         c.l2Plan = outcome.snapshot();
         c.l2PlanNanos = c.l2Plan.planNanos();
+        for (RoadVolumeTerrainSnapshot.ColumnYRange range : c.l2Plan.columnRanges()) {
+            c.capturedChunkKeys.add(com.plot.plugin.road.terrain.RoadCorridorTerrainPrefetch.packChunkKey(
+                range.worldX(), range.worldZ()));
+        }
         long livePlanBytes = (long) c.l2Plan.columnRanges().size() * 96L
             + (long) c.l2Plan.uniqueSectionCount() * 48L;
         c.budgetSession.releasePlanTempBytes();
@@ -972,8 +1170,8 @@ public final class RoadTerrainCaptureCoordinator {
         c.solvedNodeElevations = Collections.emptyMap();
         long peakBytes = c.budgetSession.peakEstimatedBytes();
         c.terminated = true;
-        // BEP03: 区分“取消信号发出”与“Worker 实际退出并释放大对象”；
-        // 仅当 Worker 已无在途任务时立刻归零全部预算，否则先释放主线程已丢弃部分，等 Worker finally 归零剩余占位。
+        // BEP03 / BGE01: 区分“取消信号发出”与“Worker/消费者实际退出并释放大对象”；
+        // 仅当全部 Worker 任务与快照消费者租约归零时才释放预算，否则保留快照内存占位，等最后退出者归零。
         if (c.inflightWorkerTasks.get() <= 0) {
             c.budgetSession.releaseAllLiveBytes();
             c.budgetReleased = true;
@@ -981,8 +1179,6 @@ public final class RoadTerrainCaptureCoordinator {
         } else {
             c.budgetSession.releaseL1PlanBytes();
             c.budgetSession.releaseL2PlanBytes();
-            c.budgetSession.updateColumnSnapshotBytes(0L);
-            c.budgetSession.updateVolumeSnapshotBytes(0L);
             if (!pendingWorkerReleaseCaptures.contains(c)) {
                 pendingWorkerReleaseCaptures.add(c);
             }
@@ -992,6 +1188,11 @@ public final class RoadTerrainCaptureCoordinator {
                 c.budgetReleased = true;
                 pendingWorkerReleaseCaptures.remove(c);
             }
+        }
+        CrossRequestBudgetTracker tracker = this.crossRequestTracker;
+        if (tracker != null) {
+            tracker.sampleOverlap();
+            tracker.pruneReleased();
         }
         if (c == this.active) {
             this.lastTerminalStage = terminalStage;

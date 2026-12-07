@@ -252,7 +252,7 @@ public final class RoadVoxelRasterizer {
         }
         result.recordPlacementByLayerPriority(
             pos,
-            projectionHandler.getBlockIdAt(pos),
+            projectionHandler.getPreviewUndoPlaceholderBlockIdAt(pos),
             primitive.materialId(),
             primitive.layer(),
             primitive.materialPriority(),
@@ -290,7 +290,7 @@ public final class RoadVoxelRasterizer {
         // Plaza surface owns the junction footprint: edge TUNNEL clearance must not
         // outrank ROAD/SIDEWALK via layer priority after edge→aggregate merge.
         if (isJunctionPlazaSurface(primitive.layer())) {
-            result.recordPlacementOverride(pos, projectionHandler.getBlockIdAt(pos), blockId);
+            result.recordPlacementOverride(pos, projectionHandler.getPreviewUndoPlaceholderBlockIdAt(pos), blockId);
             result.placementLayers.put(pos, primitive.layer());
             result.placementMaterialPriorities.put(pos, primitive.materialPriority());
             // Junction plaza is a shared footprint: empty roadId is the carrier id used by
@@ -324,7 +324,7 @@ public final class RoadVoxelRasterizer {
                     || primitive.layer() == RoadSolidLayer.BRIDGE)) return;
         boolean placed = result.recordPlacementByLayerPriority(
             pos,
-            projectionHandler.getBlockIdAt(pos),
+            projectionHandler.getPreviewUndoPlaceholderBlockIdAt(pos),
             blockId,
             primitive.layer(),
             primitive.materialPriority(),
