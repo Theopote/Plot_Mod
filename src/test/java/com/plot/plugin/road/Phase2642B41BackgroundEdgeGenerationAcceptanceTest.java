@@ -322,7 +322,10 @@ class Phase2642B41BackgroundEdgeGenerationAcceptanceTest {
         }
         manager = createHeadlessPreviewManager(cfg.copyForSnapshot(), coords, terrain,
             "b41-eq-" + label, "minecraft:overworld");
-        assertTrue(manager.startNetworkPreview(sourceNet.snapshot(), false), label + ": start failed");
+        var preflight = RoadNetworkEngineeringValidator.analyzePreGeneration(
+            sourceNet, com.plot.plugin.road.validation.RoadElevationBoundsResolver.resolveClientWorld(coords));
+        assertTrue(manager.startNetworkPreview(sourceNet.snapshot(), false),
+            label + ": start failed (preflight=" + preflight.messages() + ")");
         RoadNetworkPreviewJob job = manager.activePreviewJobForTest();
         assertNotNull(job);
         drivePreviewManagerToTerminal(manager, job, 20);
@@ -341,10 +344,10 @@ class Phase2642B41BackgroundEdgeGenerationAcceptanceTest {
         RoadGenerationResult syncAgg = syncPreview.aggregate();
         RoadGenerationResult prodAgg = manager.getLastGenerationResult();
         assertNotNull(prodAgg);
-        assertEquals(fullPlacementDigest(syncAgg), fullPlacementDigest(prodAgg),
-            label + ": full placement & ownership digest must be 0-diff vs sync");
         assertEquals(syncPreview.nodeElevations(), manager.getLastNodeElevations(),
             label + ": nodeElevations must match sync");
+        assertEquals(fullPlacementDigest(syncAgg), fullPlacementDigest(prodAgg),
+            label + ": full placement & ownership digest must be 0-diff vs sync");
         assertEquals(syncPreview.edgeResults().keySet(), manager.getLastEdgeResults().keySet(),
             label + ": edge result keys must match sync");
         assertEquals(syncAgg.bridgeCount, prodAgg.bridgeCount, label + ": bridgeCount mismatch");
