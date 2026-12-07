@@ -571,7 +571,7 @@ public final class CrossSectionDraftEditor {
             PlotI18n.tr("plugin.road.material"),
             material[0],
                 mutator::setMaterial,
-            hooks.pushHistoryOnPicker()
+            hooks.pickerHistoryHook()
         );
         mutator.afterMaterialField();
         renderMaterialWarning(mutator);
@@ -586,7 +586,7 @@ public final class CrossSectionDraftEditor {
                     ? sidewalkMaterial[0]
                     : ResolvedCrossSection.DEFAULT_MARKING_MATERIAL,
                     mutator::setSidewalkMaterial,
-                hooks.pushHistoryOnPicker()
+                hooks.pickerHistoryHook()
             );
             mutator.afterSidewalkMaterialField();
         }
@@ -618,7 +618,7 @@ public final class CrossSectionDraftEditor {
                     ? shoulderMaterial[0]
                     : "minecraft:gravel",
                 mutator::setShoulderMaterial,
-                hooks.pushHistoryOnPicker()
+                hooks.pickerHistoryHook()
             );
         }
         if (draft.includeBikeLane()) {
@@ -631,7 +631,7 @@ public final class CrossSectionDraftEditor {
                     ? bikeLaneMaterial[0]
                     : ResolvedCrossSection.DEFAULT_BIKE_LANE_MATERIAL,
                 mutator::setBikeLaneMaterial,
-                hooks.pushHistoryOnPicker()
+                hooks.pickerHistoryHook()
             );
         }
         if (draft.includeMedian()) {
@@ -644,7 +644,7 @@ public final class CrossSectionDraftEditor {
                     ? medianMaterial[0]
                     : com.plot.plugin.road.RoadParameterLimits.DEFAULT_MEDIAN_MATERIAL,
                 mutator::setMedianMaterial,
-                hooks.pushHistoryOnPicker()
+                hooks.pickerHistoryHook()
             );
         }
     }
@@ -663,7 +663,7 @@ public final class CrossSectionDraftEditor {
                 PlotI18n.tr("plugin.road.fill_slope_material"),
                 fillSlopeMaterial[0],
                     mutator::setFillSlopeMaterial,
-                hooks.pushHistoryOnPicker()
+                hooks.pickerHistoryHook()
             );
             mutator.afterFillSlopeMaterialField();
             final String[] cutSlopeMaterial = {draft.cutSlopeMaterial()};
@@ -673,7 +673,7 @@ public final class CrossSectionDraftEditor {
                 PlotI18n.tr("plugin.road.cut_slope_material"),
                 cutSlopeMaterial[0] != null ? cutSlopeMaterial[0] : "",
                     mutator::setCutSlopeMaterial,
-                hooks.pushHistoryOnPicker()
+                hooks.pickerHistoryHook()
             );
             mutator.afterCutSlopeMaterialField();
         }
@@ -685,7 +685,7 @@ public final class CrossSectionDraftEditor {
                 PlotI18n.tr("plugin.road.retaining_wall_material"),
                 wallMaterial[0],
                     mutator::setRetainingWallMaterial,
-                hooks.pushHistoryOnPicker()
+                hooks.pickerHistoryHook()
             );
         }
     }
@@ -703,7 +703,7 @@ public final class CrossSectionDraftEditor {
             PlotI18n.tr("plugin.road.marking_material"),
             markingMaterial[0],
                 mutator::setMarkingMaterial,
-            hooks.pushHistoryOnPicker()
+            hooks.pickerHistoryHook()
         );
         mutator.afterMarkingMaterialField();
         renderMaterialWarning(mutator);

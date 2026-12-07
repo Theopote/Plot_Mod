@@ -784,7 +784,12 @@ public final class CrossSectionDraftMutator {
 
         @Override
         public boolean pushHistoryOnPicker() {
-            return true;
+            return onHistory != null;
+        }
+
+        @Override
+        public Runnable pickerHistoryHook() {
+            return onHistory;
         }
     }
 
@@ -804,7 +809,12 @@ public final class CrossSectionDraftMutator {
 
         @Override
         public boolean pushHistoryOnPicker() {
-            return true;
+            return onHistory != null;
+        }
+
+        @Override
+        public Runnable pickerHistoryHook() {
+            return onHistory;
         }
 
         @Override

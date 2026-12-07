@@ -135,7 +135,7 @@ public final class RoadConstructionClassifier {
                     if (hasSolidWithinClearHeight(
                             info, terrain, canvasToBlockPos, gradingEnvelopeWidth, tunnelStyle,
                             columnResolver, chainForward, unitsPerBlock)
-                            && hasRoofOverburden(info, terrain, tunnelStyle)) {
+                            && hasRoofOverburden(info, terrain, tunnelStyle, columnResolver)) {
                         // keep TUNNEL
                     } else {
                         resolvedTypes.set(i, RoadConstructionType.ROAD);
@@ -411,6 +411,14 @@ public final class RoadConstructionClassifier {
             SegmentHeightInfo info,
             TerrainSampler terrain,
             ResolvedTunnelStyle tunnelStyle) {
+        return hasRoofOverburden(info, terrain, tunnelStyle, null);
+    }
+
+    static boolean hasRoofOverburden(
+            SegmentHeightInfo info,
+            TerrainSampler terrain,
+            ResolvedTunnelStyle tunnelStyle,
+            RoadTerrainClearanceUtils.BlockColumnResolver columnResolver) {
         if (info == null || terrain == null || info.segment == null || tunnelStyle == null) {
             return false;
         }
@@ -423,8 +431,8 @@ public final class RoadConstructionClassifier {
             }
             int targetY = interpolateTargetY(info, t);
             int roofY = targetY + roofOffset;
-            int worldX = (int) Math.round(point.x);
-            int worldZ = (int) Math.round(point.y);
+            int worldX = columnResolver != null ? columnResolver.worldX(point) : (int) Math.round(point.x);
+            int worldZ = columnResolver != null ? columnResolver.worldZ(point) : (int) Math.round(point.y);
             if (TunnelFeasibilityChecker.measureContinuousCoverAbove(
                     terrain, worldX, worldZ, roofY) < coverNeed) {
                 return false;

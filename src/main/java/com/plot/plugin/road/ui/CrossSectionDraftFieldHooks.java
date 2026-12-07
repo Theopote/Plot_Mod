@@ -16,6 +16,11 @@ public interface CrossSectionDraftFieldHooks {
         return false;
     }
 
+    /** 材质/方块选择器变更前记录撤销检查点（浮动编辑器应写入会话而非实时路网历史）。 */
+    default Runnable pickerHistoryHook() {
+        return null;
+    }
+
     default void afterField(String fieldId, boolean inherited, String inheritLabel, Runnable reset) {
     }
 }

@@ -213,8 +213,9 @@ public final class RoadFloatingEditorShell {
     }
 
     public static float footerReserveHeight(boolean revisionConflictPending) {
-        return FOOTER_RESERVE_HEIGHT
-            + (revisionConflictPending ? CONFLICT_BANNER_RESERVE : 0f);
+        // 版本冲突横幅渲染在 ##floating_editor_body 内部，不占用页脚区；
+        // 切勿再叠加 CONFLICT_BANNER_RESERVE，否则底部按钮下方会出现多余空白。
+        return FOOTER_RESERVE_HEIGHT;
     }
 
     /** 只读窗页脚：仅关闭。 */

@@ -146,12 +146,28 @@ public final class RoadUiWidgets {
             String currentValue,
             MaterialSetter setter,
             boolean pushHistoryOnChange) {
+        renderBlockMaterialPicker(
+            ctx,
+            buttonId,
+            label,
+            currentValue,
+            setter,
+            pushHistoryOnChange ? () -> ctx.networkManager().pushHistory() : null);
+    }
+
+    public static void renderBlockMaterialPicker(
+            RoadUiContext ctx,
+            String buttonId,
+            String label,
+            String currentValue,
+            MaterialSetter setter,
+            Runnable beforeChange) {
         textWrappedColored(PluginUiColors.HINT_GRAY, label);
         String displayName = RoadMaterialUtils.getDisplayName(currentValue);
         if (ImGui.button(displayName + buttonId, ImGui.getContentRegionAvailX(), 0)) {
             UIUtils.openBlockPicker(currentValue, blockId -> {
-                if (pushHistoryOnChange) {
-                    ctx.networkManager().pushHistory();
+                if (beforeChange != null) {
+                    beforeChange.run();
                 }
                 setter.set(blockId);
             });
@@ -168,6 +184,22 @@ public final class RoadUiWidgets {
             MaterialMix currentValue,
             MaterialMixSetter setter,
             boolean pushHistoryOnChange) {
+        renderMaterialMixPicker(
+            ctx,
+            buttonId,
+            label,
+            currentValue,
+            setter,
+            pushHistoryOnChange ? () -> ctx.networkManager().pushHistory() : null);
+    }
+
+    public static void renderMaterialMixPicker(
+            RoadUiContext ctx,
+            String buttonId,
+            String label,
+            MaterialMix currentValue,
+            MaterialMixSetter setter,
+            Runnable beforeChange) {
         MaterialMix defaultMix = MaterialMix.single(RoadMaterialUtils.DEFAULT_ROAD_BLOCK);
         UIUtils.renderMaterialMixPicker(
             buttonId,
@@ -175,7 +207,7 @@ public final class RoadUiWidgets {
             currentValue,
             defaultMix,
             setter::set,
-            pushHistoryOnChange ? () -> ctx.networkManager().pushHistory() : null);
+            beforeChange);
     }
 
     public static void openBlockPicker(String currentBlockId, Consumer<String> onSelected) {
