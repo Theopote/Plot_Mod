@@ -57,12 +57,22 @@ public final class RoadLampPlacementPass {
                 if (reserved.getOrDefault(key, List.of()).stream().anyMatch(clearance ->
                         clearance.contains(pos) && !pavementBase.equals(clearance.surface()))) break;
                 if (existing != null) {
+                    String effectivePrev = existing.previousBlockId;
+                    if (purpose == null && isAir(effectivePrev) && worldBlock != null) {
+                        String captured = worldBlock.apply(pos);
+                        if (captured != null && !isAir(captured)) {
+                            effectivePrev = captured;
+                        }
+                    }
                     if (!isAir(existing.newBlockId)
-                            || (purpose == null && !isAir(existing.previousBlockId)
-                                && !matches(existing.previousBlockId, voxel.block()))) break;
-                    previous.put(pos, existing.previousBlockId);
+                            || (purpose == null && !isAir(effectivePrev)
+                                && !matches(effectivePrev, voxel.block()))) break;
+                    previous.put(pos, effectivePrev);
                 } else {
-                    String block = worldBlock.apply(pos);
+                    String block = null;
+                    if (worldBlock != null) {
+                        block = worldBlock.apply(pos);
+                    }
                     if (block == null || (!isAir(block) && !matches(block, voxel.block()))) break;
                     previous.put(pos, block);
                 }

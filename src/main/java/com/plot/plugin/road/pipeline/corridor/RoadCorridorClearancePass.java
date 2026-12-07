@@ -57,6 +57,7 @@ public final class RoadCorridorClearancePass {
                 RoadCorridorWidth.gradingEnvelopeWidthBlocks(ResolvedCrossSection.fromConfig(host.config()))))
             : 0;
         for (var entry : plan.clearanceEntries()) {
+            com.plot.plugin.road.pipeline.RoadEdgeCancellation.check();
             ColumnKey key = entry.getKey();
             ClearanceCell cell = entry.getValue();
             if (!terrain.isChunkLoaded(key.worldX(), key.worldZ())) {
@@ -284,6 +285,7 @@ public final class RoadCorridorClearancePass {
         }
         int cleared = 0;
         for (var entry : plan.clearanceEntries()) {
+            com.plot.plugin.road.pipeline.RoadEdgeCancellation.check();
             ClearanceCell cell = entry.getValue();
             if (cell.mode() != RoadCorridorConstructionMode.OPEN
                     && cell.mode() != RoadCorridorConstructionMode.BRIDGE) {

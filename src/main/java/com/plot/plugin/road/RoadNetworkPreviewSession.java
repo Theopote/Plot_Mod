@@ -54,6 +54,7 @@ public final class RoadNetworkPreviewSession {
     private boolean prepared;
     private int prepareInvocationCount;
     private boolean preparedInBackground;
+    private boolean edgesGeneratedInBackground;
     private boolean tunnelConnectivityApplied;
     /** 0=壳层分帧，1=连通分帧，2=完成。 */
     private int tunnelPassStage;
@@ -218,6 +219,10 @@ public final class RoadNetworkPreviewSession {
         return cancellationToken.isCancelled();
     }
 
+    com.plot.plugin.road.async.RoadPreviewCancellationToken cancellationToken() {
+        return cancellationToken;
+    }
+
     public void bindFrameDiagnostics(com.plot.plugin.road.async.RoadPreviewFrameDiagnostics diagnostics) {
         this.frameDiagnostics = diagnostics;
     }
@@ -283,6 +288,18 @@ public final class RoadNetworkPreviewSession {
 
     public boolean isPreparedInBackground() {
         return preparedInBackground;
+    }
+
+    public boolean areEdgesGeneratedInBackground() {
+        return edgesGeneratedInBackground;
+    }
+
+    void markEdgesGeneratedInBackground() {
+        edgesGeneratedInBackground = true;
+    }
+
+    List<RoadEdge> orderedEdgesSnapshot() {
+        return List.copyOf(edges);
     }
 
     void markPrepared() {

@@ -3,6 +3,7 @@ package com.plot.plugin.road.terrain.snapshot;
 import com.plot.api.world.ICoordinateService;
 import com.plot.core.terrain.TerrainSampler;
 import com.plot.plugin.config.RoadSystemConfig;
+import com.plot.plugin.road.RoadNetworkGenerator;
 import com.plot.plugin.road.async.RoadPreviewAsyncExecutor;
 import com.plot.plugin.road.async.RoadPreviewCancellationToken;
 import com.plot.plugin.road.async.RoadPreviewRequest;
@@ -19,6 +20,8 @@ import com.plot.plugin.road.terrain.snapshot.RoadTerrainSnapshotReadiness.Readin
 import java.util.Collections;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.ConcurrentLinkedDeque;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
@@ -90,6 +93,8 @@ public final class RoadTerrainCaptureCoordinator {
     private final LongSupplier nanoClock;
 
     private ActiveCapture active;
+    /** BEP03: 已发出取消/终止但后台 Worker 仍持有对象/临时内存的旧会话队列，Worker 退出后自动归零并移出。 */
+    private final ConcurrentLinkedDeque<ActiveCapture> pendingWorkerReleaseCaptures = new ConcurrentLinkedDeque<>();
     private Stage lastTerminalStage = Stage.IDLE;
     private String lastTerminalReason = "";
     private CaptureDiagnosticsSnapshot lastDiagnostics;
@@ -97,6 +102,8 @@ public final class RoadTerrainCaptureCoordinator {
     private static final class ActiveCapture {
         final long requestSeq;
         final RoadNetwork frozenNetwork;
+        /** BEP01: Prepare 完成后的权威同步生成路网（用于 L2 规划与实际生成几何基准一致）。 */
+        RoadNetwork l2GenerationNetwork;
         final RoadSystemConfig frozenConfig;
         final ICoordinateService frozenCoordinates;
         final ProductionContext initialContext;
@@ -108,6 +115,10 @@ public final class RoadTerrainCaptureCoordinator {
         final Function<SnapshotTerrainSampler, Map<String, Integer>> nodeElevationSolver;
         final boolean autoProceedToVolume;
         final boolean adaptiveSteps;
+        /** BEP03: 正在后台 Worker 线程上执行的任务租约计数；> 0 时不得提前宣称全部内存预算已释放。 */
+        final AtomicInteger inflightWorkerTasks = new AtomicInteger(0);
+        volatile boolean terminated;
+        volatile boolean budgetReleased;
 
         Stage stage = Stage.PENDING;
         String terminalReason = "";
@@ -239,9 +250,8 @@ public final class RoadTerrainCaptureCoordinator {
         this.lastTerminalReason = "";
 
         capture.stage = Stage.COLUMN_PLANNING;
-        boolean accepted = executor.submitLatest(
-            seq,
-            token,
+        boolean accepted = submitTrackedWorkerTask(
+            capture,
             tok -> RoadTerrainCapturePlan.planColumnsWithBudget(
                 capture.frozenNetwork,
                 capture.frozenCoordinates,
@@ -312,9 +322,8 @@ public final class RoadTerrainCaptureCoordinator {
 
         // B2-03: 立即将纯几何 L1 规划提交到后台 Worker（绝不访问实时 World）
         capture.stage = Stage.COLUMN_PLANNING;
-        boolean accepted = executor.submitLatest(
-            seq,
-            token,
+        boolean accepted = submitTrackedWorkerTask(
+            capture,
             tok -> RoadTerrainCapturePlan.planColumnsWithBudget(
                 capture.frozenNetwork,
                 capture.frozenCoordinates,
@@ -413,9 +422,8 @@ public final class RoadTerrainCaptureCoordinator {
                     c.l1Plan = null;
                     c.budgetSession.releaseL1PlanBytes();
                     c.stage = Stage.COLUMN_VALIDATING;
-                    boolean accepted = executor.submitLatest(
-                        c.requestSeq,
-                        c.cancellationToken,
+                    boolean accepted = submitTrackedWorkerTask(
+                        c,
                         tok -> frozenData.finalizeSnapshot(),
                         completed -> onColumnFinalized(c, completed));
                     if (!accepted) {
@@ -474,9 +482,8 @@ public final class RoadTerrainCaptureCoordinator {
                     c.l2Plan = null;
                     c.budgetSession.releaseL2PlanBytes();
                     c.stage = Stage.VOLUME_VALIDATING;
-                    boolean accepted = executor.submitLatest(
-                        c.requestSeq,
-                        c.cancellationToken,
+                    boolean accepted = submitTrackedWorkerTask(
+                        c,
                         tok -> frozenData.finalizeSnapshot(),
                         completed -> onVolumeFinalized(c, completed));
                     if (!accepted) {
@@ -498,8 +505,32 @@ public final class RoadTerrainCaptureCoordinator {
     }
 
     /**
+     * BEP01: 生产入口——使用后台 {@link RoadNetworkGenerator.PreparedElevationResult}（同时携带权威
+     * {@code synchronizedGenerationNetwork} 与 {@code nodeElevations}）启动 L2 规划与采集，
+     * 保证 L2 采集范围与实际生成使用完全一致的同步几何基准。
+     */
+    public boolean beginVolumeStage(RoadNetworkGenerator.PreparedElevationResult preparedElevation) {
+        ActiveCapture c = this.active;
+        if (c == null || c.stage != Stage.COLUMN_READY || preparedElevation == null) {
+            return false;
+        }
+        if (!isContextStillValid(c)) {
+            terminate(c, Stage.INVALIDATED, "context-invalidated-before-l2-plan");
+            return false;
+        }
+        c.l2GenerationNetwork = preparedElevation.synchronizedGenerationNetwork() != null
+            ? preparedElevation.synchronizedGenerationNetwork().snapshot()
+            : c.frozenNetwork;
+        c.solvedNodeElevations = preparedElevation.nodeElevations() != null
+            ? Map.copyOf(preparedElevation.nodeElevations())
+            : Collections.emptyMap();
+        submitVolumePlan(c);
+        return true;
+    }
+
+    /**
      * 当 {@code autoProceedToVolume == false} 且处于 {@code COLUMN_READY} 时，
-     * 由控制线程显式触发 L2 后台规划与采集（供 B.3 接入异步标高求解后使用）。
+     * 由控制线程显式触发 L2 后台规划与采集（兼容旧测试调用）。
      */
     public boolean beginVolumeStage(Map<String, Integer> solvedNodeElevations) {
         ActiveCapture c = this.active;
@@ -510,6 +541,7 @@ public final class RoadTerrainCaptureCoordinator {
             terminate(c, Stage.INVALIDATED, "context-invalidated-before-l2-plan");
             return false;
         }
+        c.l2GenerationNetwork = c.frozenNetwork;
         c.solvedNodeElevations = solvedNodeElevations != null
             ? Map.copyOf(solvedNodeElevations)
             : Collections.emptyMap();
@@ -596,9 +628,33 @@ public final class RoadTerrainCaptureCoordinator {
         return active != null ? active.budgetSession : null;
     }
 
-    /** TSC02: 返回当前协调器持有的实时内存预算占用（释放或终止后恒为 0）。 */
+    /** TSC02 / BEP03: 返回当前协调器（含尚未退出 Worker 的旧会话）持有的真实内存预算占用。 */
     public long currentLiveBudgetBytes() {
-        return active != null ? active.budgetSession.currentEstimatedBytes() : 0L;
+        long total = active != null ? active.budgetSession.currentEstimatedBytes() : 0L;
+        for (ActiveCapture pending : pendingWorkerReleaseCaptures) {
+            if (pending != active) {
+                total += pending.budgetSession.currentEstimatedBytes();
+            }
+        }
+        return total;
+    }
+
+    /** BEP03: 当前是否仍有已提交到 Worker 线程尚未退出的后台采集/规划任务。 */
+    public boolean hasInflightWorkerTasks() {
+        if (active != null && active.inflightWorkerTasks.get() > 0) {
+            return true;
+        }
+        for (ActiveCapture pending : pendingWorkerReleaseCaptures) {
+            if (pending.inflightWorkerTasks.get() > 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** BEP03: 最近终止的会话是否已真正完成 Worker 退出与内存预算归零。 */
+    public boolean isBudgetReleased() {
+        return currentLiveBudgetBytes() == 0L && !hasInflightWorkerTasks();
     }
 
     public RoadColumnTerrainCaptureJob activeColumnJobOrNull() {
@@ -731,11 +787,11 @@ public final class RoadTerrainCaptureCoordinator {
 
     private void submitVolumePlan(ActiveCapture c) {
         c.stage = Stage.VOLUME_PLANNING;
-        boolean accepted = executor.submitLatest(
-            c.requestSeq,
-            c.cancellationToken,
+        RoadNetwork l2Network = c.l2GenerationNetwork != null ? c.l2GenerationNetwork : c.frozenNetwork;
+        boolean accepted = submitTrackedWorkerTask(
+            c,
             tok -> RoadTerrainCapturePlan.planVolumesWithBudget(
-                c.frozenNetwork,
+                l2Network,
                 c.solvedNodeElevations,
                 c.frozenCoordinates,
                 c.frozenConfig,
@@ -745,6 +801,36 @@ public final class RoadTerrainCaptureCoordinator {
             completed -> onVolumePlanDelivered(c, completed));
         if (!accepted) {
             terminate(c, Stage.CANCELLED, "executor-rejected-l2-plan");
+        }
+    }
+
+    private <T> boolean submitTrackedWorkerTask(
+            ActiveCapture c,
+            Function<RoadPreviewCancellationToken, T> task,
+            java.util.function.Consumer<RoadPreviewAsyncExecutor.CompletedTask<T>> delivery) {
+        c.inflightWorkerTasks.incrementAndGet();
+        boolean accepted = executor.submitLatest(
+            c.requestSeq,
+            c.cancellationToken,
+            tok -> {
+                try {
+                    return task.apply(tok);
+                } finally {
+                    onWorkerTaskExited(c);
+                }
+            },
+            delivery);
+        if (!accepted) {
+            onWorkerTaskExited(c);
+        }
+        return accepted;
+    }
+
+    private void onWorkerTaskExited(ActiveCapture c) {
+        if (c.inflightWorkerTasks.decrementAndGet() <= 0 && c.terminated) {
+            c.budgetSession.releaseAllLiveBytes();
+            c.budgetReleased = true;
+            pendingWorkerReleaseCaptures.remove(c);
         }
     }
 
@@ -887,9 +973,31 @@ public final class RoadTerrainCaptureCoordinator {
         c.l2Plan = null;
         c.l1Outcome = null;
         c.l2Outcome = null;
+        c.l2GenerationNetwork = null;
         c.solvedNodeElevations = Collections.emptyMap();
         long peakBytes = c.budgetSession.peakEstimatedBytes();
-        c.budgetSession.releaseAllLiveBytes();
+        c.terminated = true;
+        // BEP03: 区分“取消信号发出”与“Worker 实际退出并释放大对象”；
+        // 仅当 Worker 已无在途任务时立刻归零全部预算，否则先释放主线程已丢弃部分，等 Worker finally 归零剩余占位。
+        if (c.inflightWorkerTasks.get() <= 0) {
+            c.budgetSession.releaseAllLiveBytes();
+            c.budgetReleased = true;
+            pendingWorkerReleaseCaptures.remove(c);
+        } else {
+            c.budgetSession.releaseL1PlanBytes();
+            c.budgetSession.releaseL2PlanBytes();
+            c.budgetSession.updateColumnSnapshotBytes(0L);
+            c.budgetSession.updateVolumeSnapshotBytes(0L);
+            if (!pendingWorkerReleaseCaptures.contains(c)) {
+                pendingWorkerReleaseCaptures.add(c);
+            }
+            // 双检防止在添加期间 Worker 刚好退出
+            if (c.inflightWorkerTasks.get() <= 0) {
+                c.budgetSession.releaseAllLiveBytes();
+                c.budgetReleased = true;
+                pendingWorkerReleaseCaptures.remove(c);
+            }
+        }
         if (c == this.active) {
             this.lastTerminalStage = terminalStage;
             this.lastTerminalReason = c.terminalReason;

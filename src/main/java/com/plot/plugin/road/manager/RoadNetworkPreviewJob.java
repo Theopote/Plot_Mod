@@ -66,8 +66,12 @@ public final class RoadNetworkPreviewJob {
     private volatile boolean cancelled;
     private boolean waitingBackgroundTopology;
     private boolean waitingBackgroundElevation;
+    private boolean waitingBackgroundEdges;
     private boolean waitingBackgroundAggregation;
     private boolean waitingBackgroundGhostPrep;
+    private final java.util.concurrent.atomic.AtomicInteger backgroundEdgesProgress =
+        new java.util.concurrent.atomic.AtomicInteger(0);
+    private String terminalFailureReason = "";
     private boolean usingSnapshotPipeline;
     private RoadNetworkGenerator.PreparedPreviewTopology preparedTopology;
     private RoadTerrainCaptureCoordinator captureCoordinator;
@@ -150,49 +154,58 @@ public final class RoadNetworkPreviewJob {
         return captureCoordinator != null ? captureCoordinator.userStatusMessage() : "";
     }
 
+    public String terminalFailureReason() {
+        return terminalFailureReason;
+    }
+
+    public boolean isWaitingBackgroundEdges() {
+        return waitingBackgroundEdges;
+    }
+
     public void tick() {
-        if (phase == Phase.COMPLETED || phase == Phase.CANCELLED || phase == Phase.FAILED) {
+        if (isTerminalPhase()) {
             return;
         }
-        if (cancelled || cancellationToken.isCancelled()) {
-            finishAsCancelled("job-cancelled");
-            return;
-        }
-        // APB03 / TCA01 / TCA03: 统一请求有效性校验（地形世代、世界会话、项目、编辑/配置/投影版本）
-        if (request != null && manager != null && !manager.isPreviewRequestStillValid(request)) {
-            cancellationToken.cancel("request-invalidated");
-            releaseCaptureResources("request-invalidated", true);
-            releaseSessionIfOwnedByMainThread();
-            phase = Phase.CANCELLED;
-            manager.invalidateStaleInflightPreviewJob(this);
-            return;
-        }
-        if (RoadCorridorTerrainPrefetch.worldTerrainEpoch() != startWorldTerrainEpoch
-                || (!startWorldKey.isEmpty() && manager != null && !startWorldKey.equals(manager.currentWorldKey()))) {
-            cancellationToken.cancel("terrain-or-world-changed");
-            releaseCaptureResources("terrain-or-world-changed", true);
-            releaseSessionIfOwnedByMainThread();
-            phase = Phase.CANCELLED;
-            if (manager != null) {
-                manager.invalidateStaleInflightPreviewJob(this);
-            }
-            return;
-        }
-
-        World world = RoadNetworkGenerator.getClientWorld();
-        boolean hasOfflineHooks = manager != null && manager.offlinePreviewTerrainHooks() != null;
-        if ((world == null && !hasOfflineHooks) || networkGenerator == null) {
-            releaseCaptureResources("world-unavailable", false);
-            phase = Phase.FAILED;
-            if (manager != null) {
-                manager.failPreviewJob(this);
-            }
-            return;
-        }
-
+        // BEP05: 计时边界从 tick() 最顶部开始，完整覆盖有效性门禁、地形世代校验、世界检查与阶段推进
         long tickStarted = System.nanoTime();
         boolean terminalAfterTick = false;
         try {
+            if (captureCoordinator != null) {
+                RoadTerrainCaptureCoordinator.Stage capStage = captureCoordinator.stage();
+                if (capStage == RoadTerrainCaptureCoordinator.Stage.UNLOADED_CHUNK
+                        || capStage == RoadTerrainCaptureCoordinator.Stage.BUDGET_EXCEEDED
+                        || capStage == RoadTerrainCaptureCoordinator.Stage.FAILED) {
+                    finishAsFailed("terrain-capture-" + capStage.name().toLowerCase(), null);
+                    terminalAfterTick = true;
+                    return;
+                }
+            }
+            if (cancelled || cancellationToken.isCancelled()) {
+                finishAsCancelled("job-cancelled", false);
+                terminalAfterTick = true;
+                return;
+            }
+            // APB03 / TCA01 / TCA03: 统一请求有效性校验（地形世代、世界会话、项目、编辑/配置/投影版本）
+            if (request != null && manager != null && !manager.isPreviewRequestStillValid(request)) {
+                finishAsCancelled("request-invalidated", true);
+                terminalAfterTick = true;
+                return;
+            }
+            if (RoadCorridorTerrainPrefetch.worldTerrainEpoch() != startWorldTerrainEpoch
+                    || (!startWorldKey.isEmpty() && manager != null && !startWorldKey.equals(manager.currentWorldKey()))) {
+                finishAsCancelled("terrain-or-world-changed", true);
+                terminalAfterTick = true;
+                return;
+            }
+
+            World world = RoadNetworkGenerator.getClientWorld();
+            boolean hasOfflineHooks = manager != null && manager.offlinePreviewTerrainHooks() != null;
+            if ((world == null && !hasOfflineHooks) || networkGenerator == null) {
+                finishAsFailed("world-unavailable", null);
+                terminalAfterTick = true;
+                return;
+            }
+
             switch (phase) {
                 case PENDING -> tickPending(world);
                 case PREPARING -> tickPrepare(world);
@@ -204,19 +217,13 @@ public final class RoadNetworkPreviewJob {
                 default -> {
                 }
             }
-            terminalAfterTick = (phase == Phase.COMPLETED || phase == Phase.CANCELLED || phase == Phase.FAILED);
+            terminalAfterTick = isTerminalPhase();
         } catch (CancellationException ce) {
-            // APB06: 明确区分协作取消与普通生成失败
-            finishAsCancelled("cooperative-cancel");
+            // APB06 / B41-05: 明确区分协作取消与普通生成失败
+            finishAsCancelled("cooperative-cancel", false);
             terminalAfterTick = true;
         } catch (Throwable t) {
-            cancellationToken.cancel("failed");
-            releaseCaptureResources("failed", false);
-            releaseSessionIfOwnedByMainThread();
-            phase = Phase.FAILED;
-            if (manager != null) {
-                manager.failPreviewJob(this, t);
-            }
+            finishAsFailed(t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName(), t);
             terminalAfterTick = true;
         } finally {
             diagnostics.recordTick(System.nanoTime() - tickStarted);
@@ -259,10 +266,7 @@ public final class RoadNetworkPreviewJob {
         session = networkGenerator.beginPreviewSession(targetNet, world);
         diagnostics.recordBeginSession(System.nanoTime() - bsT0);
         if (!session.isValid()) {
-            phase = Phase.FAILED;
-            if (manager != null) {
-                manager.failPreviewJob(this);
-            }
+            finishAsFailed("invalid-session-fallback", null);
             return;
         }
         if (request != null && request.incrementalCacheClearEpoch() >= 0L) {
@@ -292,20 +296,14 @@ public final class RoadNetworkPreviewJob {
             if (done.cancelled()) {
                 finishAsCancelled("topology-cancelled");
             } else {
-                phase = Phase.FAILED;
-                if (manager != null) {
-                    manager.failPreviewJob(this, done.failure());
-                }
+                finishAsFailed("topology-failed", done.failure());
             }
             return;
         }
         World world = RoadNetworkGenerator.getClientWorld();
         boolean hasOfflineHooks = manager != null && manager.offlinePreviewTerrainHooks() != null;
         if (world == null && !hasOfflineHooks) {
-            phase = Phase.FAILED;
-            if (manager != null) {
-                manager.failPreviewJob(this);
-            }
+            finishAsFailed("world-unavailable-after-topology", null);
             return;
         }
         RoadNetworkGenerator.PreparedPreviewTopology topo = done.result();
@@ -345,10 +343,7 @@ public final class RoadNetworkPreviewJob {
         }
 
         if (world == null) {
-            phase = Phase.FAILED;
-            if (manager != null) {
-                manager.failPreviewJob(this);
-            }
+            finishAsFailed("world-unavailable-legacy-fallback", null);
             return;
         }
         session = networkGenerator.beginPreviewSessionFromPreparedTopology(
@@ -357,10 +352,7 @@ public final class RoadNetworkPreviewJob {
             world,
             request != null ? request.incrementalCacheClearEpoch() : -1L);
         if (!session.isValid()) {
-            phase = Phase.FAILED;
-            if (manager != null) {
-                manager.failPreviewJob(this);
-            }
+            finishAsFailed("invalid-session-from-topology", null);
             return;
         }
         session.bindCancellationToken(cancellationToken);
@@ -386,10 +378,7 @@ public final class RoadNetworkPreviewJob {
             return;
         }
         if (captureCoordinator == null) {
-            phase = Phase.FAILED;
-            if (manager != null) {
-                manager.failPreviewJob(this);
-            }
+            finishAsFailed("missing-capture-coordinator", null);
             return;
         }
         // TSC06: 控制线程交付与世界线程分帧采集边界清晰
@@ -405,11 +394,7 @@ public final class RoadNetworkPreviewJob {
             case COLUMN_CAPTURING, VOLUME_CAPTURING -> {
                 ensureLiveCaptureAdapters(world);
                 if (cachedLiveCaptureSampler == null || cachedLiveVoxelReader == null) {
-                    releaseCaptureResources("capture-adapters-unavailable", false);
-                    phase = Phase.FAILED;
-                    if (manager != null) {
-                        manager.failPreviewJob(this);
-                    }
+                    finishAsFailed("capture-adapters-unavailable", null);
                     return;
                 }
                 captureCoordinator.stepWorldCaptureOnly(cachedLiveCaptureSampler, cachedLiveVoxelReader);
@@ -451,11 +436,7 @@ public final class RoadNetworkPreviewJob {
                     genSampler,
                     request.incrementalCacheClearEpoch());
                 if (!session.isValid()) {
-                    releaseCaptureResources("invalid-prepared-session", false);
-                    phase = Phase.FAILED;
-                    if (manager != null) {
-                        manager.failPreviewJob(this);
-                    }
+                    finishAsFailed("invalid-prepared-session", null);
                     return;
                 }
                 session.bindCancellationToken(cancellationToken);
@@ -469,21 +450,12 @@ public final class RoadNetworkPreviewJob {
                     manager.updatePreviewJobProgress(this);
                 }
             }
-            case CANCELLED, INVALIDATED -> finishAsCancelled("terrain-capture-" + stage.name().toLowerCase());
-            case UNLOADED_CHUNK, BUDGET_EXCEEDED, FAILED -> {
-                releaseCaptureResources("terrain-capture-" + stage.name().toLowerCase(), false);
-                phase = Phase.FAILED;
-                if (manager != null) {
-                    manager.failPreviewJob(this);
-                }
-            }
-            case IDLE -> {
-                releaseCaptureResources("terrain-capture-idle", false);
-                phase = Phase.FAILED;
-                if (manager != null) {
-                    manager.failPreviewJob(this);
-                }
-            }
+            case CANCELLED, INVALIDATED -> finishAsCancelled(
+                "terrain-capture-" + stage.name().toLowerCase(),
+                stage == RoadTerrainCaptureCoordinator.Stage.INVALIDATED);
+            case UNLOADED_CHUNK, BUDGET_EXCEEDED, FAILED ->
+                finishAsFailed("terrain-capture-" + stage.name().toLowerCase(), null);
+            case IDLE -> finishAsFailed("terrain-capture-idle", null);
         }
     }
 
@@ -526,31 +498,24 @@ public final class RoadNetworkPreviewJob {
         }
         if (!done.isSuccess() || done.result() == null) {
             if (done.cancelled()) {
-                finishAsCancelled("elevation-cancelled");
+                finishAsCancelled("elevation-cancelled", false);
             } else {
-                releaseCaptureResources("elevation-failed", false);
-                phase = Phase.FAILED;
-                if (manager != null) {
-                    manager.failPreviewJob(this, done.failure());
-                }
+                finishAsFailed("elevation-failed", done.failure());
             }
             return;
         }
         this.preparedElevation = done.result();
-        // 触发二级体素规划（复用后台已解出的全网节点标高）
-        boolean volumeStarted = captureCoordinator.beginVolumeStage(preparedElevation.nodeElevations());
+        // BEP01: 触发二级体素规划时同时传递 PreparedElevationResult 中的权威 synchronizedGenerationNetwork 与节点标高
+        boolean volumeStarted = captureCoordinator.beginVolumeStage(preparedElevation);
         diagnostics.recordMainThreadDelivery(System.nanoTime() - deliverT0);
         if (!volumeStarted) {
             RoadTerrainCaptureCoordinator.Stage s = captureCoordinator.stage();
             if (s == RoadTerrainCaptureCoordinator.Stage.CANCELLED
                     || s == RoadTerrainCaptureCoordinator.Stage.INVALIDATED) {
-                finishAsCancelled("volume-start-" + s.name().toLowerCase());
+                finishAsCancelled("volume-start-" + s.name().toLowerCase(),
+                    s == RoadTerrainCaptureCoordinator.Stage.INVALIDATED);
             } else {
-                releaseCaptureResources("volume-start-rejected", false);
-                phase = Phase.FAILED;
-                if (manager != null) {
-                    manager.failPreviewJob(this);
-                }
+                finishAsFailed("volume-start-rejected", null);
             }
             return;
         }
@@ -560,9 +525,45 @@ public final class RoadNetworkPreviewJob {
     }
 
     private void tickEdges() {
+        // Phase 2.6.4.2B.4.1 (B41-03 / B41-04 / B41-07):
+        // 基于 GENERATION_READY 不可变两级快照在后台单 Worker 线程按原顺序生成全部道路边，彻底消除主线程长边卡顿。
+        if (usingSnapshotPipeline && request != null && request.isBackgroundEligible() && manager != null) {
+            if (waitingBackgroundEdges) {
+                return;
+            }
+            if (session == null || !session.isValid()) {
+                finishAsFailed("invalid-session-before-edges", null);
+                return;
+            }
+            waitingBackgroundEdges = true;
+            backgroundEdgesProgress.set(0);
+            RoadNetworkGenerator.BackgroundEdgeInput edgeInput =
+                RoadNetworkGenerator.captureBackgroundEdgeInput(session);
+            var cfgCopy = request.configSnapshotCopy();
+            var coords = request.coordinateSnapshot();
+            boolean accepted = manager.previewAsyncExecutor().submitLatest(
+                request.requestSeq(),
+                cancellationToken,
+                tok -> RoadNetworkGenerator.generateEdgesPure(
+                    edgeInput.workerNetworkSnapshot(),
+                    edgeInput.orderedEdges(),
+                    edgeInput.nodeElevations(),
+                    edgeInput.preflightFailedEdgeIds(),
+                    cfgCopy,
+                    coords,
+                    edgeInput.generationTerrain(),
+                    tok,
+                    backgroundEdgesProgress),
+                this::onBackgroundEdgesDelivered);
+            if (!accepted) {
+                waitingBackgroundEdges = false;
+                finishAsCancelled("edges-submit-rejected", false);
+            }
+            return;
+        }
         networkGenerator.tickPreviewSessionEdges(session, RoadNetworkGenerator.PREVIEW_EDGES_PER_TICK, 8_000_000L);
         if (cancellationToken.isCancelled()) {
-            finishAsCancelled("cancelled-in-edges");
+            finishAsCancelled("cancelled-in-edges", false);
             return;
         }
         if (manager != null) {
@@ -570,6 +571,42 @@ public final class RoadNetworkPreviewJob {
         }
         if (!session.hasMoreEdges()) {
             phase = Phase.JUNCTIONS;
+        }
+    }
+
+    private void onBackgroundEdgesDelivered(
+            RoadPreviewAsyncExecutor.CompletedTask<RoadNetworkGenerator.PreparedEdgesResult> done) {
+        long deliverT0 = System.nanoTime();
+        waitingBackgroundEdges = false;
+        diagnostics.recordBackgroundTask(done.queueNanos(), done.computeNanos());
+        if (cancelled || cancellationToken.isCancelled() || phase != Phase.EDGES) {
+            releaseCaptureResources("stale-edges-delivery", false);
+            releaseSessionIfOwnedByMainThread();
+            return;
+        }
+        if (request != null && manager != null && !manager.isPreviewRequestStillValid(request)) {
+            finishAsCancelled("stale-edges-delivery", true);
+            return;
+        }
+        if (RoadCorridorTerrainPrefetch.worldTerrainEpoch() != startWorldTerrainEpoch
+                || (!startWorldKey.isEmpty() && manager != null && !startWorldKey.equals(manager.currentWorldKey()))) {
+            finishAsCancelled("terrain-or-world-changed-edges-delivery", true);
+            return;
+        }
+        if (!done.isSuccess() || done.result() == null) {
+            if (done.cancelled()) {
+                finishAsCancelled("edges-cancelled", false);
+            } else {
+                // B41-06: 包括 IncompleteTerrainSnapshotException 在内一律 fail-closed，绝不发布残缺预览
+                finishAsFailed("edges-failed", done.failure());
+            }
+            return;
+        }
+        networkGenerator.applyPreparedEdgesToSession(session, done.result());
+        phase = Phase.JUNCTIONS;
+        diagnostics.recordMainThreadDelivery(System.nanoTime() - deliverT0);
+        if (manager != null) {
+            manager.updatePreviewJobProgress(this);
         }
     }
 
@@ -644,11 +681,7 @@ public final class RoadNetworkPreviewJob {
         }
         RoadNetworkGenerator.PreviewResult previewResult = session.completedPreview();
         if (previewResult == null) {
-            releaseCaptureResources("missing-preview-result", false);
-            phase = Phase.FAILED;
-            if (manager != null) {
-                manager.failPreviewJob(this);
-            }
+            finishAsFailed("missing-preview-result", null);
             return;
         }
         // TSC02: 汇总与校验完成后不再需要快照采样器，立刻释放地形快照内存预算与大对象引用
@@ -707,12 +740,10 @@ public final class RoadNetworkPreviewJob {
         }
         if (!done.isSuccess() || done.result() == null) {
             if (done.cancelled()) {
-                finishAsCancelled("aggregation-cancelled");
+                finishAsCancelled("aggregation-cancelled", false);
             } else {
-                phase = Phase.FAILED;
-                if (manager != null) {
-                    manager.failPreviewJob(this, done.failure());
-                }
+                // BEP04: 后台聚合异常走统一终止入口，确保快照与 Session 必然清理
+                finishAsFailed("aggregation-failed", done.failure());
             }
             return;
         }
@@ -737,12 +768,10 @@ public final class RoadNetworkPreviewJob {
         }
         if (!done.isSuccess() || done.result() == null) {
             if (done.cancelled()) {
-                finishAsCancelled("ghost-prep-cancelled");
+                finishAsCancelled("ghost-prep-cancelled", false);
             } else {
-                phase = Phase.FAILED;
-                if (manager != null) {
-                    manager.failPreviewJob(this, done.failure());
-                }
+                // BEP04: 统一终止入口
+                finishAsFailed("ghost-prep-failed", done.failure());
             }
             return;
         }
@@ -784,18 +813,56 @@ public final class RoadNetworkPreviewJob {
         }
     }
 
+    private boolean isTerminalPhase() {
+        return phase == Phase.COMPLETED || phase == Phase.CANCELLED || phase == Phase.FAILED;
+    }
+
     private void finishAsCancelled(String reason) {
+        finishAsCancelled(reason, false);
+    }
+
+    /** BEP04: 统一幂等取消/失效终止入口。 */
+    private void finishAsCancelled(String reason, boolean invalidated) {
+        if (isTerminalPhase()) {
+            return;
+        }
         cancelled = true;
-        cancellationToken.cancel(reason);
+        String effectiveReason = reason != null ? reason : "cancelled";
+        cancellationToken.cancel(effectiveReason);
         long cancelledAt = cancellationToken.cancelledAtNanos();
         if (cancelledAt > 0L) {
             diagnostics.recordCancelLatency(Math.max(0L, System.nanoTime() - cancelledAt));
         }
-        releaseCaptureResources(reason, false);
+        releaseCaptureResources(effectiveReason, invalidated);
         releaseSessionIfOwnedByMainThread();
         phase = Phase.CANCELLED;
         if (manager != null) {
-            manager.finishCancelledPreviewJob(this);
+            if (invalidated) {
+                manager.invalidateStaleInflightPreviewJob(this);
+            } else {
+                manager.finishCancelledPreviewJob(this);
+            }
+        }
+    }
+
+    /** BEP04: 统一幂等失败终止入口，覆盖全部后台与主线程异常路径并保留失败原因与轻量诊断。 */
+    private void finishAsFailed(String reason, Throwable cause) {
+        if (isTerminalPhase()) {
+            return;
+        }
+        String effectiveReason = reason != null ? reason : "failed";
+        terminalFailureReason = effectiveReason;
+        cancellationToken.cancel("failed:" + effectiveReason);
+        releaseCaptureResources(effectiveReason, false);
+        releaseSessionIfOwnedByMainThread();
+        phase = Phase.FAILED;
+        if (manager != null) {
+            if (cause != null) {
+                manager.failPreviewJob(this, cause);
+            } else {
+                manager.failPreviewJob(this);
+            }
+            manager.recordFinalPreviewDiagnostics(this);
         }
     }
 
@@ -814,9 +881,9 @@ public final class RoadNetworkPreviewJob {
         cachedLiveVoxelReader = null;
     }
 
-    /** APB04: 仅在后台工作线程未占用 Session 时由主线程释放中间数据，避免跨线程并发修改 Session。 */
+    /** APB04 / B41-04: 仅在后台工作线程未占用 Session 时由主线程释放中间数据，避免跨线程并发修改 Session。 */
     private void releaseSessionIfOwnedByMainThread() {
-        if (session != null && !waitingBackgroundAggregation) {
+        if (session != null && !waitingBackgroundAggregation && !waitingBackgroundEdges) {
             session.releaseIntermediateResults();
         }
     }
@@ -827,15 +894,19 @@ public final class RoadNetworkPreviewJob {
         cancellationToken.cancel("user-cancelled");
     }
 
-    /** TSC02: 主线程显式取消入口——立即设置 CANCELLED 状态并彻底释放地形采集 Job/Sampler/预算与主线程会话资源。 */
+    /** TSC02 / BEP04: 主线程显式取消入口——幂等设置 CANCELLED 并释放主线程持有资源。 */
     void cancelAndReleaseOnMainThread(String reason) {
+        if (isTerminalPhase()) {
+            return;
+        }
         cancelled = true;
-        cancellationToken.cancel(reason != null ? reason : "user-cancelled");
+        String effectiveReason = reason != null ? reason : "user-cancelled";
+        cancellationToken.cancel(effectiveReason);
         long cancelledAt = cancellationToken.cancelledAtNanos();
         if (cancelledAt > 0L) {
             diagnostics.recordCancelLatency(Math.max(0L, System.nanoTime() - cancelledAt));
         }
-        releaseCaptureResources(reason != null ? reason : "user-cancelled", false);
+        releaseCaptureResources(effectiveReason, false);
         releaseSessionIfOwnedByMainThread();
         phase = Phase.CANCELLED;
     }
@@ -859,7 +930,9 @@ public final class RoadNetworkPreviewJob {
         if (phase.ordinal() > Phase.PREPARING.ordinal()) {
             processed += PREPARE_WORK_UNITS;
         }
-        processed += session.processedWorkUnits();
+        processed += waitingBackgroundEdges
+            ? backgroundEdgesProgress.get()
+            : session.processedWorkUnits();
         if (phase == Phase.CONNECTIVITY) {
             processed += session.processedTunnelConnectivityWorkUnits();
         } else if (phase.ordinal() > Phase.CONNECTIVITY.ordinal()) {

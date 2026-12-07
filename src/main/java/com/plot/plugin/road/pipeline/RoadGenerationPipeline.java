@@ -57,6 +57,7 @@ public final class RoadGenerationPipeline {
     private static final Logger LOGGER = LoggerFactory.getLogger(RoadGenerationPipeline.class);
 
     private static long stage(String name, long startedNanos, String edgeId) {
+        RoadEdgeCancellation.check();
         long now = System.nanoTime();
         long elapsedMs = (now - startedNanos) / 1_000_000L;
         if (elapsedMs >= 25L) {

@@ -91,6 +91,7 @@ public final class TunnelStructureGenerator {
         boolean chainForward = crossSections.samplingOriented().forward();
         double geometryLocalBase = 0.0;
         for (int i = 0; i < segments.size() && i < heightInfos.size(); i++) {
+            com.plot.plugin.road.pipeline.RoadEdgeCancellation.check();
             RoadConstructionType type = RoadConstructionClassifier.constructionTypeAt(constructionTypes, i);
             PathSegment segment = segments.get(i);
             SegmentHeightInfo info = heightInfos.get(i);
@@ -568,7 +569,9 @@ public final class TunnelStructureGenerator {
                 }
             }
             if (mount == TunnelLightMount.EMBEDDED) {
-                solids.recordEmbeddedTunnelLight(point, light.y(), "", placedMaterial, fallbackLining);
+                if (solids != null) {
+                    solids.recordEmbeddedTunnelLight(point, light.y(), "", placedMaterial, fallbackLining);
+                }
             }
             placeLightBlock(
                 solids, center, normal, light.lateral(), light.y(), scale, placedMaterial);

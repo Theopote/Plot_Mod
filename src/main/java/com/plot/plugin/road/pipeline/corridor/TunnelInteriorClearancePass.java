@@ -59,6 +59,7 @@ public final class TunnelInteriorClearancePass {
         double geometryLocalBase = 0.0;
         int cleared = 0;
         for (int i = 0; i < segments.size() && i < heightInfos.size(); i++) {
+            com.plot.plugin.road.pipeline.RoadEdgeCancellation.check();
             RoadConstructionType segmentType =
                 RoadConstructionClassifier.constructionTypeAt(constructionTypes, i);
             if (segmentType != RoadConstructionType.TUNNEL

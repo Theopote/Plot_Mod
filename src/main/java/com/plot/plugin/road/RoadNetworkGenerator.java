@@ -605,6 +605,10 @@ public class RoadNetworkGenerator {
             networkResult.recordCrossingMaterialization(materialization.report());
         }
         cancel.throwIfCancelled();
+        // BEP01: 在 L1 地形规划前先执行不依赖地形的几何同步（非权威纵断面剥离 + 派生中心线同步），
+        // 确保 L1 采集、标高求解、L2 采集与实际生成四者共享完全一致的几何基准。
+        synchronizeGenerationGeometryPure(generationNetwork, frozenConfig, cancel);
+        cancel.throwIfCancelled();
         List<RoadEdge> edges = RoadEdgeGenerationOrdering.sortForGeneration(
             generationNetwork,
             new ArrayList<>(generationNetwork.getEdges().values()));
@@ -779,40 +783,21 @@ public class RoadNetworkGenerator {
     }
 
     /**
-     * Phase 2.6.4.2B.3 (B3-02 + B3-04 + B3-05): 在后台工作线程纯内存执行全网标高与纵断面预备阶段。
-     * <p>
-     * 线程所有权契约：
-     * <ul>
-     *   <li>仅读取冻结的 {@code topologyGenerationNetwork} 副本、冻结 {@code frozenConfig}、冻结 {@code frozenCoords}
-     *       及经 {@code COLUMN_READY} 门禁验证的一级列级地形采样器 {@code l1Sampler}。</li>
-     *   <li>绝不触碰任何实时 {@code World}、{@code MinecraftClient}、主线程 {@link RoadNetworkPreviewSession}
-     *       或共享 {@link com.plot.plugin.road.station.RoadStationingReadCache}。</li>
-     *   <li>在 Worker 线程独立创建并在 {@code try-with-resources} 中完整关闭本线程的
-     *       {@link com.plot.plugin.road.station.RoadStationingReadCache}，防止 ThreadLocal 残留。</li>
-     * </ul>
+     * BEP01 / BEP02: 纯内存、不依赖地形的生成路网几何同步核心（权威纵断面识别 + 非权威剖面剥离 + 派生中心线同步）。
+     * 幂等操作，可安全用于拓扑准备阶段（L1 规划前）及同步/后台 Prepare 共享核心。
      */
-    public static PreparedElevationResult prepareElevationPure(
-            RoadNetwork topologyGenerationNetwork,
-            com.plot.plugin.config.RoadSystemConfig frozenConfig,
-            com.plot.api.world.ICoordinateService frozenCoords,
-            TerrainSampler l1Sampler,
+    public static void synchronizeGenerationGeometryPure(
+            RoadNetwork generationNetwork,
+            com.plot.plugin.config.RoadSystemConfig config,
             com.plot.plugin.road.async.RoadPreviewCancellationToken cancellationToken) {
         var cancel = cancellationToken != null
             ? cancellationToken
             : com.plot.plugin.road.async.RoadPreviewCancellationToken.none();
         cancel.throwIfCancelled();
-        if (topologyGenerationNetwork == null
-                || topologyGenerationNetwork.getEdges().isEmpty()
-                || frozenConfig == null
-                || frozenCoords == null
-                || l1Sampler == null) {
-            return PreparedElevationResult.empty();
+        if (generationNetwork == null || config == null) {
+            return;
         }
-        long prepareStarted = System.nanoTime();
         long pStage = com.plot.plugin.road.pipeline.RoadEdgeStageProfiler.start();
-        RoadNetwork generationNetwork = topologyGenerationNetwork.snapshot();
-        cancel.throwIfCancelled();
-
         Set<String> confirmedProfiles = new LinkedHashSet<>();
         for (var road : generationNetwork.getRoads().values()) {
             cancel.throwIfCancelled();
@@ -825,15 +810,17 @@ public class RoadNetworkGenerator {
 
         int strippedProfiles = VerticalProfileGenerationPolicy.applyGenerationProfileAuthority(generationNetwork);
         if (strippedProfiles > 0) {
-            LOGGER.debug("后台生成快照已剥离 {} 条道路的非权威设计纵断面", strippedProfiles);
+            LOGGER.debug("生成快照已剥离 {} 条道路的非权威设计纵断面", strippedProfiles);
         }
         pStage = com.plot.plugin.road.pipeline.RoadEdgeStageProfiler.record("prep_02_strip_non_authority", pStage);
         cancel.throwIfCancelled();
 
         int synchronizedRoads = DerivedCenterlineSynchronizer.synchronizeAll(
             generationNetwork,
-            frozenConfig.getPathSampleDistance());
+            config.getPathSampleDistance());
         if (synchronizedRoads > 0) {
+            // Rebuilding a derived polyline cache from the same horizontal design
+            // must not demote a previously confirmed vertical design on this snapshot.
             for (String id : confirmedProfiles) {
                 cancel.throwIfCancelled();
                 var road = generationNetwork.getRoad(id);
@@ -842,16 +829,38 @@ public class RoadNetworkGenerator {
                         com.plot.plugin.road.vertical.EditedProfileGeometry.signature(generationNetwork, road));
                 }
             }
-            LOGGER.debug("后台生成快照已同步 {} 条道路的设计平面线形到派生中心线", synchronizedRoads);
+            LOGGER.debug("生成前已在快照上同步 {} 条道路的设计平面线形到派生中心线", synchronizedRoads);
         }
-        pStage = com.plot.plugin.road.pipeline.RoadEdgeStageProfiler.record("prep_03_sync_centerlines", pStage);
+        com.plot.plugin.road.pipeline.RoadEdgeStageProfiler.record("prep_03_sync_centerlines", pStage);
+    }
+
+    /**
+     * BEP02: 同步与后台 Prepare 共享的唯一权威标高准备核心。
+     * <p>
+     * 在调用方已激活的 {@link com.plot.plugin.road.station.RoadStationingReadCache} 上执行
+     * 纵断面权威判定、非权威剖面剥离、派生中心线同步、桩号域预检、全网标高求解与硬冲突收集。
+     */
+    private static PreparedElevationResult prepareElevationCore(
+            RoadNetwork generationNetwork,
+            com.plot.plugin.config.RoadSystemConfig config,
+            RoadGenerator solverRoadGenerator,
+            TerrainSampler terrain,
+            com.plot.plugin.road.station.RoadStationingReadCache stationingCache,
+            com.plot.plugin.road.async.RoadPreviewCancellationToken cancellationToken) {
+        var cancel = cancellationToken != null
+            ? cancellationToken
+            : com.plot.plugin.road.async.RoadPreviewCancellationToken.none();
+        cancel.throwIfCancelled();
+        long prepareStarted = System.nanoTime();
+        synchronizeGenerationGeometryPure(generationNetwork, config, cancel);
         cancel.throwIfCancelled();
 
         Map<String, String> failedEdgeMessages = new LinkedHashMap<>();
         Map<String, Integer> nodeElevations;
         Set<String> conflictNodeIds = new LinkedHashSet<>();
-        // B3-04: Worker 线程独立创建并关闭 RoadStationingReadCache，不与主线程会话共享
-        try (var ignored = new com.plot.plugin.road.station.RoadStationingReadCache(generationNetwork).activate()) {
+        try (var ignored = stationingCache.activate()) {
+            long pStage = com.plot.plugin.road.pipeline.RoadEdgeStageProfiler.start();
+            // Fail-closed preflight: illegal EDITED / unreliable design map must not generate.
             for (var road : generationNetwork.getRoads().values()) {
                 cancel.throwIfCancelled();
                 var resolution = com.plot.plugin.road.vertical.ResolvedProfileAuthority
@@ -880,14 +889,10 @@ public class RoadNetworkGenerator {
             pStage = com.plot.plugin.road.pipeline.RoadEdgeStageProfiler.record("prep_04_preflight_domain_map", pStage);
             cancel.throwIfCancelled();
 
-            // B3-04: 使用空快照投影服务（零实时 World/BlockProjectionHandler 访问，任何意外读取立即 fail-closed）
-            RoadGenerator pureRoadGenerator = new RoadGenerator(
-                frozenConfig,
-                frozenCoords,
-                com.plot.plugin.road.async.CapturedWorldBlockSnapshot.empty().asSnapshotProjectionService());
-            var nodeElevationResult = pureRoadGenerator.resolveNetworkNodeElevationsDetailed(
+            // W04: do not auto-smooth confirmed EDITED curves before generation.
+            var nodeElevationResult = solverRoadGenerator.resolveNetworkNodeElevationsDetailed(
                 generationNetwork,
-                l1Sampler,
+                terrain,
                 cancel);
             pStage = com.plot.plugin.road.pipeline.RoadEdgeStageProfiler.record("prep_05_resolve_node_elevations", pStage);
             cancel.throwIfCancelled();
@@ -917,6 +922,46 @@ public class RoadNetworkGenerator {
             failedEdgeMessages,
             conflictNodeIds,
             prepareElapsed);
+    }
+
+    /**
+     * Phase 2.6.4.2B.3 (B3-02 + B3-04 + B3-05) / BEP02: 在后台工作线程纯内存执行全网标高与纵断面预备阶段。
+     * <p>
+     * 复用唯一权威核心 {@link #prepareElevationCore}，在 Worker 线程独立创建并关闭
+     * {@link com.plot.plugin.road.station.RoadStationingReadCache}，绝不触碰实时 {@code World} 或主线程会话。
+     */
+    public static PreparedElevationResult prepareElevationPure(
+            RoadNetwork topologyGenerationNetwork,
+            com.plot.plugin.config.RoadSystemConfig frozenConfig,
+            com.plot.api.world.ICoordinateService frozenCoords,
+            TerrainSampler l1Sampler,
+            com.plot.plugin.road.async.RoadPreviewCancellationToken cancellationToken) {
+        var cancel = cancellationToken != null
+            ? cancellationToken
+            : com.plot.plugin.road.async.RoadPreviewCancellationToken.none();
+        cancel.throwIfCancelled();
+        if (topologyGenerationNetwork == null
+                || topologyGenerationNetwork.getEdges().isEmpty()
+                || frozenConfig == null
+                || frozenCoords == null
+                || l1Sampler == null) {
+            return PreparedElevationResult.empty();
+        }
+        RoadNetwork generationNetwork = topologyGenerationNetwork.snapshot();
+        // B3-04: 使用空快照投影服务（零实时 World/BlockProjectionHandler 访问，任何意外读取立即 fail-closed）
+        RoadGenerator pureRoadGenerator = new RoadGenerator(
+            frozenConfig,
+            frozenCoords,
+            com.plot.plugin.road.async.CapturedWorldBlockSnapshot.empty().asSnapshotProjectionService());
+        // B3-04: Worker 线程独立创建并关闭 RoadStationingReadCache，不与主线程会话共享
+        var workerStationingCache = new com.plot.plugin.road.station.RoadStationingReadCache(generationNetwork);
+        return prepareElevationCore(
+            generationNetwork,
+            frozenConfig,
+            pureRoadGenerator,
+            l1Sampler,
+            workerStationingCache,
+            cancel);
     }
 
     /**
@@ -979,7 +1024,7 @@ public class RoadNetworkGenerator {
         return session;
     }
 
-    /** 准备阶段：同步派生中心线并决议节点标高。 */
+    /** 准备阶段：同步派生中心线并决议节点标高（BEP02：复用唯一权威核心 {@link #prepareElevationCore}）。 */
     public void preparePreviewSession(RoadNetworkPreviewSession session) {
         if (session == null || !session.isValid() || session.isPrepared() || session.isCancelled()) {
             return;
@@ -999,95 +1044,218 @@ public class RoadNetworkGenerator {
         if (session.isCancelled()) {
             return;
         }
-        long prepareStarted = System.nanoTime();
-        long pStage = com.plot.plugin.road.pipeline.RoadEdgeStageProfiler.start();
-        RoadNetwork generationNetwork = session.generationNetwork();
-        Set<String> confirmedProfiles = new LinkedHashSet<>();
-        for (var road : generationNetwork.getRoads().values()) {
-            if (com.plot.plugin.road.vertical.ResolvedProfileAuthority.usesEditedProfileForGeneration(generationNetwork, road)) {
-                confirmedProfiles.add(road.getId());
-            }
+        PreparedElevationResult prepared = prepareElevationCore(
+            session.generationNetwork(),
+            roadGenerator.getConfig(),
+            roadGenerator,
+            session.terrain(),
+            session.stationingCache(),
+            session.cancellationToken());
+        session.networkResult().setNodeElevations(prepared.nodeElevations());
+        for (Map.Entry<String, String> failed : prepared.failedEdgeMessages().entrySet()) {
+            session.networkResult().recordEdgeOutcome(
+                failed.getKey(),
+                com.plot.plugin.road.pipeline.EdgeGenerationResult.failed(failed.getValue()));
         }
-        pStage = com.plot.plugin.road.pipeline.RoadEdgeStageProfiler.record("prep_01_confirmed_profiles", pStage);
-        int strippedProfiles = VerticalProfileGenerationPolicy.applyGenerationProfileAuthority(
-            generationNetwork);
-        if (strippedProfiles > 0) {
-            LOGGER.debug("生成快照已剥离 {} 条道路的非权威设计纵断面", strippedProfiles);
-        }
-        pStage = com.plot.plugin.road.pipeline.RoadEdgeStageProfiler.record("prep_02_strip_non_authority", pStage);
-        int synchronizedRoads = DerivedCenterlineSynchronizer.synchronizeAll(
-            generationNetwork,
-            roadGenerator.getConfig().getPathSampleDistance());
-        if (synchronizedRoads > 0) {
-            // Rebuilding a derived polyline cache from the same horizontal design
-            // must not demote a previously confirmed vertical design on this snapshot.
-            for (String id : confirmedProfiles) {
-                var road = generationNetwork.getRoad(id);
-                road.setEditedGeometrySignature(com.plot.plugin.road.vertical.EditedProfileGeometry.signature(generationNetwork, road));
-            }
-            LOGGER.debug("生成前已在快照上同步 {} 条道路的设计平面线形到派生中心线", synchronizedRoads);
-        }
-        pStage = com.plot.plugin.road.pipeline.RoadEdgeStageProfiler.record("prep_03_sync_centerlines", pStage);
-        try (var ignored = session.stationingCache().activate()) {
-            // Fail-closed preflight: illegal EDITED / unreliable design map must not generate.
-            for (var road : generationNetwork.getRoads().values()) {
-                var resolution = com.plot.plugin.road.vertical.ResolvedProfileAuthority
-                    .resolve(generationNetwork, road);
-                if (resolution.blocksGeneration()) {
-                    String message = "edited vertical alignment is not valid for generation on road "
-                        + road.getId() + " (" + resolution.editedValidity() + ")";
-                    for (String edgeId : road.getOrderedSegmentIds()) {
-                        session.networkResult().recordEdgeOutcome(
-                            edgeId,
-                            com.plot.plugin.road.pipeline.EdgeGenerationResult.failed(message));
-                    }
-                    continue;
-                }
-                if (!resolution.usesEditedProfile()) {
-                    continue;
-                }
-                if (com.plot.plugin.road.station.RoadStationing.domainMap(generationNetwork, road)
-                        .isReliable()) {
-                    continue;
-                }
-                String message = "design vertical alignment requires a reliable station domain map for road "
-                    + road.getId();
-                for (String edgeId : road.getOrderedSegmentIds()) {
-                    session.networkResult().recordEdgeOutcome(
-                        edgeId,
-                        com.plot.plugin.road.pipeline.EdgeGenerationResult.failed(message));
-                }
-            }
-            pStage = com.plot.plugin.road.pipeline.RoadEdgeStageProfiler.record("prep_04_preflight_domain_map", pStage);
-            // W04: do not auto-smooth confirmed EDITED curves before generation.
-            // VerticalAlignmentGradeSmoother remains available for explicit user optimization.
-            var nodeElevationResult =
-                roadGenerator.resolveNetworkNodeElevationsDetailed(generationNetwork, session.terrain());
-            pStage = com.plot.plugin.road.pipeline.RoadEdgeStageProfiler.record("prep_05_resolve_node_elevations", pStage);
-            session.networkResult().setNodeElevations(nodeElevationResult.heights());
-            if (nodeElevationResult.hasHardConflicts()) {
-                for (String nodeId : nodeElevationResult.conflictNodeIds()) {
-                    RoadNode conflictNode = generationNetwork.getNode(nodeId);
-                    if (conflictNode == null) {
-                        continue;
-                    }
-                    String message = "hard elevation conflict at node " + nodeId
-                        + " samples=" + nodeElevationResult.conflictSamples().getOrDefault(nodeId, List.of());
-                    for (String edgeId : conflictNode.getConnectedEdgeIds()) {
-                        session.networkResult().recordEdgeOutcome(
-                            edgeId,
-                            com.plot.plugin.road.pipeline.EdgeGenerationResult.failed(message));
-                    }
-                }
-            }
-            com.plot.plugin.road.pipeline.RoadEdgeStageProfiler.record("prep_06_hard_conflicts", pStage);
-            session.markPrepared();
-        }
-        long prepareElapsed = System.nanoTime() - prepareStarted;
-        session.recordPrepareSessionNanos(prepareElapsed);
+        session.markPrepared();
+        session.recordPrepareSessionNanos(prepared.prepareNanos());
         if (session.frameDiagnostics() != null) {
-            session.frameDiagnostics().recordPrepare(prepareElapsed);
+            session.frameDiagnostics().recordPrepare(prepared.prepareNanos());
         }
+    }
+
+    /**
+     * Phase 2.6.4.2B.4.1 (B41-02 / B41-03): 不可变后台单条道路边批量生成结果。
+     * <p>
+     * 后台 Worker 严格按 {@link RoadEdgeGenerationOrdering} 顺序逐条执行，绝不修改主线程 {@link RoadNetworkPreviewSession}；
+     * 完成后一次性交付控制线程写入会话并进入 {@code JUNCTIONS}。
+     */
+    public record PreparedEdgesResult(
+            Map<String, com.plot.plugin.road.pipeline.EdgeGenerationResult> edgeOutcomes,
+            int processedEdgeCount,
+            long edgeGenerationNanos,
+            long maxSingleEdgeNanos) {
+
+        public PreparedEdgesResult {
+            edgeOutcomes = edgeOutcomes == null
+                ? Map.of()
+                : Collections.unmodifiableMap(new LinkedHashMap<>(edgeOutcomes));
+            processedEdgeCount = Math.max(0, processedEdgeCount);
+            edgeGenerationNanos = Math.max(0L, edgeGenerationNanos);
+            maxSingleEdgeNanos = Math.max(0L, maxSingleEdgeNanos);
+        }
+
+        public static PreparedEdgesResult empty() {
+            return new PreparedEdgesResult(Map.of(), 0, 0L, 0L);
+        }
+    }
+
+    /**
+     * B41-04: 主线程在提交后台道路边生成前捕获的不可变输入快照，
+     * 后台 Worker 绝不持有或读取主线程 {@link RoadNetworkPreviewSession} 引用。
+     */
+    public record BackgroundEdgeInput(
+            RoadNetwork workerNetworkSnapshot,
+            List<RoadEdge> orderedEdges,
+            Map<String, Integer> nodeElevations,
+            Set<String> preflightFailedEdgeIds,
+            TerrainSampler generationTerrain) {
+    }
+
+    /** B41-04: 在控制线程提取后台道路边生成所需的隔离输入快照。 */
+    public static BackgroundEdgeInput captureBackgroundEdgeInput(RoadNetworkPreviewSession session) {
+        if (session == null || !session.isValid()) {
+            return new BackgroundEdgeInput(new RoadNetwork(), List.of(), Map.of(), Set.of(), null);
+        }
+        return new BackgroundEdgeInput(
+            session.generationNetwork().snapshot(),
+            session.orderedEdgesSnapshot(),
+            Map.copyOf(session.nodeElevations()),
+            Set.copyOf(session.networkResult().getFailedEdgeIds()),
+            session.terrain());
+    }
+
+    /**
+     * B41-02: 后台单条道路边生成专用严格投影服务。
+     * <p>
+     * 仅对预览期光栅化撤销占位 {@code getBlockIdAt} 返回 {@code "minecraft:air"}（实际施工时
+     * {@code GenerateRoadCommand} 会重新读取实时世界基线，路灯放置也在聚合期消费
+     * {@code CapturedWorldBlockSnapshot}），禁止任何实时 {@code World} 状态查询或写入。
+     */
+    private static final com.plot.api.world.IBlockProjectionService BACKGROUND_EDGE_PROJECTION_SERVICE =
+        new com.plot.api.world.IBlockProjectionService() {
+            @Override
+            public com.plot.api.world.PlacementReadiness checkWorldModificationReadiness() {
+                throw new UnsupportedOperationException(
+                    "B41-02 VIOLATION: Background edge generation must not check live world readiness");
+            }
+
+            @Override
+            public String getBlockIdAt(net.minecraft.util.math.BlockPos pos) {
+                return "minecraft:air";
+            }
+
+            @Override
+            public String getSetBlockArgumentAt(net.minecraft.util.math.BlockPos pos) {
+                throw new UnsupportedOperationException(
+                    "B41-02 VIOLATION: Background edge generation must not read live world block state at " + pos);
+            }
+
+            @Override
+            public boolean setBlockAt(net.minecraft.util.math.BlockPos pos, String blockId) {
+                throw new UnsupportedOperationException(
+                    "B41-02 VIOLATION: Background edge generation must not mutate live world at " + pos);
+            }
+        };
+
+    /**
+     * Phase 2.6.4.2B.4.1 (B41-02 / B41-03 / B41-04 / B41-05 / B41-06):
+     * 在后台单 Worker 线程严格按原有 {@link RoadEdgeGenerationOrdering} 顺序生成全部道路边。
+     * <p>
+     * <ul>
+     *   <li>仅消费冻结配置、冻结坐标、权威同步生成路网、已解出的节点标高及经 {@code GENERATION_READY} 门禁验证的
+     *       {@code generationTerrain}，绝不触碰实时 {@code World}、{@code MinecraftClient} 或主线程会话；</li>
+     *   <li>在 Worker 线程独立建立并关闭 {@link com.plot.plugin.road.station.RoadStationingReadCache} 与
+     *       {@link com.plot.plugin.road.pipeline.RoadEdgeCancellation} 作用域；</li>
+     *   <li>遇到 {@link java.util.concurrent.CancellationException} 或
+     *       {@link com.plot.plugin.road.terrain.snapshot.IncompleteTerrainSnapshotException} 立即向上传播（fail-closed）。</li>
+     * </ul>
+     */
+    public static PreparedEdgesResult generateEdgesPure(
+            RoadNetwork authoritativeGenerationNetwork,
+            List<RoadEdge> orderedEdges,
+            Map<String, Integer> nodeElevations,
+            Set<String> preflightFailedEdgeIds,
+            com.plot.plugin.config.RoadSystemConfig frozenConfig,
+            com.plot.api.world.ICoordinateService frozenCoords,
+            TerrainSampler generationTerrain,
+            com.plot.plugin.road.async.RoadPreviewCancellationToken cancellationToken,
+            java.util.concurrent.atomic.AtomicInteger progressCounter) {
+        var cancel = cancellationToken != null
+            ? cancellationToken
+            : com.plot.plugin.road.async.RoadPreviewCancellationToken.none();
+        cancel.throwIfCancelled();
+        if (authoritativeGenerationNetwork == null
+                || orderedEdges == null
+                || orderedEdges.isEmpty()
+                || frozenConfig == null
+                || frozenCoords == null
+                || generationTerrain == null) {
+            return PreparedEdgesResult.empty();
+        }
+        long totalStarted = System.nanoTime();
+        // B41-04: 独立快照隔离，绝不与主线程会话并发共享可变 RoadNetwork 或缓存
+        RoadNetwork workerNetwork = authoritativeGenerationNetwork.snapshot();
+        Map<String, Integer> elevations = nodeElevations != null ? Map.copyOf(nodeElevations) : Map.of();
+        Set<String> failedIds = preflightFailedEdgeIds != null ? Set.copyOf(preflightFailedEdgeIds) : Set.of();
+        RoadGenerator pureRoadGenerator = new RoadGenerator(
+            frozenConfig,
+            frozenCoords,
+            BACKGROUND_EDGE_PROJECTION_SERVICE);
+
+        Map<String, com.plot.plugin.road.pipeline.EdgeGenerationResult> outcomes = new LinkedHashMap<>();
+        int processed = 0;
+        long maxSingleEdgeNanos = 0L;
+        try (var ignoredStationing = new com.plot.plugin.road.station.RoadStationingReadCache(workerNetwork).activate();
+             var ignoredCancel = com.plot.plugin.road.pipeline.RoadEdgeCancellation.activate(cancel)) {
+            for (RoadEdge orderedEdge : orderedEdges) {
+                cancel.throwIfCancelled();
+                if (orderedEdge == null) {
+                    continue;
+                }
+                processed++;
+                String edgeId = orderedEdge.getId();
+                if (failedIds.contains(edgeId)) {
+                    if (progressCounter != null) {
+                        progressCounter.set(processed);
+                    }
+                    continue;
+                }
+                RoadEdge edge = workerNetwork.getEdge(edgeId);
+                if (edge == null) {
+                    if (progressCounter != null) {
+                        progressCounter.set(processed);
+                    }
+                    continue;
+                }
+                long edgeStarted = System.nanoTime();
+                RoadNode start = workerNetwork.getNode(edge.getStartNodeId());
+                RoadNode end = workerNetwork.getNode(edge.getEndNodeId());
+                com.plot.plugin.road.pipeline.EdgeGenerationResult edgeOutcome =
+                    pureRoadGenerator.generateEdgeOutcome(
+                        workerNetwork, edge, start, end, generationTerrain, elevations);
+                outcomes.put(edgeId, edgeOutcome);
+                long edgeElapsed = System.nanoTime() - edgeStarted;
+                if (edgeElapsed > maxSingleEdgeNanos) {
+                    maxSingleEdgeNanos = edgeElapsed;
+                }
+                if (progressCounter != null) {
+                    progressCounter.set(processed);
+                }
+            }
+        }
+        long totalElapsed = System.nanoTime() - totalStarted;
+        return new PreparedEdgesResult(outcomes, processed, totalElapsed, maxSingleEdgeNanos);
+    }
+
+    /**
+     * Phase 2.6.4.2B.4.1 (B41-04 / B41-07): 在客户端控制线程安全接收后台单条道路边批量结果，
+     * 恢复控制线程对 {@link RoadNetworkPreviewSession} 的唯一所有权并准备进入 {@code JUNCTIONS}。
+     */
+    public void applyPreparedEdgesToSession(
+            RoadNetworkPreviewSession session,
+            PreparedEdgesResult preparedEdges) {
+        if (session == null || !session.isValid() || preparedEdges == null) {
+            return;
+        }
+        NetworkGenerationResult networkResult = session.networkResult();
+        for (Map.Entry<String, com.plot.plugin.road.pipeline.EdgeGenerationResult> entry
+                : preparedEdges.edgeOutcomes().entrySet()) {
+            networkResult.recordEdgeOutcome(entry.getKey(), entry.getValue());
+        }
+        session.advanceEdges(preparedEdges.processedEdgeCount());
+        session.recordEdgeGenerationNanos(preparedEdges.edgeGenerationNanos());
+        session.markEdgesGeneratedInBackground();
     }
 
     /** @return 本帧处理的边数 */

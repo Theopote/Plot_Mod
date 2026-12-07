@@ -189,6 +189,12 @@ public final class RoadEdgeBuildOrchestrator {
             result.edgeId = edge.getId();
             result.copyProfileFrom(RoadProfileSolver.toProfileSnapshot(heightCalculation));
             return completeOutcome(result);
+        } catch (java.util.concurrent.CancellationException ce) {
+            // B41-05: 协作取消必须立刻向上传播，绝不吞掉为普通边失败
+            throw ce;
+        } catch (com.plot.plugin.road.terrain.snapshot.IncompleteTerrainSnapshotException itse) {
+            // B41-06: 地形快照缺失/未加载/失效必须 fail-closed 向上传播，绝不静默跳过或发布残缺结果
+            throw itse;
         } catch (Exception e) {
             LOGGER.error("生成道路边失败: {}", e.getMessage(), e);
             return EdgeGenerationResult.failed(e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());

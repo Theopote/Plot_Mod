@@ -213,11 +213,16 @@ public final class RoadVoxelRasterizer {
         }
         var layers = new ArrayList<>(buckets.keySet());
         for (var layer : layers) {
+            com.plot.plugin.road.pipeline.RoadEdgeCancellation.check();
             List<RoadSolidPrimitive> bucket = buckets.get(layer);
             // Structural shell before clearance air so gravity blocks stabilize before
             // their support is removed (same TUNNEL layer, different materialPriority).
             bucket.sort((a, b) -> Integer.compare(b.materialPriority(), a.materialPriority()));
+            int idx = 0;
             for (var primitive : bucket) {
+                if ((idx++ & 255) == 0) {
+                    com.plot.plugin.road.pipeline.RoadEdgeCancellation.check();
+                }
                 writer.write(result, primitive, transformer, projectionHandler);
             }
         }

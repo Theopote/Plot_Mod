@@ -237,6 +237,7 @@ public final class RoadCrossSectionBuilder {
         int bridgeThreshold = host.bridgeThreshold();
         Set<ColumnKey> deckColumns = new HashSet<>();
         for (var entry : corridorPlan.surfaceMask().entries()) {
+            com.plot.plugin.road.pipeline.RoadEdgeCancellation.check();
             SurfaceCell surface = entry.getValue();
             if (surface == null || !isHardDeckSurface(surface.layer())) {
                 continue;
