@@ -172,26 +172,26 @@ public final class RoadJunctionGeometry {
         // 真实中心线局部条带（弯曲/变宽进口）；直线恒宽时退化为矩形 stub。
         // 臂长由广场半径驱动，避免 maxHalf*3 下限把 plazaRadius 拉平。
         double bandLength = Math.max(effectivePlaza, maxHalf + 1.0);
+        // 锐角倒圆角切点可能远超 plazaRadius；单独按圆角后退预算延伸路缘条带用于贴合弯曲路缘，不扩张广场并集。
+        double curbBandLength = cornerRadius > 1e-6
+            ? Math.max(bandLength, effectivePlaza + cornerRadius * 6.0 + maxHalf * 4.0)
+            : bandLength;
         double back = maxHalf + 1.0;
+        List<List<Vec2d>> curbBands = curbBandLength > bandLength + 1e-6
+            ? new ArrayList<>(bandEdges.size())
+            : approachBands;
         for (int i = 0; i < bandEdges.size(); i++) {
             RoadEdge edge = bandEdges.get(i);
             double halfWidth = bandHalfWidths.get(i);
-            List<Vec2d> outward = extractApproachCenterline(
-                centerlineResolver.apply(edge), edge, nodeId, bandLength);
-            if (outward.size() < 2) {
-                // 与 approaches 对齐：条带失败时塞空列表，禁止后续 get(i) 错配到邻臂。
-                approachBands.add(List.of());
-                continue;
-            }
-            List<Vec2d> fromCenter = new ArrayList<>(outward.size());
-            fromCenter.add(center);
-            for (int j = 1; j < outward.size(); j++) {
-                fromCenter.add(outward.get(j));
-            }
+            List<Vec2d> edgeCenterline = centerlineResolver.apply(edge);
             DoubleUnaryOperator widthAlong = halfWidthAlongApproach(
                 network, config, edge, nodeId, halfWidth, scale);
-            List<Vec2d> band = JunctionPavementBand.buildStubPolygon(fromCenter, widthAlong, back);
-            approachBands.add(band.size() >= 3 ? band : List.of());
+            approachBands.add(buildApproachStubBand(
+                center, edgeCenterline, edge, nodeId, bandLength, back, widthAlong));
+            if (curbBands != approachBands) {
+                curbBands.add(buildApproachStubBand(
+                    center, edgeCenterline, edge, nodeId, curbBandLength, back, widthAlong));
+            }
         }
         JunctionRegionGeometry region = JunctionRegionGeometry.empty();
         int validBands = 0;
@@ -202,7 +202,7 @@ public final class RoadJunctionGeometry {
         }
         if (validBands >= 3 && approaches.size() >= 3) {
             region = JunctionRegionBuilder.buildFromApproachBands(
-                center, approaches, approachBands, cornerRadius, effectivePlaza);
+                center, approaches, approachBands, curbBands, cornerRadius, effectivePlaza);
         }
         if (!region.hasPavement()) {
             region = JunctionRegionBuilder.buildFromApproaches(
@@ -221,6 +221,28 @@ public final class RoadJunctionGeometry {
             approaches,
             center,
             true);
+    }
+
+    private static List<Vec2d> buildApproachStubBand(
+            Vec2d center,
+            List<Vec2d> edgeCenterline,
+            RoadEdge edge,
+            String nodeId,
+            double maxLength,
+            double back,
+            DoubleUnaryOperator widthAlong) {
+        List<Vec2d> outward = extractApproachCenterline(edgeCenterline, edge, nodeId, maxLength);
+        if (outward.size() < 2) {
+            // 与 approaches 对齐：条带失败时塞空列表，禁止后续 get(i) 错配到邻臂。
+            return List.of();
+        }
+        List<Vec2d> fromCenter = new ArrayList<>(outward.size());
+        fromCenter.add(center);
+        for (int j = 1; j < outward.size(); j++) {
+            fromCenter.add(outward.get(j));
+        }
+        List<Vec2d> band = JunctionPavementBand.buildStubPolygon(fromCenter, widthAlong, back);
+        return band.size() >= 3 ? band : List.of();
     }
 
     /**

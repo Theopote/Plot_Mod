@@ -73,6 +73,71 @@ class JunctionBandCurbFilletSnapTest {
             "NE tangents must lie on east/north real curbs");
     }
 
+    @Test
+    void acuteCurvedConstantWidthApproachSnapsFilletOntoCurvedCurbWithoutGap() {
+        // 复现斜交 + 路口出口立即向右下急弯的恒宽 S 形路（红箭头缺口场景）
+        Vec2d center = new Vec2d(0, 0);
+        double halfWidth = 3.0;
+        double grayAngle = Math.toRadians(28.0);
+        Vec2d grayPos = new Vec2d(Math.cos(grayAngle), Math.sin(grayAngle));
+        Vec2d grayNeg = grayPos.multiply(-1.0);
+
+        List<Vec2d> grayEast = List.of(center, grayPos.multiply(60.0));
+        List<Vec2d> grayWest = List.of(center, grayNeg.multiply(60.0));
+
+        // 黄色道路：左侧直线，右侧从路口开始顺时针向下弯成急弯
+        List<Vec2d> yellowWest = List.of(center, new Vec2d(-60.0, 0.0));
+        java.util.ArrayList<Vec2d> yellowEastCurve = new java.util.ArrayList<>();
+        double curveRadius = 32.0;
+        for (int i = 0; i <= 32; i++) {
+            double theta = (i / 32.0) * (Math.PI * 0.45);
+            yellowEastCurve.add(new Vec2d(
+                curveRadius * Math.sin(theta),
+                -curveRadius * (1.0 - Math.cos(theta))));
+        }
+
+        List<List<Vec2d>> bands = List.of(
+            JunctionPavementBand.buildStubPolygon(grayEast, halfWidth, 4.0),
+            JunctionPavementBand.buildStubPolygon(grayWest, halfWidth, 4.0),
+            JunctionPavementBand.buildStubPolygon(yellowEastCurve, halfWidth, 4.0),
+            JunctionPavementBand.buildStubPolygon(yellowWest, halfWidth, 4.0));
+
+        List<JunctionCurbFilletBuilder.Approach> tangents = List.of(
+            new JunctionCurbFilletBuilder.Approach(grayPos, halfWidth),
+            new JunctionCurbFilletBuilder.Approach(grayNeg, halfWidth),
+            new JunctionCurbFilletBuilder.Approach(new Vec2d(1, 0), halfWidth),
+            new JunctionCurbFilletBuilder.Approach(new Vec2d(-1, 0), halfWidth));
+
+        JunctionRegionGeometry region = JunctionRegionBuilder.buildFromApproachBands(
+            center, tangents, bands, 6.0, 8.0);
+        assertTrue(region.hasPavement());
+        assertTrue(region.curbArcs().size() >= 4, "4-way acute curved junction should keep all 4 curb arcs");
+
+        // 找到右上锐角（x > 0, y > -halfWidth，对应灰路右下缘与黄路弯曲上缘之间的街角）
+        JunctionRegionGeometry.CurbArc rightAcute = null;
+        double bestX = Double.NEGATIVE_INFINITY;
+        for (JunctionRegionGeometry.CurbArc arc : region.curbArcs()) {
+            if (arc != null && arc.center() != null && arc.center().x > bestX) {
+                bestX = arc.center().x;
+                rightAcute = arc;
+            }
+        }
+        assertNotNull(rightAcute);
+
+        // 两个切点必须紧贴各自真实路缘（不能悬空在直线切线上形成缺口）
+        double dStartGray = distanceToBoundary(rightAcute.tangentStart(), bands.get(0));
+        double dStartYellow = distanceToBoundary(rightAcute.tangentStart(), bands.get(2));
+        double dEndGray = distanceToBoundary(rightAcute.tangentEnd(), bands.get(0));
+        double dEndYellow = distanceToBoundary(rightAcute.tangentEnd(), bands.get(2));
+        double directMax = Math.max(dStartGray, dEndYellow);
+        double swapMax = Math.max(dStartYellow, dEndGray);
+        double maxGap = Math.min(directMax, swapMax);
+        assertTrue(maxGap <= 0.20,
+            "Curved acute fillet tangents must touch both real curbs without gap; maxGap=" + maxGap
+                + " start=" + rightAcute.tangentStart() + " end=" + rightAcute.tangentEnd()
+                + " reason=" + rightAcute.shrinkReason());
+    }
+
     private static double distanceToBoundary(Vec2d point, List<Vec2d> ring) {
         double best = Double.POSITIVE_INFINITY;
         int n = ring.size();

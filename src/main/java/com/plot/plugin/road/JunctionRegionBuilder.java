@@ -143,12 +143,32 @@ public final class JunctionRegionBuilder {
             List<List<Vec2d>> bandPolygons,
             double cornerRadius,
             double minExtent) {
+        return buildFromApproachBands(
+            center, tangents, bandPolygons, bandPolygons, cornerRadius, minExtent);
+    }
+
+    /**
+     * @param bandPolygons     广场并集用的进口条带（臂长由 plazaRadius 驱动，不随圆角膨胀）
+     * @param curbBandPolygons 路缘圆角贴合用的进口条带（可按圆角后退预算延伸，用于覆盖弯曲路缘）
+     * @param minExtent        广场最小臂长（通常为有效 plazaRadius）；与重叠核取较大值
+     */
+    public static JunctionRegionGeometry buildFromApproachBands(
+            Vec2d center,
+            List<JunctionCurbFilletBuilder.Approach> tangents,
+            List<List<Vec2d>> bandPolygons,
+            List<List<Vec2d>> curbBandPolygons,
+            double cornerRadius,
+            double minExtent) {
         if (center == null || tangents == null || bandPolygons == null) {
             return JunctionRegionGeometry.empty();
         }
         if (bandPolygons.size() < 3) {
             return JunctionRegionGeometry.empty();
         }
+        List<List<Vec2d>> effectiveCurbBands =
+            (curbBandPolygons != null && curbBandPolygons.size() == bandPolygons.size())
+                ? curbBandPolygons
+                : bandPolygons;
         // 先用切线拓扑求重叠核（十字/T）；失败则无法区域式
         JunctionRegionGeometry tangentCore = buildFromApproaches(center, tangents, 0.0, minExtent);
         if (!tangentCore.hasPavement() || tangentCore.overlapRegion().size() < 3) {
@@ -219,17 +239,16 @@ public final class JunctionRegionBuilder {
                 requested,
                 List.of());
         }
-        // 仅当进口条带半宽相对切线 halfWidth 有明显变宽/收窄时才精修，恒宽（含弯曲）走切线解
-        FilletPass refined = bandsIndicateVariableWidth(tangents, bandPolygons)
-            ? refineFilletsOntoBandCurbs(
-                center,
-                tangents,
-                bandPolygons,
-                tangentCore.overlapRegion(),
-                filletedTangents.curbArcs(),
-                requested,
-                10)
-            : new FilletPass(List.of(), List.of(), List.of(), List.of());
+        // 无论变宽还是恒宽弯曲，只要种子切点偏离真实外侧路缘，均吸附到真实路缘上消除缺口；
+        // 直线恒宽时 seedNeedsOuterCurbSnap 为 false，直接保持原切线解不变。
+        FilletPass refined = refineFilletsOntoBandCurbs(
+            center,
+            tangents,
+            effectiveCurbBands,
+            tangentCore.overlapRegion(),
+            filletedTangents.curbArcs(),
+            requested,
+            10);
         List<List<Vec2d>> additions = refined.additions().isEmpty()
             ? filletedTangents.filletAdditions() : refined.additions();
         List<JunctionRegionGeometry.CurbArc> arcs = refined.arcs().isEmpty()
@@ -650,7 +669,7 @@ public final class JunctionRegionBuilder {
 
     /**
      * 将切线近似圆角精修到「该街角所属两条进口的外侧路缘」上。
-     * 只在指定外侧路缘折线上吸附，不扫端盖/内部重叠边；变宽与收窄均触发。
+     * 只在指定外侧路缘折线上吸附，不扫端盖/内部重叠边；变宽、收窄与弯曲路缘均触发。
      */
     static FilletPass refineFilletsOntoBandCurbs(
             Vec2d center,
@@ -677,11 +696,11 @@ public final class JunctionRegionBuilder {
                 center, overlapSharp, seed, tangents, bandPolygons);
             CornerFillet snapped = null;
             Vec2d sharp = overlapSharp;
-            // 仅当种子相对指定外侧路缘明显内偏（变宽）或外偏（收窄）时精修
-            if (cornerBands != null && seedNeedsOuterCurbSnap(seed, cornerBands)) {
-                snapped = snapFilletOntoOuterCurbs(center, seed, cornerBands);
+            // 只要至少一条进口路缘相对直线恒宽切线发生弯曲或变宽，且种子切点偏离真实路缘，即沿真实路缘重新求解相切圆角
+            if (cornerBands != null && seedNeedsOuterCurbSnap(center, seed, cornerBands)) {
+                snapped = snapFilletOntoOuterCurbs(center, seed, cornerBands, overlapSharp);
             }
-            double moveTol = Math.max(1.0, 0.2 * seed.radius());
+            double moveTol = Math.max(0.05, 0.05 * seed.radius());
             boolean moved = snapped != null && filletTangentsMoved(seed, snapped, moveTol);
             // moved==false 时不得采纳 bandSharp：旧弧与新锐角会脱节。
             CornerFillet use = moved ? snapped : seedAsFillet(seed);
@@ -690,7 +709,9 @@ public final class JunctionRegionBuilder {
             }
             if (moved) {
                 anySnap = true;
-                Vec2d bandSharp = outerCurbIntersection(cornerBands, overlapSharp);
+                Vec2d bandSharp = outerCurbIntersection(
+                    cornerBands, overlapSharp != null ? overlapSharp : seed.center(),
+                    Math.max(12.0, 4.0 * seed.radius()));
                 if (bandSharp != null) {
                     sharp = bandSharp;
                 }
@@ -709,7 +730,9 @@ public final class JunctionRegionBuilder {
                 use.sweepRadians(),
                 sharp));
             if (sharp != null) {
-                additions.add(filletAddition(sharp, use, Math.max(3, arcSegments)));
+                additions.add(moved
+                    ? filletAdditionAlongCurbs(sharp, cornerBands, use, Math.max(3, arcSegments))
+                    : filletAddition(sharp, use, Math.max(3, arcSegments)));
             }
         }
         if (!anySnap) {
@@ -734,11 +757,14 @@ public final class JunctionRegionBuilder {
         return Math.max(d1, d2) >= minMove;
     }
 
+    private record CurbSegment(Vec2d a, Vec2d b, Vec2d tangent, Vec2d outwardNormal) {
+    }
+
     private record StreetCornerBands(
             JunctionCurbFilletBuilder.Approach approachA,
             JunctionCurbFilletBuilder.Approach approachB,
-            List<Vec2d> outerCurbA,
-            List<Vec2d> outerCurbB,
+            List<CurbSegment> outerCurbA,
+            List<CurbSegment> outerCurbB,
             List<Vec2d> bandA,
             List<Vec2d> bandB) {
     }
@@ -767,9 +793,9 @@ public final class JunctionRegionBuilder {
         if (a == null || b == null || bandA == null || bandB == null) {
             return null;
         }
-        List<Vec2d> curbA = extractOuterCurbPolyline(center, sharp, a, bandA);
-        List<Vec2d> curbB = extractOuterCurbPolyline(center, sharp, b, bandB);
-        if (curbA.size() < 2 || curbB.size() < 2) {
+        List<CurbSegment> curbA = extractOuterCurbSegments(center, sharp, a, bandA);
+        List<CurbSegment> curbB = extractOuterCurbSegments(center, sharp, b, bandB);
+        if (curbA.isEmpty() || curbB.isEmpty()) {
             return null;
         }
         return new StreetCornerBands(a, b, curbA, curbB, bandA, bandB);
@@ -797,6 +823,9 @@ public final class JunctionRegionBuilder {
                 if (a == null || b == null) {
                     continue;
                 }
+                if (Math.abs(a.outward().cross(b.outward())) < MIN_ABS_SIN) {
+                    continue;
+                }
                 double sideA = Math.signum(radial.dot(a.leftNormal()));
                 double sideB = Math.signum(radial.dot(b.leftNormal()));
                 if (Math.abs(sideA) < 1e-9 || Math.abs(sideB) < 1e-9) {
@@ -804,7 +833,8 @@ public final class JunctionRegionBuilder {
                 }
                 Vec2d outA = a.leftNormal().multiply(sideA);
                 Vec2d outB = b.leftNormal().multiply(sideB);
-                double score = outA.dot(radial) + outB.dot(radial);
+                double score = outA.dot(radial) + outB.dot(radial)
+                    + a.outward().dot(radial) + b.outward().dot(radial);
                 if (score > bestScore) {
                     bestScore = score;
                     bestI = i;
@@ -865,14 +895,14 @@ public final class JunctionRegionBuilder {
     }
 
     /**
-     * 提取面向街角草地的外侧路缘折线；跳过与进口方向近乎垂直的端盖边。
+     * 提取面向街角草地的外侧路缘折线段（携带多边形精确外法向），自动跳过首尾端盖。
      */
-    private static List<Vec2d> extractOuterCurbPolyline(
+    private static List<CurbSegment> extractOuterCurbSegments(
             Vec2d center,
             Vec2d corner,
             JunctionCurbFilletBuilder.Approach approach,
             List<Vec2d> band) {
-        if (band == null || band.size() < 2 || approach == null) {
+        if (band == null || band.size() < 3 || approach == null) {
             return List.of();
         }
         Vec2d radial = corner.subtract(center);
@@ -885,9 +915,9 @@ public final class JunctionRegionBuilder {
             side = 1.0;
         }
         Vec2d desiredOut = approach.leftNormal().multiply(side).normalize();
-        Vec2d along = approach.outward().normalize();
-        List<Vec2d> curb = new ArrayList<>();
+        boolean ccw = signedArea(band) >= 0.0;
         int n = band.size();
+        List<CurbSegment> allEdges = new ArrayList<>(n);
         for (int i = 0; i < n; i++) {
             Vec2d a = band.get(i);
             Vec2d b = band.get((i + 1) % n);
@@ -895,49 +925,79 @@ public final class JunctionRegionBuilder {
                 continue;
             }
             Vec2d ab = b.subtract(a);
-            double len2 = ab.lengthSquared();
-            if (len2 < 1e-12) {
+            if (ab.lengthSquared() < 1e-12) {
                 continue;
             }
             Vec2d tangent = ab.normalize();
-            // 端盖：近似垂直于进口方向
-            if (Math.abs(tangent.dot(along)) < 0.35) {
-                continue;
-            }
-            Vec2d mid = new Vec2d(0.5 * (a.x + b.x), 0.5 * (a.y + b.y));
-            Vec2d outward = tangent.perpendicular();
-            if (outward.dot(mid.subtract(center)) < 0.0) {
-                outward = outward.multiply(-1.0);
-            }
-            if (outward.normalize().dot(desiredOut) < 0.25) {
-                continue;
-            }
-            if (curb.isEmpty() || curb.getLast().distance(a) > 1e-4) {
-                curb.add(a);
-            }
-            curb.add(b);
+            Vec2d outward = ccw
+                ? new Vec2d(tangent.y, -tangent.x)
+                : new Vec2d(-tangent.y, tangent.x);
+            allEdges.add(new CurbSegment(a, b, tangent, outward));
         }
-        return curb.size() >= 2 ? curb : List.of();
+        int m = allEdges.size();
+        if (m < 3) {
+            return List.of();
+        }
+        List<CurbSegment> curb = new ArrayList<>();
+        for (int i = 0; i < m; i++) {
+            CurbSegment prev = allEdges.get((i - 1 + m) % m);
+            CurbSegment curr = allEdges.get(i);
+            CurbSegment next = allEdges.get((i + 1) % m);
+            // 端盖边：与前后两条相向路缘均近似垂直（prev·next < -0.5）
+            boolean isEndCap = Math.abs(prev.tangent().dot(curr.tangent())) < 0.35
+                && Math.abs(curr.tangent().dot(next.tangent())) < 0.35
+                && prev.tangent().dot(next.tangent()) < -0.5;
+            if (isEndCap) {
+                continue;
+            }
+            if (curr.outwardNormal().dot(desiredOut) < 0.20) {
+                continue;
+            }
+            curb.add(curr);
+        }
+        if (curb.size() >= 2 && curb.getLast().b().distance(curb.getFirst().a()) <= 1e-4) {
+            // 环绕索引 0 拆断时旋转拼接成连续折线
+            int split = -1;
+            for (int i = 1; i < curb.size(); i++) {
+                if (curb.get(i - 1).b().distance(curb.get(i).a()) > 1e-4) {
+                    split = i;
+                    break;
+                }
+            }
+            if (split > 0) {
+                List<CurbSegment> reordered = new ArrayList<>(curb.size());
+                reordered.addAll(curb.subList(split, curb.size()));
+                reordered.addAll(curb.subList(0, split));
+                curb = reordered;
+            }
+        }
+        return curb;
     }
 
     /**
-     * 种子切点是否已落在该街角两条指定外侧路缘上；任一偏离超过半宽比例容差则需精修。
-     * 按切点各自对应路缘（direct / swap 较优配对）分别判断，避免贴错邻缘却被判“已对齐”。
+     * 种子切点是否需要精修到真实外侧路缘：
+     * 1) 至少一条进口路缘相对直线恒宽切线存在弯曲或变宽偏离（避免直线恒宽短臂仅因端头截断被误判）；
+     * 2) 种子切点到对应外侧路缘的距离超过比例容差。
      */
     private static boolean seedNeedsOuterCurbSnap(
+            Vec2d center,
             JunctionRegionGeometry.CurbArc seed,
             StreetCornerBands bands) {
-        if (seed == null || bands == null
+        if (center == null || seed == null || bands == null
                 || bands.approachA() == null || bands.approachB() == null) {
             return false;
         }
         double tol = Math.max(
-            1.0,
-            0.25 * Math.max(bands.approachA().halfWidth(), bands.approachB().halfWidth()));
-        BoundaryHit directA = closestHitOnPolyline(seed.tangentStart(), bands.outerCurbA(), 0);
-        BoundaryHit directB = closestHitOnPolyline(seed.tangentEnd(), bands.outerCurbB(), 1);
-        BoundaryHit swapA = closestHitOnPolyline(seed.tangentStart(), bands.outerCurbB(), 1);
-        BoundaryHit swapB = closestHitOnPolyline(seed.tangentEnd(), bands.outerCurbA(), 0);
+            0.05,
+            0.08 * Math.max(bands.approachA().halfWidth(), bands.approachB().halfWidth()));
+        if (!curbDeviatesFromStraightTangent(center, bands.approachA(), bands.outerCurbA(), tol)
+                && !curbDeviatesFromStraightTangent(center, bands.approachB(), bands.outerCurbB(), tol)) {
+            return false;
+        }
+        BoundaryHit directA = closestHitOnCurb(seed.tangentStart(), bands.outerCurbA(), 0);
+        BoundaryHit directB = closestHitOnCurb(seed.tangentEnd(), bands.outerCurbB(), 1);
+        BoundaryHit swapA = closestHitOnCurb(seed.tangentStart(), bands.outerCurbB(), 1);
+        BoundaryHit swapB = closestHitOnCurb(seed.tangentEnd(), bands.outerCurbA(), 0);
         double directCost = hitPairCost(seed.tangentStart(), seed.tangentEnd(), directA, directB);
         double swapCost = hitPairCost(seed.tangentStart(), seed.tangentEnd(), swapA, swapB);
         boolean useDirect = directCost <= swapCost;
@@ -946,179 +1006,278 @@ public final class JunctionRegionBuilder {
         if (hitStart == null || hitEnd == null) {
             return true;
         }
-        // 用配对后的指定外侧路缘分别判定，勿对两条路缘取 min。
-        double toStart = useDirect
-            ? distanceToPolyline(seed.tangentStart(), bands.outerCurbA())
-            : distanceToPolyline(seed.tangentStart(), bands.outerCurbB());
-        double toEnd = useDirect
-            ? distanceToPolyline(seed.tangentEnd(), bands.outerCurbB())
-            : distanceToPolyline(seed.tangentEnd(), bands.outerCurbA());
+        double toStart = seed.tangentStart().distance(hitStart.point());
+        double toEnd = seed.tangentEnd().distance(hitEnd.point());
         return toStart > tol || toEnd > tol;
     }
 
+    /** 进口外侧路缘是否因弯曲或变宽而偏离「过 center、恒定 halfWidth」的直线切线路缘。 */
+    private static boolean curbDeviatesFromStraightTangent(
+            Vec2d center,
+            JunctionCurbFilletBuilder.Approach approach,
+            List<CurbSegment> curb,
+            double tol) {
+        if (center == null || approach == null || curb == null || curb.isEmpty()) {
+            return false;
+        }
+        Vec2d leftN = approach.leftNormal();
+        double expectedHalf = approach.halfWidth();
+        for (CurbSegment seg : curb) {
+            double latA = Math.abs(seg.a().subtract(center).dot(leftN));
+            double latB = Math.abs(seg.b().subtract(center).dot(leftN));
+            if (Math.abs(latA - expectedHalf) > tol || Math.abs(latB - expectedHalf) > tol) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /**
-     * 仅在两条指定外侧路缘上吸附种子切点，再按外法向偏置求圆心。
+     * 通过两条真实外侧路缘的外法向等距偏移折线求交，直接求解与双侧（含弯曲/变宽）路缘精确相切的圆角。
      */
     static CornerFillet snapFilletOntoOuterCurbs(
             Vec2d center,
             JunctionRegionGeometry.CurbArc seed,
-            StreetCornerBands bands) {
+            StreetCornerBands bands,
+            Vec2d overlapSharp) {
         if (center == null || seed == null || bands == null) {
             return null;
         }
-        BoundaryHit directA = closestHitOnPolyline(seed.tangentStart(), bands.outerCurbA(), 0);
-        BoundaryHit directB = closestHitOnPolyline(seed.tangentEnd(), bands.outerCurbB(), 1);
-        BoundaryHit swapA = closestHitOnPolyline(seed.tangentStart(), bands.outerCurbB(), 1);
-        BoundaryHit swapB = closestHitOnPolyline(seed.tangentEnd(), bands.outerCurbA(), 0);
-        double directCost = hitPairCost(seed.tangentStart(), seed.tangentEnd(), directA, directB);
-        double swapCost = hitPairCost(seed.tangentStart(), seed.tangentEnd(), swapA, swapB);
-        BoundaryHit hitA;
-        BoundaryHit hitB;
-        if (directCost <= swapCost) {
-            hitA = directA;
-            hitB = directB;
-        } else {
-            hitA = swapA;
-            hitB = swapB;
-        }
-        if (hitA == null || hitB == null) {
+        double baseRadius = seed.radius();
+        if (baseRadius < MIN_RADIUS) {
             return null;
         }
-        Vec2d outA = hitA.outwardNormal(center);
-        Vec2d outB = hitB.outwardNormal(center);
-        if (outA == null || outB == null) {
+        Vec2d curbSharp = outerCurbIntersection(
+            bands, overlapSharp != null ? overlapSharp : seed.center(),
+            Math.max(12.0, 4.0 * baseRadius));
+        Vec2d anchor = curbSharp != null ? curbSharp : seed.center();
+        double[] scales = {1.0, 0.85, 0.70, 0.55, 0.40, 0.25};
+        for (double scale : scales) {
+            double radius = baseRadius * scale;
+            if (radius < MIN_RADIUS) {
+                break;
+            }
+            CornerFillet solved = solveOffsetCurbFillet(radius, seed, bands, anchor);
+            if (solved != null) {
+                return solved;
+            }
+        }
+        return null;
+    }
+
+    private static CornerFillet solveOffsetCurbFillet(
+            double radius,
+            JunctionRegionGeometry.CurbArc seed,
+            StreetCornerBands bands,
+            Vec2d anchor) {
+        List<Vec2d[]> offsetA = offsetCurbSegments(bands.outerCurbA(), radius);
+        List<Vec2d[]> offsetB = offsetCurbSegments(bands.outerCurbB(), radius);
+        if (offsetA.isEmpty() || offsetB.isEmpty()) {
             return null;
         }
-        // 按新切点几何夹紧半径：R ≤ setback·tan(φ/2)，避免变宽进口超出后退预算。
-        double normalCos = Math.clamp(outA.dot(outB), -1.0, 1.0);
+        double rTol = Math.max(0.25, 0.08 * radius);
+        Vec2d bestCenter = null;
+        BoundaryHit bestHitA = null;
+        BoundaryHit bestHitB = null;
+        double bestScore = Double.POSITIVE_INFINITY;
+        for (Vec2d[] segA : offsetA) {
+            double minAx = Math.min(segA[0].x, segA[1].x) - 1e-4;
+            double maxAx = Math.max(segA[0].x, segA[1].x) + 1e-4;
+            double minAy = Math.min(segA[0].y, segA[1].y) - 1e-4;
+            double maxAy = Math.max(segA[0].y, segA[1].y) + 1e-4;
+            for (Vec2d[] segB : offsetB) {
+                if (Math.max(segB[0].x, segB[1].x) < minAx
+                        || Math.min(segB[0].x, segB[1].x) > maxAx
+                        || Math.max(segB[0].y, segB[1].y) < minAy
+                        || Math.min(segB[0].y, segB[1].y) > maxAy) {
+                    continue;
+                }
+                Vec2d cand = segmentIntersection(segA[0], segA[1], segB[0], segB[1]);
+                if (cand == null) {
+                    continue;
+                }
+                if (strictlyInside(cand, bands.bandA()) || strictlyInside(cand, bands.bandB())) {
+                    continue;
+                }
+                BoundaryHit hitA = closestHitOnCurb(cand, bands.outerCurbA(), 0);
+                BoundaryHit hitB = closestHitOnCurb(cand, bands.outerCurbB(), 1);
+                if (hitA == null || hitB == null
+                        || hitA.point().distance(hitB.point()) <= 1e-3) {
+                    continue;
+                }
+                double distA = cand.distance(hitA.point());
+                double distB = cand.distance(hitB.point());
+                if (Math.abs(distA - radius) > rTol || Math.abs(distB - radius) > rTol) {
+                    continue;
+                }
+                if (cand.subtract(hitA.point()).dot(hitA.outwardNormal()) <= 1e-6
+                        || cand.subtract(hitB.point()).dot(hitB.outwardNormal()) <= 1e-6) {
+                    continue;
+                }
+                if (strictlyInside(hitA.point(), bands.bandB())
+                        || strictlyInside(hitB.point(), bands.bandA())) {
+                    continue;
+                }
+                double score = anchor != null ? cand.distance(anchor) : cand.distance(seed.center());
+                if (score < bestScore) {
+                    bestScore = score;
+                    bestCenter = cand;
+                    bestHitA = hitA;
+                    bestHitB = hitB;
+                }
+            }
+        }
+        if (bestCenter == null || bestHitA == null || bestHitB == null) {
+            return null;
+        }
+        double normalCos = Math.clamp(bestHitA.outwardNormal().dot(bestHitB.outwardNormal()), -1.0, 1.0);
         double grassAngle = Math.PI - Math.acos(normalCos);
         if (grassAngle < MIN_CORNER_ANGLE || grassAngle > MAX_CORNER_ANGLE) {
             grassAngle = seed.cornerAngle() > 0.0 ? seed.cornerAngle() : Math.PI * 0.5;
         }
-        double halfPhi = 0.5 * grassAngle;
-        double tanHalf = Math.tan(halfPhi);
-        Vec2d curbSharp = outerCurbIntersection(bands, seed.center());
-        double setbackA = curbSharp != null
-            ? hitA.point().distance(curbSharp)
-            : hitA.point().distance(center);
-        double setbackB = curbSharp != null
-            ? hitB.point().distance(curbSharp)
-            : hitB.point().distance(center);
-        double setbackBudget = Math.max(1e-6, Math.min(setbackA, setbackB));
-        double radius = seed.radius();
-        if (tanHalf > 1e-6) {
-            radius = Math.min(radius, setbackBudget * tanHalf);
-        }
-        if (radius < MIN_RADIUS) {
-            return null;
-        }
-        Vec2d offsetA = hitA.point().add(outA.multiply(radius));
-        Vec2d offsetB = hitB.point().add(outB.multiply(radius));
-        Vec2d filletCenter = lineIntersection(offsetA, hitA.tangent(), offsetB, hitB.tangent());
-        if (filletCenter == null) {
-            filletCenter = new Vec2d(
-                0.5 * (offsetA.x + offsetB.x),
-                0.5 * (offsetA.y + offsetB.y));
-        }
-        if (filletCenter.distance(center) + 1e-6 < hitA.point().distance(center)
-                && filletCenter.distance(center) + 1e-6 < hitB.point().distance(center)) {
-            return null;
-        }
-        Vec2d tangentA = projectToSegmentLine(
-            filletCenter, hitA.point(), hitA.point().add(hitA.tangent()));
-        Vec2d tangentB = projectToSegmentLine(
-            filletCenter, hitB.point(), hitB.point().add(hitB.tangent()));
-        if (tangentA == null || tangentB == null) {
-            return null;
-        }
-        if (Math.abs(filletCenter.distance(tangentA) - radius) > 0.55
-                || Math.abs(filletCenter.distance(tangentB) - radius) > 0.55) {
-            return null;
-        }
-        if (distanceToPolyline(tangentA, bands.outerCurbA()) > 0.85
-                && distanceToPolyline(tangentA, bands.outerCurbB()) > 0.85) {
-            return null;
-        }
-        if (distanceToPolyline(tangentB, bands.outerCurbA()) > 0.85
-                && distanceToPolyline(tangentB, bands.outerCurbB()) > 0.85) {
-            return null;
-        }
-        double sweep = FilletArcSweep.resolveShort(filletCenter, tangentA, tangentB);
+        double sweep = FilletArcSweep.resolveShort(bestCenter, bestHitA.point(), bestHitB.point());
         return new CornerFillet(
-            filletCenter, tangentA, tangentB, radius, grassAngle, "band_curb", sweep);
+            bestCenter,
+            bestHitA.point(),
+            bestHitB.point(),
+            radius,
+            grassAngle,
+            "band_curb",
+            sweep);
     }
 
-    private static Vec2d outerCurbIntersection(StreetCornerBands bands, Vec2d near) {
+    private static List<Vec2d[]> offsetCurbSegments(List<CurbSegment> curb, double radius) {
+        if (curb == null || curb.isEmpty() || radius <= 1e-9) {
+            return List.of();
+        }
+        List<Vec2d[]> out = new ArrayList<>(curb.size() * 2);
+        Vec2d prevEnd = null;
+        CurbSegment prevSeg = null;
+        for (CurbSegment seg : curb) {
+            Vec2d p0 = seg.a().add(seg.outwardNormal().multiply(radius));
+            Vec2d p1 = seg.b().add(seg.outwardNormal().multiply(radius));
+            if (prevSeg != null && prevEnd != null
+                    && prevSeg.b().distance(seg.a()) <= 1e-4
+                    && prevSeg.outwardNormal().dot(seg.outwardNormal()) < 0.9999) {
+                Vec2d midN = prevSeg.outwardNormal().add(seg.outwardNormal());
+                if (midN.lengthSquared() > 1e-12) {
+                    Vec2d midP = seg.a().add(midN.normalize().multiply(radius));
+                    out.add(new Vec2d[]{prevEnd, midP});
+                    out.add(new Vec2d[]{midP, p0});
+                } else {
+                    out.add(new Vec2d[]{prevEnd, p0});
+                }
+            }
+            out.add(new Vec2d[]{p0, p1});
+            prevSeg = seg;
+            prevEnd = p1;
+        }
+        return out;
+    }
+
+    private static List<Vec2d> filletAdditionAlongCurbs(
+            Vec2d sharpCorner,
+            StreetCornerBands bands,
+            CornerFillet fillet,
+            int segments) {
+        if (sharpCorner == null || bands == null || fillet == null) {
+            return filletAddition(sharpCorner, fillet, segments);
+        }
+        List<Vec2d> poly = new ArrayList<>();
+        // fillet.tangentStart ∈ outerCurbA, fillet.tangentEnd ∈ outerCurbB
+        List<Vec2d> chainA = extractCurbChain(bands.outerCurbA(), sharpCorner, fillet.tangentStart());
+        poly.addAll(chainA);
+        appendArc(poly, fillet, segments);
+        List<Vec2d> chainB = extractCurbChain(bands.outerCurbB(), fillet.tangentEnd(), sharpCorner);
+        for (int i = 1; i < chainB.size(); i++) {
+            poly.add(chainB.get(i));
+        }
+        List<Vec2d> cleaned = dedupe(poly);
+        return cleaned.size() >= 3 ? cleaned : filletAddition(sharpCorner, fillet, segments);
+    }
+
+    private static List<Vec2d> extractCurbChain(List<CurbSegment> curb, Vec2d from, Vec2d to) {
+        if (curb == null || curb.isEmpty() || from == null || to == null) {
+            return List.of(from, to);
+        }
+        // 仅当段首尾连续时沿真实折线追踪，否则退化为直线段
+        for (int i = 1; i < curb.size(); i++) {
+            if (curb.get(i - 1).b().distance(curb.get(i).a()) > 1e-3) {
+                return List.of(from, to);
+            }
+        }
+        BoundaryHit hitFrom = closestHitOnCurb(from, curb, 0);
+        BoundaryHit hitTo = closestHitOnCurb(to, curb, 0);
+        if (hitFrom == null || hitTo == null) {
+            return List.of(from, to);
+        }
+        List<Vec2d> chain = new ArrayList<>();
+        chain.add(from);
+        int iFrom = hitFrom.segmentIndex();
+        int iTo = hitTo.segmentIndex();
+        if (iFrom < iTo || (iFrom == iTo && hitFrom.segmentT() <= hitTo.segmentT())) {
+            for (int i = iFrom; i < iTo; i++) {
+                chain.add(curb.get(i).b());
+            }
+        } else {
+            for (int i = iFrom; i > iTo; i--) {
+                chain.add(curb.get(i).a());
+            }
+        }
+        chain.add(to);
+        return chain;
+    }
+
+    private static Vec2d outerCurbIntersection(StreetCornerBands bands, Vec2d near, double maxDist) {
         if (bands == null) {
             return null;
         }
         Vec2d best = null;
         double bestDist = Double.POSITIVE_INFINITY;
-        for (Vec2d hit : openPolylineIntersections(bands.outerCurbA(), bands.outerCurbB())) {
-            if (hit == null) {
-                continue;
-            }
-            double d = near != null ? hit.distance(near) : hit.lengthSquared();
-            if (d < bestDist) {
-                bestDist = d;
-                best = hit;
-            }
-        }
-        return bestDist < 6.0 ? best : null;
-    }
-
-    private static List<Vec2d> openPolylineIntersections(List<Vec2d> a, List<Vec2d> b) {
-        List<Vec2d> hits = new ArrayList<>();
-        if (a == null || b == null || a.size() < 2 || b.size() < 2) {
-            return hits;
-        }
-        for (int i = 0; i < a.size() - 1; i++) {
-            for (int j = 0; j < b.size() - 1; j++) {
-                Vec2d hit = segmentIntersection(a.get(i), a.get(i + 1), b.get(j), b.get(j + 1));
-                if (hit != null) {
-                    hits.add(hit);
+        for (CurbSegment segA : bands.outerCurbA()) {
+            for (CurbSegment segB : bands.outerCurbB()) {
+                Vec2d hit = segmentIntersection(segA.a(), segA.b(), segB.a(), segB.b());
+                if (hit == null) {
+                    continue;
+                }
+                double d = near != null ? hit.distance(near) : hit.lengthSquared();
+                if (d < bestDist) {
+                    bestDist = d;
+                    best = hit;
                 }
             }
         }
-        return hits;
+        return bestDist < maxDist ? best : null;
     }
 
-    private record BoundaryHit(Vec2d point, Vec2d tangent, int bandIndex) {
-        Vec2d outwardNormal(Vec2d center) {
-            if (tangent == null || tangent.lengthSquared() < 1e-12 || point == null) {
-                return null;
-            }
-            Vec2d n = tangent.normalize().perpendicular();
-            if (center != null && n.dot(point.subtract(center)) < 0.0) {
-                n = n.multiply(-1.0);
-            }
-            return n.normalize();
-        }
+    private record BoundaryHit(
+            Vec2d point,
+            Vec2d tangent,
+            Vec2d outwardNormal,
+            int bandIndex,
+            int segmentIndex,
+            double segmentT) {
     }
 
-    private static BoundaryHit closestHitOnPolyline(Vec2d query, List<Vec2d> polyline, int id) {
-        if (query == null || polyline == null || polyline.size() < 2) {
+    private static BoundaryHit closestHitOnCurb(Vec2d query, List<CurbSegment> curb, int id) {
+        if (query == null || curb == null || curb.isEmpty()) {
             return null;
         }
         BoundaryHit best = null;
         double bestDist = Double.POSITIVE_INFINITY;
-        for (int i = 0; i < polyline.size() - 1; i++) {
-            Vec2d a = polyline.get(i);
-            Vec2d c = polyline.get(i + 1);
-            if (a == null || c == null) {
-                continue;
-            }
-            Vec2d ab = c.subtract(a);
+        for (int i = 0; i < curb.size(); i++) {
+            CurbSegment seg = curb.get(i);
+            Vec2d ab = seg.b().subtract(seg.a());
             double len2 = ab.lengthSquared();
             if (len2 < 1e-12) {
                 continue;
             }
-            double t = Math.clamp(query.subtract(a).dot(ab) / len2, 0.0, 1.0);
-            Vec2d foot = a.add(ab.multiply(t));
+            double t = Math.clamp(query.subtract(seg.a()).dot(ab) / len2, 0.0, 1.0);
+            Vec2d foot = seg.a().add(ab.multiply(t));
             double d = query.distance(foot);
             if (d < bestDist) {
                 bestDist = d;
-                best = new BoundaryHit(foot, ab.normalize(), id);
+                best = new BoundaryHit(foot, seg.tangent(), seg.outwardNormal(), id, i, t);
             }
         }
         return best;
@@ -1129,11 +1288,6 @@ public final class JunctionRegionBuilder {
             return Double.POSITIVE_INFINITY;
         }
         return q0.distance(h0.point()) + q1.distance(h1.point());
-    }
-
-    private static double distanceToPolyline(Vec2d point, List<Vec2d> polyline) {
-        BoundaryHit hit = closestHitOnPolyline(point, polyline, 0);
-        return hit == null ? Double.POSITIVE_INFINITY : point.distance(hit.point());
     }
 
     private static Vec2d nearestOverlapCorner(
