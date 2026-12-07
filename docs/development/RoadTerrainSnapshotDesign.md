@@ -307,3 +307,18 @@ Phase 2.6.4.2B.3 将在本次分帧采集与 `COLUMN_READY` 门禁之上，正�
 - 全量 `com.plot.plugin.road.*` 单元测试（**4,477** 项）与真实 Minecraft 1.21.10 `runGameTest`（**16/16** 项）全部通过；10 场景离线预热基准 `P95 ≤ 3.04 ms`、`P99 ≤ 4.71 ms`（`G02` Max Tick 降至 `11.20 ms` / −78.8%，`G03` Max Tick 降至 `39.35 ms` / −50.0%，`TUNNEL_FILLET` 降至 `4.98 ms` / −88.6%）。
 - 详细验收报告见 `docs/development/RoadPreviewPerformanceAcceptanceReport.md`。
 - 道路预览后台计算异步化主线已收口，下一阶段进入 **Phase 2.6.4.4（Ghost 渲染性能优化）**。
+
+---
+
+## Phase 2.6.4.4 — Ghost 预览数据管理、画布渲染优化与首轮真机问题收口
+
+- **Ghost 数据管理与画布优化（G44-01–G44-07 / G44-11）**：
+  - `GhostBlockManager` 删除冗余 `CopyOnWriteArrayList<String> blockIds`（消除 O(N²) 复制），按 Owner 索引化查询并引入按 Owner 隔离的版本化不可变快照缓存（50 万规模 Add `148.27 ms`、ClearOwner `32.35 ms`、`LINE_TO_BLOCK` 100 格查询 `9 µs`）；
+  - `RoadPreviewManager` 为分批 Ghost 投影显式绑定 `pendingGhostRequestSeq`；
+  - `RoadOverlayRenderer` / `RoadJunctionOverlayRenderer` / `RoadOverlayCompositor` 按不可变 `RoadCorridorGeometry` 实例弱引用缓存耳切三角化、自交标志与世界 AABB，并接入画布视口裁剪与零分配投影。
+- **生产施工闭环与终态校验取消（G44-09 / G44-10）**：
+  - `Phase2644GhostAndProductionClosedLoopTest` 补齐直接调用 `RoadPreviewManager.buildRoadInWorld()` → `GenerateRoadCommand` → `CommandService.undo()/redo()` 的真实生产施工闭环与过期地形拒绝，以及后台终态校验运行中 `CountDownLatch` 门禁取消验证。
+- **首轮真实 Minecraft 1.21.10 客户端实测与 5 项真机缺陷修复**：
+  - 修复 `CoordinateTransformer` 与 `WorldProjectionSnapshot` 小数玩家坐标舍入不一致导致真机静默回退主线程的问题（1,446 格真实路网耗时从 **95 秒 + 11 次 `1 FPS`** 降至 **后台 17 秒 + 零掉帧警告**）；
+  - 修复 `RoadConstructionClassifier.hasRoofOverburden` 画布→世界坐标转换缺失、`RoadTerrainCapturePlan` 单路/变截面边坡延伸覆盖与 L2 路口装饰清障净空、以及横断面设计器材质选择器误推实时 `networkRevision` 与底部多余空白。
+- 详细验收报告见 `docs/development/GhostRenderingPerformanceAcceptanceReport.md`。

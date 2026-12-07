@@ -75,11 +75,20 @@
 
 ---
 
-## 五、尚未执行的人工客户端实测清单（G44-08 / PAC03）
+## 五、交互式 Minecraft 客户端真机首轮实测与发现的问题修复（G44-08 / PAC03）
 
-以下交互式 Minecraft 客户端实测项目在无头构建环境中无法自动测量，**当前明确标记为：未执行（待人工在本地客户端完成）**：
+在本地 Minecraft `1.21.10` 客户端（Fabric `0.18.4`、`NVIDIA OpenGL 3.3.0`、集成服渲染距离 `25 chunks`）加载真实复杂山地路网（`2 条道路 · 3 个路口 · 1,446.34 格 · 91,611 方块 · 15 座桥 · 2 条隧道 · 5 盏路灯`）完成首轮交互式客户端实测，并现场捕获修复了 **5 项仅在真实客户端才会暴露的缺陷**：
 
-- [ ] **未执行**：固定测试世界/相机/分辨率/JVM 参数下对比「无 Ghost / 小型道路 Ghost / 大型道路 Ghost / 大量倒圆角及隧道路口 Ghost / 大型路网分批发布 Ghost」的平均 FPS、帧时间 P50/P95/P99、1% Low FPS 与最大渲染帧时间；
-- [ ] **未执行**：生成长山地隧道与大型城市路网期间连续移动/缩放画布、快速拖动纵断面控制点、调整倒圆角半径、连续取消/重生成 ≥10 次的真实交互流畅度；
-- [ ] **未执行**：客户端内真实执行施工、撤销、重做及预览后改地形拒绝过期施工的人工体验复核；
-- [ ] **未执行**：在道路与电力/建筑/图案/土方/线转方块插件间切换，肉眼复核 Ghost 无残留、无相互干扰。
+| 缺陷编号 | 真实客户端现象 | 根因与修复位置 | 修复效果 |
+|---|---|---|---|
+| **RC-01** | 1,446 格路网生成在 `[Render thread]` 耗时 **95 秒**，连续触发 **11 次 `1 FPS`** 掉帧警告 | `CoordinateTransformer.canvasToMinecraftWorld` 先对相对坐标舍入到 `0.01` 再叠加未舍入的玩家坐标，而 `WorldProjectionSnapshot.toWorld` 先叠加再舍入，导致小数玩家坐标下偏差 `0.004–0.007 > 1e-4`，触发 `RoadPreviewRequest.freezeCoordinatesStrict` 静默回退主线程。已在 `CoordinateTransformer.java` 对齐位级一致投影公式并在 `RoadNetworkPreviewJob.java` 补充管线进入/回退日志 | 完整进入两级地形快照 + `Plot-RoadPreview-Worker` 后台管线，同一 1,446 格路网总耗时从 **95 秒降至 17 秒（5.6×）**，生成与 91,611 个 Ghost 上传期间 **零掉帧警告** |
+| **RC-02** | 进入后台管线后在 `hasRoofOverburden` 触发 `IncompleteTerrainSnapshotException [UNCAPTURED] at (923, 75, 946)` | `RoadConstructionClassifier.hasRoofOverburden` 直接将画布坐标 `(int) Math.round(point.x)` 当作世界坐标传给 `TunnelFeasibilityChecker.measureContinuousCoverAbove`。已改为通过 `columnResolver.worldX/worldZ` 转换 | 消除跨坐标空间误查，同时消除了此前由此引发的 `missingLining=111` 与 `protectedOverburdenViolations` |
+| **RC-03** | 高边坡处 `RoadSlopeUtils.computeSlopeProfile` 触发 L1 `UNCAPTURED` | `RoadTerrainCapturePlan` 仅读取全局 `config.isIncludeSlopeBatter()`，忽略单条道路及变截面站点的 `slopeBatterMaxRunBlocks` 覆盖。已新增 `computeMaxEdgeSlopeRun` / `computeMaxNodeSlopeRun` 同步覆盖 L1 与 L2 | 全部 8 条边在后台 Worker 100% 通过 L1/L2 严格快照门禁 |
+| **RC-04** | 路口倒圆角延伸列在 `JunctionTerrainClearance.clearFloatingAndDecorationsAbove` 触发 L2 顶部 `UNCAPTURED` | `JunctionTerrainClearance` 平交/填方列也扫描至 `cellY + max(24, tunnelThreshold)`，而边胶囊 `aboveDeckMargin` 未统一纳入该净空。已在 `RoadTerrainCapturePlan.computeAboveDeckMargin` 对齐 | 全部 3 个路口在后台 Worker 100% 完成 |
+| **RC-05** | 横断面设计器修改材质后误报「路网已在别处变更，本地修改无法保存」、无法关闭，且底部 5 按钮下方多出 `28px` 空白 | `CrossSectionDraftEditor` 将 `pushHistoryOnPicker()` 路由至实时 `ctx.networkManager().pushHistory()` 推进了全局 `networkRevision`；`RoadFloatingEditorShell.footerReserveHeight` 对已在正文内的冲突横幅重复扣除 `28px`。已新增 `pickerHistoryHook()` 写入设计器会话并移除多余页脚预留 | 设计器改材质可正常撤销/确认/关闭，底部按钮布局恢复正常 |
+
+### 仍待补齐的定量交互式客户端项（明确标记为未执行）
+
+- [ ] **未执行**：在固定测试世界/相机/分辨率/JVM 参数下系统化采集 5 组对比场景（无 Ghost / 小型 / 大型 / 多倒圆角隧道 / 分批发布）的精确平均 FPS、帧时间 P50/P95/P99 与 1% Low FPS 表格；
+- [ ] **未执行**：在修复该存档路口 `6778a494-...` 的几何/人行道校验问题后，于客户端内实测「确认施工 → Undo → Redo → 改地形拒绝过期施工」全流程体验；
+- [ ] **未执行**：在客户端内切换道路与电力/建筑/图案/土方/线转方块插件，肉眼复核 Ghost 无残留。
