@@ -614,7 +614,10 @@ public final class RoadTerrainCapturePlan {
     }
 
     private static int computeAboveDeckMargin(RoadSystemConfig config) {
-        int margin = DEFAULT_CLEARANCE_ABOVE_DECK_BLOCKS;
+        int tunnelThreshold = config != null ? Math.max(0, config.getTunnelThreshold()) : 0;
+        // 路口倒圆角可延伸至相连边走廊，JunctionTerrainClearance.clearOverheadColumn 始终向上扫描至 cellY + max(24, tunnelThreshold)
+        int margin = Math.max(DEFAULT_CLEARANCE_ABOVE_DECK_BLOCKS,
+            Math.max(JUNCTION_DECORATION_CLEARANCE_ABOVE_GROUND, tunnelThreshold) + 2);
         if (config != null && config.getTunnelStyle() != null) {
             Integer storedClear = config.getTunnelStyle().getStoredClearHeight();
             int tunnelClear = storedClear != null ? storedClear : 5;
