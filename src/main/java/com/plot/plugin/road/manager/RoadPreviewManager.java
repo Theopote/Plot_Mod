@@ -70,6 +70,8 @@ public final class RoadPreviewManager {
     private int pendingGhostUploadIndex;
     private int pendingGhostUploadTotal;
     private boolean pendingGhostClear;
+    /** G44-04: 当前分批上传幽灵方块绑定的原始请求序号，防止任何过期批次继续提交。 */
+    private long pendingGhostRequestSeq = 0L;
     private RoadNetwork lastProfileNetwork;
     private Map<String, RoadGenerationResult> lastEdgeResults = Collections.emptyMap();
     private Map<String, Integer> lastNodeElevations = Collections.emptyMap();
@@ -1577,6 +1579,9 @@ public final class RoadPreviewManager {
         pendingGhostUploadIndex = 0;
         pendingGhostUploadTotal = totalBlocks;
         pendingGhostClear = true;
+        pendingGhostRequestSeq = lastPublishedPreviewRequest != null
+            ? lastPublishedPreviewRequest.requestSeq()
+            : 0L;
     }
 
     /**
@@ -1586,8 +1591,12 @@ public final class RoadPreviewManager {
         if (pendingGhostUpload == null && pendingPrebuiltGhostBatches == null) {
             return false;
         }
-        // APB03 / TCB04: 若幽灵上传期间请求失效或世界地形世代变更，立即停止上传并清理旧幽灵
-        if ((lastPublishedPreviewRequest != null && !isPreviewRequestStillValid(lastPublishedPreviewRequest))
+        // APB03 / TCB04 / G44-04: 若幽灵上传期间请求序号失配、取消、失效或世界地形世代变更，立即停止上传并清理旧幽灵
+        if ((pendingGhostRequestSeq > 0L
+                    && (lastPublishedPreviewRequest == null
+                        || lastPublishedPreviewRequest.requestSeq() != pendingGhostRequestSeq
+                        || lastPublishedPreviewRequest.isCancelled()))
+                || (lastPublishedPreviewRequest != null && !isPreviewRequestStillValid(lastPublishedPreviewRequest))
                 || (previewWorldTerrainEpoch > 0L && !previewTerrainEpochMatchesCurrent())) {
             cancelPendingGhostProjection();
             clearGhostBlocksSafely();
@@ -1699,6 +1708,9 @@ public final class RoadPreviewManager {
         pendingGhostUploadIndex = 0;
         pendingGhostUploadTotal = entries.size();
         pendingGhostClear = true;
+        pendingGhostRequestSeq = lastPublishedPreviewRequest != null
+            ? lastPublishedPreviewRequest.requestSeq()
+            : 0L;
     }
 
     private void cancelPendingGhostProjection() {
@@ -1708,6 +1720,7 @@ public final class RoadPreviewManager {
         pendingGhostUploadIndex = 0;
         pendingGhostUploadTotal = 0;
         pendingGhostClear = false;
+        pendingGhostRequestSeq = 0L;
     }
 
     private void applyPreviewReadyStatus() {

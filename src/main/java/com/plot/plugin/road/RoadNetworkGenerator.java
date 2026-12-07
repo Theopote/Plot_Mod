@@ -32,6 +32,8 @@ import com.plot.plugin.road.model.RoadNetwork;
 import com.plot.plugin.road.model.RoadNode;
 import com.plot.plugin.road.terrain.RoadCorridorTerrainPrefetch;
 import com.plot.api.world.IClientWorldAccess;
+import com.plot.plugin.road.terrain.snapshot.SnapshotTerrainSampler;
+import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -745,6 +747,11 @@ public class RoadNetworkGenerator {
 
             try (var ignoredStationing = new com.plot.plugin.road.station.RoadStationingReadCache(profileNetwork).activate();
                  var ignoredCancel = com.plot.plugin.road.pipeline.RoadEdgeCancellation.activate(cancel)) {
+                Runnable valHook = BACKGROUND_VALIDATION_TEST_HOOK;
+                if (valHook != null) {
+                    valHook.run();
+                }
+                cancel.throwIfCancelled();
                 // Step 2: 非法覆土清理（FVD06 共享权限索引）
                 long stripT0 = System.nanoTime();
                 var preStripPerms = JunctionProtectedOverburdenValidator.ClearancePermissions.build(aggregate);
@@ -810,6 +817,9 @@ public class RoadNetworkGenerator {
 
         return new PreparedAggregationResult(roadProfiles, aggregate, profileNanos, mergeNanos);
     }
+
+    /** G44-10 测试专用钩子：仅在测试主动注入时触发，用于验证后台终态校验运行中取消。生产恒为 null。 */
+    static volatile Runnable BACKGROUND_VALIDATION_TEST_HOOK;
 
     /** 主线程将后台完成的纵断面装配、全网合并（及可选后台终态校验）结果交接给会话。 */
     public void applyPreparedAggregationToSession(

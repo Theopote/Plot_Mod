@@ -192,7 +192,9 @@ class Phase2643AcceptanceAndEquivalenceTest {
     }
 
     @Test
-    void p64310PreviewConstructionUndoRedoClosedLoopAndStaleTerrainRejection() {
+    void p64310SimulatedWorldEquivalenceAndStaleEpochDetection() {
+        // PAC01 说明：本测试仅验证预览结果在模拟世界 Map 中的放置/恢复等价性与地形世代推进，
+        // 真实生产施工命令（GenerateRoadCommand + CommandService Undo/Redo + 施工入口过期拒绝）见 Phase2644GhostAndProductionClosedLoopTest。
         RoadSystemConfig cfg = RoadBenchmarkHarness.benchmarkConfig();
         RoadNetwork net = negativeCrossNetwork();
         TerrainSampler flat = new FlatTerrainSampler(64);

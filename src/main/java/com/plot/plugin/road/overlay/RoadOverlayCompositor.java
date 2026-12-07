@@ -34,12 +34,14 @@ public final class RoadOverlayCompositor {
         if (drawList == null) {
             return;
         }
-        drawList.pushClipRect(x, y, x + w, y + h, true);
+        float maxX = x + w;
+        float maxY = y + h;
+        drawList.pushClipRect(x, y, maxX, maxY, true);
         if (entries != null && !entries.isEmpty()) {
-            RoadOverlayRenderer.render(drawList, camera, entries);
+            RoadOverlayRenderer.render(drawList, camera, entries, x, y, maxX, maxY);
         }
         if (junctionEntries != null && !junctionEntries.isEmpty()) {
-            RoadJunctionOverlayRenderer.render(drawList, camera, junctionEntries);
+            RoadJunctionOverlayRenderer.render(drawList, camera, junctionEntries, x, y, maxX, maxY);
         }
         drawList.popClipRect();
     }

@@ -96,14 +96,18 @@
 
 ---
 
-## 六、等价性、闭环与稳定性验收（P643-05 / P643-09 / P643-10）
+## 六、等价性、闭环与稳定性验收（P643-05 / P643-09 / P643-10 / Phase 2.6.4.4 补全）
 
-测试类：`Phase2643AcceptanceAndEquivalenceTest`（4/4 通过）及全量 `com.plot.plugin.road.*` 回归（4,477/4,477 通过）：
+测试类：`Phase2643AcceptanceAndEquivalenceTest`（4/4 通过）、`Phase2644GhostAndProductionClosedLoopTest`（4/4 通过）及全量 `com.plot.plugin.road.*` 回归全部通过：
 
 1. **P643-02（负坐标与非单位投影去重块预计算）**：验证 `ColumnCapturePlan.dependentChunkKeys()` 与 `VolumeCapturePlan.dependentChunkKeys()` 严格等于各基础区块展开 `±1` 邻域后的去重集合，在非单位投影（`scale=1.5`）与负坐标下与主线程展开完全一致。
 2. **P643-03 & P643-04（密集路灯 + 后台合并后校验 0-diff）**：验证 `F01` 密集路灯场景中异步预览与同步生成 **坐标 / 方块 ID / 方块状态 / 图层归属 / 路灯候选完全 0-diff**，同时确认 `validatedInBackground == true` 且 `worldSnapshotBlockIdCount == 0`。
-3. **P643-05（20 轮高频连续取消与重生成压测）**：在后台 Worker 实际执行中连续触发 20 轮快速取消与新请求覆盖，最终仅最后一次请求发布有效预览，取消完成后 `liveSnapshotCount == 0`、`trackedBytes == 0`、`activeLeases == 0`、无残留后台任务与内存泄漏。
-4. **P643-10（预览 → 施工 → 撤销 → 重做闭环 + 过期地形拒绝）**：验证预览快照生成后执行实际施工、撤销、重做全闭环方块一致；且当依赖区块地形发生修改导致快照过期时，施工门禁严格拒绝应用过期预览（fail-closed）。
+3. **P643-05 & G44-10（20 轮高频替换 + 最终后台校验运行中门禁取消）**：`Phase2643AcceptanceAndEquivalenceTest` 验证 20 轮快速取消与最新结果优先；`Phase2644GhostAndProductionClosedLoopTest.g4410...` 进一步通过 `CountDownLatch` 门禁在最终 Aggregation Validation 实际后台运行期间取消，确认 Worker 立即退出、全部快照租约与跨请求预算归零、零过期结果与零过期 Ghost 批次发布，随后新任务正常完成（注：预算归零不等同于整个 JVM Heap 零泄漏）。
+4. **P643-10 & G44-09（模拟等价性 + 真实生产施工/撤销/重做闭环）**：
+   - `Phase2643AcceptanceAndEquivalenceTest.p64310SimulatedWorldEquivalenceAndStaleEpochDetection` 定位为模拟世界 Map 等价性测试；
+   - **真实生产施工闭环**由 `Phase2644GhostAndProductionClosedLoopTest.g4409...` 补齐：直接调用 `RoadPreviewManager.buildRoadInWorld()` → `GenerateRoadCommand` → `CommandService.undo()/redo()`，确认带属性非空气原方块（如 `oak_stairs[facing=east,...]`）完整复原（绝不以预览 `"minecraft:air"` 占位为撤销基线），且地形变更后调用 `buildRoadInWorld()` 实际拒绝施工（0 写入、0 压栈）。
+
+> **交互式 Minecraft 客户端实测状态（PAC03）**：离线基准与服务端 GameTest 已全部完成；交互式客户端 FPS 与画布拖动实测**尚未执行**，已与 Ghost 渲染性能优化验收一并归档至 [`GhostRenderingPerformanceAcceptanceReport.md`](GhostRenderingPerformanceAcceptanceReport.md)。
 
 ---
 
