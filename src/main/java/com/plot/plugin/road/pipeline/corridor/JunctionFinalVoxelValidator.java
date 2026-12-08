@@ -8,6 +8,8 @@ import com.plot.plugin.road.RoadGeometryUtils;
 import com.plot.plugin.road.solid.RoadGenerationResult;
 import com.plot.plugin.road.solid.RoadSolidLayer;
 import net.minecraft.util.math.BlockPos;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -18,6 +20,8 @@ import java.util.Set;
  * Post-merge validation: aggregate placement records must match junction design intent.
  */
 public final class JunctionFinalVoxelValidator {
+    private static final Logger LOGGER = LoggerFactory.getLogger("Plot/JunctionFinalVoxelValidator");
+
     private JunctionFinalVoxelValidator() {
     }
 
@@ -391,6 +395,11 @@ public final class JunctionFinalVoxelValidator {
         }
         TunnelJunctionAirConnectivityValidator.Result flood =
             TunnelJunctionAirConnectivityValidator.validate(openVolume, validSeeds);
+        if (flood.disconnectedComponentCount() > 0) {
+            LOGGER.warn("junction {} disconnectedTunnel={} validSeeds={} yBand=[{},{}] openVolume={}",
+                manifest.nodeId(), flood.disconnectedComponentCount(), validSeeds,
+                manifest.underpassYMin(), manifest.underpassYMax(), openVolume.size());
+        }
         return flood.disconnectedComponentCount();
     }
 

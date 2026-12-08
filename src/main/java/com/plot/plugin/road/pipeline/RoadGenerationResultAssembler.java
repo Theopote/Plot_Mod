@@ -412,6 +412,11 @@ public final class RoadGenerationResultAssembler {
                 return false;
             }
         }
+        // 同一条道路在同层节点处的相邻续接边（含洞口/切分过渡带）属于同一走廊拓扑，
+        // 不受路口 2 格包络半径截断，避免同路开敞净空与隧道衬砌交界误报 missingLining。
+        if (a.getRoadId() != null && a.getRoadId().equals(b.getRoadId())) {
+            return true;
+        }
         if (pos == null) {
             return true;
         }
