@@ -156,6 +156,27 @@ public final class RoadEdgeBuildOrchestrator {
                 crossSection,
                 unitsPerBlock,
                 host);
+            if ((startNode != null && (startNode.isGradeSeparated() || startNode.isStackGradeSeparated()))
+                    || (endNode != null && (endNode.isGradeSeparated() || endNode.isStackGradeSeparated()))) {
+                int solvedStartY = heightCalculation.heightInfos().isEmpty()
+                    ? Integer.MIN_VALUE : heightCalculation.heightInfos().getFirst().targetStart;
+                int solvedEndY = heightCalculation.heightInfos().isEmpty()
+                    ? Integer.MIN_VALUE : heightCalculation.heightInfos().getLast().targetEnd;
+                LOGGER.info(
+                    "GS-EDGE edge={} road={} auth={} startNode={}(gs={},stack={},elev={}) endNode={}(gs={},stack={},elev={}) solved=[{},{}] feasible={} snaps={}",
+                    edge.getId(), edge.getRoadId(), authorityKind,
+                    startNode != null ? startNode.getId() : "null",
+                    startNode != null && startNode.isGradeSeparated(),
+                    startNode != null && startNode.isStackGradeSeparated(),
+                    startNode != null ? host.resolveElevatedRoadId(startNode, network) : "null",
+                    endNode != null ? endNode.getId() : "null",
+                    endNode != null && endNode.isGradeSeparated(),
+                    endNode != null && endNode.isStackGradeSeparated(),
+                    endNode != null ? host.resolveElevatedRoadId(endNode, network) : "null",
+                    solvedStartY, solvedEndY,
+                    heightCalculation.manualEndpointConstraintFeasible(),
+                    endpointSnaps);
+            }
             StationFacilityBuildContext stationFacilities = StationFacilityBuildContext.forEdge(network, edge);
             JunctionCorridorBuildContext junctionCorridor = JunctionCorridorTrim.forEdge(
                 network, edge, crossSection, host.config(), unitsPerBlock, host.coordinateTransformer());
