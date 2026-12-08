@@ -195,6 +195,10 @@ public class RoadNetworkGenerator {
             if (!cavitySamples.isEmpty()) {
                 errors.add("finalPlacementCavitySamples: " + String.join(" | ", cavitySamples));
             }
+            List<String> liningSamples = TunnelFinalVoxelValidator.sampleMissingLining(aggregate, 6);
+            if (!liningSamples.isEmpty()) {
+                errors.add("finalPlacementLiningSamples: " + String.join(" | ", liningSamples));
+            }
         }
 
         public List<CrossingMaterializationFailure> getCrossingMaterializationFailures() {

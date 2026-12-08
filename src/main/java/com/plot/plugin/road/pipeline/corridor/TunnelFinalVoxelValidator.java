@@ -589,4 +589,28 @@ public final class TunnelFinalVoxelValidator {
         }
         return samples;
     }
+
+    /** 诊断：缺失衬砌样本（日志用）。与 {@link #countMissingTunnelLiningExact} 共用单格判定。 */
+    public static List<String> sampleMissingLining(RoadGenerationResult result, int limit) {
+        List<String> samples = new ArrayList<>();
+        if (result == null || result.expectedTunnelLining == null || limit <= 0) {
+            return samples;
+        }
+        for (BlockPos pos : result.expectedTunnelLining) {
+            if (samples.size() >= limit) {
+                break;
+            }
+            if (pos == null || !isMissingLiningHole(result, pos)) {
+                continue;
+            }
+            BlockRecord record = result.placementRecords.get(pos);
+            RoadSolidLayer layer = result.placementLayers.get(pos);
+            ClearancePurpose purpose = result.placementClearancePurposes.get(pos);
+            samples.add("lining@" + pos.getX() + "," + pos.getY() + "," + pos.getZ()
+                + " layer=" + layer
+                + " block=" + (record != null ? record.newBlockId : "null")
+                + (purpose != null ? " purpose=" + purpose : ""));
+        }
+        return samples;
+    }
 }
