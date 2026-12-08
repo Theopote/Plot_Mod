@@ -389,6 +389,14 @@ public class RoadJunctionGenerator {
             clearanceCells = new ArrayList<>(RoadGeometryUtils.collectWorldCellPlanPoints(
                 clearance, generator.coordinateTransformer()));
         }
+        // 锐角交叉口倒圆角折回时，filletedPolygon 可能在路口核心处产生凹缺；
+        // 将 sharpPolygon 核区世界列并入清障列，确保平交核心不残留孤岛地形方块。
+        if (sharpPolygon != null && sharpPolygon.size() >= 3) {
+            clearanceCells = new ArrayList<>(clearanceCells);
+            clearanceCells.addAll(RoadGeometryUtils.collectWorldCellPlanPoints(
+                sharpPolygon, generator.coordinateTransformer()));
+            clearanceCells = dedupePlanCellsByWorldColumn(clearanceCells, geometry);
+        }
         // gore 加密后再做一次「真缺口」补列（≥2 铺装邻或邻接圆角），不盲膨胀进口臂。
         if (!surfaceCells.isEmpty()) {
             surfaceCells = fillSurfaceSeamGaps(surfaceCells, clearanceCells, clearance, geometry);

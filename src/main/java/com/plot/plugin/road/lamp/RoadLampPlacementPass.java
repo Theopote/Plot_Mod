@@ -52,8 +52,13 @@ public final class RoadLampPlacementPass {
                         || result.expectedTunnelCavity.contains(pos)
                         || result.expectedTunnelLining.contains(pos)) break;
                 var existing = result.placementRecords.get(pos);
+                var existingLayer = result.placementLayers.get(pos);
                 var purpose = result.placementClearancePurposes.get(pos);
-                if (purpose != null && (purpose != ClearancePurpose.ROAD_HEADROOM || !foundationColumn)) break;
+                // 路堑/开敞路段中，灯柱悬臂（距基座 ≥3 格，不侵占行车净高）允许落在 ROAD_HEADROOM 空气内；
+                // 立交净空（GRADE_SEPARATION）与隧道洞腔仍严格禁止。
+                boolean allowedHeadroomAir = purpose == ClearancePurpose.ROAD_HEADROOM
+                    && (foundationColumn || pos.getY() >= lamp.support().getY() + 3);
+                if (purpose != null && !allowedHeadroomAir) break;
                 if (reserved.getOrDefault(key, List.of()).stream().anyMatch(clearance ->
                         clearance.contains(pos) && !pavementBase.equals(clearance.surface()))) break;
                 if (existing != null) {
@@ -64,8 +69,10 @@ public final class RoadLampPlacementPass {
                             effectivePrev = captured;
                         }
                     }
-                    if (!isAir(existing.newBlockId)
-                            || (purpose == null && !isAir(effectivePrev)
+                    // 非隧道/非立交遮挡位置，灯杆基座允许直接替换路侧护栏（GUARDRAIL），避免桥梁/护栏段整段无路灯。
+                    boolean replaceableGuardrail = foundationColumn && existingLayer == RoadSolidLayer.GUARDRAIL;
+                    if ((!isAir(existing.newBlockId) && !replaceableGuardrail)
+                            || (purpose == null && !replaceableGuardrail && !isAir(effectivePrev)
                                 && !matches(effectivePrev, voxel.block()))) break;
                     previous.put(pos, effectivePrev);
                 } else {
