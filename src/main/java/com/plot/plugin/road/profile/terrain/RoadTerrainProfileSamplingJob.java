@@ -34,6 +34,10 @@ public final class RoadTerrainProfileSamplingJob {
     private final double totalStation;
     private final List<Double> stations;
     private final List<Vec2d> points;
+    private final List<Vec2d> tangents;
+    private final double halfWidth;
+    private final com.plot.plugin.road.model.RoadNetwork network;
+    private final com.plot.plugin.config.RoadSystemConfig config;
     private final List<Double> terrainY;
     private final List<Double> waterY;
     private final List<Boolean> loaded;
@@ -50,6 +54,28 @@ public final class RoadTerrainProfileSamplingJob {
             double totalStation,
             List<Double> stations,
             List<Vec2d> points) {
+        this(
+            manager,
+            key,
+            totalStation,
+            stations,
+            points,
+            RoadTerrainProfileSampler.resolveTangents(points),
+            0.0,
+            null,
+            null);
+    }
+
+    public RoadTerrainProfileSamplingJob(
+            RoadPreviewManager manager,
+            TerrainProfileKey key,
+            double totalStation,
+            List<Double> stations,
+            List<Vec2d> points,
+            List<Vec2d> tangents,
+            double halfWidth,
+            com.plot.plugin.road.model.RoadNetwork network,
+            com.plot.plugin.config.RoadSystemConfig config) {
         this.manager = manager;
         this.key = key;
         this.totalStation = totalStation;
@@ -59,6 +85,13 @@ public final class RoadTerrainProfileSamplingJob {
         if (this.stations.size() != this.points.size()) {
             throw new IllegalArgumentException("stations/points size mismatch");
         }
+        List<Vec2d> effectiveTangents = (tangents != null && tangents.size() == this.points.size())
+            ? tangents
+            : RoadTerrainProfileSampler.resolveTangents(this.points);
+        this.tangents = Collections.unmodifiableList(new ArrayList<>(effectiveTangents));
+        this.halfWidth = Math.max(0.0, halfWidth);
+        this.network = network;
+        this.config = config;
         int n = this.stations.size();
         this.terrainY = new ArrayList<>(n);
         this.waterY = new ArrayList<>(n);
@@ -118,7 +151,12 @@ public final class RoadTerrainProfileSamplingJob {
             manager.failTerrainProfileJob(this);
             return;
         }
-        TerrainSampler terrain = MinecraftTerrainSampler.of(world, manager.hostCoordinates());
+        TerrainSampler terrain = (network != null && config != null)
+            ? manager.resolveTerrainSamplerForProfile(network, world)
+            : MinecraftTerrainSampler.of(world, manager.hostCoordinates());
+        if (terrain == null) {
+            terrain = MinecraftTerrainSampler.of(world, manager.hostCoordinates());
+        }
         int sampleBudget = SAMPLES_PER_TICK;
         long deadline = tickStart + TICK_BUDGET_NS;
         while (sampleBudget-- > 0 && nextIndex < stations.size()) {
@@ -131,8 +169,8 @@ public final class RoadTerrainProfileSamplingJob {
             if (System.nanoTime() >= deadline) {
                 break;
             }
-            RoadTerrainProfileSampler.SampleColumn column =
-                RoadTerrainProfileSampler.sampleColumn(terrain, points.get(nextIndex));
+            RoadTerrainProfileSampler.SampleColumn column = RoadTerrainProfileSampler.sampleColumn(
+                terrain, points.get(nextIndex), tangents.get(nextIndex), halfWidth);
             terrainY.set(nextIndex, column.terrainY());
             waterY.set(nextIndex, column.waterY());
             loaded.set(nextIndex, column.loaded());

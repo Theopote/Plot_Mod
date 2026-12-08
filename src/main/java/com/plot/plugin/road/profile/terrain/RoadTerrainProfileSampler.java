@@ -149,11 +149,28 @@ public final class RoadTerrainProfileSampler {
         return java.util.Collections.unmodifiableList(points);
     }
 
+    /**
+     * 仅按中心线单点采样（兼容旧调用/无横断面上下文）。
+     */
     public static SampleColumn sampleColumn(TerrainSampler terrain, Vec2d point) {
+        return sampleColumn(terrain, point, null, 0.0);
+    }
+
+    /**
+     * 沿道路横断面采样工程地表（与 {@link com.plot.plugin.road.pipeline.profile.ProfileGroundSampler}
+     * 共用 {@code sampleLoadedCrossSectionGroundY} 语义），避免单点尖峰/沟槽造成纵断面地形误差。
+     */
+    public static SampleColumn sampleColumn(
+            TerrainSampler terrain,
+            Vec2d point,
+            Vec2d tangent,
+            double halfWidth) {
         if (point == null || terrain == null) {
             return SampleColumn.unloaded();
         }
-        OptionalInt ground = terrain.sampleLoadedSurfaceY(point);
+        OptionalInt ground = halfWidth > 1e-6 && tangent != null && tangent.lengthSquared() > 1e-12
+            ? terrain.sampleLoadedCrossSectionGroundY(point, tangent, halfWidth)
+            : terrain.sampleLoadedSurfaceY(point);
         if (ground.isEmpty()) {
             return SampleColumn.unloaded();
         }
@@ -163,6 +180,51 @@ public final class RoadTerrainProfileSampler {
             waterY = water.getAsInt();
         }
         return new SampleColumn(ground.getAsInt(), waterY, true);
+    }
+
+    /** 按采样点序列计算各站局部切向（供横断面地表采样使用）。 */
+    public static List<Vec2d> resolveTangents(List<Vec2d> points) {
+        if (points == null || points.isEmpty()) {
+            return List.of();
+        }
+        int n = points.size();
+        List<Vec2d> tangents = new ArrayList<>(n);
+        for (int i = 0; i < n; i++) {
+            Vec2d curr = points.get(i);
+            Vec2d prev = i > 0 ? points.get(i - 1) : null;
+            Vec2d next = i + 1 < n ? points.get(i + 1) : null;
+            Vec2d dir = null;
+            if (prev != null && next != null) {
+                dir = next.subtract(prev);
+            } else if (next != null && curr != null) {
+                dir = next.subtract(curr);
+            } else if (prev != null && curr != null) {
+                dir = curr.subtract(prev);
+            }
+            if (dir != null && dir.lengthSquared() > 1e-12) {
+                tangents.add(dir.normalize());
+            } else {
+                tangents.add(new Vec2d(1, 0));
+            }
+        }
+        return java.util.Collections.unmodifiableList(tangents);
+    }
+
+    /** 解析道路用于纵断面地表采样的有效半宽（方块单位）。 */
+    public static double resolveRoadHalfWidth(RoadNetwork network, Road road, RoadSystemConfig config) {
+        if (config == null) {
+            return 0.0;
+        }
+        if (network != null && road != null) {
+            for (OrientedRoadSegment segment : RoadStationing.orientedSegments(network, road)) {
+                RoadEdge edge = network.getEdge(segment.edgeId());
+                if (edge != null) {
+                    int width = com.plot.plugin.road.model.RoadModelUtils.getEffectiveWidth(network, edge, config);
+                    return com.plot.plugin.road.RoadDimensionUtils.halfExtentFromCenter(width);
+                }
+            }
+        }
+        return com.plot.plugin.road.RoadDimensionUtils.halfExtentFromCenter(config.getRoadWidth());
     }
 
     public static RoadTerrainProfileData sample(
@@ -184,12 +246,14 @@ public final class RoadTerrainProfileSampler {
         }
         TerrainProfileKey key = buildKey(worldId, network, road, coordinates, config);
         List<Double> stations = buildStations(network, road, resolveSpacing(config));
+        List<Vec2d> points = resolvePoints(network, road, stations);
+        List<Vec2d> tangents = resolveTangents(points);
+        double halfWidth = resolveRoadHalfWidth(network, road, config);
         List<Double> terrainY = new ArrayList<>(stations.size());
         List<Double> waterY = new ArrayList<>(stations.size());
         List<Boolean> loaded = new ArrayList<>(stations.size());
-        for (double station : stations) {
-            Optional<Vec2d> point = RoadPlanGeometry.pointAtStation(network, road, station);
-            SampleColumn column = sampleColumn(terrain, point.orElse(null));
+        for (int i = 0; i < stations.size(); i++) {
+            SampleColumn column = sampleColumn(terrain, points.get(i), tangents.get(i), halfWidth);
             terrainY.add(column.terrainY());
             waterY.add(column.waterY());
             loaded.add(column.loaded());

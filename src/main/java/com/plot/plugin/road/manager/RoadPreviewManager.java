@@ -507,14 +507,14 @@ public final class RoadPreviewManager {
         }
 
         RoadProfileChartData chart = null;
-        if (terrainFresh) {
+        if (fullCurrent) {
+            chart = full;
+        } else if (terrainFresh) {
             if (full != null && full.hasProfileData()) {
                 chart = full.withTerrainGround(terrain);
             } else {
                 chart = RoadProfileChartData.fromTerrain(terrain);
             }
-        } else if (fullCurrent) {
-            chart = full;
         }
 
         overviewChartCache.put(roadId, new OverviewChartCacheEntry(cacheToken, chart));
@@ -605,6 +605,18 @@ public final class RoadPreviewManager {
 
     public ICoordinateService hostCoordinates() {
         return host.coordinates();
+    }
+
+    public com.plot.core.terrain.TerrainSampler resolveTerrainSamplerForProfile(
+            RoadNetwork network,
+            World world) {
+        if (world == null) {
+            return null;
+        }
+        if (network != null && networkGenerator != null) {
+            return networkGenerator.prepareTerrainForNetwork(network, world);
+        }
+        return com.plot.core.terrain.MinecraftTerrainSampler.of(world, host.coordinates());
     }
 
     public boolean refreshTerrainProfile(RoadNetwork network, String roadId, boolean force) {
@@ -705,9 +717,11 @@ public final class RoadPreviewManager {
         double spacing = RoadTerrainProfileSampler.resolveSpacing(config);
         var stations = RoadTerrainProfileSampler.buildStations(network, road, spacing);
         var points = RoadTerrainProfileSampler.resolvePoints(network, road, stations);
+        var tangents = RoadTerrainProfileSampler.resolveTangents(points);
+        double halfWidth = RoadTerrainProfileSampler.resolveRoadHalfWidth(network, road, config);
         double totalStation = RoadStationing.canonicalLength(network, road);
         terrainProfileJob = new RoadTerrainProfileSamplingJob(
-            this, key, totalStation, stations, points);
+            this, key, totalStation, stations, points, tangents, halfWidth, network, config);
         return true;
     }
 

@@ -166,6 +166,13 @@ public interface TerrainSampler {
         }
         LinkedHashSet<Integer> offsets = new LinkedHashSet<>();
         offsets.add(0);
+        if (halfWidth >= 3.0) {
+            int quarter = (int) Math.round(halfWidth * 0.5);
+            if (quarter > 0) {
+                offsets.add(-quarter);
+                offsets.add(quarter);
+            }
+        }
         offsets.add((int) Math.round(-halfWidth));
         offsets.add((int) Math.round(halfWidth));
         return List.copyOf(offsets);

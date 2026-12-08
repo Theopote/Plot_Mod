@@ -97,6 +97,9 @@ public final class RoadCrossingMaterializer {
         return new SnapshotMaterialization(workingCopy, crossingReport.merge(stackReport));
     }
 
+    private static final org.slf4j.Logger LOGGER =
+        org.slf4j.LoggerFactory.getLogger("Plot/RoadCrossingMaterializer");
+
     /** Splitting instance edges at a crossing does not edit the logical road path. */
     private static void preserveEditedProfilesAcrossSplits(RoadNetwork source, RoadNetwork snapshot) {
         preserveEditedProfilesAcrossSplits(source, snapshot, com.plot.plugin.road.async.RoadPreviewCancellationToken.none());
@@ -110,20 +113,37 @@ public final class RoadCrossingMaterializer {
             cancel.throwIfCancelled();
             if (!com.plot.plugin.road.vertical.ResolvedProfileAuthority.usesEditedProfileForGeneration(source, road)) continue;
             Road copy = snapshot.getRoad(road.getId());
-            if (copy == null || !RoadStationing.isStationable(snapshot, copy)) continue;
+            if (copy == null || !RoadStationing.isStationable(snapshot, copy)) {
+                LOGGER.warn("交叉物化后道路 {} 无法建桩，无法保留编辑纵断面", road.getId());
+                continue;
+            }
             double length = RoadStationing.canonicalLength(source, road);
-            if (Math.abs(length - RoadStationing.canonicalLength(snapshot, copy)) > 1e-5) continue;
+            double afterLength = RoadStationing.canonicalLength(snapshot, copy);
+            double lengthTol = Math.max(NODE_TOLERANCE, length * 1e-3);
+            if (Math.abs(length - afterLength) > lengthTol) {
+                LOGGER.warn("交叉物化后道路 {} 长度变化超出容差 (before={}, after={}, tol={})，未重绑定编辑纵断面",
+                    road.getId(), length, afterLength, lengthTol);
+                continue;
+            }
+            double pointTol = Math.max(NODE_TOLERANCE, 0.5);
             boolean samePath = true;
             for (double fraction : new double[] {0, 0.25, 0.5, 0.75, 1}) {
                 var before = com.plot.plugin.road.alignment.RoadPlanGeometry.pointAtStation(source, road, length * fraction);
-                var after = com.plot.plugin.road.alignment.RoadPlanGeometry.pointAtStation(snapshot, copy, length * fraction);
-                if (before.isEmpty() || after.isEmpty() || before.get().distance(after.get()) > 1e-5) {
+                var after = com.plot.plugin.road.alignment.RoadPlanGeometry.pointAtStation(snapshot, copy, afterLength * fraction);
+                if (before.isEmpty() || after.isEmpty() || before.get().distance(after.get()) > pointTol) {
                     samePath = false;
                     break;
                 }
             }
-            if (!samePath) continue;
-            copy.setVerticalAlignment(road.getVerticalAlignment().copy());
+            if (!samePath) {
+                LOGGER.warn("交叉物化后道路 {} 路径采样点偏移超出容差 ({})，未重绑定编辑纵断面",
+                    road.getId(), pointTol);
+                continue;
+            }
+            var copiedAlignment = road.getVerticalAlignment().copy();
+            var normalized = com.plot.plugin.road.vertical.EditedProfileRebindValidator
+                .normalizeEndpointsToCanonical(snapshot, copy, copiedAlignment);
+            copy.setVerticalAlignment(normalized != null ? normalized : copiedAlignment);
             copy.setProfileSource(com.plot.plugin.road.vertical.ProfileSource.EDITED);
             copy.setEditedGeometrySignature(com.plot.plugin.road.vertical.EditedProfileGeometry.signature(snapshot, copy));
         }
