@@ -14,6 +14,7 @@ import com.plot.plugin.road.pipeline.construction.RoadConstructionClassifier;
 import com.plot.plugin.road.pipeline.construction.WaterCrossingConstructionResolver;
 import com.plot.plugin.road.pipeline.corridor.AcuteCornerSector;
 import com.plot.plugin.road.pipeline.corridor.ClearancePurpose;
+import com.plot.plugin.road.pipeline.corridor.GradeSeparationBuildContext;
 import com.plot.plugin.road.pipeline.corridor.NeighborCarriagewayClip;
 import com.plot.plugin.road.pipeline.geometry.PathSegment;
 import com.plot.plugin.road.pipeline.geometry.PathSegmentGeometry;
@@ -73,10 +74,35 @@ public final class TunnelStructureGenerator {
             List<WaterCrossing> profileWaterCrossings,
             ConstructionDetection detection,
             RoadTerrainClearanceUtils.BlockColumnResolver columnResolver) {
+        generate(
+            host, solids, metrics, tunnelStyle, segments, heightInfos, crossSections, terrain,
+            unitsPerBlock, constructionTypes, designElevation, buildProfile, profileWaterCrossings,
+            detection, columnResolver, GradeSeparationBuildContext.NONE);
+    }
+
+    public static void generate(
+            Host host,
+            RoadSolidModel solids,
+            RoadEdgeBuildMetrics metrics,
+            ResolvedTunnelStyle tunnelStyle,
+            List<PathSegment> segments,
+            List<SegmentHeightInfo> heightInfos,
+            CrossSectionBuildContext crossSections,
+            TerrainSampler terrain,
+            double unitsPerBlock,
+            List<RoadConstructionType> constructionTypes,
+            DesignElevationSource designElevation,
+            BuildHeightProfile buildProfile,
+            List<WaterCrossing> profileWaterCrossings,
+            ConstructionDetection detection,
+            RoadTerrainClearanceUtils.BlockColumnResolver columnResolver,
+            GradeSeparationBuildContext gradeSeparation) {
         if (tunnelStyle == null
                 || constructionTypes.stream().noneMatch(type -> type.isTunnelFamily() || type.isRockShelter())) {
             return;
         }
+        GradeSeparationBuildContext resolvedGradeSeparation =
+            gradeSeparation != null ? gradeSeparation : GradeSeparationBuildContext.NONE;
         TunnelPortalPlanner.PortalPlanResult portalPlan = planPortalStations(
             detection, segments, heightInfos, constructionTypes, crossSections, terrain, unitsPerBlock,
             tunnelStyle, designElevation, buildProfile, profileWaterCrossings, columnResolver, host);
@@ -109,7 +135,7 @@ public final class TunnelStructureGenerator {
                 total = total.add(placeAcuteCornerSector(
                     host, solids, tunnelStyle, previous, segment, chainForward,
                     geometryLocalBase, info, crossSections, designElevation, buildProfile,
-                    portals, terrain, columnResolver, unitsPerBlock, scale));
+                    portals, terrain, columnResolver, unitsPerBlock, scale, resolvedGradeSeparation));
             }
             int samples = Math.max(2, (int) Math.ceil(segment.distance / scale
                 * (diagonal || acuteIncoming || acuteOutgoing ? 3 : 1)));
@@ -155,7 +181,7 @@ public final class TunnelStructureGenerator {
                     total = total.add(placeRockShelter(solids, tunnelStyle, center, rockNormal,
                         envelopeWidth, targetY, host.resolveBlockId(tunnelStyle.liningMaterial()),
                         terrain, columnResolver, unitsPerBlock, sampleType == RoadConstructionType.ROCK_SHELTER_LEFT,
-                        segment, previous, next, carriageHalf, segments));
+                        segment, previous, next, carriageHalf, segments, resolvedGradeSeparation));
                     continue;
                 }
                 if (!sampleType.isTunnelFamily()) continue;
@@ -188,7 +214,8 @@ public final class TunnelStructureGenerator {
                     previous,
                     next,
                     carriageHalf,
-                    segments));
+                    segments,
+                    resolvedGradeSeparation));
                 placeLighting(
                     host,
                     solids,
@@ -200,7 +227,8 @@ public final class TunnelStructureGenerator {
                     structureStation,
                     terrain,
                     columnResolver,
-                    unitsPerBlock);
+                    unitsPerBlock,
+                    resolvedGradeSeparation);
             }
             geometryLocalBase += segment.distance;
         }
@@ -216,7 +244,8 @@ public final class TunnelStructureGenerator {
             designElevation,
             buildProfile,
             columnResolver,
-            portals));
+            portals,
+            resolvedGradeSeparation));
         if (metrics != null) {
             metrics.cutVolume += total.cutVolume();
         }
@@ -248,6 +277,18 @@ public final class TunnelStructureGenerator {
             RoadTerrainClearanceUtils.BlockColumnResolver columns, double unitsPerBlock, boolean rockOnLeft,
             PathSegment owner, PathSegment previous, PathSegment next, double carriageHalf,
             List<PathSegment> polyline) {
+        return placeRockShelter(
+            solids, style, center, leftNormal, width, roadY, material, terrain, columns,
+            unitsPerBlock, rockOnLeft, owner, previous, next, carriageHalf, polyline,
+            GradeSeparationBuildContext.NONE);
+    }
+
+    static RoadRoadbedGradingUtils.GradingVolumes placeRockShelter(
+            RoadSolidModel solids, ResolvedTunnelStyle style, Vec2d center, Vec2d leftNormal,
+            int width, int roadY, String material, TerrainSampler terrain,
+            RoadTerrainClearanceUtils.BlockColumnResolver columns, double unitsPerBlock, boolean rockOnLeft,
+            PathSegment owner, PathSegment previous, PathSegment next, double carriageHalf,
+            List<PathSegment> polyline, GradeSeparationBuildContext gradeSeparation) {
         double scale = unitsPerBlock > 1e-9 ? unitsPerBlock : 1.0;
         Vec2d normal = leftNormal.normalize();
         int min = com.plot.plugin.road.RoadDimensionUtils.minLateralOffset(width) - style.sideClearance();
@@ -265,21 +306,33 @@ public final class TunnelStructureGenerator {
                 }
                 int x = columns.worldX(point), z = columns.worldZ(point);
                 if (!terrain.isChunkLoaded(x, z)) continue;
+                Integer deckCap = gradeSeparation != null ? gradeSeparation.maxOpenClearTopY(point) : null;
                 if (wallColumn) {
                     for (int y = roadY; y < roof + style.liningThickness(); y++) {
+                        if (deckCap != null && y > deckCap) {
+                            continue;
+                        }
                         solids.add(point, y, RoadSolidLayer.TUNNEL, material, RoadSolidMaterialPriority.STRUCTURAL);
                     }
                     continue;
                 }
                 // A thin structural slab supports the exposed part without filling the valley.
-                solids.add(point, roadY - 1, RoadSolidLayer.TUNNEL, material, RoadSolidMaterialPriority.STRUCTURAL);
+                if (deckCap == null || roadY - 1 <= deckCap) {
+                    solids.add(point, roadY - 1, RoadSolidLayer.TUNNEL, material, RoadSolidMaterialPriority.STRUCTURAL);
+                }
                 for (int y = roadY + 1; y < roof; y++) {
+                    if (deckCap != null && y > deckCap) {
+                        continue;
+                    }
                     if (hasTerrainObstruction(terrain, x, y, z)) cut++;
                     solids.add(point, y, RoadSolidLayer.TUNNEL, "minecraft:air", RoadSolidMaterialPriority.AIR);
                 }
                 boolean mountainHalf = rockOnLeft ? lateral >= 0 : lateral <= 0;
                 if (mountainHalf && terrain.sampleSurfaceY(point) >= roof) {
                     for (int y = roof; y < roof + style.liningThickness(); y++) {
+                        if (deckCap != null && y > deckCap) {
+                            continue;
+                        }
                         solids.add(point, y, RoadSolidLayer.TUNNEL, material, RoadSolidMaterialPriority.STRUCTURAL);
                     }
                 }
@@ -348,6 +401,31 @@ public final class TunnelStructureGenerator {
             PathSegment next,
             double carriageHalf,
             List<PathSegment> polyline) {
+        return placeCrossSection(
+            solids, tunnelStyle, center, leftNormal, roadEnvelopeWidth, roadY, liningMaterialId,
+            liningMaterialPriority, terrain, columnResolver, canvasUnitsPerBlock, portalFrame,
+            owner, previous, next, carriageHalf, polyline, GradeSeparationBuildContext.NONE);
+    }
+
+    static RoadRoadbedGradingUtils.GradingVolumes placeCrossSection(
+            RoadSolidModel solids,
+            ResolvedTunnelStyle tunnelStyle,
+            Vec2d center,
+            Vec2d leftNormal,
+            int roadEnvelopeWidth,
+            int roadY,
+            String liningMaterialId,
+            int liningMaterialPriority,
+            TerrainSampler terrain,
+            RoadTerrainClearanceUtils.BlockColumnResolver columnResolver,
+            double canvasUnitsPerBlock,
+            boolean portalFrame,
+            PathSegment owner,
+            PathSegment previous,
+            PathSegment next,
+            double carriageHalf,
+            List<PathSegment> polyline,
+            GradeSeparationBuildContext gradeSeparation) {
         if (solids == null || center == null || leftNormal == null || roadEnvelopeWidth <= 0
                 || terrain == null || columnResolver == null
                 || liningMaterialId == null || liningMaterialId.isBlank()
@@ -387,6 +465,10 @@ public final class TunnelStructureGenerator {
                 if (!terrain.isChunkLoaded(worldX, worldZ)) {
                     continue;
                 }
+                Integer deckCap = gradeSeparation != null ? gradeSeparation.maxOpenClearTopY(point) : null;
+                if (deckCap != null && y > deckCap) {
+                    continue;
+                }
                 if (Math.abs(lateral) * scale + 1e-9 >= carriageHalf
                         && liningIntrudesCarriageway(
                             point, owner, previous, next, polyline, carriageHalf, scale)) {
@@ -421,7 +503,8 @@ public final class TunnelStructureGenerator {
             columnResolver,
             terrain,
             liningMaterialId,
-            "minecraft:stone");
+            "minecraft:stone",
+            gradeSeparation);
         // Phase C — excavate cavity and clip intruding / decorative shell cells to air.
         mask.forEach((lateral, y, kind) -> {
             if (kind != TunnelCrossSectionMask.CellKind.AIR
@@ -437,6 +520,10 @@ public final class TunnelStructureGenerator {
                 lastX = worldX;
                 lastZ = worldZ;
                 if (!terrain.isChunkLoaded(worldX, worldZ)) {
+                    continue;
+                }
+                Integer deckCap = gradeSeparation != null ? gradeSeparation.maxOpenClearTopY(point) : null;
+                if (deckCap != null && y > deckCap) {
                     continue;
                 }
                 if (kind == TunnelCrossSectionMask.CellKind.AIR) {
@@ -491,6 +578,25 @@ public final class TunnelStructureGenerator {
             TerrainSampler terrain,
             RoadTerrainClearanceUtils.BlockColumnResolver columnResolver,
             double canvasUnitsPerBlock) {
+        placeLighting(
+            host, solids, tunnelStyle, center, leftNormal, roadEnvelopeWidth, roadY,
+            structureStation, terrain, columnResolver, canvasUnitsPerBlock,
+            GradeSeparationBuildContext.NONE);
+    }
+
+    static void placeLighting(
+            Host host,
+            RoadSolidModel solids,
+            ResolvedTunnelStyle tunnelStyle,
+            Vec2d center,
+            Vec2d leftNormal,
+            int roadEnvelopeWidth,
+            int roadY,
+            double structureStation,
+            TerrainSampler terrain,
+            RoadTerrainClearanceUtils.BlockColumnResolver columnResolver,
+            double canvasUnitsPerBlock,
+            GradeSeparationBuildContext gradeSeparation) {
         if (tunnelStyle.lightSpacing() <= 0) {
             return;
         }
@@ -550,6 +656,10 @@ public final class TunnelStructureGenerator {
                 continue;
             }
             Vec2d point = center.add(normal.multiply(light.lateral() * scale));
+            Integer deckCap = gradeSeparation != null ? gradeSeparation.maxOpenClearTopY(point) : null;
+            if (deckCap != null && light.y() > deckCap) {
+                continue;
+            }
             // TFB04: resolve explicit BlockState (lantern hanging=true/false, wall_torch facing=...)
             // from the actual world-space lining neighbors.
             String placedMaterial = lightMaterial;
@@ -771,6 +881,26 @@ public final class TunnelStructureGenerator {
             BuildHeightProfile buildProfile,
             RoadTerrainClearanceUtils.BlockColumnResolver columnResolver,
             List<TunnelPortalPlanner.PortalStation> portals) {
+        return placePortals(
+            host, solids, tunnelStyle, segments, heightInfos, crossSections, terrain,
+            unitsPerBlock, designElevation, buildProfile, columnResolver, portals,
+            GradeSeparationBuildContext.NONE);
+    }
+
+    static RoadRoadbedGradingUtils.GradingVolumes placePortals(
+            Host host,
+            RoadSolidModel solids,
+            ResolvedTunnelStyle tunnelStyle,
+            List<PathSegment> segments,
+            List<SegmentHeightInfo> heightInfos,
+            CrossSectionBuildContext crossSections,
+            TerrainSampler terrain,
+            double unitsPerBlock,
+            DesignElevationSource designElevation,
+            BuildHeightProfile buildProfile,
+            RoadTerrainClearanceUtils.BlockColumnResolver columnResolver,
+            List<TunnelPortalPlanner.PortalStation> portals,
+            GradeSeparationBuildContext gradeSeparation) {
         if (portals == null || portals.isEmpty()) {
             return RoadRoadbedGradingUtils.GradingVolumes.ZERO;
         }
@@ -842,7 +972,8 @@ public final class TunnelStructureGenerator {
                     previous,
                     next,
                     carriageHalf,
-                    null));
+                    null,
+                    gradeSeparation));
             }
         }
         return total;
@@ -915,7 +1046,8 @@ public final class TunnelStructureGenerator {
             TerrainSampler terrain,
             RoadTerrainClearanceUtils.BlockColumnResolver columnResolver,
             double unitsPerBlock,
-            double scale) {
+            double scale,
+            GradeSeparationBuildContext gradeSeparation) {
         Vec2d center = outgoing.start;
         Vec2d fromNormal = PathSegmentGeometry.chainLeftNormal(incoming, chainForward);
         Vec2d toNormal = PathSegmentGeometry.chainLeftNormal(outgoing, chainForward);
@@ -965,7 +1097,8 @@ public final class TunnelStructureGenerator {
                 columnResolver,
                 terrain,
                 liningId,
-                "minecraft:stone"));
+                "minecraft:stone",
+                gradeSeparation));
         // Restore one axis-aligned section at the shared vertex (outgoing normal).
         // Bisector/fan lining stamps create diagonal shells that fail 6-connected checks.
         return placeCrossSection(
@@ -985,7 +1118,8 @@ public final class TunnelStructureGenerator {
             incoming,
             null,
             carriageHalf,
-            polyline);
+            polyline,
+            gradeSeparation);
     }
 
     /** 折线转向 |θ|≥90° ⇒ 内角为锐角；共点双断面易堵洞。 */

@@ -4,11 +4,19 @@ import com.plot.api.geometry.Vec2d;
 import com.plot.api.world.IBlockProjectionService;
 import com.plot.api.world.PlacementReadiness;
 import com.plot.core.terrain.TerrainSampler;
+import com.plot.infrastructure.event.block.BlockProjectionHandler;
+import com.plot.plugin.config.RoadSystemConfig;
+import com.plot.plugin.road.RoadGenerator;
+import com.plot.plugin.road.RoadNetworkGenerator;
+import com.plot.plugin.road.model.Road;
+import com.plot.plugin.road.model.RoadNetwork;
+import com.plot.plugin.road.model.RoadNode;
 import com.plot.plugin.road.solid.RoadGenerationResult;
 import com.plot.plugin.road.solid.RoadSolidLayer;
 import com.plot.plugin.road.solid.RoadSolidMaterialPriority;
 import com.plot.plugin.road.solid.RoadSolidModel;
 import com.plot.plugin.road.solid.RoadVoxelRasterizer;
+import com.plot.plugin.road.terrain.RoadTerrainStyle;
 import com.plot.test.world.IdentityCoordinateService;
 import net.minecraft.util.math.BlockPos;
 import org.junit.jupiter.api.Test;
@@ -199,5 +207,259 @@ class StabilizationJunctionTunnelAndSidewalkTest {
         aggregateUnrelated.mergeFrom(openApproach);
         assertEquals(1, TunnelFinalVoxelValidator.countMissingTunnelLiningExact(aggregateUnrelated),
             "Unrelated road headroom must NOT silently revoke independent tunnel lining expectation");
+    }
+
+    /**
+     * 立交下穿隧道 + 上跨斜坡桥梁：
+     * <ul>
+     *   <li>下穿隧道的洞腔/衬砌/封顶/灯具必须受立交桥底净空上限约束，不得穿入上跨桥面板与路面标线</li>
+     *   <li>上跨桥梁纵坡在交叉区边缘略微下坡（deck = Y-1）时，也不得残留 unclearedCavity / missingLining / disconnectedTunnel</li>
+     * </ul>
+     */
+    @Test
+    void gradeSeparatedTunnelUnderSlopingBridgeHasZeroCavityLiningAndConnectivityFailures() {
+        RoadSystemConfig config = new RoadSystemConfig("stab-gs-tunnel-bridge");
+        config.setTerrainStyle(RoadTerrainStyle.SMOOTH);
+        config.setIncludeShoulder(false);
+        config.setIncludeSidewalk(false);
+        config.setDefaultCrossingClearance(6.0);
+        config.setMaxSlope(25.0f);
+
+        RoadNetwork network = new RoadNetwork();
+        Road underpass = network.createRoad("underpass");
+        Road overpass = network.createRoad("overpass");
+
+        RoadNode junction = network.createNode(new Vec2d(0, 0));
+        junction.setManualElevation(91.0);
+        RoadNode north = network.createNode(new Vec2d(0, 48));
+        north.setManualElevation(91.0);
+        RoadNode south = network.createNode(new Vec2d(0, -48));
+        south.setManualElevation(91.0);
+
+        RoadNode east = network.createNode(new Vec2d(48, 0));
+        east.setManualElevation(90.0);
+        RoadNode west = network.createNode(new Vec2d(-48, 0));
+        west.setManualElevation(103.0);
+
+        network.createEdge(junction.getId(), north.getId(),
+            List.of(junction.getPosition(), north.getPosition()), underpass.getId());
+        network.createEdge(junction.getId(), south.getId(),
+            List.of(junction.getPosition(), south.getPosition()), underpass.getId());
+        network.createEdge(junction.getId(), east.getId(),
+            List.of(junction.getPosition(), east.getPosition()), overpass.getId());
+        network.createEdge(junction.getId(), west.getId(),
+            List.of(junction.getPosition(), west.getPosition()), overpass.getId());
+        assertTrue(network.setNodeGradeSeparation(junction.getId(), true, overpass.getId(), 6.0));
+
+        // 模拟山地丘陵：南北下穿路线在山体中（Y=104），交叉口附近东西向坡度使自然地表在 [86, 104] 间变化
+        TerrainSampler mountainTerrain = new TerrainSampler() {
+            @Override
+            public int sampleSurfaceY(Vec2d point) {
+                if (point == null) {
+                    return 91;
+                }
+                if (point.x > 16.0) {
+                    return 86;
+                }
+                if (point.x < 4.0) {
+                    return 103;
+                }
+                // 中心 (0,0) 地表 Y=103，确保两下穿进口在交叉口处均为 TUNNEL 族，东侧逐渐降至 86
+                double t = (point.x - 4.0) / 12.0;
+                return (int) Math.round(103.0 - t * 17.0);
+            }
+
+            @Override
+            public boolean isSolidBlock(int x, int y, int z) {
+                return y <= sampleSurfaceY(new Vec2d(x, z));
+            }
+        };
+
+        RoadGenerator generator = new RoadGenerator(
+            config, IdentityCoordinateService.INSTANCE, BlockProjectionHandler.getInstance());
+        RoadNetworkGenerator networkGenerator = new RoadNetworkGenerator(generator);
+        RoadNetworkGenerator.PreviewResult preview = networkGenerator.generatePreview(network, mountainTerrain);
+        RoadGenerationResult aggregate = preview.aggregate();
+        assertNotNull(aggregate);
+        assertFalse(aggregate.expectedTunnelCavity.isEmpty(), "Lower road must actually generate tunnel cavity");
+        assertFalse(aggregate.expectedTunnelLining.isEmpty(), "Lower road must actually generate tunnel lining");
+
+        List<String> errors = preview.networkResult().getErrors();
+        assertEquals(0, aggregate.unclearedTunnelCavityCount,
+            "Grade-separated tunnel under sloping bridge must not leave uncleared cavity; errors=" + errors);
+        assertEquals(0, aggregate.missingTunnelLiningCount,
+            "Grade-separated tunnel under sloping bridge must not report missing lining; errors=" + errors);
+        assertTrue(errors.stream().noneMatch(e -> e.contains("disconnectedTunnel=1")
+                || e.contains("missingLining=")),
+            "Must have no tunnel connectivity or overburden missingLining errors; errors=" + errors);
+    }
+
+    /**
+     * 斜交 35° 立交下穿隧道 + 较陡纵坡上跨桥（桥面在交叉边缘跌至 Y=96，桥底板 BRIDGE 落到 Y=95）：
+     * 验证下穿隧道洞腔/衬砌既不会穿入上跨桥面，也不会因桥底板局部低 1 格而误报 unclearedCavity / missingLining / disconnectedTunnel。
+     */
+    @Test
+    void skewedGradeSeparatedTunnelUnderSteepSlopingBridgeReconcilesCleanly() {
+        RoadSystemConfig config = new RoadSystemConfig("stab-skew-gs-tunnel-bridge");
+        config.setTerrainStyle(RoadTerrainStyle.SMOOTH);
+        config.setIncludeShoulder(false);
+        config.setIncludeSidewalk(false);
+        config.setDefaultCrossingClearance(6.0);
+        config.setMaxSlope(30.0f);
+
+        RoadNetwork network = new RoadNetwork();
+        Road underpass = network.createRoad("underpass");
+        Road overpass = network.createRoad("overpass");
+
+        double skew = Math.toRadians(35.0);
+        Vec2d pNorth = new Vec2d(0, 48);
+        Vec2d pSouth = new Vec2d(0, -48);
+        Vec2d pEast = new Vec2d(48 * Math.cos(skew), 48 * Math.sin(skew));
+        Vec2d pWest = new Vec2d(-48 * Math.cos(skew), -48 * Math.sin(skew));
+
+        RoadNode junction = network.createNode(new Vec2d(0, 0));
+        junction.setManualElevation(91.0);
+        RoadNode north = network.createNode(pNorth);
+        north.setManualElevation(92.0);
+        RoadNode south = network.createNode(pSouth);
+        south.setManualElevation(90.0);
+
+        RoadNode east = network.createNode(pEast);
+        east.setManualElevation(85.0);
+        RoadNode west = network.createNode(pWest);
+        west.setManualElevation(109.0);
+
+        network.createEdge(junction.getId(), north.getId(),
+            List.of(junction.getPosition(), north.getPosition()), underpass.getId());
+        network.createEdge(junction.getId(), south.getId(),
+            List.of(junction.getPosition(), south.getPosition()), underpass.getId());
+        network.createEdge(junction.getId(), east.getId(),
+            List.of(junction.getPosition(), east.getPosition()), overpass.getId());
+        network.createEdge(junction.getId(), west.getId(),
+            List.of(junction.getPosition(), west.getPosition()), overpass.getId());
+        assertTrue(network.setNodeGradeSeparation(junction.getId(), true, overpass.getId(), 6.0));
+
+        // 整个下穿区域覆盖在 Y=103 山体下，东侧桥头落到 Y=84
+        TerrainSampler hillTerrain = new TerrainSampler() {
+            @Override
+            public int sampleSurfaceY(Vec2d point) {
+                if (point == null) {
+                    return 91;
+                }
+                if (point.x > 18.0) {
+                    return 84;
+                }
+                if (point.x < 6.0) {
+                    return 103;
+                }
+                double t = (point.x - 6.0) / 12.0;
+                return (int) Math.round(103.0 - t * 19.0);
+            }
+
+            @Override
+            public boolean isSolidBlock(int x, int y, int z) {
+                return y <= sampleSurfaceY(new Vec2d(x, z));
+            }
+        };
+
+        RoadGenerator generator = new RoadGenerator(
+            config, IdentityCoordinateService.INSTANCE, BlockProjectionHandler.getInstance());
+        RoadNetworkGenerator networkGenerator = new RoadNetworkGenerator(generator);
+        RoadNetworkGenerator.PreviewResult preview = networkGenerator.generatePreview(network, hillTerrain);
+        RoadGenerationResult aggregate = preview.aggregate();
+        assertNotNull(aggregate);
+        assertFalse(aggregate.expectedTunnelCavity.isEmpty(), "Lower road must generate tunnel cavity");
+        assertFalse(aggregate.expectedTunnelLining.isEmpty(), "Lower road must generate tunnel lining");
+
+        List<String> errors = preview.networkResult().getErrors();
+        assertEquals(0, aggregate.unclearedTunnelCavityCount,
+            "Skewed GS tunnel under steep sloping bridge must have 0 unclearedCavity; errors=" + errors);
+        List<String> missingSamples = aggregate.expectedTunnelLining.stream()
+            .filter(pos -> TunnelFinalVoxelValidator.isMissingLiningHole(aggregate, pos))
+            .limit(8)
+            .map(pos -> {
+                var rec = aggregate.placementRecords.get(pos);
+                var layer = aggregate.placementLayers.get(pos);
+                var purpose = aggregate.placementClearancePurposes.get(pos);
+                var owners = aggregate.expectedTunnelLiningOwners.get(pos);
+                return pos.toShortString() + " block=" + (rec != null ? rec.newBlockId : "null")
+                    + " layer=" + layer + " purpose=" + purpose + " owners=" + owners;
+            })
+            .toList();
+        assertEquals(0, aggregate.missingTunnelLiningCount,
+            "Skewed GS tunnel under steep sloping bridge must have 0 missingLining; samples=" + missingSamples
+                + " errors=" + errors);
+        assertTrue(errors.stream().noneMatch(e -> e.contains("disconnectedTunnel=1")
+                || e.contains("missingLining=")),
+            "Skewed GS must have no tunnel connectivity or overburden missingLining errors; errors=" + errors);
+    }
+
+    /**
+     * 立交斜坡桥底板（y >= underpassY + 3）精确撤销同立交下穿边洞腔/衬砌期望；
+     * 过低桥面（y < underpassY + 3）与无关道路碰撞仍严格拦截。
+     */
+    @Test
+    void gradeSeparatedOverpassDeckReconciliationRevokesSlopingDeckOnlyAndKeepsLowOrUnrelatedViolations() {
+        RoadNetwork network = new RoadNetwork();
+        Road underpass = network.createRoad("underpass");
+        Road overpass = network.createRoad("overpass");
+        RoadNode junction = network.createNode(new Vec2d(0, 0));
+        RoadNode n = network.createNode(new Vec2d(0, 30));
+        RoadNode s = network.createNode(new Vec2d(0, -30));
+        RoadNode e = network.createNode(new Vec2d(30, 0));
+        RoadNode w = network.createNode(new Vec2d(-30, 0));
+        var lowerEdge = network.createEdge(junction.getId(), n.getId(), List.of(junction.getPosition(), n.getPosition()), underpass.getId());
+        network.createEdge(junction.getId(), s.getId(), List.of(junction.getPosition(), s.getPosition()), underpass.getId());
+        var upperEdge = network.createEdge(junction.getId(), e.getId(), List.of(junction.getPosition(), e.getPosition()), overpass.getId());
+        network.createEdge(junction.getId(), w.getId(), List.of(junction.getPosition(), w.getPosition()), overpass.getId());
+        assertTrue(network.setNodeGradeSeparation(junction.getId(), true, overpass.getId(), 6.0));
+
+        RoadSystemConfig config = new RoadSystemConfig("stab-reconcile-deck");
+        RoadGenerator generator = new RoadGenerator(
+            config, IdentityCoordinateService.INSTANCE, BlockProjectionHandler.getInstance());
+        var junctionBlocks = new com.plot.plugin.road.RoadJunctionGenerator(generator).generateJunction(
+            junction, network, new com.plot.core.terrain.FlatTerrainSampler(91),
+            java.util.Map.of(junction.getId(), 91), java.util.Map.of());
+
+        RoadGenerationResult aggregate = new RoadGenerationResult(0.0);
+        // 1) 合法斜坡桥底板 Y=95（上方 Y=96 为上跨 ROAD）：保留 3 格净高，应撤销下穿隧道洞腔期望
+        BlockPos slopingDeckPos = new BlockPos(4, 95, 0);
+        BlockPos slopingRoadPos = new BlockPos(4, 96, 0);
+        aggregate.expectedTunnelCavity.add(slopingDeckPos);
+        aggregate.expectedTunnelCavityOwners.put(slopingDeckPos, new java.util.LinkedHashSet<>(Set.of(lowerEdge.getId())));
+        aggregate.recordExpectedRoadSurface(
+            new ExpectedRoadSurface(slopingRoadPos, "minecraft:white_concrete", RoadSolidLayer.ROAD, upperEdge.getId()));
+        aggregate.recordPlacementByLayerPriority(
+            slopingDeckPos, "minecraft:stone", "minecraft:stone", RoadSolidLayer.BRIDGE, RoadSolidMaterialPriority.STRUCTURAL);
+
+        // 2) 过低桥底板 Y=93（仅留 1 格净高 < 2）：不得撤销，仍须拦截
+        BlockPos tooLowDeckPos = new BlockPos(2, 93, 0);
+        BlockPos tooLowRoadPos = new BlockPos(2, 94, 0);
+        aggregate.expectedTunnelCavity.add(tooLowDeckPos);
+        aggregate.expectedTunnelCavityOwners.put(tooLowDeckPos, new java.util.LinkedHashSet<>(Set.of(lowerEdge.getId())));
+        aggregate.recordExpectedRoadSurface(
+            new ExpectedRoadSurface(tooLowRoadPos, "minecraft:white_concrete", RoadSolidLayer.ROAD, upperEdge.getId()));
+        aggregate.recordPlacementByLayerPriority(
+            tooLowDeckPos, "minecraft:stone", "minecraft:stone", RoadSolidLayer.BRIDGE, RoadSolidMaterialPriority.STRUCTURAL);
+
+        // 3) 非本立交无关道路桥底板 Y=95：不得撤销，仍须拦截
+        BlockPos unrelatedDeckPos = new BlockPos(10, 95, 10);
+        BlockPos unrelatedRoadPos = new BlockPos(10, 96, 10);
+        aggregate.expectedTunnelCavity.add(unrelatedDeckPos);
+        aggregate.expectedTunnelCavityOwners.put(unrelatedDeckPos, new java.util.LinkedHashSet<>(Set.of(lowerEdge.getId())));
+        aggregate.recordExpectedRoadSurface(
+            new ExpectedRoadSurface(unrelatedRoadPos, "minecraft:white_concrete", RoadSolidLayer.ROAD, "unrelated-edge"));
+        aggregate.recordPlacementByLayerPriority(
+            unrelatedDeckPos, "minecraft:stone", "minecraft:stone", RoadSolidLayer.BRIDGE, RoadSolidMaterialPriority.STRUCTURAL);
+
+        com.plot.plugin.road.pipeline.RoadGenerationResultAssembler.reconcileGradeSeparatedOverpassDeckExpectations(
+            aggregate, network, java.util.Map.of(junction.getId(), junctionBlocks));
+
+        assertFalse(aggregate.expectedTunnelCavity.contains(slopingDeckPos),
+            "Sloping grade-separated overpass deck at Y=95 (>= underpassY+3) must reconcile lower tunnel cavity");
+        assertTrue(aggregate.expectedTunnelCavity.contains(tooLowDeckPos),
+            "Too-low overpass deck at Y=93 (< underpassY+3) must NOT be silently reconciled");
+        assertTrue(aggregate.expectedTunnelCavity.contains(unrelatedDeckPos),
+            "Unrelated road bridge deck must NOT be silently reconciled");
     }
 }

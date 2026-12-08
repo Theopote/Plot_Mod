@@ -3,6 +3,7 @@ package com.plot.plugin.road.tunnel;
 import com.plot.api.geometry.Vec2d;
 import com.plot.plugin.road.RoadDimensionUtils;
 import com.plot.plugin.road.RoadTerrainClearanceUtils;
+import com.plot.plugin.road.pipeline.corridor.GradeSeparationBuildContext;
 import com.plot.plugin.road.solid.RoadSolidLayer;
 import com.plot.plugin.road.solid.RoadSolidMaterialPriority;
 import com.plot.plugin.road.solid.RoadSolidModel;
@@ -51,6 +52,29 @@ public final class TunnelRoofGapSealer {
             TerrainSampler terrain,
             String shellMaterialId,
             String terrainRestoreMaterialId) {
+        sealAboveRoofShell(
+            solids, mask, shape, roadY, clearHeight, roadEnvelopeWidth, sideClearance,
+            liningThickness, center, leftNormal, scale, columnResolver, terrain,
+            shellMaterialId, terrainRestoreMaterialId, GradeSeparationBuildContext.NONE);
+    }
+
+    public static void sealAboveRoofShell(
+            RoadSolidModel solids,
+            TunnelCrossSectionMask mask,
+            TunnelShape shape,
+            int roadY,
+            int clearHeight,
+            int roadEnvelopeWidth,
+            int sideClearance,
+            int liningThickness,
+            Vec2d center,
+            Vec2d leftNormal,
+            double scale,
+            RoadTerrainClearanceUtils.BlockColumnResolver columnResolver,
+            TerrainSampler terrain,
+            String shellMaterialId,
+            String terrainRestoreMaterialId,
+            GradeSeparationBuildContext gradeSeparation) {
         if (solids == null || mask == null || center == null || leftNormal == null
                 || columnResolver == null || terrain == null
                 || shellMaterialId == null || shellMaterialId.isBlank()) {
@@ -85,7 +109,7 @@ public final class TunnelRoofGapSealer {
                     continue;
                 }
                 sealColumn(
-                    solids, point, worldX, worldZ, roofTop, terrain, shellMaterialId, restoreId);
+                    solids, point, worldX, worldZ, roofTop, terrain, shellMaterialId, restoreId, gradeSeparation);
             }
         }
     }
@@ -102,6 +126,20 @@ public final class TunnelRoofGapSealer {
             int roofTop,
             TerrainSampler terrain,
             String terrainRestoreMaterialId) {
+        stabilizeGravityColumn(
+            solids, planPoint, worldX, worldZ, roofTop, terrain, terrainRestoreMaterialId,
+            GradeSeparationBuildContext.NONE);
+    }
+
+    public static void stabilizeGravityColumn(
+            RoadSolidModel solids,
+            Vec2d planPoint,
+            int worldX,
+            int worldZ,
+            int roofTop,
+            TerrainSampler terrain,
+            String terrainRestoreMaterialId,
+            GradeSeparationBuildContext gradeSeparation) {
         if (solids == null || planPoint == null || terrain == null || roofTop == Integer.MIN_VALUE) {
             return;
         }
@@ -109,7 +147,9 @@ public final class TunnelRoofGapSealer {
             ? terrainRestoreMaterialId
             : DEFAULT_TERRAIN_RESTORE;
         // Gravity-only: do not invent shell fill for columns without a designed roof stamp.
-        sealColumn(solids, planPoint, worldX, worldZ, roofTop, terrain, null, restoreId);
+        sealColumn(
+            solids, planPoint, worldX, worldZ, roofTop, terrain, null, restoreId,
+            gradeSeparation != null ? gradeSeparation : GradeSeparationBuildContext.NONE);
     }
 
     private static void sealColumn(
@@ -120,13 +160,18 @@ public final class TunnelRoofGapSealer {
             int roofTop,
             TerrainSampler terrain,
             String shellMaterialId,
-            String restoreId) {
+            String restoreId,
+            GradeSeparationBuildContext gradeSeparation) {
         if (!terrain.isChunkLoaded(worldX, worldZ)) {
             return;
         }
         int surfaceY = terrain.sampleSurfaceY(point);
         // 硬上限：自然工程地表及其上方不得补衬砌/补强（浅覆土洞口禁止凭空抬到 roofTop+1）。
         int maxAuthorizedY = surfaceY - 1;
+        Integer deckCap = gradeSeparation != null ? gradeSeparation.maxOpenClearTopY(point) : null;
+        if (deckCap != null) {
+            maxAuthorizedY = Math.min(maxAuthorizedY, deckCap);
+        }
         if (maxAuthorizedY < roofTop) {
             return;
         }

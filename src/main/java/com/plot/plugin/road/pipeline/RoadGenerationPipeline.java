@@ -105,7 +105,8 @@ public final class RoadGenerationPipeline {
                 public int worldZ(com.plot.api.geometry.Vec2d planPoint) {
                     return host.canvasToBlockPos(planPoint).getZ();
                 }
-            });
+            },
+            ctx.request().gradeSeparation());
     }
 
     public RoadGenerationResult execute(
@@ -204,7 +205,8 @@ public final class RoadGenerationPipeline {
                         return host.canvasToBlockPos(planPoint).getZ();
                     }
                 },
-                ctx.metrics());
+                ctx.metrics(),
+                ctx.request().gradeSeparation());
             stageStarted = stage("tunnel-clearance", stageStarted, edgeId);
             RoadCorridorSolidEmitter.emit(
                 ctx.solids(),
@@ -230,7 +232,8 @@ public final class RoadGenerationPipeline {
             RoadFurnitureGenerator.generate(ctx, host);
             RoadStationFacilityGenerator.generate(ctx, host);
             generateTunnelStructures(ctx, host);
-            TunnelPortalBackfillPass.apply(ctx.solids(), plan, ctx.terrain(), planHost);
+            TunnelPortalBackfillPass.apply(
+                ctx.solids(), plan, ctx.terrain(), planHost, ctx.request().gradeSeparation());
             stageStarted = stage("structures", stageStarted, edgeId);
             RoadGenerationResult result = RoadVoxelRasterizerPass.rasterize(ctx, host);
             stageStarted = stage("rasterize", stageStarted, edgeId);

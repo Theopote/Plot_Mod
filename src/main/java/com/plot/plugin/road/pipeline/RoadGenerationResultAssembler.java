@@ -107,6 +107,7 @@ public final class RoadGenerationResultAssembler {
         RoadEdgeStageProfiler.record("agg_05_clear_intruding_fill", tSeam);
         cancel.throwIfCancelled();
         com.plot.plugin.road.pipeline.corridor.UnderpassPavementSealPass.apply(aggregate);
+        reconcileGradeSeparatedOverpassDeckExpectations(aggregate, network, junctionResults);
         long tSeal = System.nanoTime();
         RoadEdgeStageProfiler.record("agg_06_underpass_seal", tClear);
         cancel.throwIfCancelled();
@@ -452,5 +453,158 @@ public final class RoadGenerationResultAssembler {
             }
         }
         return false;
+    }
+
+    /**
+     * 立交交叉区斜坡上跨桥面/承重底板（BRIDGE/ROAD/MARKING）在保证下穿至少保留 2 格可通行净高
+     * （{@code y >= underpassY + 3}）的前提下，若因纵坡略低于节点标高而压到下穿隧道的洞腔或顶衬期望，
+     * 撤销该格的下穿隧道期望，避免终态验收把合法斜坡桥面板误报为 unclearedCavity / missingLining。
+     * <p>
+     * 严格约束：
+     * <ul>
+     *   <li>仅作用于显式或自动判定的立交节点（{@code isGradeSeparated || isStackGradeSeparated}）</li>
+     *   <li>仅当该格全部隧道期望归属均来自本立交下穿边，且胜出方块属于本立交上跨边结构面层或其桥底承重层</li>
+     *   <li>过低桥面（{@code y < underpassY + 3}）与非立交无关道路碰撞一律不放行</li>
+     * </ul>
+     */
+    public static void reconcileGradeSeparatedOverpassDeckExpectations(
+            RoadGenerationResult aggregate,
+            RoadNetwork network,
+            Map<String, JunctionBlocks> junctionResults) {
+        if (aggregate == null || network == null || junctionResults == null || junctionResults.isEmpty()) {
+            return;
+        }
+        if ((aggregate.expectedTunnelCavity == null || aggregate.expectedTunnelCavity.isEmpty())
+                && (aggregate.expectedTunnelLining == null || aggregate.expectedTunnelLining.isEmpty())) {
+            return;
+        }
+        for (Map.Entry<String, JunctionBlocks> entry : junctionResults.entrySet()) {
+            RoadNode node = network.getNode(entry.getKey());
+            JunctionBlocks junction = entry.getValue();
+            if (node == null || junction == null || junction.validationManifest() == null) {
+                continue;
+            }
+            if (!node.isGradeSeparated() && !node.isStackGradeSeparated()) {
+                continue;
+            }
+            String resolvedElevated = junction.resolvedElevatedRoadId() != null
+                    && !junction.resolvedElevatedRoadId().isBlank()
+                ? junction.resolvedElevatedRoadId()
+                : node.getElevatedRoadId();
+            if (node.isGradeSeparated() && (resolvedElevated == null || resolvedElevated.isBlank())) {
+                continue;
+            }
+            java.util.Set<String> lowerEdgeIds = new java.util.HashSet<>();
+            java.util.Set<String> upperEdgeIds = new java.util.HashSet<>();
+            for (String edgeId : node.getConnectedEdgeIds()) {
+                RoadEdge edge = network.getEdge(edgeId);
+                if (edge == null) {
+                    continue;
+                }
+                if (isElevatedJunctionEdge(node, edge, resolvedElevated)) {
+                    upperEdgeIds.add(edgeId);
+                } else {
+                    lowerEdgeIds.add(edgeId);
+                }
+            }
+            if (lowerEdgeIds.isEmpty() || upperEdgeIds.isEmpty()) {
+                continue;
+            }
+            int minDeckReconcileY = junction.validationManifest().junctionY() + 3;
+            reconcileOverpassDeckSet(
+                aggregate, aggregate.expectedTunnelCavity, aggregate.expectedTunnelCavityOwners,
+                lowerEdgeIds, upperEdgeIds, resolvedElevated, minDeckReconcileY);
+            reconcileOverpassDeckSet(
+                aggregate, aggregate.expectedTunnelLining, aggregate.expectedTunnelLiningOwners,
+                lowerEdgeIds, upperEdgeIds, resolvedElevated, minDeckReconcileY);
+        }
+    }
+
+    private static void reconcileOverpassDeckSet(
+            RoadGenerationResult aggregate,
+            java.util.Set<net.minecraft.util.math.BlockPos> expectationSet,
+            Map<net.minecraft.util.math.BlockPos, java.util.Set<String>> ownersMap,
+            java.util.Set<String> lowerEdgeIds,
+            java.util.Set<String> upperEdgeIds,
+            String elevatedRoadId,
+            int minDeckReconcileY) {
+        if (expectationSet == null || expectationSet.isEmpty()) {
+            return;
+        }
+        java.util.List<net.minecraft.util.math.BlockPos> toRevoke = null;
+        for (net.minecraft.util.math.BlockPos pos : expectationSet) {
+            if (pos == null || pos.getY() < minDeckReconcileY) {
+                continue;
+            }
+            java.util.Set<String> owners = ownersMap != null ? ownersMap.get(pos) : null;
+            if (owners == null || owners.isEmpty() || !lowerEdgeIds.containsAll(owners)) {
+                continue;
+            }
+            if (!isWinningGradeSeparatedOverpassBlock(aggregate, pos, upperEdgeIds, elevatedRoadId)) {
+                continue;
+            }
+            if (toRevoke == null) {
+                toRevoke = new java.util.ArrayList<>();
+            }
+            toRevoke.add(pos);
+        }
+        if (toRevoke != null) {
+            for (net.minecraft.util.math.BlockPos pos : toRevoke) {
+                expectationSet.remove(pos);
+                if (ownersMap != null) {
+                    ownersMap.remove(pos);
+                }
+            }
+        }
+    }
+
+    private static boolean isWinningGradeSeparatedOverpassBlock(
+            RoadGenerationResult aggregate,
+            net.minecraft.util.math.BlockPos pos,
+            java.util.Set<String> upperEdgeIds,
+            String elevatedRoadId) {
+        var record = aggregate.placementRecords.get(pos);
+        if (record == null || record.newBlockId == null || "minecraft:air".equals(record.newBlockId)) {
+            return false;
+        }
+        var layer = aggregate.placementLayers.get(pos);
+        if (layer == null) {
+            return false;
+        }
+        // 1) 上跨边结构路面 / 标线
+        var surfaceAt = aggregate.expectedRoadSurfaces.get(pos);
+        if (surfaceAt != null && isOwnedByUpperRoad(surfaceAt.roadId(), upperEdgeIds, elevatedRoadId)
+                && (layer == com.plot.plugin.road.solid.RoadSolidLayer.ROAD
+                    || layer == com.plot.plugin.road.solid.RoadSolidLayer.SIDEWALK
+                    || layer == com.plot.plugin.road.solid.RoadSolidLayer.SHOULDER
+                    || layer == com.plot.plugin.road.solid.RoadSolidLayer.BIKE_LANE
+                    || layer == com.plot.plugin.road.solid.RoadSolidLayer.MEDIAN
+                    || layer == com.plot.plugin.road.solid.RoadSolidLayer.MARKING
+                    || layer == com.plot.plugin.road.solid.RoadSolidLayer.BRIDGE)) {
+            return true;
+        }
+        // 2) 上跨边桥面板承重层（BRIDGE 正上方 1~2 格为上跨边结构路面）
+        if (layer == com.plot.plugin.road.solid.RoadSolidLayer.BRIDGE) {
+            for (int dy = 1; dy <= 2; dy++) {
+                var aboveSurface = aggregate.expectedRoadSurfaces.get(pos.up(dy));
+                if (aboveSurface != null
+                        && aboveSurface.isStructuralSurface()
+                        && isOwnedByUpperRoad(aboveSurface.roadId(), upperEdgeIds, elevatedRoadId)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean isOwnedByUpperRoad(
+            String ownerId,
+            java.util.Set<String> upperEdgeIds,
+            String elevatedRoadId) {
+        if (ownerId == null || ownerId.isBlank()) {
+            return false;
+        }
+        return upperEdgeIds.contains(ownerId)
+            || (elevatedRoadId != null && elevatedRoadId.equals(ownerId));
     }
 }

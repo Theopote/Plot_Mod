@@ -382,7 +382,8 @@ public final class RoadCorridorClearancePass {
         }
         int shellPlaced = 0;
         int surfaceY = terrain.sampleSurfaceY(cell.planPoint());
-        for (int y = designY; y <= columnRoof; y++) {
+        int liningTop = deckCap != null ? Math.min(columnRoof, deckCap) : columnRoof;
+        for (int y = designY; y <= liningTop; y++) {
             if (mask.kindAt(lateral, y) != TunnelCrossSectionMask.CellKind.LINING) {
                 continue;
             }
@@ -410,7 +411,8 @@ public final class RoadCorridorClearancePass {
             key.worldZ(),
             columnRoof,
             terrain,
-            "minecraft:stone");
+            "minecraft:stone",
+            gradeSeparation);
         int cleared = 0;
         for (int y = designY + 1; y <= topY; y++) {
             if (mask.kindAt(lateral, y) != TunnelCrossSectionMask.CellKind.AIR) {

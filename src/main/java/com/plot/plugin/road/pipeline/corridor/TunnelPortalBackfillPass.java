@@ -20,14 +20,27 @@ public final class TunnelPortalBackfillPass {
             RoadCorridorPlan plan,
             TerrainSampler terrain,
             RoadCorridorPlanBuilder.PlanHost host) {
+        apply(solids, plan, terrain, host, GradeSeparationBuildContext.NONE);
+    }
+
+    public static void apply(
+            com.plot.plugin.road.solid.RoadSolidModel solids,
+            RoadCorridorPlan plan,
+            TerrainSampler terrain,
+            RoadCorridorPlanBuilder.PlanHost host,
+            GradeSeparationBuildContext gradeSeparation) {
         if (solids == null || plan == null || terrain == null || host == null) {
             return;
         }
+        GradeSeparationBuildContext resolvedGradeSeparation =
+            gradeSeparation != null ? gradeSeparation : GradeSeparationBuildContext.NONE;
         var tunnelStyle = host.tunnelStyle();
         String liningMaterialId = host.resolveBlockId(tunnelStyle.liningMaterial());
         int transitionBand = RoadCorridorWidth.PORTAL_TRANSITION_CLEAR_BAND_BLOCKS;
         for (PortalBackfillSite site : plan.portalBackfillSites()) {
-            sealPortalSite(solids, plan, site, terrain, host, tunnelStyle, liningMaterialId, transitionBand);
+            sealPortalSite(
+                solids, plan, site, terrain, host, tunnelStyle, liningMaterialId, transitionBand,
+                resolvedGradeSeparation);
         }
     }
 
@@ -39,7 +52,8 @@ public final class TunnelPortalBackfillPass {
             RoadCorridorPlanBuilder.PlanHost host,
             com.plot.plugin.road.tunnel.ResolvedTunnelStyle tunnelStyle,
             String liningMaterialId,
-            int transitionBand) {
+            int transitionBand,
+            GradeSeparationBuildContext gradeSeparation) {
         int envelopeWidth = Math.max(1, site.envelopeWidthBlocks());
         double scale = site.unitsPerBlock() > 1e-9 ? site.unitsPerBlock() : 1.0;
         Vec2d leftNormal = site.leftNormal().lengthSquared() > 1e-12
@@ -86,7 +100,8 @@ public final class TunnelPortalBackfillPass {
                 columnResolver,
                 terrain,
                 liningMaterialId,
-                "minecraft:stone");
+                "minecraft:stone",
+                gradeSeparation);
         }
     }
 

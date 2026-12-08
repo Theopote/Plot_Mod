@@ -49,11 +49,34 @@ public final class TunnelInteriorClearancePass {
             RoadCorridorPlanBuilder.PlanHost host,
             RoadTerrainClearanceUtils.BlockColumnResolver columnResolver,
             RoadEdgeBuildMetrics metrics) {
+        apply(
+            solids, segments, heightInfos, constructionTypes, crossSections, designElevation,
+            buildProfile, terrain, unitsPerBlock, tunnelStyle, host, columnResolver, metrics,
+            GradeSeparationBuildContext.NONE);
+    }
+
+    public static void apply(
+            RoadSolidModel solids,
+            List<PathSegment> segments,
+            List<SegmentHeightInfo> heightInfos,
+            List<RoadConstructionType> constructionTypes,
+            CrossSectionBuildContext crossSections,
+            DesignElevationSource designElevation,
+            BuildHeightProfile buildProfile,
+            TerrainSampler terrain,
+            double unitsPerBlock,
+            ResolvedTunnelStyle tunnelStyle,
+            RoadCorridorPlanBuilder.PlanHost host,
+            RoadTerrainClearanceUtils.BlockColumnResolver columnResolver,
+            RoadEdgeBuildMetrics metrics,
+            GradeSeparationBuildContext gradeSeparation) {
         if (solids == null || segments == null || heightInfos == null || constructionTypes == null
                 || crossSections == null || terrain == null || tunnelStyle == null
                 || host == null || columnResolver == null) {
             return;
         }
+        GradeSeparationBuildContext resolvedGradeSeparation =
+            gradeSeparation != null ? gradeSeparation : GradeSeparationBuildContext.NONE;
         double scale = unitsPerBlock > EPSILON ? unitsPerBlock : 1.0;
         boolean chainForward = crossSections.samplingOriented().forward();
         double geometryLocalBase = 0.0;
@@ -84,7 +107,7 @@ public final class TunnelInteriorClearancePass {
                 cleared += clearAcuteCornerSector(
                     solids, tunnelStyle, previous, segment, chainForward,
                     geometryLocalBase, info, crossSections, designElevation, buildProfile,
-                    terrain, columnResolver, scale, portalFrame);
+                    terrain, columnResolver, scale, portalFrame, resolvedGradeSeparation);
             }
             int samples = Math.max(2, (int) Math.ceil(segment.distance / scale
                 * (diagonal || acuteIncoming || acuteOutgoing ? 3 : 1)));
@@ -127,7 +150,8 @@ public final class TunnelInteriorClearancePass {
                     terrain,
                     columnResolver,
                     scale,
-                    portalFrame);
+                    portalFrame,
+                    resolvedGradeSeparation);
             }
             geometryLocalBase += segment.distance;
         }
@@ -150,7 +174,8 @@ public final class TunnelInteriorClearancePass {
             TerrainSampler terrain,
             RoadTerrainClearanceUtils.BlockColumnResolver columnResolver,
             double scale,
-            boolean portalFrame) {
+            boolean portalFrame,
+            GradeSeparationBuildContext gradeSeparation) {
         Vec2d center = outgoing.start;
         Vec2d fromNormal = PathSegmentGeometry.chainLeftNormal(incoming, chainForward);
         Vec2d toNormal = PathSegmentGeometry.chainLeftNormal(outgoing, chainForward);
@@ -180,7 +205,8 @@ public final class TunnelInteriorClearancePass {
                 terrain,
                 columnResolver,
                 scale,
-                portalFrame));
+                portalFrame,
+                gradeSeparation));
         return cleared[0];
     }
 
@@ -194,7 +220,8 @@ public final class TunnelInteriorClearancePass {
             TerrainSampler terrain,
             RoadTerrainClearanceUtils.BlockColumnResolver columnResolver,
             double scale,
-            boolean portalFrame) {
+            boolean portalFrame,
+            GradeSeparationBuildContext gradeSeparation) {
         int lining = portalFrame
             ? Math.min(TunnelStyle.MAX_LINING_THICKNESS, tunnelStyle.liningThickness() + 1)
             : tunnelStyle.liningThickness();
@@ -235,6 +262,10 @@ public final class TunnelInteriorClearancePass {
             if (y >= terrain.sampleSurfaceY(point)) {
                 return;
             }
+            Integer deckCap = gradeSeparation != null ? gradeSeparation.maxOpenClearTopY(point) : null;
+            if (deckCap != null && y > deckCap) {
+                return;
+            }
             solids.add(
                 point,
                 y,
@@ -259,7 +290,8 @@ public final class TunnelInteriorClearancePass {
             columnResolver,
             terrain,
             liningMaterialId,
-            "minecraft:stone");
+            "minecraft:stone",
+            gradeSeparation);
         // Phase C — excavate cavity only.
         mask.forEach((lateral, y, kind) -> {
             if (kind != TunnelCrossSectionMask.CellKind.AIR) {
@@ -272,6 +304,10 @@ public final class TunnelInteriorClearancePass {
                 return;
             }
             if (!RoadCorridorClearancePass.hasObstruction(terrain, worldX, y, worldZ)) {
+                return;
+            }
+            Integer deckCap = gradeSeparation != null ? gradeSeparation.maxOpenClearTopY(point) : null;
+            if (deckCap != null && y > deckCap) {
                 return;
             }
             solids.add(
