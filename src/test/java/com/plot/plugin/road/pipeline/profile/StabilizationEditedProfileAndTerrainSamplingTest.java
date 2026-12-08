@@ -124,4 +124,33 @@ class StabilizationEditedProfileAndTerrainSamplingTest {
         assertTrue(midGround <= 79.0 && midGround >= 75.0,
             "cross-section ground should damp isolated centerline spike (expected ~77, got " + midGround + ")");
     }
+
+    @Test
+    void fractionalStationJunctionNodeElevationMatchesExactVerticalAlignmentQuantization() {
+        RoadNetwork network = new RoadNetwork();
+        Road road = network.createRoad("sloped_edited");
+        RoadNode n0 = network.createNode(new Vec2d(0.0, 0.0));
+        RoadNode nMid = network.createNode(new Vec2d(4.8, 0.0));
+        RoadNode n1 = network.createNode(new Vec2d(20.0, 0.0));
+        var edge0 = network.createEdge(n0.getId(), nMid.getId(), List.of(new Vec2d(0.0, 0.0), new Vec2d(4.8, 0.0)), road.getId());
+        var edge1 = network.createEdge(nMid.getId(), n1.getId(), List.of(new Vec2d(4.8, 0.0), new Vec2d(20.0, 0.0)), road.getId());
+
+        // 10% 坡度，起算 70.05：在 floor(4.8)=4.0 处为 70.45 (->70)，在精确桩号 4.8 处为 70.53 (->71)
+        RoadVerticalAlignment edited = new RoadVerticalAlignment();
+        edited.addPvi(new PointOfVerticalIntersection(0.0, 70.05, 0.0));
+        edited.addPvi(new PointOfVerticalIntersection(20.0, 72.05, 0.0));
+        road.setVerticalAlignment(edited);
+        assertTrue(ResolvedProfileAuthority.markEditedProfileConfirmed(network, road));
+
+        int expectedAtMid = com.plot.core.geometry.VoxelElevationDiscretizer.quantizeContinuous(
+            com.plot.plugin.road.vertical.VerticalAlignmentGeometry.elevationAt(road.getVerticalAlignment(), 4.8)
+                .orElseThrow());
+        assertEquals(71, expectedAtMid);
+        assertEquals(expectedAtMid,
+            VerticalAlignmentEndpointHeight.atNode(network, edge0, nMid).orElseThrow(),
+            "edge0 end node height must match exact chainage quantization (not floored VoxelVerticalProfile)");
+        assertEquals(expectedAtMid,
+            VerticalAlignmentEndpointHeight.atNode(network, edge1, nMid).orElseThrow(),
+            "edge1 start node height must match exact chainage quantization");
+    }
 }

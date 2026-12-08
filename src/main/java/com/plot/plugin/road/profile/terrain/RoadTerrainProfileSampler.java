@@ -14,7 +14,6 @@ import com.plot.plugin.road.terrain.RoadCorridorTerrainPrefetch;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.TreeSet;
 
@@ -147,13 +146,6 @@ public final class RoadTerrainProfileSampler {
             points.add(RoadPlanGeometry.pointAtStation(network, road, station).orElse(null));
         }
         return java.util.Collections.unmodifiableList(points);
-    }
-
-    /**
-     * 仅按中心线单点采样（兼容旧调用/无横断面上下文）。
-     */
-    public static SampleColumn sampleColumn(TerrainSampler terrain, Vec2d point) {
-        return sampleColumn(terrain, point, null, 0.0);
     }
 
     /**

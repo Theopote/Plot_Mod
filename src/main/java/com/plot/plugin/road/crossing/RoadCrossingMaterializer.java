@@ -592,15 +592,6 @@ public final class RoadCrossingMaterializer {
         return -1;
     }
 
-    private static boolean isNearEdgeEndpoint(RoadEdge edge, Vec2d point) {
-        List<Vec2d> points = edge.getCenterlinePoints();
-        if (points.isEmpty()) {
-            return true;
-        }
-        return RoadGeometryUtils.pointsNear(points.getFirst(), point, NODE_TOLERANCE)
-            || RoadGeometryUtils.pointsNear(points.getLast(), point, NODE_TOLERANCE);
-    }
-
     private static CrossingMaterializeStatus connectEdgeEndpointToNode(
             RoadNetwork network,
             RoadEdge edge,

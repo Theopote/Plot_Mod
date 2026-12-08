@@ -47,10 +47,16 @@ public final class VerticalAlignmentEndpointHeight {
             : road.getMaxSlope() != null ? road.getMaxSlope() : 10.0;
         var alignment = RoadVerticalAlignmentResolver.resolve(network, road, grade);
         if (!VerticalAlignmentGeometry.isEvaluable(alignment)) return OptionalInt.empty();
+        double chainage = station.getAsDouble();
+        var exact = VerticalAlignmentGeometry.elevationAt(alignment, chainage);
+        if (exact.isPresent()) {
+            return OptionalInt.of(
+                com.plot.core.geometry.VoxelElevationDiscretizer.quantizeContinuous(exact.getAsDouble()));
+        }
         DesignElevationSource source = new DesignElevationSource(
             alignment,
             RoadStationing.orientedSegment(network, road, edge.getId()).orElseThrow(),
             edge.getLength());
-        return OptionalInt.of(source.elevationAtChainage(station.getAsDouble()));
+        return OptionalInt.of(source.elevationAtChainage(chainage));
     }
 }
