@@ -806,11 +806,22 @@ public final class TunnelJunctionShellPass {
         if (!carrier.tunnelBlocks.contains(pos)) {
             carrier.tunnelBlocks.add(pos);
         }
-        // 写入 VoxelRole 合法衬砌期望，供 ConnectivityPass 保护，禁止后续连通清障删掉新顶衬/侧墙。
+        // 写入 VoxelRole 合法衬砌期望，供 ConnectivityPass 保护，禁止后续连通清障删掉新顶衬/侧墙；
+        // 同时清理其他 peer 边在同一位置残留的非洞腔旧空气（如边坡开挖空气），避免合并时把壳层衬砌覆盖成空气导致 missingLining；
+        // 若 peer 在此位置已有计划洞腔（expectedTunnelCavity），则保留该洞腔以确保隧道中线通行。
+        BlockPos immutablePos = pos.toImmutable();
         for (RoadGenerationResult peer : carriers) {
-            if (peer != null) {
-                peer.recordExpectedTunnelLining(pos);
+            if (peer == null) {
+                continue;
             }
+            if (peer != carrier
+                    && (peer.expectedTunnelCavity == null || !peer.expectedTunnelCavity.contains(immutablePos))) {
+                var peerRecord = peer.placementRecords.get(immutablePos);
+                if (peerRecord != null && "minecraft:air".equals(peerRecord.newBlockId)) {
+                    peer.clearPlacement(immutablePos);
+                }
+            }
+            peer.recordExpectedTunnelLining(immutablePos);
         }
     }
 

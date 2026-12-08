@@ -148,4 +148,56 @@ class StabilizationJunctionTunnelAndSidewalkTest {
         assertEquals(1, blockedReport.disconnectedTunnelComponents(),
             "Real solid wall blocking passage between portals must still fail with disconnectedTunnel=1");
     }
+
+    @Test
+    void authorizedLiningSurvivesSlopeAirRegardlessOfMergeOrderAndYieldsToConnectedOpenHeadroom() {
+        BlockPos liningPos = new BlockPos(20, 74, 20);
+
+        // 1) 反向合并顺序：先合并 SLOPE_EXCAVATION 空气边，再合并授权隧道衬砌边 -> 衬砌必须保留，不得报 missingLining
+        RoadGenerationResult slopeEdge = new RoadGenerationResult(0.0);
+        slopeEdge.edgeId = "edge-slope";
+        slopeEdge.recordPlacementByLayerPriority(
+            liningPos, "minecraft:stone", "minecraft:air",
+            RoadSolidLayer.TUNNEL, RoadSolidMaterialPriority.AIR, ClearancePurpose.SLOPE_EXCAVATION);
+
+        RoadGenerationResult tunnelEdge = new RoadGenerationResult(0.0);
+        tunnelEdge.edgeId = "edge-tunnel";
+        tunnelEdge.recordPlacementOverride(liningPos, "minecraft:stone", "minecraft:stone_bricks");
+        tunnelEdge.placementLayers.put(liningPos, RoadSolidLayer.TUNNEL);
+        tunnelEdge.placementMaterialPriorities.put(liningPos, RoadSolidMaterialPriority.STRUCTURAL);
+        tunnelEdge.recordExpectedTunnelLining(liningPos);
+
+        RoadGenerationResult aggregateSlopeFirst = new RoadGenerationResult(0.0);
+        aggregateSlopeFirst.mergeFrom(slopeEdge);
+        aggregateSlopeFirst.mergeFrom(tunnelEdge);
+        assertEquals("minecraft:stone_bricks", aggregateSlopeFirst.placementRecords.get(liningPos).newBlockId);
+        assertEquals(0, TunnelFinalVoxelValidator.countMissingTunnelLiningExact(aggregateSlopeFirst),
+            "Authorized tunnel lining must override prior SLOPE_EXCAVATION air without missingLining");
+
+        // 2) 同路口连通开敞边的 ROAD_HEADROOM 净空切开相邻隧道衬砌 -> 同步注销期望，不得误报 missingLining
+        RoadGenerationResult openApproach = new RoadGenerationResult(0.0);
+        openApproach.edgeId = "edge-open";
+        openApproach.openRoadClearanceTops.put(new BlockPos(20, 70, 20), 75);
+        openApproach.recordPlacementByLayerPriority(
+            liningPos, "minecraft:stone", "minecraft:air",
+            RoadSolidLayer.TUNNEL, RoadSolidMaterialPriority.CLEARANCE, ClearancePurpose.ROAD_HEADROOM);
+
+        RoadGenerationResult aggregateConnected = new RoadGenerationResult(0.0);
+        aggregateConnected.sameTopologyScope = (pos, a, b) ->
+            ("edge-open".equals(a) && "edge-tunnel".equals(b))
+                || ("edge-tunnel".equals(a) && "edge-open".equals(b));
+        aggregateConnected.mergeFrom(tunnelEdge);
+        aggregateConnected.mergeFrom(openApproach);
+        assertEquals("minecraft:air", aggregateConnected.placementRecords.get(liningPos).newBlockId);
+        assertEquals(0, TunnelFinalVoxelValidator.countMissingTunnelLiningExact(aggregateConnected),
+            "Same-scope open-road headroom clearing portal/junction lining must revoke lining expectation");
+
+        // 3) 非同路口独立道路的 ROAD_HEADROOM 空气打穿他路衬砌 -> 仍须严格检出 missingLining=1
+        RoadGenerationResult aggregateUnrelated = new RoadGenerationResult(0.0);
+        aggregateUnrelated.sameTopologyScope = (pos, a, b) -> false;
+        aggregateUnrelated.mergeFrom(tunnelEdge);
+        aggregateUnrelated.mergeFrom(openApproach);
+        assertEquals(1, TunnelFinalVoxelValidator.countMissingTunnelLiningExact(aggregateUnrelated),
+            "Unrelated road headroom must NOT silently revoke independent tunnel lining expectation");
+    }
 }

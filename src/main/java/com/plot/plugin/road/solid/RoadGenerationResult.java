@@ -980,12 +980,22 @@ public class RoadGenerationResult {
         }
         BlockPos key = pos.toImmutable();
         // Construction cannot create or revoke tunnel design. Only a previously
-        // planned cavity may supersede lining at this location.
-        if (purpose == ClearancePurpose.SLOPE_EXCAVATION || !expectedTunnelCavity.contains(key)) {
+        // planned cavity — or an authorized open-road vehicle headroom shaft in the
+        // same at-grade scope — may supersede lining at this location.
+        if (purpose == ClearancePurpose.SLOPE_EXCAVATION) {
+            return;
+        }
+        boolean plannedCavity = expectedTunnelCavity.contains(key);
+        boolean plannedOpenHeadroom = purpose == ClearancePurpose.ROAD_HEADROOM
+            && isWithinOpenRoadHeadroom(key);
+        if (!plannedCavity && !plannedOpenHeadroom) {
             return;
         }
         if (clearanceOwnerId != null && !clearanceOwnerId.isBlank()) {
             revokeTunnelExpectationIfAuthorized(key, clearanceOwnerId, null, false);
+            return;
+        }
+        if (!plannedCavity) {
             return;
         }
         var cavityOwners = expectedTunnelCavityOwners.get(key);
@@ -998,6 +1008,24 @@ public class RoadGenerationResult {
         for (String owner : java.util.List.copyOf(cavityOwners)) {
             revokeTunnelExpectationIfAuthorized(key, owner, null, false);
         }
+    }
+
+    private boolean isWithinOpenRoadHeadroom(BlockPos key) {
+        if (key == null || openRoadClearanceTops.isEmpty()) {
+            return false;
+        }
+        int x = key.getX();
+        int z = key.getZ();
+        int targetY = key.getY();
+        BlockPos.Mutable probe = new BlockPos.Mutable();
+        for (int dy = 1; dy <= 16; dy++) {
+            probe.set(x, targetY - dy, z);
+            Integer topY = openRoadClearanceTops.get(probe);
+            if (topY != null && topY >= targetY) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -1297,15 +1325,24 @@ public class RoadGenerationResult {
                     && expectedTunnelLining != null
                     && expectedTunnelLining.contains(pos)
                     && !"minecraft:air".equals(existing.newBlockId);
-            // 合法壳层顶衬/侧墙：禁止被边坡开挖空气抹掉。
+            boolean incomingAuthorizedLining = incoming != null && !incomingAir
+                    && incomingLayer == RoadSolidLayer.TUNNEL
+                    && source.expectedTunnelLining != null
+                    && source.expectedTunnelLining.contains(pos);
+            // 合法壳层顶衬/侧墙：禁止被边坡开挖空气抹掉（双合并顺序对称）。
             // 覆土保护主路径是清障 cap（Phase 1）；洞腔/立交/行车净空仍可打开误入行驶包络的衬砌。
+            boolean replaceWithAuthorizedLining = existing != null
+                    && "minecraft:air".equals(existing.newBlockId)
+                    && incomingAuthorizedLining
+                    && existingPurpose == ClearancePurpose.SLOPE_EXCAVATION;
             boolean authorizedLiningBlocksClearance = existingAuthorizedLining
                     && incomingPurpose == ClearancePurpose.SLOPE_EXCAVATION;
             boolean replaceWithClearance = existing != null && incomingAir && !existingSurface
                     && !existingDeckSupport
                     && !authorizedLiningBlocksClearance
                     && (!existingRetaining || !isSlopeExcavationAir(incomingPurpose));
-            if (replaceWithSurface || replaceWithDeckSupport || replaceWithRetaining || replaceWithClearance) {
+            if (replaceWithSurface || replaceWithDeckSupport || replaceWithRetaining
+                    || replaceWithAuthorizedLining || replaceWithClearance) {
                 if (incoming != null) {
                     recordPlacementOverride(pos, incoming.previousBlockId, incoming.newBlockId);
                 }
