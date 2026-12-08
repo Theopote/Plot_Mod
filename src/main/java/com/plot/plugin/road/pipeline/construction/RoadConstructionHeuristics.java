@@ -5,6 +5,7 @@ import com.plot.plugin.road.RoadConstructionEvaluator;
 import com.plot.plugin.road.RoadParameterLimits;
 import com.plot.plugin.road.model.Road;
 import com.plot.plugin.road.terrain.RoadTerrainStyle;
+import com.plot.plugin.road.vertical.ProfileSource;
 
 /**
  * Internal construction heuristics keyed by {@link RoadTerrainStyle}.
@@ -67,6 +68,9 @@ public final class RoadConstructionHeuristics {
 
     /**
      * 单路解析：道路覆盖 → 配置覆盖 → 该路有效地形风格表。
+     * <p>
+     * 使用编辑曲线（{@link ProfileSource#EDITED}）且无显式阈值覆盖时，按 {@link RoadTerrainStyle#SMOOTH}
+     * 放宽架桥阈值（≤2 格），避免贴合/均衡风格的高阈值强行把编辑曲线压成高填方。
      */
     public static int bridgeThreshold(Road road, RoadSystemConfig config) {
         if (road != null && road.getBridgeThreshold() != null) {
@@ -75,7 +79,11 @@ public final class RoadConstructionHeuristics {
         if (config != null && config.getBridgeThreshold() != null) {
             return RoadParameterLimits.clampBridgeThreshold(config.getBridgeThreshold());
         }
-        return bridgeThreshold(RoadTerrainStyle.effective(road, config));
+        int styleThreshold = bridgeThreshold(RoadTerrainStyle.effective(road, config));
+        if (road != null && road.getEffectiveProfileSource() == ProfileSource.EDITED) {
+            return Math.min(styleThreshold, bridgeThreshold(RoadTerrainStyle.BALANCED));
+        }
+        return styleThreshold;
     }
 
     /**
@@ -98,7 +106,11 @@ public final class RoadConstructionHeuristics {
     }
 
     public static int tunnelThreshold(Road road, RoadSystemConfig config) {
-        return tunnelThreshold(RoadTerrainStyle.effective(road, config));
+        int styleThreshold = tunnelThreshold(RoadTerrainStyle.effective(road, config));
+        if (road != null && road.getEffectiveProfileSource() == ProfileSource.EDITED) {
+            return Math.min(styleThreshold, tunnelThreshold(RoadTerrainStyle.BALANCED));
+        }
+        return styleThreshold;
     }
 
     public static RoadConstructionEvaluator.RoadConstructionScoreConfig constructionConfig(

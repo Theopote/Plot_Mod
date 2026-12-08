@@ -986,7 +986,8 @@ public class RoadGenerationResult {
             return;
         }
         boolean plannedCavity = expectedTunnelCavity.contains(key);
-        boolean plannedOpenHeadroom = purpose == ClearancePurpose.ROAD_HEADROOM
+        boolean plannedOpenHeadroom = (purpose == ClearancePurpose.ROAD_HEADROOM
+                || purpose == ClearancePurpose.GRADE_SEPARATION)
             && isWithinOpenRoadHeadroom(key);
         if (!plannedCavity && !plannedOpenHeadroom) {
             return;
