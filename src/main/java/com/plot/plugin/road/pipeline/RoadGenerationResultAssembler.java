@@ -783,8 +783,9 @@ public final class RoadGenerationResultAssembler {
                     || layer == com.plot.plugin.road.solid.RoadSolidLayer.BRIDGE)) {
             return true;
         }
-        // 2) 上跨边桥面板承重层（BRIDGE 正上方 1~2 格为上跨边结构路面）
-        if (layer == com.plot.plugin.road.solid.RoadSolidLayer.BRIDGE) {
+        // 2) 上跨边桥面板/路基承重层（BRIDGE/SUBGRADE 正上方 1~2 格为上跨边结构路面）
+        if (layer == com.plot.plugin.road.solid.RoadSolidLayer.BRIDGE
+                || layer == com.plot.plugin.road.solid.RoadSolidLayer.SUBGRADE) {
             for (int dy = 1; dy <= 2; dy++) {
                 var aboveSurface = aggregate.expectedRoadSurfaces.get(pos.up(dy));
                 if (aboveSurface != null
