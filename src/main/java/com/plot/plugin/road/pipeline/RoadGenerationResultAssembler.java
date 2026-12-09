@@ -784,10 +784,10 @@ public final class RoadGenerationResultAssembler {
                 }
             }
             if (layer == com.plot.plugin.road.solid.RoadSolidLayer.SUBGRADE) {
-                for (int dy = 1; dy <= 2; dy++) {
-                    for (int dx = -1; dx <= 1; dx++) {
-                        for (int dz = -1; dz <= 1; dz++) {
-                            if (dx == 0 && dz == 0) {
+                for (int dy = 0; dy <= 4; dy++) {
+                    for (int dx = -4; dx <= 4; dx++) {
+                        for (int dz = -4; dz <= 4; dz++) {
+                            if (dx == 0 && dz == 0 && dy >= 1 && dy <= 3) {
                                 continue;
                             }
                             var neighborSurface = aggregate.expectedRoadSurfaces.get(pos.add(dx, dy, dz));
