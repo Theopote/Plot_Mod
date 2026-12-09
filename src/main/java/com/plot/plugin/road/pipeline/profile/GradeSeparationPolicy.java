@@ -122,6 +122,67 @@ public final class GradeSeparationPolicy {
     }
 
     /**
+     * 立交节点上跨道路采用已确认设计纵断面（EDITED/FLAT）时，返回下穿 AUTO 道路
+     * 满足净空所需的最高允许标高 {@code upperDesignedY - ceil(clearance)}；无设计约束时返回 null。
+     */
+    Integer resolveMaxAutoUnderpassHeight(
+            RoadNode node,
+            RoadNetwork network,
+            TerrainSampler terrain,
+            NaturalRoadHeightAtNode naturalRoadHeight) {
+        if (node == null || network == null) {
+            return null;
+        }
+        Integer minUpperDesignedY = null;
+        int clearanceBlocks;
+        if (node.isStackGradeSeparated()) {
+            for (String edgeId : node.getStackUpperEdgeIds()) {
+                RoadEdge upperEdge = network.getEdge(edgeId);
+                if (upperEdge == null) {
+                    continue;
+                }
+                var designed = VerticalAlignmentEndpointHeight.atNode(
+                    network, upperEdge, node, context.roadConfig());
+                if (designed.isPresent()) {
+                    minUpperDesignedY = minUpperDesignedY == null
+                        ? designed.getAsInt()
+                        : Math.min(minUpperDesignedY, designed.getAsInt());
+                }
+            }
+            if (minUpperDesignedY == null) {
+                return null;
+            }
+            clearanceBlocks = (int) Math.ceil(resolveStackCrossingClearance(node, network));
+            return minUpperDesignedY - clearanceBlocks;
+        }
+        if (!node.isGradeSeparated()) {
+            return null;
+        }
+        String elevatedRoadId = resolveElevatedRoadId(node, network, terrain, naturalRoadHeight);
+        if (elevatedRoadId == null || elevatedRoadId.isBlank()) {
+            return null;
+        }
+        for (String edgeId : node.getConnectedEdgeIds()) {
+            RoadEdge connectedEdge = network.getEdge(edgeId);
+            if (connectedEdge == null || !elevatedRoadId.equals(connectedEdge.getRoadId())) {
+                continue;
+            }
+            var designed = VerticalAlignmentEndpointHeight.atNode(
+                network, connectedEdge, node, context.roadConfig());
+            if (designed.isPresent()) {
+                minUpperDesignedY = minUpperDesignedY == null
+                    ? designed.getAsInt()
+                    : Math.min(minUpperDesignedY, designed.getAsInt());
+            }
+        }
+        if (minUpperDesignedY == null) {
+            return null;
+        }
+        clearanceBlocks = (int) Math.ceil(resolveCrossingClearance(node, network, elevatedRoadId));
+        return minUpperDesignedY - clearanceBlocks;
+    }
+
+    /**
      * Endpoint override for profile solving: elevated crossing height or manual node elevation.
      */
     public Integer resolveForcedEndpointHeight(

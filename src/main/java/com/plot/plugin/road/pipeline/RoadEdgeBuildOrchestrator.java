@@ -133,7 +133,8 @@ public final class RoadEdgeBuildOrchestrator {
             if (designAuthority && (!heightCalculation.manualEndpointConstraintFeasible()
                     || !heightCalculation.waterConstraintFeasible())) {
                 String reason = !heightCalculation.manualEndpointConstraintFeasible()
-                    ? "manual endpoint elevation conflict"
+                    ? formatManualEndpointConflict(
+                        startNode, endNode, heightCalculation, networkNodeElevations)
                     : "water elevation constraint conflict";
                 return EdgeGenerationResult.failed(reason);
             }
@@ -354,5 +355,34 @@ public final class RoadEdgeBuildOrchestrator {
         }
         return JunctionEndpointSnapTargets.snapTargetY(
             node, edge, network, networkNodeElevations, heightInfos, start, elevatedResolver);
+    }
+
+    private static String formatManualEndpointConflict(
+            RoadNode startNode,
+            RoadNode endNode,
+            ProfileSolveResult heightCalculation,
+            Map<String, Integer> networkNodeElevations) {
+        StringBuilder sb = new StringBuilder("manual endpoint elevation conflict");
+        List<Integer> build = heightCalculation != null ? heightCalculation.profileBuildHeights() : List.of();
+        if (build != null && !build.isEmpty()) {
+            int startDesignY = build.getFirst();
+            int endDesignY = build.getLast();
+            sb.append(" (startNode=").append(startNode != null ? startNode.getId() : "null")
+                .append(" designY=").append(startDesignY)
+                .append(" netY=").append(startNode != null && networkNodeElevations != null
+                    ? networkNodeElevations.get(startNode.getId()) : null)
+                .append(" manualY=").append(startNode != null ? startNode.getManualElevation() : null)
+                .append(startNode != null && (startNode.isGradeSeparated() || startNode.isStackGradeSeparated())
+                    ? " GS" : "")
+                .append("; endNode=").append(endNode != null ? endNode.getId() : "null")
+                .append(" designY=").append(endDesignY)
+                .append(" netY=").append(endNode != null && networkNodeElevations != null
+                    ? networkNodeElevations.get(endNode.getId()) : null)
+                .append(" manualY=").append(endNode != null ? endNode.getManualElevation() : null)
+                .append(endNode != null && (endNode.isGradeSeparated() || endNode.isStackGradeSeparated())
+                    ? " GS" : "")
+                .append(')');
+        }
+        return sb.toString();
     }
 }

@@ -206,6 +206,36 @@ public final class NetworkNodeElevationResolver {
         java.util.Set<String> designedPinned = new java.util.LinkedHashSet<>(designed.targets().keySet());
         // Conflict nodes stay unresolved — refine must not invent an average for them.
         designedPinned.addAll(hardConflicts);
+        // 立交上跨道路采用 EDITED/FLAT 设计曲线而下穿道路为 AUTO 且无硬锁时，
+        // 将下穿 AUTO 节点标高压至不超过 upperDesignedY - ceil(clearance)，
+        // 避免反推抬高上跨曲线导致 manual endpoint elevation conflict。
+        Map<String, Integer> autoUnderpassCaps = new LinkedHashMap<>();
+        GradeSeparationPolicy.NaturalRoadHeightAtNode naturalRoadHeightForCap =
+            nodeTargetHeights.naturalRoadHeightAtNode();
+        for (RoadNode node : network.getNodes().values()) {
+            if (node == null || (!node.isGradeSeparated() && !node.isStackGradeSeparated())) {
+                continue;
+            }
+            String nodeId = node.getId();
+            Integer currentLowerY = resolved.get(nodeId);
+            if (currentLowerY == null
+                    || designed.targets().containsKey(nodeId)
+                    || hardConflicts.contains(nodeId)) {
+                continue;
+            }
+            if (node.getManualElevation() != null
+                    && ElevationLockAuthority.isHardUserLock(node.getManualElevationOrigin())) {
+                continue;
+            }
+            Integer maxLowerY = gradeSeparation.resolveMaxAutoUnderpassHeight(
+                node, network, terrain, naturalRoadHeightForCap);
+            if (maxLowerY != null && currentLowerY > maxLowerY) {
+                resolved.put(nodeId, maxLowerY);
+                naturalHeightsByNode.put(nodeId, List.of(maxLowerY));
+                autoUnderpassCaps.put(nodeId, maxLowerY);
+                designedPinned.add(nodeId);
+            }
+        }
         resolved = JunctionFeasibleElevationResolver.refine(
             network,
             naturalHeightsByNode,
@@ -236,6 +266,7 @@ public final class NetworkNodeElevationResolver {
             : collectNaturalHeights(network, terrain, resolved, null, null, cancel);
         cancel.throwIfCancelled();
         designed.targets().forEach((id, y) -> pinnedNaturalHeights.put(id, List.of(y)));
+        autoUnderpassCaps.forEach((id, y) -> pinnedNaturalHeights.put(id, List.of(y)));
         Map<String, Integer> refined = JunctionFeasibleElevationResolver.refine(
             network,
             pinnedNaturalHeights,
