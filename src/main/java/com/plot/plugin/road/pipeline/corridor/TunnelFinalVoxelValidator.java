@@ -415,6 +415,20 @@ public final class TunnelFinalVoxelValidator {
                 return matchesAuthorizedSurfaceOrBridge(result, pos, record, layer, surface);
             }
         }
+        // 同路/同层桥梁承重底板（位于路面正下方 1 格）合法替代明洞/半隧道托底板（roadY - 1）
+        BlockRecord record = result.placementRecords.get(pos);
+        RoadSolidLayer layer = result.placementLayers.get(pos);
+        if (layer == RoadSolidLayer.BRIDGE
+                && record != null && record.newBlockId != null
+                && !"minecraft:air".equals(record.newBlockId)
+                && !RoadPavementSupportMaterials.isNonLoadBearingId(record.newBlockId)
+                && !RoadRailShapeResolver.isRailBlockId(record.newBlockId)) {
+            ExpectedRoadSurface above = expectedRoadSurfaceAt(result, pos.up(1));
+            if (above != null && above.isStructuralSurface()
+                    && result.canSurfaceSupersedeTunnelExpectation(pos, above.roadId(), false)) {
+                return true;
+            }
+        }
         return false;
     }
 

@@ -501,6 +501,7 @@ public final class RoadGenerationResultAssembler {
             }
             java.util.Set<String> lowerEdgeIds = new java.util.HashSet<>();
             java.util.Set<String> upperEdgeIds = new java.util.HashSet<>();
+            java.util.Set<String> lowerRoadIds = new java.util.HashSet<>();
             for (String edgeId : node.getConnectedEdgeIds()) {
                 RoadEdge edge = network.getEdge(edgeId);
                 if (edge == null) {
@@ -510,6 +511,24 @@ public final class RoadGenerationResultAssembler {
                     upperEdgeIds.add(edgeId);
                 } else {
                     lowerEdgeIds.add(edgeId);
+                    if (edge.getRoadId() != null && !edge.getRoadId().isBlank()) {
+                        lowerRoadIds.add(edge.getRoadId());
+                    }
+                }
+            }
+            // 两路立交（非自交）时，将同一上跨/下穿道路的其余边也纳入配对范围，
+            // 覆盖斜交立交在相邻分段/节点外侧的桥隧上下重叠带（仍受局部 localUnderpassY + 3 净空约束）。
+            if (node.isGradeSeparated() && !node.isStackGradeSeparated()
+                    && resolvedElevated != null && !resolvedElevated.isBlank()) {
+                for (RoadEdge edge : network.getEdges().values()) {
+                    if (edge == null || edge.getRoadId() == null) {
+                        continue;
+                    }
+                    if (resolvedElevated.equals(edge.getRoadId())) {
+                        upperEdgeIds.add(edge.getId());
+                    } else if (lowerRoadIds.contains(edge.getRoadId())) {
+                        lowerEdgeIds.add(edge.getId());
+                    }
                 }
             }
             if (lowerEdgeIds.isEmpty() || upperEdgeIds.isEmpty()) {
@@ -524,6 +543,80 @@ public final class RoadGenerationResultAssembler {
             reconcileOverpassDeckSet(
                 aggregate, aggregate.expectedTunnelLining, aggregate.expectedTunnelLiningOwners,
                 lowerEdgeIds, upperEdgeIds, resolvedElevated, junctionY, lowerSurfaceYByColumn, true);
+            reconcileUpperUnderdeckLiningCutByLowerTunnel(
+                aggregate, lowerEdgeIds, upperEdgeIds, resolvedElevated);
+        }
+    }
+
+    /**
+     * 立交上跨边若在交叉带边缘存在明洞/半隧道托底板（位于上跨路面下方 1~2 格），
+     * 被下穿隧道自身洞腔（TUNNEL_INTERIOR）合法切穿时撤销该托底板衬砌期望。
+     */
+    private static void reconcileUpperUnderdeckLiningCutByLowerTunnel(
+            RoadGenerationResult aggregate,
+            java.util.Set<String> lowerEdgeIds,
+            java.util.Set<String> upperEdgeIds,
+            String elevatedRoadId) {
+        if (aggregate.expectedTunnelLining == null || aggregate.expectedTunnelLining.isEmpty()
+                || aggregate.expectedTunnelCavityOwners == null) {
+            return;
+        }
+        java.util.List<net.minecraft.util.math.BlockPos> toRevoke = null;
+        for (net.minecraft.util.math.BlockPos pos : aggregate.expectedTunnelLining) {
+            if (pos == null) {
+                continue;
+            }
+            var liningOwners = aggregate.expectedTunnelLiningOwners != null
+                ? aggregate.expectedTunnelLiningOwners.get(pos) : null;
+            if (liningOwners == null || liningOwners.isEmpty() || !upperEdgeIds.containsAll(liningOwners)) {
+                continue;
+            }
+            var record = aggregate.placementRecords.get(pos);
+            if (record == null || !"minecraft:air".equals(record.newBlockId)) {
+                continue;
+            }
+            if (aggregate.placementClearancePurposes.get(pos)
+                    != com.plot.plugin.road.pipeline.corridor.ClearancePurpose.TUNNEL_INTERIOR) {
+                continue;
+            }
+            var cavityOwners = aggregate.expectedTunnelCavityOwners.get(pos);
+            if (cavityOwners == null || cavityOwners.isEmpty()) {
+                continue;
+            }
+            boolean ownedByLower = false;
+            for (String owner : cavityOwners) {
+                if (lowerEdgeIds.contains(owner)) {
+                    ownedByLower = true;
+                    break;
+                }
+            }
+            if (!ownedByLower) {
+                continue;
+            }
+            boolean belowUpperSurface = false;
+            for (int dy = 1; dy <= 2; dy++) {
+                var above = aggregate.expectedRoadSurfaces.get(pos.up(dy));
+                if (above != null && above.isStructuralSurface()
+                        && isOwnedByUpperRoad(above.roadId(), upperEdgeIds, elevatedRoadId)) {
+                    belowUpperSurface = true;
+                    break;
+                }
+            }
+            if (!belowUpperSurface) {
+                continue;
+            }
+            if (toRevoke == null) {
+                toRevoke = new java.util.ArrayList<>();
+            }
+            toRevoke.add(pos);
+        }
+        if (toRevoke != null) {
+            for (net.minecraft.util.math.BlockPos pos : toRevoke) {
+                aggregate.expectedTunnelLining.remove(pos);
+                if (aggregate.expectedTunnelLiningOwners != null) {
+                    aggregate.expectedTunnelLiningOwners.remove(pos);
+                }
+            }
         }
     }
 
