@@ -580,8 +580,20 @@ public final class RoadGenerationResultAssembler {
         if (purpose == com.plot.plugin.road.pipeline.corridor.ClearancePurpose.GRADE_SEPARATION) {
             return true;
         }
-        if (purpose == com.plot.plugin.road.pipeline.corridor.ClearancePurpose.ROAD_HEADROOM) {
-            // 上跨道路自身的 ROAD_HEADROOM 净空在交叉区切掉下穿隧道顶衬延伸部分
+        if (purpose == com.plot.plugin.road.pipeline.corridor.ClearancePurpose.ROAD_HEADROOM
+                || purpose == com.plot.plugin.road.pipeline.corridor.ClearancePurpose.TUNNEL_INTERIOR) {
+            if (purpose == com.plot.plugin.road.pipeline.corridor.ClearancePurpose.TUNNEL_INTERIOR
+                    && aggregate.expectedTunnelCavityOwners != null) {
+                var cavityOwners = aggregate.expectedTunnelCavityOwners.get(pos);
+                if (cavityOwners != null) {
+                    for (String owner : cavityOwners) {
+                        if (isOwnedByUpperRoad(owner, upperEdgeIds, elevatedRoadId)) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            // 上跨道路自身的 ROAD_HEADROOM / TUNNEL_INTERIOR 净空在交叉区切掉下穿隧道顶衬延伸部分
             for (int dy = 1; dy <= 8; dy++) {
                 var belowSurface = aggregate.expectedRoadSurfaces.get(pos.down(dy));
                 if (belowSurface != null
