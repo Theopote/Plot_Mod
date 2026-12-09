@@ -547,10 +547,7 @@ public final class RoadGenerationResultAssembler {
                 continue;
             }
             boolean winningGradeSepAir = allowGradeSeparationAir
-                && aggregate.placementClearancePurposes.get(pos)
-                    == com.plot.plugin.road.pipeline.corridor.ClearancePurpose.GRADE_SEPARATION
-                && aggregate.placementRecords.get(pos) != null
-                && "minecraft:air".equals(aggregate.placementRecords.get(pos).newBlockId);
+                && isWinningGradeSeparatedOverpassAir(aggregate, pos, upperEdgeIds, elevatedRoadId);
             if (!winningGradeSepAir
                     && !isWinningGradeSeparatedOverpassBlock(aggregate, pos, upperEdgeIds, elevatedRoadId)) {
                 continue;
@@ -568,6 +565,33 @@ public final class RoadGenerationResultAssembler {
                 }
             }
         }
+    }
+
+    private static boolean isWinningGradeSeparatedOverpassAir(
+            RoadGenerationResult aggregate,
+            net.minecraft.util.math.BlockPos pos,
+            java.util.Set<String> upperEdgeIds,
+            String elevatedRoadId) {
+        var record = aggregate.placementRecords.get(pos);
+        if (record == null || !"minecraft:air".equals(record.newBlockId)) {
+            return false;
+        }
+        var purpose = aggregate.placementClearancePurposes.get(pos);
+        if (purpose == com.plot.plugin.road.pipeline.corridor.ClearancePurpose.GRADE_SEPARATION) {
+            return true;
+        }
+        if (purpose == com.plot.plugin.road.pipeline.corridor.ClearancePurpose.ROAD_HEADROOM) {
+            // 上跨道路自身的 ROAD_HEADROOM 净空在交叉区切掉下穿隧道顶衬延伸部分
+            for (int dy = 1; dy <= 8; dy++) {
+                var belowSurface = aggregate.expectedRoadSurfaces.get(pos.down(dy));
+                if (belowSurface != null
+                        && belowSurface.isStructuralSurface()
+                        && isOwnedByUpperRoad(belowSurface.roadId(), upperEdgeIds, elevatedRoadId)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private static boolean isWinningGradeSeparatedOverpassBlock(
