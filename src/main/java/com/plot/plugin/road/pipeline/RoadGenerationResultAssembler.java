@@ -593,18 +593,6 @@ public final class RoadGenerationResultAssembler {
             if (!ownedByLower) {
                 continue;
             }
-            boolean belowUpperSurface = false;
-            for (int dy = 1; dy <= 2; dy++) {
-                var above = aggregate.expectedRoadSurfaces.get(pos.up(dy));
-                if (above != null && above.isStructuralSurface()
-                        && isOwnedByUpperRoad(above.roadId(), upperEdgeIds, elevatedRoadId)) {
-                    belowUpperSurface = true;
-                    break;
-                }
-            }
-            if (!belowUpperSurface) {
-                continue;
-            }
             if (toRevoke == null) {
                 toRevoke = new java.util.ArrayList<>();
             }
@@ -783,15 +771,33 @@ public final class RoadGenerationResultAssembler {
                     || layer == com.plot.plugin.road.solid.RoadSolidLayer.BRIDGE)) {
             return true;
         }
-        // 2) 上跨边桥面板/路基承重层（BRIDGE/SUBGRADE 正上方 1~2 格为上跨边结构路面）
+        // 2) 上跨边桥面板/路基承重层（BRIDGE/SUBGRADE 正上方 1~3 格或路肩斜边邻域为上跨边结构路面）
         if (layer == com.plot.plugin.road.solid.RoadSolidLayer.BRIDGE
                 || layer == com.plot.plugin.road.solid.RoadSolidLayer.SUBGRADE) {
-            for (int dy = 1; dy <= 2; dy++) {
+            int maxDy = layer == com.plot.plugin.road.solid.RoadSolidLayer.SUBGRADE ? 3 : 2;
+            for (int dy = 1; dy <= maxDy; dy++) {
                 var aboveSurface = aggregate.expectedRoadSurfaces.get(pos.up(dy));
                 if (aboveSurface != null
                         && aboveSurface.isStructuralSurface()
                         && isOwnedByUpperRoad(aboveSurface.roadId(), upperEdgeIds, elevatedRoadId)) {
                     return true;
+                }
+            }
+            if (layer == com.plot.plugin.road.solid.RoadSolidLayer.SUBGRADE) {
+                for (int dy = 1; dy <= 2; dy++) {
+                    for (int dx = -1; dx <= 1; dx++) {
+                        for (int dz = -1; dz <= 1; dz++) {
+                            if (dx == 0 && dz == 0) {
+                                continue;
+                            }
+                            var neighborSurface = aggregate.expectedRoadSurfaces.get(pos.add(dx, dy, dz));
+                            if (neighborSurface != null
+                                    && neighborSurface.isStructuralSurface()
+                                    && isOwnedByUpperRoad(neighborSurface.roadId(), upperEdgeIds, elevatedRoadId)) {
+                                return true;
+                            }
+                        }
+                    }
                 }
             }
         }
