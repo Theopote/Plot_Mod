@@ -683,8 +683,27 @@ public final class RoadGenerationResultAssembler {
                 continue;
             }
             java.util.Set<String> owners = ownersMap != null ? ownersMap.get(pos) : null;
-            if (owners == null || owners.isEmpty() || !lowerEdgeIds.containsAll(owners)) {
+            if (owners == null || owners.isEmpty()) {
                 continue;
+            }
+            if (!allowGradeSeparationAir) {
+                if (!lowerEdgeIds.containsAll(owners)) {
+                    continue;
+                }
+            } else {
+                boolean hasLower = false;
+                boolean allKnown = true;
+                for (String owner : owners) {
+                    if (lowerEdgeIds.contains(owner)) {
+                        hasLower = true;
+                    } else if (!upperEdgeIds.contains(owner)) {
+                        allKnown = false;
+                        break;
+                    }
+                }
+                if (!hasLower || !allKnown) {
+                    continue;
+                }
             }
             boolean winningGradeSepAir = allowGradeSeparationAir
                 && isWinningGradeSeparatedOverpassAir(aggregate, pos, upperEdgeIds, elevatedRoadId);

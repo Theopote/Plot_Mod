@@ -446,7 +446,7 @@ public final class RoadTerrainCapturePlan {
                 int startY = resolveNodeElevation(startNode, nodeElevations, columnSnapshot, startBp.getX(), startBp.getZ());
                 int endY = resolveNodeElevation(endNode, nodeElevations, columnSnapshot, endBp.getX(), endBp.getZ());
                 // TSF05: 纳入平滑竖曲线与坡度限制导致的中段偏离以及手动纵断面 PVI 高程极值
-                int chordSlack = Math.min(16, Math.abs(endY - startY) / 2);
+                int chordSlack = Math.max(8, Math.min(20, Math.abs(endY - startY) / 2));
                 int[] pviMinMax = resolveRoadManualProfileMinMax(network.getRoadForEdge(edge));
                 int edgeBelowMargin = belowDeckMargin + chordSlack;
                 int edgeAboveMargin = aboveDeckMargin + chordSlack;

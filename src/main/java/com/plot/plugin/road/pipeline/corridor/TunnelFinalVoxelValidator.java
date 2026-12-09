@@ -379,7 +379,27 @@ public final class TunnelFinalVoxelValidator {
         if (result == null || pos == null) {
             return false;
         }
-        return result.canCavitySupersedeLining(pos);
+        if (result.canCavitySupersedeLining(pos)) {
+            return true;
+        }
+        // 同路/同层洞口过渡带：开敞路段的 ROAD_HEADROOM 净空（含路堑放坡/侧墙 ±4 格范围）合法替代同拓扑的洞口衬砌期望。
+        if (result.placementClearancePurposes.get(pos) == ClearancePurpose.ROAD_HEADROOM) {
+            BlockRecord record = result.placementRecords.get(pos);
+            if (record != null && "minecraft:air".equals(record.newBlockId)) {
+                for (int dy = 0; dy <= 8; dy++) {
+                    for (int dx = -4; dx <= 4; dx++) {
+                        for (int dz = -4; dz <= 4; dz++) {
+                            ExpectedRoadSurface below = expectedRoadSurfaceAt(result, pos.add(dx, -dy, dz));
+                            if (below != null && below.isStructuralSurface()
+                                    && result.canSurfaceSupersedeTunnelExpectation(pos, below.roadId(), false)) {
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     /**
@@ -423,10 +443,12 @@ public final class TunnelFinalVoxelValidator {
                 && !"minecraft:air".equals(record.newBlockId)
                 && !RoadPavementSupportMaterials.isNonLoadBearingId(record.newBlockId)
                 && !RoadRailShapeResolver.isRailBlockId(record.newBlockId)) {
-            ExpectedRoadSurface above = expectedRoadSurfaceAt(result, pos.up(1));
-            if (above != null && above.isStructuralSurface()
-                    && result.canSurfaceSupersedeTunnelExpectation(pos, above.roadId(), false)) {
-                return true;
+            for (int dy = 1; dy <= 2; dy++) {
+                ExpectedRoadSurface above = expectedRoadSurfaceAt(result, pos.up(dy));
+                if (above != null && above.isStructuralSurface()
+                        && result.canSurfaceSupersedeTunnelExpectation(pos, above.roadId(), false)) {
+                    return true;
+                }
             }
         }
         return false;
