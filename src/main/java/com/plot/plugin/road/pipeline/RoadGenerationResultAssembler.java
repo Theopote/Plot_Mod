@@ -575,22 +575,22 @@ public final class RoadGenerationResultAssembler {
             if (record == null || !"minecraft:air".equals(record.newBlockId)) {
                 continue;
             }
-            if (aggregate.placementClearancePurposes.get(pos)
-                    != com.plot.plugin.road.pipeline.corridor.ClearancePurpose.TUNNEL_INTERIOR) {
-                continue;
-            }
-            var cavityOwners = aggregate.expectedTunnelCavityOwners.get(pos);
-            if (cavityOwners == null || cavityOwners.isEmpty()) {
-                continue;
-            }
-            boolean ownedByLower = false;
-            for (String owner : cavityOwners) {
-                if (lowerEdgeIds.contains(owner)) {
-                    ownedByLower = true;
-                    break;
+            var purpose = aggregate.placementClearancePurposes.get(pos);
+            boolean gradeSepAir = purpose == com.plot.plugin.road.pipeline.corridor.ClearancePurpose.GRADE_SEPARATION;
+            boolean lowerTunnelAir = false;
+            if (purpose == com.plot.plugin.road.pipeline.corridor.ClearancePurpose.TUNNEL_INTERIOR
+                    && aggregate.expectedTunnelCavityOwners != null) {
+                var cavityOwners = aggregate.expectedTunnelCavityOwners.get(pos);
+                if (cavityOwners != null) {
+                    for (String owner : cavityOwners) {
+                        if (lowerEdgeIds.contains(owner)) {
+                            lowerTunnelAir = true;
+                            break;
+                        }
+                    }
                 }
             }
-            if (!ownedByLower) {
+            if (!gradeSepAir && !lowerTunnelAir) {
                 continue;
             }
             if (toRevoke == null) {
