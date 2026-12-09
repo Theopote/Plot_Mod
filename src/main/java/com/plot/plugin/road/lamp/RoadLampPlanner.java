@@ -25,7 +25,15 @@ public final class RoadLampPlanner {
     private RoadLampPlanner() {
     }
 
-    public record Candidate(ExpectedRoadSurface foundation, boolean bridgeDeck, List<RoadLampCompiler.Voxel> voxels) {
+    public record Candidate(
+            ExpectedRoadSurface foundation,
+            boolean bridgeDeck,
+            boolean mayReplaceGuardrail,
+            List<RoadLampCompiler.Voxel> voxels) {
+        public Candidate(ExpectedRoadSurface foundation, boolean bridgeDeck, List<RoadLampCompiler.Voxel> voxels) {
+            this(foundation, bridgeDeck, !bridgeDeck, voxels);
+        }
+
         public BlockPos support() {
             return foundation.position();
         }
@@ -260,17 +268,36 @@ public final class RoadLampPlanner {
         RoadSolidLayer layer = supportLayer(section, side, placement.inset());
         if (layer == null) return null;
         int lateral = lateralOffset(section, side, placement.inset());
-        Vec2d planPoint = sample.center().add(sample.left().multiply(lateral * scale));
-        BlockPos column = host.canvasToBlockPos(planPoint);
-        var key = new ColumnKey(column.getX(), column.getZ());
-        SurfaceCell surface = ctx.corridorPlan().surfaceMask().get(key);
-        if (surface == null || Math.abs(surface.surfaceY() - sample.designY()) > 1) {
-            return null;
+        // 斜向/弯道上 1 格宽人行道或路肩单点采样易偏半格落到相邻层或路外；
+        // 按横向 ±0.5 格就近寻址真实基座列，不跨整格侵占外侧护栏或变宽过渡带。
+        double[] lateralProbes = side == 0
+            ? new double[]{0.0}
+            : new double[]{0.0, -0.5, 0.5};
+        Vec2d planPoint = null;
+        BlockPos column = null;
+        ColumnKey key = null;
+        ExpectedRoadSurface foundation = null;
+        for (double delta : lateralProbes) {
+            Vec2d probePlan = sample.center().add(sample.left().multiply((lateral + delta) * scale));
+            BlockPos probeCol = host.canvasToBlockPos(probePlan);
+            var probeKey = new ColumnKey(probeCol.getX(), probeCol.getZ());
+            SurfaceCell surface = ctx.corridorPlan().surfaceMask().get(probeKey);
+            if (surface == null || Math.abs(surface.surfaceY() - sample.designY()) > 1) {
+                continue;
+            }
+            var pavement = new BlockPos(probeCol.getX(), surface.surfaceY(), probeCol.getZ());
+            var candidateFoundation = layer == RoadSolidLayer.MEDIAN
+                ? ctx.corridorPlan().medianTop(probeKey)
+                : ctx.result().expectedRoadSurfaces.get(pavement);
+            if (candidateFoundation != null && candidateFoundation.layer() == layer) {
+                planPoint = probePlan;
+                column = probeCol;
+                key = probeKey;
+                foundation = candidateFoundation;
+                break;
+            }
         }
-        var pavement = new BlockPos(column.getX(), surface.surfaceY(), column.getZ());
-        var foundation = layer == RoadSolidLayer.MEDIAN
-            ? ctx.corridorPlan().medianTop(key) : ctx.result().expectedRoadSurfaces.get(pavement);
-        if (foundation == null || foundation.layer() != layer) {
+        if (foundation == null) {
             return null;
         }
         var anchor = foundation.position().up();
@@ -312,6 +339,9 @@ public final class RoadLampPlanner {
                 return null;
             }
         }
-        return new Candidate(foundation, bridgeDeck, voxels);
+        boolean mayReplaceGuardrail = !bridgeDeck
+            || placement.inset() == 0
+            || section.outerBandBlockCount() <= 1;
+        return new Candidate(foundation, bridgeDeck, mayReplaceGuardrail, voxels);
     }
 }

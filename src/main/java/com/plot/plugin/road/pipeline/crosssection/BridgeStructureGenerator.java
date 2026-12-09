@@ -343,7 +343,6 @@ public final class BridgeStructureGenerator {
                         pierSpacingBlocks);
                 }
             }
-            return;
         }
         appendPiersAlongBridgeSegments(
             stations,
@@ -409,41 +408,60 @@ public final class BridgeStructureGenerator {
             double segmentEnd = accumulated + segment.distance;
             double chainageA = crossSections.chainageAtGeometryLocal(accumulated);
             double chainageB = crossSections.chainageAtGeometryLocal(segmentEnd);
+            boolean forward = chainageB >= chainageA - EPSILON;
             double minChainage = Math.min(chainageA, chainageB);
             double maxChainage = Math.max(chainageA, chainageB);
             if (!inBridgeRun) {
                 pillarSpacing = defaultSpacingGeometry;
-                pillarChainage = Math.ceil((minChainage - EPSILON) / pillarSpacing) * pillarSpacing;
+                pillarChainage = forward
+                    ? Math.ceil((minChainage - EPSILON) / pillarSpacing) * pillarSpacing
+                    : Math.floor((maxChainage + EPSILON) / pillarSpacing) * pillarSpacing;
                 inBridgeRun = true;
             }
-            while (pillarChainage <= maxChainage + EPSILON) {
-                double geometryDistance = crossSections.orientedSegment() != null
-                    ? Objects.requireNonNull(crossSections.orientedSegment())
-                        .geometryLocalAtRoadStation(pillarChainage)
-                        .orElse(accumulated)
-                    : pillarChainage;
-                double worldStation = geometryDistance / scale;
-                if (profileWaterCrossings != null
-                        && !profileWaterCrossings.isEmpty()
-                        && !WaterCrossingConstructionResolver.isBridgeStructureStation(
-                            profileWaterCrossings, worldStation)) {
-                    pillarChainage += pillarSpacing;
-                    continue;
+            while (forward
+                    ? pillarChainage <= maxChainage + EPSILON
+                    : pillarChainage >= minChainage - EPSILON) {
+                if (pillarChainage >= minChainage - EPSILON && pillarChainage <= maxChainage + EPSILON) {
+                    double geometryDistance = crossSections.orientedSegment() != null
+                        ? Objects.requireNonNull(crossSections.orientedSegment())
+                            .geometryLocalAtRoadStation(pillarChainage)
+                            .orElse(accumulated)
+                        : pillarChainage;
+                    double worldStation = geometryDistance / scale;
+                    // 水域跨越区间已由 appendPiersForCrossingSpan（或涵洞/路堤策略）单独处理；
+                    // 非水域山谷/高架桥梁按用户设定的 pierSpacingBlocks 正常布墩。
+                    if (!isInsideAnyWaterCrossing(profileWaterCrossings, worldStation)
+                            && !isNearAbutment(stations, worldStation)) {
+                        double desiredSpacingBlocks = WaterCrossingConstructionResolver.bridgePillarSpacingBlocks(
+                            profileWaterCrossings,
+                            worldStation,
+                            pierSpacingBlocks);
+                        pillarSpacing = Math.max(scale, desiredSpacingBlocks * scale);
+                        addPierStation(stations, dedupe, worldStation, crossSections, scale, false);
+                    }
                 }
-                if (isNearAbutment(stations, worldStation)) {
-                    pillarChainage += pillarSpacing;
-                    continue;
-                }
-                double desiredSpacingBlocks = WaterCrossingConstructionResolver.bridgePillarSpacingBlocks(
-                    profileWaterCrossings,
-                    worldStation,
-                    pierSpacingBlocks);
-                pillarSpacing = Math.max(scale, desiredSpacingBlocks * scale);
-                addPierStation(stations, dedupe, worldStation, crossSections, scale, false);
-                pillarChainage += pillarSpacing;
+                pillarChainage += forward ? pillarSpacing : -pillarSpacing;
             }
             accumulated = segmentEnd;
         }
+    }
+
+    private static boolean isInsideAnyWaterCrossing(
+            List<WaterCrossing> profileWaterCrossings,
+            double worldStation) {
+        if (profileWaterCrossings == null || profileWaterCrossings.isEmpty()) {
+            return false;
+        }
+        for (WaterCrossing crossing : profileWaterCrossings) {
+            if (crossing == null) {
+                continue;
+            }
+            if (worldStation + EPSILON >= crossing.crossingStartStation()
+                    && worldStation - EPSILON <= crossing.crossingEndStation()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static void addPierStation(

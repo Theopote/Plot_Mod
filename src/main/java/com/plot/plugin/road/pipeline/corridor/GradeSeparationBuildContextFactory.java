@@ -137,11 +137,39 @@ public final class GradeSeparationBuildContextFactory {
         double clearance = GradeSeparationClearance.forNode(
             node.getCrossingClearance(), node, network, elevatedRoadId, config);
         int floorY = underpassY + (int) Math.ceil(Math.max(1.0, clearance));
+        Integer designedUpperY = resolveDesignedUpperElevation(network, node, elevatedRoadId, config);
+        if (designedUpperY != null) {
+            floorY = Math.max(floorY, designedUpperY);
+        }
         List<Vec2d> polygon = junctionPolygon(
             network, node, config, includeElevatedInPolygon ? null : elevatedRoadId);
         if (polygon.size() >= 3) {
             zones.add(new GradeSeparationBuildContext.ProtectedUnderpassZone(polygon, floorY, underpassY));
         }
+    }
+
+    private static Integer resolveDesignedUpperElevation(
+            RoadNetwork network,
+            RoadNode node,
+            String elevatedRoadId,
+            RoadSystemConfig config) {
+        if (network == null || node == null || elevatedRoadId == null || elevatedRoadId.isBlank()) {
+            return null;
+        }
+        Integer maxUpper = null;
+        for (String edgeId : node.getConnectedEdgeIds()) {
+            RoadEdge connected = network.getEdge(edgeId);
+            if (connected == null || !elevatedRoadId.equals(connected.getRoadId())) {
+                continue;
+            }
+            var designed = com.plot.plugin.road.pipeline.profile.VerticalAlignmentEndpointHeight
+                .atNode(network, connected, node, config);
+            if (designed.isPresent()) {
+                int y = designed.getAsInt();
+                maxUpper = maxUpper == null ? y : Math.max(maxUpper, y);
+            }
+        }
+        return maxUpper;
     }
 
     private static void collectStackUnderpassZone(

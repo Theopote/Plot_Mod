@@ -1,5 +1,6 @@
 package com.plot.plugin.road.lamp;
 
+import com.plot.core.block.BlockSpec;
 import net.minecraft.util.math.BlockPos;
 
 import java.util.HashMap;
@@ -189,9 +190,78 @@ public final class RoadLampCompiler {
     public static List<Voxel> position(List<Voxel> local, BlockPos anchor, int inwardX, int inwardZ) {
         return local.stream().map(voxel -> {
             BlockPos p = voxel.position();
-            return new Voxel(anchor.add(
-                p.getX() * inwardX - p.getZ() * inwardZ, p.getY(),
-                p.getX() * inwardZ + p.getZ() * inwardX), voxel.block(), voxel.levelIndex(), voxel.fixture());
+            return new Voxel(
+                anchor.add(
+                    p.getX() * inwardX - p.getZ() * inwardZ,
+                    p.getY(),
+                    p.getX() * inwardZ + p.getZ() * inwardX),
+                rotateBlockState(voxel.block(), inwardX, inwardZ),
+                voxel.levelIndex(),
+                voxel.fixture());
         }).toList();
+    }
+
+    /** 随道路内向法线旋转方块状态中的水平朝向（facing）与水平轴（axis=x/z）。 */
+    static String rotateBlockState(String block, int inwardX, int inwardZ) {
+        if (block == null || (inwardX == 1 && inwardZ == 0) || !block.contains("[")) {
+            return block;
+        }
+        BlockSpec spec = BlockSpec.parse(block);
+        if (spec.properties().isEmpty()) {
+            return block;
+        }
+        Map<String, String> rotated = new LinkedHashMap<>();
+        boolean changed = false;
+        for (var entry : spec.properties().entrySet()) {
+            String key = entry.getKey();
+            String value = entry.getValue();
+            if ("facing".equals(key)) {
+                String next = rotateFacing(value, inwardX, inwardZ);
+                if (!next.equals(value)) {
+                    changed = true;
+                }
+                rotated.put(key, next);
+            } else if ("axis".equals(key) && inwardX == 0 && inwardZ != 0) {
+                String next = "x".equals(value) ? "z" : ("z".equals(value) ? "x" : value);
+                if (!next.equals(value)) {
+                    changed = true;
+                }
+                rotated.put(key, next);
+            } else {
+                rotated.put(key, value);
+            }
+        }
+        if (!changed) {
+            return block;
+        }
+        StringBuilder sb = new StringBuilder(spec.blockId()).append('[');
+        boolean first = true;
+        for (var entry : rotated.entrySet()) {
+            if (!first) {
+                sb.append(',');
+            }
+            first = false;
+            sb.append(entry.getKey()).append('=').append(entry.getValue());
+        }
+        return sb.append(']').toString();
+    }
+
+    private static String rotateFacing(String facing, int inwardX, int inwardZ) {
+        int fx;
+        int fz;
+        switch (facing) {
+            case "east" -> { fx = 1; fz = 0; }
+            case "west" -> { fx = -1; fz = 0; }
+            case "south" -> { fx = 0; fz = 1; }
+            case "north" -> { fx = 0; fz = -1; }
+            default -> { return facing; }
+        }
+        int rx = fx * inwardX - fz * inwardZ;
+        int rz = fx * inwardZ + fz * inwardX;
+        if (rx > 0) return "east";
+        if (rx < 0) return "west";
+        if (rz > 0) return "south";
+        if (rz < 0) return "north";
+        return facing;
     }
 }

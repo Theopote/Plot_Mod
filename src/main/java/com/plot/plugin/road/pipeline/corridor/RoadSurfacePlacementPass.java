@@ -232,6 +232,9 @@ public final class RoadSurfacePlacementPass {
             int surfaceY,
             int clearTo,
             Integer elevatedPavementY) {
+        // 下穿道路为山体隧道时，只清隧道洞腔高度以内；洞腔之上（record==null 的原山体岩石）严禁一路挖穿到上层道路底部。
+        boolean lowerIsTunnel = result.expectedTunnelCavity != null
+            && result.expectedTunnelCavity.contains(new BlockPos(worldX, surfaceY + 1, worldZ));
         for (int y = surfaceY + 1; y <= clearTo; y++) {
             probePos.set(worldX, y, worldZ);
             var record = result.placementRecords.get(probePos);
@@ -251,6 +254,9 @@ public final class RoadSurfacePlacementPass {
                 continue;
             }
             if (record == null) {
+                if (lowerIsTunnel && !result.expectedTunnelCavity.contains(probePos)) {
+                    break;
+                }
                 // 仅立交下层净空：补齐缺失 AIR，清除未进入 placement 的原地形。
                 // 普通开敞路不得写入 air→air，否则空天空也会膨胀 placementRecords（破坏 golden）。
                 // 纵坡台阶漏清由 clearance designY←surfaceMask 修正，不依赖此处灌空气记录。

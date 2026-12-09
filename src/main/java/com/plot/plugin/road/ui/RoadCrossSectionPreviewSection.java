@@ -49,10 +49,10 @@ public final class RoadCrossSectionPreviewSection {
             return;
         }
         RoadSystemConfig config = ctx.networkManager().getConfig();
-        var network = ctx.networkManager().getNetwork();
+        // 使用道路典型断面（与横断面设计器及下方快速调整同源），避免道路含变截面时主面板预览一直卡在旧中点断面。
         ResolvedCrossSection resolved =
-            RoadCrossSectionEditor.resolvePreviewCrossSection(network, road, config);
-        var layout = RoadCrossSectionEditor.previewLayoutForRoad(network, road, config);
+            RoadCrossSectionEditor.resolveTypicalPreviewCrossSection(road, config);
+        var layout = RoadCrossSectionEditor.previewLayoutForTypicalRoad(road, config);
         renderHeader(resolved);
         renderPreviewBody(layout);
     }

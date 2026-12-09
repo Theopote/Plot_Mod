@@ -69,8 +69,11 @@ public final class RoadLampPlacementPass {
                             effectivePrev = captured;
                         }
                     }
-                    // 非隧道/非立交遮挡位置，灯杆基座允许直接替换路侧护栏（GUARDRAIL），避免桥梁/护栏段整段无路灯。
-                    boolean replaceableGuardrail = foundationColumn && existingLayer == RoadSolidLayer.GUARDRAIL;
+                    // 非隧道/非立交遮挡位置，灯杆基座在无内缩余地（或非桥面护栏）时允许直接替换路侧护栏（GUARDRAIL），
+                    // 避免 1 格宽人行道桥梁/护栏段整段无路灯，同时保护宽人行道内缩布灯的连续桥面护栏。
+                    boolean replaceableGuardrail = foundationColumn
+                        && lamp.mayReplaceGuardrail()
+                        && existingLayer == RoadSolidLayer.GUARDRAIL;
                     if ((!isAir(existing.newBlockId) && !replaceableGuardrail)
                             || (purpose == null && !replaceableGuardrail && !isAir(effectivePrev)
                                 && !matches(effectivePrev, voxel.block()))) break;
@@ -80,7 +83,7 @@ public final class RoadLampPlacementPass {
                     if (worldBlock != null) {
                         block = worldBlock.apply(pos);
                     }
-                    if (block == null || (!isAir(block) && !matches(block, voxel.block()))) break;
+                    if (block == null || (!isAirOrClearableFoliage(block) && !matches(block, voxel.block()))) break;
                     previous.put(pos, block);
                 }
             }
@@ -107,6 +110,27 @@ public final class RoadLampPlacementPass {
 
     private static boolean isAir(String block) {
         return "minecraft:air".equals(block) || "minecraft:cave_air".equals(block) || "minecraft:void_air".equals(block);
+    }
+
+    /** 允许灯杆/悬臂清除路侧悬垂树叶、杂草、积雪等非实体植被装饰，不再因此整根丢弃路灯。 */
+    private static boolean isAirOrClearableFoliage(String block) {
+        if (isAir(block)) {
+            return true;
+        }
+        if (block == null || block.isBlank()) {
+            return false;
+        }
+        String id = BlockSpec.parse(block).blockId();
+        return id.endsWith("_leaves")
+            || id.equals("minecraft:short_grass")
+            || id.equals("minecraft:tall_grass")
+            || id.equals("minecraft:fern")
+            || id.equals("minecraft:large_fern")
+            || id.equals("minecraft:snow")
+            || id.equals("minecraft:vine")
+            || id.equals("minecraft:bush")
+            || id.equals("minecraft:dead_bush")
+            || id.equals("minecraft:leaf_litter");
     }
 
     private static boolean matches(String world, String wanted) {
