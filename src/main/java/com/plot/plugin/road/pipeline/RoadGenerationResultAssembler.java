@@ -515,14 +515,68 @@ public final class RoadGenerationResultAssembler {
             if (lowerEdgeIds.isEmpty() || upperEdgeIds.isEmpty()) {
                 continue;
             }
-            int minDeckReconcileY = junction.validationManifest().junctionY() + 3;
+            int junctionY = junction.validationManifest().junctionY();
+            Map<ColumnKey, Integer> lowerSurfaceYByColumn = buildLowerSurfaceYByColumn(
+                aggregate, lowerEdgeIds);
             reconcileOverpassDeckSet(
                 aggregate, aggregate.expectedTunnelCavity, aggregate.expectedTunnelCavityOwners,
-                lowerEdgeIds, upperEdgeIds, resolvedElevated, minDeckReconcileY, false);
+                lowerEdgeIds, upperEdgeIds, resolvedElevated, junctionY, lowerSurfaceYByColumn, false);
             reconcileOverpassDeckSet(
                 aggregate, aggregate.expectedTunnelLining, aggregate.expectedTunnelLiningOwners,
-                lowerEdgeIds, upperEdgeIds, resolvedElevated, minDeckReconcileY, true);
+                lowerEdgeIds, upperEdgeIds, resolvedElevated, junctionY, lowerSurfaceYByColumn, true);
         }
+    }
+
+    private static Map<ColumnKey, Integer> buildLowerSurfaceYByColumn(
+            RoadGenerationResult aggregate,
+            java.util.Set<String> lowerEdgeIds) {
+        Map<ColumnKey, Integer> lowerY = new java.util.HashMap<>();
+        if (aggregate.expectedRoadSurfaces == null || aggregate.expectedRoadSurfaces.isEmpty()) {
+            return lowerY;
+        }
+        for (var e : aggregate.expectedRoadSurfaces.entrySet()) {
+            var surface = e.getValue();
+            if (surface == null || !surface.isStructuralSurface()
+                    || surface.roadId() == null || !lowerEdgeIds.contains(surface.roadId())) {
+                continue;
+            }
+            ColumnKey col = new ColumnKey(e.getKey().getX(), e.getKey().getZ());
+            int y = e.getKey().getY();
+            lowerY.merge(col, y, Math::max);
+        }
+        return lowerY;
+    }
+
+    private static int resolveLocalUnderpassY(
+            net.minecraft.util.math.BlockPos pos,
+            int fallbackJunctionY,
+            Map<ColumnKey, Integer> lowerSurfaceYByColumn) {
+        if (lowerSurfaceYByColumn == null || lowerSurfaceYByColumn.isEmpty()) {
+            return fallbackJunctionY;
+        }
+        Integer exact = lowerSurfaceYByColumn.get(new ColumnKey(pos.getX(), pos.getZ()));
+        if (exact != null) {
+            return exact;
+        }
+        Integer best = null;
+        int bestDistSq = Integer.MAX_VALUE;
+        for (int dx = -2; dx <= 2; dx++) {
+            for (int dz = -2; dz <= 2; dz++) {
+                if (dx == 0 && dz == 0) {
+                    continue;
+                }
+                Integer candidate = lowerSurfaceYByColumn.get(new ColumnKey(pos.getX() + dx, pos.getZ() + dz));
+                if (candidate == null) {
+                    continue;
+                }
+                int distSq = dx * dx + dz * dz;
+                if (distSq < bestDistSq || (distSq == bestDistSq && candidate > best)) {
+                    bestDistSq = distSq;
+                    best = candidate;
+                }
+            }
+        }
+        return best != null ? best : fallbackJunctionY;
     }
 
     private static void reconcileOverpassDeckSet(
@@ -532,14 +586,19 @@ public final class RoadGenerationResultAssembler {
             java.util.Set<String> lowerEdgeIds,
             java.util.Set<String> upperEdgeIds,
             String elevatedRoadId,
-            int minDeckReconcileY,
+            int fallbackJunctionY,
+            Map<ColumnKey, Integer> lowerSurfaceYByColumn,
             boolean allowGradeSeparationAir) {
         if (expectationSet == null || expectationSet.isEmpty()) {
             return;
         }
         java.util.List<net.minecraft.util.math.BlockPos> toRevoke = null;
         for (net.minecraft.util.math.BlockPos pos : expectationSet) {
-            if (pos == null || pos.getY() < minDeckReconcileY) {
+            if (pos == null) {
+                continue;
+            }
+            int localMinDeckY = resolveLocalUnderpassY(pos, fallbackJunctionY, lowerSurfaceYByColumn) + 3;
+            if (pos.getY() < localMinDeckY) {
                 continue;
             }
             java.util.Set<String> owners = ownersMap != null ? ownersMap.get(pos) : null;

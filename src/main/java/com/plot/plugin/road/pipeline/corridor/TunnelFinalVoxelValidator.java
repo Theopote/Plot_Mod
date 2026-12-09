@@ -582,10 +582,17 @@ public final class TunnelFinalVoxelValidator {
             boolean terrainHit = terrain != null
                 && terrain.isChunkLoaded(pos.getX(), pos.getZ())
                 && isObstruction(terrain, pos.getX(), pos.getY(), pos.getZ());
+            var cavityOwners = result.expectedTunnelCavityOwners != null
+                ? result.expectedTunnelCavityOwners.get(pos) : null;
+            ExpectedRoadSurface surf = expectedRoadSurfaceAt(result, pos);
+            Integer floorY = findOwnerFloorY(result, pos, cavityOwners);
             samples.add("cavity@" + pos.getX() + "," + pos.getY() + "," + pos.getZ()
                 + " layer=" + layer
                 + " block=" + (record != null ? record.newBlockId : "null")
-                + (terrainHit ? " terrain" : ""));
+                + (terrainHit ? " terrain" : "")
+                + (cavityOwners != null && !cavityOwners.isEmpty() ? " own=" + shortIds(cavityOwners) : "")
+                + (surf != null ? " surf=" + shortId(surf.roadId()) : "")
+                + (floorY != null ? " floorY=" + floorY : ""));
         }
         return samples;
     }
@@ -606,11 +613,50 @@ public final class TunnelFinalVoxelValidator {
             BlockRecord record = result.placementRecords.get(pos);
             RoadSolidLayer layer = result.placementLayers.get(pos);
             ClearancePurpose purpose = result.placementClearancePurposes.get(pos);
+            var liningOwners = result.expectedTunnelLiningOwners != null
+                ? result.expectedTunnelLiningOwners.get(pos) : null;
+            Integer floorY = findOwnerFloorY(result, pos, liningOwners);
             samples.add("lining@" + pos.getX() + "," + pos.getY() + "," + pos.getZ()
                 + " layer=" + layer
                 + " block=" + (record != null ? record.newBlockId : "null")
-                + (purpose != null ? " purpose=" + purpose : ""));
+                + (purpose != null ? " purpose=" + purpose : "")
+                + (liningOwners != null && !liningOwners.isEmpty() ? " own=" + shortIds(liningOwners) : "")
+                + (floorY != null ? " floorY=" + floorY : ""));
         }
         return samples;
+    }
+
+    private static Integer findOwnerFloorY(
+            RoadGenerationResult result,
+            BlockPos pos,
+            java.util.Set<String> owners) {
+        if (result == null || result.expectedRoadSurfaces == null || owners == null || owners.isEmpty()) {
+            return null;
+        }
+        for (int dy = 1; dy <= 12; dy++) {
+            ExpectedRoadSurface s = result.expectedRoadSurfaces.get(pos.down(dy));
+            if (s != null && s.isStructuralSurface() && s.roadId() != null && owners.contains(s.roadId())) {
+                return pos.getY() - dy;
+            }
+        }
+        return null;
+    }
+
+    private static String shortIds(java.util.Set<String> ids) {
+        StringBuilder sb = new StringBuilder();
+        for (String id : ids) {
+            if (!sb.isEmpty()) {
+                sb.append(',');
+            }
+            sb.append(shortId(id));
+        }
+        return sb.toString();
+    }
+
+    private static String shortId(String id) {
+        if (id == null) {
+            return "null";
+        }
+        return id.length() > 8 ? id.substring(0, 8) : id;
     }
 }
