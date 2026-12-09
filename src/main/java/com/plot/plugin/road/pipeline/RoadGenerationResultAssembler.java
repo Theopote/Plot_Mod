@@ -518,10 +518,10 @@ public final class RoadGenerationResultAssembler {
             int minDeckReconcileY = junction.validationManifest().junctionY() + 3;
             reconcileOverpassDeckSet(
                 aggregate, aggregate.expectedTunnelCavity, aggregate.expectedTunnelCavityOwners,
-                lowerEdgeIds, upperEdgeIds, resolvedElevated, minDeckReconcileY);
+                lowerEdgeIds, upperEdgeIds, resolvedElevated, minDeckReconcileY, false);
             reconcileOverpassDeckSet(
                 aggregate, aggregate.expectedTunnelLining, aggregate.expectedTunnelLiningOwners,
-                lowerEdgeIds, upperEdgeIds, resolvedElevated, minDeckReconcileY);
+                lowerEdgeIds, upperEdgeIds, resolvedElevated, minDeckReconcileY, true);
         }
     }
 
@@ -532,7 +532,8 @@ public final class RoadGenerationResultAssembler {
             java.util.Set<String> lowerEdgeIds,
             java.util.Set<String> upperEdgeIds,
             String elevatedRoadId,
-            int minDeckReconcileY) {
+            int minDeckReconcileY,
+            boolean allowGradeSeparationAir) {
         if (expectationSet == null || expectationSet.isEmpty()) {
             return;
         }
@@ -545,7 +546,13 @@ public final class RoadGenerationResultAssembler {
             if (owners == null || owners.isEmpty() || !lowerEdgeIds.containsAll(owners)) {
                 continue;
             }
-            if (!isWinningGradeSeparatedOverpassBlock(aggregate, pos, upperEdgeIds, elevatedRoadId)) {
+            boolean winningGradeSepAir = allowGradeSeparationAir
+                && aggregate.placementClearancePurposes.get(pos)
+                    == com.plot.plugin.road.pipeline.corridor.ClearancePurpose.GRADE_SEPARATION
+                && aggregate.placementRecords.get(pos) != null
+                && "minecraft:air".equals(aggregate.placementRecords.get(pos).newBlockId);
+            if (!winningGradeSepAir
+                    && !isWinningGradeSeparatedOverpassBlock(aggregate, pos, upperEdgeIds, elevatedRoadId)) {
                 continue;
             }
             if (toRevoke == null) {
