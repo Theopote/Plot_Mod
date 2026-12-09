@@ -59,8 +59,17 @@ public final class RoadLampPlacementPass {
                 boolean allowedHeadroomAir = purpose == ClearancePurpose.ROAD_HEADROOM
                     && (foundationColumn || pos.getY() >= lamp.support().getY() + 3);
                 if (purpose != null && !allowedHeadroomAir) break;
-                if (reserved.getOrDefault(key, List.of()).stream().anyMatch(clearance ->
-                        clearance.contains(pos) && !pavementBase.equals(clearance.surface()))) break;
+                if (reserved.getOrDefault(key, List.of()).stream().anyMatch(clearance -> {
+                    if (!clearance.contains(pos) || pavementBase.equals(clearance.surface())) {
+                        return false;
+                    }
+                    // 同层道路悬臂灯头（距基座与车行道均 ≥3 格）允许悬挑在相邻车道高空，不视为侵占行车净空。
+                    boolean highSameGradeOverhang = !foundationColumn
+                        && pos.getY() >= lamp.support().getY() + 3
+                        && pos.getY() >= clearance.surface().getY() + 3
+                        && Math.abs(clearance.surface().getY() - lamp.support().getY()) <= 2;
+                    return !highSameGradeOverhang;
+                })) break;
                 if (existing != null) {
                     String effectivePrev = existing.previousBlockId;
                     if (purpose == null && isAir(effectivePrev) && worldBlock != null) {
