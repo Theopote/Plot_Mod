@@ -90,6 +90,9 @@ public final class VerticalProfileVoxelPreview {
             return;
         }
         RoadVerticalAlignment effective = compileRoad.getVerticalAlignment();
+        if (effective == null && editSession.isActive()) {
+            effective = editSession.effectiveAlignment(compileNetwork, compileRoad);
+        }
         if (effective != null) {
             compileRoad.setVerticalAlignment(effective);
         }
@@ -169,10 +172,19 @@ public final class VerticalProfileVoxelPreview {
             if (activeVoxelCompile == null) {
                 RoadGenerator generator = host.gradeSeparationGenerator(
                     ctx, config, request.generatorCacheKey());
+                TerrainSampler terrainSampler = resolveTerrainSampler(generator);
+                java.util.Map<String, Integer> previewElevations = resolvePreviewNodeElevations(
+                    request.compileNetwork(),
+                    compileRoad,
+                    config,
+                    generator,
+                    terrainSampler,
+                    ctx.previewManager().getLastNodeElevations(),
+                    request.alignmentOverride());
                 activeVoxelCompile = new RoadVoxelProfileCompileJob(
                     request.compileNetwork(), compileRoad, config, generator,
-                    resolveTerrainSampler(generator),
-                    ctx.previewManager().getLastNodeElevations(), request.options(),
+                    terrainSampler,
+                    previewElevations, request.options(),
                     request.elevationBounds(), request.alignmentOverride());
             }
             activeVoxelCompile.advance(VOXEL_COMPILE_TICK_BUDGET_NANOS);
@@ -231,6 +243,84 @@ public final class VerticalProfileVoxelPreview {
 
     public VoxelProfilePreviewCompileRequest pendingRequest() {
         return pendingVoxelCompile;
+    }
+
+    private static java.util.Map<String, Integer> resolvePreviewNodeElevations(
+            RoadNetwork compileNetwork,
+            Road compileRoad,
+            RoadSystemConfig config,
+            RoadGenerator generator,
+            TerrainSampler terrain,
+            java.util.Map<String, Integer> lastNodeElevations,
+            RoadVerticalAlignment alignmentOverride) {
+        java.util.Map<String, Integer> effective = new java.util.LinkedHashMap<>();
+        if (lastNodeElevations != null) {
+            effective.putAll(lastNodeElevations);
+        }
+        if (compileNetwork == null || compileRoad == null || config == null) {
+            return effective;
+        }
+        RoadNetwork probeNetwork = compileNetwork.snapshot();
+        Road probeRoad = probeNetwork.getRoad(compileRoad.getId());
+        if (probeRoad == null) {
+            return effective;
+        }
+        if (alignmentOverride != null) {
+            probeRoad.setVerticalAlignment(alignmentOverride.copy());
+            if (!com.plot.plugin.road.vertical.ResolvedProfileAuthority.markEditedProfileConfirmed(
+                    probeNetwork, probeRoad)) {
+                return effective;
+            }
+        } else if (!com.plot.plugin.road.vertical.ResolvedProfileAuthority.usesEditedProfileForGeneration(
+                probeNetwork, probeRoad)) {
+            return effective;
+        }
+        for (com.plot.plugin.road.model.RoadEdge edge : probeNetwork.getEdges().values()) {
+            if (edge == null || !probeRoad.getId().equals(edge.getRoadId())) {
+                continue;
+            }
+            for (String nodeId : List.of(edge.getStartNodeId(), edge.getEndNodeId())) {
+                com.plot.plugin.road.model.RoadNode node = probeNetwork.getNode(nodeId);
+                if (node == null) {
+                    continue;
+                }
+                if (node.getManualElevation() != null
+                        && com.plot.plugin.road.pipeline.profile.ElevationLockAuthority.isHardUserLock(
+                            node.getManualElevationOrigin())) {
+                    continue;
+                }
+                var designed = com.plot.plugin.road.pipeline.profile.VerticalAlignmentEndpointHeight.atNode(
+                    probeNetwork, edge, node, config);
+                if (designed.isEmpty()) {
+                    continue;
+                }
+                int designedY = designed.getAsInt();
+                if (!node.isGradeSeparated() && !node.isStackGradeSeparated()) {
+                    effective.put(nodeId, designedY);
+                    continue;
+                }
+                String elevatedRoadId = node.isGradeSeparated() && generator != null && terrain != null
+                    ? generator.resolveElevatedRoadId(node, probeNetwork, terrain)
+                    : node.getElevatedRoadId();
+                boolean isUpper = com.plot.plugin.road.pipeline.RoadGenerationResultAssembler
+                    .isElevatedJunctionEdge(node, edge, elevatedRoadId);
+                if (!isUpper) {
+                    effective.put(nodeId, designedY);
+                } else {
+                    Integer cachedLower = effective.get(nodeId);
+                    int clearance = (int) Math.ceil(node.isStackGradeSeparated()
+                        ? com.plot.plugin.road.crossing.GradeSeparationClearance.resolve(
+                            node.getStackCrossingClearance(), probeRoad, config)
+                        : com.plot.plugin.road.crossing.GradeSeparationClearance.forNode(
+                            node.getCrossingClearance(), node, probeNetwork, elevatedRoadId, config));
+                    int maxLowerY = designedY - clearance;
+                    if (cachedLower != null && cachedLower > maxLowerY) {
+                        effective.put(nodeId, maxLowerY);
+                    }
+                }
+            }
+        }
+        return effective;
     }
 
     private static TerrainSampler resolveTerrainSampler(RoadGenerator generator) {
