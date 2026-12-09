@@ -232,11 +232,6 @@ public final class VerticalProfileVoxelPreview {
         return windowSession.voxelPreview(road.getId());
     }
 
-    public boolean isComputing(Road road) {
-        VoxelProfilePreviewSlot slot = slot(road);
-        return slot != null && slot.state() == VoxelProfilePreviewState.COMPUTING;
-    }
-
     public RoadVoxelProfileCompileJob activeJob() {
         return activeVoxelCompile;
     }

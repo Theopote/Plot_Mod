@@ -733,13 +733,30 @@ public final class RoadGenerationResultAssembler {
                     }
                 }
             }
-            // 上跨道路自身的 ROAD_HEADROOM / TUNNEL_INTERIOR 净空在交叉区切掉下穿隧道顶衬延伸部分
+            // 上跨道路自身的 ROAD_HEADROOM / TUNNEL_INTERIOR 净空（含路堑边坡/路肩外扩）在交叉区切掉下穿隧道顶衬延伸部分
             for (int dy = 1; dy <= 8; dy++) {
                 var belowSurface = aggregate.expectedRoadSurfaces.get(pos.down(dy));
                 if (belowSurface != null
                         && belowSurface.isStructuralSurface()
                         && isOwnedByUpperRoad(belowSurface.roadId(), upperEdgeIds, elevatedRoadId)) {
                     return true;
+                }
+            }
+            if (purpose == com.plot.plugin.road.pipeline.corridor.ClearancePurpose.ROAD_HEADROOM) {
+                for (int dy = 1; dy <= 8; dy++) {
+                    for (int dx = -2; dx <= 2; dx++) {
+                        for (int dz = -2; dz <= 2; dz++) {
+                            if (dx == 0 && dz == 0) {
+                                continue;
+                            }
+                            var belowSurface = aggregate.expectedRoadSurfaces.get(pos.add(dx, -dy, dz));
+                            if (belowSurface != null
+                                    && belowSurface.isStructuralSurface()
+                                    && isOwnedByUpperRoad(belowSurface.roadId(), upperEdgeIds, elevatedRoadId)) {
+                                return true;
+                            }
+                        }
+                    }
                 }
             }
         }
