@@ -18,11 +18,19 @@ import java.util.Objects;
  * 缓存立交方案评估结果，避免 ImGui 每帧重复采样地形。
  */
 public final class AutoGradeSeparationRecommendationCache {
+    private static final int MAX_CACHE_ENTRIES = 32;
+
     private record CacheKey(long networkRevision, String subjectId, long configVersion, long worldVersion) {
     }
 
-    private CacheKey lastKey;
-    private AutoGradeSeparationRecommendation lastRecommendation;
+    private final java.util.Map<CacheKey, AutoGradeSeparationRecommendation> cache =
+        new java.util.LinkedHashMap<>(MAX_CACHE_ENTRIES, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(
+                    java.util.Map.Entry<CacheKey, AutoGradeSeparationRecommendation> eldest) {
+                return size() > MAX_CACHE_ENTRIES;
+            }
+        };
 
     public AutoGradeSeparationRecommendation resolve(
             RoadNode node,
@@ -40,13 +48,13 @@ public final class AutoGradeSeparationRecommendationCache {
         }
 
         CacheKey key = new CacheKey(networkRevision, "node:" + node.getId(), configVersion, worldVersion);
-        if (Objects.equals(key, lastKey) && lastRecommendation != null) {
-            return lastRecommendation;
+        AutoGradeSeparationRecommendation cached = cache.get(key);
+        if (cached != null) {
+            return cached;
         }
 
         AutoGradeSeparationRecommendation recommendation = computeNode(node, network, config, host);
-        lastKey = key;
-        lastRecommendation = recommendation;
+        cache.put(key, recommendation);
         return recommendation;
     }
 
@@ -66,19 +74,18 @@ public final class AutoGradeSeparationRecommendationCache {
         }
 
         CacheKey key = new CacheKey(networkRevision, "crossing:" + crossing.id(), configVersion, worldVersion);
-        if (Objects.equals(key, lastKey) && lastRecommendation != null) {
-            return lastRecommendation;
+        AutoGradeSeparationRecommendation cached = cache.get(key);
+        if (cached != null) {
+            return cached;
         }
 
         AutoGradeSeparationRecommendation recommendation = computeCrossing(crossing, network, config, host);
-        lastKey = key;
-        lastRecommendation = recommendation;
+        cache.put(key, recommendation);
         return recommendation;
     }
 
     public void clear() {
-        lastKey = null;
-        lastRecommendation = null;
+        cache.clear();
     }
 
     public static long worldVersion(World world, long terrainRevision) {

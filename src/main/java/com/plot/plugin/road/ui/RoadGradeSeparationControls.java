@@ -368,16 +368,6 @@ public final class RoadGradeSeparationControls {
             RoadNetwork network,
             RoadSystemConfig config,
             List<String> roadIds,
-            Layout layout) {
-        return renderPassModeForRegistry(
-            crossing, network, config, roadIds, layout, null);
-    }
-
-    private boolean renderPassModeForRegistry(
-            RoadCrossing crossing,
-            RoadNetwork network,
-            RoadSystemConfig config,
-            List<String> roadIds,
             Layout layout,
             String profileContextRoadId) {
         if (layout == Layout.PROFILE
@@ -402,15 +392,6 @@ public final class RoadGradeSeparationControls {
             return true;
         }
         return false;
-    }
-
-    private boolean renderPassModeForNode(
-            RoadNode node,
-            RoadNetwork network,
-            RoadSystemConfig config,
-            List<String> roadIds,
-            Layout layout) {
-        return renderPassModeForNode(node, network, config, roadIds, layout, null);
     }
 
     private boolean renderPassModeForNode(
@@ -513,6 +494,7 @@ public final class RoadGradeSeparationControls {
             RoadNode node,
             RoadNetwork network,
             RoadSystemConfig config) {
+        renderEditedElevationContradictionWarning(node, network, config);
         AutoGradeSeparationRecommendation recommendation = autoGradeSeparationCache.resolve(
             node,
             network,
@@ -525,6 +507,55 @@ public final class RoadGradeSeparationControls {
                 ctx.previewManager().getTerrainRevision()));
         renderRecommendationBody(recommendation, node.getElevatedRoadId(), network, () ->
             applyLockedElevatedRoad(node, network, config, recommendation.adoptSuggestedElevatedRoadId(node)));
+    }
+
+    /**
+     * 自相矛盾检测：若用户锁定了上跨道路，但其已编辑纵断面在该立交节点明显低于另一条路的编辑纵断面，
+     * 直接给出醒目警告并提供一键修复按钮，避免等到生成施工方案才报端点高程冲突。
+     */
+    private void renderEditedElevationContradictionWarning(
+            RoadNode node,
+            RoadNetwork network,
+            RoadSystemConfig config) {
+        if (node == null || network == null || !node.isGradeSeparated()) {
+            return;
+        }
+        String lockedElevated = node.getElevatedRoadId();
+        if (lockedElevated == null || lockedElevated.isBlank()) {
+            return;
+        }
+        Integer lockedY = null;
+        String higherOtherRoadId = null;
+        Integer higherOtherY = null;
+        for (String edgeId : node.getConnectedEdgeIds()) {
+            com.plot.plugin.road.model.RoadEdge edge = network.getEdge(edgeId);
+            if (edge == null || edge.getRoadId() == null) {
+                continue;
+            }
+            var designed = com.plot.plugin.road.pipeline.profile.VerticalAlignmentEndpointHeight
+                .atNode(network, edge, node, config);
+            if (designed.isEmpty()) {
+                continue;
+            }
+            int y = designed.getAsInt();
+            if (lockedElevated.equals(edge.getRoadId())) {
+                lockedY = lockedY == null ? y : Math.min(lockedY, y);
+            } else if (higherOtherY == null || y > higherOtherY) {
+                higherOtherY = y;
+                higherOtherRoadId = edge.getRoadId();
+            }
+        }
+        if (lockedY != null && higherOtherY != null && higherOtherRoadId != null && lockedY < higherOtherY) {
+            RoadUiWidgets.textWrappedColored(
+                PluginUiColors.WARNING,
+                "警告：当前指定上跨的「" + formatRoadLabel(network, lockedElevated)
+                    + "」(Y=" + lockedY + ") 低于「" + formatRoadLabel(network, higherOtherRoadId)
+                    + "」(Y=" + higherOtherY + ")，会导致纵断面高程冲突。");
+            String suggested = higherOtherRoadId;
+            if (ImGui.button("自动切换为「" + formatRoadLabel(network, suggested) + "」上跨##fix_gs_contradiction")) {
+                applyLockedElevatedRoad(node, network, config, suggested);
+            }
+        }
     }
 
     private void renderRecommendationBody(

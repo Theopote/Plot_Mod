@@ -25,6 +25,7 @@ public final class RoadGradeSeparationProfileEvaluator {
     private static final float MIN_APPROACH_BLOCKS = 8f;
     private static final float STEEP_PENALTY = 1000f;
     private static final float SLOPE_TOLERANCE = 0.05f;
+    private static final ThreadLocal<Boolean> EVALUATING_REENTRANT = ThreadLocal.withInitial(() -> Boolean.FALSE);
 
     private final RoadGeneratorProfileContext profileContext;
     private final RoadProfileSolveCoordinator profileSolve;
@@ -55,24 +56,34 @@ public final class RoadGradeSeparationProfileEvaluator {
         if (node == null || network == null || config == null) {
             return null;
         }
+        // 防止多立交 AUTO 节点在试算 networkNodeElevationResolver.resolve 时触发指数级递归评估导致主线程卡死；
+        // 嵌套查询直接返回 null，由 GradeSeparationPolicy 回退至轻量级自然高程/设计高程判定。
+        if (Boolean.TRUE.equals(EVALUATING_REENTRANT.get())) {
+            return null;
+        }
         List<String> roadIds = new ArrayList<>(network.getDistinctRoadIdsAtNode(node.getId()));
         if (roadIds.size() != 2) {
             return null;
         }
-        TerrainSampler sampler = terrain != null ? terrain : new FlatTerrainSampler(TerrainSampler.DEFAULT_SEA_LEVEL);
-        boolean terrainAnalyzed = terrain != null && !(sampler instanceof FlatTerrainSampler);
+        EVALUATING_REENTRANT.set(Boolean.TRUE);
+        try {
+            TerrainSampler sampler = terrain != null ? terrain : new FlatTerrainSampler(TerrainSampler.DEFAULT_SEA_LEVEL);
+            boolean terrainAnalyzed = terrain != null && !(sampler instanceof FlatTerrainSampler);
 
-        String roadA = roadIds.get(0);
-        String roadB = roadIds.get(1);
-        double clearanceAOverB = com.plot.plugin.road.crossing.GradeSeparationClearance.resolve(
-            node.getCrossingClearance(), network.getRoad(roadB), config);
-        double clearanceBOverA = com.plot.plugin.road.crossing.GradeSeparationClearance.resolve(
-            node.getCrossingClearance(), network.getRoad(roadA), config);
-        RoadGradeSeparationAlternative aOverB = evaluateAlternative(
-            node, network, sampler, roadA, roadB, clearanceAOverB);
-        RoadGradeSeparationAlternative bOverA = evaluateAlternative(
-            node, network, sampler, roadB, roadA, clearanceBOverA);
-        return new RoadGradeSeparationEvaluation(roadA, roadB, aOverB, bOverA, terrainAnalyzed);
+            String roadA = roadIds.get(0);
+            String roadB = roadIds.get(1);
+            double clearanceAOverB = com.plot.plugin.road.crossing.GradeSeparationClearance.resolve(
+                node.getCrossingClearance(), network.getRoad(roadB), config);
+            double clearanceBOverA = com.plot.plugin.road.crossing.GradeSeparationClearance.resolve(
+                node.getCrossingClearance(), network.getRoad(roadA), config);
+            RoadGradeSeparationAlternative aOverB = evaluateAlternative(
+                node, network, sampler, roadA, roadB, clearanceAOverB);
+            RoadGradeSeparationAlternative bOverA = evaluateAlternative(
+                node, network, sampler, roadB, roadA, clearanceBOverA);
+            return new RoadGradeSeparationEvaluation(roadA, roadB, aOverB, bOverA, terrainAnalyzed);
+        } finally {
+            EVALUATING_REENTRANT.set(Boolean.FALSE);
+        }
     }
 
     private RoadGradeSeparationAlternative evaluateAlternative(

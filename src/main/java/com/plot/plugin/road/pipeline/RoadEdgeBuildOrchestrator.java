@@ -367,22 +367,50 @@ public final class RoadEdgeBuildOrchestrator {
         if (build != null && !build.isEmpty()) {
             int startDesignY = build.getFirst();
             int endDesignY = build.getLast();
+            Integer startNetY = startNode != null && networkNodeElevations != null
+                ? networkNodeElevations.get(startNode.getId()) : null;
+            Integer endNetY = endNode != null && networkNodeElevations != null
+                ? networkNodeElevations.get(endNode.getId()) : null;
+            // 立交上跨方向与编辑纵断面高低矛盾时，给出明确中文排查建议
+            String gsHint = buildGradeSeparationContradictionHint(startNode, startDesignY, startNetY);
+            if (gsHint == null) {
+                gsHint = buildGradeSeparationContradictionHint(endNode, endDesignY, endNetY);
+            }
+            if (gsHint != null) {
+                sb.append(" — ").append(gsHint);
+            }
             sb.append(" (startNode=").append(startNode != null ? startNode.getId() : "null")
                 .append(" designY=").append(startDesignY)
-                .append(" netY=").append(startNode != null && networkNodeElevations != null
-                    ? networkNodeElevations.get(startNode.getId()) : null)
+                .append(" netY=").append(startNetY)
                 .append(" manualY=").append(startNode != null ? startNode.getManualElevation() : null)
                 .append(startNode != null && (startNode.isGradeSeparated() || startNode.isStackGradeSeparated())
                     ? " GS" : "")
                 .append("; endNode=").append(endNode != null ? endNode.getId() : "null")
                 .append(" designY=").append(endDesignY)
-                .append(" netY=").append(endNode != null && networkNodeElevations != null
-                    ? networkNodeElevations.get(endNode.getId()) : null)
+                .append(" netY=").append(endNetY)
                 .append(" manualY=").append(endNode != null ? endNode.getManualElevation() : null)
                 .append(endNode != null && (endNode.isGradeSeparated() || endNode.isStackGradeSeparated())
                     ? " GS" : "")
                 .append(')');
         }
         return sb.toString();
+    }
+
+    private static String buildGradeSeparationContradictionHint(
+            RoadNode node, int designY, Integer netY) {
+        if (node == null || netY == null) {
+            return null;
+        }
+        if ((node.isGradeSeparated() || node.isStackGradeSeparated()) && designY != netY) {
+            String shortId = node.getId() != null && node.getId().length() > 8
+                ? node.getId().substring(0, 8) : String.valueOf(node.getId());
+            if (designY > netY) {
+                return "立交节点 " + shortId + " 上跨设置与纵断面高低矛盾（编辑曲线 Y=" + designY
+                    + " 高于下穿标高 Y=" + netY + "），请将上跨道路切换为当前道路或设为「自动」";
+            }
+            return "立交节点 " + shortId + " 上跨纵断面过低（编辑曲线 Y=" + designY
+                + " 低于最小净空要求），请抬高上跨纵断面或调整立交设置";
+        }
+        return null;
     }
 }
