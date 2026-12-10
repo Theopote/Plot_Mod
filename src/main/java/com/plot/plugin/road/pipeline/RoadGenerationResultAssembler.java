@@ -874,6 +874,27 @@ public final class RoadGenerationResultAssembler {
                 }
             }
         }
+        // 3) 上跨隧道自身设计的嵌入式/顶棚灯带（TUNNEL + DECORATIVE，归属上跨边）合法替代交叠衬砌
+        if (layer == com.plot.plugin.road.solid.RoadSolidLayer.TUNNEL
+                && aggregate.placementMaterialPriorities.get(pos) != null
+                && aggregate.placementMaterialPriorities.get(pos)
+                    >= com.plot.plugin.road.solid.RoadSolidMaterialPriority.DECORATIVE) {
+            var lightDesign = aggregate.embeddedTunnelLightDesigns != null
+                ? aggregate.embeddedTunnelLightDesigns.get(pos) : null;
+            if (lightDesign != null
+                    && isOwnedByUpperRoad(lightDesign.ownerId(), upperEdgeIds, elevatedRoadId)) {
+                return true;
+            }
+            var cavityOwners = aggregate.expectedTunnelCavityOwners != null
+                ? aggregate.expectedTunnelCavityOwners.get(pos) : null;
+            if (cavityOwners != null) {
+                for (String owner : cavityOwners) {
+                    if (isOwnedByUpperRoad(owner, upperEdgeIds, elevatedRoadId)) {
+                        return true;
+                    }
+                }
+            }
+        }
         return false;
     }
 
