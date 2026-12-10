@@ -446,8 +446,8 @@ public final class RoadGenerationResultAssembler {
             net.minecraft.util.math.BlockPos pos,
             com.plot.plugin.road.pipeline.corridor.JunctionWorldFootprint footprint,
             com.plot.plugin.road.pipeline.corridor.JunctionConstructionContext ctx) {
-        for (int dx = -2; dx <= 2; dx++) {
-            for (int dz = -2; dz <= 2; dz++) {
+        for (int dx = -6; dx <= 6; dx++) {
+            for (int dz = -6; dz <= 6; dz++) {
                 ColumnKey probe = new ColumnKey(pos.getX() + dx, pos.getZ() + dz);
                 if (footprint.paveColumns().contains(probe)
                         || footprint.clearance().contains(probe)
@@ -490,6 +490,9 @@ public final class RoadGenerationResultAssembler {
                 continue;
             }
             if (!node.isGradeSeparated() && !node.isStackGradeSeparated()) {
+                // 锐角平交路口外侧：两路离开平交口后若纵向分岔至垂直净高 ≥3 格（例如一上桥一下隧），
+                // 允许上侧道路实体桥面/路面合法覆盖下侧隧道顶腔/衬砌期望（无关道路仍严格禁止）。
+                reconcileDivergingAtGradeOverpass(aggregate, network, node, junction);
                 continue;
             }
             String resolvedElevated = junction.resolvedElevatedRoadId() != null
@@ -545,6 +548,48 @@ public final class RoadGenerationResultAssembler {
                 lowerEdgeIds, upperEdgeIds, resolvedElevated, junctionY, lowerSurfaceYByColumn, junction, true);
             reconcileUpperUnderdeckLiningCutByLowerTunnel(
                 aggregate, lowerEdgeIds, upperEdgeIds, resolvedElevated);
+        }
+    }
+
+    /**
+     * 锐角平交路口外侧纵向分岔对账：共享同一平交节点的两条不同道路在远离路口后若垂直拉开 ≥3 格，
+     * 较高道路的路面/桥面/路基合法覆盖较低隧道的洞腔/衬砌期望；净高不足 3 格或无关道路一律不放行。
+     */
+    private static void reconcileDivergingAtGradeOverpass(
+            RoadGenerationResult aggregate,
+            RoadNetwork network,
+            RoadNode node,
+            JunctionBlocks junction) {
+        Map<String, java.util.Set<String>> edgesByRoad = new java.util.LinkedHashMap<>();
+        for (String edgeId : node.getConnectedEdgeIds()) {
+            RoadEdge edge = network.getEdge(edgeId);
+            if (edge == null || edge.getRoadId() == null || edge.getRoadId().isBlank()) {
+                continue;
+            }
+            edgesByRoad.computeIfAbsent(edge.getRoadId(), ignored -> new java.util.HashSet<>()).add(edgeId);
+        }
+        if (edgesByRoad.size() < 2) {
+            return;
+        }
+        int junctionY = junction.validationManifest().junctionY();
+        for (var lowerEntry : edgesByRoad.entrySet()) {
+            java.util.Set<String> lowerEdges = lowerEntry.getValue();
+            java.util.Set<String> otherEdges = new java.util.HashSet<>();
+            for (var other : edgesByRoad.entrySet()) {
+                if (!other.getKey().equals(lowerEntry.getKey())) {
+                    otherEdges.addAll(other.getValue());
+                }
+            }
+            if (otherEdges.isEmpty()) {
+                continue;
+            }
+            Map<ColumnKey, Integer> lowerSurfaceYByColumn = buildLowerSurfaceYByColumn(aggregate, lowerEdges);
+            reconcileOverpassDeckSet(
+                aggregate, aggregate.expectedTunnelCavity, aggregate.expectedTunnelCavityOwners,
+                lowerEdges, otherEdges, null, junctionY, lowerSurfaceYByColumn, junction, false);
+            reconcileOverpassDeckSet(
+                aggregate, aggregate.expectedTunnelLining, aggregate.expectedTunnelLiningOwners,
+                lowerEdges, otherEdges, null, junctionY, lowerSurfaceYByColumn, junction, true);
         }
     }
 
