@@ -152,10 +152,16 @@ public final class BridgeGuardrailGenerator {
             (center, leftNormal, designY, chainage, segmentIndex, geometryLocal) -> {
                 boolean bridgeStation = RoadConstructionClassifier.constructionTypeAt(
                     constructionTypes, segmentIndex).isBridgeFamily();
+                double worldStation = geometryLocal / scale;
+                boolean insideAnyWaterCrossing = isInsideAnyWaterCrossing(profileWaterCrossings, worldStation);
+                boolean waterCrossingReject = corridorPlan == null
+                    ? !WaterCrossingConstructionResolver.isBridgeDeckStation(profileWaterCrossings, worldStation)
+                    : (insideAnyWaterCrossing
+                        && !WaterCrossingConstructionResolver.isBridgeDeckStation(
+                            profileWaterCrossings, worldStation));
                 if ((corridorPlan == null && !bridgeStation)
                         || (corridorPlan != null && !corridorPlan.isBridgeDeckColumn(column(host.canvasToBlockPos(center))))
-                        || !WaterCrossingConstructionResolver.isBridgeDeckStation(
-                            profileWaterCrossings, geometryLocal / scale)) {
+                        || waterCrossingReject) {
                     left.reset();
                     right.reset();
                     return;
@@ -190,12 +196,29 @@ public final class BridgeGuardrailGenerator {
             if (cell == null) {
                 return last;
             }
+            if (step == 0 && cell.layer() == RoadSolidLayer.MEDIAN) {
+                continue;
+            }
             if (!isSupportedDeck(plan, key, cell) || Math.abs(cell.surfaceY() - designY) > 1) {
                 return null;
             }
             last = new Edge(key, cell.planPoint(), cell.surfaceY(), worldOutward);
         }
         return null;
+    }
+
+    private static boolean isInsideAnyWaterCrossing(List<WaterCrossing> crossings, double worldStation) {
+        if (crossings == null || crossings.isEmpty()) {
+            return false;
+        }
+        for (WaterCrossing crossing : crossings) {
+            if (crossing != null
+                    && worldStation >= crossing.approachStartStation() - 1e-6
+                    && worldStation <= crossing.exitEndStation() + 1e-6) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static ColumnKey column(BlockPos pos) {

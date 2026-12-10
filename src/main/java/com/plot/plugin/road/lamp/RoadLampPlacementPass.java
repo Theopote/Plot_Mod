@@ -84,7 +84,7 @@ public final class RoadLampPlacementPass {
                         && lamp.mayReplaceGuardrail()
                         && existingLayer == RoadSolidLayer.GUARDRAIL;
                     if ((!isAir(existing.newBlockId) && !replaceableGuardrail)
-                            || (purpose == null && !replaceableGuardrail && !isAir(effectivePrev)
+                            || (purpose == null && !replaceableGuardrail && !isAirOrClearableFoliage(effectivePrev)
                                 && !matches(effectivePrev, voxel.block()))) break;
                     previous.put(pos, effectivePrev);
                 } else {

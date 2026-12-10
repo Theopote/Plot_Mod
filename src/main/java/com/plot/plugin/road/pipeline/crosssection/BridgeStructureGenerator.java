@@ -609,25 +609,25 @@ public final class BridgeStructureGenerator {
             BridgePierStyle pierStyle,
             int pierDiameterBlocks,
             int pierOffsetBlocks) {
-        int carriagewayWidth = Math.max(1, crossSection.carriagewayWidth);
+        int deckWidthBlocks = Math.max(1, RoadCorridorWidth.bridgeDeckWidthBlocks(crossSection));
         BridgePierStyle style = pierStyle != null ? pierStyle : BridgePierStyle.SINGLE;
-        if (!RoadParameterLimits.allowsDoublePier(carriagewayWidth)) {
+        if (!RoadParameterLimits.allowsDoublePier(deckWidthBlocks)) {
             style = BridgePierStyle.SINGLE;
         }
         int diameter;
         int offset = 0;
         if (style == BridgePierStyle.DOUBLE) {
-            // pierOffsetBlocks = 柱间空隙格数（UI「双柱偏移」）
-            offset = RoadParameterLimits.clampBridgePierOffsetBlocks(carriagewayWidth, pierOffsetBlocks);
+            // pierOffsetBlocks = 柱间空隙格数（UI「双柱偏移」），按实际桥面总宽约束，避免含非机动车道/人行道的宽桥被误压缩成连柱
+            offset = RoadParameterLimits.clampBridgePierOffsetBlocks(deckWidthBlocks, pierOffsetBlocks);
             diameter = RoadParameterLimits.clampBridgePierDiameterBlocks(
-                carriagewayWidth, pierDiameterBlocks, BridgePierStyle.DOUBLE, offset);
+                deckWidthBlocks, pierDiameterBlocks, BridgePierStyle.DOUBLE, offset);
             offset = RoadParameterLimits.clampBridgePierOffsetBlocks(
-                carriagewayWidth, diameter, offset);
+                deckWidthBlocks, diameter, offset);
             diameter = RoadParameterLimits.clampBridgePierDiameterBlocks(
-                carriagewayWidth, diameter, BridgePierStyle.DOUBLE, offset);
+                deckWidthBlocks, diameter, BridgePierStyle.DOUBLE, offset);
         } else {
             diameter = RoadParameterLimits.clampBridgePierDiameterBlocks(
-                carriagewayWidth, pierDiameterBlocks, BridgePierStyle.SINGLE);
+                deckWidthBlocks, pierDiameterBlocks, BridgePierStyle.SINGLE);
         }
         double scale = unitsPerBlock > EPSILON ? unitsPerBlock : 1.0;
         Vec2d normal = leftNormal.lengthSquared() > EPSILON
@@ -648,7 +648,6 @@ public final class BridgeStructureGenerator {
             }
         }
         fillPierFootprint(solids, footprint, deckY, terrain, pierBlockId, gradeSeparation);
-        int deckWidthBlocks = RoadCorridorWidth.bridgeDeckWidthBlocks(crossSection);
         placeDeckSlab(
             solids, center, leftNormal, deckWidthBlocks, deckY - 1, deckSlabBlockId, unitsPerBlock, gradeSeparation);
     }
