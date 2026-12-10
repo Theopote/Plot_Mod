@@ -612,7 +612,22 @@ public final class RoadGenerationResultAssembler {
                     }
                 }
             }
-            if (!gradeSepAir && !lowerTunnelCavity) {
+            boolean lowerRoadHeadroom = false;
+            if (isAir && purpose == com.plot.plugin.road.pipeline.corridor.ClearancePurpose.ROAD_HEADROOM) {
+                for (int dy = 0; dy <= 8 && !lowerRoadHeadroom; dy++) {
+                    for (int dx = -6; dx <= 6 && !lowerRoadHeadroom; dx++) {
+                        for (int dz = -6; dz <= 6; dz++) {
+                            var below = aggregate.expectedRoadSurfaces.get(pos.add(dx, -dy, dz));
+                            if (below != null && below.isStructuralSurface()
+                                    && below.roadId() != null && lowerEdgeIds.contains(below.roadId())) {
+                                lowerRoadHeadroom = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            if (!gradeSepAir && !lowerTunnelCavity && !lowerRoadHeadroom) {
                 continue;
             }
             if (toRevoke == null) {
@@ -785,8 +800,8 @@ public final class RoadGenerationResultAssembler {
             }
             if (purpose == com.plot.plugin.road.pipeline.corridor.ClearancePurpose.ROAD_HEADROOM) {
                 for (int dy = 0; dy <= 8; dy++) {
-                    for (int dx = -4; dx <= 4; dx++) {
-                        for (int dz = -4; dz <= 4; dz++) {
+                    for (int dx = -6; dx <= 6; dx++) {
+                        for (int dz = -6; dz <= 6; dz++) {
                             if (dx == 0 && dz == 0 && dy >= 1) {
                                 continue;
                             }
