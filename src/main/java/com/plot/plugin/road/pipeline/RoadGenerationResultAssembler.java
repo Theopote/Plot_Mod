@@ -539,10 +539,10 @@ public final class RoadGenerationResultAssembler {
                 aggregate, lowerEdgeIds);
             reconcileOverpassDeckSet(
                 aggregate, aggregate.expectedTunnelCavity, aggregate.expectedTunnelCavityOwners,
-                lowerEdgeIds, upperEdgeIds, resolvedElevated, junctionY, lowerSurfaceYByColumn, false);
+                lowerEdgeIds, upperEdgeIds, resolvedElevated, junctionY, lowerSurfaceYByColumn, junction, false);
             reconcileOverpassDeckSet(
                 aggregate, aggregate.expectedTunnelLining, aggregate.expectedTunnelLiningOwners,
-                lowerEdgeIds, upperEdgeIds, resolvedElevated, junctionY, lowerSurfaceYByColumn, true);
+                lowerEdgeIds, upperEdgeIds, resolvedElevated, junctionY, lowerSurfaceYByColumn, junction, true);
             reconcileUpperUnderdeckLiningCutByLowerTunnel(
                 aggregate, lowerEdgeIds, upperEdgeIds, resolvedElevated);
         }
@@ -706,6 +706,7 @@ public final class RoadGenerationResultAssembler {
             String elevatedRoadId,
             int fallbackJunctionY,
             Map<ColumnKey, Integer> lowerSurfaceYByColumn,
+            JunctionBlocks junction,
             boolean allowGradeSeparationAir) {
         if (expectationSet == null || expectationSet.isEmpty()) {
             return;
@@ -715,15 +716,13 @@ public final class RoadGenerationResultAssembler {
             if (pos == null) {
                 continue;
             }
-            int localMinDeckY = resolveLocalUnderpassY(pos, fallbackJunctionY, lowerSurfaceYByColumn) + 3;
-            if (pos.getY() < localMinDeckY) {
-                continue;
-            }
             java.util.Set<String> owners = ownersMap != null ? ownersMap.get(pos) : null;
             if (owners == null || owners.isEmpty()) {
-                continue;
-            }
-            if (!allowGradeSeparationAir) {
+                // 路口本体写入的下穿洞腔/衬砌可能无单边 owner，仅限本立交路口包络列内放行。
+                if (!isWithinJunctionColumnEnvelope(pos, junction)) {
+                    continue;
+                }
+            } else if (!allowGradeSeparationAir) {
                 if (!lowerEdgeIds.containsAll(owners)) {
                     continue;
                 }
@@ -744,8 +743,19 @@ public final class RoadGenerationResultAssembler {
             }
             boolean winningGradeSepAir = allowGradeSeparationAir
                 && isWinningGradeSeparatedOverpassAir(aggregate, pos, upperEdgeIds, elevatedRoadId);
-            if (!winningGradeSepAir
-                    && !isWinningGradeSeparatedOverpassBlock(aggregate, pos, upperEdgeIds, elevatedRoadId)) {
+            boolean winningBlock = !winningGradeSepAir
+                && isWinningGradeSeparatedOverpassBlock(aggregate, pos, upperEdgeIds, elevatedRoadId);
+            if (!winningGradeSepAir && !winningBlock) {
+                continue;
+            }
+            int localUnderpassY = resolveLocalUnderpassY(pos, fallbackJunctionY, lowerSurfaceYByColumn);
+            // 实体上跨桥面/路基严格要求 y >= localUnderpassY + 3（保证 ≥2 格通行净高）；
+            // GRADE_SEPARATION 净空空气本身就是下穿净空，在 y >= localUnderpassY + 1 均合法。
+            boolean isDirectGradeSepAir = winningGradeSepAir
+                && aggregate.placementClearancePurposes.get(pos)
+                    == com.plot.plugin.road.pipeline.corridor.ClearancePurpose.GRADE_SEPARATION;
+            int minY = isDirectGradeSepAir ? localUnderpassY + 1 : localUnderpassY + 3;
+            if (pos.getY() < minY) {
                 continue;
             }
             if (toRevoke == null) {
@@ -761,6 +771,21 @@ public final class RoadGenerationResultAssembler {
                 }
             }
         }
+    }
+
+    private static boolean isWithinJunctionColumnEnvelope(
+            net.minecraft.util.math.BlockPos pos,
+            JunctionBlocks junction) {
+        if (pos == null || junction == null || junction.constructionContext() == null) {
+            return false;
+        }
+        var ctx = junction.constructionContext();
+        var fp = ctx.footprint();
+        ColumnKey col = new ColumnKey(pos.getX(), pos.getZ());
+        return fp.paveColumns().contains(col)
+            || fp.clearance().contains(col)
+            || ctx.protectedCavityColumns().contains(col)
+            || ctx.approachCavityColumns().contains(col);
     }
 
     private static boolean isWinningGradeSeparatedOverpassAir(
