@@ -82,13 +82,16 @@ public final class CrossSectionSpanRasterizer {
         var toWorld = host.canvasToBlockPos(toCenter);
         double worldDistance = Math.hypot(toWorld.getX() - fromWorld.getX(), toWorld.getZ() - fromWorld.getZ());
         double carriageHalf = Math.max(0.5, startSection.carriagewayHalfWidth()) * scale;
+        double outerHalfBlocks = Math.max(
+            Math.max(1.0, carriageHalf / Math.max(scale, 1e-9)),
+            RoadCorridorWidth.bridgeDeckWidthBlocks(startSection) * 0.5);
+        double outerArcBlocks = Math.abs(turn) * outerHalfBlocks;
         // Shared vertex: same world column, different normals — distance densify cannot fan.
-        // Only true acute (≥90°) turns: milder bends still stamp once; fanning them with
-        // carriageway clip leaves lateral ROAD/SHOULDER band holes on S-curves.
-        if (worldDistance < 1e-9 && acute) {
-            double halfWidthBlocks = Math.max(1.0, carriageHalf / Math.max(scale, 1e-9));
+        // Fan whenever the outer corridor edge sweeps ≥ 0.45 blocks (e.g. sharp bends on wide roads)
+        // so outer sidewalks/bike lanes never tear into triangular notches.
+        if (worldDistance < 1e-9 && (acute || outerArcBlocks >= 0.45)) {
             int surfaceY = (int) Math.round(0.5 * (fromY + toY));
-            AcuteCornerSector.forEachNormal(startNormal, endNormal, halfWidthBlocks, normal -> {
+            AcuteCornerSector.forEachNormal(startNormal, endNormal, outerHalfBlocks, normal -> {
                 stampCrossSection(
                     plan,
                     fromCenter,
@@ -110,10 +113,12 @@ public final class CrossSectionSpanRasterizer {
             });
             return;
         }
-        // Acute turns leave triangular gore gaps between consecutive sections; denser stamps
-        // keep pavement and clearance continuous through the inner corner.
+        // Acute or tight turns leave triangular gore gaps between consecutive sections on the outer edge;
+        // ensure angular step density covers outerHalfBlocks * |turn| with at least 2 stamps per block.
         int density = acute ? 5 : (rotated ? 2 : 1);
-        int steps = Math.clamp((int) Math.ceil(worldDistance * density), 0, 64);
+        int linearSteps = (int) Math.ceil(worldDistance * density);
+        int angularSteps = outerArcBlocks >= 0.45 ? (int) Math.ceil(outerArcBlocks * 2.0) : 0;
+        int steps = Math.clamp(Math.max(linearSteps, angularSteps), 0, 64);
         // 锐折：端点用各自法向，中段用弦线左法向，避免内外角斜接把外侧条带折进车行道
         Vec2d chordNormal = chordLeftNormal(fromCenter, toCenter, startNormal, endNormal);
         for (int i = 0; i <= steps; i++) {
