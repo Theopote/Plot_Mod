@@ -585,25 +585,34 @@ public final class RoadGenerationResultAssembler {
                 continue;
             }
             var record = aggregate.placementRecords.get(pos);
-            if (record == null || !"minecraft:air".equals(record.newBlockId)) {
+            if (record == null || record.newBlockId == null) {
+                continue;
+            }
+            boolean isAir = "minecraft:air".equals(record.newBlockId);
+            boolean isTunnelDecorative = aggregate.placementLayers.get(pos)
+                    == com.plot.plugin.road.solid.RoadSolidLayer.TUNNEL
+                && aggregate.placementMaterialPriorities.get(pos) != null
+                && aggregate.placementMaterialPriorities.get(pos)
+                    >= com.plot.plugin.road.solid.RoadSolidMaterialPriority.DECORATIVE;
+            if (!isAir && !isTunnelDecorative) {
                 continue;
             }
             var purpose = aggregate.placementClearancePurposes.get(pos);
-            boolean gradeSepAir = purpose == com.plot.plugin.road.pipeline.corridor.ClearancePurpose.GRADE_SEPARATION;
-            boolean lowerTunnelAir = false;
-            if (purpose == com.plot.plugin.road.pipeline.corridor.ClearancePurpose.TUNNEL_INTERIOR
-                    && aggregate.expectedTunnelCavityOwners != null) {
+            boolean gradeSepAir = isAir
+                && purpose == com.plot.plugin.road.pipeline.corridor.ClearancePurpose.GRADE_SEPARATION;
+            boolean lowerTunnelCavity = false;
+            if (aggregate.expectedTunnelCavityOwners != null) {
                 var cavityOwners = aggregate.expectedTunnelCavityOwners.get(pos);
                 if (cavityOwners != null) {
                     for (String owner : cavityOwners) {
                         if (lowerEdgeIds.contains(owner)) {
-                            lowerTunnelAir = true;
+                            lowerTunnelCavity = true;
                             break;
                         }
                     }
                 }
             }
-            if (!gradeSepAir && !lowerTunnelAir) {
+            if (!gradeSepAir && !lowerTunnelCavity) {
                 continue;
             }
             if (toRevoke == null) {
@@ -775,10 +784,10 @@ public final class RoadGenerationResultAssembler {
                 }
             }
             if (purpose == com.plot.plugin.road.pipeline.corridor.ClearancePurpose.ROAD_HEADROOM) {
-                for (int dy = 1; dy <= 8; dy++) {
-                    for (int dx = -2; dx <= 2; dx++) {
-                        for (int dz = -2; dz <= 2; dz++) {
-                            if (dx == 0 && dz == 0) {
+                for (int dy = 0; dy <= 8; dy++) {
+                    for (int dx = -4; dx <= 4; dx++) {
+                        for (int dz = -4; dz <= 4; dz++) {
+                            if (dx == 0 && dz == 0 && dy >= 1) {
                                 continue;
                             }
                             var belowSurface = aggregate.expectedRoadSurfaces.get(pos.add(dx, -dy, dz));
