@@ -325,7 +325,9 @@ public final class TunnelStructureGenerator {
                         continue;
                     }
                     if (hasTerrainObstruction(terrain, x, y, z)) cut++;
-                    solids.add(point, y, RoadSolidLayer.TUNNEL, "minecraft:air", RoadSolidMaterialPriority.AIR);
+                    solids.add(point, y, RoadSolidLayer.TUNNEL, "minecraft:air",
+                        RoadSolidMaterialPriority.AIR,
+                        com.plot.plugin.road.pipeline.corridor.ClearancePurpose.ROAD_HEADROOM);
                 }
                 boolean mountainHalf = rockOnLeft ? lateral >= 0 : lateral <= 0;
                 if (mountainHalf && terrain.sampleSurfaceY(point) >= roof) {
