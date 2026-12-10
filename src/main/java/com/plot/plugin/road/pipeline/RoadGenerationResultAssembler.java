@@ -568,7 +568,20 @@ public final class RoadGenerationResultAssembler {
             }
             var liningOwners = aggregate.expectedTunnelLiningOwners != null
                 ? aggregate.expectedTunnelLiningOwners.get(pos) : null;
-            if (liningOwners == null || liningOwners.isEmpty() || !upperEdgeIds.containsAll(liningOwners)) {
+            if (liningOwners == null || liningOwners.isEmpty()) {
+                continue;
+            }
+            boolean hasUpper = false;
+            boolean allKnown = true;
+            for (String owner : liningOwners) {
+                if (upperEdgeIds.contains(owner)) {
+                    hasUpper = true;
+                } else if (!lowerEdgeIds.contains(owner)) {
+                    allKnown = false;
+                    break;
+                }
+            }
+            if (!hasUpper || !allKnown) {
                 continue;
             }
             var record = aggregate.placementRecords.get(pos);
