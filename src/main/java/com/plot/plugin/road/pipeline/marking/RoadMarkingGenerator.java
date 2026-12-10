@@ -150,6 +150,9 @@ public final class RoadMarkingGenerator {
                     for (RoadMarkingPasses.Pass pass : RoadMarkingPasses.fromCrossSection(crossSection)) {
                         int col = (int) Math.floor(pass.offset());
                         Vec2d point = center.add(lateral.multiply(col * unitsPerBlock));
+                        if (overshootsSharpCornerMiter(point, segments, segmentIndex, unitsPerBlock)) {
+                            continue;
+                        }
                         Integer actualY = resolveRailBedY(point, targetY, corridorPlan, columnResolver);
                         if (actualY == null) {
                             continue;
@@ -293,6 +296,62 @@ public final class RoadMarkingGenerator {
                 result.addExpectedRailRun(run, result.edgeId);
             }
         }
+    }
+
+    /**
+     * 锐角/未倒圆折角裁剪：若标线采样点越过相邻两段的角平分斜接面进入另一肢，
+     * 丢弃该越界候选，防止折角内侧中心线与车道分割线冒头交叉。
+     */
+    private static boolean overshootsSharpCornerMiter(
+            Vec2d point,
+            List<com.plot.plugin.road.pipeline.geometry.PathSegment> segments,
+            int segmentIndex,
+            double unitsPerBlock) {
+        if (point == null || segments == null || segmentIndex < 0 || segmentIndex >= segments.size()) {
+            return false;
+        }
+        var curr = segments.get(segmentIndex);
+        Vec2d currDelta = curr.end.subtract(curr.start);
+        if (currDelta.lengthSquared() <= 1e-12) {
+            return false;
+        }
+        Vec2d dCurr = currDelta.normalize();
+        double tolerance = 0.25 * Math.max(1e-6, unitsPerBlock);
+        // 向前检查与下一段的折角斜接面
+        if (segmentIndex + 1 < segments.size()) {
+            var next = segments.get(segmentIndex + 1);
+            Vec2d nextDelta = next.end.subtract(next.start);
+            if (nextDelta.lengthSquared() > 1e-12) {
+                Vec2d dNext = nextDelta.normalize();
+                if (dCurr.dot(dNext) < 0.85) {
+                    Vec2d sep = dCurr.add(dNext);
+                    if (sep.lengthSquared() > 1e-12) {
+                        sep = sep.normalize();
+                        if (point.subtract(curr.end).dot(sep) > tolerance) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        // 向后检查与上一段的折角斜接面
+        if (segmentIndex - 1 >= 0) {
+            var prev = segments.get(segmentIndex - 1);
+            Vec2d prevDelta = prev.end.subtract(prev.start);
+            if (prevDelta.lengthSquared() > 1e-12) {
+                Vec2d dPrev = prevDelta.normalize();
+                if (dPrev.dot(dCurr) < 0.85) {
+                    Vec2d sep = dPrev.add(dCurr);
+                    if (sep.lengthSquared() > 1e-12) {
+                        sep = sep.normalize();
+                        if (point.subtract(curr.start).dot(sep) < -tolerance) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     private static void closeExpectedRun(List<List<BlockPos>> runs, List<BlockPos> current) {
