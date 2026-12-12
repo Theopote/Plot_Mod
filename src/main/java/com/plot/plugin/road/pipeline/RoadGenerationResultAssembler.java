@@ -540,6 +540,8 @@ public final class RoadGenerationResultAssembler {
             int junctionY = junction.validationManifest().junctionY();
             Map<ColumnKey, Integer> lowerSurfaceYByColumn = buildLowerSurfaceYByColumn(
                 aggregate, lowerEdgeIds);
+            Map<ColumnKey, Integer> upperSurfaceYByColumn = buildLowerSurfaceYByColumn(
+                aggregate, upperEdgeIds);
             reconcileOverpassDeckSet(
                 aggregate, aggregate.expectedTunnelCavity, aggregate.expectedTunnelCavityOwners,
                 lowerEdgeIds, upperEdgeIds, resolvedElevated, junctionY, lowerSurfaceYByColumn, junction, false);
@@ -547,7 +549,7 @@ public final class RoadGenerationResultAssembler {
                 aggregate, aggregate.expectedTunnelLining, aggregate.expectedTunnelLiningOwners,
                 lowerEdgeIds, upperEdgeIds, resolvedElevated, junctionY, lowerSurfaceYByColumn, junction, true);
             reconcileUpperUnderdeckLiningCutByLowerTunnel(
-                aggregate, lowerEdgeIds, upperEdgeIds, resolvedElevated);
+                aggregate, lowerEdgeIds, upperEdgeIds, lowerSurfaceYByColumn, upperSurfaceYByColumn);
         }
     }
 
@@ -601,7 +603,8 @@ public final class RoadGenerationResultAssembler {
             RoadGenerationResult aggregate,
             java.util.Set<String> lowerEdgeIds,
             java.util.Set<String> upperEdgeIds,
-            String elevatedRoadId) {
+            Map<ColumnKey, Integer> lowerSurfaceYByColumn,
+            Map<ColumnKey, Integer> upperSurfaceYByColumn) {
         if (aggregate.expectedTunnelLining == null || aggregate.expectedTunnelLining.isEmpty()
                 || aggregate.expectedTunnelCavityOwners == null) {
             return;
@@ -627,6 +630,13 @@ public final class RoadGenerationResultAssembler {
                 }
             }
             if (!hasUpper || !allKnown) {
+                continue;
+            }
+            int localLowerY = resolveLocalUnderpassY(pos, Integer.MIN_VALUE, lowerSurfaceYByColumn);
+            int localUpperY = resolveLocalUnderpassY(pos, Integer.MIN_VALUE, upperSurfaceYByColumn);
+            if (localLowerY != Integer.MIN_VALUE
+                    && localUpperY != Integer.MIN_VALUE
+                    && localUpperY < localLowerY + 3) {
                 continue;
             }
             var record = aggregate.placementRecords.get(pos);

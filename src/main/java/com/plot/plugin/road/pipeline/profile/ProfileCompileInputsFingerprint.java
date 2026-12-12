@@ -104,14 +104,20 @@ public record ProfileCompileInputsFingerprint(
         }
         // Include HA design elements so EDITED binding invalidates when HA changed but
         // instance polyline has not yet been rematerialized (same fields as preview).
-        hash = 31 * hash + Objects.hashCode(road.getTopologyMode());
+        // Use enum.name() instead of Enum.hashCode() (Object identity hash) so signatures stay stable across JVM restarts.
+        hash = 31 * hash + Objects.hashCode(
+            road.getTopologyMode() != null ? road.getTopologyMode().name() : null);
         var alignment = road.getHorizontalAlignment();
         if (alignment != null && !alignment.isEmpty()) {
             Vec2d origin = alignment.getOrigin();
             hash = 31 * hash + Objects.hash(origin.x, origin.y, alignment.getStartBearingRadians());
             for (var element : alignment.getElements()) {
-                hash = 31 * hash + Objects.hash(element.getType(), element.getLength(),
-                    element.getRadius(), element.getDirection(), element.getSpiralParameterA());
+                hash = 31 * hash + Objects.hash(
+                    element.getType() != null ? element.getType().name() : null,
+                    element.getLength(),
+                    element.getRadius(),
+                    element.getDirection() != null ? element.getDirection().name() : null,
+                    element.getSpiralParameterA());
             }
         }
         return hash;

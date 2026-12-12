@@ -76,6 +76,42 @@ class RoadNetworkPersistenceTest {
         assertTrue(loaded.validateInvariants().isValid());
     }
 
+    @Test
+    void legacyPreV2EditedGeometrySignatureHealsOnLoadWhileTamperedV2StaysInvalid() throws Exception {
+        RoadNetwork network = sampleNetwork();
+        Road road = network.getRoads().values().iterator().next();
+        road.setVerticalMode(com.plot.plugin.road.vertical.RoadVerticalMode.FIT_TERRAIN);
+        road.setProfileSource(com.plot.plugin.road.vertical.ProfileSource.EDITED);
+        road.setVerticalAlignment(new com.plot.plugin.road.vertical.RoadVerticalAlignment(List.of(
+            com.plot.plugin.road.vertical.PointOfVerticalIntersection.of(0.0, 64.0),
+            com.plot.plugin.road.vertical.PointOfVerticalIntersection.of(20.0, 68.0))));
+        com.plot.plugin.road.vertical.ResolvedProfileAuthority.markEditedProfileConfirmed(network, road);
+
+        // 1) Round-trip v2 JSON preserves valid EDITED authority deterministically
+        String v2Json = RoadNetworkPersistence.serialize(network);
+        RoadNetwork restoredV2 = RoadNetworkPersistence.deserialize(v2Json);
+        Road restoredV2Road = restoredV2.getRoad(road.getId());
+        assertTrue(com.plot.plugin.road.vertical.ResolvedProfileAuthority.hasValidEditedProfile(
+            restoredV2, restoredV2Road));
+
+        // 2) Pre-v2 JSON (no editedGeometrySignatureVersion, old JVM Enum.hashCode() offset) heals on load
+        String legacyPreV2Json = v2Json
+            .replaceAll("\"editedGeometrySignature\":\\s*-?\\d+", "\"editedGeometrySignature\": 123456789")
+            .replaceAll(",?\\s*\"editedGeometrySignatureVersion\":\\s*2", "");
+        RoadNetwork healedLegacy = RoadNetworkPersistence.deserialize(legacyPreV2Json);
+        Road healedRoad = healedLegacy.getRoad(road.getId());
+        assertTrue(com.plot.plugin.road.vertical.ResolvedProfileAuthority.hasValidEditedProfile(
+            healedLegacy, healedRoad));
+
+        // 3) Post-v2 JSON with mismatched signature must NOT silently heal
+        String tamperedV2Json = v2Json
+            .replaceAll("\"editedGeometrySignature\":\\s*-?\\d+", "\"editedGeometrySignature\": 999001");
+        RoadNetwork tampered = RoadNetworkPersistence.deserialize(tamperedV2Json);
+        Road tamperedRoad = tampered.getRoad(road.getId());
+        org.junit.jupiter.api.Assertions.assertFalse(
+            com.plot.plugin.road.vertical.ResolvedProfileAuthority.hasValidEditedProfile(tampered, tamperedRoad));
+    }
+
     private static RoadNetwork sampleNetwork() {
         RoadNetwork network = new RoadNetwork();
         Road road = network.createRoad("persist");

@@ -274,9 +274,81 @@ public final class NetworkNodeElevationResolver {
             resolved,
             designedPinned);
         cancel.throwIfCancelled();
+        List<AutomaticNodeElevationContinuity.GradeSeparatedBoundaryAnchor> gsAnchors =
+            collectGradeSeparatedBoundaryAnchors(network, terrain, refined, hardConflicts, cancel);
         Map<String, Integer> projected =
-            AutomaticNodeElevationContinuity.project(network, approachConstraints, refined);
+            AutomaticNodeElevationContinuity.project(network, approachConstraints, refined, gsAnchors);
         return new NetworkNodeElevationResult(projected, hardConflicts, hardConflictSamples);
+    }
+
+    private List<AutomaticNodeElevationContinuity.GradeSeparatedBoundaryAnchor>
+            collectGradeSeparatedBoundaryAnchors(
+                    RoadNetwork network,
+                    TerrainSampler terrain,
+                    Map<String, Integer> heights,
+                    java.util.Set<String> hardConflicts,
+                    RoadPreviewCancellationToken cancel) {
+        List<AutomaticNodeElevationContinuity.GradeSeparatedBoundaryAnchor> anchors = new ArrayList<>();
+        if (network == null || terrain == null || heights == null || heights.isEmpty()) {
+            return anchors;
+        }
+        var config = context.roadConfig();
+        var naturalRoadHeight = nodeTargetHeights.naturalRoadHeightAtNode();
+        var naturalEdgeHeight = nodeTargetHeights.naturalEdgeHeightAtNode();
+        for (RoadEdge edge : network.getEdges().values()) {
+            cancel.throwIfCancelled();
+            RoadNode startNode = network.getNode(edge.getStartNodeId());
+            RoadNode endNode = network.getNode(edge.getEndNodeId());
+            if (startNode == null || endNode == null) {
+                continue;
+            }
+            double lengthBlocks = context.edgeLengthBlocks(network, edge);
+            if (lengthBlocks <= 0.0) {
+                continue;
+            }
+            float maxSlope = RoadModelUtils.getEffectiveMaxSlope(network, edge, config);
+            int maxRise = Math.max(0, (int) Math.floor(lengthBlocks * maxSlope / 100.0 + 1e-9));
+            addGsBoundaryAnchorIfApplicable(
+                anchors, startNode, endNode, edge, maxRise,
+                network, terrain, heights, hardConflicts, naturalRoadHeight, naturalEdgeHeight);
+            addGsBoundaryAnchorIfApplicable(
+                anchors, endNode, startNode, edge, maxRise,
+                network, terrain, heights, hardConflicts, naturalRoadHeight, naturalEdgeHeight);
+        }
+        return anchors;
+    }
+
+    private void addGsBoundaryAnchorIfApplicable(
+            List<AutomaticNodeElevationContinuity.GradeSeparatedBoundaryAnchor> anchors,
+            RoadNode gsNode,
+            RoadNode otherNode,
+            RoadEdge edge,
+            int maxRise,
+            RoadNetwork network,
+            TerrainSampler terrain,
+            Map<String, Integer> heights,
+            java.util.Set<String> hardConflicts,
+            GradeSeparationPolicy.NaturalRoadHeightAtNode naturalRoadHeight,
+            GradeSeparationPolicy.NaturalEdgeHeightAtNode naturalEdgeHeight) {
+        if (!gsNode.isGradeSeparated() && !gsNode.isStackGradeSeparated()) {
+            return;
+        }
+        if (otherNode.isGradeSeparated() || otherNode.isStackGradeSeparated()) {
+            return;
+        }
+        if ((hardConflicts != null
+                && (hardConflicts.contains(gsNode.getId()) || hardConflicts.contains(otherNode.getId())))
+                || !heights.containsKey(otherNode.getId())) {
+            return;
+        }
+        Integer underpassY = heights.get(gsNode.getId());
+        Integer forced = gradeSeparation.resolveForcedEndpointHeight(
+            gsNode, network, edge, terrain, true, naturalRoadHeight, naturalEdgeHeight, underpassY);
+        Integer anchorY = forced != null ? forced : underpassY;
+        if (anchorY != null) {
+            anchors.add(new AutomaticNodeElevationContinuity.GradeSeparatedBoundaryAnchor(
+                otherNode.getId(), anchorY, maxRise));
+        }
     }
 
     private record DesignedElevationConsensus(

@@ -8,6 +8,7 @@ import java.util.*;
 
 /** Projects soft node targets together so independent edge solves cannot restart at a cliff. */
 final class AutomaticNodeElevationContinuity {
+    record GradeSeparatedBoundaryAnchor(String softNodeId, int anchorHeight, int maxRise) { }
     private record Arc(String node, int rise) { }
     private record Visit(String node, double height) { }
 
@@ -16,11 +17,20 @@ final class AutomaticNodeElevationContinuity {
     static Map<String, Integer> project(RoadNetwork network,
             Map<String, List<JunctionFeasibleElevationResolver.ApproachConstraint>> approaches,
             Map<String, Integer> heights) {
+        return project(network, approaches, heights, List.of());
+    }
+
+    static Map<String, Integer> project(RoadNetwork network,
+            Map<String, List<JunctionFeasibleElevationResolver.ApproachConstraint>> approaches,
+            Map<String, Integer> heights,
+            List<GradeSeparatedBoundaryAnchor> gsAnchors) {
         Map<String, List<Arc>> graph = new LinkedHashMap<>();
         Set<String> fixed = new HashSet<>();
         Map<String, Boolean> fixedRoads = new HashMap<>();
         for (var node : network.getNodes().values()) {
-            if (!heights.containsKey(node.getId()) || node.isGradeSeparated()) continue;
+            if (!heights.containsKey(node.getId())
+                    || node.isGradeSeparated()
+                    || node.isStackGradeSeparated()) continue;
             String id = node.getId();
             graph.put(id, new ArrayList<>());
             if (node.getManualElevation() != null) fixed.add(id);
@@ -33,11 +43,16 @@ final class AutomaticNodeElevationContinuity {
                 if (designed) fixed.add(id);
             }
         }
+        boolean hasGsAnchors = gsAnchors != null && !gsAnchors.isEmpty();
         graph.forEach((id, arcs) -> {
             for (var approach : approaches.getOrDefault(id, List.of())) {
                 if (!graph.containsKey(approach.oppositeNodeId())) {
-                    // Keep the boundary to a grade-separated layer unchanged.
-                    fixed.add(id);
+                    var opp = network.getNode(approach.oppositeNodeId());
+                    boolean oppGs = opp != null && (opp.isGradeSeparated() || opp.isStackGradeSeparated());
+                    if (!hasGsAnchors || !oppGs) {
+                        // Keep the boundary to non-modeled / unresolved external nodes unchanged.
+                        fixed.add(id);
+                    }
                     continue;
                 }
                 // Integer pavement necessarily permits one quantization step.
@@ -45,6 +60,23 @@ final class AutomaticNodeElevationContinuity {
                 arcs.add(new Arc(approach.oppositeNodeId(), rise));
             }
         });
+        Map<String, Integer> allHeights = new LinkedHashMap<>(heights);
+        if (hasGsAnchors) {
+            int idx = 0;
+            for (GradeSeparatedBoundaryAnchor anchor : gsAnchors) {
+                if (anchor == null || !graph.containsKey(anchor.softNodeId())) {
+                    continue;
+                }
+                String virtualId = "__gs_anchor_" + (idx++);
+                allHeights.put(virtualId, anchor.anchorHeight());
+                fixed.add(virtualId);
+                int rise = Math.max(0, anchor.maxRise());
+                List<Arc> vArcs = new ArrayList<>();
+                vArcs.add(new Arc(anchor.softNodeId(), rise));
+                graph.put(virtualId, vArcs);
+                graph.get(anchor.softNodeId()).add(new Arc(virtualId, rise));
+            }
+        }
         Map<String, Integer> result = new LinkedHashMap<>(heights);
         Set<String> visited = new HashSet<>();
         for (String root : graph.keySet()) {
@@ -57,7 +89,7 @@ final class AutomaticNodeElevationContinuity {
                 String id = queue.removeFirst();
                 component.add(id);
                 for (var arc : graph.get(id)) {
-                    cliff |= Math.abs((long) heights.get(id) - heights.get(arc.node)) > arc.rise;
+                    cliff |= Math.abs((long) allHeights.get(id) - allHeights.get(arc.node)) > arc.rise;
                     if (visited.add(arc.node)) queue.addLast(arc.node);
                 }
             }
@@ -65,8 +97,8 @@ final class AutomaticNodeElevationContinuity {
             Map<String, Double> preferred = new HashMap<>();
             Map<String, Double> anchors = new HashMap<>();
             for (String id : component) {
-                preferred.put(id, (double) heights.get(id));
-                if (fixed.contains(id)) anchors.put(id, (double) heights.get(id));
+                preferred.put(id, (double) allHeights.get(id));
+                if (fixed.contains(id)) anchors.put(id, (double) allHeights.get(id));
             }
             var lowEnvelope = envelope(graph, preferred, false);
             var highEnvelope = envelope(graph, preferred, true);
@@ -79,6 +111,7 @@ final class AutomaticNodeElevationContinuity {
                     <= upperBounds.getOrDefault(id, Double.POSITIVE_INFINITY) + 1e-9);
             if (!feasible) continue;
             for (String id : component) {
+                if (!heights.containsKey(id)) continue;
                 double value = (lowEnvelope.get(id) - highEnvelope.get(id)) * 0.5;
                 value = Math.max(-lowerBounds.getOrDefault(id, Double.POSITIVE_INFINITY), value);
                 value = Math.min(upperBounds.getOrDefault(id, Double.POSITIVE_INFINITY), value);

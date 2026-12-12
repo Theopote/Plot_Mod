@@ -2024,6 +2024,7 @@ public class RoadNetwork {
         String verticalMode;
         String profileSource;
         Integer editedGeometrySignature;
+        Integer editedGeometrySignatureVersion;
         String terrainStyle;
         Integer bridgeThreshold;
         TunnelStylePersistence tunnelStyle;
@@ -2149,6 +2150,7 @@ public class RoadNetwork {
                 }
                 if (road.getEditedGeometrySignature() != 0) {
                     roadData.editedGeometrySignature = road.getEditedGeometrySignature();
+                    roadData.editedGeometrySignatureVersion = 2;
                 }
                 if (road.getStoredTerrainStyle() != null) {
                     roadData.terrainStyle = road.getStoredTerrainStyle().name();
@@ -2425,6 +2427,29 @@ public class RoadNetwork {
                 }
             }
             network.reconcileRoadSegmentLinks();
+            if (hasRoadData) {
+                for (RoadData roadData : roads) {
+                    if (roadData == null || roadData.id == null
+                            || roadData.editedGeometrySignature == null
+                            || roadData.editedGeometrySignature == 0
+                            || (roadData.editedGeometrySignatureVersion != null
+                                && roadData.editedGeometrySignatureVersion >= 2)) {
+                        continue;
+                    }
+                    Road road = network.roads.get(roadData.id);
+                    if (road != null
+                            && road.getEffectiveProfileSource()
+                                == com.plot.plugin.road.vertical.ProfileSource.EDITED) {
+                        int prevSig = road.getEditedGeometrySignature();
+                        road.setEditedGeometrySignature(
+                            com.plot.plugin.road.vertical.EditedProfileGeometry.signature(network, road));
+                        if (!com.plot.plugin.road.vertical.ResolvedProfileAuthority
+                                .hasValidEditedProfile(network, road)) {
+                            road.setEditedGeometrySignature(prevSig);
+                        }
+                    }
+                }
+            }
             network.assertInvariants();
             return network;
         }
