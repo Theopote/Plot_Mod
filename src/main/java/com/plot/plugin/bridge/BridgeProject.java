@@ -45,6 +45,14 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
         throw new IllegalArgumentException("missing_id");
     }
 
+    // Phase 0.1 design budget, in blocks. Runtime world bounds remain independent.
+    public static final int MAX_SPANS = 4096;
+    public static final int MAX_LENGTH = 65536;
+    public static final int MAX_WIDTH = 1024;
+    public static final int MAX_THICKNESS = 256;
+    public static final int MAX_VOLUME = 8_000_000;
+    public static final int NAME_BYTES = 511;
+
     public enum Space { WORLD_XZ }
     public enum Structure { BEAM_SLAB }
     public enum Role { DECK_SURFACE, DECK_BODY }
@@ -52,7 +60,7 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
     public record Alignment(Space space, double x1, double z1, double x2, double z2) {
         public Alignment {
             double length = Math.hypot(x2 - x1, z2 - z1);
-            if (space == null || !Double.isFinite(length) || length <= 0) {
+            if (space == null || !Double.isFinite(length) || length <= 0 || length > MAX_LENGTH) {
                 throw new IllegalArgumentException("alignment");
             }
         }
@@ -77,13 +85,22 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
         }
     }
 
+    static String canonicalState(String state) {
+        checkState(state);
+        int start = state.indexOf('[');
+        if (start == -1) return state;
+        String[] properties = state.substring(start + 1, state.length() - 1).split(",");
+        Arrays.sort(properties);
+        return state.substring(0, start + 1) + String.join(",", properties) + "]";
+    }
+
     public record Section(Structure structure, int spanCount, double bandWidth, double thickness,
                           Map<Role, String> materials) {
         public Section {
             if (structure == null) throw new IllegalArgumentException("structure");
-            if (spanCount < 1) throw new IllegalArgumentException("spans");
-            if (!Double.isFinite(bandWidth) || bandWidth <= 0) throw new IllegalArgumentException("width");
-            if (!Double.isFinite(thickness) || thickness <= 0) throw new IllegalArgumentException("thickness");
+            if (spanCount < 1 || spanCount > MAX_SPANS) throw new IllegalArgumentException("spans");
+            if (!Double.isFinite(bandWidth) || bandWidth <= 0 || bandWidth > MAX_WIDTH) throw new IllegalArgumentException("width");
+            if (!Double.isFinite(thickness) || thickness <= 0 || thickness > MAX_THICKNESS) throw new IllegalArgumentException("thickness");
             materials = Map.copyOf(materials);
             for (Role role : Role.values()) checkState(materials.get(role));
         }
@@ -125,8 +142,13 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
     /** Null alignment is the only unset-path representation. */
     public record Design(UUID id, long revision, String name, Alignment alignment, double elevation, Section section) {
         public Design {
+            if (name != null && name.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > NAME_BYTES) {
+                throw new IllegalArgumentException("name");
+            }
             Objects.requireNonNull(id);
             Objects.requireNonNull(section);
+            if (alignment != null && Math.ceil(alignment.length()) * Math.ceil(section.width())
+                    * Math.ceil(section.thickness()) > MAX_VOLUME) throw new IllegalArgumentException("budget");
             if (revision < 1) throw new IllegalArgumentException("revision");
             if (name == null || name.isBlank() || name.indexOf('\0') >= 0) throw new IllegalArgumentException("name");
             if (!Double.isFinite(elevation)) throw new IllegalArgumentException("elevation");

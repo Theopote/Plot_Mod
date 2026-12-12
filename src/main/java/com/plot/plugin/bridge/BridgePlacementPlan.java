@@ -7,7 +7,14 @@ import java.util.*;
 import com.plot.plugin.bridge.BridgeProject.Diagnostic;
 
 /** Pure contract for a future shared preview/build snapshot. No world access. */
-public record BridgePlacementPlan(Key key, UUID job, List<Write> writes, List<Diagnostic> diagnostics) {
+public record BridgePlacementPlan(Key key, UUID job, List<Write> writes, List<Diagnostic> diagnostics,
+                                  MaterialStatus materialStatus) {
+    public enum MaterialStatus { UNVERIFIED, VERIFIED }
+
+    public BridgePlacementPlan(Key key, UUID job, List<Write> writes, List<Diagnostic> diagnostics) {
+        this(key, job, writes, diagnostics, MaterialStatus.UNVERIFIED);
+    }
+
     public record Key(String project, UUID bridge, long revision, String world, String dimension,
                       String session, String projection, String terrain, String materials,
                       String algorithm, String policy) {
@@ -22,7 +29,7 @@ public record BridgePlacementPlan(Key key, UUID job, List<Write> writes, List<Di
 
     public record Write(int x, int y, int z, String state) {
         public Write {
-            BridgeProject.checkState(state);
+            state = BridgeProject.canonicalState(state);
         }
     }
 
@@ -32,7 +39,9 @@ public record BridgePlacementPlan(Key key, UUID job, List<Write> writes, List<Di
     public BridgePlacementPlan {
         Objects.requireNonNull(key);
         Objects.requireNonNull(job);
+        Objects.requireNonNull(materialStatus);
         diagnostics = List.copyOf(diagnostics);
+        if (writes.size() > BridgeProject.MAX_VOLUME) throw new IllegalArgumentException("budget");
         writes = List.copyOf(writes).stream().sorted(POSITION).toList();
         for (int i = 1; i < writes.size(); i++) {
             if (POSITION.compare(writes.get(i - 1), writes.get(i)) == 0) {
@@ -42,8 +51,8 @@ public record BridgePlacementPlan(Key key, UUID job, List<Write> writes, List<Di
     }
 
     public boolean isUsableFor(Key current, UUID activeJob) {
-        return key.equals(current) && job.equals(activeJob) && !writes.isEmpty()
-            && diagnostics.stream().noneMatch(d -> d.blocking);
+        return materialStatus == MaterialStatus.VERIFIED && key.equals(current) && job.equals(activeJob) && !writes.isEmpty()
+            && diagnostics.stream().noneMatch(d -> d.blocking || d == Diagnostic.MATERIAL_UNVERIFIED);
     }
 
     public String writeHash() {

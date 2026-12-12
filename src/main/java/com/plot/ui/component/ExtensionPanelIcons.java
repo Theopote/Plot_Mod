@@ -17,6 +17,8 @@ public class ExtensionPanelIcons {
     public static final Identifier POWER_LINE = create("power_line.png");
     public static final Identifier PATTERN = create("pattern.png");
 
+    public static final Identifier BRIDGE = create("bridge.png");
+
     private static Identifier create(String name) {
         return Identifier.of(NAMESPACE, BASE_PATH + "/" + name);
     }

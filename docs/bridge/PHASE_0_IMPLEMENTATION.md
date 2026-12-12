@@ -1,28 +1,31 @@
-# Bridge Designer · Phase 0 实施
+# Bridge Designer · Phase 0.1 实施说明
 
-## 改动范围
+2026-12-12，基于 a3f2cd23b636fe1099f5e4c5e6b8bb6c6606d90d。原始检查见 PHASE_0_BASELINE.md，本次改动与独立验收入口见 PHASE_0_1_HARDENING.md。
 
-- src/main/java/com/plot/core/plugin/PluginManager.java 仅追加一次安装。src/main/resources/assets/plot/lang/{en_us,zh_cn}.json 各新增 45 个键。无其他原有公共文件改动。
-- src/main/java/com/plot/plugin/BridgeDesignerPlugin.java 接入宿主。以下类位于同级 bridge 包。BridgeProjectEvents 使用每次启用独立的 owner，关闭后旧回调失效。BridgePanel 依赖 BridgeSession，后者调用 BridgeStore。BridgeProject 与 BridgePlacementPlan 不引用 ImGui、世界和道路。未改服务端入口。
-- src/test/java/com/plot/plugin/bridge 下 BridgeFoundationTest 通过 JUnit 5 调用 BridgeChecks 和 BuiltinChecks。两者可独立执行。
+## 入口与编辑
 
-## 使用和唯一数据源
+PluginManager 仍用 installPlugin(..., false) 注册第六个插件。BridgeDesignerPlugin 初始化只提供元数据，启用时创建 BridgeCoordinator 和 BridgeProjectEvents，渲染时才创建 BridgePanel。ExtensionPanelIcons.BRIDGE 读取 64×64 独立图标 bridge.png。保留宿主 PluginTabScrollUi 和中英文资源。标签作用域固定为 bridge_designer，列表项另带桥梁 ID。
 
-1. 路径页创建、选择、复制或二次确认删除。名称与四个世界坐标在提交前暂存。四项同时留空代表草稿。两点不重合且水平长度有限，距离由 hypot 派生，反向不改变长度。未接画布拾取。
-2. 设计页输入水平行走面 Y、等分跨数、单带宽及厚度，单位为格。应用修改统一提交两个页面的输入。待提交时不可切换对象或应用模板，可放弃输入。关闭插件或加载项目会清除未应用输入。初始 Y=64 是可编辑设计默认值，不代表采样结果。
-3. bridge.beam.slab_v1 重置为单跨、宽 7、厚 2、平滑石和石砖，覆盖已编辑的截面及材质。保留 UUID、名称、路径、标高。构件页只读展示 DECK_SURFACE 和 DECK_BODY 的完整状态字符串。未接材质注册表或材质选择器。
-4. 生成页只显示已提交摘要、缺路径阻断和材质待验证提示。无世界写入、预览、地形、撤销或虚构结果。
+1. 路径页新建、选择、复制、重命名和二次确认删除。X1/Z1 与 X2/Z2 是世界方块坐标，四项全空为可保存草稿。长度按水平 hypot 派生。名称最多 511 个 UTF-8 字节，缓冲区另留终止符。复制时超长名称回退到带序号的副本名。
+2. 设计页编辑水平行走面 Y、等分跨数、单带宽和厚度。输入缓冲区只在应用后更新模型，未应用项在换项目、禁用或退出时丢弃。切换扩展仅关闭删除确认。摘要显示已提交数据。
+3. bridge.beam.slab_v1 将跨数、宽、厚重置为 1、7、2，材质恢复平滑石和石砖。保留 ID、名称、端点和 Y。初始 Y=64 仅为默认值。
+4. 构件页只读展示 DECK_SURFACE 和 DECK_BODY。生成页只显示摘要和诊断。没有正式预览、世界写入、体素化、道路接管、地形读取或新生成算法。
 
-## 持久化与恢复
+## 会话与保存
 
-BridgeProject 为 schemaVersion=1 与 bridges 列表。Design 保存 id、revision、name、alignment（null 或 WORLD_XZ 加两端坐标）、elevation、section（structure、spanCount、bandWidth、thickness、materials）。嵌套不可变 record 合并手册中的规格类型。修改递增 revision，复制分配新 UUID。选择、缓冲区和计划不入库。
+- BridgeSession.Identity 使用 Plot 的稳定 ID 字符串和绝对规范化路径。未保存时路径为 null。沿用宿主 UUID，兼容宿主历史非空 ID，不生成替代 ID。等价的相对路径及点段归一。没有跨符号链接或文件系统大小写别名的合并。
+- 正式文件位于 config/plugins/bridge_designer/projects/<名称UUID>.json。文件名继续由项目 ID、NUL、规范化路径的 UTF-8 字节生成，兼容 Phase 0。同路径不同 ID 分离。临时项目使用 projects/drafts/ 下的名称 UUID，路径部分为空，按 ID 隔离。无活动项目时不写入。
+- 对已应用的改动即时保存，包括临时项目。禁用、换项目、退出世界或进程不依赖最后一次保存回调。关闭世界没有额外挂钩，按宿主当前项目身份切换。若宿主重建了不同 UUID，旧草稿留在磁盘，不跨项目自动恢复。禁用期间第一次保存后，启用时按原 UUID 找回草稿并尝试迁移。
+- 加载与保存事件分别携带项目 ID、路径和类型。宿主在更新 current 后同步发布。插件在同一监视器内串行处理事件、生命周期和 render，校验启用代号及当前项目身份。回调不调用 ImGui。事件订阅按每轮 owner 释放。文件读写同步执行，超大项目可能影响界面响应。
+- 同路径保存校验来源未遭外改。首次保存和同 ID 另存为检查原文件，加载目标。目标存在但内容不同即阻断，相同内容可幂等完成。新目标写入并读回确认后才退役临时文件、切换会话。正式源文件保留。迁移失败时不允许把来源当目标编辑。待重试来源按目标身份保存在协调器中，禁用后仍可重试。已保存项目另存为的待办关系不跨进程持久化，重启后应重新打开源项目再另存。若禁用期间只发生已保存项目的另存为，宿主未提供来源历史，不猜测来源。
+- LOAD_FAILED 表示读取失败，修复后重读。SAVE_FAILED 表示提交失败或当前文件校验失败，保留已提交设计，修复后重新应用或重试校验。MIGRATION_FAILED 表示目标冲突、损坏、写入或退役失败，重试重新核对来源和目标。Plot 项目保存成功不代表桥梁迁移成功。
 
-config/plugins/bridge_designer/projects/<UUID>.json 的文件名取项目 ID、NUL 和规范化绝对路径的 UTF-8 名称 UUID。项目改路径后不会自动发现旧文件，需在插件启用时通过 Plot 另存为。已保存项目每次有效提交立即写入。没有项目时不写盘，未保存项目仅留内存，须在切换前保存。保存事件路径不变不重写。另存为仅在同 ID 且目标不存在或一致时复制非空设计，目标有冲突时保留原件并报错。加载事件重新建立选择和会话。
+## 文件与计划契约
 
-严格 JSON 读取后按模型检查并核对序列化树，拒绝未来版本、异常字段及非法参数。写前比对上次读取内容，使用同目录临时文件，优先原子替换，不支持时回退普通替换。写失败不发布候选对象。首次保存失败可保留临时草稿并重试。先备份并修复异常文件，再重试打开。没有跨进程锁。
+BridgeProject v1 保存 schemaVersion 和 bridges。Design 含 UUID、revision、name、alignment、elevation、section。Section 含结构、跨数、单带宽、厚度、材质表。提交递增 revision，复制生成新 UUID。无 UI 状态、任务或计划缓存入库。
 
-## 计划与后续建议
+BridgeStore 先校验严格 JSON、重复键、字段及业务模型，写前与上次读取内容比较，拒绝已有 .tmp。复用 AtomicFileWriter 的写入、临时内容验证、BackupManager 备份和原子替换。现有文件备份为 .bak。不启用替换后自动保存副本，避免副本失败与主文件提交结果混淆。替换后读回确认，异常不发布候选。文件系统不支持原子移动时沿用宿主普通替换。无跨进程锁，最终校验至替换之间仍有竞态，禁止并行编辑同一文件。修复时先保留原件，再核对备份、临时文件和项目身份。
 
-Key 区分项目、桥、revision、世界、维度、会话、投影、地形、材料、算法及建造策略。job 单独匹配。位置按 X/Y/Z 排序，重复拒绝，SHA-256 覆盖位置和完整状态字符串。空列表、阻断项、过期结果拒绝。生产端不构造样例计划。
+本轮选用可复核的保护上限，单位均为格。桥长 ≤65536，宽 ≤1024，厚 ≤256，跨数 ≤4096。长宽厚分别向上取整后乘积 ≤800 万，计划写入条数也受此上限约束。这是编辑预算，实际世界高度、注册表、地形和可放置性留给运行时。超过预算的旧文件会被保护并报告加载失败。
 
-Phase 1 建议先对接有效投影、世界身份与运行时材质校验，再做直线平板桥。让预览和建造共享同一个不可变计划，验证切换项目和世界后旧计划作废，复用宿主命令历史与调度。
+BridgePlacementPlan.Key 区分项目、桥、revision、世界、维度、会话、投影、地形、材质、算法和策略。写入按 XYZ 排序去重检查，BlockState 属性按键排序后参与 SHA-256，未知 ID 原样保留。无显式验证时 MaterialStatus 默认为 UNVERIFIED。即使显式 VERIFIED，路径缺失、材质未验证诊断、空计划、旧 job 或不匹配 key 仍阻断。调用者须传递设计诊断。该纯契约无法自行访问注册表或证明世界有效。未来预览与建造须共用相同不可变计划，本轮没有生产计划创建入口。

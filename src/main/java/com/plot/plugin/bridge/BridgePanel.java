@@ -14,7 +14,7 @@ import java.util.function.Supplier;
 public final class BridgePanel {
     private final BridgeSession session;
     private Design selected;
-    private final ImString name = new ImString(512);
+    private final ImString name = new ImString(BridgeProject.NAME_BYTES + 1);
     private final ImString[] coords = fields(4);
     private final ImString[] dimensions = fields(4);
     private boolean deleting;
@@ -59,11 +59,8 @@ public final class BridgePanel {
 
     public void render() {
         if (session.temporary()) ImGui.textWrapped(tr("temporary"));
-        if (selected != null) {
-            ImGui.textUnformatted(selected.name());
-            ImGui.pushID(selected.id().toString());
-        }
-        boolean pushed = selected != null;
+        if (selected != null) ImGui.textUnformatted(selected.name());
+        ImGui.pushID("bridge_designer");
         try {
             if (dirty) {
                 ImGui.textWrapped(tr("pending"));
@@ -80,7 +77,7 @@ public final class BridgePanel {
                 ImGui.endTabBar();
             }
         } finally {
-            if (pushed) ImGui.popID();
+            ImGui.popID();
         }
     }
 
@@ -112,7 +109,13 @@ public final class BridgePanel {
             return;
         }
         if (!deleting) {
-            if (ImGui.button(tr("copy"))) add(selected.copy(selected.name() + " " + tr("copy")));
+            if (ImGui.button(tr("copy"))) {
+                String copyName = selected.name() + " " + tr("copy");
+                if (copyName.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > BridgeProject.NAME_BYTES) {
+                    copyName = tr("copy") + " " + (session.project().bridges().size() + 1);
+                }
+                add(selected.copy(copyName));
+            }
             ImGui.sameLine();
             if (ImGui.button(tr("delete"))) deleting = true;
         } else {

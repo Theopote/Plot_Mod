@@ -143,7 +143,7 @@ final class BridgeChecks {
     }
 
     private static BridgePlacementPlan plan(List<Write> writes) {
-        return new BridgePlacementPlan(key(-1), JOB, writes, List.of());
+        return new BridgePlacementPlan(key(-1), JOB, writes, List.of(), MaterialStatus.VERIFIED);
     }
 
     static void writes() {

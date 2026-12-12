@@ -9,11 +9,11 @@ public class ProjectLoadedEvent extends ProjectEvent {
     private final String filePath;
 
     public ProjectLoadedEvent(String filePath) {
-        this("ProjectManager", filePath);
+        this(null, filePath);
     }
     
-    public ProjectLoadedEvent(String source, String filePath) {
-        super(source, filePath, EventType.FILE_OPENED);
+    public ProjectLoadedEvent(String projectId, String filePath) {
+        super(projectId, EventType.FILE_OPENED);
         this.filePath = filePath;
     }
 
@@ -25,4 +25,4 @@ public class ProjectLoadedEvent extends ProjectEvent {
     public String toString() {
         return String.format("ProjectLoadedEvent[source=%s, filePath=%s]", getSource(), filePath);
     }
-} 
+}

@@ -4,54 +4,76 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Objects;
 
-/** Bound to one Plot project. A failed write never publishes the candidate design. */
+/** Bound to one Plot identity. An unpublished edit never becomes the migration source. */
 public final class BridgeSession {
+    public record Identity(String id, String path) {
+        public Identity {
+            if (id == null || id.isBlank()) throw new IllegalArgumentException("project");
+            path = path == null || path.isBlank() ? null : Path.of(path).toAbsolutePath().normalize().toString();
+        }
+
+        public boolean temporary() { return path == null; }
+    }
+
+    public enum Failure { LOAD_FAILED, SAVE_FAILED, MIGRATION_FAILED }
+
     private final Path directory;
-    private final String id;
-    private final String path;
-    private BridgeStore store;
+    private final Identity identity;
+    private final BridgeStore store;
     private BridgeProject project;
+    private Failure failure;
+    private boolean retired;
 
     public BridgeSession(Path directory, String id, String path) throws IOException {
-        if (id == null || id.isBlank()) throw new IllegalArgumentException("project");
+        this(directory, new Identity(id, path));
+    }
+
+    BridgeSession(Path directory, Identity identity) throws IOException {
         this.directory = directory;
-        this.id = id;
-        this.path = path;
-        if (path == null || path.isBlank()) {
-            project = BridgeProject.empty();
-        } else {
-            store = new BridgeStore(directory, id, path);
-            project = store.load();
-        }
+        this.identity = identity;
+        store = new BridgeStore(directory, identity);
+        project = store.load();
     }
 
     public boolean matches(String projectId, String filePath) {
-        return id.equals(projectId) && Objects.equals(path, filePath);
+        return identity.equals(new Identity(projectId, filePath));
     }
 
-    public boolean temporary() {
-        return store == null;
-    }
-
-    public BridgeProject project() {
-        return project;
-    }
+    public Identity identity() { return identity; }
+    public boolean temporary() { return identity.temporary(); }
+    public BridgeProject project() { return project; }
+    boolean retired() { return retired; }
+    public Failure failure() { return failure; }
 
     public void commit(BridgeProject next) throws IOException {
-        Objects.requireNonNull(next);
-        if (store != null) store.save(next);
-        project = next;
+        try {
+            store.save(Objects.requireNonNull(next));
+            project = next;
+            failure = null;
+        } catch (IOException error) {
+            failure = Failure.SAVE_FAILED;
+            throw error;
+        }
     }
 
-    /** First save or Save As. Never replace a different existing design at the destination. */
     public BridgeSession savedAs(String projectId, String filePath) throws IOException {
-        if (matches(projectId, filePath)) return this;
-        BridgeSession next = new BridgeSession(directory, projectId, filePath);
-        if (id.equals(projectId) && !next.temporary() && !project.bridges().isEmpty()) {
-            if (next.store.exists() && !next.project.equals(project)) {
-                throw new IOException("Bridge data already exists at destination");
-            }
+        Identity target = new Identity(projectId, filePath);
+        if (identity.equals(target)) {
+            store.verifyUnchanged();
+            return this;
+        }
+        if (!identity.id().equals(target.id()) || target.temporary()) return new BridgeSession(directory, target);
+        store.verifyUnchanged();
+        BridgeSession next = new BridgeSession(directory, target);
+        if (next.store.exists()) {
+            if (!next.project.equals(project)) throw new IOException("Bridge destination conflict");
+        } else {
             next.commit(project);
+        }
+        next.store.verifyUnchanged();
+        if (temporary()) {
+            store.retireDraft();
+            retired = true;
         }
         return next;
     }

@@ -7,9 +7,9 @@ public class ProjectSavedEvent extends ProjectEvent {
     private final String filePath;
 
     public ProjectSavedEvent(String projectId, String filePath) {
-        super(projectId, null);
+        super(projectId, com.plot.api.event.EventType.FILE_SAVED);
         this.filePath = filePath;
     }
 
     public String getFilePath() { return filePath; }
-} 
+}

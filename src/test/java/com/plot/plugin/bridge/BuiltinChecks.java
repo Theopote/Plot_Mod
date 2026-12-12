@@ -22,7 +22,10 @@ final class BuiltinChecks {
         System.out.println("Lazy initialization passed: " + ids);
         EventBus bus = EventBus.getInstance();
         var seen = new java.util.ArrayList<String>();
-        try (var events = new BridgeProjectEvents(bus, (path, saved) -> seen.add(path + saved))) {
+        try (var events = new BridgeProjectEvents(bus, change -> {
+            if (!"id".equals(change.projectId())) throw new AssertionError(change);
+            seen.add(change.path() + (change.kind() == BridgeProjectEvents.Kind.SAVE));
+        })) {
             for (int i = 0; i < 3; i++) {
                 events.start();
                 events.start();
