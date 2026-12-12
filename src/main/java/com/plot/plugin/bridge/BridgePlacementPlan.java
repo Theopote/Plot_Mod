@@ -1,0 +1,61 @@
+package com.plot.plugin.bridge;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.*;
+import com.plot.plugin.bridge.BridgeProject.Diagnostic;
+
+/** Pure contract for a future shared preview/build snapshot. No world access. */
+public record BridgePlacementPlan(Key key, UUID job, List<Write> writes, List<Diagnostic> diagnostics) {
+    public record Key(String project, UUID bridge, long revision, String world, String dimension,
+                      String session, String projection, String terrain, String materials,
+                      String algorithm, String policy) {
+        public Key {
+            Objects.requireNonNull(bridge);
+            if (revision < 1 || List.of(project, world, dimension, session, projection, terrain,
+                    materials, algorithm, policy).stream().anyMatch(String::isBlank)) {
+                throw new IllegalArgumentException("identity");
+            }
+        }
+    }
+
+    public record Write(int x, int y, int z, String state) {
+        public Write {
+            BridgeProject.checkState(state);
+        }
+    }
+
+    private static final Comparator<Write> POSITION = Comparator.comparingInt(Write::x)
+        .thenComparingInt(Write::y).thenComparingInt(Write::z);
+
+    public BridgePlacementPlan {
+        Objects.requireNonNull(key);
+        Objects.requireNonNull(job);
+        diagnostics = List.copyOf(diagnostics);
+        writes = List.copyOf(writes).stream().sorted(POSITION).toList();
+        for (int i = 1; i < writes.size(); i++) {
+            if (POSITION.compare(writes.get(i - 1), writes.get(i)) == 0) {
+                throw new IllegalArgumentException("duplicate_position");
+            }
+        }
+    }
+
+    public boolean isUsableFor(Key current, UUID activeJob) {
+        return key.equals(current) && job.equals(activeJob) && !writes.isEmpty()
+            && diagnostics.stream().noneMatch(d -> d.blocking);
+    }
+
+    public String writeHash() {
+        try {
+            MessageDigest hash = MessageDigest.getInstance("SHA-256");
+            for (Write w : writes) {
+                String line = w.x + "," + w.y + "," + w.z + ":" + w.state + "\n";
+                hash.update(line.getBytes(StandardCharsets.UTF_8));
+            }
+            return HexFormat.of().formatHex(hash.digest());
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new AssertionError(impossible);
+        }
+    }
+}

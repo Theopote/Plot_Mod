@@ -1,0 +1,157 @@
+package com.plot.plugin.bridge;
+
+import java.util.*;
+import java.util.regex.Pattern;
+
+/** Immutable schema v1. X/Z and walking surface Y are in world blocks. */
+public record BridgeProject(int schemaVersion, List<Design> bridges) {
+    public BridgeProject {
+        if (schemaVersion != 1) throw new IllegalArgumentException("schema");
+        bridges = List.copyOf(bridges);
+        var ids = new HashSet<UUID>();
+        for (Design d : bridges) {
+            if (!ids.add(d.id())) throw new IllegalArgumentException("duplicate_id");
+        }
+    }
+
+    public static BridgeProject empty() {
+        return new BridgeProject(1, List.of());
+    }
+
+    public BridgeProject add(Design design) {
+        var copy = new ArrayList<>(bridges);
+        copy.add(design);
+        return new BridgeProject(schemaVersion, copy);
+    }
+
+    public BridgeProject remove(UUID id) {
+        var copy = new ArrayList<>(bridges);
+        if (!copy.removeIf(d -> d.id().equals(id))) throw new IllegalArgumentException("missing_id");
+        return new BridgeProject(schemaVersion, copy);
+    }
+
+    public BridgeProject replace(Design next) {
+        var copy = new ArrayList<>(bridges);
+        for (int i = 0; i < copy.size(); i++) {
+            Design old = copy.get(i);
+            if (old.id().equals(next.id())) {
+                if (next.revision() != Math.incrementExact(old.revision())) {
+                    throw new IllegalArgumentException("revision");
+                }
+                copy.set(i, next);
+                return new BridgeProject(schemaVersion, copy);
+            }
+        }
+        throw new IllegalArgumentException("missing_id");
+    }
+
+    public enum Space { WORLD_XZ }
+    public enum Structure { BEAM_SLAB }
+    public enum Role { DECK_SURFACE, DECK_BODY }
+
+    public record Alignment(Space space, double x1, double z1, double x2, double z2) {
+        public Alignment {
+            double length = Math.hypot(x2 - x1, z2 - z1);
+            if (space == null || !Double.isFinite(length) || length <= 0) {
+                throw new IllegalArgumentException("alignment");
+            }
+        }
+
+        public double length() {
+            return Math.hypot(x2 - x1, z2 - z1);
+        }
+    }
+
+    private static final Pattern STATE = Pattern.compile(
+        "[a-z0-9_.-]+:[a-z0-9_./-]+(?:\\[[a-z0-9_]+=[a-z0-9_-]+(?:,[a-z0-9_]+=[a-z0-9_-]+)*\\])?");
+
+    static void checkState(String state) {
+        if (state == null || !STATE.matcher(state).matches()) throw new IllegalArgumentException("material");
+        int start = state.indexOf('[');
+        if (start < 0) return;
+        var keys = new HashSet<String>();
+        for (String property : state.substring(start + 1, state.length() - 1).split(",")) {
+            if (!keys.add(property.substring(0, property.indexOf('=')))) {
+                throw new IllegalArgumentException("material");
+            }
+        }
+    }
+
+    public record Section(Structure structure, int spanCount, double bandWidth, double thickness,
+                          Map<Role, String> materials) {
+        public Section {
+            if (structure == null) throw new IllegalArgumentException("structure");
+            if (spanCount < 1) throw new IllegalArgumentException("spans");
+            if (!Double.isFinite(bandWidth) || bandWidth <= 0) throw new IllegalArgumentException("width");
+            if (!Double.isFinite(thickness) || thickness <= 0) throw new IllegalArgumentException("thickness");
+            materials = Map.copyOf(materials);
+            for (Role role : Role.values()) checkState(materials.get(role));
+        }
+
+        public double width() {
+            return bandWidth;
+        }
+    }
+
+    public record Preset(String id, Section section) {
+        public Preset {
+            if (id == null || id.isBlank() || section == null) throw new IllegalArgumentException("preset");
+        }
+    }
+
+    public static Map<String, Section> registry(Preset... presets) {
+        var result = new HashMap<String, Section>();
+        for (Preset p : presets) {
+            if (result.putIfAbsent(p.id(), p.section()) != null) throw new IllegalArgumentException("duplicate_preset");
+        }
+        return Map.copyOf(result);
+    }
+
+    public static final String SLAB = "bridge.beam.slab_v1";
+    public static final Map<String, Section> PRESETS = registry(new Preset(SLAB,
+        new Section(Structure.BEAM_SLAB, 1, 7, 2, Map.of(
+            Role.DECK_SURFACE, "minecraft:smooth_stone", Role.DECK_BODY, "minecraft:stone_bricks"))));
+
+    public enum Diagnostic {
+        PATH_REQUIRED(true), MATERIAL_UNVERIFIED(false);
+
+        public final boolean blocking;
+
+        Diagnostic(boolean blocking) {
+            this.blocking = blocking;
+        }
+    }
+
+    /** Null alignment is the only unset-path representation. */
+    public record Design(UUID id, long revision, String name, Alignment alignment, double elevation, Section section) {
+        public Design {
+            Objects.requireNonNull(id);
+            Objects.requireNonNull(section);
+            if (revision < 1) throw new IllegalArgumentException("revision");
+            if (name == null || name.isBlank() || name.indexOf('\0') >= 0) throw new IllegalArgumentException("name");
+            if (!Double.isFinite(elevation)) throw new IllegalArgumentException("elevation");
+        }
+
+        public static Design draft(String name) {
+            return new Design(UUID.randomUUID(), 1, name, null, 64, PRESETS.get(SLAB));
+        }
+
+        public Design copy(String newName) {
+            return new Design(UUID.randomUUID(), 1, newName, alignment, elevation, section);
+        }
+
+        public Design edit(String title, Alignment path, double y, Section parameters) {
+            return new Design(id, Math.incrementExact(revision), title, path, y, parameters);
+        }
+
+        public Design applySlab() {
+            return edit(name, alignment, elevation, PRESETS.get(SLAB));
+        }
+
+        public List<Diagnostic> validate() {
+            return alignment == null
+                ? List.of(Diagnostic.PATH_REQUIRED, Diagnostic.MATERIAL_UNVERIFIED)
+                : List.of(Diagnostic.MATERIAL_UNVERIFIED);
+        }
+    }
+}

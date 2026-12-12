@@ -73,6 +73,7 @@ public class PluginManager implements IPluginManager {
             installPlugin(new com.plot.plugin.BuildingPlugin(), false);
             installPlugin(new com.plot.plugin.PowerLinePlugin(), false);
             installPlugin(new com.plot.plugin.PatternPlugin(), false);
+            installPlugin(new com.plot.plugin.BridgeDesignerPlugin(), false);
             LogManager.getInstance().info("Registered {} plugins after builtins (lazy enable)", plugins.size());
         } catch (Exception e) {
             LogManager.getInstance().error("Failed to register builtin plugins", e);
