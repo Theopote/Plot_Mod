@@ -1,55 +1,62 @@
-# Bridge Designer · Phase 0.1 独立验收记录
+# Bridge Designer · Phase 0.2 最终验收记录
 
-**BLOCKED** · 2026-12-12。工作基线 a3f2cd23b636fe1099f5e4c5e6b8bb6c6606d90d。完整 Gradle、服务端和真机证据不足。未产生新 JAR。
+**BLOCKED，等待独立验收。** 2026-12-12。HEAD 与本地 origin/master 为 7823fc3c05675a17bd2cbaf0d7e626820164590a。工作区包含本轮未提交变更。历史记录见 [0.1 加固报告](PHASE_0_1_HARDENING.md)，本次实现和道路数据见 [0.2 收尾报告](PHASE_0_2_CLOSURE.md)。未进入 Phase 1。
 
-## F00–F10
+## F00–F10 最终判定
 
-|编号|判定|证据与限制|
+|编号|状态|实际证据与未覆盖项|
 |---|---|---|
-|F00|PASS（离线）|注册入口未改。BuiltinChecks 构造六个入口并初始化，ID 唯一、有图标且均未启用。未在 Fabric UI 中点击。|
-|F01|PASS（离线）|真实 EventBus 三轮启停与发布，HardeningChecks.lifecycle 在发布中重启订阅，旧轮不再生效。协调器覆盖 detach 和重建，真机启停待验。|
-|F02|PASS（离线）|原设计校验及新增跨度、尺寸、估算体积、名称字节上限。未设路径允许保存，缺路径诊断阻断计划。|
-|F03|PASS（离线）|3-4-5 两向长度、单带宽、版本、复制与不可变快照。|
-|F04|PASS（离线）|模板重复、错误参数、材质和结构校验，应用后保留路径、ID、标高与名称。|
-|F05|PASS（离线）|草稿切换、禁用期间首次保存恢复、同路径不同 UUID、规范化路径、迁移重试、目标冲突、损坏、未来版本、重复字段、外改和备份。|
-|F06|PASS（离线）|位置去重、列表隔离、顺序和属性规范化，属性值或位置变化影响摘要。|
-|F07|PASS（离线）|逐项更换 11 项身份、job、空计划及诊断。未验证材质默认拒绝。|
-|F08|PASS（范围检查）|没有放置调用或生产预览，原五插件源码及道路算法未改。共享事件改动需完整回归。|
-|F09|NOT RUN（真机）|JSON 解析成功，两种语言各 47 个有效键且集合相同。独立图标已检查，未运行游戏内四标签交互。|
-|F10|BLOCKED|以下五条命令均在 Wrapper 下载阶段退出。未获得完整构建、测试或服务端启动结果。|
+|F00|PASS（离线）|BuiltinChecks 初始化 6 个插件，ID 唯一、有图标、保持未启用。客户端点击待验。|
+|F01|PASS（离线）|三轮事件订阅和旧回调失效，协调器启用、断开、项目切换、真实宿主保存探针。完整插件生命周期仍需真机验证。|
+|F02|PASS（离线）|草稿、非有限量、重合端点、未知坐标、尺寸、估算预算、名称字节上限。|
+|F03|PASS（离线）|长度和单带宽派生、版本、复制隔离、不可变快照。|
+|F04|PASS（离线）|预设约束、应用后保留桥梁身份、名称、路径及标高。|
+|F05|PASS（离线）|原持久化保护及 BH-01 至 BH-04：正式另存恢复、同项目重读、来源过期、目标保护、取消及错误清除。|
+|F06|PASS（离线）|写入快照、重复位置拒绝、属性规范化与摘要确定性。|
+|F07|PASS（离线）|身份、job、空计划、缺路径及未验证材质判定。|
+|F08|PASS（代码范围）|无生成或放置入口。道路源码、测试和原断言无修改，未创建建造功能。|
+|F09|NOT RUN（真机）|中英文 JSON 可解析，桥梁键各 58 项且一致。标签稳定、编辑提示、独立图标尚未实机操作。|
+|F10|BLOCKED|Wrapper 获取发行包失败。道路第 581 行在独立探针中复现失败。完整 JUnit、构建和服务端均未执行到任务阶段。|
 
-## 构建与复核
+## 实际运行
 
-Windows，当前仓库根目录，子进程使用 Minecraft runtime-delta 的 Java 21 与临时 GRADLE_USER_HOME，不修改系统设置，不动用户正在下载的包。
+在 Windows 仓库根目录使用 Minecraft runtime-delta 的 Java 21 和隔离的临时 GRADLE_USER_HOME，未触碰用户目录下的未完成下载。两轮命令结果一致。
 
-|实际命令|退出码|结论|
+|命令|退出码|结果|
 |---|---:|---|
-|gradlew.bat compileJava|1|未进入 Java 编译|
-|gradlew.bat test --tests "com.plot.plugin.bridge.*"|1|JUnit 未启动|
-|gradlew.bat test|1|全量测试未启动|
-|gradlew.bat build|1|无新构建产物|
-|gradlew.bat runServerSmoke|1|服务端未启动|
+|gradlew.bat test --tests "com.plot.plugin.bridge.*"|1|下载阶段阻塞|
+|gradlew.bat test --tests "com.plot.plugin.road.Phase2642B1TerrainSnapshotFoundationsTest"|1|下载阶段阻塞|
+|gradlew.bat test|1|下载阶段阻塞|
+|gradlew.bat build|1|下载阶段阻塞|
+|gradlew.bat runServerSmoke|1|下载阶段阻塞，服务端未启动|
 
-两轮均在获取 https://services.gradle.org/distributions/gradle-9.9.3-bin.zip 时出现 java.net.SocketException: Permission denied: getsockopt。用户 .gradle/wrapper/dists 只有锁和未完成的 .zip.part，未发现完整发行包或全局依赖缓存。现有项目 Loom 缓存不能替代发行包。没有本次 Gradle 测试通过、失败、跳过数量，不引用旧报告。
+Wrapper 请求 https://services.gradle.org/distributions/gradle-9.9.3-bin.zip 时均出现 java.net.SocketException: Permission denied: getsockopt。检查用户 .gradle/wrapper/dists 仅见未完成 .zip.part 和锁，未发现可用的完整发行包或全局依赖缓存。没有本轮 JUnit XML、通过/失败/跳过统计或新 JAR。现有 11 个入口保留，加 4 个，共 15 个，未以离线结果替代 JUnit。
 
-离线使用 javac -proc:none -encoding UTF-8 -cp $cp -d $out 编译桥梁生产源码、Plugin 入口、ExtensionPanelIcons、Project*Event、AtomicFileWriter、BackupManager 和 *Checks.java，最终退出 0。$out 为临时目录，$cp 含该目录、build/classes/java/main、build/processIncludeJars/*、Loom 的 Minecraft 1.21.10 Yarn merged、build/loom-cache/remapped_working/*、Fabric Loader 0.18.4、Gson 2.11.0、SLF4J 2.0.17 与本机 1.21.10 版本清单依赖。此检查依赖已有宿主类，不涵盖干净构建和 JUnit 入口。
+## 离线补充证据
 
-|实际命令|退出码|结果|
+javac -proc:none -encoding UTF-8 -cp $cp -d $out 编译当前桥梁生产源码、BridgeDesignerPlugin、Project、ExtensionPanelIcons、Project*Event、AtomicFileWriter、BackupManager 和 *Checks.java，退出 0。依赖临时输出、build/classes/java/main、build/processIncludeJars/*、Loom 1.21.10 merged、build/loom-cache/remapped_working/*、Fabric Loader 0.18.4、Gson 2.11.0、SLF4J 2.0.17 及本地 Minecraft 1.21.10 清单依赖。部分宿主类复用已有产物，不能证明从空目录完整构建成功。
+
+|命令或临时探针|退出码|结果|
 |---|---:|---|
-|java -cp $cp com.plot.plugin.bridge.BridgeChecks|0|原有 5 组通过|
-|java -cp $cp com.plot.plugin.bridge.BuiltinChecks|0|6 个入口及 3 轮订阅通过|
-|java -cp $cp com.plot.plugin.bridge.HardeningChecks|0|新增 5 组通过|
+|java -cp $cp com.plot.plugin.bridge.BridgeChecks|0|原 5 组通过|
+|java -cp $cp com.plot.plugin.bridge.BuiltinChecks|0|六入口及三轮订阅通过|
+|java -cp $cp com.plot.plugin.bridge.HardeningChecks|0|原 5 组加固通过|
+|java -cp $cp com.plot.plugin.bridge.ClosureChecks|0|BH-01 至 BH-04 通过|
+|HostTest 临时入口|0|真实 Project.saveToFile 保存 A、断开、另存 B、重复保存、重新关联及反序列化检查|
+|Probe 当前道路规划器|1|同一测试构造下 6,539,776 / 65,194,240 = 10.031217%，原 10 倍条件不成立|
+|Probe 仅换旧规划器|0|4,904,896 / 65,194,240 = 7.523511%，仅用于归因|
 
-首次写入故障测试发现宿主清理占位 .tmp 空目录导致 NoSuchFileException。添加写前占用检查，并加强断言要求占位物保留。修复期间一次临时变量重名引起编译错误，改名后以上离线检查全部重跑通过。
+道路 Probe 提取原测试中的构造和断言表达式，以独立 Java 比较器执行。原测试文件未改。对照定位为等高边 chordSlack 从 0 到 8，Y 包络扩大，三维区段 585 增至 780。原 10 倍要求保留，修复另立任务。
 
 ## GitHub Actions
 
-本地 origin/master 与 HEAD 相同。附件《构思桥梁设计插件》在 a3f2cd2 检查时记录 CI 运行中。复核 [Actions](https://github.com/Theopote/Plot_Mod/actions) 和 [指定提交的运行记录](https://api.github.com/repos/Theopote/Plot_Mod/actions/runs?head_sha=a3f2cd23b636fe1099f5e4c5e6b8bb6c6606d90d) 未取得实时结果，直接请求超时，搜索无匹配证据。本地 .github/workflows/ci.yml 仅表示工作流配置，历史 failed-9a13730.log 属于其他提交。最新结论未知。本轮未提交或推送，基线 CI 不能证明本地改动通过。
+已尝试读取[指定运行 48966222719](https://github.com/Theopote/Plot_Mod/actions/runs/48966222719)、[基线提交检查页](https://github.com/Theopote/Plot_Mod/commit/7823fc3c05675a17bd2cbaf0d7e626820164590a/checks)和按 SHA 查询的 API。页面不可访问，直接请求 API 超时，搜索无匹配记录。未能独立核实运行的 head_sha、状态和最终结论。用户提供的历史失败线索与本地道路复现分开记录。本轮未提交或推送，无法用基线 CI 为当前工作区背书。
 
-## 尚需独立真机验收
+## 独立验收待办
 
-- [ ] 恢复发行包及依赖访问后重跑五条命令，留存 JUnit XML、构建产物、服务端日志和对应提交 CI。
-- [ ] Minecraft 客户端检查桥梁图标、四标签及中英文，切换桥梁不重置标签，长中文名无截断，未应用输入有提示。
-- [ ] 新建未保存 A/B，交替编辑，禁用后首次保存再启用，退出世界再进入，核对 UUID 和草稿归属。
-- [ ] 使用测试副本制造目标冲突、临时文件占用及损坏。核对原件和来源，排除障碍后重试并重新打开，确认保存成功。
-- [ ] 反复启停，检查五个现有插件项目加载保存无回归，生成标签没有生产预览或世界变化。
+- [ ] 恢复 Gradle 9.9.3 和依赖访问后重跑五条命令，保存 JUnit XML、打包产物、服务端日志，核对提交 SHA 与 CI 结论。
+- [ ] 启动 Minecraft 客户端检查原五个插件及桥梁图标，中英文、四标签和长桥名。普通切换扩展应保留输入，主动重载、换项目和禁用应明确提示丢弃。
+- [ ] 在测试副本中验证禁用期间 A 另存 B、再次保存、启用、重启后手动导入。验证目标已存在时不覆盖，A/B 独立。
+- [ ] 外部替换同项目文件并重载，测试损坏文件、恢复 .bak、修改待迁移来源、选择最新版本、取消和重试。确认恢复成功后错误提示消失。
+- [ ] 核对临时项目首次保存、退出世界和重复启停，无重复事件，无真实世界写入。
+- [ ] 独立调查并处理道路 CI 回归，未经证据不得放松 10 倍条件。

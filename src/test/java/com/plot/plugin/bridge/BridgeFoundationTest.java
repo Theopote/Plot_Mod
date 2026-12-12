@@ -5,6 +5,10 @@ import org.junit.jupiter.api.io.TempDir;
 import java.nio.file.Path;
 
 class BridgeFoundationTest {
+    @Test void bh01DisabledSaveAs(@TempDir Path dir) throws Exception { ClosureChecks.disabledSaveAs(dir); }
+    @Test void bh02Reload(@TempDir Path dir) throws Exception { ClosureChecks.reload(dir); }
+    @Test void bh03StaleSource(@TempDir Path dir) throws Exception { ClosureChecks.staleSource(dir); }
+    @Test void bh04Recovery(@TempDir Path dir) throws Exception { ClosureChecks.recovery(dir); }
     @Test void recovery(@TempDir Path dir) throws Exception { HardeningChecks.recovery(dir); }
     @Test void transactions(@TempDir Path dir) throws Exception { HardeningChecks.transactions(dir); }
     @Test void storage(@TempDir Path dir) throws Exception { HardeningChecks.storage(dir); }

@@ -36,6 +36,8 @@ public final class BridgePanel {
         return PlotI18n.tr("plugin.bridge." + key);
     }
 
+    public boolean hasPendingEdits() { return dirty; }
+
     public void cancelDelete() {
         deleting = false;
     }
@@ -68,6 +70,7 @@ public final class BridgePanel {
                 ImGui.sameLine();
                 if (ImGui.button(tr("discard"))) select(selected);
             }
+            if ("save_error".equals(error) && session.failure() == null) error = null;
             if (error != null) ImGui.textWrapped(tr(error));
             if (ImGui.beginTabBar("##bridge_tabs", 0)) {
                 PluginTabScrollUi.renderTab("plugin.bridge.path", "##path", this::path);

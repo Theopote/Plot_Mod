@@ -53,6 +53,8 @@ public class Project {
     private ILayer activeLayer;
     private boolean modified;
     private String filePath;
+    // Runtime-only provenance for project sidecars. Never trust a path from a serialized snapshot.
+    private transient String savedFromPath;
     private CanvasModel canvasModel;
 
     public Project(String name) {
@@ -122,6 +124,10 @@ public class Project {
 
     public void setModified(boolean modified) {
         this.modified = modified;
+    }
+
+    public String getSavedFromPath() {
+        return savedFromPath;
     }
 
     public String getFilePath() {
@@ -222,9 +228,17 @@ public class Project {
             throw new IllegalArgumentException("filePath must not be null");
         }
         Project project = captureFromAppState(appState);
+        String previousPath = project.getFilePath();
+        Project previous = appState == null ? null : appState.getCurrentProject();
         project.setFilePath(filePath.toString());
         String serialized = project.serialize();
         writeAtomically(filePath, serialized);
+        if (previousPath != null && !previousPath.isBlank()
+                && !Path.of(previousPath).toAbsolutePath().normalize().equals(filePath.toAbsolutePath().normalize())) {
+            project.savedFromPath = previousPath;
+        } else if (previous != null && previous.getId().equals(project.getId())) {
+            project.savedFromPath = previous.getSavedFromPath();
+        }
         project.setModified(false);
         appState.setCurrentProject(project);
         ApplicationContext.getInstance().getEventBus().publish(new ProjectSavedEvent(project.getId(), project.getFilePath()));

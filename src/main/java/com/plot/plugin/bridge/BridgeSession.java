@@ -22,7 +22,6 @@ public final class BridgeSession {
     private final BridgeStore store;
     private BridgeProject project;
     private Failure failure;
-    private boolean retired;
 
     public BridgeSession(Path directory, String id, String path) throws IOException {
         this(directory, new Identity(id, path));
@@ -42,7 +41,8 @@ public final class BridgeSession {
     public Identity identity() { return identity; }
     public boolean temporary() { return identity.temporary(); }
     public BridgeProject project() { return project; }
-    boolean retired() { return retired; }
+    boolean exists() { return store.exists(); }
+    void verifySource() throws IOException { store.verifyUnchanged(); }
     public Failure failure() { return failure; }
 
     public void commit(BridgeProject next) throws IOException {
@@ -59,8 +59,14 @@ public final class BridgeSession {
     public BridgeSession savedAs(String projectId, String filePath) throws IOException {
         Identity target = new Identity(projectId, filePath);
         if (identity.equals(target)) {
-            store.verifyUnchanged();
-            return this;
+            try {
+                store.verifyUnchanged();
+                failure = null;
+                return this;
+            } catch (IOException error) {
+                failure = Failure.SAVE_FAILED;
+                throw error;
+            }
         }
         if (!identity.id().equals(target.id()) || target.temporary()) return new BridgeSession(directory, target);
         store.verifyUnchanged();
@@ -73,7 +79,6 @@ public final class BridgeSession {
         next.store.verifyUnchanged();
         if (temporary()) {
             store.retireDraft();
-            retired = true;
         }
         return next;
     }

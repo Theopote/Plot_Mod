@@ -7,6 +7,7 @@ import com.plot.plugin.bridge.BridgePlacementPlan.*;
 import com.plot.plugin.bridge.BridgeProject.*;
 import com.plot.plugin.bridge.BridgeSession.Identity;
 import java.io.IOException;
+import static com.plot.plugin.bridge.BridgeCoordinator.Reason.*;
 import java.nio.file.*;
 import java.util.*;
 import static com.plot.plugin.bridge.BridgeSession.Failure.*;
@@ -35,35 +36,35 @@ final class HardeningChecks {
 
     static void recovery(Path dir) throws IOException {
         var c = new BridgeCoordinator(dir);
-        c.open(DRAFT, false);
+        c.open(DRAFT, CONTEXT);
         c.active().commit(ONE);
-        c.open(new Identity(OTHER, ""), false);
+        c.open(new Identity(OTHER, ""), CONTEXT);
         check(c.active().project().bridges().isEmpty());
         c.active().commit(TWO);
-        c.open(DRAFT, false);
+        c.open(DRAFT, CONTEXT);
         check(c.active().project().equals(ONE));
         c.detach();
         // First host save while disabled. Even a fresh instance must recover the original UUID.
         c = new BridgeCoordinator(dir);
-        c.open(A, false);
+        c.open(A, CONTEXT);
         check(c.active().project().equals(ONE) && !c.active().temporary());
         check(Files.notExists(new BridgeStore(dir, DRAFT).file()));
         var prior = c.active();
-        c.open(new Identity(ID, "projects/sub/.././A.json"), true);
+        c.open(new Identity(ID, "projects/sub/.././A.json"), SAVE);
         check(c.active() == prior);
-        c.open(new Identity(OTHER, A.path()), false);
+        c.open(new Identity(OTHER, A.path()), CONTEXT);
         check(c.active().project().equals(TWO));
-        c.open(A, false);
+        c.open(A, CONTEXT);
         check(c.active().project().equals(ONE));
     }
 
     static void transactions(Path dir) throws IOException {
         var c = new BridgeCoordinator(dir);
-        c.open(DRAFT, false);
+        c.open(DRAFT, CONTEXT);
         c.active().commit(ONE);
         Path target = new BridgeStore(dir, A).file();
         Path obstruction = Files.createDirectory(target.resolveSibling(target.getFileName() + ".tmp"));
-        c.open(A, true);
+        c.open(A, SAVE);
         check(c.active() == null && c.failure() == MIGRATION_FAILED);
         check(new BridgeSession(dir, DRAFT).project().equals(ONE));
         check(Files.isDirectory(obstruction));
@@ -75,10 +76,10 @@ final class HardeningChecks {
         conflict.commit(TWO);
         Path dest = new BridgeStore(dir, B).file();
         String original = Files.readString(dest);
-        c.open(B, true);
+        c.open(B, SAVE, A);
         check(c.failure() == MIGRATION_FAILED && c.active() == null);
         c.detach();
-        c.open(B, false);
+        c.open(B, CONTEXT);
         c.retry();
         check(c.failure() == MIGRATION_FAILED && Files.readString(dest).equals(original));
         check(new BridgeSession(dir, A).project().equals(ONE));
@@ -97,7 +98,7 @@ final class HardeningChecks {
 
     static void storage(Path dir) throws IOException {
         var c = new BridgeCoordinator(dir);
-        c.open(A, false);
+        c.open(A, CONTEXT);
         c.active().commit(ONE);
         Path file = new BridgeStore(dir, A).file();
         String original = Files.readString(file);
@@ -108,11 +109,11 @@ final class HardeningChecks {
         } catch (IOException expected) {
             check(c.failure() == SAVE_FAILED && c.active().project().equals(ONE));
         }
-        c.open(A, true);
+        c.open(A, SAVE);
         c.retry();
         check(c.failure() == SAVE_FAILED && Files.readString(file).equals("external"));
         c.detach();
-        c.open(A, false);
+        c.open(A, CONTEXT);
         check(c.failure() == LOAD_FAILED && c.active() == null);
         Files.writeString(file, "{\"schemaVersion\":2,\"schemaVersion\":1,\"bridges\":[]}");
         c.retry();
