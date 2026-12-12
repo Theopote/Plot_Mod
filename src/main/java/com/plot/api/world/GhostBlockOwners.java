@@ -12,6 +12,8 @@ public final class GhostBlockOwners {
     public static final String EARTHWORK = "earthwork_balance";
     public static final String POWER_LINE = "power_line";
 
+    public static final String BRIDGE = "bridge_designer";
+
     private GhostBlockOwners() {
     }
 }

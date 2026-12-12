@@ -275,6 +275,12 @@ public class BlockProjectionHandler implements IBlockProjectionService {
         }
     }
 
+    @Override
+    public boolean canPlaceAt(BlockPos pos) {
+        MinecraftClient client = MinecraftClient.getInstance();
+        return client != null && validatePlacementContext(client.player, client.world, pos) == null;
+    }
+
     private String validatePlacementContext(PlayerEntity player, World world, BlockPos finalPos) {
         if (player == null || world == null || finalPos == null) {
             return PlotI18n.status("status.plot.projection.client_not_ready");

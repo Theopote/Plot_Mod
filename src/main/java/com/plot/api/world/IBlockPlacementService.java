@@ -62,6 +62,19 @@ public interface IBlockPlacementService {
     record ProgressSnapshot(int processed, int total, int success, int failed) {
     }
 
+    /** Optional client-tick readback. Null baseline vetoes a write. Cancellation is job-local. */
+    interface WriteGuard {
+        boolean cancelled();
+        String baseline(BlockWrite write);
+        boolean observed(BlockWrite write);
+    }
+
+    default boolean supportsCheckedWrites() { return false; }
+
+    default void enqueueChecked(List<BlockWrite> writes, WriteGuard guard, Consumer<ExecutionResult> done) {
+        throw new UnsupportedOperationException("Checked placement unavailable");
+    }
+
     boolean isBusy();
 
     ProgressSnapshot getProgressSnapshot();

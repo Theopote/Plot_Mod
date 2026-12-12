@@ -4,6 +4,10 @@ import com.plot.plugin.bridge.BridgeProject.*;
 import com.plot.plugin.ui.PluginTabScrollUi;
 import com.plot.utils.PlotI18n;
 import imgui.ImGui;
+import com.plot.ui.component.UIUtils;
+import com.plot.core.context.PluginContext;
+import java.util.EnumMap;
+import java.util.Locale;
 import imgui.type.ImString;
 import org.slf4j.LoggerFactory;
 
@@ -14,6 +18,10 @@ import java.util.function.Supplier;
 public final class BridgePanel {
     private final BridgeSession session;
     private Design selected;
+    private final BridgeRuntime runtime;
+    private boolean disposed;
+    private long selectionToken;
+    private final EnumMap<Role, ImString> materials = new EnumMap<>(Role.class);
     private final ImString name = new ImString(BridgeProject.NAME_BYTES + 1);
     private final ImString[] coords = fields(4);
     private final ImString[] dimensions = fields(4);
@@ -21,7 +29,8 @@ public final class BridgePanel {
     private boolean dirty;
     private String error;
 
-    public BridgePanel(BridgeSession session) {
+    public BridgePanel(BridgeSession session, PluginContext context) {
+        runtime = new BridgeRuntime(context, session);
         this.session = session;
         select(session.project().bridges().stream().findFirst().orElse(null));
     }
@@ -38,15 +47,44 @@ public final class BridgePanel {
 
     public boolean hasPendingEdits() { return dirty; }
 
+    public void invalidatePreview() { runtime.invalidate(); }
+
+    public void dispose() {
+        disposed = true;
+        runtime.invalidate();
+    }
+
+    public void overlay(imgui.ImDrawList draw, com.plot.ui.canvas.CanvasCamera camera) {
+        runtime.tick(selected);
+        runtime.overlay(draftView(), draw, camera);
+    }
+
+    private Design draftView() {
+        if (!dirty || selected == null) return selected;
+        try {
+            return edited();
+        } catch (IllegalArgumentException | ArithmeticException incomplete) {
+            return null;
+        }
+    }
+
     public void cancelDelete() {
         deleting = false;
     }
 
     private void select(Design d) {
+        runtime.reset();
+        selectionToken++;
         selected = d;
         deleting = dirty = false;
         error = null;
         if (d == null) return;
+        for (Role role : Role.values()) {
+            String value = d.section().materials().get(role);
+            ImString field = new ImString(Math.max(512, value.length() + 1));
+            field.set(value);
+            materials.put(role, field);
+        }
         name.set(d.name());
         Alignment a = d.alignment();
         coords[0].set(a == null ? "" : Double.toString(a.x1()));
@@ -60,6 +98,7 @@ public final class BridgePanel {
     }
 
     public void render() {
+        runtime.tick(selected);
         if (session.temporary()) ImGui.textWrapped(tr("temporary"));
         if (selected != null) ImGui.textUnformatted(selected.name());
         ImGui.pushID("bridge_designer");
@@ -80,6 +119,7 @@ public final class BridgePanel {
                 ImGui.endTabBar();
             }
         } finally {
+            if (dirty) runtime.invalidate();
             ImGui.popID();
         }
     }
@@ -102,6 +142,19 @@ public final class BridgePanel {
             }
         }
         if (!hasDesign()) return;
+        if (ImGui.button(tr("pick"))) {
+            try {
+                Alignment picked = runtime.pick();
+                coords[0].set(Double.toString(picked.x1()));
+                coords[1].set(Double.toString(picked.z1()));
+                coords[2].set(Double.toString(picked.x2()));
+                coords[3].set(Double.toString(picked.z2()));
+                error = null;
+                dirty = true;
+            } catch (RuntimeException failure) {
+                error = BridgeRuntime.diagnostic(failure);
+            }
+        }
         dirty |= ImGui.inputText(tr("title"), name);
         ImGui.textWrapped(tr("coordinates"));
         String[] labels = {"X1", "Z1", "X2", "Z2"};
@@ -139,32 +192,107 @@ public final class BridgePanel {
         if (!dirty && ImGui.button(tr("slab"))) edit(selected::applySlab);
         String[] labels = {"elevation", "spans", "width", "thickness"};
         for (int i = 0; i < dimensions.length; i++) dirty |= ImGui.inputText(tr(labels[i]), dimensions[i]);
+        Design view = draftView();
+        if (view == null) return;
+        ImGui.textWrapped(tr("rules"));
+        if (view.section().spanCount() != 1) ImGui.textWrapped(tr("single"));
+        float w = Math.max(10f, ImGui.getContentRegionAvailX() - 12);
+        float scale = (float) Math.min(w / view.section().width(), 68 / view.section().thickness());
+        float x = ImGui.getCursorScreenPosX() + 4, y = ImGui.getCursorScreenPosY() + 6;
+        float end = x + (float) view.section().width() * scale;
+        float bottom = y + (float) view.section().thickness() * scale;
+        var draw = ImGui.getWindowDrawList();
+        draw.addRectFilled(x, y, end, bottom, 0xff786453);
+        draw.addRectFilled(x, y, end, Math.min(bottom, y + scale), 0xffa3b79b);
+        ImGui.dummy(w, bottom - y + 12);
+        ImGui.textUnformatted(String.format(Locale.ROOT, "W %.2f   T %.2f   Y %.2f",
+            view.section().width(), view.section().thickness(), view.elevation()));
     }
 
     private void components() {
         if (!hasDesign()) return;
         for (Role role : Role.values()) {
-            ImGui.textUnformatted(tr(role.name()));
-            ImGui.textWrapped(selected.section().materials().get(role));
+            ImGui.pushID(role.name());
+            try {
+                ImGui.textColored(0xffb9d594, tr(role.name()));
+                ImString field = materials.get(role);
+                dirty |= ImGui.inputText("##state", field);
+                long token = selectionToken;
+                if (ImGui.button(tr("picker"))) {
+                    UIUtils.openBlockPicker(field.get(), id -> {
+                        if (disposed || token != selectionToken || id == null || id.isBlank()) return;
+                        field.set(id);
+                        dirty = true;
+                        runtime.invalidate();
+                    });
+                }
+                ImGui.separator();
+            } finally {
+                ImGui.popID();
+            }
         }
-        ImGui.textWrapped(tr("MATERIAL_UNVERIFIED"));
+        ImGui.textWrapped(tr("materials_hint"));
     }
 
     private void length() {
-        if (selected.alignment() == null) ImGui.textWrapped(tr("PATH_REQUIRED"));
-        else ImGui.textUnformatted(tr("length") + "  " + selected.alignment().length());
+        Design view = draftView();
+        if (view == null || view.alignment() == null) {
+            ImGui.textWrapped(tr("PATH_REQUIRED"));
+            return;
+        }
+        Alignment a = view.alignment();
+        ImGui.textUnformatted(String.format(Locale.ROOT, "%s %.2f   %.1f°", tr("length"), a.length(),
+            Math.toDegrees(Math.atan2(a.z2() - a.z1(), a.x2() - a.x1()))));
+        ImGui.textUnformatted(String.format(Locale.ROOT, "(%.2f, %.2f) → (%.2f, %.2f)", a.x1(), a.z1(), a.x2(), a.z2()));
     }
 
     private void generate() {
-        ImGui.textWrapped(tr("unavailable"));
         if (!hasDesign()) return;
         Section section = selected.section();
-        if (selected.alignment() != null) length();
-        ImGui.textUnformatted(tr("elevation") + "  " + selected.elevation());
-        ImGui.textUnformatted(tr("spans") + "  " + section.spanCount());
-        ImGui.textUnformatted(tr("width") + "  " + section.width());
-        ImGui.textUnformatted(tr("thickness") + "  " + section.thickness());
-        for (Diagnostic diagnostic : selected.validate()) ImGui.textWrapped(tr(diagnostic.name()));
+        ImGui.textColored(0xffb9d594, tr("slab_summary"));
+        length();
+        ImGui.textUnformatted(String.format(Locale.ROOT, "Y %.2f   W %.2f   T %.2f",
+            selected.elevation(), section.width(), section.thickness()));
+        ImGui.textWrapped(tr("rules"));
+        ImGui.separator();
+        BridgeBuild task = runtime.task();
+        if (task != null && task.running()) {
+            var p = task.progress();
+            if (p != null) {
+                ImGui.progressBar(p.processed() / (float) Math.max(1, p.total()));
+                ImGui.textUnformatted(tr("verified") + " " + p.success() + " / " + p.total());
+            }
+            if (ImGui.button(tr("stop"))) task.cancel();
+            return;
+        }
+        if (task != null && task.result() != null) {
+            var result = task.result();
+            ImGui.textWrapped(tr(result.cancelled() ? "stopped" : "finished"));
+            ImGui.textUnformatted(tr("verified") + " " + result.success() + " / " + result.total());
+            ImGui.textUnformatted(tr("failed") + " " + result.failed());
+            if (result.success() > 0) ImGui.textWrapped(tr("undo_hint"));
+        }
+        if (dirty) return;
+        if (section.spanCount() != 1) {
+            ImGui.textWrapped(tr("single"));
+            return;
+        }
+        if (selected.alignment() == null) return;
+        if (ImGui.button(tr("preview"))) runtime.refresh(selected);
+        if (runtime.issue() != null) ImGui.textWrapped(tr(runtime.issue()));
+        if (runtime.count() == 0) return;
+        ImGui.sameLine();
+        if (ImGui.button(tr("clear"))) {
+            runtime.invalidate();
+            return;
+        }
+        ImGui.textUnformatted(tr("count") + " " + runtime.count());
+        if (runtime.confirming()) {
+            ImGui.textWrapped(tr("warning"));
+            if (ImGui.button(tr("construct"))) runtime.build(selected);
+            ImGui.sameLine();
+            if (ImGui.button(tr("cancel"))) runtime.confirm(false);
+        } else if (ImGui.button(tr("prepare"))) runtime.confirm(true);
     }
 
     private Design edited() {
@@ -172,7 +300,9 @@ public final class BridgePanel {
         Alignment a = blank ? null : new Alignment(Space.WORLD_XZ,
             number(coords[0]), number(coords[1]), number(coords[2]), number(coords[3]));
         Section section = new Section(selected.section().structure(), Integer.parseInt(dimensions[1].get().strip()),
-            number(dimensions[2]), number(dimensions[3]), selected.section().materials());
+            number(dimensions[2]), number(dimensions[3]), java.util.Map.of(
+                Role.DECK_SURFACE, materials.get(Role.DECK_SURFACE).get().strip(),
+                Role.DECK_BODY, materials.get(Role.DECK_BODY).get().strip()));
         return selected.edit(name.get().strip(), a, number(dimensions[0]), section);
     }
 

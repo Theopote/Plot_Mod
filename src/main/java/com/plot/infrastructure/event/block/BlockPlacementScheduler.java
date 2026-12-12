@@ -81,7 +81,7 @@ public final class BlockPlacementScheduler implements IBlockPlacementService {
         jobQueue.addLast(new PlacementJob(
             new ArrayList<>(writes),
             baselineReaderBeforeWrite,
-            onComplete));
+            null, onComplete));
         ensureTickRegistered();
     }
 
@@ -112,6 +112,17 @@ public final class BlockPlacementScheduler implements IBlockPlacementService {
         return cancelledJobs > 0;
     }
 
+    @Override
+    public boolean supportsCheckedWrites() { return true; }
+
+    @Override
+    public void enqueueChecked(List<BlockWrite> writes, WriteGuard guard, Consumer<ExecutionResult> done) {
+        if (isBusy() || writes.isEmpty()) throw new IllegalStateException("busy");
+        PlacementJob job = new PlacementJob(List.copyOf(writes), null, java.util.Objects.requireNonNull(guard), done);
+        jobQueue.addLast(job);
+        ensureTickRegistered();
+    }
+
     private void ensureTickRegistered() {
         if (tickRegistered) {
             return;
@@ -128,10 +139,16 @@ public final class BlockPlacementScheduler implements IBlockPlacementService {
             }
         }
 
+        if (activeJob.guard != null && !readyForNextBatch(activeJob)) return;
         int budget = BLOCKS_PER_TICK;
         while (budget > 0 && activeJob.hasNext()) {
             int writeIndex = activeJob.index;
             BlockWrite write = activeJob.next();
+            if (activeJob.guard != null) {
+                submitChecked(activeJob, writeIndex, write);
+                budget--;
+                continue;
+            }
             activeJob.captureBaselineBeforeWrite(writeIndex, write.pos());
             if (blockWriter.setBlockAt(write.pos(), write.blockId())) {
                 activeJob.success++;
@@ -142,10 +159,61 @@ public final class BlockPlacementScheduler implements IBlockPlacementService {
             budget--;
         }
 
-        if (!activeJob.hasNext()) {
+        if (!activeJob.hasNext() && activeJob.awaiting.isEmpty()) {
             completeJob(activeJob, false);
             activeJob = null;
         }
+    }
+
+    private void submitChecked(PlacementJob job, int index, BlockWrite write) {
+        try {
+            String before = job.guard.baseline(write);
+            if (before != null && !before.equals(write.blockId())) {
+                job.capturedBaselines.set(index, before);
+                if (blockWriter.setBlockAt(write.pos(), write.blockId())) {
+                    job.awaiting.add(index);
+                    return;
+                }
+            }
+        } catch (RuntimeException error) {
+            LOGGER.warn("Checked placement failed at {}", write.pos(), error);
+        }
+        job.failed++;
+    }
+
+    // Wait for the client to observe the last batch before issuing any more commands.
+    private boolean readyForNextBatch(PlacementJob job) {
+        try {
+            job.stopped |= job.guard.cancelled();
+        } catch (RuntimeException unavailable) {
+            job.stopped = true;
+        }
+        for (var it = job.awaiting.iterator(); it.hasNext();) {
+            int i = it.next();
+            boolean observed;
+            try {
+                observed = job.guard.observed(job.writes.get(i));
+            } catch (RuntimeException unavailable) {
+                job.stopped = true;
+                continue;
+            }
+            if (observed) {
+                job.successfulWriteIndices.add(i);
+                job.success++;
+                it.remove();
+            }
+        }
+        if (!job.awaiting.isEmpty()) {
+            if (++job.waitTicks < 100) return false;
+            job.failed += job.awaiting.size();
+            job.awaiting.clear();
+            job.stopped = true;
+        }
+        job.waitTicks = 0;
+        if (!job.stopped) return true;
+        activeJob = null;
+        completeJob(job, true);
+        return false;
     }
 
     private void completeJob(PlacementJob job, boolean cancelled) {
@@ -208,6 +276,10 @@ public final class BlockPlacementScheduler implements IBlockPlacementService {
         private final List<BlockWrite> writes;
         private final Function<BlockPos, String> baselineReaderBeforeWrite;
         private final Consumer<ExecutionResult> onComplete;
+        private final WriteGuard guard;
+        private final List<Integer> awaiting = new ArrayList<>();
+        private boolean stopped;
+        private int waitTicks;
         private int index;
         private int success;
         private int failed;
@@ -217,11 +289,12 @@ public final class BlockPlacementScheduler implements IBlockPlacementService {
         private PlacementJob(
                 List<BlockWrite> writes,
                 Function<BlockPos, String> baselineReaderBeforeWrite,
-                Consumer<ExecutionResult> onComplete) {
+                WriteGuard guard, Consumer<ExecutionResult> onComplete) {
+            this.guard = guard;
             this.writes = writes;
             this.baselineReaderBeforeWrite = baselineReaderBeforeWrite;
             this.onComplete = onComplete;
-            this.capturedBaselines = baselineReaderBeforeWrite != null
+            this.capturedBaselines = guard != null || baselineReaderBeforeWrite != null
                 ? new ArrayList<>(java.util.Collections.nCopies(writes.size(), null))
                 : List.of();
         }

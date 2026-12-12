@@ -8,6 +8,8 @@ import net.minecraft.util.math.BlockPos;
 public interface IBlockProjectionService {
     PlacementReadiness checkWorldModificationReadiness();
 
+    default boolean canPlaceAt(BlockPos pos) { return false; }
+
     String getBlockIdAt(BlockPos pos);
 
     /**

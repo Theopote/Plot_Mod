@@ -1,6 +1,8 @@
 package com.plot.plugin;
 
 import com.plot.core.model.Project;
+import com.plot.ui.canvas.CanvasOverlayRegistry;
+import com.plot.api.plugin.PluginState;
 import com.plot.plugin.bridge.BridgeCoordinator;
 import com.plot.plugin.bridge.BridgeCoordinator.Reason;
 import com.plot.plugin.bridge.BridgePanel;
@@ -18,6 +20,13 @@ import java.util.Objects;
 
 /** EventBus publishes synchronously. Serialize transitions with render, never call ImGui in a callback. */
 public final class BridgeDesignerPlugin extends Plugin {
+    private final CanvasOverlayRegistry.Overlay overlay = (draw, camera) -> {
+        synchronized (this) {
+            if (getState() == PluginState.ACTIVE && ctx().shouldShowCanvasOverlays() && this.panel != null) {
+                this.panel.overlay(draw, camera);
+            }
+        }
+    };
     private BridgeCoordinator coordinator;
     private BridgeProjectEvents events;
     private BridgeSession displayed;
@@ -39,6 +48,7 @@ public final class BridgeDesignerPlugin extends Plugin {
         events = new BridgeProjectEvents(ctx().events(), e -> switchProject(generation, e));
         try {
             events.start();
+            CanvasOverlayRegistry.register(overlay);
             open(current(), Reason.ENABLE);
         } catch (RuntimeException failure) {
             onDisable();
@@ -73,6 +83,7 @@ public final class BridgeDesignerPlugin extends Plugin {
 
     private void releasePanel() {
         if (panel != null && panel.hasPendingEdits()) discarded = true;
+        if (panel != null) panel.dispose();
         displayed = null;
         panel = null;
         sourcePath = null;
@@ -82,6 +93,7 @@ public final class BridgeDesignerPlugin extends Plugin {
     @Override
     public synchronized void onDisable() {
         cycle++;
+        CanvasOverlayRegistry.unregister(overlay);
         if (events != null) events.close();
         events = null;
         releasePanel();
@@ -89,7 +101,13 @@ public final class BridgeDesignerPlugin extends Plugin {
     }
 
     @Override
+    public synchronized void hideCanvasPreviews() {
+        if (panel != null) panel.invalidatePreview();
+    }
+
+    @Override
     public synchronized void onDeactivate() {
+        hideCanvasPreviews();
         if (panel != null) panel.cancelDelete();
         super.onDeactivate();
     }
@@ -146,7 +164,7 @@ public final class BridgeDesignerPlugin extends Plugin {
         if (coordinator.active() == null) return;
         if (displayed != coordinator.active()) {
             displayed = coordinator.active();
-            panel = new BridgePanel(displayed);
+            panel = new BridgePanel(displayed, ctx());
         }
         if (coordinator.canImport() && !panel.hasPendingEdits() && ImGui.collapsingHeader(tr("recover"))) {
             importDesign();

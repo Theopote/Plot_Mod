@@ -1,0 +1,137 @@
+package com.plot.plugin.bridge;
+
+import com.plot.api.world.WorldProjectionSnapshot;
+import com.plot.core.block.BlockSpec;
+import com.plot.core.context.PluginContext;
+import com.plot.plugin.bridge.BridgePlacementPlan.Key;
+import com.plot.plugin.bridge.BridgeProject.Design;
+import net.minecraft.block.*;
+import net.minecraft.registry.Registries;
+import net.minecraft.state.property.Property;
+import net.minecraft.util.Identifier;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.world.World;
+import java.util.Map;
+import java.util.TreeMap;
+
+/** Client-thread world adapter. No registry/world lookups at plugin discovery time. */
+final class BridgeSite implements SlabPlanner.Site {
+    private final PluginContext context;
+
+    BridgeSite(PluginContext context) { this.context = context; }
+
+    World world() {
+        World w = context.clientWorld().currentWorld();
+        if (w == null) throw new IllegalArgumentException("world");
+        return w;
+    }
+
+    WorldProjectionSnapshot projection() {
+        var snapshot = context.coordinates().captureProjection();
+        if (snapshot == null || !snapshot.isValid()) throw new IllegalArgumentException("projection");
+        return snapshot;
+    }
+
+    void ready() {
+        if (!context.hasWorldServices() || !context.placement().supportsCheckedWrites()
+                || !context.projection().checkWorldModificationReadiness().ready())
+            throw new IllegalArgumentException("permission");
+        if (context.placement().isBusy() || context.commands().isInTransaction())
+            throw new IllegalArgumentException("busy");
+    }
+
+    Key key(BridgeSession session, Design d) {
+        World w = world();
+        String dim = w.getRegistryKey().getValue().toString();
+        String connection = context.clientWorld().worldSessionKey();
+        if (connection == null || connection.isBlank()) throw new IllegalArgumentException("world");
+        return new Key(session.identity().toString(), d.id(), d.revision(), connection, dim,
+            connection + "/" + System.identityHashCode(w), projection().toString(),
+            "fixed-y/" + w.getBottomY() + "/" + w.getHeight(), SlabPlanner.palette(d, this).toString(),
+            "slab-1.1", "checked-full-cubes-v1");
+    }
+
+    boolean sameWorld(Key key) {
+        World w = context.clientWorld().currentWorld();
+        return w != null && key.world().equals(context.clientWorld().worldSessionKey())
+            && key.dimension().equals(w.getRegistryKey().getValue().toString())
+            && key.session().equals(key.world() + "/" + System.identityHashCode(w));
+    }
+
+    @Override
+    public void checkColumn(int x, int z, int bottom, int top) {
+        World w = world();
+        BlockPos p = new BlockPos(x, bottom, z);
+        if (bottom < w.getBottomY() || top > w.getBottomY() + w.getHeight()
+                || !w.getWorldBorder().contains(p)) throw new IllegalArgumentException("bounds");
+        if (!w.isChunkLoaded(x >> 4, z >> 4) || !context.projection().canPlaceAt(p))
+            throw new IllegalArgumentException("chunk");
+        for (int y = bottom; y < top; y++) {
+            BlockPos pos = new BlockPos(x, y, z);
+            if (!restorable(w.getBlockState(pos), w, pos)) throw new IllegalArgumentException("protected");
+        }
+    }
+
+    static boolean stable(BlockState state, World w, BlockPos pos) {
+        Block block = state.getBlock();
+        // Conservative allow-list: simple inert cubes and axis-oriented solid pillars.
+        if (state.isAir() || state.hasBlockEntity() || !state.getFluidState().isEmpty()
+                || block instanceof FallingBlock || state.getHardness(w, pos) < 0) return false;
+        if (block.getClass() != Block.class && block.getClass() != PillarBlock.class) return false;
+        return state.isFullCube(w, pos) && Block.isShapeFullCube(state.getCollisionShape(w, pos))
+            && state.canPlaceAt(w, pos) && !state.hasRandomTicks();
+    }
+
+    private static boolean restorable(BlockState state, World w, BlockPos pos) {
+        return state.isAir() || stable(state, w, pos);
+    }
+
+    String baseline(BlockPos pos) {
+        World w = world();
+        if (!context.projection().canPlaceAt(pos) || !w.getWorldBorder().contains(pos)
+                || !w.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) return null;
+        BlockState state = w.getBlockState(pos);
+        return restorable(state, w, pos) ? describe(state) : null;
+    }
+
+    boolean observed(BlockPos pos, String value) {
+        World w = world();
+        return w.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4) && value.equals(describe(w.getBlockState(pos)));
+    }
+
+    private static <T extends Comparable<T>> String property(BlockState state, Property<T> p) {
+        return p.name(state.get(p));
+    }
+
+    static String describe(BlockState state) {
+        Map<String, String> values = new TreeMap<>();
+        for (Property<?> p : state.getProperties()) values.put(p.getName(), property(state, p));
+        return BlockSpec.with(Registries.BLOCK.getId(state.getBlock()).toString(), values).toSetBlockArgument();
+    }
+
+    private static <T extends Comparable<T>> BlockState with(BlockState state, Property<T> p, String raw) {
+        return state.with(p, p.parse(raw).orElseThrow(() -> new IllegalArgumentException("material")));
+    }
+
+    static BlockState parse(String input) {
+        String canonical = BridgeProject.canonicalState(input);
+        BlockSpec spec = BlockSpec.parse(canonical);
+        Identifier id = Identifier.tryParse(spec.blockId());
+        if (id == null || !Registries.BLOCK.containsId(id)) throw new IllegalArgumentException("material");
+        Block block = Registries.BLOCK.get(id);
+        BlockState state = block.getDefaultState();
+        for (var entry : spec.properties().entrySet()) {
+            Property<?> p = block.getStateManager().getProperty(entry.getKey());
+            if (p == null) throw new IllegalArgumentException("material");
+            state = with(state, p, entry.getValue());
+        }
+        return state;
+    }
+
+    @Override
+    public String verifyMaterial(String input) {
+        BlockState state = parse(input);
+        if (!stable(state, world(), BlockPos.ORIGIN)) throw new IllegalArgumentException("material");
+        return describe(state);
+    }
+}
