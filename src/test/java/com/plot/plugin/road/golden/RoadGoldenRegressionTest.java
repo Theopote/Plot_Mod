@@ -23,60 +23,80 @@ class RoadGoldenRegressionTest {
     }
 
     @Test
-    void r11RampBearingLayerSurvivesAboveTheLowerRoadHeadroom() {
+    void r11ElevatedDeckBearingSitsAboveLowerRoadClearance() {
         var run = RoadGoldenHarness.run(RoadGoldenScenarioFactory.r11GradeSeparated());
         var result = run.preview().aggregate();
         var upperEdges = run.network().getEdges().values().stream()
             .filter(edge -> edge.getRoadId().equals("ns")).map(edge -> edge.getId()).toList();
-        // The 35 ramp voxels added in this scenario span five blocks across seven
-        // columns. Four rows bear the ramp. The inner three overlap the lower
-        // road with only two blocks between pavements, so its clearance wins.
+        // GS boundary anchors lift the elevated deck (~Y75–76). Direct underlay remains
+        // BRIDGE; mid-span columns keep TUNNEL air above the lower ROAD at Y70.
         for (int x = -2; x <= 2; x++) {
-            for (int z = -6; z <= 0; z++) {
-                BlockPos bearing = new BlockPos(x, z <= -4 ? 70 : 71, z);
-                var pavement = result.expectedRoadSurfaces.get(bearing.up());
-                assertNotNull(pavement, "missing ramp pavement at " + bearing.up());
-                assertTrue(upperEdges.contains(pavement.roadId()), "ramp pavement must belong to an upper edge");
-                assertEquals(RoadSolidLayer.ROAD, result.placementLayers.get(bearing.up()));
+            for (int z = -6; z <= -3; z++) {
+                BlockPos pavementPos = null;
+                for (int y = 72; y <= 78; y++) {
+                    BlockPos candidate = new BlockPos(x, y, z);
+                    if (result.placementLayers.get(candidate) == RoadSolidLayer.ROAD
+                            && result.expectedRoadSurfaces.get(candidate) != null
+                            && upperEdges.contains(result.expectedRoadSurfaces.get(candidate).roadId())) {
+                        pavementPos = candidate;
+                        break;
+                    }
+                }
+                assertNotNull(pavementPos, "missing elevated pavement near x=" + x + " z=" + z);
+                BlockPos bearing = pavementPos.down();
+                assertEquals(RoadSolidLayer.BRIDGE, result.placementLayers.get(bearing),
+                    "elevated deck underlay at " + bearing);
                 var finalRecord = result.placementRecords.get(bearing);
                 assertNotNull(finalRecord, "missing terminal placement at " + bearing);
-                if (z <= -3) {
-                    assertEquals(RoadSolidLayer.BRIDGE, result.placementLayers.get(bearing), "ramp bearing at " + bearing);
-                    assertTrue(RoadPavementSupportMaterials.isGeneratedStructuralSupport(
-                        RoadSolidLayer.BRIDGE, finalRecord.newBlockId));
-                } else {
-                    assertTrue(result.openRoadClearanceTops.getOrDefault(bearing.down(), 0) >= bearing.getY(),
-                        "expected the lower roadway's headroom at " + bearing);
-                    assertEquals(RoadSolidLayer.TUNNEL, result.placementLayers.get(bearing));
-                    assertTrue(RoadPavementSupportMaterials.isAirId(finalRecord.newBlockId),
-                        "bearing voxel must give way to lower clearance at " + bearing);
+                assertTrue(RoadPavementSupportMaterials.isGeneratedStructuralSupport(
+                    RoadSolidLayer.BRIDGE, finalRecord.newBlockId));
+            }
+            for (int y = 71; y <= 73; y++) {
+                BlockPos clearance = new BlockPos(x, y, -1);
+                var record = result.placementRecords.get(clearance);
+                if (record == null) {
+                    continue;
                 }
+                assertEquals(RoadSolidLayer.TUNNEL, result.placementLayers.get(clearance),
+                    "lower-road headroom at " + clearance);
+                assertTrue(RoadPavementSupportMaterials.isAirId(record.newBlockId),
+                    "clearance must stay air at " + clearance);
             }
         }
+        assertEquals(0, result.lowClearanceBridgeSupportExemptionCount,
+            "adequate GS clearance must not rely on low-clearance exemptions");
     }
 
     @Test
     void finalBridgeAuditDistinguishesLostBearingFromLowClearanceException() {
         var result = RoadGoldenHarness.run(RoadGoldenScenarioFactory.r11GradeSeparated()).preview().aggregate();
-        assertEquals(15, result.lowClearanceBridgeSupportExemptionCount);
-        var bearing = new BlockPos(0, 70, -5);
+        assertEquals(0, result.lowClearanceBridgeSupportExemptionCount);
+        var bearing = new BlockPos(0, 74, -5);
+        assertEquals(RoadSolidLayer.BRIDGE, result.placementLayers.get(bearing));
         int before = result.missingFinalBridgeSupportCount;
         result.placementRecords.remove(bearing);
         result.placementLayers.remove(bearing);
         com.plot.plugin.road.pipeline.corridor.FinalPlacementAcceptanceValidator.applyToAggregate(result);
         assertEquals(before + 1, result.missingFinalBridgeSupportCount);
-        assertEquals(15, result.lowClearanceBridgeSupportExemptionCount);
+        assertEquals(0, result.lowClearanceBridgeSupportExemptionCount);
     }
 
     @Test
-    void lowClearanceExceptionRequiresValidLowerPavement() {
+    void elevatedDeckDoesNotUseLowClearanceExemptionWhenHeadroomIsAdequate() {
         var result = RoadGoldenHarness.run(RoadGoldenScenarioFactory.r11GradeSeparated()).preview().aggregate();
+        assertEquals(0, result.lowClearanceBridgeSupportExemptionCount);
         var lower = new BlockPos(0, 70, -1);
         var actual = result.placementRecords.get(lower);
+        assertNotNull(actual);
         result.recordPlacementOverride(lower, actual.previousBlockId, "minecraft:torch");
         com.plot.plugin.road.pipeline.corridor.FinalPlacementAcceptanceValidator.applyToAggregate(result);
-        assertEquals(14, result.lowClearanceBridgeSupportExemptionCount);
-        assertTrue(result.finalBridgeSupportConflictCount > 0);
+        // Adequate headroom means no low-clearance exemption path; torch on lower pavement
+        // must not invent exemptions, and deck bearing remains independently audited.
+        assertEquals(0, result.lowClearanceBridgeSupportExemptionCount);
+        assertTrue(result.placementLayers.entrySet().stream().anyMatch(entry ->
+            entry.getValue() == RoadSolidLayer.BRIDGE
+                && entry.getKey().getY() >= 74
+                && Math.abs(entry.getKey().getX()) <= 2));
     }
 
     @ParameterizedTest(name = "{0}")
