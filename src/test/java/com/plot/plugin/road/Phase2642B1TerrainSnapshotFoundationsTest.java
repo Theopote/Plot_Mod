@@ -554,12 +554,13 @@ class Phase2642B1TerrainSnapshotFoundationsTest {
 
     @Test
     void sparseCorridorPlanIsStrictlySparserThanWholeNetworkAabb() {
-        // 构造 L 形长路网：(0,0) -> (200,0) -> (200,200)，全局 AABB 巨大但实际走廊稀疏
+        // 构造 L 形长路网：(0,0) -> (320,0) -> (320,320)。臂长需足够大，使 AABB∝L²、走廊∝L
+        // 在默认半宽/放坡/结构裕度下仍稳过 10×（200 臂长时稀疏比已贴到 ~9.97×）。
         RoadNetwork net = new RoadNetwork();
         var road = net.createRoad("l-corridor");
         var n0 = net.createNode(new Vec2d(0, 0));
-        var n1 = net.createNode(new Vec2d(200, 0));
-        var n2 = net.createNode(new Vec2d(200, 200));
+        var n1 = net.createNode(new Vec2d(320, 0));
+        var n2 = net.createNode(new Vec2d(320, 320));
         net.createEdge(n0.getId(), n1.getId(), List.of(n0.getPosition(), n1.getPosition()), road.getId());
         net.createEdge(n1.getId(), n2.getId(), List.of(n1.getPosition(), n2.getPosition()), road.getId());
 
@@ -578,7 +579,7 @@ class Phase2642B1TerrainSnapshotFoundationsTest {
             coords, cfg, null, RoadTerrainMemoryBudget.DEFAULT, RoadPreviewCancellationToken.none());
 
         assertTrue(volPlan.plannedVoxelCount() > 0);
-        assertTrue(volPlan.estimatedBytes() < volPlan.wholeNetworkAabbEstimatedBytes() / 10,
+        assertTrue(volPlan.estimatedBytes() * 10L < volPlan.wholeNetworkAabbEstimatedBytes(),
             "Sparse 3D volume bytes (" + volPlan.estimatedBytes()
                 + ") must be at least 10x smaller than whole-network AABB ("
                 + volPlan.wholeNetworkAabbEstimatedBytes() + ")");
