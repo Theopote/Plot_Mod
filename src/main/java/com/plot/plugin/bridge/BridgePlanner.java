@@ -53,6 +53,11 @@ public final class BridgePlanner {
         var palette = new EnumMap<Role, String>(Role.class);
         for (Role role : d.section().structure().roles())
             palette.put(role, site.verifyMaterial(d.section().materials().get(role)));
+        if (BridgeSupports.active(d)) {
+            var spec = d.section().support();
+            palette.put(Role.PIER_CAP,site.verifyMaterial(spec.capMaterial()));
+            palette.put(Role.PIER,site.verifyMaterial(spec.pierMaterial()));
+        }
         return palette;
     }
 
@@ -72,7 +77,7 @@ public final class BridgePlanner {
         Alignment a = d.alignment();
         if (a == null) throw new IllegalArgumentException("path_required");
         Section s = d.section();
-        if (s.spanCount() != 1) throw new IllegalArgumentException("single");
+        if (s.support() == null && s.spanCount() != 1) throw new IllegalArgumentException("single");
         if (d.elevation() != Math.rint(d.elevation()) || s.thickness() != Math.rint(s.thickness())
             || s.width() != Math.rint(s.width())) throw new IllegalArgumentException("integer");
         if (Math.abs(d.elevation()) > 30_000_000) throw new IllegalArgumentException("bounds");
@@ -122,11 +127,23 @@ public final class BridgePlanner {
             total += columns * height;
             sweeps.add(new Sweep(rows, top - height, top, band.role()));
         }
-        return new Layout(d, List.copyOf(sweeps), total);
+        BridgeSupports.Layout supports = null;
+        if (BridgeSupports.active(d)) {
+            int bottom = (int)(d.elevation() - s.thickness() - s.girderHeight());
+            var bearings = new ArrayList<Set<BridgeSupports.Cell>>();
+            for (var sweep : sweeps) if (sweep.bottom == bottom) {
+                var bearing = new HashSet<BridgeSupports.Cell>();
+                for (var row : sweep.rows) for (int x=row.start;x<row.end;x++)
+                    bearing.add(new BridgeSupports.Cell(x,row.z));
+                bearings.add(bearing);
+            }
+            supports = BridgeSupports.prepare(d,total,bearings);
+        }
+        return new Layout(d, List.copyOf(sweeps), total, supports);
 
     }
 
-    record Layout(Design design, List<Sweep> sweeps, int size) {
+    record Layout(Design design, List<Sweep> sweeps, int size, BridgeSupports.Layout supports) {
         BridgePlacementPlan finish(Key key, UUID job, Site site) {
             if (!key.bridge().equals(design.id()) || key.revision() != design.revision())
                 throw new IllegalArgumentException("expired");
@@ -139,7 +156,13 @@ public final class BridgePlanner {
                         writes.add(new Write(x, y, span.z, palette.get(sweep.role())));
                 }
             }
-            return new BridgePlacementPlan(key, job, writes, List.of(), MaterialStatus.VERIFIED);
+            BridgeSupports.Snapshot snapshot = null;
+            if (supports != null) {
+                if (!(site instanceof BridgeSupports.Land land)) throw new IllegalArgumentException("no_ground");
+                snapshot = BridgeSupports.append(supports,land,palette,writes);
+                key = snapshot.bind(key);
+            }
+            return new BridgePlacementPlan(key, job, writes, List.of(), MaterialStatus.VERIFIED,snapshot);
         }
     }
 

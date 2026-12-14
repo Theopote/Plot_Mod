@@ -54,7 +54,7 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
     public static final int NAME_BYTES = 511;
 
     public enum Space { WORLD_XZ }
-    public enum Role { DECK_SURFACE, DECK_BODY, MAIN_GIRDER }
+    public enum Role { DECK_SURFACE, DECK_BODY, MAIN_GIRDER, PIER_CAP, PIER }
 
     public enum Structure {
         BEAM_SLAB, BEAM_BOX, BEAM_TWIN_GIRDER;
@@ -120,13 +120,45 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
         return state.substring(0, start + 1) + String.join(",", properties) + "]";
     }
 
+    public enum Pier { SINGLE, DOUBLE, WALL }
+    public enum LayoutMode { AUTO, MANUAL }
+
+    /** Absent on legacy sections. Manual count lives solely in Section.spanCount. */
+    public record SupportSpec(LayoutMode mode, int preferredSpan, Pier type, int width, int depth,
+                              int spacing, int capWidth, int capDepth, int capHeight,
+                              String capMaterial, String pierMaterial) {
+        public SupportSpec {
+            if (mode == null || type == null || (mode == LayoutMode.AUTO
+                ? preferredSpan < 1 || preferredSpan > MAX_LENGTH : preferredSpan != 0))
+                throw new IllegalArgumentException("layout");
+            if (width < 1 || depth < 1 || capWidth < width || capWidth > 64 ||
+                capDepth < depth || capDepth > 32 || capHeight < 1 || capHeight > 16 ||
+                (type == Pier.WALL && width <= depth) ||
+                (type == Pier.DOUBLE ? spacing <= width || spacing > capWidth - width : spacing != 0))
+                throw new IllegalArgumentException("pier_size");
+            if (capMaterial == null || pierMaterial == null) throw new IllegalArgumentException("material");
+        }
+    }
+
     public record Section(Structure structure, int spanCount, double bandWidth, double thickness,
-                          Map<Role, String> materials, Box box, Twin twin) {
+                          Map<Role, String> materials, Box box, Twin twin, SupportSpec support) {
+        public Section(Structure structure, int spanCount, double bandWidth, double thickness,
+                       Map<Role, String> materials, Box box, Twin twin) {
+            this(structure, spanCount, bandWidth, thickness, materials, box, twin, null);
+        }
+
+        public int spans(Alignment a) {
+            if (support == null || support.mode() == LayoutMode.MANUAL) return spanCount;
+            return a == null ? 1 : Math.max(1, (int) Math.round(a.length() / support.preferredSpan()));
+        }
+
         public Section(Structure structure, int spanCount, double bandWidth, double thickness, Map<Role, String> materials) {
             this(structure, spanCount, bandWidth, thickness, materials, null, null);
         }
 
         public Section {
+            if (support != null && support.mode() == LayoutMode.AUTO && spanCount != 1)
+                throw new IllegalArgumentException("layout");
             if (structure == null) throw new IllegalArgumentException("structure");
             if (spanCount < 1 || spanCount > MAX_SPANS) throw new IllegalArgumentException("spans");
             if (!Double.isFinite(bandWidth) || bandWidth <= 0 || bandWidth > MAX_WIDTH) throw new IllegalArgumentException("width");
@@ -195,6 +227,10 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
             }
             Objects.requireNonNull(id);
             Objects.requireNonNull(section);
+            if (alignment != null && section.support() != null && section.spans(alignment) > 1) {
+                checkState(section.support().pierMaterial());
+                checkState(section.support().capMaterial());
+            }
             if (alignment != null && Math.ceil(alignment.length()) * Math.ceil(section.width())
                     * (Math.ceil(section.thickness()) + section.girderHeight()) > MAX_VOLUME) throw new IllegalArgumentException("budget");
             if (revision < 1) throw new IllegalArgumentException("revision");

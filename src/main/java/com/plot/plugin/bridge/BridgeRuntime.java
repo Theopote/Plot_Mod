@@ -20,10 +20,15 @@ final class BridgeRuntime {
     private boolean confirming;
     private String issue;
     private int girders;
+    private BridgeSupports.Cell problem;
+    BridgeSupports.Cell problem() { return problem; }
+    BridgeSupports.Snapshot terrain() {
+        return preview == null || preview.current() == null ? null : preview.current().terrain();
+    }
 
     static int countGirders(BridgePlacementPlan plan, Design design) {
         double boundary = design.elevation() - design.section().thickness();
-        return (int) plan.writes().stream().filter(w -> w.y() < boundary).count();
+        return (int) plan.writes().stream().filter(w -> w.y() < boundary && w.y() >= boundary - design.section().girderHeight()).count();
     }
 
     int girderCount() { return count() == 0 ? 0 : girders; }
@@ -49,6 +54,7 @@ final class BridgeRuntime {
     void reset() {
         invalidate();
         issue = null;
+        problem = null;
         if (build != null && !build.running()) build = null;
     }
 
@@ -105,6 +111,26 @@ final class BridgeRuntime {
                 contour.accept(SlabPlanner.strip(outline, section.width(), band.start(), band.start() + band.width()),
                     0xffd59e74);
         }
+        if (BridgeSupports.active(d)) {
+            int n = section.spans(d.alignment());
+            var spec = section.support();
+            double x = (outline[0].x()+outline[3].x())/2, z = (outline[0].z()+outline[3].z())/2;
+            double dx = outline[1].x()-outline[0].x(), dz = outline[1].z()-outline[0].z();
+            double length = d.alignment().length();
+            if (n <= BridgeSupports.MAX_COLUMNS+1) for (int i=1;i<n;i++) {
+                double cx = x+dx*i/n, cz = z+dz*i/n;
+                var cap = new SlabPlanner.Point[4];
+                for (int j=0;j<4;j++) {
+                    double s = (j==0 || j==3 ? -.5 : .5)*spec.capDepth()/length;
+                    double u = (j<2 ? .5 : -.5)*spec.capWidth()/length;
+                    cap[j] = new SlabPlanner.Point(cx+dx*s-dz*u,cz+dz*s+dx*u);
+                }
+                contour.accept(cap,0xff74b9e6);
+                var p = camera.worldToScreen(projection.toCanvas(new Vec2d(cx,cz)));
+                draw.addCircleFilled((float)p.x,(float)p.y,4,0xff74b9e6);
+                draw.addText((float)p.x+4,(float)p.y+4,0xff74b9e6,"P"+i);
+            }
+        }
         Alignment line = d.alignment();
         Vec2d a = camera.worldToScreen(projection.toCanvas(new Vec2d(line.x1(), line.z1())));
         Vec2d b = camera.worldToScreen(projection.toCanvas(new Vec2d(line.x2(), line.z2())));
@@ -117,6 +143,7 @@ final class BridgeRuntime {
 
     void refresh(Design d) {
         issue = null;
+        problem = null;
         confirming = false;
         try {
             if (preview == null || !sameProject()) throw new IllegalArgumentException("world");
@@ -125,18 +152,20 @@ final class BridgeRuntime {
             site.ready();
             var key = site.key(session, d);
             var plan = layout.finish(key, token, site);
-            preview.publish(plan, site.key(session, d));
+            var current = site.key(session,d);
+            preview.publish(plan, plan.terrain() == null ? current : plan.terrain().bind(current));
             girders = countGirders(plan, d);
             build = null;
         } catch (RuntimeException failure) {
             if (preview != null) preview.clear();
+            if (failure instanceof BridgeSupports.Problem p) problem = p.cell;
             issue = diagnostic(failure);
         }
     }
 
     static String diagnostic(RuntimeException e) {
         return switch (String.valueOf(e.getMessage())) {
-            case "separation", "review_writes", "journal_error", "bounds", "world", "projection", "chunk", "busy", "permission", "material", "protected",
+            case "pier_overlap", "contact", "terrain_budget", "no_ground", "pier_water", "pier_blocked", "terrain_changed", "separation", "review_writes", "journal_error", "bounds", "world", "projection", "chunk", "busy", "permission", "material", "protected",
                  "single", "path_required", "integer", "expired", "budget", "pick_line", "changed" -> e.getMessage();
             default -> "runtime_error";
         };
@@ -148,8 +177,11 @@ final class BridgeRuntime {
         try {
             site.ready();
             if (!sameProject()) throw new IllegalArgumentException("expired");
-            var key = site.key(session, d);
+            var base = site.key(session, d);
+            var snapshot = terrain();
+            var key = snapshot == null ? base : snapshot.bind(base);
             var plan = preview.require(key);
+            if (snapshot != null) snapshot.verify(site);
             // Revalidate the exact list, never rerun scan conversion.
             for (var write : plan.writes()) site.checkColumn(write.x(), write.z(), write.y(), write.y() + 1);
             var access = new BridgeBuild.Access() {
@@ -170,6 +202,19 @@ final class BridgeRuntime {
                         return false;
                     }
                 }
+                public boolean safeToPlace(BlockPos pos) {
+                    if (snapshot == null) return true;
+                    var cell = new BridgeSupports.Cell(pos.getX(),pos.getZ());
+                    try {
+                        if (snapshot.safe(site,cell,pos.getY())) return true;
+                        issue = "terrain_changed";
+                        problem = cell;
+                    } catch (RuntimeException unavailable) {
+                        issue = diagnostic(unavailable);
+                        problem = unavailable instanceof BridgeSupports.Problem p ? p.cell : cell;
+                    }
+                    return false;
+                }
                 public String before(BlockPos pos) { return site.baseline(pos); }
                 public boolean observed(BlockPos pos, String state) {
                     return site.sameWorld(key) && site.observed(pos, state);
@@ -179,8 +224,10 @@ final class BridgeRuntime {
                 plan, preview.token());
             preview.clear();
             issue = null;
+            problem = null;
         } catch (RuntimeException error) {
             preview.clear();
+            if (error instanceof BridgeSupports.Problem p) problem = p.cell;
             issue = diagnostic(error);
         }
     }

@@ -34,6 +34,12 @@ public final class BridgePanel {
     private final ImInt height = new ImInt(), boxWidth = new ImInt(), wall = new ImInt();
     private final ImInt spacing = new ImInt(), web = new ImInt(), flange = new ImInt();
     private final ImBoolean hollow = new ImBoolean();
+    private final ImBoolean piers = new ImBoolean(), automatic = new ImBoolean();
+    private final ImInt preferred = new ImInt(), manual = new ImInt(), pierWidth = new ImInt(),
+        pierDepth = new ImInt(), pierGap = new ImInt(), capWidth = new ImInt(), capDepth = new ImInt(),
+        capHeight = new ImInt();
+    private final ImString capState = new ImString(512), pierState = new ImString(512);
+    private Pier pierType;
     private boolean deleting;
     private boolean dirty;
     private String error;
@@ -127,7 +133,21 @@ public final class BridgePanel {
             materials.put(role, field);
         }
         if (reset) {
-            dimensions[1].set(Integer.toString(s.spanCount()));
+            var spec = s.support();
+            piers.set(spec != null);
+            automatic.set(spec == null || spec.mode() == LayoutMode.AUTO);
+            manual.set(s.spanCount());
+            preferred.set(spec == null || !automatic.get() ? 24 : spec.preferredSpan());
+            pierType = spec == null ? Pier.SINGLE : spec.type();
+            pierWidth.set(spec == null ? 3 : spec.width());
+            pierDepth.set(spec == null ? 2 : spec.depth());
+            pierGap.set(spec == null || spec.type() != Pier.DOUBLE ? 5 : spec.spacing());
+            capWidth.set(spec == null ? 7 : spec.capWidth());
+            capDepth.set(spec == null ? 2 : spec.capDepth());
+            capHeight.set(spec == null ? 1 : spec.capHeight());
+            capState.set(spec == null ? "minecraft:gray_concrete" : spec.capMaterial());
+            pierState.set(spec == null ? "minecraft:stone_bricks" : spec.pierMaterial());
+            dimensions[1].set(Integer.toString(spec == null ? s.spanCount() : 1));
             dimensions[2].set(Double.toString(s.width()));
             dimensions[3].set(Double.toString(s.thickness()));
         }
@@ -271,6 +291,55 @@ public final class BridgePanel {
         if (geometryIssue != null) ImGui.textWrapped(tr(geometryIssue));
     }
 
+    private void supportControls() {
+        dirty |= ImGui.checkbox(tr("enable_piers"),piers);
+        if (!piers.get()) return;
+        dirty |= ImGui.checkbox(tr("auto_spans"),automatic);
+        if (automatic.get()) integer("preferred",preferred);
+        else integer("manual_spans",manual);
+        if (ImGui.beginCombo(tr("pier_type"),tr(pierType.name()))) {
+            for (Pier type : Pier.values()) if (ImGui.selectable(tr(type.name()),type == pierType)) {
+                if (pierType != type) {
+                    pierType = type;
+                    pierWidth.set(switch (type) { case SINGLE -> 3; case DOUBLE -> 1; case WALL -> 5; });
+                    pierDepth.set(2);
+                    pierGap.set(4);
+                    dirty = true;
+                }
+            }
+            ImGui.endCombo();
+        }
+        integer("pier_width",pierWidth);
+        integer("pier_depth",pierDepth);
+        if (pierType == Pier.DOUBLE) integer("pier_spacing",pierGap);
+        integer("cap_width",capWidth);
+        integer("cap_depth",capDepth);
+        integer("cap_height",capHeight);
+        ImGui.textWrapped(tr("dry_only"));
+    }
+
+    private void elevation(Design d) {
+        Section s = d.section();
+        int n = s.spans(d.alignment());
+        if (s.support() == null || d.alignment() == null) return;
+        double length = d.alignment().length();
+        ImGui.textWrapped(String.format(Locale.ROOT,"%s %.2f   %s %d   %s %d   %s %.2f",
+            tr("length"),length,tr("manual_spans"),n,tr("pier_count"),n-1,tr("actual_span"),length/n));
+        if (n == 1 || n > BridgeSupports.MAX_COLUMNS+1 || geometryIssue != null) return;
+        ImGui.textWrapped(tr("theory"));
+        float x = ImGui.getCursorScreenPosX(), y = ImGui.getCursorScreenPosY();
+        float w = Math.max(30,ImGui.getContentRegionAvailX()-6);
+        var draw = ImGui.getWindowDrawList();
+        draw.addRectFilled(x,y,x+w,y+6,0xffb5a290);
+        for (int i=1;i<n;i++) {
+            float cx=x+w*i/n;
+            float half=(float)Math.max(2,w*s.support().capDepth()/length/2);
+            draw.addRectFilled(cx-half,y+6,cx+half,y+10,0xff74b9e6);
+            draw.addRectFilled(cx-1.5f,y+10,cx+1.5f,y+34,0xffbaaa97);
+        }
+        ImGui.dummy(w,40);
+    }
+
     private void design() {
         if (!hasDesign()) return;
         if (ImGui.beginCombo(tr("structure"), tr(structure.name()))) {
@@ -308,6 +377,8 @@ public final class BridgePanel {
                     }
                 });
         }
+        PluginSectionCard.render("bridge.support",tr("supports"),null,
+            PluginSectionCard.SectionTone.LEVEL_1,true,this::supportControls);
         Design view = draftView();
         if (view == null) {
             try { edited(); }
@@ -318,6 +389,7 @@ public final class BridgePanel {
         }
         Section s = view.section();
         diagnose(view);
+        elevation(view);
         String label = tr("width") + " " + s.width();
         if (s.girderHeight() > 0) label += "   " + tr("girder_height") + " " + s.girderHeight();
         if (s.twin() != null) label += "   " + tr("clear_gap") + " " + (s.twin().spacing() - s.twin().flange());
@@ -334,7 +406,7 @@ public final class BridgePanel {
             int color = switch (band.role()) {
                 case DECK_SURFACE -> 0xffa3b79b;
                 case DECK_BODY -> 0xffb5a290;
-                case MAIN_GIRDER -> 0xff987653;
+                case MAIN_GIRDER, PIER, PIER_CAP -> 0xff987653;
             };
             float left = x + (float) band.start() * scale, top = y + (float) band.depth() * scale;
             float right = left + (float) band.width() * scale, bottom = top + (float) band.height() * scale;
@@ -347,18 +419,50 @@ public final class BridgePanel {
                     draw.addLine(left, top + i * scale, right, top + i * scale, 0x50383026, 1);
             }
         }
-        ImGui.dummy(available, (float) depth * scale + 12);
+        float extra = 0;
+        if (BridgeSupports.active(view) && geometryIssue == null) {
+            var spec = s.support();
+            float cx = x+(float)s.width()*scale/2, bottom = y+(float)depth*scale;
+            float hw = spec.capWidth()*scale/2;
+            float h = spec.capHeight()*scale;
+            draw.addRectFilled(cx-hw,bottom,cx+hw,bottom+h,0xff74b9e6);
+            int columns = spec.type() == Pier.DOUBLE ? 2 : 1;
+            for (int j=0;j<columns;j++) {
+                float center = cx+(j-.5f)*spec.spacing()*scale;
+                float half = spec.width()*scale/2;
+                draw.addRectFilled(center-half,bottom+h,center+half,bottom+h+26,0xffbaaa97);
+            }
+            extra = h+26;
+        }
+        ImGui.dummy(available, (float) depth * scale + 12 + extra);
         ImGui.textUnformatted(tr("total_depth") + " " + depth);
         ImGui.textWrapped(tr("rules"));
     }
 
+    // Keep material inputs visible while the user types a partial block ID.
+    private boolean usesPiers() {
+        if (!piers.get()) return false;
+        if (!automatic.get()) return manual.get() > 1;
+        try {
+            double length = Math.hypot(number(coords[2])-number(coords[0]),number(coords[3])-number(coords[1]));
+            return preferred.get() > 0 && Math.round(length/preferred.get()) > 1;
+        } catch (NumberFormatException incomplete) {
+            return false;
+        }
+    }
+
     private void components() {
         if (!hasDesign()) return;
-        for (Role role : structure.roles()) {
+        var roles = new java.util.ArrayList<>(structure.roles());
+        if (usesPiers()) {
+            roles.add(Role.PIER_CAP);
+            roles.add(Role.PIER);
+        }
+        for (Role role : roles) {
             ImGui.pushID(role.name());
             try {
                 ImGui.textColored(0xffb9d594, tr(role.name()));
-                ImString field = materials.get(role);
+                ImString field = role == Role.PIER ? pierState : role == Role.PIER_CAP ? capState : materials.get(role);
                 float iconX = ImGui.getCursorScreenPosX(), iconY = ImGui.getCursorScreenPosY();
                 ImGui.dummy(20, 20);
                 if (ImGui.isItemVisible()) {
@@ -429,21 +533,33 @@ public final class BridgePanel {
                 ImGui.textWrapped(tr("undo_hint"));
         }
         if (dirty) return;
-        if (section.spanCount() != 1) {
+        if (section.support() == null && section.spanCount() != 1) {
             ImGui.textWrapped(tr("single"));
             return;
         }
         if (selected.alignment() == null) return;
         if (ImGui.button(tr("preview"))) runtime.refresh(selected);
-        if (runtime.issue() != null) ImGui.textWrapped(tr(runtime.issue()));
-        if (runtime.count() == 0) return;
-        ImGui.sameLine();
-        if (ImGui.button(tr("clear"))) {
-            runtime.invalidate();
-            return;
+        if (runtime.count() > 0) {
+            ImGui.sameLine();
+            if (ImGui.button(tr("clear"))) {
+                runtime.invalidate();
+                return;
+            }
         }
+        if (runtime.issue() != null) {
+            var cell = runtime.problem();
+            ImGui.textWrapped(tr(runtime.issue()) + (cell == null ? "" : "  XZ ("+cell.x()+", "+cell.z()+")"));
+        } else if (BridgeSupports.active(selected) && runtime.terrain() == null) ImGui.textWrapped(tr("unsampled"));
+        if (runtime.count() == 0) return;
         ImGui.textUnformatted(tr("count") + " " + runtime.count());
-        ImGui.textWrapped(tr("deck_group") + " " + (runtime.count() - runtime.girderCount())
+        var terrain = runtime.terrain();
+        int upper = runtime.count();
+        if (terrain != null) {
+            upper -= terrain.caps()+terrain.piers();
+            ImGui.textWrapped(tr("sampled")+" "+terrain.ground().size()+"   "+tr("upper")+" "+upper);
+            ImGui.textWrapped(tr("PIER_CAP")+" "+terrain.caps()+"   "+tr("PIER")+" "+terrain.piers());
+        }
+        ImGui.textWrapped(tr("deck_group") + " " + (upper - runtime.girderCount())
             + "   " + tr("MAIN_GIRDER") + " " + runtime.girderCount());
         if (runtime.confirming()) {
             ImGui.textWrapped(tr("warning"));
@@ -463,8 +579,12 @@ public final class BridgePanel {
             ? new Box(boxWidth.get(), height.get(), hollow.get(), hollow.get() ? wall.get() : 0) : null;
         Twin twin = structure == Structure.BEAM_TWIN_GIRDER
             ? new Twin(spacing.get(), web.get(), flange.get(), height.get()) : null;
-        Section section = new Section(structure, Integer.parseInt(dimensions[1].get().strip()),
-            number(dimensions[2]), number(dimensions[3]), palette, box, twin);
+        SupportSpec spec = piers.get() ? new SupportSpec(automatic.get() ? LayoutMode.AUTO : LayoutMode.MANUAL,
+            automatic.get() ? preferred.get() : 0,pierType,pierWidth.get(),pierDepth.get(),
+            pierType == Pier.DOUBLE ? pierGap.get() : 0,capWidth.get(),capDepth.get(),capHeight.get(),
+            capState.get().strip(),pierState.get().strip()) : null;
+        int spans = spec == null ? Integer.parseInt(dimensions[1].get()) : automatic.get() ? 1 : manual.get();
+        Section section = new Section(structure,spans,number(dimensions[2]),number(dimensions[3]),palette,box,twin,spec);
         return selected.edit(name.get().strip(), a, number(dimensions[0]), section);
     }
 

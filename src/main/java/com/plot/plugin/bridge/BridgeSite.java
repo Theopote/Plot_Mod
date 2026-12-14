@@ -15,7 +15,7 @@ import java.util.Map;
 import java.util.TreeMap;
 
 /** Client-thread world adapter. No registry/world lookups at plugin discovery time. */
-final class BridgeSite implements SlabPlanner.Site {
+final class BridgeSite implements BridgeSupports.Land {
     private final PluginContext context;
 
     BridgeSite(PluginContext context) { this.context = context; }
@@ -48,7 +48,7 @@ final class BridgeSite implements SlabPlanner.Site {
         return new Key(session.identity().toString(), d.id(), d.revision(), connection, dim,
             connection + "/" + System.identityHashCode(w), projection().toString(),
             "fixed-y/" + w.getBottomY() + "/" + w.getHeight(), BridgePlanner.materials(d, this).toString(),
-            BridgePlanner.algorithm(d.section()), "checked-full-cubes-v1");
+            BridgePlanner.algorithm(d.section()) + (BridgeSupports.active(d) ? "/land-1" : ""), "checked-full-cubes-v1");
     }
 
     boolean sameWorld(Key key) {
@@ -71,6 +71,23 @@ final class BridgeSite implements SlabPlanner.Site {
             if (!context.projection().canPlaceAt(pos)) throw new IllegalArgumentException("chunk");
             if (!restorable(w.getBlockState(pos), w, pos)) throw new IllegalArgumentException("protected");
         }
+    }
+
+    @Override public String surface(BridgeSupports.Cell c, int y) {
+        World w = world();
+        BlockPos p = new BlockPos(c.x(),y,c.z());
+        if (!w.isChunkLoaded(c.x() >> 4,c.z() >> 4)) throw new BridgeSupports.Problem("chunk",c);
+        if (y < w.getBottomY()) throw new BridgeSupports.Problem("no_ground",c);
+        if (y >= w.getBottomY()+w.getHeight() || !w.getWorldBorder().contains(p))
+            throw new BridgeSupports.Problem("bounds",c);
+        BlockState state = w.getBlockState(p);
+        if (!state.getFluidState().isEmpty()) throw new BridgeSupports.Problem("pier_water",c);
+        if (state.isOf(Blocks.AIR)) return null;
+        if (!com.plot.core.terrain.EngineeringTerrainService.isEngineeringTerrain(state)
+                || state.hasBlockEntity() || state.getBlock() instanceof FallingBlock
+                || !state.isFullCube(w,p) || !Block.isShapeFullCube(state.getCollisionShape(w,p)))
+            throw new BridgeSupports.Problem("pier_blocked",c);
+        return describe(state);
     }
 
     static boolean stable(BlockState state, World w, BlockPos pos) {

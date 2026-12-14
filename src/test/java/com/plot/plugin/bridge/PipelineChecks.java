@@ -24,8 +24,9 @@ final class PipelineChecks {
 
     PipelineChecks(BridgeProject.Design design, SlabPlanner.Site site) {
         d = design;
-        key = key(d);
-        plan = SlabPlanner.plan(d, key, preview.begin(), site);
+        var base = key(d);
+        plan = SlabPlanner.plan(d, base, preview.begin(), site);
+        key = plan.terrain() == null ? base : plan.terrain().bind(base);
         preview.publish(plan, key);
         check(preview.require(key) == plan);
     }

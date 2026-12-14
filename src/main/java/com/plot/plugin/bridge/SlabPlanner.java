@@ -69,10 +69,16 @@ public final class SlabPlanner {
 
     // Round base + offset / length. The floating result is only a starting guess.
     private static int edge(BigDecimal base, BigDecimal offset, BigDecimal squared, double length, boolean upper) {
-        int k = (int) Math.floor(base.doubleValue() + offset.doubleValue() / length);
-        while (sign(offset, base.subtract(BigDecimal.valueOf(k)), squared) < 0) k--;
-        while (sign(offset, base.subtract(BigDecimal.valueOf(k + 1)), squared) >= 0) k++;
-        return upper && sign(offset, base.subtract(BigDecimal.valueOf(k)), squared) > 0 ? k + 1 : k;
+        return bound(base, offset, BigDecimal.ONE, squared, length, upper);
+    }
+
+    private static int bound(BigDecimal base, BigDecimal offset, BigDecimal count, BigDecimal squared,
+                             double length, boolean upper) {
+        int k = (int) Math.floor(base.doubleValue() / count.doubleValue() + offset.doubleValue() / length);
+        offset = offset.multiply(count);
+        while (sign(offset, base.subtract(BigDecimal.valueOf(k).multiply(count)), squared) < 0) k--;
+        while (sign(offset, base.subtract(BigDecimal.valueOf(k + 1).multiply(count)), squared) >= 0) k++;
+        return upper && sign(offset, base.subtract(BigDecimal.valueOf(k).multiply(count)), squared) > 0 ? k + 1 : k;
     }
 
     // A cell overlaps a half-plane when its maximum projection is strictly positive.
@@ -129,15 +135,56 @@ public final class SlabPlanner {
             new Cut(dz.negate(), dx, cross.negate(), low.negate()),
             new Cut(dz, dx.negate(), cross, high)
         };
+        rows(row, squared, left, right, first, end, cuts);
+    }
+
+    private static void rows(Row row, BigDecimal squared, int left, int right, int first, int end, Cut[] cuts) {
         for (int z = first; z < end; z++) {
             int lo = left, hi = right;
             for (Cut cut : cuts) {
+                if (cut.x.signum() == 0) continue; // Already bounded by the Z interval.
                 int split = cut.split(lo, hi, z, squared);
                 if (cut.x.signum() > 0) lo = split;
                 else hi = split;
             }
             if (lo < hi) row.visit(z, lo, hi);
         }
+    }
+
+    // Station i/n is kept rational. The same four axes and strict cuts are used for
+    // local rectangles. The snapped deck axis is shared by all cardinal supports.
+    static void support(Design design, int i, int n, double u, int width, int depth, Row row) {
+        Alignment a = design.alignment();
+        Point[] deck = outline(design);
+        boolean swap = a.x1() > a.x2() || (a.x1() == a.x2() && a.z1() > a.z2());
+        double x = swap ? a.x2() : a.x1(), z = swap ? a.z2() : a.z1();
+        double ex = swap ? a.x1() : a.x2(), ez = swap ? a.z1() : a.z2();
+        if (x == ex) x = ex = (deck[0].x + deck[3].x) / 2;
+        if (z == ez) z = ez = (deck[0].z + deck[3].z) / 2;
+        BigDecimal ax = new BigDecimal(x), az = new BigDecimal(z);
+        BigDecimal dx = new BigDecimal(ex).subtract(ax), dz = new BigDecimal(ez).subtract(az);
+        BigDecimal count = BigDecimal.valueOf(n), index = BigDecimal.valueOf(i);
+        BigDecimal cx = ax.multiply(count).add(dx.multiply(index));
+        BigDecimal cz = az.multiply(count).add(dz.multiply(index));
+        BigDecimal squared = dx.multiply(dx).add(dz.multiply(dz));
+        BigDecimal half = BigDecimal.valueOf(depth / 2.0);
+        BigDecimal low = BigDecimal.valueOf(u - width / 2.0), high = BigDecimal.valueOf(u + width / 2.0);
+        BigDecimal dot = cx.multiply(dx).add(cz.multiply(dz));
+        BigDecimal cross = az.multiply(dx).subtract(ax.multiply(dz));
+        BigDecimal x1 = dz.negate().multiply(low), x2 = dz.negate().multiply(high);
+        BigDecimal hx = dx.multiply(half), hz = dz.abs().multiply(half);
+        int left = bound(cx, x1.min(x2).subtract(hx), count, squared, a.length(), false);
+        int right = bound(cx, x1.max(x2).add(hx), count, squared, a.length(), true);
+        int first = bound(cz, dx.multiply(low).subtract(hz), count, squared, a.length(), false);
+        int end = bound(cz, dx.multiply(high).add(hz), count, squared, a.length(), true);
+        BigDecimal nx = dx.multiply(count), nz = dz.multiply(count);
+        Cut[] cuts = {
+            new Cut(nx, nz, dot.negate(), half.multiply(count)),
+            new Cut(nx.negate(), nz.negate(), dot, half.multiply(count)),
+            new Cut(dz.negate(), dx, cross.negate(), low.negate()),
+            new Cut(dz, dx.negate(), cross, high)
+        };
+        rows(row, squared, left, right, first, end, cuts);
     }
 
     public static BridgePlacementPlan plan(Design d, Key key, UUID job, Site site) {

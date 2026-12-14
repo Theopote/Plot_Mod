@@ -8,7 +8,12 @@ import com.plot.plugin.bridge.BridgeProject.Diagnostic;
 
 /** Pure contract for a future shared preview/build snapshot. No world access. */
 public record BridgePlacementPlan(Key key, UUID job, List<Write> writes, List<Diagnostic> diagnostics,
-                                  MaterialStatus materialStatus) {
+                                  MaterialStatus materialStatus, BridgeSupports.Snapshot terrain) {
+    public BridgePlacementPlan(Key key, UUID job, List<Write> writes, List<Diagnostic> diagnostics,
+                               MaterialStatus status) {
+        this(key,job,writes,diagnostics,status,null);
+    }
+
     public enum MaterialStatus { UNVERIFIED, VERIFIED }
 
     public BridgePlacementPlan(Key key, UUID job, List<Write> writes, List<Diagnostic> diagnostics) {

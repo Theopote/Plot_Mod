@@ -63,6 +63,7 @@ final class BridgeBuild implements CommandService.AsyncReplay {
         boolean valid(Key key, boolean building);
         default boolean owns(Key key) { return valid(key, false); }
         String before(BlockPos pos);
+        default boolean safeToPlace(BlockPos pos) { return true; }
         boolean observed(BlockPos pos, String state);
     }
 
@@ -127,6 +128,13 @@ final class BridgeBuild implements CommandService.AsyncReplay {
             scheduler.enqueueChecked(request, new WriteGuard() {
                 public boolean cancelled() { return stop || !current() || !access.valid(key, building); }
                 public String baseline(BlockWrite write) {
+                    // The scheduler polls cancellation between batches. Do not send the rest
+                    // of this batch after a failed support check.
+                    if (stop) return null;
+                    if ((building || "redo_action".equals(operation)) && !access.safeToPlace(write.pos())) {
+                        stop = true;
+                        return null;
+                    }
                     String value = access.before(write.pos());
                     return building || Objects.equals(value, match.get(write.pos())) ? value : null;
                 }
