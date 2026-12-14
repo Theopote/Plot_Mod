@@ -40,6 +40,8 @@ public class PowerLineGenerateCommand implements Command {
     private List<BlockRecord> appliedRecords = List.of();
     private final Date timestamp;
     private final boolean schedulePlacement;
+
+    @Override public boolean supportsHistoryJump() { return !schedulePlacement; }
     private final IBlockPlacementService placementScheduler;
     private ExecutionResult lastExecutionResult;
 

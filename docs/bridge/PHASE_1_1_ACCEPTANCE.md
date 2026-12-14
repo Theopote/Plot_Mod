@@ -1,5 +1,52 @@
 # Phase 1.1 验收记录
 
+## 2026-12-14 · Phase 1.1.2 最终回归修复
+
+**定向离线验证通过，完整验收待定。** 起始 HEAD 和本地 origin/master 均为 7549cb0fb862bd9ebc087ff6c3a682e7a00bdb33。验收方提供的 [Actions 49227635787](https://github.com/Theopote/Plot_Mod/actions/runs/49227635787) 显示该基线 Ubuntu Java 21、Windows Java 21、Road、Building 和独立服务器五项通过。当前环境无法独立读取运行页，该结果只覆盖基线。下方各旧阶段的本地结果按当时执行情况保留。
+
+### 修改和边界
+
+- Project.captureFromAppState 将仅存在于内存的历史会话标识传给快照。ApplicationContext.setCurrentProject 据此区分会话，AppState 继续转发。普通保存、规范化后同路径保存、首次保存及同会话快照更新保留历史。真正新建和从磁盘加载均产生新会话，同文件主动重载也清空旧历史。另存为不同路径在写入成功后隔离历史，保留 savedFromPath 与原有保存事件，供桥梁 sidecar 迁移使用。
+- ProjectSession.save 在关闭画布或客户端时保存 default.json。如果当前正式项目另有路径，只写默认会话副本，不切换活动项目或发布另存为事件。副本不复制具名项目的桥梁 sidecar，重新打开原文件才能使用原绑定。
+- 更正前次报告。基线的 PatternActions.buildInWorld 未接入预留，起始工作区已有未提交修复。本次保留并验证了该改动。逐一检查 BuildingActions、EarthworkBuildManager、RoadPreviewManager、PowerLineActions 和 PatternActions 的施工门禁及 schedulePlacement 登记。仅在图案实际写入后登记，保留结果反馈与预览清理。
+- Command.supportsHistoryJump 默认允许，CompositeCommand 逐项判断。BuildingGenerateCommand、EarthworkGenerateCommand、GenerateRoadCommand、PatternGenerateCommand 和 PowerLineGenerateCommand 的分帧模式不允许面板批量跨越。CommandService.jumpTo 先检查完整区间，遇到这些命令就拒绝整次跳转，保持原索引。同步命令和桥梁 AsyncReplay 继续使用既有逐步跳转。未改生成算法、桥梁模型、预算或 Ghost。
+
+### 对照测试
+
+新增 FinalRegressionTest.java 与 RegressionChecks.java。Java 21 定向 javac 使用本地映射版 Minecraft、已编译宿主类和缓存依赖。用 git show 提取原提交相关源码到临时目录做对照，未切换工作区。基线 B145、B147、B148、B149、B150 均触发预期断言。修复后独立入口六项通过，退出 0。
+
+| 编号 | 修复后实测 |
+| --- | --- |
+| B145 | 真实 Project.saveToFile 后保留撤销、重做与代次。替换快照及写入 default.json 副本后，活动路径与历史不变 |
+| B146 | 真实 loadFromFile 重载同 UUID 文件时隔离历史。另存为 B 后保留 A 的来源路径 |
+| B147 | 实际调度器在首批后执行同项目保存，45/45 模拟写入完成，施工命令仍在历史中 |
+| B148 | 实际 PatternActions.buildInWorld 预留历史，写入 1 格、清除预览、登记 1 条并成功撤销 |
+| B149 | 其他预留、事务、回放等待及失败恢复状态均未额外写入，保留图案预览 |
+| B150 | 实际道路命令、桥梁和同步命令混合，跨越道路的正反向跳转被拒，安全区间内仍可跳转 |
+
+HistoryChecks、SlabChecks、PipelineChecks、BridgeChecks、BuiltinChecks、HardeningChecks、ClosureChecks、SafetyChecks、RegistryIsolationChecks 独立运行均退出 0。测试使用模拟世界和投影，未运行 Minecraft 客户端。
+
+### Windows Wrapper 实测
+
+| 命令 | 退出码 |
+| --- | --- |
+| `.\gradlew.bat test --tests "com.plot.plugin.bridge.*"` | 1 |
+| `.\gradlew.bat test --tests "*CommandServiceTest"` | 1 |
+| `.\gradlew.bat test --tests "*BlockPlacementSchedulerTest"` | 1 |
+| `.\gradlew.bat test --tests "com.plot.plugin.pattern.*"` | 1 |
+| `.\gradlew.bat test` | 1 |
+| `.\gradlew.bat build` | 1 |
+| `.\gradlew.bat runServerSmoke` | 1 |
+
+使用 Java 21 和本地 Gradle 9.9.3、Loom、模块缓存。七次均在解析 modImplementation 时无法获取 maven.fabricmc.net 的 fabric-api-deprecated 0.138.4+1.21.10 POM，报 Permission denied: getsockopt。静态统计桥梁 64 个入口，含原 58 个，命令服务 12 个、调度器 4 个、图案 107 个。实际 JUnit 执行 0 个，未验证过滤器匹配、完整构建或独立服务器。尚需修复提交对应的 CI。
+
+### 待真机确认
+
+1. 施工中 Ctrl+S、关闭再打开画布、退出后重进、主动重载、另存为及跨项目切换，检查历史归属和 sidecar 迁移。
+2. 真实图案预览、施工和部分取消，核对桥梁恢复期间禁止写入和恢复后可再次施工。
+3. 实测混合历史面板与快捷键。旧式分帧命令的单步撤销和重做仍沿用旧契约，需等待队列完成。完整 AsyncReplay 适配、人工结束恢复和异常文件索引留作后续独立事项。
+
+
 ## 2026-12-14 公共历史集成复核
 
 Phase 1.1.1 主体通过。验收方提供的 [GitHub Actions 49222946010](https://github.com/Theopote/Plot_Mod/actions/runs/49222946010) 对应 1b24e3f3c3d40102c691296417f94c4c97498796，Ubuntu Java 21、Windows Java 21、Road、Building 和独立服务器共 5/5 通过。本次环境无法直接读取运行页。此前本地 Wrapper 失败的记录仍是当时的实际结果。

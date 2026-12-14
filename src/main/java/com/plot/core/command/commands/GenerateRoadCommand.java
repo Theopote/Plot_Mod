@@ -70,6 +70,8 @@ public class GenerateRoadCommand implements Command {
     private final BlockWriter blockWriter;
     private final Function<BlockPos, String> blockReader;
     private final boolean schedulePlacement;
+
+    @Override public boolean supportsHistoryJump() { return !schedulePlacement; }
     private final IBlockPlacementService placementScheduler;
     private ExecutionResult lastExecutionResult;
 

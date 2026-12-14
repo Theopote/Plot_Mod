@@ -9,6 +9,10 @@ import java.util.stream.Collectors;
  */
 public final class CompositeCommand implements Command {
     private final List<Command> commands;
+
+    @Override public boolean supportsHistoryJump() {
+        return commands.stream().allMatch(Command::supportsHistoryJump);
+    }
     private final String description;
 
     public CompositeCommand(List<Command> commands) {

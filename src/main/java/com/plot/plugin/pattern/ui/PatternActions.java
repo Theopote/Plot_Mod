@@ -363,7 +363,7 @@ public final class PatternActions {
             return;
         }
 
-        if (host.placement().isBusy()) {
+        if (host.placement().isBusy() || !host.commands().editsAllowed() || host.commands().isInTransaction()) {
             state.setProjectStatus(PlotI18n.tr("plugin.pattern.build_in_progress_wait"));
             return;
         }
@@ -371,10 +371,10 @@ public final class PatternActions {
         List<BlockRecord> records = new ArrayList<>(resultSnapshot.placementRecords.values());
         PatternGenerateCommand command = new PatternGenerateCommand(records, host.projection(), host.placement());
         state.setProjectStatus(PlotI18n.tr("plugin.pattern.build_in_progress", records.size()));
-        command.executeScheduled(() -> {
+        host.commands().schedulePlacement(command, command::executeScheduled, recordPlacement -> {
             PatternGenerateCommand.ExecutionResult result = command.getLastExecutionResult();
             if (command.hasAppliedRecords()) {
-                host.commands().pushExecuted(command);
+                recordPlacement.run();
             }
             applyBuildResultStatus(result);
             clearPreview();

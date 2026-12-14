@@ -50,6 +50,8 @@ public class PatternGenerateCommand implements Command {
     private final Date timestamp;
     private final BlockWriter blockWriter;
     private final boolean schedulePlacement;
+
+    @Override public boolean supportsHistoryJump() { return !schedulePlacement; }
     private final IBlockPlacementService placementScheduler;
     private ExecutionResult lastExecutionResult;
 

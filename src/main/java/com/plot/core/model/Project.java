@@ -55,6 +55,12 @@ public class Project {
     private String filePath;
     // Runtime-only provenance for project sidecars. Never trust a path from a serialized snapshot.
     private transient String savedFromPath;
+    // Only live snapshots share this token. Opening even the same document creates a new session.
+    private transient Object historySession = new Object();
+
+    public boolean sharesHistoryWith(Project other) {
+        return other != null && historySession == other.historySession;
+    }
     private CanvasModel canvasModel;
 
     public Project(String name) {
@@ -161,6 +167,7 @@ public class Project {
                 : new Project(projectName);
 
         if (existing != null) {
+            project.historySession = existing.historySession;
             project.description = existing.getDescription();
             project.filePath = existing.getFilePath();
             project.modified = existing.isModified();
@@ -235,6 +242,7 @@ public class Project {
         writeAtomically(filePath, serialized);
         if (previousPath != null && !previousPath.isBlank()
                 && !Path.of(previousPath).toAbsolutePath().normalize().equals(filePath.toAbsolutePath().normalize())) {
+            project.historySession = new Object(); // Save As isolates the new file after a successful write.
             project.savedFromPath = previousPath;
         } else if (previous != null && previous.getId().equals(project.getId())) {
             project.savedFromPath = previous.getSavedFromPath();

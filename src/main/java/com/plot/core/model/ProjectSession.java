@@ -74,11 +74,25 @@ public final class ProjectSession {
         try {
             Path path = getDefaultProjectPath();
             Files.createDirectories(path.getParent());
-            Project.saveToFile(context.getAppState(), path);
+            saveSnapshot(context, path);
             LOGGER.info("已保存画布会话: {}", path);
         } catch (Exception e) {
             LOGGER.error("保存画布会话失败: {}", e.getMessage(), e);
         }
     }
 
+
+    // Closing the canvas also saves default.json. A named document must stay bound to its own sidecar.
+    static void saveSnapshot(ApplicationContext context, Path path) throws java.io.IOException {
+        Project current = context.getCurrentProject();
+        String source = current == null ? null : current.getFilePath();
+        if (source != null && !source.isBlank()
+                && !Path.of(source).toAbsolutePath().normalize().equals(path.toAbsolutePath().normalize())) {
+            Project snapshot = Project.captureFromAppState(context.getAppState());
+            snapshot.setFilePath(path.toString());
+            Project.writeAtomically(path, snapshot.serialize());
+        } else {
+            Project.saveToFile(context.getAppState(), path);
+        }
+    }
 }

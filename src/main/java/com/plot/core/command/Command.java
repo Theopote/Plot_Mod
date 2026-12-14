@@ -7,6 +7,9 @@ import java.util.Date;
  * 定义了可撤销/重做操作的基本结构
  */
 public interface Command {
+    /** False for legacy queued operations that return before their world changes settle. */
+    default boolean supportsHistoryJump() { return true; }
+
     /**
      * 执行命令
      */

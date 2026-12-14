@@ -96,6 +96,13 @@ public final class CommandService {
 
     public boolean jumpTo(int target) {
         if (!editsAllowed() || isInTransaction() || target < -1 || target >= commands.size()) return false;
+        // Preflight the whole interval before changing even one synchronous entry.
+        for (int i = Math.min(currentIndex, target) + 1; i <= Math.max(currentIndex, target); i++) {
+            if (!commands.get(i).supportsHistoryJump()) {
+                jumpFailed = true;
+                return false;
+            }
+        }
         destination = target;
         jumpFailed = false;
         advanceJump();
