@@ -550,6 +550,9 @@ public final class RoadGenerationResultAssembler {
                 lowerEdgeIds, upperEdgeIds, resolvedElevated, junctionY, lowerSurfaceYByColumn, junction, true);
             reconcileUpperUnderdeckLiningCutByLowerTunnel(
                 aggregate, lowerEdgeIds, upperEdgeIds, lowerSurfaceYByColumn, upperSurfaceYByColumn);
+            // 起伏山地多立交路网中，远离交点处上下层相对高程可能反转；对称检查另一方向（仍严格受 localUpperY 垂向分离守卫约束）。
+            reconcileUpperUnderdeckLiningCutByLowerTunnel(
+                aggregate, upperEdgeIds, lowerEdgeIds, upperSurfaceYByColumn, lowerSurfaceYByColumn);
         }
     }
 
@@ -634,10 +637,12 @@ public final class RoadGenerationResultAssembler {
             }
             int localLowerY = resolveLocalUnderpassY(pos, Integer.MIN_VALUE, lowerSurfaceYByColumn);
             int localUpperY = resolveLocalUnderpassY(pos, Integer.MIN_VALUE, upperSurfaceYByColumn);
-            if (localLowerY != Integer.MIN_VALUE
-                    && localUpperY != Integer.MIN_VALUE
-                    && localUpperY < localLowerY + 3) {
-                continue;
+            if (localLowerY != Integer.MIN_VALUE && localUpperY != Integer.MIN_VALUE) {
+                boolean strictlyUnderDeck = pos.getY() < localUpperY && pos.getY() > localLowerY;
+                int minSeparation = strictlyUnderDeck ? 2 : 3;
+                if (localUpperY < localLowerY + minSeparation) {
+                    continue;
+                }
             }
             var record = aggregate.placementRecords.get(pos);
             if (record == null || record.newBlockId == null) {

@@ -1330,12 +1330,13 @@ public class RoadGenerationResult {
                     && incomingLayer == RoadSolidLayer.TUNNEL
                     && source.expectedTunnelLining != null
                     && source.expectedTunnelLining.contains(pos);
-            // 合法壳层顶衬/侧墙：禁止被边坡开挖空气抹掉（双合并顺序对称）。
+            // 合法壳层顶衬/侧墙：禁止被边坡开挖空气抹掉，且覆盖优先级更低的挡墙（RETAINING_WALL < TUNNEL），保持双合并顺序对称。
             // 覆土保护主路径是清障 cap（Phase 1）；洞腔/立交/行车净空仍可打开误入行驶包络的衬砌。
             boolean replaceWithAuthorizedLining = existing != null
-                    && "minecraft:air".equals(existing.newBlockId)
                     && incomingAuthorizedLining
-                    && existingPurpose == ClearancePurpose.SLOPE_EXCAVATION;
+                    && (("minecraft:air".equals(existing.newBlockId)
+                            && existingPurpose == ClearancePurpose.SLOPE_EXCAVATION)
+                        || existingRetaining);
             boolean authorizedLiningBlocksClearance = existingAuthorizedLining
                     && incomingPurpose == ClearancePurpose.SLOPE_EXCAVATION;
             boolean replaceWithClearance = existing != null && incomingAir && !existingSurface

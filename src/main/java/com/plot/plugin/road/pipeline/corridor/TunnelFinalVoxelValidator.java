@@ -386,7 +386,7 @@ public final class TunnelFinalVoxelValidator {
         if (result.placementClearancePurposes.get(pos) == ClearancePurpose.ROAD_HEADROOM) {
             BlockRecord record = result.placementRecords.get(pos);
             if (record != null && "minecraft:air".equals(record.newBlockId)) {
-                for (int dy = 0; dy <= 8; dy++) {
+                for (int dy = 0; dy <= 16; dy++) {
                     for (int dx = -6; dx <= 6; dx++) {
                         for (int dz = -6; dz <= 6; dz++) {
                             ExpectedRoadSurface below = expectedRoadSurfaceAt(result, pos.add(dx, -dy, dz));

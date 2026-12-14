@@ -237,13 +237,14 @@ public final class RoadCorridorClearancePass {
             if (!terrain.isRoadClearableDecoration(key.worldX(), y, key.worldZ())) {
                 continue;
             }
+            // solidTopY 以上的树叶/积雪等装饰清理属于开敞清表，不得伪装成行车净空（ROAD_HEADROOM）切穿他路隧道衬砌或挡墙。
             solids.add(
                 cell.planPoint(),
                 y,
                 RoadSolidLayer.TUNNEL,
                 "minecraft:air",
                 RoadSolidMaterialPriority.AIR,
-                deckCap != null ? ClearancePurpose.GRADE_SEPARATION : ClearancePurpose.ROAD_HEADROOM);
+                deckCap != null ? ClearancePurpose.GRADE_SEPARATION : ClearancePurpose.SLOPE_EXCAVATION);
             cleared++;
         }
         return cleared;
