@@ -1,4 +1,6 @@
 {
+  "plugin.bridge.clear_gap": "净宽",
+  "plugin.bridge.reset_section": "重置为完整预设",
   "plugin.bridge.separation": "斜桥请将翼缘间净距或箱内净宽增至至少 3 格。",
   "plugin.bridge.invalid_structure": "截面与桥型不匹配。",
   "plugin.bridge.invalid_spacing": "中心间距须大于翼缘宽度，两梁外缘不得超出桥面。",
@@ -109,7 +111,7 @@
   "plugin.bridge.confirm": "确定删除当前桥梁？此操作无法撤销。",
   "plugin.bridge.remove": "确认删除",
   "plugin.bridge.cancel": "取消",
-  "plugin.bridge.slab_hint": "选择预设会重置截面和材质，保留名称、路径和顶面标高。点击应用后生效。",
+  "plugin.bridge.slab_hint": "切换桥型保留桥面参数。重置预设会替换截面尺寸和材质，点击应用后生效。",
   "plugin.bridge.slab": "应用平板模板",
   "plugin.bridge.elevation": "桥面标高 Y",
   "plugin.bridge.spans": "等分跨数",

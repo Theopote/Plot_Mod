@@ -2,6 +2,9 @@ package com.plot.plugin.bridge;
 
 import com.plot.plugin.bridge.BridgeProject.*;
 import com.plot.plugin.ui.PluginTabScrollUi;
+import com.plot.plugin.ui.PluginSectionCard;
+import com.plot.ui.component.BlockIconRenderer;
+import com.plot.ui.imgui.GuiOverlayRenderer;
 import com.plot.utils.PlotI18n;
 import imgui.ImGui;
 import com.plot.ui.component.UIUtils;
@@ -34,6 +37,9 @@ public final class BridgePanel {
     private boolean deleting;
     private boolean dirty;
     private String error;
+    private record GeometryInput(Alignment path, double y, Section section) {}
+    private GeometryInput checked;
+    private String geometryIssue;
 
     public BridgePanel(BridgeSession session, PluginContext context) {
         runtime = new BridgeRuntime(context, session);
@@ -91,7 +97,7 @@ public final class BridgePanel {
         deleting = dirty = false;
         error = null;
         if (d == null) return;
-        loadSection(d.section());
+        loadSection(d.section(), true);
         name.set(d.name());
         Alignment a = d.alignment();
         coords[0].set(a == null ? "" : Double.toString(a.x1()));
@@ -101,18 +107,30 @@ public final class BridgePanel {
         dimensions[0].set(Double.toString(d.elevation()));
     }
 
-    private void loadSection(Section s) {
+    void choose(Section preset, boolean reset) {
+        if (!reset && structure == preset.structure()) return;
+        selectionToken++;
+        loadSection(preset, reset);
+        dirty = true;
+        error = null;
+    }
+
+    private void loadSection(Section s, boolean reset) {
         structure = s.structure();
-        materials.clear();
+        if (reset) materials.clear();
+        materials.keySet().retainAll(structure.roles());
         for (Role role : structure.roles()) {
+            if (materials.containsKey(role)) continue;
             String value = s.materials().get(role);
             ImString field = new ImString(Math.max(512, value.length() + 1));
             field.set(value);
             materials.put(role, field);
         }
-        dimensions[1].set(Integer.toString(s.spanCount()));
-        dimensions[2].set(Double.toString(s.width()));
-        dimensions[3].set(Double.toString(s.thickness()));
+        if (reset) {
+            dimensions[1].set(Integer.toString(s.spanCount()));
+            dimensions[2].set(Double.toString(s.width()));
+            dimensions[3].set(Double.toString(s.thickness()));
+        }
         height.set(s.girderHeight());
         if (s.box() != null) {
             boxWidth.set(s.box().width());
@@ -239,11 +257,18 @@ public final class BridgePanel {
         dirty |= ImGui.inputText(tr(key), field);
     }
 
-    private void heading(String key, int color) {
-        float x = ImGui.getCursorScreenPosX(), y = ImGui.getCursorScreenPosY();
-        ImGui.getWindowDrawList().addRectFilled(x, y, x + ImGui.getContentRegionAvailX(),
-            y + ImGui.getTextLineHeight(), color);
-        ImGui.textUnformatted("  " + tr(key));
+    private void diagnose(Design view) {
+        var input = new GeometryInput(view.alignment(), view.elevation(), view.section());
+        if (!input.equals(checked)) {
+            checked = input;
+            geometryIssue = null;
+            try {
+                BridgePlanner.prepare(view);
+            } catch (IllegalArgumentException e) {
+                geometryIssue = BridgeRuntime.diagnostic(e);
+            }
+        }
+        if (geometryIssue != null) ImGui.textWrapped(tr(geometryIssue));
     }
 
     private void design() {
@@ -252,31 +277,36 @@ public final class BridgePanel {
             for (String id : java.util.List.of(BridgeProject.SLAB, BridgeProject.BOX, BridgeProject.TWIN)) {
                 Section preset = BridgeProject.PRESETS.get(id);
                 if (ImGui.selectable(tr(preset.structure().name()), structure == preset.structure())) {
-                    selectionToken++;
-                    loadSection(preset);
-                    dirty = true;
-                    error = null;
+                    choose(preset, false);
                 }
             }
             ImGui.endCombo();
         }
+        if (ImGui.button(tr("reset_section"))) {
+            for (Section preset : BridgeProject.PRESETS.values())
+                if (preset.structure() == structure) choose(preset, true);
+        }
         ImGui.textWrapped(tr("slab_hint"));
-        heading("deck_group", 0x604c795c);
-        dimension("width", 2);
-        dimension("thickness", 3);
-        dimension("elevation", 0);
+        PluginSectionCard.render("bridge.deck", tr("deck_group"), null,
+            PluginSectionCard.SectionTone.LEVEL_1, true, () -> {
+                dimension("width", 2);
+                dimension("thickness", 3);
+                dimension("elevation", 0);
+            });
         if (structure != Structure.BEAM_SLAB) {
-            heading("MAIN_GIRDER", 0x607a5845);
-            integer("girder_height", height);
-            if (structure == Structure.BEAM_BOX) {
-                integer("box_width", boxWidth);
-                dirty |= ImGui.checkbox(tr("hollow"), hollow);
-                if (hollow.get()) integer("wall", wall);
-            } else {
-                integer("spacing", spacing);
-                integer("web", web);
-                integer("flange", flange);
-            }
+            PluginSectionCard.render("bridge.girder", tr("MAIN_GIRDER"), null,
+                PluginSectionCard.SectionTone.LEVEL_2, true, () -> {
+                    integer("girder_height", height);
+                    if (structure == Structure.BEAM_BOX) {
+                        integer("box_width", boxWidth);
+                        dirty |= ImGui.checkbox(tr("hollow"), hollow);
+                        if (hollow.get()) integer("wall", wall);
+                    } else {
+                        integer("spacing", spacing);
+                        integer("web", web);
+                        integer("flange", flange);
+                    }
+                });
         }
         Design view = draftView();
         if (view == null) {
@@ -287,7 +317,13 @@ public final class BridgePanel {
             return;
         }
         Section s = view.section();
-        if (s.spanCount() != 1) ImGui.textWrapped(tr("single"));
+        diagnose(view);
+        String label = tr("width") + " " + s.width();
+        if (s.girderHeight() > 0) label += "   " + tr("girder_height") + " " + s.girderHeight();
+        if (s.twin() != null) label += "   " + tr("clear_gap") + " " + (s.twin().spacing() - s.twin().flange());
+        if (s.box() != null && s.box().hollow())
+            label += "   " + tr("clear_gap") + " " + (s.box().width() - 2 * s.box().wall());
+        ImGui.textWrapped(label);
         float available = Math.max(10, ImGui.getContentRegionAvailX() - 8);
         double depth = s.thickness() + s.girderHeight();
         float scale = (float) Math.min(available / s.width(), 108 / depth);
@@ -323,6 +359,18 @@ public final class BridgePanel {
             try {
                 ImGui.textColored(0xffb9d594, tr(role.name()));
                 ImString field = materials.get(role);
+                float iconX = ImGui.getCursorScreenPosX(), iconY = ImGui.getCursorScreenPosY();
+                ImGui.dummy(20, 20);
+                if (ImGui.isItemVisible()) {
+                    try {
+                        var block = BridgeSite.parse(field.get().strip()).getBlock();
+                        var stack = BlockIconRenderer.getItemStackForBlock(block);
+                        if (stack != null && !stack.isEmpty()) GuiOverlayRenderer.queueItem(stack, iconX, iconY, 1f);
+                    } catch (IllegalArgumentException incomplete) {
+                        // Leave the icon blank while editing an incomplete block state.
+                    }
+                }
+                ImGui.sameLine();
                 dirty |= ImGui.inputText("##state", field);
                 long token = selectionToken;
                 if (ImGui.button(tr("picker"))) {
@@ -395,6 +443,8 @@ public final class BridgePanel {
             return;
         }
         ImGui.textUnformatted(tr("count") + " " + runtime.count());
+        ImGui.textWrapped(tr("deck_group") + " " + (runtime.count() - runtime.girderCount())
+            + "   " + tr("MAIN_GIRDER") + " " + runtime.girderCount());
         if (runtime.confirming()) {
             ImGui.textWrapped(tr("warning"));
             if (ImGui.button(tr("construct"))) runtime.build(selected);
@@ -403,7 +453,7 @@ public final class BridgePanel {
         } else if (ImGui.button(tr("prepare"))) runtime.confirm(true);
     }
 
-    private Design edited() {
+    Design edited() {
         boolean blank = java.util.Arrays.stream(coords).allMatch(v -> v.get().isBlank());
         Alignment a = blank ? null : new Alignment(Space.WORLD_XZ,
             number(coords[0]), number(coords[1]), number(coords[2]), number(coords[3]));

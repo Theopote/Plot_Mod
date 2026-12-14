@@ -3,6 +3,7 @@ package com.plot.plugin.bridge;
 import com.plot.plugin.bridge.BridgePlacementPlan.*;
 import com.plot.plugin.bridge.BridgeProject.*;
 import java.util.UUID;
+import java.math.BigDecimal;
 
 /** Pure scan conversion. Integer X/Z are cell boundaries, not cell centers. */
 public final class SlabPlanner {
@@ -59,33 +60,83 @@ public final class SlabPlanner {
 
     interface Row { void visit(int z, int start, int end); }
 
-    // The intersection of a convex polygon with a unit-height strip projects to one interval.
-    // Extrema occur at vertices or at edge intersections with the two strip boundaries.
-    static void scan(Point[] points, Row row) {
-        double lo = Double.POSITIVE_INFINITY, hi = Double.NEGATIVE_INFINITY;
-        for (Point p : points) {
+    // Sign of p + q * sqrt(lengthSquared), without rounding an irrational boundary.
+    private static int sign(BigDecimal p, BigDecimal q, BigDecimal lengthSquared) {
+        if (p.signum() == 0) return q.signum();
+        if (q.signum() == 0 || p.signum() == q.signum()) return p.signum();
+        return p.signum() * p.multiply(p).compareTo(q.multiply(q).multiply(lengthSquared));
+    }
+
+    // Round base + offset / length. The floating result is only a starting guess.
+    private static int edge(BigDecimal base, BigDecimal offset, BigDecimal squared, double length, boolean upper) {
+        int k = (int) Math.floor(base.doubleValue() + offset.doubleValue() / length);
+        while (sign(offset, base.subtract(BigDecimal.valueOf(k)), squared) < 0) k--;
+        while (sign(offset, base.subtract(BigDecimal.valueOf(k + 1)), squared) >= 0) k++;
+        return upper && sign(offset, base.subtract(BigDecimal.valueOf(k)), squared) > 0 ? k + 1 : k;
+    }
+
+    // A cell overlaps a half-plane when its maximum projection is strictly positive.
+    // Each inequality cuts a single prefix or suffix off a row.
+    private record Cut(BigDecimal x, BigDecimal z, BigDecimal constant, BigDecimal radial) {
+        int split(int lo, int hi, int row, BigDecimal squared) {
+            BigDecimal c = constant.add(z.multiply(BigDecimal.valueOf(row + (z.signum() > 0 ? 1 : 0))));
+            boolean increasing = x.signum() > 0;
+            while (lo < hi) {
+                int mid = lo + (hi - lo) / 2;
+                BigDecimal p = c.add(x.multiply(BigDecimal.valueOf(mid + (increasing ? 1 : 0))));
+                if ((sign(p, radial, squared) > 0) == increasing) hi = mid;
+                else lo = mid + 1;
+            }
+            return lo;
+        }
+    }
+
+    // Strict separating-axis overlap on X, Z, longitudinal and transverse axes.
+    // The two end planes come directly from the path, never interpolated strip vertices.
+    static void scan(Alignment a, double width, BridgePlanner.Band band, Point[] polygon, Row row) {
+        for (Point p : polygon)
             if (!(Math.abs(p.x) <= 30_000_000 && Math.abs(p.z) <= 30_000_000))
                 throw new IllegalArgumentException("bounds");
-            lo = Math.min(lo, p.z);
-            hi = Math.max(hi, p.z);
+        if (BridgePlanner.cardinal(a)) {
+            int left = (int) Math.floor(Math.min(polygon[0].x, polygon[2].x));
+            int right = (int) Math.ceil(Math.max(polygon[0].x, polygon[2].x));
+            int first = (int) Math.floor(Math.min(polygon[0].z, polygon[2].z));
+            int end = (int) Math.ceil(Math.max(polygon[0].z, polygon[2].z));
+            if (end - first > MAX_ROWS) throw new IllegalArgumentException("budget");
+            for (int z = first; z < end; z++) row.visit(z, left, right);
+            return;
         }
-        if (Math.ceil(hi) - Math.floor(lo) > MAX_ROWS) throw new IllegalArgumentException("budget");
-        for (int z = (int) Math.floor(lo); z < Math.ceil(hi); z++) {
-            double left = Double.POSITIVE_INFINITY, right = Double.NEGATIVE_INFINITY;
-            for (int i = 0; i < 4; i++) {
-                Point p = points[i], q = points[(i + 1) % 4];
-                if (p.z >= z && p.z <= z + 1) {
-                    left = Math.min(left, p.x);
-                    right = Math.max(right, p.x);
-                }
-                for (int k = z; k <= z + 1; k++) {
-                    if (k <= Math.min(p.z, q.z) || k >= Math.max(p.z, q.z)) continue;
-                    double x = p.x + (q.x - p.x) * ((k - p.z) / (q.z - p.z));
-                    left = Math.min(left, x);
-                    right = Math.max(right, x);
-                }
+        boolean swap = a.x1() > a.x2();
+        BigDecimal ax = new BigDecimal(swap ? a.x2() : a.x1()), az = new BigDecimal(swap ? a.z2() : a.z1());
+        BigDecimal bx = new BigDecimal(swap ? a.x1() : a.x2()), bz = new BigDecimal(swap ? a.z1() : a.z2());
+        BigDecimal dx = bx.subtract(ax), dz = bz.subtract(az);
+        BigDecimal squared = dx.multiply(dx).add(dz.multiply(dz));
+        BigDecimal low = BigDecimal.valueOf(width / 2 - band.start() - band.width());
+        BigDecimal high = BigDecimal.valueOf(width / 2 - band.start());
+        BigDecimal x1 = dz.negate().multiply(low), x2 = dz.negate().multiply(high);
+        int left = edge(ax, x1.min(x2), squared, a.length(), false);
+        int right = edge(bx, x1.max(x2), squared, a.length(), true);
+        int first = edge(az.min(bz), dx.multiply(low), squared, a.length(), false);
+        int end = edge(az.max(bz), dx.multiply(high), squared, a.length(), true);
+        if (left < -30_000_000 || right > 30_000_000 || first < -30_000_000 || end > 30_000_000)
+            throw new IllegalArgumentException("bounds");
+        if (end - first > MAX_ROWS) throw new IllegalArgumentException("budget");
+        BigDecimal dot = ax.multiply(dx).add(az.multiply(dz));
+        BigDecimal cross = az.multiply(dx).subtract(ax.multiply(dz));
+        Cut[] cuts = {
+            new Cut(dx, dz, dot.negate(), BigDecimal.ZERO),
+            new Cut(dx.negate(), dz.negate(), dot.add(squared), BigDecimal.ZERO),
+            new Cut(dz.negate(), dx, cross.negate(), low.negate()),
+            new Cut(dz, dx.negate(), cross, high)
+        };
+        for (int z = first; z < end; z++) {
+            int lo = left, hi = right;
+            for (Cut cut : cuts) {
+                int split = cut.split(lo, hi, z, squared);
+                if (cut.x.signum() > 0) lo = split;
+                else hi = split;
             }
-            if (right > left) row.visit(z, (int) Math.floor(left), (int) Math.ceil(right));
+            if (lo < hi) row.visit(z, lo, hi);
         }
     }
 

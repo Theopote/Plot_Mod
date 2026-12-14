@@ -12,7 +12,8 @@ public final class BridgePlanner {
     private BridgePlanner() {}
 
     record Band(double start, double width, double depth, double height, Role role) {}
-    private record Sweep(Point[] polygon, int bottom, int top, Role role) {}
+    private record Span(int z, int start, int end) {}
+    private record Sweep(List<Span> rows, int bottom, int top, Role role) {}
 
     static List<Band> bands(Section s, boolean cardinal) {
         var bands = new ArrayList<Band>();
@@ -57,9 +58,9 @@ public final class BridgePlanner {
 
     static String algorithm(Section s) {
         return switch (s.structure()) {
-            case BEAM_SLAB -> "slab-1.1";
-            case BEAM_BOX -> "box-1.2a/" + s.box();
-            case BEAM_TWIN_GIRDER -> "twin-1.2a/" + s.twin();
+            case BEAM_SLAB -> "slab-1.2a-grid2";
+            case BEAM_BOX -> "box-1.2a-grid2/" + s.box();
+            case BEAM_TWIN_GIRDER -> "twin-1.2a-grid2/" + s.twin();
         };
     }
 
@@ -91,23 +92,38 @@ public final class BridgePlanner {
         }
         Point[] deck = outline(d);
         var sweeps = new ArrayList<Sweep>();
-        int[] total = {0};
+        int total = 0;
+        record Strip(double start, double width) {}
+        var scanned = new HashMap<Strip, List<Span>>();
+        var footprint = new HashMap<Integer, Span>();
         for (Band band : bands(s, cardinal(a))) {
-            Point[] polygon = band.role() == Role.MAIN_GIRDER
-                ? strip(deck, s.width(), band.start(), band.start() + band.width()) : deck;
+            // Deck layers and matching flanges reuse the same validated row intervals.
+            var stripKey = new Strip(band.start(), band.width());
+            var rows = scanned.computeIfAbsent(stripKey, ignored -> {
+                Point[] polygon = band.role() == Role.MAIN_GIRDER
+                    ? strip(deck, s.width(), band.start(), band.start() + band.width()) : deck;
+                var result = new ArrayList<Span>();
+                scan(a, s.width(), band, polygon, (row, start, end) -> {
+                    var span = new Span(row, start, end);
+                    if (band.role() == Role.DECK_SURFACE) footprint.put(row, span);
+                    Span deckRow = footprint.get(row);
+                    if (deckRow == null || start < deckRow.start || end > deckRow.end)
+                        throw new IllegalArgumentException("bounds");
+                    result.add(span);
+                });
+                if (result.isEmpty()) throw new IllegalArgumentException("path_required");
+                return List.copyOf(result);
+            });
             int top = (int) (d.elevation() - band.depth());
             int height = (int) band.height();
-            int[] columns = {0};
-            scan(polygon, (row, start, end) -> {
-                columns[0] += end - start;
-                if (columns[0] > MAX_COLUMNS || total[0] + (long) columns[0] * height > MAX_WRITES)
-                    throw new IllegalArgumentException("budget");
-            });
-            if (columns[0] == 0) throw new IllegalArgumentException("path_required");
-            total[0] += columns[0] * height;
-            sweeps.add(new Sweep(polygon, top - height, top, band.role()));
+            int columns = rows.stream().mapToInt(row -> row.end - row.start).sum();
+            if (columns > MAX_COLUMNS || total + (long) columns * height > MAX_WRITES)
+                throw new IllegalArgumentException("budget");
+            total += columns * height;
+            sweeps.add(new Sweep(rows, top - height, top, band.role()));
         }
-        return new Layout(d, sweeps, total[0]);
+        return new Layout(d, List.copyOf(sweeps), total);
+
     }
 
     record Layout(Design design, List<Sweep> sweeps, int size) {
@@ -115,15 +131,14 @@ public final class BridgePlanner {
             if (!key.bridge().equals(design.id()) || key.revision() != design.revision())
                 throw new IllegalArgumentException("expired");
             var palette = materials(design, site);
-            for (Sweep sweep : sweeps) scan(sweep.polygon(), (z, start, end) -> {
-                for (int x = start; x < end; x++) site.checkColumn(x, z, sweep.bottom(), sweep.top());
-            });
             var writes = new ArrayList<Write>(size);
-            for (Sweep sweep : sweeps) scan(sweep.polygon(), (z, start, end) -> {
-                for (int x = start; x < end; x++)
+            for (Sweep sweep : sweeps) for (Span span : sweep.rows()) {
+                for (int x = span.start; x < span.end; x++) {
+                    site.checkColumn(x, span.z, sweep.bottom(), sweep.top());
                     for (int y = sweep.bottom(); y < sweep.top(); y++)
-                        writes.add(new Write(x, y, z, palette.get(sweep.role())));
-            });
+                        writes.add(new Write(x, y, span.z, palette.get(sweep.role())));
+                }
+            }
             return new BridgePlacementPlan(key, job, writes, List.of(), MaterialStatus.VERIFIED);
         }
     }

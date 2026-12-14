@@ -1,4 +1,6 @@
 {
+  "plugin.bridge.clear_gap": "Clear width",
+  "plugin.bridge.reset_section": "Reset to full preset",
   "plugin.bridge.separation": "Increase the clear gap between flanges or inside the box to at least 3 blocks for angled bridges.",
   "plugin.bridge.invalid_structure": "Section does not match the selected structure.",
   "plugin.bridge.invalid_spacing": "Spacing must exceed flange width. Both flanges must fit under the deck.",
@@ -109,7 +111,7 @@
   "plugin.bridge.confirm": "Permanently delete this bridge?",
   "plugin.bridge.remove": "Confirm deletion",
   "plugin.bridge.cancel": "Cancel",
-  "plugin.bridge.slab_hint": "Selecting a preset resets dimensions and materials. Name, path and top elevation are retained. Apply to commit.",
+  "plugin.bridge.slab_hint": "Switching type keeps the deck. Reset replaces section dimensions and materials. Apply to commit.",
   "plugin.bridge.slab": "Apply slab preset",
   "plugin.bridge.elevation": "Deck Y",
   "plugin.bridge.spans": "Equal spans",

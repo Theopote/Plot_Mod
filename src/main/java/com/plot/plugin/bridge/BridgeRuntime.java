@@ -19,6 +19,14 @@ final class BridgeRuntime {
     private BridgeBuild build;
     private boolean confirming;
     private String issue;
+    private int girders;
+
+    static int countGirders(BridgePlacementPlan plan, Design design) {
+        double boundary = design.elevation() - design.section().thickness();
+        return (int) plan.writes().stream().filter(w -> w.y() < boundary).count();
+    }
+
+    int girderCount() { return count() == 0 ? 0 : girders; }
 
     BridgeRuntime(PluginContext context, BridgeSession session) {
         ctx = context;
@@ -81,13 +89,21 @@ final class BridgeRuntime {
         var projection = ctx.coordinates().captureProjection();
         if (projection == null || !projection.isValid()) return;
         var outline = SlabPlanner.outline(d);
-        var points = new Vec2d[4];
-        for (int i = 0; i < 4; i++) {
-            points[i] = camera.worldToScreen(projection.toCanvas(new Vec2d(outline[i].x(), outline[i].z())));
-        }
-        for (int i = 0; i < 4; i++) {
-            Vec2d a = points[i], b = points[(i + 1) % 4];
-            draw.addLine((float) a.x, (float) a.y, (float) b.x, (float) b.y, 0xffb9d594, 2f);
+        java.util.function.BiConsumer<SlabPlanner.Point[], Integer> contour = (polygon, color) -> {
+            var points = new Vec2d[4];
+            for (int i = 0; i < 4; i++)
+                points[i] = camera.worldToScreen(projection.toCanvas(new Vec2d(polygon[i].x(), polygon[i].z())));
+            for (int i = 0; i < 4; i++) {
+                Vec2d a = points[i], b = points[(i + 1) % 4];
+                draw.addLine((float) a.x, (float) a.y, (float) b.x, (float) b.y, color, 2f);
+            }
+        };
+        contour.accept(outline, 0xffb9d594);
+        var section = d.section();
+        for (var band : BridgePlanner.bands(section, BridgePlanner.cardinal(d.alignment()))) {
+            if (band.role() == Role.MAIN_GIRDER && band.depth() == section.thickness())
+                contour.accept(SlabPlanner.strip(outline, section.width(), band.start(), band.start() + band.width()),
+                    0xffd59e74);
         }
         Alignment line = d.alignment();
         Vec2d a = camera.worldToScreen(projection.toCanvas(new Vec2d(line.x1(), line.z1())));
@@ -110,6 +126,7 @@ final class BridgeRuntime {
             var key = site.key(session, d);
             var plan = layout.finish(key, token, site);
             preview.publish(plan, site.key(session, d));
+            girders = countGirders(plan, d);
             build = null;
         } catch (RuntimeException failure) {
             if (preview != null) preview.clear();
