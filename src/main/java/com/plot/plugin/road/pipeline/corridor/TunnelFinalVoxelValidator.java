@@ -652,14 +652,29 @@ public final class TunnelFinalVoxelValidator {
             var liningOwners = result.expectedTunnelLiningOwners != null
                 ? result.expectedTunnelLiningOwners.get(pos) : null;
             Integer floorY = findOwnerFloorY(result, pos, liningOwners);
+            String nearbySurf = describeNearbyStructuralSurface(result, pos);
             samples.add("lining@" + pos.getX() + "," + pos.getY() + "," + pos.getZ()
                 + " layer=" + layer
                 + " block=" + (record != null ? record.newBlockId : "null")
                 + (purpose != null ? " purpose=" + purpose : "")
                 + (liningOwners != null && !liningOwners.isEmpty() ? " own=" + shortIds(liningOwners) : "")
-                + (floorY != null ? " floorY=" + floorY : ""));
+                + (floorY != null ? " floorY=" + floorY : "")
+                + (nearbySurf != null ? " surf=" + nearbySurf : ""));
         }
         return samples;
+    }
+
+    private static String describeNearbyStructuralSurface(RoadGenerationResult result, BlockPos pos) {
+        if (result == null || result.expectedRoadSurfaces == null) {
+            return null;
+        }
+        for (int dy = -2; dy <= 24; dy++) {
+            ExpectedRoadSurface s = result.expectedRoadSurfaces.get(pos.down(dy));
+            if (s != null && s.isStructuralSurface()) {
+                return (pos.getY() - dy) + "@" + shortId(s.roadId());
+            }
+        }
+        return null;
     }
 
     private static Integer findOwnerFloorY(

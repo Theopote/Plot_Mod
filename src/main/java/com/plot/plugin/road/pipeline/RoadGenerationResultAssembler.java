@@ -674,7 +674,7 @@ public final class RoadGenerationResultAssembler {
             }
             boolean lowerRoadHeadroom = false;
             if (isAir && purpose == com.plot.plugin.road.pipeline.corridor.ClearancePurpose.ROAD_HEADROOM) {
-                for (int dy = 0; dy <= 8 && !lowerRoadHeadroom; dy++) {
+                for (int dy = 0; dy <= 24 && !lowerRoadHeadroom; dy++) {
                     for (int dx = -6; dx <= 6 && !lowerRoadHeadroom; dx++) {
                         for (int dz = -6; dz <= 6; dz++) {
                             var below = aggregate.expectedRoadSurfaces.get(pos.add(dx, -dy, dz));
