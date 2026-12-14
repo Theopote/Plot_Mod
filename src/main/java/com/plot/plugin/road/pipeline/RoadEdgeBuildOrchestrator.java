@@ -122,20 +122,18 @@ public final class RoadEdgeBuildOrchestrator {
             DesignElevationSource designElevation = DesignElevationSource.forEdge(network, edge, segments);
             double pathLength = RoadGeometryUtils.calculatePathLength(pathPoints);
             Road road = network.getRoadForEdge(edge);
-            // Hard fails only for confirmed design authority (EDITED/FLAT). AUTO water/quality
-            // flags remain soft so bridge/tunnel heuristics can still place geometry.
+            // Hard fails only when confirmed design authority (EDITED/FLAT) violates hard endpoint
+            // locks/grade-separation constraints. Water clearance on EDITED/FLAT remains a diagnostic
+            // warning (waterConstraintFeasible=false on chart) rather than aborting edge construction.
             ResolvedProfileAuthority.Kind authorityKind =
                 ResolvedProfileAuthority.resolve(network, road).kind();
             boolean designAuthority = authorityKind == ResolvedProfileAuthority.Kind.EDITED
                 || authorityKind == ResolvedProfileAuthority.Kind.FLAT
                 || ResolvedProfileAuthority.isIllegalEditedClaim(network, road);
             pStart = RoadEdgeStageProfiler.record("04_profile_solve", pStart);
-            if (designAuthority && (!heightCalculation.manualEndpointConstraintFeasible()
-                    || !heightCalculation.waterConstraintFeasible())) {
-                String reason = !heightCalculation.manualEndpointConstraintFeasible()
-                    ? formatManualEndpointConflict(
-                        startNode, endNode, heightCalculation, networkNodeElevations)
-                    : "water elevation constraint conflict";
+            if (designAuthority && !heightCalculation.manualEndpointConstraintFeasible()) {
+                String reason = formatManualEndpointConflict(
+                    startNode, endNode, heightCalculation, networkNodeElevations);
                 return EdgeGenerationResult.failed(reason);
             }
             RoadTerrainStyle effectiveStyle = RoadTerrainStyle.effective(road, host.config());

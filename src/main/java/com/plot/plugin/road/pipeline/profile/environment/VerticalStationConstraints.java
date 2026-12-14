@@ -79,7 +79,7 @@ public final class VerticalStationConstraints {
                 sample.station(),
                 crossing.approachStartStation(),
                 crossing.crossingStartStation(),
-                crossing.entryBankTerrainY(),
+                Math.min(crossing.entryBankTerrainY(), crossingMinimum),
                 crossingMinimum);
             context = SurfaceContext.SHORE;
         } else if (crossing.isInExitZone(sample.station())) {
@@ -88,7 +88,7 @@ public final class VerticalStationConstraints {
                 crossing.crossingEndStation(),
                 crossing.exitEndStation(),
                 crossingMinimum,
-                crossing.exitBankTerrainY());
+                Math.min(crossing.exitBankTerrainY(), crossingMinimum));
             context = SurfaceContext.SHORE;
         }
         return new VerticalStationConstraint(
@@ -106,6 +106,9 @@ public final class VerticalStationConstraints {
         double crossingMinimum = crossingTargetMinimumElevation(crossing, settings);
         double rampedMinimum;
         if (crossing.isInApproachZone(sample.station())) {
+            if (crossing.entryBankTerrainY() >= crossingMinimum) {
+                return VerticalStationConstraint.land(preferred);
+            }
             rampedMinimum = rampMinimum(
                 sample.station(),
                 crossing.approachStartStation(),
@@ -113,6 +116,9 @@ public final class VerticalStationConstraints {
                 crossing.entryBankTerrainY(),
                 crossingMinimum);
         } else {
+            if (crossing.exitBankTerrainY() >= crossingMinimum) {
+                return VerticalStationConstraint.land(preferred);
+            }
             rampedMinimum = rampMinimum(
                 sample.station(),
                 crossing.crossingEndStation(),

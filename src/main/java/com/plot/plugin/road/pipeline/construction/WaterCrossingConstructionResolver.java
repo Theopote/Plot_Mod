@@ -44,6 +44,7 @@ public final class WaterCrossingConstructionResolver {
             double segmentEnd = station + segmentLengthWorld;
             types.set(i, resolveSegmentType(
                 types.get(i),
+                heightInfos.get(i),
                 crossings,
                 segmentStart,
                 segmentEnd,
@@ -148,12 +149,20 @@ public final class WaterCrossingConstructionResolver {
 
     private static RoadConstructionType resolveSegmentType(
             RoadConstructionType baseType,
+            SegmentHeightInfo heightInfo,
             List<WaterCrossing> crossings,
             double segmentStart,
             double segmentEnd,
             RoadSystemConfig config) {
         WaterCrossing selected = dominantCrossing(crossings, segmentStart, segmentEnd);
         if (selected == null) {
+            return baseType;
+        }
+        // 山体溪流/瀑布或水床以下已判定为隧道/明洞的路段，严禁被上方表层水体改写为露天桥梁或填方堤道
+        if (baseType != null
+                && (baseType.isTunnelFamily() || baseType.isRockShelter())
+                && heightInfo != null
+                && Math.max(heightInfo.targetStart, heightInfo.targetEnd) <= selected.waterSurfaceY()) {
             return baseType;
         }
         return switch (selected.strategy()) {

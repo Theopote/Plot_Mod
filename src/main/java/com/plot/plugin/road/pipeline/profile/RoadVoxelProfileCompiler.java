@@ -149,13 +149,10 @@ public final class RoadVoxelProfileCompiler {
         List<Double> buildElevations = summarizeBuildElevations(base, samples);
         RoadProfileChartData overlay = base.withBuildProfile(buildElevations, samples);
         boolean feasible = base.manualEndpointConstraintFeasible()
-            && base.waterConstraintFeasible()
             && lockViolations == 0;
         String failure = null;
         if (!base.manualEndpointConstraintFeasible()) {
             failure = "endpoint constraints infeasible";
-        } else if (!base.waterConstraintFeasible()) {
-            failure = "water constraints infeasible";
         } else if (lockViolations > 0) {
             failure = "hard elevation locks violated after smoothing";
         }

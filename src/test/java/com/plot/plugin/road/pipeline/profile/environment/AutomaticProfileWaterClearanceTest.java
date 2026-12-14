@@ -94,6 +94,32 @@ class AutomaticProfileWaterClearanceTest {
         }
     }
 
+    @Test
+    void highMountainCliffBanksAndDeepSubBedTunnelAreWaterFeasible() {
+        RoadSystemConfig config = new RoadSystemConfig("test");
+        ProfileSolveSupport support = ProfileSolveSupport.fromConfig(config, ignored -> 1.0);
+        List<PathSegment> segments = sampledSegments(100.0, 5.0);
+        RoadVerticalAlignment alignment = new RoadVerticalAlignment(List.of(
+            PointOfVerticalIntersection.of(0.0, 96.0),
+            PointOfVerticalIntersection.of(100.0, 96.0)));
+
+        // 1) High cliff bank (landY=125) flanking a low river (waterY=62): road at Y=96 clears water by 34 blocks
+        TerrainSampler cliffRiver = riverTerrain(125, 55, 62, 40.0, 60.0);
+        ProfileSolveResult overRiver = VerticalAlignmentProfileSolver.solveForEdge(
+            alignment, 0.0, 100.0, segments, cliffRiver, 2.5, null, null,
+            support, config, RoadVerticalMode.MANUAL_PROFILE, TerrainFollowPreset.STANDARD);
+        assertTrue(overRiver.waterConstraintFeasible(),
+            "high bank above low river must not fail water clearance");
+
+        // 2) Deep mountain tunnel (Y=96) under an alpine pond/stream (bedY=113, waterY=115)
+        TerrainSampler alpineStreamAboveTunnel = riverTerrain(120, 113, 115, 45.0, 55.0);
+        ProfileSolveResult underStream = VerticalAlignmentProfileSolver.solveForEdge(
+            alignment, 0.0, 100.0, segments, alpineStreamAboveTunnel, 2.5, null, null,
+            support, config, RoadVerticalMode.MANUAL_PROFILE, TerrainFollowPreset.STANDARD);
+        assertTrue(underStream.waterConstraintFeasible(),
+            "deep underground rock tunnel beneath alpine stream bed must stay water-feasible");
+    }
+
     private static Scenario riverScenario(
             double pathLengthMeters,
             double riverStartX,

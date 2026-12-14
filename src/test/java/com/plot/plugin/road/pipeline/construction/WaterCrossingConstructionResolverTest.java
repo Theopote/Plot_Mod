@@ -246,6 +246,38 @@ class WaterCrossingConstructionResolverTest {
         assertEquals(12.0, spacing, 1e-6);
     }
 
+    @Test
+    void undergroundMountainTunnelDirectlyBeneathAlpineStreamIsNotReclassifiedToBridgeOrFill() {
+        ConstructionDetection base = new ConstructionDetection(
+            List.of(),
+            List.of(),
+            List.of(RoadConstructionType.TUNNEL, RoadConstructionType.TUNNEL),
+            List.of(15.0, 15.0),
+            List.of(),
+            java.util.Set.of());
+        WaterCrossing alpineStream = new WaterCrossing(
+            0.0, 10.0, 20.0, 30.0,
+            11.0, 19.0, 10.0, 2.0, 2.0,
+            120, 120, 115, WaterCrossingStrategy.BRIDGE);
+        List<SegmentHeightInfo> heightInfos = List.of(
+            heightInfo(0.0, 15.0, 120, 113, null, 115, 96, 96),
+            heightInfo(15.0, 30.0, 113, 120, 115, null, 96, 96));
+
+        ConstructionDetection resolved = WaterCrossingConstructionResolver.apply(
+            base,
+            List.of(alpineStream),
+            heightInfos,
+            1.0,
+            new RoadSystemConfig("test"),
+            null,
+            canvas -> new net.minecraft.util.math.BlockPos(0, 0, 0));
+
+        assertTrue(resolved.constructionTypes().get(0).isTunnelFamily(),
+            "sub-bed mountain tunnel must not be converted into BRIDGE");
+        assertTrue(resolved.constructionTypes().get(1).isTunnelFamily(),
+            "sub-bed mountain tunnel must not be converted into BRIDGE");
+    }
+
     private static ConstructionDetection detection(List<RoadConstructionType> types) {
         List<Double> distances = types.stream().map(type -> 3.0).toList();
         return new ConstructionDetection(List.of(), List.of(), types, distances, List.of());

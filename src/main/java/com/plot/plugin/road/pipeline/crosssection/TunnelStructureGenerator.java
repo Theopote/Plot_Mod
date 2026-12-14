@@ -985,6 +985,9 @@ public final class TunnelStructureGenerator {
             RoadConstructionType segmentType,
             List<WaterCrossing> profileWaterCrossings,
             double worldStation) {
+        if (segmentType != null && (segmentType.isTunnelFamily() || segmentType.isRockShelter())) {
+            return segmentType;
+        }
         if (WaterCrossingConstructionResolver.isCausewayFillStation(profileWaterCrossings, worldStation)) {
             return RoadConstructionType.FILL;
         }

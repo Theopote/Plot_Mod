@@ -60,9 +60,7 @@ public final class EnvironmentFeasibilityProjector {
         if (flattenPolicy == FlattenPolicy.AUTO_RAISE_UNIFORM && requiredMinimum > -Double.MAX_VALUE) {
             double candidateFlat = working.getFirst();
             if (candidateFlat + EPSILON < requiredMinimum) {
-                for (int i = 0; i < working.size(); i++) {
-                    working.set(i, requiredMinimum);
-                }
+                working.replaceAll(ignored -> requiredMinimum);
             }
         }
 
@@ -208,10 +206,21 @@ public final class EnvironmentFeasibilityProjector {
             crossings,
             design,
             settings);
+        List<EnvironmentSample> samples = environment.samples();
         for (int i = 0; i < design.size() && i < constraints.size(); i++) {
             Double minimum = constraints.get(i).minimumElevation();
             if (minimum == null) {
                 continue;
+            }
+            if (i < samples.size()) {
+                EnvironmentSample sample = samples.get(i);
+                if (!sample.hasExposedWater()) {
+                    continue;
+                }
+                // 山顶溪流/瀑布或河床下方深埋岩石隧道（实体岩层顶面高于设计路面至少 4 格）不与表层水体冲突
+                if (sample.terrainY() >= design.get(i) + 4.0 - EPSILON) {
+                    continue;
+                }
             }
             if (design.get(i) + EPSILON < minimum) {
                 if (flattenPolicy == FlattenPolicy.STRICT_MANUAL) {
