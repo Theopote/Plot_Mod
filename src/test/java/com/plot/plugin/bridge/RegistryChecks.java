@@ -7,7 +7,7 @@ public final class RegistryChecks {
     public static void main(String[] args) {
         net.minecraft.SharedConstants.createGameVersion();
         net.minecraft.Bootstrap.initialize();
-        for (String id : new String[]{"smooth_stone", "stone_bricks", "red_concrete", "oak_log[axis=x]", "oak_planks"}) {
+        for (String id : new String[]{"smooth_stone", "stone_bricks", "gray_concrete", "red_concrete", "oak_log[axis=x]", "oak_planks"}) {
             var state = BridgeSite.parse("minecraft:" + id);
             if (!BridgeSite.stable(state, null, BlockPos.ORIGIN)
                     || !BridgeSite.describe(state).equals("minecraft:" + id)) throw new AssertionError(id);

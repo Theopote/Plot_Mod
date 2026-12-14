@@ -105,9 +105,10 @@ final class BridgeRuntime {
         try {
             if (preview == null || !sameProject()) throw new IllegalArgumentException("world");
             var token = preview.begin();
+            var layout = BridgePlanner.prepare(d);
             site.ready();
             var key = site.key(session, d);
-            var plan = SlabPlanner.plan(d, key, token, site);
+            var plan = layout.finish(key, token, site);
             preview.publish(plan, site.key(session, d));
             build = null;
         } catch (RuntimeException failure) {
@@ -118,7 +119,7 @@ final class BridgeRuntime {
 
     static String diagnostic(RuntimeException e) {
         return switch (String.valueOf(e.getMessage())) {
-            case "review_writes", "journal_error", "bounds", "world", "projection", "chunk", "busy", "permission", "material", "protected",
+            case "separation", "review_writes", "journal_error", "bounds", "world", "projection", "chunk", "busy", "permission", "material", "protected",
                  "single", "path_required", "integer", "expired", "budget", "pick_line", "changed" -> e.getMessage();
             default -> "runtime_error";
         };

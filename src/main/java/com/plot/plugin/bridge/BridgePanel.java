@@ -9,6 +9,8 @@ import com.plot.core.context.PluginContext;
 import java.util.EnumMap;
 import java.util.Locale;
 import imgui.type.ImString;
+import imgui.type.ImInt;
+import imgui.type.ImBoolean;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
@@ -25,6 +27,10 @@ public final class BridgePanel {
     private final ImString name = new ImString(BridgeProject.NAME_BYTES + 1);
     private final ImString[] coords = fields(4);
     private final ImString[] dimensions = fields(4);
+    private Structure structure;
+    private final ImInt height = new ImInt(), boxWidth = new ImInt(), wall = new ImInt();
+    private final ImInt spacing = new ImInt(), web = new ImInt(), flange = new ImInt();
+    private final ImBoolean hollow = new ImBoolean();
     private boolean deleting;
     private boolean dirty;
     private String error;
@@ -85,12 +91,7 @@ public final class BridgePanel {
         deleting = dirty = false;
         error = null;
         if (d == null) return;
-        for (Role role : Role.values()) {
-            String value = d.section().materials().get(role);
-            ImString field = new ImString(Math.max(512, value.length() + 1));
-            field.set(value);
-            materials.put(role, field);
-        }
+        loadSection(d.section());
         name.set(d.name());
         Alignment a = d.alignment();
         coords[0].set(a == null ? "" : Double.toString(a.x1()));
@@ -98,9 +99,31 @@ public final class BridgePanel {
         coords[2].set(a == null ? "" : Double.toString(a.x2()));
         coords[3].set(a == null ? "" : Double.toString(a.z2()));
         dimensions[0].set(Double.toString(d.elevation()));
-        dimensions[1].set(Integer.toString(d.section().spanCount()));
-        dimensions[2].set(Double.toString(d.section().width()));
-        dimensions[3].set(Double.toString(d.section().thickness()));
+    }
+
+    private void loadSection(Section s) {
+        structure = s.structure();
+        materials.clear();
+        for (Role role : structure.roles()) {
+            String value = s.materials().get(role);
+            ImString field = new ImString(Math.max(512, value.length() + 1));
+            field.set(value);
+            materials.put(role, field);
+        }
+        dimensions[1].set(Integer.toString(s.spanCount()));
+        dimensions[2].set(Double.toString(s.width()));
+        dimensions[3].set(Double.toString(s.thickness()));
+        height.set(s.girderHeight());
+        if (s.box() != null) {
+            boxWidth.set(s.box().width());
+            hollow.set(s.box().hollow());
+            wall.set(s.box().hollow() ? s.box().wall() : 1);
+        }
+        if (s.twin() != null) {
+            spacing.set(s.twin().spacing());
+            web.set(s.twin().web());
+            flange.set(s.twin().flange());
+        }
     }
 
     public void render() {
@@ -191,33 +214,111 @@ public final class BridgePanel {
         }
     }
 
+    private void integer(String key, ImInt value) {
+        ImGui.setNextItemWidth(Math.max(78, ImGui.getContentRegionAvailX() * .46f));
+        dirty |= ImGui.inputInt(tr(key), value, 1, 5);
+    }
+
+    // Keep legacy decimal values editable without rounding them on selection.
+    private void dimension(String key, int index) {
+        ImString field = dimensions[index];
+        try {
+            double v = number(field);
+            if (v == (int) v) {
+                ImInt input = new ImInt((int) v);
+                ImGui.setNextItemWidth(Math.max(78, ImGui.getContentRegionAvailX() * .46f));
+                if (ImGui.inputInt(tr(key), input, 1, 5)) {
+                    field.set(Integer.toString(input.get()));
+                    dirty = true;
+                }
+                return;
+            }
+        } catch (NumberFormatException incomplete) {
+            // Continue editing the original text.
+        }
+        dirty |= ImGui.inputText(tr(key), field);
+    }
+
+    private void heading(String key, int color) {
+        float x = ImGui.getCursorScreenPosX(), y = ImGui.getCursorScreenPosY();
+        ImGui.getWindowDrawList().addRectFilled(x, y, x + ImGui.getContentRegionAvailX(),
+            y + ImGui.getTextLineHeight(), color);
+        ImGui.textUnformatted("  " + tr(key));
+    }
+
     private void design() {
         if (!hasDesign()) return;
-        length();
+        if (ImGui.beginCombo(tr("structure"), tr(structure.name()))) {
+            for (String id : java.util.List.of(BridgeProject.SLAB, BridgeProject.BOX, BridgeProject.TWIN)) {
+                Section preset = BridgeProject.PRESETS.get(id);
+                if (ImGui.selectable(tr(preset.structure().name()), structure == preset.structure())) {
+                    selectionToken++;
+                    loadSection(preset);
+                    dirty = true;
+                    error = null;
+                }
+            }
+            ImGui.endCombo();
+        }
         ImGui.textWrapped(tr("slab_hint"));
-        if (!dirty && ImGui.button(tr("slab"))) edit(selected::applySlab);
-        String[] labels = {"elevation", "spans", "width", "thickness"};
-        for (int i = 0; i < dimensions.length; i++) dirty |= ImGui.inputText(tr(labels[i]), dimensions[i]);
+        heading("deck_group", 0x604c795c);
+        dimension("width", 2);
+        dimension("thickness", 3);
+        dimension("elevation", 0);
+        if (structure != Structure.BEAM_SLAB) {
+            heading("MAIN_GIRDER", 0x607a5845);
+            integer("girder_height", height);
+            if (structure == Structure.BEAM_BOX) {
+                integer("box_width", boxWidth);
+                dirty |= ImGui.checkbox(tr("hollow"), hollow);
+                if (hollow.get()) integer("wall", wall);
+            } else {
+                integer("spacing", spacing);
+                integer("web", web);
+                integer("flange", flange);
+            }
+        }
         Design view = draftView();
-        if (view == null) return;
-        ImGui.textWrapped(tr("rules"));
-        if (view.section().spanCount() != 1) ImGui.textWrapped(tr("single"));
-        float w = Math.max(10f, ImGui.getContentRegionAvailX() - 12);
-        float scale = (float) Math.min(w / view.section().width(), 68 / view.section().thickness());
-        float x = ImGui.getCursorScreenPosX() + 4, y = ImGui.getCursorScreenPosY() + 6;
-        float end = x + (float) view.section().width() * scale;
-        float bottom = y + (float) view.section().thickness() * scale;
+        if (view == null) {
+            try { edited(); }
+            catch (NumberFormatException invalid) { ImGui.textWrapped(tr("number_error")); }
+            catch (IllegalArgumentException invalid) { ImGui.textWrapped(tr("invalid_" + invalid.getMessage())); }
+            catch (ArithmeticException invalid) { ImGui.textWrapped(tr("invalid_revision")); }
+            return;
+        }
+        Section s = view.section();
+        if (s.spanCount() != 1) ImGui.textWrapped(tr("single"));
+        float available = Math.max(10, ImGui.getContentRegionAvailX() - 8);
+        double depth = s.thickness() + s.girderHeight();
+        float scale = (float) Math.min(available / s.width(), 108 / depth);
+        float x = ImGui.getCursorScreenPosX() + (available - (float) s.width() * scale) / 2 + 4;
+        float y = ImGui.getCursorScreenPosY() + 6;
         var draw = ImGui.getWindowDrawList();
-        draw.addRectFilled(x, y, end, bottom, 0xff786453);
-        draw.addRectFilled(x, y, end, Math.min(bottom, y + scale), 0xffa3b79b);
-        ImGui.dummy(w, bottom - y + 12);
-        ImGui.textUnformatted(String.format(Locale.ROOT, "W %.2f   T %.2f   Y %.2f",
-            view.section().width(), view.section().thickness(), view.elevation()));
+        for (var band : BridgePlanner.bands(s, BridgePlanner.cardinal(view.alignment()))) {
+            int color = switch (band.role()) {
+                case DECK_SURFACE -> 0xffa3b79b;
+                case DECK_BODY -> 0xffb5a290;
+                case MAIN_GIRDER -> 0xff987653;
+            };
+            float left = x + (float) band.start() * scale, top = y + (float) band.depth() * scale;
+            float right = left + (float) band.width() * scale, bottom = top + (float) band.height() * scale;
+            draw.addRectFilled(left, top, right, bottom, color);
+            // Draw cell boundaries only when individual blocks are legible.
+            if (scale >= 6) {
+                for (int i = 1; i < band.width(); i++)
+                    draw.addLine(left + i * scale, top, left + i * scale, bottom, 0x50383026, 1);
+                for (int i = 1; i < band.height(); i++)
+                    draw.addLine(left, top + i * scale, right, top + i * scale, 0x50383026, 1);
+            }
+        }
+        ImGui.dummy(available, (float) depth * scale + 12);
+        ImGui.textUnformatted(tr("total_depth") + " " + depth);
+        ImGui.textWrapped(tr("rules"));
     }
 
     private void components() {
         if (!hasDesign()) return;
-        for (Role role : Role.values()) {
+        for (Role role : structure.roles()) {
             ImGui.pushID(role.name());
             try {
                 ImGui.textColored(0xffb9d594, tr(role.name()));
@@ -255,7 +356,7 @@ public final class BridgePanel {
     private void generate() {
         if (!hasDesign()) return;
         Section section = selected.section();
-        ImGui.textColored(0xffb9d594, tr("slab_summary"));
+        ImGui.textColored(0xffb9d594, tr(section.structure().name()));
         length();
         ImGui.textUnformatted(String.format(Locale.ROOT, "Y %.2f   W %.2f   T %.2f",
             selected.elevation(), section.width(), section.thickness()));
@@ -306,10 +407,14 @@ public final class BridgePanel {
         boolean blank = java.util.Arrays.stream(coords).allMatch(v -> v.get().isBlank());
         Alignment a = blank ? null : new Alignment(Space.WORLD_XZ,
             number(coords[0]), number(coords[1]), number(coords[2]), number(coords[3]));
-        Section section = new Section(selected.section().structure(), Integer.parseInt(dimensions[1].get().strip()),
-            number(dimensions[2]), number(dimensions[3]), java.util.Map.of(
-                Role.DECK_SURFACE, materials.get(Role.DECK_SURFACE).get().strip(),
-                Role.DECK_BODY, materials.get(Role.DECK_BODY).get().strip()));
+        var palette = new EnumMap<Role, String>(Role.class);
+        for (Role role : structure.roles()) palette.put(role, materials.get(role).get().strip());
+        Box box = structure == Structure.BEAM_BOX
+            ? new Box(boxWidth.get(), height.get(), hollow.get(), hollow.get() ? wall.get() : 0) : null;
+        Twin twin = structure == Structure.BEAM_TWIN_GIRDER
+            ? new Twin(spacing.get(), web.get(), flange.get(), height.get()) : null;
+        Section section = new Section(structure, Integer.parseInt(dimensions[1].get().strip()),
+            number(dimensions[2]), number(dimensions[3]), palette, box, twin);
         return selected.edit(name.get().strip(), a, number(dimensions[0]), section);
     }
 

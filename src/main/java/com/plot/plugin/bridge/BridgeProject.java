@@ -54,8 +54,34 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
     public static final int NAME_BYTES = 511;
 
     public enum Space { WORLD_XZ }
-    public enum Structure { BEAM_SLAB }
-    public enum Role { DECK_SURFACE, DECK_BODY }
+    public enum Role { DECK_SURFACE, DECK_BODY, MAIN_GIRDER }
+
+    public enum Structure {
+        BEAM_SLAB, BEAM_BOX, BEAM_TWIN_GIRDER;
+
+        public List<Role> roles() {
+            return this == BEAM_SLAB ? List.of(Role.DECK_SURFACE, Role.DECK_BODY)
+                : List.of(Role.DECK_SURFACE, Role.DECK_BODY, Role.MAIN_GIRDER);
+        }
+    }
+
+    public record Box(int width, int height, boolean hollow, int wall) {
+        public Box {
+            if (width < 1 || width > MAX_WIDTH) throw new IllegalArgumentException("box_width");
+            if (height < 1 || height > MAX_THICKNESS) throw new IllegalArgumentException("girder_height");
+            if (hollow ? wall < 1 || 2L * wall >= Math.min(width, height) : wall != 0)
+                throw new IllegalArgumentException("wall");
+        }
+    }
+
+    public record Twin(int spacing, int web, int flange, int height) {
+        public Twin {
+            if (height < 3 || height > MAX_THICKNESS) throw new IllegalArgumentException("twin_height");
+            if (web < 1 || flange > MAX_WIDTH || flange <= web || (flange - web) % 2 != 0)
+                throw new IllegalArgumentException("flange");
+            if (spacing <= flange || spacing > MAX_WIDTH) throw new IllegalArgumentException("spacing");
+        }
+    }
 
     public record Alignment(Space space, double x1, double z1, double x2, double z2) {
         public Alignment {
@@ -95,14 +121,29 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
     }
 
     public record Section(Structure structure, int spanCount, double bandWidth, double thickness,
-                          Map<Role, String> materials) {
+                          Map<Role, String> materials, Box box, Twin twin) {
+        public Section(Structure structure, int spanCount, double bandWidth, double thickness, Map<Role, String> materials) {
+            this(structure, spanCount, bandWidth, thickness, materials, null, null);
+        }
+
         public Section {
             if (structure == null) throw new IllegalArgumentException("structure");
             if (spanCount < 1 || spanCount > MAX_SPANS) throw new IllegalArgumentException("spans");
             if (!Double.isFinite(bandWidth) || bandWidth <= 0 || bandWidth > MAX_WIDTH) throw new IllegalArgumentException("width");
             if (!Double.isFinite(thickness) || thickness <= 0 || thickness > MAX_THICKNESS) throw new IllegalArgumentException("thickness");
             materials = Map.copyOf(materials);
-            for (Role role : Role.values()) checkState(materials.get(role));
+            if ((structure == Structure.BEAM_BOX) != (box != null)
+                    || (structure == Structure.BEAM_TWIN_GIRDER) != (twin != null))
+                throw new IllegalArgumentException("structure");
+            if (box != null && box.width() + 2 > bandWidth) throw new IllegalArgumentException("box_width");
+            if (twin != null && twin.spacing() + twin.flange() > bandWidth)
+                throw new IllegalArgumentException("spacing");
+            if (materials.size() != structure.roles().size()) throw new IllegalArgumentException("material");
+            for (Role role : structure.roles()) checkState(materials.get(role));
+        }
+
+        public int girderHeight() {
+            return box != null ? box.height() : twin != null ? twin.height() : 0;
         }
 
         public double width() {
@@ -125,9 +166,16 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
     }
 
     public static final String SLAB = "bridge.beam.slab_v1";
-    public static final Map<String, Section> PRESETS = registry(new Preset(SLAB,
-        new Section(Structure.BEAM_SLAB, 1, 7, 2, Map.of(
-            Role.DECK_SURFACE, "minecraft:smooth_stone", Role.DECK_BODY, "minecraft:stone_bricks"))));
+    public static final String BOX = "bridge.beam.box_girder_v1";
+    public static final String TWIN = "bridge.beam.twin_girder_v1";
+    private static final Map<Role, String> BEAM_MATERIALS = Map.of(
+        Role.DECK_SURFACE, "minecraft:smooth_stone", Role.DECK_BODY, "minecraft:stone_bricks",
+        Role.MAIN_GIRDER, "minecraft:gray_concrete");
+    public static final Map<String, Section> PRESETS = registry(
+        new Preset(SLAB, new Section(Structure.BEAM_SLAB, 1, 7, 2, Map.of(
+            Role.DECK_SURFACE, "minecraft:smooth_stone", Role.DECK_BODY, "minecraft:stone_bricks"))),
+        new Preset(BOX, new Section(Structure.BEAM_BOX, 1, 11, 2, BEAM_MATERIALS, new Box(7, 4, true, 1), null)),
+        new Preset(TWIN, new Section(Structure.BEAM_TWIN_GIRDER, 1, 11, 2, BEAM_MATERIALS, null, new Twin(6, 1, 3, 4))));
 
     public enum Diagnostic {
         PATH_REQUIRED(true), MATERIAL_UNVERIFIED(false);
@@ -148,7 +196,7 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
             Objects.requireNonNull(id);
             Objects.requireNonNull(section);
             if (alignment != null && Math.ceil(alignment.length()) * Math.ceil(section.width())
-                    * Math.ceil(section.thickness()) > MAX_VOLUME) throw new IllegalArgumentException("budget");
+                    * (Math.ceil(section.thickness()) + section.girderHeight()) > MAX_VOLUME) throw new IllegalArgumentException("budget");
             if (revision < 1) throw new IllegalArgumentException("revision");
             if (name == null || name.isBlank() || name.indexOf('\0') >= 0) throw new IllegalArgumentException("name");
             if (!Double.isFinite(elevation)) throw new IllegalArgumentException("elevation");
@@ -166,8 +214,14 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
             return new Design(id, Math.incrementExact(revision), title, path, y, parameters);
         }
 
+        public Design applyPreset(String preset) {
+            Section next = PRESETS.get(preset);
+            if (next == null) throw new IllegalArgumentException("preset");
+            return edit(name, alignment, elevation, next);
+        }
+
         public Design applySlab() {
-            return edit(name, alignment, elevation, PRESETS.get(SLAB));
+            return applyPreset(SLAB);
         }
 
         public List<Diagnostic> validate() {

@@ -71,13 +71,24 @@ public final class BridgeStore {
         }
     }
 
+    // Keep v1 slab sections byte-shape compatible, including explicit null draft alignments.
+    private static JsonElement encode(BridgeProject project) {
+        JsonElement tree = JSON.toJsonTree(project);
+        for (JsonElement design : tree.getAsJsonObject().getAsJsonArray("bridges")) {
+            JsonObject section = design.getAsJsonObject().getAsJsonObject("section");
+            if (section.get("box").isJsonNull()) section.remove("box");
+            if (section.get("twin").isJsonNull()) section.remove("twin");
+        }
+        return tree;
+    }
+
     private BridgeProject decode(String text) throws IOException {
         try (var reader = new JsonReader(new StringReader(text))) {
             reader.setStrictness(Strictness.STRICT);
             checkKeys(reader, 0);
             JsonElement tree = JSON.fromJson(text, JsonElement.class);
             BridgeProject result = JSON.fromJson(tree, BridgeProject.class);
-            if (result == null || !JSON.toJsonTree(result).equals(tree)) {
+            if (result == null || !encode(result).equals(tree)) {
                 throw new JsonParseException("invalid schema v1");
             }
             return result;
@@ -94,7 +105,7 @@ public final class BridgeStore {
 
     public void save(BridgeProject project) throws IOException {
         verifyUnchanged();
-        String content = JSON.toJson(Objects.requireNonNull(project));
+        String content = JSON.toJson(encode(Objects.requireNonNull(project)));
         Path temp = file.resolveSibling(file.getFileName() + AtomicFileWriter.TEMP_SUFFIX);
         if (!Files.notExists(temp)) throw new IOException("Existing staging file: " + temp);
         AtomicFileWriter.write(file, content, new AtomicFileWriter.Options(true, false, staged -> {

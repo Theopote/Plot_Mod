@@ -47,8 +47,8 @@ final class BridgeSite implements SlabPlanner.Site {
         if (connection == null || connection.isBlank()) throw new IllegalArgumentException("world");
         return new Key(session.identity().toString(), d.id(), d.revision(), connection, dim,
             connection + "/" + System.identityHashCode(w), projection().toString(),
-            "fixed-y/" + w.getBottomY() + "/" + w.getHeight(), SlabPlanner.palette(d, this).toString(),
-            "slab-1.1", "checked-full-cubes-v1");
+            "fixed-y/" + w.getBottomY() + "/" + w.getHeight(), BridgePlanner.materials(d, this).toString(),
+            BridgePlanner.algorithm(d.section()), "checked-full-cubes-v1");
     }
 
     boolean sameWorld(Key key) {
@@ -64,10 +64,11 @@ final class BridgeSite implements SlabPlanner.Site {
         BlockPos p = new BlockPos(x, bottom, z);
         if (bottom < w.getBottomY() || top > w.getBottomY() + w.getHeight()
                 || !w.getWorldBorder().contains(p)) throw new IllegalArgumentException("bounds");
-        if (!w.isChunkLoaded(x >> 4, z >> 4) || !context.projection().canPlaceAt(p))
+        if (!w.isChunkLoaded(x >> 4, z >> 4))
             throw new IllegalArgumentException("chunk");
         for (int y = bottom; y < top; y++) {
             BlockPos pos = new BlockPos(x, y, z);
+            if (!context.projection().canPlaceAt(pos)) throw new IllegalArgumentException("chunk");
             if (!restorable(w.getBlockState(pos), w, pos)) throw new IllegalArgumentException("protected");
         }
     }

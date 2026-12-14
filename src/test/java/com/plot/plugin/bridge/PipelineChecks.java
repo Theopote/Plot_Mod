@@ -14,12 +14,20 @@ final class PipelineChecks {
     private static final String OWNER = GhostBlockOwners.BRIDGE;
     private final GhostBlockManager ghosts = GhostBlockManager.createIsolatedForTest();
     private final BridgePreview preview = new BridgePreview(ghosts);
-    private final BridgeProject.Design d = design(-5, 1, 22, 15, 3, 2);
-    private final Key key = key(d);
-    private final BridgePlacementPlan plan = SlabPlanner.plan(d, key, preview.begin(), new Site());
+    private final BridgeProject.Design d;
+    private final Key key;
+    private final BridgePlacementPlan plan;
 
     PipelineChecks() {
+        this(design(-5, 1, 22, 15, 3, 2), new Site());
+    }
+
+    PipelineChecks(BridgeProject.Design design, SlabPlanner.Site site) {
+        d = design;
+        key = key(d);
+        plan = SlabPlanner.plan(d, key, preview.begin(), site);
         preview.publish(plan, key);
+        check(preview.require(key) == plan);
     }
 
     private Map<BlockPos, String> visible() {
@@ -47,6 +55,8 @@ final class PipelineChecks {
     void samePlan() {
         var snapshot = visible();
         check(snapshot.size() == plan.writes().size());
+        for (var w : plan.writes())
+            check(w.state().equals(snapshot.get(new BlockPos(w.x(), w.y(), w.z()))));
         var queue = new BlockPlacementScheduler();
         var world = new WorldFixture();
         queue.setBlockWriterForTest((pos, value) -> { world.blocks.put(pos, value); return true; });
