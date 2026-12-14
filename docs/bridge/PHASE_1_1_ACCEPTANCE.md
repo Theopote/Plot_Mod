@@ -1,5 +1,14 @@
 # Phase 1.1 验收记录
 
+## 2026-12-14 公共历史集成复核
+
+Phase 1.1.1 主体通过。验收方提供的 [GitHub Actions 49222946010](https://github.com/Theopote/Plot_Mod/actions/runs/49222946010) 对应 1b24e3f3c3d40102c691296417f94c4c97498796，Ubuntu Java 21、Windows Java 21、Road、Building 和独立服务器共 5/5 通过。本次环境无法直接读取运行页。此前本地 Wrapper 失败的记录仍是当时的实际结果。
+
+**Phase 1.1.2 等待独立验收。** 该工作区尚无对应 CI。离线运行新增 B133–B144 与原有检查通过，Gradle 在解析 Fabric 依赖时受阻，未执行 JUnit。客户端尚未完整验证。详见[公共异步历史集成报告](PHASE_1_1_2_HISTORY_INTEGRATION.md)。
+
+## 早期验收记录
+
+
 **Phase 1.1 部分通过。** 2026-12-14 验收方提供了基线 e7a7197337ec68c0fc68a9b3383f0238c7c6b428 的 [GitHub Actions 49216342648](https://github.com/Theopote/Plot_Mod/actions/runs/49216342648) 记录。Ubuntu Java 21、Windows Java 21、Road、Building、Dedicated-server smoke 共 5/5 通过。本次环境无法独立打开该链接。客户端验收仍不完整。
 
 该结果只覆盖上述基线。本地 Phase 1.1.1 的取消、历史与分类改动见 [施工安全专项](PHASE_1_1_1_CONSTRUCTION_SAFETY.md)，尚无对应 CI。以下保留 502b4a3ca 阶段的历史执行记录，B117 原先合计的两个异常现分为一个确定失败和一个待确认。

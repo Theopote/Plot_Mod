@@ -118,7 +118,7 @@ final class BridgeRuntime {
 
     static String diagnostic(RuntimeException e) {
         return switch (String.valueOf(e.getMessage())) {
-            case "bounds", "world", "projection", "chunk", "busy", "permission", "material", "protected",
+            case "review_writes", "journal_error", "bounds", "world", "projection", "chunk", "busy", "permission", "material", "protected",
                  "single", "path_required", "integer", "expired", "budget", "pick_line", "changed" -> e.getMessage();
             default -> "runtime_error";
         };
@@ -168,6 +168,7 @@ final class BridgeRuntime {
     }
 
     void start(BridgeBuild job, BridgePlacementPlan plan, java.util.UUID token) {
+        if (session != null) job.withJournal(session.recovery());
         job.startOwned(plan, token, ctx.commands());
         build = job;
     }

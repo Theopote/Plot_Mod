@@ -165,8 +165,10 @@ public final class BlockPlacementScheduler implements IBlockPlacementService {
         }
 
         if (!activeJob.hasNext() && activeJob.awaiting.isEmpty()) {
-            completeJob(activeJob, false);
-            activeJob = null;
+            PlacementJob completed = activeJob;
+            if (completed.guard != null) activeJob = null; // Allow a settled jump to enqueue its next step.
+            completeJob(completed, false);
+            if (completed.guard == null) activeJob = null;
         }
     }
 

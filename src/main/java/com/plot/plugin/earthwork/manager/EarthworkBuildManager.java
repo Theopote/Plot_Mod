@@ -140,7 +140,7 @@ public final class EarthworkBuildManager {
         if (!readiness.ready()) {
             return readiness.message();
         }
-        if (host.placement().isBusy() || buildInFlight.get()) {
+        if (host.placement().isBusy() || !host.commands().editsAllowed() || host.commands().isInTransaction() || buildInFlight.get()) {
             return PlotI18n.tr("plugin.earthwork.build_in_progress_wait");
         }
         return null;
@@ -174,14 +174,14 @@ public final class EarthworkBuildManager {
             records, host.projection(), host.placement());
         publishStatus(com.plot.plugin.earthwork.model.EarthworkStatusLevel.INFO,
             PlotI18n.tr("plugin.earthwork.build_in_progress", records.size()));
-        command.executeScheduled(() -> {
+        host.commands().schedulePlacement(command, command::executeScheduled, recordPlacement -> {
             try {
                 EarthworkGenerateCommand.ExecutionResult result = command.getLastExecutionResult();
                 BuildOutcome outcome = BuildOutcome.from(result);
                 lastExecutionSummary = BuildExecutionSummary.from(outcome, result);
                 // 仅当实际写入过方块时才入 Undo 栈，避免空失败命令污染历史
                 if (command.hasAppliedRecords()) {
-                    host.commands().pushExecuted(command);
+                    recordPlacement.run();
                 }
                 if (result != null && result.success() > 0) {
                     invalidateTerrainAfterBuild(project, builtRegionId);

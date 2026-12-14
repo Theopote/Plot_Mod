@@ -1,4 +1,13 @@
 {
+  "history.plot.reserved": "施工中，暂缓历史编辑。",
+  "history.plot.waiting": "正在等待世界回读。",
+  "history.plot.retry_undo": "撤销未完成，请核对世界后重试。",
+  "history.plot.retry_redo": "重做未完成，请核对世界后重试。",
+  "history.plot.jump_failed": "命令被拒绝，历史跳转已停止。",
+  "history.plot.recover": "重试中断的操作",
+  "history.plot.layer_busy": "历史操作未结算，暂缓图层编辑。",
+  "plugin.bridge.review_writes": "与待确认位置重叠，请先核对 projects/recovery 下的 JSON。客户端回读无法证明服务器写入归属。",
+  "plugin.bridge.journal_error": "恢复记录读写失败，请检查 projects/recovery 和游戏日志。",
   "plugin.bridge.pick": "读取画布选中直线",
   "plugin.bridge.pick_line": "请在画布中只选中一条直线。",
   "plugin.bridge.projection": "画布投影不可用，请检查世界和画布范围。",

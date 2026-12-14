@@ -605,7 +605,7 @@ public final class PowerLineActions {
             state.setProjectStatus(readiness.message(), ProjectStatusSeverity.ERROR);
             return;
         }
-        if (host.placement().isBusy()) {
+        if (host.placement().isBusy() || !host.commands().editsAllowed() || host.commands().isInTransaction()) {
             state.setProjectStatus(
                 PlotI18n.tr("plugin.powerline.build_in_progress_wait"),
                 ProjectStatusSeverity.WARNING);
@@ -618,10 +618,11 @@ public final class PowerLineActions {
         state.setProjectStatus(
             PlotI18n.tr("plugin.powerline.build_in_progress", records.size()),
             ProjectStatusSeverity.INFO);
-        command.executeScheduled(() -> PowerLineUiExecutor.runOnClientThread(() -> {
+        host.commands().schedulePlacement(command,
+            done -> command.executeScheduled(() -> PowerLineUiExecutor.runOnClientThread(done)), recordPlacement -> {
             PowerLineGenerateCommand.ExecutionResult result = command.getLastExecutionResult();
             if (command.hasAppliedRecords()) {
-                host.commands().pushExecuted(command);
+                recordPlacement.run();
             }
             if (result != null && result.isFullSuccess()) {
                 state.setProjectStatus(PlotI18n.tr("plugin.powerline.build_success", result.success()), ProjectStatusSeverity.SUCCESS);
@@ -637,7 +638,7 @@ public final class PowerLineActions {
                     result.total()), ProjectStatusSeverity.WARNING);
             }
             clearPreview();
-        }));
+        });
     }
 
     private boolean ensurePreviewReadyForBuild(PowerLineFootprint line) {

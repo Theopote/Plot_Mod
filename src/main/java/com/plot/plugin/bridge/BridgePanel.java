@@ -271,6 +271,7 @@ public final class BridgePanel {
         }
         if (task != null && task.result() != null) {
             var r = task.result();
+            if (task.journalFailed()) ImGui.textWrapped(tr("journal_error"));
             ImGui.textWrapped(tr(task.operation()) + " " + tr(r.cancelled() ? "stopped" : "finished"));
             counts(r.total(), r.sent(), r.success(), r.unchanged(), r.failed(), r.unconfirmedIndices().size());
             if (!r.unconfirmedIndices().isEmpty() || task.orphaned()) ImGui.textWrapped(tr("audit"));

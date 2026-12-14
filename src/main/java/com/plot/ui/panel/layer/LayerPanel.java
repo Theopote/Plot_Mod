@@ -262,6 +262,10 @@ public class LayerPanel implements UIComponent {
      */
     @Override
     public void render() {
+        if (!LayerEditHistory.editable()) {
+            ImGui.textWrapped(PlotI18n.tr("history.plot.layer_busy"));
+            return;
+        }
         // 获取当前主题颜色
         // 使用ImGui的颜色系统替代ThemeColors
         
@@ -332,6 +336,7 @@ public class LayerPanel implements UIComponent {
     }
 
     public void renderDeferredModals() {
+        if (!LayerEditHistory.editable()) return;
         if (warningPopupPending) {
             ImGui.openPopup("##layer_warning_dialog");
             warningPopupPending = false;

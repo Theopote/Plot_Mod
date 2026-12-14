@@ -2014,7 +2014,7 @@ public final class RoadPreviewManager {
             return;
         }
 
-        if (host.placement().isBusy()) {
+        if (host.placement().isBusy() || !host.commands().editsAllowed() || host.commands().isInTransaction()) {
             status.warning(PlotI18n.tr("plugin.road.build_in_progress_wait"));
             return;
         }
@@ -2034,11 +2034,11 @@ public final class RoadPreviewManager {
         GenerateRoadCommand command = new GenerateRoadCommand(records, host.projection(), host.placement());
         // 进度由工具栏「施工进度」条展示，不再刷顶栏「正在放置道路方块」。
         status.clear();
-        command.executeScheduled(() -> {
+        host.commands().schedulePlacement(command, command::executeScheduled, recordPlacement -> {
             GenerateRoadCommand.ExecutionResult result = command.getLastExecutionResult();
             if (result != null && result.cancelled()) {
                 if (command.hasAppliedRecords()) {
-                    host.commands().pushExecuted(command);
+                    recordPlacement.run();
                     status.warning(PlotI18n.tr(
                         "plugin.road.build_cancelled_undoable",
                         command.getAppliedRecordCount(),
@@ -2050,7 +2050,7 @@ public final class RoadPreviewManager {
                 return;
             }
             if (command.hasAppliedRecords()) {
-                host.commands().pushExecuted(command);
+                recordPlacement.run();
                 RoadCorridorTerrainPrefetch.notifyWorldTerrainChanged();
             }
             applyBuildResultStatus(result);

@@ -22,6 +22,16 @@ public final class LayerEditHistory {
     private LayerEditHistory() {
     }
 
+    public static boolean editable() {
+        return ApplicationContext.getInstance().getCommandService().editsAllowed();
+    }
+
+    // A color or line-style drag may have begun before a world operation took ownership.
+    private static void registerOrRestore(com.plot.core.command.Command edit) {
+        if (editable()) ApplicationContext.getInstance().getCommandService().pushExecuted(edit);
+        else edit.undo();
+    }
+
     public record ShapeStyleRecord(String shapeId, ShapeStyle style) {
     }
 
@@ -60,7 +70,7 @@ public final class LayerEditHistory {
         if (statesEqual(before, after)) {
             return;
         }
-        ApplicationContext.getInstance().getAppState().getCommandService().pushExecuted(
+        registerOrRestore(
                 new LayerColorEditCommand(layer.getId(), before, after));
     }
 
@@ -71,7 +81,7 @@ public final class LayerEditHistory {
         if (statesEqual(before, after)) {
             return;
         }
-        ApplicationContext.getInstance().getAppState().getCommandService().pushExecuted(
+        registerOrRestore(
                 new LayerLineStyleEditCommand(layer.getId(), before, after));
     }
 
@@ -79,7 +89,7 @@ public final class LayerEditHistory {
         if (layerId == null || property == null || valuesEqual(before, after)) {
             return;
         }
-        ApplicationContext.getInstance().getAppState().getCommandService().pushExecuted(
+        registerOrRestore(
                 new LayerPropertyEditCommand(layerId, property, before, after));
     }
 
@@ -90,7 +100,7 @@ public final class LayerEditHistory {
         if (before == null || after == null || before.sameStructureAs(after)) {
             return;
         }
-        ApplicationContext.getInstance().getAppState().getCommandService().pushExecuted(
+        registerOrRestore(
                 new LayerStructureEditCommand(before, after, operationKey));
     }
 

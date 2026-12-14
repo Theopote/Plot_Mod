@@ -7,16 +7,16 @@ import net.minecraft.util.math.BlockPos;
 import java.util.*;
 import static com.plot.plugin.bridge.SlabChecks.*;
 
-final class SafetyChecks implements BridgeBuild.Access {
-    private static final String AIR = "minecraft:air";
-    private final CommandService history = ApplicationContext.getInstance().getCommandService();
-    private final BlockPlacementScheduler queue = new BlockPlacementScheduler();
-    private final BridgePlacementPlan plan = plan(design(0, 0, 45, 0, 1, 1));
-    private final BlockPos first = BridgeBuild.writes(plan).getFirst().pos();
-    private final Map<BlockPos, String> world = new HashMap<>();
-    private final BridgeBuild build = new BridgeBuild(queue, this, plan.key(), "safety");
-    private boolean connected = true, project = true, fail, delay;
-    private int sends;
+class SafetyChecks implements BridgeBuild.Access {
+    static final String AIR = "minecraft:air";
+    final CommandService history = ApplicationContext.getInstance().getCommandService();
+    final BlockPlacementScheduler queue = new BlockPlacementScheduler();
+    final BridgePlacementPlan plan = plan(design(0, 0, 45, 0, 1, 1));
+    final BlockPos first = BridgeBuild.writes(plan).getFirst().pos();
+    final Map<BlockPos, String> world = new HashMap<>();
+    final BridgeBuild build = new BridgeBuild(queue, this, plan.key(), "safety");
+    boolean connected = true, project = true, fail, delay;
+    int sends;
 
     SafetyChecks() {
         history.clear();
@@ -33,8 +33,8 @@ final class SafetyChecks implements BridgeBuild.Access {
     }
     public String before(BlockPos pos) { return world.getOrDefault(pos, AIR); }
     public boolean observed(BlockPos pos, String state) { return connected && state.equals(before(pos)); }
-    private void start() { build.startOwned(plan, JOB, history); }
-    private void drain() {
+    void start() { build.startOwned(plan, JOB, history); }
+    void drain() {
         for (int i = 0; i < 120 && queue.isBusy(); i++) queue.tickForTest();
         check(!queue.isBusy() && !history.replayPending());
     }
@@ -194,7 +194,7 @@ final class SafetyChecks implements BridgeBuild.Access {
         check(history.size() == 0 && sends == 40 && build.result().unconfirmedIndices().size() == 40
             && build.result().failed() == 0 && build.result().unexecuted() == 5);
     }
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         new SafetyChecks().unchanged();
         new SafetyChecks().noHistory();
         new SafetyChecks().cancelAll();

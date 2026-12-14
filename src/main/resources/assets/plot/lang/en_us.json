@@ -1,4 +1,13 @@
 {
+  "history.plot.reserved": "Construction in progress. History edits paused.",
+  "history.plot.waiting": "Waiting for world readback.",
+  "history.plot.retry_undo": "Undo incomplete. Check the world before retrying.",
+  "history.plot.retry_redo": "Redo incomplete. Check the world before retrying.",
+  "history.plot.jump_failed": "History jump stopped. A command was rejected.",
+  "history.plot.recover": "Retry the interrupted step",
+  "history.plot.layer_busy": "Layer edits paused while history is busy.",
+  "plugin.bridge.review_writes": "Pending writes overlap. Check projects/recovery JSON before building. Client observations cannot prove server ownership.",
+  "plugin.bridge.journal_error": "Cannot read or save recovery records. Check projects/recovery and the game log.",
   "plugin.bridge.pick": "Use selected canvas line",
   "plugin.bridge.pick_line": "Select exactly one straight line on the canvas.",
   "plugin.bridge.projection": "Canvas projection is unavailable. Check the world and canvas bounds.",

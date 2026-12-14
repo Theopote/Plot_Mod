@@ -517,7 +517,7 @@ public final class BuildingActions {
             return;
         }
 
-        if (host.placement().isBusy()) {
+        if (host.placement().isBusy() || !host.commands().editsAllowed() || host.commands().isInTransaction()) {
             state.setProjectStatus(PlotI18n.tr("plugin.building.build_in_progress_wait"));
             return;
         }
@@ -532,20 +532,20 @@ public final class BuildingActions {
         } else {
             state.setProjectStatus(PlotI18n.tr("plugin.building.build_in_progress", records.size()));
         }
-        command.executeScheduled(() -> {
+        host.commands().schedulePlacement(command, command::executeScheduled, recordPlacement -> {
             BuildingGenerateCommand.ExecutionResult result = command.getLastExecutionResult();
             if (districtSnapshot != null && districtSnapshot.buildingsAttempted() > 1) {
                 state.setLastDistrictBuildReport(DistrictBuildReport.from(districtSnapshot, result));
             }
             if (result != null && result.cancelled()) {
                 if (result.success() > 0) {
-                    host.commands().pushExecuted(command);
+                    recordPlacement.run();
                 }
                 applyBuildResultStatus(result, districtSnapshot);
                 clearPreview();
                 return;
             }
-            host.commands().pushExecuted(command);
+            recordPlacement.run();
             applyBuildResultStatus(result, districtSnapshot);
             clearPreview();
         });

@@ -14,7 +14,14 @@ final class BridgeBuild implements CommandService.AsyncReplay {
     private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(BridgeBuild.class);
     private final Set<BlockPos> uncertainReplay = new HashSet<>();
     private String operation = "construction";
-    private boolean detached;
+    private BridgeRecovery journal;
+    private String planHash;
+    private boolean journalFailed;
+    boolean journalFailed() { return journalFailed; }
+    BridgeBuild withJournal(BridgeRecovery journal) {
+        this.journal = journal;
+        return this;
+    }
     private boolean orphaned;
     private CommandService owner;
     private long generation;
@@ -22,27 +29,29 @@ final class BridgeBuild implements CommandService.AsyncReplay {
     String operation() { return operation; }
     boolean ownedHere() { return current() && access.owns(key); }
     boolean orphaned() { return orphaned; }
-    void detach() { detached = true; cancel(); }
+    void detach() { cancel(); }
 
     private boolean current() {
         return owner == null || generation == owner.generation();
     }
 
     void startOwned(BridgePlacementPlan plan, UUID token, CommandService history) {
-        if (history.isInTransaction() || history.replayPending()) throw new IllegalStateException("busy");
+        if (total != 0) throw new IllegalStateException("expired");
+        history.reservePlacement(this);
         owner = history;
         generation = history.generation();
-        start(plan, token, ignored -> {
-            orphaned = detached || !access.owns(key) || !history.recordIndependent(this, generation);
-            if (orphaned) {
-                // Group the detached journal to avoid thousands of individual log calls per tick.
-                for (int i = 0; i < applied.size(); i += 40) {
-                    int end = Math.min(applied.size(), i + 40);
-                    LOG.warn("Bridge recovery DETACHED {} {} before={} target={}", operation, key,
-                        originals.subList(i, end), applied.subList(i, end));
+        try {
+            start(plan, token, ignored -> {
+                orphaned = !ownedHere() || !history.recordIndependent(this, generation);
+                if (orphaned) {
+                    for (int i = 0; i < applied.size(); i++)
+                        audit("DETACHED", applied.get(i), originals.get(i).blockId());
                 }
-            }
-        });
+            });
+        } catch (RuntimeException error) {
+            history.releasePlacement(this);
+            throw error;
+        }
     }
 
     private void audit(String status, BlockWrite write, String before) {
@@ -83,7 +92,9 @@ final class BridgeBuild implements CommandService.AsyncReplay {
 
     void start(BridgePlacementPlan plan, UUID token, Consumer<Command> history) {
         if (!plan.isUsableFor(key, token) || total != 0) throw new IllegalStateException("expired");
+        planHash = plan.writeHash();
         List<BlockWrite> request = writes(plan);
+        if (journal != null) journal.check(key, request);
         submit(request, null, done -> {
             List<BlockWrite> after = new ArrayList<>(), before = new ArrayList<>();
             for (int i : done.successfulWriteIndices()) {
@@ -134,7 +145,20 @@ final class BridgeBuild implements CommandService.AsyncReplay {
                     for (int i : done.successfulWriteIndices())
                         audit("DETACHED", request.get(i), done.capturedBaselinesAtWriteTime().get(i));
                 }
-                complete.accept(done);
+                boolean detached = !ownedHere();
+                if (journal != null) {
+                    try {
+                        journal.save(key, planHash, operation, request, done, detached);
+                    } catch (java.io.IOException | RuntimeException error) {
+                        journalFailed = true;
+                        LOG.error("Cannot persist bridge recovery for {}", key, error);
+                    }
+                }
+                try {
+                    complete.accept(done);
+                } finally {
+                    if (building && owner != null) owner.releasePlacement(this);
+                }
             });
         } catch (RuntimeException error) {
             running = false;
@@ -151,7 +175,7 @@ final class BridgeBuild implements CommandService.AsyncReplay {
         for (int i = 0; i < target.size(); i++) {
             BlockWrite write = target.get(i);
             if (write.blockId().equals(access.before(write.pos()))) {
-                uncertainReplay.remove(write.pos());
+                // Keep late positions protected until the whole replay is settled.
                 continue;
             }
             // Retry may observe a late result but must never resend a timed-out command.
@@ -162,9 +186,14 @@ final class BridgeBuild implements CommandService.AsyncReplay {
         operation = undo ? "undo_action" : "redo_action";
         if (remaining.isEmpty()) {
             result = new ExecutionResult(0, 0, target.size(), false, List.of(), List.of(), target.size(), List.of());
+            uncertainReplay.clear();
             settled.accept(true);
         } else {
-            submit(remaining, expected, done -> settled.accept(done.isFullSuccess() && current() && access.owns(key)));
+            submit(remaining, expected, done -> {
+                boolean success = done.isFullSuccess() && ownedHere();
+                if (success) uncertainReplay.clear();
+                settled.accept(success);
+            });
         }
     }
 

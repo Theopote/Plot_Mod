@@ -27,31 +27,117 @@ public final class CommandService {
         void replay(boolean undo, java.util.function.Consumer<Boolean> settled);
     }
 
-    private record Replay(AsyncReplay command) {}
+    private record Replay(AsyncReplay command, boolean undo) {}
     private Replay pending;
+    private Replay recovery;
+    private Command placement;
+    private Integer destination;
+    private boolean advancing;
+    private boolean jumpFailed;
     private long generation;
 
     public long generation() { return generation; }
     public boolean replayPending() { return pending != null; }
     public Command pendingCommand() { return pending == null ? null : pending.command(); }
+    public boolean recoveryRequired() { return recovery != null; }
+    public boolean editsAllowed() {
+        return pending == null && recovery == null && placement == null && destination == null;
+    }
 
-    /** An already executing world job cannot become a child of a later, unrelated transaction. */
-    public boolean recordIndependent(AsyncReplay command, long ownerGeneration) {
-        if (ownerGeneration != generation || pending != null) return false;
+    public String statusKey() {
+        if (placement != null) return "reserved";
+        if (pending != null) return "waiting";
+        if (recovery != null) return recovery.undo() ? "retry_undo" : "retry_redo";
+        return jumpFailed ? "jump_failed" : null;
+    }
+
+    public boolean retryRecovery() {
+        return recovery != null && (recovery.undo() ? undo() : redo());
+    }
+
+    // The command identity is the ticket. Empty transaction scopes may open, but cannot mutate history.
+    public void reservePlacement(Command command) {
+        if (!editsAllowed() || isInTransaction()) throw new IllegalStateException("busy");
+        placement = java.util.Objects.requireNonNull(command);
+    }
+
+    public void releasePlacement(Command command) {
+        if (placement == command) placement = null;
+    }
+
+    public boolean recordIndependent(Command command, long ownerGeneration) {
+        if (ownerGeneration != generation || placement != command) return false;
+        placement = null;
         recordExecutedCommand(command);
         return true;
     }
 
+    /** Legacy world builders retain their existing decision about whether to record a result. */
+    public void schedulePlacement(Command command, java.util.function.Consumer<Runnable> launch,
+                                  java.util.function.Consumer<Runnable> finish) {
+        reservePlacement(command);
+        long stamp = generation;
+        try {
+            launch.accept(() -> {
+                try {
+                    finish.accept(() -> {
+                        if (!recordIndependent(command, stamp))
+                            LOGGER.warn("Placement detached from original history: {}", command.getClass());
+                    });
+                } finally {
+                    releasePlacement(command);
+                }
+            });
+        } catch (RuntimeException failure) {
+            releasePlacement(command);
+            throw failure;
+        }
+    }
+
+    public boolean jumpTo(int target) {
+        if (!editsAllowed() || isInTransaction() || target < -1 || target >= commands.size()) return false;
+        destination = target;
+        jumpFailed = false;
+        advanceJump();
+        return !jumpFailed;
+    }
+
+    private void advanceJump() {
+        if (advancing || destination == null) return;
+        advancing = true;
+        try {
+            while (destination != null && pending == null) {
+                if (currentIndex == destination) {
+                    destination = null;
+                } else if (!(currentIndex > destination ? undo() : redo())) {
+                    destination = null;
+                    jumpFailed = true;
+                }
+            }
+        } finally {
+            advancing = false;
+        }
+    }
+
     private boolean beginReplay(AsyncReplay command, boolean undo) {
-        Replay ticket = new Replay(command);
+        Replay ticket = new Replay(command, undo);
         pending = ticket;
         try {
             command.replay(undo, success -> {
                 if (pending != ticket) return;
                 pending = null;
-                if (success) currentIndex += undo ? -1 : 1;
+                if (!success) {
+                    recovery = ticket;
+                    destination = null;
+                    jumpFailed = true;
+                    return;
+                }
+                recovery = null;
+                jumpFailed = false;
+                currentIndex += undo ? -1 : 1;
+                advanceJump();
             });
-            return true; // Accepted. Only settlement commits the cursor.
+            return true;
         } catch (RuntimeException failure) {
             if (pending == ticket) pending = null;
             LOGGER.warn("Replay rejected", failure);
@@ -82,7 +168,7 @@ public final class CommandService {
      * 执行命令并在成功后写入历史。
      */
     public boolean execute(Command command) {
-        if (pending != null || command instanceof AsyncReplay) return false;
+        if (!editsAllowed() || command instanceof AsyncReplay) return false;
         if (command == null) {
             return false;
         }
@@ -115,7 +201,7 @@ public final class CommandService {
      * 登记已在别处执行完毕的命令（例如异步方块落地）。
      */
     public void pushExecuted(Command command) {
-        if (pending != null) throw new IllegalStateException("History replay pending");
+        if (!editsAllowed()) throw new IllegalStateException("History busy");
         if (command instanceof AsyncReplay && activeTransaction != null)
             throw new IllegalStateException("Async replay cannot join a composite");
         if (command == null) {
@@ -178,7 +264,7 @@ public final class CommandService {
     }
 
     public boolean canUndo() {
-        return pending == null && currentIndex >= 0;
+        return placement == null && pending == null && (recovery == null || recovery.undo()) && currentIndex >= 0;
     }
 
     public Command peekUndoCommand() {
@@ -186,7 +272,7 @@ public final class CommandService {
     }
 
     public boolean canRedo() {
-        return pending == null && currentIndex < commands.size() - 1;
+        return placement == null && pending == null && (recovery == null || !recovery.undo()) && currentIndex < commands.size() - 1;
     }
 
     public List<Command> history() {
@@ -210,6 +296,10 @@ public final class CommandService {
 
     public void clear() {
         generation++;
+        placement = null;
+        recovery = null;
+        destination = null;
+        jumpFailed = false;
         pending = null;
         commands.clear();
         commandTimestamps.clear();
@@ -219,7 +309,7 @@ public final class CommandService {
     }
 
     public void beginTransaction() {
-        if (pending != null) throw new IllegalStateException("History replay pending");
+        if (pending != null || recovery != null || destination != null) throw new IllegalStateException("History busy");
         if (activeTransaction != null) {
             throw new IllegalStateException("命令事务已在进行中");
         }
@@ -267,6 +357,8 @@ public final class CommandService {
     }
 
     private void recordExecutedCommand(Command command) {
+        if (!editsAllowed()) throw new IllegalStateException("Protected history branch");
+        jumpFailed = false;
         discardRedoBranch();
         commands.add(command);
         commandTimestamps.add(new Date());

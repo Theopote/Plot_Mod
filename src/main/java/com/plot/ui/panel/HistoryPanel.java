@@ -3,10 +3,6 @@ package com.plot.ui.panel;
 import com.plot.core.command.Command;
 import com.plot.core.command.CommandService;
 import com.plot.utils.PlotI18n;
-import com.plot.core.context.ApplicationContext;
-import com.plot.infrastructure.event.EventBus;
-import com.plot.infrastructure.event.command.RedoEvent;
-import com.plot.infrastructure.event.command.UndoEvent;
 import com.plot.ui.component.UIComponent;
 import com.plot.ui.component.UIUtils;
 import com.plot.ui.theme.ThemeManager;
@@ -20,11 +16,9 @@ import java.util.List;
 public class HistoryPanel implements UIComponent {
     private static final int MAX_HISTORY_ITEMS = 30;
     private final CommandService commandService;
-    private final EventBus eventBus;
 
     public HistoryPanel(CommandService commandService) {
         this.commandService = commandService;
-        this.eventBus = ApplicationContext.getInstance().getEventBus();
     }
 
     @Override
@@ -55,6 +49,10 @@ public class HistoryPanel implements UIComponent {
             // 在 beginChild 内部设置内容边距，保持与标题边距一致
             ImGui.pushStyleVar(ImGuiStyleVar.WindowPadding, 4, 4);
             if (ImGui.beginChild("##history_list", 0, 200, true)) {
+                String status = commandService.statusKey();
+                if (status != null) ImGui.textWrapped(PlotI18n.tr("history.plot." + status));
+                if (commandService.recoveryRequired() && !commandService.replayPending()
+                        && ImGui.button(PlotI18n.tr("history.plot.recover"))) commandService.retryRecovery();
                 List<Command> history = commandService.history();
                 int currentIndex = commandService.getCurrentIndex();
                 
@@ -79,20 +77,9 @@ public class HistoryPanel implements UIComponent {
                         : new java.text.SimpleDateFormat("HH:mm:ss").format(recordedAt);
                     String label = String.format("%s (%s)##%d", PlotI18n.localizeStatus(cmd.getDescription()), timestamp, i);
                     
-                    if (ImGui.selectable(label, isCurrent)) {
-                        // 点击历史记录项时跳转到该状态
-                        int steps = i - currentIndex;
-                        if (steps > 0) {
-                            for (int j = 0; j < steps; j++) {
-                                eventBus.publish(new RedoEvent("HistoryPanel"));
-                            }
-                        } else if (steps < 0) {
-                            for (int j = 0; j < -steps; j++) {
-                                eventBus.publish(new UndoEvent("HistoryPanel"));
-                            }
-                        }
+                    if (ImGui.selectable(label, isCurrent) && commandService.editsAllowed()) {
+                        commandService.jumpTo(i);
                     }
-                    
                     if (isCurrent) {
                         ImGui.popStyleColor();
                     }

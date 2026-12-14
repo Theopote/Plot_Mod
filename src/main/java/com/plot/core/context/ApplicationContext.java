@@ -159,6 +159,7 @@ public final class ApplicationContext {
     }
 
     public void setCurrentProject(Project project) {
+        if (projectSession.getCurrentProject() != project) commandService.clear();
         projectSession.setCurrentProject(project);
         bumpStateVersion();
     }

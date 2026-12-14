@@ -38,6 +38,7 @@ public final class BridgeSession {
         return identity.equals(new Identity(projectId, filePath));
     }
 
+    BridgeRecovery recovery() { return new BridgeRecovery(directory.resolve("recovery")); }
     public Identity identity() { return identity; }
     public boolean temporary() { return identity.temporary(); }
     public BridgeProject project() { return project; }
