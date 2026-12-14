@@ -268,33 +268,47 @@ public final class RoadLampPlanner {
         RoadSolidLayer layer = supportLayer(section, side, placement.inset());
         if (layer == null) return null;
         int lateral = lateralOffset(section, side, placement.inset());
-        // 斜向/弯道上 1 格宽人行道或路肩单点采样易偏半格落到相邻层或路外；
-        // 按横向 ±0.5 格就近寻址真实基座列，不跨整格侵占外侧护栏或变宽过渡带。
+        // 斜向/弯道上 1 格宽人行道、路肩或隔离带单点采样易偏半格至 1 格落到相邻层或路外；
+        // 按横向 ±0.5/±1.0 格与主列四邻域就近寻址真实同层基座列（严格校验 layer 一致且高差 ≤1）。
         double[] lateralProbes = side == 0
-            ? new double[]{0.0}
-            : new double[]{0.0, -0.5, 0.5};
+            ? new double[]{0.0, -0.5, 0.5}
+            : new double[]{0.0, -0.5, 0.5, -1.0, 1.0};
         Vec2d planPoint = null;
         BlockPos column = null;
-        ColumnKey key = null;
         ExpectedRoadSurface foundation = null;
+        BlockPos primaryCol = null;
+        Vec2d primaryPlan = null;
         for (double delta : lateralProbes) {
             Vec2d probePlan = sample.center().add(sample.left().multiply((lateral + delta) * scale));
             BlockPos probeCol = host.canvasToBlockPos(probePlan);
-            var probeKey = new ColumnKey(probeCol.getX(), probeCol.getZ());
-            SurfaceCell surface = ctx.corridorPlan().surfaceMask().get(probeKey);
-            if (surface == null || Math.abs(surface.surfaceY() - sample.designY()) > 1) {
-                continue;
+            if (primaryCol == null) {
+                primaryCol = probeCol;
+                primaryPlan = probePlan;
             }
-            var pavement = new BlockPos(probeCol.getX(), surface.surfaceY(), probeCol.getZ());
-            var candidateFoundation = layer == RoadSolidLayer.MEDIAN
-                ? ctx.corridorPlan().medianTop(probeKey)
-                : ctx.result().expectedRoadSurfaces.get(pavement);
-            if (candidateFoundation != null && candidateFoundation.layer() == layer) {
+            var candidateFoundation = resolveFoundationAtColumn(ctx, probeCol, sample.designY(), layer);
+            if (candidateFoundation != null) {
                 planPoint = probePlan;
                 column = probeCol;
-                key = probeKey;
                 foundation = candidateFoundation;
                 break;
+            }
+        }
+        if (foundation == null && primaryCol != null) {
+            int[][] cardinalOffsets = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+            for (int[] offset : cardinalOffsets) {
+                BlockPos neighborCol = new BlockPos(
+                    primaryCol.getX() + offset[0],
+                    primaryCol.getY(),
+                    primaryCol.getZ() + offset[1]);
+                var candidateFoundation = resolveFoundationAtColumn(ctx, neighborCol, sample.designY(), layer);
+                if (candidateFoundation != null) {
+                    planPoint = projection.isValid()
+                        ? projection.toCanvas(new Vec2d(neighborCol.getX(), neighborCol.getZ()))
+                        : primaryPlan;
+                    column = neighborCol;
+                    foundation = candidateFoundation;
+                    break;
+                }
             }
         }
         if (foundation == null) {
@@ -343,5 +357,24 @@ public final class RoadLampPlanner {
             || placement.inset() == 0
             || section.outerBandBlockCount() <= 1;
         return new Candidate(foundation, bridgeDeck, mayReplaceGuardrail, voxels);
+    }
+
+    private static ExpectedRoadSurface resolveFoundationAtColumn(
+            RoadGenerationPipelineContext ctx,
+            BlockPos probeCol,
+            int designY,
+            RoadSolidLayer layer) {
+        var probeKey = new ColumnKey(probeCol.getX(), probeCol.getZ());
+        SurfaceCell surface = ctx.corridorPlan().surfaceMask().get(probeKey);
+        if (surface == null || Math.abs(surface.surfaceY() - designY) > 1) {
+            return null;
+        }
+        var pavement = new BlockPos(probeCol.getX(), surface.surfaceY(), probeCol.getZ());
+        var candidateFoundation = layer == RoadSolidLayer.MEDIAN
+            ? ctx.corridorPlan().medianTop(probeKey)
+            : ctx.result().expectedRoadSurfaces.get(pavement);
+        return candidateFoundation != null && candidateFoundation.layer() == layer
+            ? candidateFoundation
+            : null;
     }
 }

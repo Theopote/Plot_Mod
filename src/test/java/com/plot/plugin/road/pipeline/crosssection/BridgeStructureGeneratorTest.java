@@ -632,6 +632,56 @@ class BridgeStructureGeneratorTest {
                 && "minecraft:polished_deepslate".equals(primitive.materialId())));
     }
 
+    @Test
+    void curvedOrientedEdgeUsesWorldBlockPierSpacingNotCanvasUnits() {
+        double scale = 3.368;
+        // 3 short curved segments totaling 60 world blocks (≈ 202.08 canvas units)
+        List<PathSegment> segments = List.of(
+            new PathSegment(new Vec2d(0, 0), new Vec2d(20.0 * scale, 0)),
+            new PathSegment(new Vec2d(20.0 * scale, 0), new Vec2d(35.0 * scale, 15.0 * scale)),
+            new PathSegment(new Vec2d(35.0 * scale, 15.0 * scale), new Vec2d(50.0 * scale, 30.0 * scale)));
+        List<SegmentHeightInfo> heightInfos = segments.stream()
+            .map(seg -> new SegmentHeightInfo(seg, 50, 50, 69, 69, 64, 64, 64, 64, seg.distance))
+            .toList();
+        RoadSystemConfig cfg = new RoadSystemConfig("bridge-structure");
+        var network = new com.plot.plugin.road.model.RoadNetwork();
+        var road = network.createRoad("r1");
+        var n1 = network.createNode(new Vec2d(0, 0));
+        var n2 = network.createNode(new Vec2d(50.0 * scale, 30.0 * scale));
+        var edge = network.createEdge(
+            n1.getId(), n2.getId(),
+            List.of(new Vec2d(0, 0), new Vec2d(20.0 * scale, 0),
+                new Vec2d(35.0 * scale, 15.0 * scale), new Vec2d(50.0 * scale, 30.0 * scale)),
+            road.getId());
+        var vcs = new com.plot.plugin.road.model.section.RoadVariableCrossSections();
+        vcs.addStation(new com.plot.plugin.road.model.section.StationCrossSection(0.0, road.getCrossSection().copy()));
+        road.setVariableCrossSections(vcs);
+        CrossSectionBuildContext ctx = CrossSectionBuildContext.forEdge(network, edge, cfg);
+        assertTrue(ctx.orientedSegment() != null, "real network edge must have orientedSegment");
+
+        List<BridgeStructureGenerator.StructureStation> stations =
+            BridgeStructureGenerator.planStructureStations(
+                List.of(RoadConstructionType.BRIDGE, RoadConstructionType.BRIDGE, RoadConstructionType.BRIDGE),
+                segments,
+                heightInfos,
+                ctx,
+                scale,
+                List.of(),
+                15.0);
+
+        List<Double> geomDists = stations.stream()
+            .filter(s -> s.kind() == BridgeStructureGenerator.StructureKind.INTERIOR_PIER)
+            .map(BridgeStructureGenerator.StructureStation::geometryDistance)
+            .sorted()
+            .toList();
+        assertTrue(geomDists.size() >= 3, "expected at least 3 piers across ~62 blocks at 15-block spacing");
+        for (int i = 1; i < geomDists.size(); i++) {
+            double spacingBlocks = (geomDists.get(i) - geomDists.get(i - 1)) / scale;
+            assertEquals(15.0, spacingBlocks, 0.25,
+                "pier geometryDistance must advance by pierSpacingBlocks * scale, not raw worldStation");
+        }
+    }
+
     private static boolean hasSupportColumn(RoadSolidModel solids, int x, int minY) {
         return solids.primitives().stream().anyMatch(primitive ->
             primitive.layer() == RoadSolidLayer.BRIDGE

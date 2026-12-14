@@ -80,6 +80,8 @@ public final class RoadMarkingGenerator {
             com.plot.plugin.road.solid.RoadGenerationResult result) {
         double scale = unitsPerBlock > 1e-9 ? unitsPerBlock : 1.0;
         Map<BlockPos, List<RoadMarkingDashResolver.Candidate>> candidates = new LinkedHashMap<>();
+        // 每条虚线道独立按自身体素步进（切比雪夫格距）累计相位，避免 45° 斜线（√2 跳空隙）和弯道内外侧弧长拉伸/压缩导致虚线不均匀。
+        Map<PassDashKey, PassDashState> passDashStates = new LinkedHashMap<>();
         // Construction trajectory (visit order) + unique cells for placement.
         List<RailCell> trajectory = new ArrayList<>();
         Map<BlockPos, RailCell> railCells = new LinkedHashMap<>();
@@ -165,9 +167,21 @@ public final class RoadMarkingGenerator {
                             }
                         }
                         String blockId = pass.center() ? centerBlockId : dividerBlockId;
+                        double effectiveChainageBlocks = chainageBlocks;
+                        if (!pass.solid()) {
+                            PassDashKey dashKey = new PassDashKey(pass.center(), col);
+                            PassDashState state = passDashStates.get(dashKey);
+                            if (state == null) {
+                                state = new PassDashState(voxel, chainageBlocks);
+                                passDashStates.put(dashKey, state);
+                            } else {
+                                state.advanceTo(voxel, chainageBlocks);
+                            }
+                            effectiveChainageBlocks = state.dashChainage;
+                        }
                         candidates.computeIfAbsent(voxel, k -> new ArrayList<>()).add(
                             RoadMarkingDashResolver.candidate(
-                                point, actualY, chainageBlocks, !pass.solid(), pass.center(),
+                                point, actualY, effectiveChainageBlocks, !pass.solid(), pass.center(),
                                 blockId, coordinates));
                     }
                     return;
@@ -1040,6 +1054,34 @@ public final class RoadMarkingGenerator {
             }
         }
         return "minecraft:rail";
+    }
+
+    private record PassDashKey(boolean center, int lateralCol) {
+    }
+
+    private static final class PassDashState {
+        private BlockPos lastVoxel;
+        private double dashChainage;
+
+        private PassDashState(BlockPos initialVoxel, double initialChainageBlocks) {
+            this.lastVoxel = initialVoxel;
+            this.dashChainage = Math.floor(initialChainageBlocks + 1e-6);
+        }
+
+        private void advanceTo(BlockPos voxel, double fallbackChainageBlocks) {
+            int dx = Math.abs(voxel.getX() - lastVoxel.getX());
+            int dz = Math.abs(voxel.getZ() - lastVoxel.getZ());
+            int gridStep = Math.max(dx, dz);
+            if (gridStep == 0) {
+                return;
+            }
+            if (gridStep <= 4) {
+                dashChainage += gridStep;
+            } else {
+                dashChainage = Math.floor(fallbackChainageBlocks + 1e-6);
+            }
+            lastVoxel = voxel;
+        }
     }
 
     private record RailCell(

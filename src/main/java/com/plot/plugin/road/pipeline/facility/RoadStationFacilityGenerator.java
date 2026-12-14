@@ -234,6 +234,7 @@ public final class RoadStationFacilityGenerator {
                     roadEndStation,
                     leftLat * scale,
                     rightLat * scale,
+                    scale,
                     materialResolver,
                     terrain,
                     corridorPlan,
@@ -286,6 +287,7 @@ public final class RoadStationFacilityGenerator {
             double roadEndStation,
             double leftOffset,
             double rightOffset,
+            double scale,
             MaterialResolver materialResolver,
             TerrainSampler terrain,
             RoadCorridorPlan corridorPlan,
@@ -294,7 +296,7 @@ public final class RoadStationFacilityGenerator {
         for (StationFacilityRun run : StationFacilityResolver.activeAt(road, chainage, roadEndStation)) {
             switch (run.getKind()) {
                 case GUARDRAIL -> placeGuardrail(
-                    solids, center, leftNormal, targetY, run, leftOffset, rightOffset,
+                    solids, center, leftNormal, targetY, run, leftOffset, rightOffset, scale,
                     materialResolver, corridorPlan, columnResolver);
                 case RETAINING_WALL -> placeRetainingWall(
                     solids, center, leftNormal, targetY, run, leftOffset, rightOffset,
@@ -313,34 +315,61 @@ public final class RoadStationFacilityGenerator {
             StationFacilityRun run,
             double leftOffset,
             double rightOffset,
+            double scale,
             MaterialResolver materialResolver,
             RoadCorridorPlan corridorPlan,
             ColumnResolver columnResolver) {
         String blockId = resolveMaterial(run, DEFAULT_GUARDRAIL_MATERIAL, materialResolver);
-        placeOnSides(
-            solids,
-            center,
-            leftNormal,
-            run.getSide(),
-            leftOffset,
-            rightOffset,
-            RoadSolidLayer.GUARDRAIL,
-            blockId,
-            planPoint -> {
-                Integer surfaceY = resolveOwnedSurfaceY(
-                    planPoint, targetY, corridorPlan, columnResolver);
-                if (corridorPlan != null && columnResolver != null) {
-                    // Production: missing or foreign pavement skips.
-                    if (surfaceY == null) {
-                        return null;
-                    }
-                }
-                int deckY = surfaceY != null ? surfaceY : targetY;
-                if (isProtectedEdge(planPoint, corridorPlan, columnResolver)) {
-                    return null;
-                }
-                return deckY + 1;
-            });
+        switch (run.getSide()) {
+            case LEFT -> placeGuardrailSide(
+                solids, center, leftNormal, leftOffset, scale, targetY, blockId, corridorPlan, columnResolver);
+            case RIGHT -> placeGuardrailSide(
+                solids, center, leftNormal, rightOffset, scale, targetY, blockId, corridorPlan, columnResolver);
+            case BOTH -> {
+                placeGuardrailSide(
+                    solids, center, leftNormal, leftOffset, scale, targetY, blockId, corridorPlan, columnResolver);
+                placeGuardrailSide(
+                    solids, center, leftNormal, rightOffset, scale, targetY, blockId, corridorPlan, columnResolver);
+            }
+            default -> {
+            }
+        }
+    }
+
+    private static void placeGuardrailSide(
+            RoadSolidModel solids,
+            Vec2d center,
+            Vec2d leftNormal,
+            double lateralOffset,
+            double scale,
+            int targetY,
+            String blockId,
+            RoadCorridorPlan corridorPlan,
+            ColumnResolver columnResolver) {
+        if (corridorPlan == null || columnResolver == null) {
+            Vec2d planPoint = center.add(leftNormal.multiply(lateralOffset));
+            solids.add(planPoint, targetY + 1, RoadSolidLayer.GUARDRAIL, blockId);
+            return;
+        }
+        // 斜向/弯道外缘单点采样可能偏出 0.5~1 格，依次向路内回探寻找真实路面边缘列。
+        double sign = lateralOffset >= 0.0 ? 1.0 : -1.0;
+        double[] inwardProbes = {0.0, 0.5, 1.0};
+        for (double inward : inwardProbes) {
+            double adjusted = lateralOffset - sign * inward * scale;
+            if (Math.signum(adjusted) != 0.0 && Math.signum(adjusted) != Math.signum(lateralOffset)) {
+                continue;
+            }
+            Vec2d planPoint = center.add(leftNormal.multiply(adjusted));
+            Integer surfaceY = resolveOwnedSurfaceY(planPoint, targetY, corridorPlan, columnResolver);
+            if (surfaceY == null) {
+                continue;
+            }
+            if (isProtectedEdge(planPoint, corridorPlan, columnResolver)) {
+                return;
+            }
+            solids.add(planPoint, surfaceY + 1, RoadSolidLayer.GUARDRAIL, blockId);
+            return;
+        }
     }
 
     private static void placeRetainingWall(

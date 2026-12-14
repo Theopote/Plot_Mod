@@ -189,22 +189,22 @@ public final class BridgeGuardrailGenerator {
         ColumnKey outside = column(host.canvasToBlockPos(center.add(outward.multiply(8 * scale))));
         Vec2d worldOutward = new Vec2d(outside.worldX() - origin.worldX(), outside.worldZ() - origin.worldZ());
         Edge last = null;
-        for (int step = 0; step <= outerSteps + 2; step++) {
+        for (int step = 0; step <= outerSteps + 6; step++) {
             Vec2d point = center.add(outward.multiply(step * scale));
             ColumnKey key = column(host.canvasToBlockPos(point));
             SurfaceCell cell = plan.surfaceMask().get(key);
             if (cell == null) {
                 return last;
             }
-            if (step == 0 && cell.layer() == RoadSolidLayer.MEDIAN) {
+            if (last == null && cell.layer() == RoadSolidLayer.MEDIAN) {
                 continue;
             }
             if (!isSupportedDeck(plan, key, cell) || Math.abs(cell.surfaceY() - designY) > 1) {
-                return null;
+                return last;
             }
             last = new Edge(key, cell.planPoint(), cell.surfaceY(), worldOutward);
         }
-        return null;
+        return last;
     }
 
     private static boolean isInsideAnyWaterCrossing(List<WaterCrossing> crossings, double worldStation) {
@@ -233,7 +233,7 @@ public final class BridgeGuardrailGenerator {
     /** Connect consecutive rays on one side using the rasterized outline, including width steps. */
     private static final class RailSide {
         private static final int[][] NEIGHBORS = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
-        private static final int OUTLINE_SEARCH_MARGIN = 4;
+        private static final int OUTLINE_SEARCH_MARGIN = 8;
 
         private final RoadCorridorPlan plan;
         private final RoadSolidModel solids;

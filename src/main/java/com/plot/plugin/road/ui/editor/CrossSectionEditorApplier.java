@@ -43,6 +43,15 @@ public final class CrossSectionEditorApplier {
         liveRoad.setCrossSection(workingRoad.getCrossSection().copy());
         liveRoad.setMaxSlope(workingRoad.getMaxSlope());
         copyBridgeStructure(liveRoad, workingRoad);
+        // 若道路仅残留单桩号（station=0）的可变横断面，它实际上是整条路的旧覆盖层；
+        // 用户在主横断面设计器点击「应用」时自动清除该冗余覆盖，确保车道数/标线/隔离带按最新设计生效。
+        var variable = liveRoad.getVariableCrossSections();
+        if (variable != null && !variable.isEmpty()) {
+            var sorted = variable.sortedStations();
+            if (sorted.size() == 1 && Math.abs(sorted.getFirst().getStation()) <= 1e-6) {
+                liveRoad.setVariableCrossSections(null);
+            }
+        }
     }
 
     private static boolean bridgeStructureEquals(Road a, Road b) {

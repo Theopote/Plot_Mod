@@ -58,4 +58,26 @@ class CrossSectionEditorApplierTest {
         assertEquals(16, live.getRoad(roadId).getWidth());
         assertEquals(3, live.getRoad(roadId).getLaneCount());
     }
+
+    @Test
+    void applyToLiveClearsStaleSingleStationZeroVariableOverride() {
+        Road road = live.getRoad(roadId);
+        var overrideSection = road.getCrossSection().copy();
+        overrideSection.getCarriageway().setLaneCount(3);
+        overrideSection.getCarriageway().syncLaneCount(3);
+        var vcs = new com.plot.plugin.road.model.section.RoadVariableCrossSections();
+        vcs.addStation(new com.plot.plugin.road.model.section.StationCrossSection(0.0, overrideSection));
+        road.setVariableCrossSections(vcs);
+
+        RoadNetwork working = live.snapshot();
+        working.getRoad(roadId).setLaneCount(2);
+
+        CrossSectionEditorApplier.applyToLive(live, working, roadId, config);
+
+        assertEquals(2, live.getRoad(roadId).getLaneCount());
+        assertTrue(live.getRoad(roadId).getVariableCrossSections() == null
+            || live.getRoad(roadId).getVariableCrossSections().isEmpty());
+        assertEquals(2, com.plot.plugin.road.model.section.VariableCrossSectionResolver
+            .resolve(live, live.getRoad(roadId), 5.0, config).laneCount);
+    }
 }

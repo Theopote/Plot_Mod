@@ -633,6 +633,16 @@ public final class BridgeStructureGenerator {
         Vec2d normal = leftNormal.lengthSquared() > EPSILON
             ? leftNormal.normalize()
             : new Vec2d(0, 1);
+        if (style == BridgePierStyle.DOUBLE
+                && offset < 2
+                && Math.abs(normal.x) > 0.25
+                && Math.abs(normal.y) > 0.25) {
+            if (2 * diameter + offset + 2 <= deckWidthBlocks) {
+                offset += 2;
+            } else if (2 * diameter + offset + 1 <= deckWidthBlocks) {
+                offset += 1;
+            }
+        }
         Vec2d forward = segmentForward(segment);
         Set<Vec2d> footprint = new LinkedHashSet<>();
         int[] centers = style == BridgePierStyle.DOUBLE
@@ -765,11 +775,8 @@ public final class BridgeStructureGenerator {
             double worldStation,
             CrossSectionBuildContext crossSections,
             double scale) {
-        if (crossSections.orientedSegment() != null) {
-            return crossSections.orientedSegment()
-                .geometryLocalAtRoadStation(worldStation)
-                .orElse(worldStation * scale);
-        }
+        // worldStation 始终是当前边的局部世界格距（blocks），与 Road 级画布桩号（canvas units）量纲不同；
+        // 换算到当前边几何局部距离必须直接乘以 scale（unitsPerBlock），不可再送入 geometryLocalAtRoadStation。
         return worldStation * scale;
     }
 
