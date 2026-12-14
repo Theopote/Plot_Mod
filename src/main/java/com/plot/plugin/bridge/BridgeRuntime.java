@@ -30,7 +30,12 @@ final class BridgeRuntime {
     void invalidate() {
         if (preview != null) preview.clear();
         confirming = false;
-        if (build != null && build.running()) build.cancel();
+    }
+
+    void dispose() {
+        invalidate();
+        BridgeBuild active = task();
+        if (active != null && active.running()) active.detach();
     }
 
     void reset() {
@@ -130,6 +135,13 @@ final class BridgeRuntime {
             // Revalidate the exact list, never rerun scan conversion.
             for (var write : plan.writes()) site.checkColumn(write.x(), write.z(), write.y(), write.y() + 1);
             var access = new BridgeBuild.Access() {
+                public boolean owns(BridgePlacementPlan.Key current) {
+                    try {
+                        return sameProject() && site.sameWorld(current);
+                    } catch (RuntimeException unavailable) {
+                        return false;
+                    }
+                }
                 public boolean valid(BridgePlacementPlan.Key current, boolean building) {
                     try {
                         if (!sameProject() || !site.sameWorld(current)
@@ -145,8 +157,8 @@ final class BridgeRuntime {
                     return site.sameWorld(key) && site.observed(pos, state);
                 }
             };
-            build = new BridgeBuild(ctx.placement(), access, key, PlotI18n.tr("plugin.bridge.history") + " " + d.name());
-            build.start(plan, preview.token(), ctx.commands()::pushExecuted);
+            start(new BridgeBuild(ctx.placement(), access, key, PlotI18n.tr("plugin.bridge.history") + " " + d.name()),
+                plan, preview.token());
             preview.clear();
             issue = null;
         } catch (RuntimeException error) {
@@ -155,7 +167,16 @@ final class BridgeRuntime {
         }
     }
 
-    BridgeBuild task() { return build; }
+    void start(BridgeBuild job, BridgePlacementPlan plan, java.util.UUID token) {
+        job.startOwned(plan, token, ctx.commands());
+        build = job;
+    }
+
+    BridgeBuild task() {
+        // The host may be undoing an older bridge after the last panel task completed.
+        if (ctx.commands().pendingCommand() instanceof BridgeBuild replay && replay.ownedHere()) build = replay;
+        return build;
+    }
     String issue() { return issue; }
     boolean confirming() { return confirming; }
     void confirm(boolean value) { confirming = value; }

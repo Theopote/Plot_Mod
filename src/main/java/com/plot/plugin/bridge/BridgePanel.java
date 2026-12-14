@@ -49,9 +49,15 @@ public final class BridgePanel {
 
     public void invalidatePreview() { runtime.invalidate(); }
 
+    public boolean hasUnsettledWork() {
+        BridgeBuild task = runtime.task();
+        return task != null && (task.running() || task.orphaned()
+            || task.result() != null && !task.result().unconfirmedIndices().isEmpty());
+    }
+
     public void dispose() {
         disposed = true;
-        runtime.invalidate();
+        runtime.dispose();
     }
 
     public void overlay(imgui.ImDrawList draw, com.plot.ui.canvas.CanvasCamera camera) {
@@ -258,19 +264,19 @@ public final class BridgePanel {
         BridgeBuild task = runtime.task();
         if (task != null && task.running()) {
             var p = task.progress();
-            if (p != null) {
-                ImGui.progressBar(p.processed() / (float) Math.max(1, p.total()));
-                ImGui.textUnformatted(tr("verified") + " " + p.success() + " / " + p.total());
-            }
+            ImGui.textUnformatted(tr(task.operation()));
+            if (p != null) counts(p.total(), p.sent(), p.success(), p.unchanged(), p.failed(), p.awaiting());
             if (ImGui.button(tr("stop"))) task.cancel();
             return;
         }
         if (task != null && task.result() != null) {
-            var result = task.result();
-            ImGui.textWrapped(tr(result.cancelled() ? "stopped" : "finished"));
-            ImGui.textUnformatted(tr("verified") + " " + result.success() + " / " + result.total());
-            ImGui.textUnformatted(tr("failed") + " " + result.failed());
-            if (result.success() > 0) ImGui.textWrapped(tr("undo_hint"));
+            var r = task.result();
+            ImGui.textWrapped(tr(task.operation()) + " " + tr(r.cancelled() ? "stopped" : "finished"));
+            counts(r.total(), r.sent(), r.success(), r.unchanged(), r.failed(), r.unconfirmedIndices().size());
+            if (!r.unconfirmedIndices().isEmpty() || task.orphaned()) ImGui.textWrapped(tr("audit"));
+            if (!task.operation().equals("construction") && !r.isFullSuccess()) ImGui.textWrapped(tr("retry_history"));
+            if (task.operation().equals("construction") && r.success() > 0 && !task.orphaned())
+                ImGui.textWrapped(tr("undo_hint"));
         }
         if (dirty) return;
         if (section.spanCount() != 1) {
@@ -335,5 +341,10 @@ public final class BridgePanel {
             error = "save_error";
             LoggerFactory.getLogger(BridgePanel.class).error("Cannot save bridge project", failure);
         }
+    }
+
+    private void counts(int total, int sent, int verified, int unchanged, int failed, int waiting) {
+        ImGui.textWrapped(PlotI18n.tr("plugin.bridge.counts", total, sent, verified, unchanged, failed, waiting,
+            total - sent - unchanged - failed));
     }
 }

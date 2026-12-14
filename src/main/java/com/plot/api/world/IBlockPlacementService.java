@@ -19,7 +19,17 @@ public interface IBlockPlacementService {
             int total,
             boolean cancelled,
             List<Integer> successfulWriteIndices,
-            List<String> capturedBaselinesAtWriteTime) {
+            List<String> capturedBaselinesAtWriteTime,
+            int unchanged,
+            List<Integer> unconfirmedIndices) {
+        public ExecutionResult(int success, int failed, int total, boolean cancelled, List<Integer> indices,
+                               List<String> baselines) {
+            this(success, failed, total, cancelled, indices, baselines, 0, List.of());
+        }
+
+        public int sent() { return success + unconfirmedIndices.size(); }
+        public int unexecuted() { return total - sent() - unchanged - failed; }
+
         public ExecutionResult(int success, int failed, int total) {
             this(success, failed, total, false, List.of(), List.of());
         }
@@ -51,15 +61,19 @@ public interface IBlockPlacementService {
         }
 
         public boolean isFullSuccess() {
-            return !cancelled && total > 0 && failed == 0 && success == total;
+            return !cancelled && total > 0 && failed == 0 && success + unchanged == total;
         }
 
         public boolean isTotalFailure() {
-            return !cancelled && total > 0 && success == 0;
+            return !cancelled && total > 0 && failed == total;
         }
     }
 
-    record ProgressSnapshot(int processed, int total, int success, int failed) {
+    record ProgressSnapshot(int processed, int total, int success, int failed, int unchanged, int awaiting) {
+        public ProgressSnapshot(int processed, int total, int success, int failed) {
+            this(processed, total, success, failed, 0, 0);
+        }
+        public int sent() { return success + awaiting; }
     }
 
     /** Optional client-tick readback. Null baseline vetoes a write. Cancellation is job-local. */

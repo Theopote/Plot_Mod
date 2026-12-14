@@ -1,6 +1,8 @@
 # Phase 1.1 验收记录
 
-**结论为待验收。** 2026-12-14 复核 HEAD 与本地 origin/master 均为 502b4a3ca38bc789ae4e4af00339fd4a18420f3e。按该 SHA 查询 GitHub Actions API 及仓库 Actions 页面均无法访问，最新 CI 未核实。未引用历史运行作为本次证据。
+**Phase 1.1 部分通过。** 2026-12-14 验收方提供了基线 e7a7197337ec68c0fc68a9b3383f0238c7c6b428 的 [GitHub Actions 49216342648](https://github.com/Theopote/Plot_Mod/actions/runs/49216342648) 记录。Ubuntu Java 21、Windows Java 21、Road、Building、Dedicated-server smoke 共 5/5 通过。本次环境无法独立打开该链接。客户端验收仍不完整。
+
+该结果只覆盖上述基线。本地 Phase 1.1.1 的取消、历史与分类改动见 [施工安全专项](PHASE_1_1_1_CONSTRUCTION_SAFETY.md)，尚无对应 CI。以下保留 502b4a3ca 阶段的历史执行记录，B117 原先合计的两个异常现分为一个确定失败和一个待确认。
 
 ## Windows Wrapper
 
@@ -36,4 +38,4 @@
 3. 施工中取消，再通过真实历史面板撤销和重做。检查延迟、断线和部分失败，确认其他插件任务与 Ghost 保留。
 4. 更改设计、切项目、换维度、修改投影、停用重启，检查旧结果与资源回收。补测保存迁移、冲突和草稿恢复。
 
-Phase 0 沿用 PHASE_0_ACCEPTANCE.md 的 F00–F10 判定。完整 CI、独立服务器与客户端证据仍缺失，未标记 Phase 0 或 Phase 1.1 为 PASS。停止于 Phase 1.1。
+Phase 0 沿用 PHASE_0_ACCEPTANCE.md 的 F00–F10 判定。当时完整 CI、独立服务器与客户端证据仍缺失，未标记 Phase 0 或 Phase 1.1 为 PASS。本次基线 CI 补证不替代 Phase 0 真机验收。

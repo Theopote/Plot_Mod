@@ -22,6 +22,43 @@ public final class CommandService {
     private final EventBus eventBus;
     private final List<Command> commands = new ArrayList<>();
     private final List<Date> commandTimestamps = new ArrayList<>();
+    /** Opt-in for commands replayed over several client ticks. Completion runs on the client thread. */
+    public interface AsyncReplay extends Command {
+        void replay(boolean undo, java.util.function.Consumer<Boolean> settled);
+    }
+
+    private record Replay(AsyncReplay command) {}
+    private Replay pending;
+    private long generation;
+
+    public long generation() { return generation; }
+    public boolean replayPending() { return pending != null; }
+    public Command pendingCommand() { return pending == null ? null : pending.command(); }
+
+    /** An already executing world job cannot become a child of a later, unrelated transaction. */
+    public boolean recordIndependent(AsyncReplay command, long ownerGeneration) {
+        if (ownerGeneration != generation || pending != null) return false;
+        recordExecutedCommand(command);
+        return true;
+    }
+
+    private boolean beginReplay(AsyncReplay command, boolean undo) {
+        Replay ticket = new Replay(command);
+        pending = ticket;
+        try {
+            command.replay(undo, success -> {
+                if (pending != ticket) return;
+                pending = null;
+                if (success) currentIndex += undo ? -1 : 1;
+            });
+            return true; // Accepted. Only settlement commits the cursor.
+        } catch (RuntimeException failure) {
+            if (pending == ticket) pending = null;
+            LOGGER.warn("Replay rejected", failure);
+            return false;
+        }
+    }
+
     private int currentIndex = -1;
     private List<Command> activeTransaction = null;
 
@@ -45,6 +82,7 @@ public final class CommandService {
      * 执行命令并在成功后写入历史。
      */
     public boolean execute(Command command) {
+        if (pending != null || command instanceof AsyncReplay) return false;
         if (command == null) {
             return false;
         }
@@ -77,6 +115,9 @@ public final class CommandService {
      * 登记已在别处执行完毕的命令（例如异步方块落地）。
      */
     public void pushExecuted(Command command) {
+        if (pending != null) throw new IllegalStateException("History replay pending");
+        if (command instanceof AsyncReplay && activeTransaction != null)
+            throw new IllegalStateException("Async replay cannot join a composite");
         if (command == null) {
             return;
         }
@@ -98,6 +139,7 @@ public final class CommandService {
         }
 
         Command command = commands.get(currentIndex);
+        if (command instanceof AsyncReplay async) return beginReplay(async, true);
         try {
             LOGGER.debug("撤销命令: {}", command.getDescription());
             command.undo();
@@ -122,6 +164,7 @@ public final class CommandService {
 
         int nextIndex = currentIndex + 1;
         Command command = commands.get(nextIndex);
+        if (command instanceof AsyncReplay async) return beginReplay(async, false);
         try {
             LOGGER.debug("重做命令: {}", command.getDescription());
             command.redo();
@@ -135,7 +178,7 @@ public final class CommandService {
     }
 
     public boolean canUndo() {
-        return currentIndex >= 0;
+        return pending == null && currentIndex >= 0;
     }
 
     public Command peekUndoCommand() {
@@ -143,7 +186,7 @@ public final class CommandService {
     }
 
     public boolean canRedo() {
-        return currentIndex < commands.size() - 1;
+        return pending == null && currentIndex < commands.size() - 1;
     }
 
     public List<Command> history() {
@@ -166,6 +209,8 @@ public final class CommandService {
     }
 
     public void clear() {
+        generation++;
+        pending = null;
         commands.clear();
         commandTimestamps.clear();
         currentIndex = -1;
@@ -174,6 +219,7 @@ public final class CommandService {
     }
 
     public void beginTransaction() {
+        if (pending != null) throw new IllegalStateException("History replay pending");
         if (activeTransaction != null) {
             throw new IllegalStateException("命令事务已在进行中");
         }

@@ -97,7 +97,9 @@ final class PipelineChecks {
         BlockPos foreign = new BlockPos(999, 77, 133);
         queue.enqueue(List.of(new BlockWrite(foreign, "minecraft:stone")), r -> check(r.success() == 1));
         drain(queue);
-        check(build.result().cancelled() && build.result().success() == 38 && build.result().failed() == 2);
+        check(build.result().cancelled() && build.result().success() == 38 && build.result().failed() == 1
+            && build.result().unconfirmedIndices().equals(List.of(4))
+            && build.result().failed() + build.result().unconfirmedIndices().size() == 2);
         check(history.size() == 1 && world.before(foreign).equals("minecraft:stone"));
         check(!world.blocks.containsKey(failed) && !world.blocks.containsKey(late));
         var after = new HashMap<>(world.blocks);

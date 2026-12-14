@@ -33,6 +33,7 @@ public final class BridgeDesignerPlugin extends Plugin {
     private BridgePanel panel;
     private long cycle;
     private boolean discarded;
+    private boolean checkPreviousBuild;
     private boolean importError;
     private ImString sourcePath;
 
@@ -83,7 +84,10 @@ public final class BridgeDesignerPlugin extends Plugin {
 
     private void releasePanel() {
         if (panel != null && panel.hasPendingEdits()) discarded = true;
-        if (panel != null) panel.dispose();
+        if (panel != null) {
+            checkPreviousBuild |= panel.hasUnsettledWork();
+            panel.dispose();
+        }
         displayed = null;
         panel = null;
         sourcePath = null;
@@ -152,6 +156,10 @@ public final class BridgeDesignerPlugin extends Plugin {
         if (events == null) return;
         Identity target = current();
         if (!Objects.equals(target, coordinator.target())) open(target, Reason.CONTEXT);
+        if (checkPreviousBuild) {
+            ImGui.textWrapped(tr("audit"));
+            if (ImGui.button(tr("ack") + "###bridgeRecoveryAck")) checkPreviousBuild = false;
+        }
         if (discarded) {
             ImGui.textWrapped(tr("discarded"));
             if (ImGui.button(tr("ack"))) discarded = false;

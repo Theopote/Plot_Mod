@@ -51,7 +51,7 @@ public final class BlockPlacementScheduler implements IBlockPlacementService {
                 activeJob.index,
                 activeJob.writes.size(),
                 activeJob.success,
-                activeJob.failed
+                activeJob.failed, activeJob.unchanged, activeJob.awaiting.size()
             );
         }
         PlacementJob queued = jobQueue.peekFirst();
@@ -98,8 +98,12 @@ public final class BlockPlacementScheduler implements IBlockPlacementService {
 
         int cancelledJobs = 0;
         if (activeJob != null) {
-            completeJob(activeJob, true);
-            activeJob = null;
+            if (activeJob.guard != null && !activeJob.awaiting.isEmpty()) {
+                activeJob.stopped = true; // Keep ticking for readback, never send another batch.
+            } else {
+                completeJob(activeJob, true);
+                activeJob = null;
+            }
             cancelledJobs++;
         }
 
@@ -146,6 +150,7 @@ public final class BlockPlacementScheduler implements IBlockPlacementService {
             BlockWrite write = activeJob.next();
             if (activeJob.guard != null) {
                 submitChecked(activeJob, writeIndex, write);
+                if (activeJob.stopped) break;
                 budget--;
                 continue;
             }
@@ -168,10 +173,20 @@ public final class BlockPlacementScheduler implements IBlockPlacementService {
     private void submitChecked(PlacementJob job, int index, BlockWrite write) {
         try {
             String before = job.guard.baseline(write);
-            if (before != null && !before.equals(write.blockId())) {
+            if (before != null && before.equals(write.blockId())) {
+                job.unchanged++;
+                return;
+            }
+            if (before != null) {
                 job.capturedBaselines.set(index, before);
-                if (blockWriter.setBlockAt(write.pos(), write.blockId())) {
-                    job.awaiting.add(index);
+                // A writer that throws after dispatch cannot prove that no packet was sent.
+                job.awaiting.add(index);
+                try {
+                    if (blockWriter.setBlockAt(write.pos(), write.blockId())) return;
+                    job.awaiting.removeLast();
+                } catch (RuntimeException uncertain) {
+                    LOGGER.warn("Checked send requires readback at {}", write.pos(), uncertain);
+                    job.stopped = true;
                     return;
                 }
             }
@@ -205,8 +220,7 @@ public final class BlockPlacementScheduler implements IBlockPlacementService {
         }
         if (!job.awaiting.isEmpty()) {
             if (++job.waitTicks < 100) return false;
-            job.failed += job.awaiting.size();
-            job.awaiting.clear();
+            // A timed-out send may still arrive. Retain its index and baseline.
             job.stopped = true;
         }
         job.waitTicks = 0;
@@ -218,22 +232,13 @@ public final class BlockPlacementScheduler implements IBlockPlacementService {
 
     private void completeJob(PlacementJob job, boolean cancelled) {
         List<String> capturedBaselines = sanitizeCapturedBaselines(job.capturedBaselines);
-        ExecutionResult result = cancelled
-            ? new ExecutionResult(
-                job.success,
-                job.failed,
-                job.writes.size(),
-                true,
-                List.copyOf(job.successfulWriteIndices),
-                capturedBaselines)
-            : new ExecutionResult(
-                job.success,
-                job.failed,
-                job.writes.size(),
-                false,
-                List.copyOf(job.successfulWriteIndices),
-                capturedBaselines);
-        if (!cancelled) {
+        ExecutionResult result = new ExecutionResult(job.success, job.failed, job.writes.size(), cancelled,
+            List.copyOf(job.successfulWriteIndices), capturedBaselines, job.unchanged, List.copyOf(job.awaiting));
+        if (job.guard != null) {
+            LOGGER.info("Checked placement total={} sent={} observed={} unchanged={} failed={} unconfirmed={} remaining={} cancelled={}",
+                result.total(), result.sent(), result.success(), result.unchanged(), result.failed(),
+                result.unconfirmedIndices().size(), result.unexecuted(), cancelled);
+        } else if (!cancelled) {
             LOGGER.info("方块放置批次完成: {}/{} 成功, {} 失败",
                 result.success(), result.total(), result.failed());
         } else {
@@ -279,6 +284,7 @@ public final class BlockPlacementScheduler implements IBlockPlacementService {
         private final WriteGuard guard;
         private final List<Integer> awaiting = new ArrayList<>();
         private boolean stopped;
+        private int unchanged;
         private int waitTicks;
         private int index;
         private int success;
