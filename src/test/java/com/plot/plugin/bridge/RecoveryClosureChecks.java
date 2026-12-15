@@ -121,6 +121,16 @@ final class RecoveryClosureChecks {
         check(r.success() + r.unchanged() + r.failed() + r.unconfirmedIndices().size() + r.unexecuted() == r.total());
     }
 
+    private static void assertOpIndices(ExecutionResult r) {
+        check(r.capturedBaselinesAtWriteTime().size() == r.total());
+        for (int i : r.successfulWriteIndices()) check(i >= 0 && i < r.total());
+        for (int i : r.unconfirmedIndices()) check(i >= 0 && i < r.total());
+    }
+
+    private static boolean samePos(BridgeRecovery.Change c, Write w) {
+        return c.x() == w.x() && c.y() == w.y() && c.z() == w.z();
+    }
+
     /** R371: Partial first-build journal indices match plan. */
     static void r371_partialJournalPlanIndices() throws Exception {
         var site = new Site();
@@ -201,6 +211,7 @@ final class RecoveryClosureChecks {
         job.undo();
         drainJob(job, queue);
         check(job.result() != null && !job.result().unconfirmedIndices().isEmpty());
+        assertOpIndices(job.result());
         Path path;
         try (var files = Files.list(dir)) {
             path = files.filter(f -> {
@@ -212,8 +223,10 @@ final class RecoveryClosureChecks {
         var entry = recovery.read(path);
         check("undo_action".equals(entry.operationType()));
         var u = entry.unconfirmedWrites().getFirst();
-        check(u.before() != null && u.target() != null);
-        check(u.target().equals("minecraft:air") || u.target().startsWith("minecraft:"));
+        Write matched = p.writes().stream().filter(w -> samePos(u, w)).findFirst().orElseThrow();
+        check(u.x() == matched.x() && u.y() == matched.y() && u.z() == matched.z());
+        check(u.before().equals(matched.state()));
+        check(u.target().equals("minecraft:air"));
     }
 
     /** R373: Redo unconfirmed — log correct. */
@@ -243,12 +256,15 @@ final class RecoveryClosureChecks {
         job.start(p, JOB, history::add);
         drainJob(job, queue);
         check(job.result().isFullSuccess());
+        Write sample = p.writes().stream()
+            .filter(w -> p.terrain().pierLayer(w) > 0).findFirst().orElse(p.writes().getFirst());
         for (Write w : p.writes())
             blocks.put(new BlockPos(w.x(), w.y(), w.z()), "minecraft:air");
         observe[0] = false;
         job.redo();
         drainJob(job, queue);
         check(job.result() != null && !job.result().unconfirmedIndices().isEmpty());
+        assertOpIndices(job.result());
         Path path;
         try (var files = Files.list(dir)) {
             path = files.filter(f -> {
@@ -259,8 +275,11 @@ final class RecoveryClosureChecks {
         }
         var entry = recovery.read(path);
         check("redo_action".equals(entry.operationType()));
-        var u = entry.unconfirmedWrites().getFirst();
-        check(u.before() != null && u.target() != null && !u.target().equals("minecraft:air"));
+        var u = entry.unconfirmedWrites().stream()
+            .filter(c -> samePos(c, sample)).findFirst().orElseThrow();
+        check(u.before().equals("minecraft:air"));
+        check(u.target().equals(sample.state()));
+        check(u.x() == sample.x() && u.y() == sample.y() && u.z() == sample.z());
     }
 
     /** R374: Load saved journal; conflict positions protected. */
@@ -339,9 +358,11 @@ final class RecoveryClosureChecks {
         job.undo();
         drainJob(job, queue);
         check(job.result().failed() == 0);
+        assertOpIndices(job.result());
         job.redo();
         drainJob(job, queue);
         check(job.result().failed() == 0 && !job.result().cancelled());
+        assertOpIndices(job.result());
         for (var e : pierState.entrySet())
             check(e.getValue().equals(blocks.get(e.getKey())));
     }
@@ -395,6 +416,7 @@ final class RecoveryClosureChecks {
         job.redo();
         drainJob(job, queue);
         check(!job.result().cancelled() && job.result().failed() == 0);
+        assertOpIndices(job.result());
         for (Write w : p.writes()) {
             if (w.y() < p.terrain().layout().bottom())
                 check(w.state().equals(blocks.get(new BlockPos(w.x(), w.y(), w.z()))));
@@ -439,7 +461,7 @@ final class RecoveryClosureChecks {
             || r.success() > 0);
     }
 
-    /** R378: Empty remaining redo still final-checks. */
+    /** R378: Empty remaining redo still final-checks; matched-target drift / stripped caps fail. */
     static void r378_emptyRedoFinalCheck() {
         var site = new Site();
         var p = make(bridge(land(Pier.SINGLE)), site);
@@ -447,6 +469,8 @@ final class RecoveryClosureChecks {
         var queue = new BlockPlacementScheduler();
         queue.setBlockWriterForTest((pos, value) -> { blocks.put(pos, value); return true; });
         int[] settleCalls = {0};
+        boolean[] rejectStructure = {false};
+        boolean[] stripMatchedCap = {false};
         var job = new BridgeBuild(queue, new BridgeBuild.Access() {
             public boolean valid(BridgePlacementPlan.Key key, boolean building) { return true; }
             public String before(BlockPos pos) { return blocks.getOrDefault(pos, "minecraft:air"); }
@@ -458,17 +482,48 @@ final class RecoveryClosureChecks {
             public boolean structureIntact() { return true; }
             public boolean structureIntactFor(List<BlockWrite> scope) {
                 settleCalls[0]++;
+                if (rejectStructure[0]) return false;
+                if (stripMatchedCap[0]) {
+                    for (Write w : p.writes()) {
+                        if (w.y() >= p.terrain().layout().bottom() && w.y() < p.terrain().layout().top()) {
+                            blocks.put(new BlockPos(w.x(), w.y(), w.z()), "minecraft:air");
+                            break;
+                        }
+                    }
+                }
                 return p.terrain().supportsFor(site, looking(blocks),
                     scope.stream().map(w -> new Write(w.pos().getX(), w.pos().getY(), w.pos().getZ(), w.blockId())).toList());
+            }
+            public void admitRedo(List<BlockWrite> remaining) {
+                var writes = remaining.stream()
+                    .map(w -> new Write(w.pos().getX(), w.pos().getY(), w.pos().getZ(), w.blockId()))
+                    .toList();
+                p.terrain().admit(site, looking(blocks), writes);
             }
         }, p.key(), "r378");
         job.start(p, JOB, c -> {});
         drainJob(job, queue);
         check(job.result().isFullSuccess());
-        // World already matches applied — empty remaining redo.
+        // World already matches applied — empty remaining redo still final-checks.
         job.redo();
         check(settleCalls[0] > 0);
         check(job.result() != null && !job.result().cancelled());
+        // Empty-want settle that fails structure must cancel without rewriting.
+        rejectStructure[0] = true;
+        job.redo();
+        check(job.result().cancelled());
+        rejectStructure[0] = false;
+        // Partial upper redo: strip an already-matching cap mid-settle → not full success.
+        for (Write w : p.writes()) {
+            if (w.y() >= p.terrain().layout().top())
+                blocks.put(new BlockPos(w.x(), w.y(), w.z()), "minecraft:air");
+            else
+                blocks.put(new BlockPos(w.x(), w.y(), w.z()), w.state());
+        }
+        stripMatchedCap[0] = true;
+        job.redo();
+        drainJob(job, queue);
+        check(job.result() != null && !job.result().isFullSuccess());
     }
 
     /** R379: Preview/build upper occupancy aligned (restorable solids OK). */
@@ -503,26 +558,28 @@ final class RecoveryClosureChecks {
         job.startOwned(p, JOB, history);
         drainJob(job, queue);
         check(job.result().isFullSuccess() && history.size() == 1);
+        check(history.getCurrentIndex() == 0);
         check(history.undo() && history.replayPending());
-        int duringUndo = history.getCurrentIndex();
-        check(duringUndo == 0 || history.replayPending());
+        check(history.getCurrentIndex() == 0);
         drainJob(job, queue);
         check(!history.replayPending());
-        // Clear only upper so redo is a multi-wave partial remainder.
+        check(history.getCurrentIndex() == -1);
+        // Leave supports in place; clear only upper so redo is a multi-wave partial remainder.
         for (Write w : p.writes()) {
             if (w.y() >= p.terrain().layout().top())
                 blocks.put(new BlockPos(w.x(), w.y(), w.z()), "minecraft:air");
-            else if (w.y() < p.terrain().layout().bottom())
+            else
                 blocks.put(new BlockPos(w.x(), w.y(), w.z()), w.state());
         }
         check(history.redo() && history.replayPending());
-        int duringRedo = history.getCurrentIndex();
+        check(history.getCurrentIndex() == -1);
         check(history.pendingCommand() == job);
-        // Cursor must not settle to tip while waves still running.
-        check(history.replayPending());
         drainJob(job, queue);
         check(!history.replayPending());
-        check(history.getCurrentIndex() != duringRedo || history.size() == 1);
-        check(job.result() != null && job.result().failed() == 0);
+        check(history.getCurrentIndex() == 0);
+        check(job.result() != null && job.result().failed() == 0 && !job.result().cancelled());
+        assertOpIndices(job.result());
+        for (Write w : p.writes())
+            check(w.state().equals(blocks.get(new BlockPos(w.x(), w.y(), w.z()))));
     }
 }

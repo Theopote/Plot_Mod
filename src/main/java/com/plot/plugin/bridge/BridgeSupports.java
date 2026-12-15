@@ -226,6 +226,13 @@ final class BridgeSupports {
                     }
                 }
             }
+            // Cap-in-history: verify scoped cap cells themselves, not only shafts below.
+            if (anyCap && capMaterial != null && !capMaterial.isEmpty()) {
+                for (Write w : scope) {
+                    if (w.y() < layout.bottom || w.y() >= layout.top) continue;
+                    if (!capMaterial.equals(world.block(new Cell(w.x(), w.z()), w.y()))) return false;
+                }
+            }
             if (anyUpper) {
                 for (Station s : stationsNeeded.isEmpty() ? layout.stations : stationsNeeded) {
                     if (capMaterial == null || capMaterial.isEmpty()) continue;

@@ -20,9 +20,7 @@ import net.minecraft.text.Text;
 import net.minecraft.util.math.BlockPos;
 
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 
 import static com.plot.plugin.bridge.BridgeProject.PRESETS;
@@ -153,14 +151,28 @@ public final class BridgeUnderwaterGameTest {
                 Integer.parseInt(parts[2])), e.getValue());
         }
 
-        // Actual write of underwater pier shafts into ServerWorld.
+        // Capture full original BlockState at every pier write cell before construction.
+        Map<BlockPos, String> pierOriginals = new HashMap<>();
+        int expectedWaterRestore = 0;
+        for (var w : plan.writes()) {
+            if (plan.terrain().pierLayer(w) <= 0) continue;
+            BlockPos abs = new BlockPos(w.x(), w.y(), w.z());
+            var prior = test.getWorld().getBlockState(abs);
+            String described = BridgeSite.describe(prior);
+            pierOriginals.put(abs, described);
+            if (waterBaselines.containsKey(abs)
+                    || BridgeSite.classify(prior, test.getWorld(), abs).kind() == Kind.WATER_SOURCE)
+                expectedWaterRestore++;
+        }
+        test.assertTrue(!pierOriginals.isEmpty(), Text.literal("Expected pier write cells to capture"));
+        test.assertTrue(expectedWaterRestore > 0, Text.literal("Expected water-overlay pier cells"));
+
+        // Construction retention: write piers and verify they occupy the world.
         int pierWrites = 0;
-        Set<BlockPos> pierCells = new HashSet<>();
         for (var w : plan.writes()) {
             if (plan.terrain().pierLayer(w) <= 0) continue;
             BlockPos abs = new BlockPos(w.x(), w.y(), w.z());
             test.getWorld().setBlockState(abs, Blocks.OAK_PLANKS.getDefaultState(), 2);
-            pierCells.add(abs);
             pierWrites++;
             test.assertTrue(test.getWorld().getBlockState(abs).isOf(Blocks.OAK_PLANKS),
                 Text.literal("Pier shaft must occupy world cell"));
@@ -169,33 +181,36 @@ public final class BridgeUnderwaterGameTest {
                 test.assertTrue(w.y() > bedY && w.y() <= waterTop,
                     Text.literal("Water overlay writes stay in the water column"));
         }
-        test.assertTrue(pierWrites > 0, Text.literal("Expected underwater pier writes"));
+        test.assertTrue(pierWrites == pierOriginals.size(), Text.literal("Pier write count matches captures"));
         test.assertTrue(classifyAbsolute(test, absOrigin.add(2, 0, 6)).kind() == Kind.SUPPORT_GROUND,
             Text.literal("Riverbed dirt remains after pier write"));
 
-        // Restore captured water via production parse — skip cells occupied by pier shafts.
-        for (var e : waterBaselines.entrySet()) {
-            if (pierCells.contains(e.getKey())) continue;
+        // Undo/restore: restore every pier cell original via production parse — no skips.
+        for (var e : pierOriginals.entrySet()) {
             test.getWorld().setBlockState(e.getKey(), BridgeSite.parse(e.getValue()), 3);
         }
-        // Longer fluid tick window: ServerWorld settles synchronously; client async is separate.
+        // ServerWorld settles synchronously; client async delayed writers are covered in JUnit.
+        int expectedWater = expectedWaterRestore;
         test.runAtTick(20, () -> {
-            for (var e : waterBaselines.entrySet()) {
-                if (pierCells.contains(e.getKey())) continue;
+            int restoredWater = 0;
+            for (var e : pierOriginals.entrySet()) {
                 var state = test.getWorld().getBlockState(e.getKey());
                 Sample restored = BridgeSite.classify(state, test.getWorld(), e.getKey());
-                test.assertTrue(restored.kind() == Kind.WATER_SOURCE,
-                    Text.literal("Captured still source must remain still after restore+ticks"));
-                test.assertTrue(e.getValue().equals(restored.state())
-                        || state.getFluidState().isStill(),
-                    Text.literal("Restored water must match captured still source"));
+                String described = BridgeSite.describe(state);
+                test.assertTrue(e.getValue().equals(described)
+                        || (restored.state() != null && e.getValue().equals(restored.state())),
+                    Text.literal("Restored cell must match captured original state"));
+                if (restored.kind() == Kind.WATER_SOURCE) {
+                    restoredWater++;
+                    test.assertTrue(state.getFluidState().isStill(),
+                        Text.literal("Restored still source must remain still after ticks"));
+                }
             }
+            test.assertTrue(restoredWater > 0, Text.literal("At least one water source must be restored"));
+            test.assertTrue(restoredWater == expectedWater,
+                Text.literal("Restored water count must equal water-overlay pier captures"));
             test.assertTrue(classifyAbsolute(test, absOrigin.add(2, 0, 6)).kind() == Kind.SUPPORT_GROUND,
                 Text.literal("Riverbed dirt untouched after water restore"));
-            for (BlockPos abs : pierCells) {
-                test.assertTrue(test.getWorld().getBlockState(abs).isOf(Blocks.OAK_PLANKS),
-                    Text.literal("Pier shaft cells remain after water restore"));
-            }
             test.assertTrue(classifyRelative(test, flow).kind() == Kind.FLOWING_WATER
                     || classifyRelative(test, flow).kind() == Kind.WATER_SOURCE
                     || classifyRelative(test, flow).kind() == Kind.PROTECTED,

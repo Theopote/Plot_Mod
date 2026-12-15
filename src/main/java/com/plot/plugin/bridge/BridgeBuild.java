@@ -336,9 +336,18 @@ final class BridgeBuild implements CommandService.AsyncReplay {
         if (want.isEmpty()) {
             resetProgress(Math.max(target.size(), 0));
             boolean cancelled = false;
-            if (!undo && !access.structureIntactFor(applied)) cancelled = true;
-            result = new ExecutionResult(0, 0, target.size(), cancelled, List.of(), List.of(),
-                target.size(), List.of());
+            if (!undo) {
+                if (!access.structureIntactFor(applied)) cancelled = true;
+                else {
+                    for (BlockWrite w : applied) {
+                        if (!w.blockId().equals(access.before(w.pos()))) {
+                            cancelled = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            result = new ExecutionResult(0, 0, 0, cancelled, List.of(), List.of(), 0, List.of());
             boolean ok = !cancelled && ownedHere();
             if (ok) uncertainReplay.clear();
             settledCallback.accept(ok);
@@ -421,35 +430,47 @@ final class BridgeBuild implements CommandService.AsyncReplay {
                 settledCallback, cancelled));
     }
 
-    private void finishReplay(int operationTotal, int[] counts, List<BlockWrite> journalWrites,
+    private void finishReplay(int operationTotal, int[] counts, List<BlockWrite> replayFull,
                               boolean[] planSuccess, String[] planBaselines, Set<Integer> need,
                               Consumer<Boolean> settledCallback, boolean cancelled) {
         if (settled) return;
         settled = true;
-        List<BlockWrite> scope = new ArrayList<>(need.size());
-        for (int pi : need) scope.add(journalWrites.get(pi));
-        if (scope.isEmpty()) scope = applied;
-        // Structure conflict is a task abort — never invent placement failures.
-        if (!cancelled && !"undo_action".equals(operation) && !access.structureIntactFor(scope))
-            cancelled = true;
-        List<Integer> successIdx = new ArrayList<>();
-        List<String> baselines = new ArrayList<>(Collections.nCopies(journalWrites.size(), ""));
-        List<Integer> unconfirmed = new ArrayList<>();
-        for (int i = 0; i < journalWrites.size(); i++) {
-            if (planBaselines[i] != null) baselines.set(i, planBaselines[i]);
-            if (planSuccess[i]) successIdx.add(i);
-            else if (need.contains(i) && uncertainReplay.contains(journalWrites.get(i).pos()))
-                unconfirmed.add(i);
+        // Final redo settle uses full historical targets (applied), not only remaining need.
+        if (!cancelled && !"undo_action".equals(operation)) {
+            if (!access.structureIntactFor(applied)) cancelled = true;
+            else {
+                for (BlockWrite w : applied) {
+                    if (!w.blockId().equals(access.before(w.pos()))) {
+                        cancelled = true;
+                        break;
+                    }
+                }
+            }
         }
-        result = new ExecutionResult(successIdx.size(), counts[0], operationTotal, cancelled,
+        // Compact op index space: only this operation's need targets, stable plan order.
+        List<Integer> orderedNeed = new ArrayList<>(need);
+        Collections.sort(orderedNeed);
+        List<BlockWrite> opWrites = new ArrayList<>(orderedNeed.size());
+        List<String> baselines = new ArrayList<>(orderedNeed.size());
+        List<Integer> successIdx = new ArrayList<>();
+        List<Integer> unconfirmed = new ArrayList<>();
+        for (int op = 0; op < orderedNeed.size(); op++) {
+            int pi = orderedNeed.get(op);
+            opWrites.add(replayFull.get(pi));
+            baselines.add(planBaselines[pi] != null ? planBaselines[pi] : "");
+            if (planSuccess[pi]) successIdx.add(op);
+            else if (uncertainReplay.contains(replayFull.get(pi).pos())) unconfirmed.add(op);
+        }
+        int total = opWrites.size();
+        result = new ExecutionResult(successIdx.size(), counts[0], total, cancelled,
             List.copyOf(successIdx), List.copyOf(baselines), counts[1], List.copyOf(unconfirmed));
         boolean ok = !cancelled && counts[0] == 0 && ownedHere()
-            && successIdx.size() + counts[1] >= operationTotal && unconfirmed.isEmpty();
+            && successIdx.size() + counts[1] >= total && unconfirmed.isEmpty();
         if (ok) uncertainReplay.clear();
         running = false;
         if (journal != null) {
             try {
-                journal.save(key, planHash, operation, journalWrites, result, !ownedHere());
+                journal.save(key, planHash, operation, opWrites, result, !ownedHere());
             } catch (java.io.IOException | RuntimeException error) {
                 journalFailed = true;
                 LOG.error("Cannot persist bridge recovery for {}", key, error);
