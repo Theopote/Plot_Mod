@@ -159,7 +159,8 @@ public final class BridgePlanner {
             BridgeSupports.Snapshot snapshot = null;
             if (supports != null) {
                 if (!(site instanceof BridgeSupports.Land land)) throw new IllegalArgumentException("no_ground");
-                snapshot = BridgeSupports.append(supports,land,palette,writes);
+                snapshot = BridgeSupports.append(supports, land, palette, writes,
+                    BridgeSupports.allowWater(design));
                 key = snapshot.bind(key);
             }
             return new BridgePlacementPlan(key, job, writes, List.of(), MaterialStatus.VERIFIED,snapshot);

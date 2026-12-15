@@ -64,6 +64,9 @@ final class BridgeBuild implements CommandService.AsyncReplay {
         default boolean owns(Key key) { return valid(key, false); }
         String before(BlockPos pos);
         default boolean safeToPlace(BlockPos pos) { return true; }
+        default boolean safeToPlace(BlockPos pos, BridgeSupports.Batch batch) { return safeToPlace(pos); }
+        /** Optional redo preflight for remaining lower-structure writes. */
+        default void admitRedo(List<BlockWrite> remaining) {}
         boolean observed(BlockPos pos, String state);
     }
 
@@ -124,6 +127,7 @@ final class BridgeBuild implements CommandService.AsyncReplay {
         running = true;
         total = request.size();
         result = null;
+        BridgeSupports.Batch batch = new BridgeSupports.Batch();
         try {
             scheduler.enqueueChecked(request, new WriteGuard() {
                 public boolean cancelled() { return stop || !current() || !access.valid(key, building); }
@@ -131,7 +135,8 @@ final class BridgeBuild implements CommandService.AsyncReplay {
                     // The scheduler polls cancellation between batches. Do not send the rest
                     // of this batch after a failed support check.
                     if (stop) return null;
-                    if ((building || "redo_action".equals(operation)) && !access.safeToPlace(write.pos())) {
+                    if ((building || "redo_action".equals(operation))
+                            && !access.safeToPlace(write.pos(), batch)) {
                         stop = true;
                         return null;
                     }
@@ -197,6 +202,7 @@ final class BridgeBuild implements CommandService.AsyncReplay {
             uncertainReplay.clear();
             settled.accept(true);
         } else {
+            if (!undo) access.admitRedo(remaining);
             submit(remaining, expected, done -> {
                 boolean success = done.isFullSuccess() && ownedHere();
                 if (success) uncertainReplay.clear();

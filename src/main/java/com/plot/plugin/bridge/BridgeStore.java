@@ -77,6 +77,11 @@ public final class BridgeStore {
         for (JsonElement design : tree.getAsJsonObject().getAsJsonArray("bridges")) {
             JsonObject section = design.getAsJsonObject().getAsJsonObject("section");
             if (section.get("support").isJsonNull()) section.remove("support");
+            else if (section.get("support").isJsonObject()) {
+                JsonObject support = section.getAsJsonObject("support");
+                if (support.has("allowWater") && !support.get("allowWater").getAsBoolean())
+                    support.remove("allowWater");
+            }
             if (section.get("box").isJsonNull()) section.remove("box");
             if (section.get("twin").isJsonNull()) section.remove("twin");
         }

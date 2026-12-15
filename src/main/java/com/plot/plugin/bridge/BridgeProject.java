@@ -126,7 +126,7 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
     /** Absent on legacy sections. Manual count lives solely in Section.spanCount. */
     public record SupportSpec(LayoutMode mode, int preferredSpan, Pier type, int width, int depth,
                               int spacing, int capWidth, int capDepth, int capHeight,
-                              String capMaterial, String pierMaterial) {
+                              String capMaterial, String pierMaterial, boolean allowWater) {
         public SupportSpec {
             if (mode == null || type == null || (mode == LayoutMode.AUTO
                 ? preferredSpan < 1 || preferredSpan > MAX_LENGTH : preferredSpan != 0))
@@ -137,6 +137,13 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
                 (type == Pier.DOUBLE ? spacing <= width || spacing > capWidth - width : spacing != 0))
                 throw new IllegalArgumentException("pier_size");
             if (capMaterial == null || pierMaterial == null) throw new IllegalArgumentException("material");
+        }
+
+        public SupportSpec(LayoutMode mode, int preferredSpan, Pier type, int width, int depth,
+                           int spacing, int capWidth, int capDepth, int capHeight,
+                           String capMaterial, String pierMaterial) {
+            this(mode, preferredSpan, type, width, depth, spacing, capWidth, capDepth, capHeight,
+                capMaterial, pierMaterial, false);
         }
     }
 

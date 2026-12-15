@@ -47,7 +47,9 @@ public record BridgePlacementPlan(Key key, UUID job, List<Write> writes, List<Di
         Objects.requireNonNull(materialStatus);
         diagnostics = List.copyOf(diagnostics);
         if (writes.size() > BridgeProject.MAX_VOLUME) throw new IllegalArgumentException("budget");
-        writes = List.copyOf(writes).stream().sorted(POSITION).toList();
+        Comparator<Write> order = terrain == null ? POSITION
+            : Comparator.comparingInt((Write w) -> terrain.rank(w)).thenComparing(POSITION);
+        writes = List.copyOf(writes).stream().sorted(order).toList();
         for (int i = 1; i < writes.size(); i++) {
             if (POSITION.compare(writes.get(i - 1), writes.get(i)) == 0) {
                 throw new IllegalArgumentException("duplicate_position");

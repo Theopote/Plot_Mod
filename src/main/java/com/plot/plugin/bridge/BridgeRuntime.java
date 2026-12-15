@@ -1,6 +1,7 @@
 package com.plot.plugin.bridge;
 
 import com.plot.api.geometry.Vec2d;
+import com.plot.api.world.IBlockPlacementService.BlockWrite;
 import com.plot.core.context.PluginContext;
 import com.plot.core.geometry.shapes.LineShape;
 import com.plot.plugin.bridge.BridgeProject.*;
@@ -8,6 +9,7 @@ import com.plot.ui.canvas.CanvasCamera;
 import com.plot.utils.PlotI18n;
 import imgui.ImDrawList;
 import net.minecraft.util.math.BlockPos;
+import java.util.List;
 import java.util.Locale;
 
 /** Synchronous bounded preview. Only the host placement queue performs writes. */
@@ -183,7 +185,10 @@ final class BridgeRuntime {
             var plan = preview.require(key);
             if (snapshot != null) snapshot.verify(site);
             // Revalidate the exact list, never rerun scan conversion.
-            for (var write : plan.writes()) site.checkColumn(write.x(), write.z(), write.y(), write.y() + 1);
+            for (var write : plan.writes()) {
+                if (snapshot != null && snapshot.waterAt(write.x(), write.y(), write.z()) != null) continue;
+                site.checkColumn(write.x(), write.z(), write.y(), write.y() + 1);
+            }
             var access = new BridgeBuild.Access() {
                 public boolean owns(BridgePlacementPlan.Key current) {
                     try {
@@ -202,11 +207,21 @@ final class BridgeRuntime {
                         return false;
                     }
                 }
+                private BridgeSupports.Looking looking() {
+                    return (cell, y) -> {
+                        String value = before(new BlockPos(cell.x(), y, cell.z()));
+                        return value == null || value.equals("minecraft:air") || value.equals("minecraft:cave_air")
+                            ? null : value;
+                    };
+                }
                 public boolean safeToPlace(BlockPos pos) {
+                    return safeToPlace(pos, null);
+                }
+                public boolean safeToPlace(BlockPos pos, BridgeSupports.Batch batch) {
                     if (snapshot == null) return true;
                     var cell = new BridgeSupports.Cell(pos.getX(),pos.getZ());
                     try {
-                        if (snapshot.safe(site,cell,pos.getY())) return true;
+                        if (snapshot.safe(site, cell, pos.getY(), looking(), batch)) return true;
                         issue = "terrain_changed";
                         problem = cell;
                     } catch (RuntimeException unavailable) {
@@ -215,7 +230,14 @@ final class BridgeRuntime {
                     }
                     return false;
                 }
-                public String before(BlockPos pos) { return site.baseline(pos); }
+                public void admitRedo(List<BlockWrite> remaining) {
+                    if (snapshot == null) return;
+                    var writes = remaining.stream()
+                        .map(w -> new BridgePlacementPlan.Write(w.pos().getX(), w.pos().getY(), w.pos().getZ(), w.blockId()))
+                        .toList();
+                    snapshot.admit(site, looking(), writes);
+                }
+                public String before(BlockPos pos) { return site.baseline(pos, snapshot); }
                 public boolean observed(BlockPos pos, String state) {
                     return site.sameWorld(key) && site.observed(pos, state);
                 }

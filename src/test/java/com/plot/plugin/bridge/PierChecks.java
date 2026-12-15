@@ -2,8 +2,10 @@ package com.plot.plugin.bridge;
 
 import com.plot.plugin.bridge.BridgeProject.*;
 import com.plot.plugin.bridge.BridgeSupports.Cell;
+import com.plot.plugin.bridge.BridgeSupports.Kind;
 import com.plot.plugin.bridge.BridgeSupports.Problem;
 import com.plot.plugin.bridge.BridgeSupports.Land;
+import com.plot.plugin.bridge.BridgeSupports.Sample;
 import com.plot.plugin.bridge.BridgePlacementPlan.Write;
 import java.nio.file.Files;
 import java.util.*;
@@ -17,9 +19,13 @@ final class PierChecks {
         ToIntFunction<Cell> height = c -> 48;
         String soil = "minecraft:dirt";
         int reads;
-        public String surface(Cell c, int y) {
+        java.util.function.BiFunction<Cell,Integer,Sample> overlay = (c, y) -> null;
+        public Sample probe(Cell c, int y) {
             reads++;
-            return y <= height.applyAsInt(c) ? soil : null;
+            Sample over = overlay.apply(c, y);
+            if (over != null) return over;
+            return y <= height.applyAsInt(c)
+                ? Sample.of(Kind.SUPPORT_GROUND, soil) : Sample.air();
         }
         public String verifyMaterial(String state) {
             if (state.equals("minecraft:sand") || state.equals("minecraft:air"))
@@ -170,15 +176,15 @@ final class PierChecks {
         site.height = c -> -100;
         reject("no_ground",()->make(d,site));
         for (String code : List.of("chunk","pier_blocked")) reject(code,()->make(d,new LandSite(){
-            public String surface(Cell c,int y) { throw new Problem(code,c); }
+            public Sample probe(Cell c,int y) { throw new Problem(code,c); }
         }));
     }
     static void water() {
         var d = standard(BOX,Pier.SINGLE);
         var site = new LandSite() {
-            public String surface(Cell c,int y) {
-                if (y==50 && c.z()==0) throw new Problem("pier_water",c);
-                return super.surface(c,y);
+            public Sample probe(Cell c,int y) {
+                if (y==50 && c.z()==0) return Sample.of(Kind.WATER_SOURCE,"minecraft:water");
+                return super.probe(c,y);
             }
         };
         reject("pier_water",()->make(d,site));
@@ -192,6 +198,10 @@ final class PierChecks {
         var queue = new com.plot.infrastructure.event.block.BlockPlacementScheduler();
         var blocks = new HashMap<net.minecraft.util.math.BlockPos,String>();
         queue.setBlockWriterForTest((pos,value) -> { blocks.put(pos,value); return true; });
+        BridgeSupports.Looking looking = (cell, y) -> {
+            String value = blocks.getOrDefault(new net.minecraft.util.math.BlockPos(cell.x(), y, cell.z()), "minecraft:air");
+            return value.equals("minecraft:air") ? null : value;
+        };
         var job = new BridgeBuild(queue,new BridgeBuild.Access() {
             public boolean valid(BridgePlacementPlan.Key key,boolean building) { return true; }
             public String before(net.minecraft.util.math.BlockPos pos) {
@@ -200,8 +210,11 @@ final class PierChecks {
             public boolean observed(net.minecraft.util.math.BlockPos pos,String state) {
                 return before(pos).equals(state);
             }
+            public boolean safeToPlace(net.minecraft.util.math.BlockPos pos, BridgeSupports.Batch batch) {
+                return p.terrain().safe(site, new Cell(pos.getX(), pos.getZ()), pos.getY(), looking, batch);
+            }
             public boolean safeToPlace(net.minecraft.util.math.BlockPos pos) {
-                return p.terrain().safe(site,new Cell(pos.getX(),pos.getZ()),pos.getY());
+                return safeToPlace(pos, null);
             }
         },p.key(),"land");
         var history = new ArrayList<com.plot.core.command.Command>();
@@ -211,13 +224,14 @@ final class PierChecks {
         site.soil = "minecraft:stone";
         for (int i=0;i<150 && queue.isBusy();i++) queue.tickForTest();
         check(!queue.isBusy() && !job.result().isFullSuccess() && history.size()==1);
-        check(blocks.keySet().stream().allMatch(pos->pos.getX()<23));
+        // Component order writes pier shafts first; stop after ground change without claiming full success.
+        check(job.result().success() > 0 && job.result().success() < p.writes().size());
         history.getFirst().undo();
         for (int i=0;i<150 && queue.isBusy();i++) queue.tickForTest();
         check(!queue.isBusy() && blocks.values().stream().allMatch("minecraft:air"::equals));
         reject("terrain_changed",()->p.terrain().verify(site));
         check(!p.key().terrain().equals(make(d,site).key().terrain()));
-        check(!p.terrain().safe(site,new Cell(24,0),49));
+        check(!p.terrain().safe(site,new Cell(24,0),49, looking, null));
         site.height = c -> 49;
         reject("terrain_changed",()->p.terrain().verify(site));
     }

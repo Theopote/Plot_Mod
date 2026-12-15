@@ -5,7 +5,11 @@ import com.plot.core.block.BlockSpec;
 import com.plot.core.context.PluginContext;
 import com.plot.plugin.bridge.BridgePlacementPlan.Key;
 import com.plot.plugin.bridge.BridgeProject.Design;
+import com.plot.plugin.bridge.BridgeSupports.Cell;
+import com.plot.plugin.bridge.BridgeSupports.Kind;
+import com.plot.plugin.bridge.BridgeSupports.Sample;
 import net.minecraft.block.*;
+import net.minecraft.fluid.FluidState;
 import net.minecraft.registry.Registries;
 import net.minecraft.state.property.Property;
 import net.minecraft.util.Identifier;
@@ -48,7 +52,8 @@ final class BridgeSite implements BridgeSupports.Land {
         return new Key(session.identity().toString(), d.id(), d.revision(), connection, dim,
             connection + "/" + System.identityHashCode(w), projection().toString(),
             "fixed-y/" + w.getBottomY() + "/" + w.getHeight(), BridgePlanner.materials(d, this).toString(),
-            BridgePlanner.algorithm(d.section()) + (BridgeSupports.active(d) ? "/land-1" : ""), "checked-full-cubes-v1");
+            BridgePlanner.algorithm(d.section()) + (BridgeSupports.active(d)
+                ? (BridgeSupports.allowWater(d) ? "/water-1" : "/land-1.2b2") : ""), "checked-full-cubes-v1");
     }
 
     boolean sameWorld(Key key) {
@@ -73,26 +78,37 @@ final class BridgeSite implements BridgeSupports.Land {
         }
     }
 
-    @Override public String surface(BridgeSupports.Cell c, int y) {
+    @Override public Sample probe(Cell c, int y) {
         World w = world();
-        BlockPos p = new BlockPos(c.x(),y,c.z());
-        if (!w.isChunkLoaded(c.x() >> 4,c.z() >> 4)) throw new BridgeSupports.Problem("chunk",c);
-        if (y < w.getBottomY()) throw new BridgeSupports.Problem("no_ground",c);
-        if (y >= w.getBottomY()+w.getHeight() || !w.getWorldBorder().contains(p))
-            throw new BridgeSupports.Problem("bounds",c);
+        BlockPos p = new BlockPos(c.x(), y, c.z());
+        if (!w.isChunkLoaded(c.x() >> 4, c.z() >> 4))
+            throw new BridgeSupports.Problem("chunk", c);
+        if (y < w.getBottomY()) throw new BridgeSupports.Problem("no_ground", c);
+        if (y >= w.getBottomY() + w.getHeight() || !w.getWorldBorder().contains(p))
+            throw new BridgeSupports.Problem("bounds", c);
         BlockState state = w.getBlockState(p);
-        if (!state.getFluidState().isEmpty()) throw new BridgeSupports.Problem("pier_water",c);
-        if (state.isOf(Blocks.AIR)) return null;
+        if (state.isOf(Blocks.VOID_AIR)) return Sample.of(Kind.UNAVAILABLE, describe(state));
+        if (state.isOf(Blocks.AIR) || state.isOf(Blocks.CAVE_AIR)) return Sample.air();
+        FluidState fluid = state.getFluidState();
+        if (!fluid.isEmpty()) {
+            // Waterlogged blocks and lava stay protected for the first underwater release.
+            if (!(state.getBlock() instanceof FluidBlock)
+                    || fluid.getFluid() == net.minecraft.fluid.Fluids.LAVA
+                    || fluid.getFluid() == net.minecraft.fluid.Fluids.FLOWING_LAVA)
+                return Sample.of(Kind.PROTECTED, describe(state));
+            if (fluid.isStill() && fluid.getFluid() == net.minecraft.fluid.Fluids.WATER)
+                return Sample.of(Kind.WATER_SOURCE, describe(state));
+            return Sample.of(Kind.FLOWING_WATER, describe(state));
+        }
         if (!com.plot.core.terrain.EngineeringTerrainService.isEngineeringTerrain(state)
                 || state.hasBlockEntity() || state.getBlock() instanceof FallingBlock
-                || !state.isFullCube(w,p) || !Block.isShapeFullCube(state.getCollisionShape(w,p)))
-            throw new BridgeSupports.Problem("pier_blocked",c);
-        return describe(state);
+                || !state.isFullCube(w, p) || !Block.isShapeFullCube(state.getCollisionShape(w, p)))
+            return Sample.of(Kind.PROTECTED, describe(state));
+        return Sample.of(Kind.SUPPORT_GROUND, describe(state));
     }
 
     static boolean stable(BlockState state, World w, BlockPos pos) {
         Block block = state.getBlock();
-        // Conservative allow-list: simple inert cubes and axis-oriented solid pillars.
         if (state.isAir() || state.hasBlockEntity() || !state.getFluidState().isEmpty()
                 || block instanceof FallingBlock || state.getHardness(w, pos) < 0) return false;
         if (block.getClass() != Block.class && block.getClass() != PillarBlock.class) return false;
@@ -101,7 +117,7 @@ final class BridgeSite implements BridgeSupports.Land {
     }
 
     private static boolean restorable(BlockState state, World w, BlockPos pos) {
-        return state.isAir() || stable(state, w, pos);
+        return state.isOf(Blocks.AIR) || state.isOf(Blocks.CAVE_AIR) || stable(state, w, pos);
     }
 
     String baseline(BlockPos pos) {
@@ -110,6 +126,23 @@ final class BridgeSite implements BridgeSupports.Land {
                 || !w.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) return null;
         BlockState state = w.getBlockState(pos);
         return restorable(state, w, pos) ? describe(state) : null;
+    }
+
+    /** Scoped water capture for planned pier overlay cells only. */
+    String baseline(BlockPos pos, BridgeSupports.Snapshot snapshot) {
+        if (snapshot != null) {
+            String water = snapshot.waterAt(pos.getX(), pos.getY(), pos.getZ());
+            if (water != null) {
+                World w = world();
+                if (!context.projection().canPlaceAt(pos) || !w.getWorldBorder().contains(pos)
+                        || !w.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) return null;
+                BlockState state = w.getBlockState(pos);
+                Sample s = probe(new Cell(pos.getX(), pos.getZ()), pos.getY());
+                if (s.kind() == Kind.WATER_SOURCE && water.equals(s.state())) return water;
+                return null;
+            }
+        }
+        return baseline(pos);
     }
 
     boolean observed(BlockPos pos, String value) {
