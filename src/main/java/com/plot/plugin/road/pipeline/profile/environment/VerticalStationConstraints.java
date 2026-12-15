@@ -106,25 +106,19 @@ public final class VerticalStationConstraints {
         double crossingMinimum = crossingTargetMinimumElevation(crossing, settings);
         double rampedMinimum;
         if (crossing.isInApproachZone(sample.station())) {
-            if (crossing.entryBankTerrainY() >= crossingMinimum) {
-                return VerticalStationConstraint.land(preferred);
-            }
             rampedMinimum = rampMinimum(
                 sample.station(),
                 crossing.approachStartStation(),
                 crossing.crossingStartStation(),
-                crossing.entryBankTerrainY(),
+                Math.min(crossing.entryBankTerrainY(), crossingMinimum),
                 crossingMinimum);
         } else {
-            if (crossing.exitBankTerrainY() >= crossingMinimum) {
-                return VerticalStationConstraint.land(preferred);
-            }
             rampedMinimum = rampMinimum(
                 sample.station(),
                 crossing.crossingEndStation(),
                 crossing.exitEndStation(),
                 crossingMinimum,
-                crossing.exitBankTerrainY());
+                Math.min(crossing.exitBankTerrainY(), crossingMinimum));
         }
         return new VerticalStationConstraint(
             Math.max(preferred, rampedMinimum),
