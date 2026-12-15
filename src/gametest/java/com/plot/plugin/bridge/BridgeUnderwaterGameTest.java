@@ -20,7 +20,9 @@ import net.minecraft.text.Text;
 import net.minecraft.util.math.BlockPos;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import static com.plot.plugin.bridge.BridgeProject.PRESETS;
@@ -153,10 +155,12 @@ public final class BridgeUnderwaterGameTest {
 
         // Actual write of underwater pier shafts into ServerWorld.
         int pierWrites = 0;
+        Set<BlockPos> pierCells = new HashSet<>();
         for (var w : plan.writes()) {
             if (plan.terrain().pierLayer(w) <= 0) continue;
             BlockPos abs = new BlockPos(w.x(), w.y(), w.z());
             test.getWorld().setBlockState(abs, Blocks.OAK_PLANKS.getDefaultState(), 2);
+            pierCells.add(abs);
             pierWrites++;
             test.assertTrue(test.getWorld().getBlockState(abs).isOf(Blocks.OAK_PLANKS),
                 Text.literal("Pier shaft must occupy world cell"));
@@ -169,17 +173,28 @@ public final class BridgeUnderwaterGameTest {
         test.assertTrue(classifyAbsolute(test, absOrigin.add(2, 0, 6)).kind() == Kind.SUPPORT_GROUND,
             Text.literal("Riverbed dirt remains after pier write"));
 
-        // Restore captured water baselines and advance ticks.
+        // Restore captured water via production parse — skip cells occupied by pier shafts.
         for (var e : waterBaselines.entrySet()) {
-            test.getWorld().setBlockState(e.getKey(), Blocks.WATER.getDefaultState(), 3);
+            if (pierCells.contains(e.getKey())) continue;
+            test.getWorld().setBlockState(e.getKey(), BridgeSite.parse(e.getValue()), 3);
         }
-        test.runAtTick(1, () -> {
+        // Longer fluid tick window: ServerWorld settles synchronously; client async is separate.
+        test.runAtTick(20, () -> {
             for (var e : waterBaselines.entrySet()) {
+                if (pierCells.contains(e.getKey())) continue;
                 var state = test.getWorld().getBlockState(e.getKey());
-                test.assertTrue(state.getFluidState().getFluid() == Fluids.WATER
-                        || state.getFluidState().getFluid() == Fluids.FLOWING_WATER
-                        || state.isOf(Blocks.WATER),
-                    Text.literal("Restored water cell must remain fluid after tick"));
+                Sample restored = BridgeSite.classify(state, test.getWorld(), e.getKey());
+                test.assertTrue(restored.kind() == Kind.WATER_SOURCE,
+                    Text.literal("Captured still source must remain still after restore+ticks"));
+                test.assertTrue(e.getValue().equals(restored.state())
+                        || state.getFluidState().isStill(),
+                    Text.literal("Restored water must match captured still source"));
+            }
+            test.assertTrue(classifyAbsolute(test, absOrigin.add(2, 0, 6)).kind() == Kind.SUPPORT_GROUND,
+                Text.literal("Riverbed dirt untouched after water restore"));
+            for (BlockPos abs : pierCells) {
+                test.assertTrue(test.getWorld().getBlockState(abs).isOf(Blocks.OAK_PLANKS),
+                    Text.literal("Pier shaft cells remain after water restore"));
             }
             test.assertTrue(classifyRelative(test, flow).kind() == Kind.FLOWING_WATER
                     || classifyRelative(test, flow).kind() == Kind.WATER_SOURCE

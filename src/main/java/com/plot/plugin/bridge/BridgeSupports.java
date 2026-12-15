@@ -191,6 +191,52 @@ final class BridgeSupports {
             return groundIntact(site) && shaftsIntact(world) && capsIntact(world);
         }
 
+        /**
+         * Integrity scoped to historical / remaining targets — not the full original plan.
+         * Pier scope → ground + continuity below those cells; caps → shafts; upper → caps too.
+         */
+        boolean supportsFor(Land site, Looking world, Collection<Write> scope) {
+            if (scope == null || scope.isEmpty()) return true;
+            boolean anyPier = false, anyCap = false, anyUpper = false;
+            var feetNeeded = new HashSet<Cell>();
+            var stationsNeeded = new HashSet<Station>();
+            for (Write w : scope) {
+                Cell c = new Cell(w.x(), w.z());
+                if (w.y() >= layout.top) {
+                    anyUpper = true;
+                    for (Station s : layout.stations) stationsNeeded.add(s);
+                } else if (w.y() >= layout.bottom) {
+                    anyCap = true;
+                    Station s = stationForCap(c);
+                    if (s != null) stationsNeeded.add(s);
+                } else {
+                    anyPier = true;
+                    feetNeeded.add(c);
+                    Ground g = ground.get(c);
+                    if (g == null || !groundMatches(site, c)) return false;
+                    if (!pierContinuous(world, c, g.y + 1, w.y() + 1)) return false;
+                }
+            }
+            if (anyCap || anyUpper) {
+                for (Station s : stationsNeeded.isEmpty() ? layout.stations : stationsNeeded) {
+                    if (!feetGroundOk(site, s)) return false;
+                    for (Cell foot : s.feet) {
+                        Ground base = ground.get(foot);
+                        if (base == null || !pierContinuous(world, foot, base.y + 1, layout.bottom)) return false;
+                    }
+                }
+            }
+            if (anyUpper) {
+                for (Station s : stationsNeeded.isEmpty() ? layout.stations : stationsNeeded) {
+                    if (capMaterial == null || capMaterial.isEmpty()) continue;
+                    for (Cell c : s.cap)
+                        for (int y = layout.bottom; y < layout.top; y++)
+                            if (!capMaterial.equals(world.block(c, y))) return false;
+                }
+            }
+            return !anyPier || feetNeeded.stream().allMatch(f -> ground.containsKey(f));
+        }
+
         boolean waterStillMatches(Land site) {
             for (var entry : water.entrySet()) {
                 String[] parts = entry.getKey().split(",");
@@ -289,8 +335,8 @@ final class BridgeSupports {
         }
 
         boolean safe(Land site, Cell c, int y, Looking world) {
-            // Upper writes rely on stage gates + final settle (not per-block full pier scans).
-            if (y >= layout.top) return clearance(site, c, y);
+            // Upper occupancy matches first-build checkColumn/restorable (not air-only clearance).
+            if (y >= layout.top) return true;
             if (!clearance(site, c, y)) return false;
             Ground g = ground.get(c);
             if (y < layout.bottom) {

@@ -249,9 +249,23 @@ final class BridgeRuntime {
                     return false;
                 }
                 public boolean structureIntact() {
+                    return structureIntactFor(null);
+                }
+                public boolean structureIntactFor(List<BlockWrite> scope) {
                     if (snapshot == null) return true;
                     try {
-                        return snapshot.structureIntact(site, looking());
+                        boolean ok;
+                        if (scope == null || scope.isEmpty()) {
+                            ok = snapshot.structureIntact(site, looking());
+                        } else {
+                            var writes = scope.stream()
+                                .map(w -> new BridgePlacementPlan.Write(
+                                    w.pos().getX(), w.pos().getY(), w.pos().getZ(), w.blockId()))
+                                .toList();
+                            ok = snapshot.supportsFor(site, looking(), writes);
+                        }
+                        if (!ok) issue = "terrain_changed";
+                        return ok;
                     } catch (RuntimeException unavailable) {
                         issue = diagnostic(unavailable);
                         return false;

@@ -136,6 +136,14 @@ final class FinalClosureChecks {
             public boolean structureIntact() {
                 return p.terrain() == null || p.terrain().structureIntact(site, look);
             }
+            public boolean structureIntactFor(List<BlockWrite> scope) {
+                if (p.terrain() == null) return true;
+                if (scope == null || scope.isEmpty()) return structureIntact();
+                var writes = scope.stream()
+                    .map(w -> new Write(w.pos().getX(), w.pos().getY(), w.pos().getZ(), w.blockId()))
+                    .toList();
+                return p.terrain().supportsFor(site, look, writes);
+            }
             public void admitRedo(List<BlockWrite> remaining) {
                 if (p.terrain() == null) return;
                 var writes = remaining.stream()
@@ -274,7 +282,7 @@ final class FinalClosureChecks {
         var p = make(bridge(land(Pier.SINGLE)), site);
         var blocks = new HashMap<BlockPos, String>();
         var queue = new BlockPlacementScheduler();
-        boolean[] strip = {false};
+        boolean[] strippedAtSettle = {false};
         queue.setBlockWriterForTest((pos, value) -> { blocks.put(pos, value); return true; });
         var look = looking(blocks);
         var job = new BridgeBuild(queue, new BridgeBuild.Access() {
@@ -285,10 +293,16 @@ final class FinalClosureChecks {
                 return p.terrain().safe(site, new Cell(pos.getX(), pos.getZ()), pos.getY(), look);
             }
             public boolean stageReady(List<BlockWrite> upcoming) {
+                // Allow all waves including upper — conflict happens at final settle.
                 if (upcoming.isEmpty()) return true;
                 int y = upcoming.getFirst().pos().getY();
-                if (y >= p.terrain().layout().top() && !strip[0]) {
-                    strip[0] = true;
+                if (y < p.terrain().layout().bottom()) return true;
+                if (y >= p.terrain().layout().top()) return true;
+                return p.terrain().supportsIntact(site, look);
+            }
+            public boolean structureIntact() {
+                if (!strippedAtSettle[0]) {
+                    strippedAtSettle[0] = true;
                     blocks.keySet().removeIf(pos -> {
                         for (Write w : p.writes())
                             if (w.x() == pos.getX() && w.y() == pos.getY() && w.z() == pos.getZ()
@@ -296,20 +310,18 @@ final class FinalClosureChecks {
                         return false;
                     });
                 }
-                if (y < p.terrain().layout().bottom()) return true;
-                if (y >= p.terrain().layout().top()) return p.terrain().structureIntact(site, look);
-                return p.terrain().supportsIntact(site, look);
-            }
-            public boolean structureIntact() {
                 return p.terrain().structureIntact(site, look);
             }
         }, p.key(), "c364");
         var history = new ArrayList<Command>();
         job.start(p, JOB, history::add);
         drain(queue, 2500);
-        check(strip[0]);
-        check(job.result() != null && !job.result().isFullSuccess());
-        check(!history.isEmpty() || job.result().success() > 0);
+        var r = job.result();
+        check(strippedAtSettle[0]);
+        check(r != null && !r.isFullSuccess() && r.cancelled());
+        check(r.failed() == 0 && r.unexecuted() >= 0);
+        check(r.success() + r.unchanged() + r.failed() + r.unconfirmedIndices().size() + r.unexecuted() == r.total());
+        check(r.success() > 0);
     }
 
     static void c365_waterDrainedStops() {
@@ -321,10 +333,14 @@ final class FinalClosureChecks {
             .filter(w -> p.terrain().waterAt(w.x(), w.y(), w.z()) != null)
             .findFirst().orElseThrow();
         var pos = new BlockPos(wetCell.x(), wetCell.y(), wetCell.z());
+        Set<BlockPos> planned = new HashSet<>();
+        for (Write w : p.writes()) planned.add(new BlockPos(w.x(), w.y(), w.z()));
         var queue = new BlockPlacementScheduler();
         int[] n = {0};
+        Set<BlockPos> written = new HashSet<>();
         queue.setBlockWriterForTest((pos2, value) -> {
             n[0]++;
+            written.add(pos2);
             if (n[0] == 2) blocks.put(pos, "minecraft:air");
             blocks.put(pos2, value);
             return true;
@@ -334,6 +350,9 @@ final class FinalClosureChecks {
         job.start(p, JOB, history::add);
         drain(queue, 2500);
         check(job.result() != null && !job.result().isFullSuccess());
+        check(planned.containsAll(written));
+        check("minecraft:air".equals(blocks.get(pos)) || job.result().cancelled() || job.result().failed() > 0
+            || !job.result().unconfirmedIndices().isEmpty());
     }
 
     static void c366_progressAggregate() {
@@ -405,6 +424,7 @@ final class FinalClosureChecks {
         var queue = new BlockPlacementScheduler();
         queue.setBlockWriterForTest((pos, value) -> { blocks.put(pos, value); return true; });
         Path dir = Files.createTempDirectory("closure-journal");
+        var recovery = new BridgeRecovery(dir);
         var job = new BridgeBuild(queue, new BridgeBuild.Access() {
             public boolean valid(BridgePlacementPlan.Key key, boolean building) { return true; }
             public String before(BlockPos pos) { return blocks.getOrDefault(pos, "minecraft:air"); }
@@ -412,14 +432,21 @@ final class FinalClosureChecks {
             public boolean safeToPlace(BlockPos pos) {
                 return p.terrain().safe(site, new Cell(pos.getX(), pos.getZ()), pos.getY(), looking(blocks));
             }
-        }, p.key(), "c368").withJournal(new BridgeRecovery(dir));
+        }, p.key(), "c368").withJournal(recovery);
         var history = new ArrayList<Command>();
         job.start(p, JOB, history::add);
         drain(queue, 800);
         check(job.result() != null && !job.result().unconfirmedIndices().isEmpty());
+        Path path;
         try (var files = Files.list(dir)) {
-            check(files.findAny().isPresent());
+            path = files.findFirst().orElseThrow();
         }
+        var entry = recovery.read(path);
+        check("UNCONFIRMED".equals(entry.recoveryStatus()));
+        check(!entry.unconfirmedWrites().isEmpty());
+        var u = entry.unconfirmedWrites().getFirst();
+        check(u.before() != null && u.target() != null);
+        check(entry.belongsTo(p.key()) && entry.planHash().equals(p.writeHash()));
     }
 
     static void c369_supportQueryBound() {
