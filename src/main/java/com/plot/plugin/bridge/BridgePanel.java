@@ -35,11 +35,15 @@ public final class BridgePanel {
     private final ImInt spacing = new ImInt(), web = new ImInt(), flange = new ImInt();
     private final ImBoolean hollow = new ImBoolean();
     private final ImBoolean piers = new ImBoolean(), automatic = new ImBoolean(), allowWater = new ImBoolean();
+    private final ImBoolean abutments = new ImBoolean();
     private final ImInt preferred = new ImInt(), manual = new ImInt(), pierWidth = new ImInt(),
         pierDepth = new ImInt(), pierGap = new ImInt(), capWidth = new ImInt(), capDepth = new ImInt(),
-        capHeight = new ImInt();
-    private final ImString capState = new ImString(512), pierState = new ImString(512);
+        capHeight = new ImInt(), abutWidth = new ImInt(), abutDepth = new ImInt();
+    private final ImString capState = new ImString(512), pierState = new ImString(512),
+        abutState = new ImString(512);
     private Pier pierType;
+    private AbutmentPlacement abutPlacement = AbutmentPlacement.BOTH;
+    private AbutmentType abutType = AbutmentType.STRAIGHT_WALL;
     private boolean deleting;
     private boolean dirty;
     private String error;
@@ -148,6 +152,13 @@ public final class BridgePanel {
             capState.set(spec == null ? "minecraft:gray_concrete" : spec.capMaterial());
             pierState.set(spec == null ? "minecraft:stone_bricks" : spec.pierMaterial());
             allowWater.set(spec != null && spec.allowWater());
+            var abut = s.abutment();
+            abutments.set(abut != null && abut.enabled());
+            abutPlacement = abut == null || !abut.enabled() ? AbutmentPlacement.BOTH : abut.placement();
+            abutType = abut == null ? AbutmentType.STRAIGHT_WALL : abut.type();
+            abutWidth.set(abut == null || !abut.enabled() ? Math.max(1, (int) Math.round(s.width())) : abut.width());
+            abutDepth.set(abut == null || !abut.enabled() ? 2 : abut.depth());
+            abutState.set(abut == null || abut.material() == null ? "minecraft:stone_bricks" : abut.material());
             dimensions[1].set(Integer.toString(spec == null ? s.spanCount() : 1));
             dimensions[2].set(Double.toString(s.width()));
             dimensions[3].set(Double.toString(s.thickness()));
@@ -317,6 +328,36 @@ public final class BridgePanel {
         ImGui.textWrapped(tr(allowWater.get() ? "water_hint" : "dry_only"));
     }
 
+    private void abutmentControls() {
+        dirty |= ImGui.checkbox(tr("enable_abutments"), abutments);
+        if (!abutments.get()) return;
+        if (ImGui.beginCombo(tr("abutment_placement"), tr(abutPlacement.name()))) {
+            for (AbutmentPlacement p : java.util.List.of(AbutmentPlacement.START, AbutmentPlacement.END,
+                AbutmentPlacement.BOTH)) {
+                if (ImGui.selectable(tr(p.name()), p == abutPlacement)) {
+                    abutPlacement = p;
+                    dirty = true;
+                }
+            }
+            ImGui.endCombo();
+        }
+        if (ImGui.beginCombo(tr("abutment_type"), tr(abutType.name()))) {
+            if (ImGui.selectable(tr(AbutmentType.STRAIGHT_WALL.name()),
+                abutType == AbutmentType.STRAIGHT_WALL)) {
+                abutType = AbutmentType.STRAIGHT_WALL;
+                dirty = true;
+            }
+            ImGui.beginDisabled();
+            ImGui.selectable(tr("abutment_wing_later"), false);
+            ImGui.selectable(tr("abutment_stepped_later"), false);
+            ImGui.endDisabled();
+            ImGui.endCombo();
+        }
+        integer("abutment_width", abutWidth);
+        integer("abutment_depth", abutDepth);
+        ImGui.textWrapped(tr("abutment_height_auto"));
+    }
+
     private void capControls() {
         if (!piers.get()) {
             ImGui.textWrapped(tr("cap_requires_piers"));
@@ -330,22 +371,38 @@ public final class BridgePanel {
 
     private void elevation(Design d) {
         Section s = d.section();
-        int n = s.spans(d.alignment());
-        if (s.support() == null || d.alignment() == null) return;
+        if (d.alignment() == null) return;
+        boolean piersOn = s.support() != null;
+        boolean abutOn = BridgeAbutments.active(d);
+        if (!piersOn && !abutOn) return;
         double length = d.alignment().length();
-        ImGui.textWrapped(String.format(Locale.ROOT,"%s %.2f   %s %d   %s %d   %s %.2f",
-            tr("length"),length,tr("manual_spans"),n,tr("pier_count"),n-1,tr("actual_span"),length/n));
-        if (n == 1 || n > BridgeSupports.MAX_COLUMNS+1 || geometryIssue != null) return;
+        int n = s.spans(d.alignment());
+        if (piersOn) {
+            ImGui.textWrapped(String.format(Locale.ROOT,"%s %.2f   %s %d   %s %d   %s %.2f",
+                tr("length"),length,tr("manual_spans"),n,tr("pier_count"),n-1,tr("actual_span"),length/n));
+        }
+        if (geometryIssue != null) return;
+        if (piersOn && (n == 1 || n > BridgeSupports.MAX_COLUMNS+1) && !abutOn) return;
         ImGui.textWrapped(tr("theory"));
         float x = ImGui.getCursorScreenPosX(), y = ImGui.getCursorScreenPosY();
         float w = Math.max(30,ImGui.getContentRegionAvailX()-6);
         var draw = ImGui.getWindowDrawList();
         draw.addRectFilled(x,y,x+w,y+6,0xffb5a290);
-        for (int i=1;i<n;i++) {
-            float cx=x+w*i/n;
-            float half=(float)Math.max(2,w*s.support().capDepth()/length/2);
-            draw.addRectFilled(cx-half,y+6,cx+half,y+10,0xff74b9e6);
-            draw.addRectFilled(cx-1.5f,y+10,cx+1.5f,y+34,0xffbaaa97);
+        if (piersOn && n > 1 && n <= BridgeSupports.MAX_COLUMNS+1) {
+            for (int i=1;i<n;i++) {
+                float cx=x+w*i/n;
+                float half=(float)Math.max(2,w*s.support().capDepth()/length/2);
+                draw.addRectFilled(cx-half,y+6,cx+half,y+10,0xff74b9e6);
+                draw.addRectFilled(cx-1.5f,y+10,cx+1.5f,y+34,0xffbaaa97);
+            }
+        }
+        if (abutOn) {
+            var abut = s.abutment();
+            float half = (float) Math.max(3, w * abut.depth() / length / 2);
+            if (abut.placement() == AbutmentPlacement.START || abut.placement() == AbutmentPlacement.BOTH)
+                draw.addRectFilled(x, y + 6, x + half * 2, y + 34, 0xff987653);
+            if (abut.placement() == AbutmentPlacement.END || abut.placement() == AbutmentPlacement.BOTH)
+                draw.addRectFilled(x + w - half * 2, y + 6, x + w, y + 34, 0xff987653);
         }
         ImGui.dummy(w,40);
     }
@@ -391,6 +448,8 @@ public final class BridgePanel {
             PluginSectionCard.SectionTone.LEVEL_1, true, this::pierControls);
         PluginSectionCard.render("bridge.cap", tr("cap_group"), null,
             PluginSectionCard.SectionTone.LEVEL_2, true, this::capControls);
+        PluginSectionCard.render("bridge.abutment", tr("abutments"), null,
+            PluginSectionCard.SectionTone.LEVEL_1, true, this::abutmentControls);
         Design view = draftView();
         if (view == null) {
             try { edited(); }
@@ -418,7 +477,7 @@ public final class BridgePanel {
             int color = switch (band.role()) {
                 case DECK_SURFACE -> 0xffa3b79b;
                 case DECK_BODY -> 0xffb5a290;
-                case MAIN_GIRDER, PIER, PIER_CAP -> 0xff987653;
+                case MAIN_GIRDER, PIER, PIER_CAP, ABUTMENT_BODY -> 0xff987653;
             };
             float left = x + (float) band.start() * scale, top = y + (float) band.depth() * scale;
             float right = left + (float) band.width() * scale, bottom = top + (float) band.height() * scale;
@@ -432,9 +491,10 @@ public final class BridgePanel {
             }
         }
         float extra = 0;
+        float bottom = y+(float)depth*scale;
         if (BridgeSupports.active(view) && geometryIssue == null) {
             var spec = s.support();
-            float cx = x+(float)s.width()*scale/2, bottom = y+(float)depth*scale;
+            float cx = x+(float)s.width()*scale/2;
             float hw = spec.capWidth()*scale/2;
             float h = spec.capHeight()*scale;
             draw.addRectFilled(cx-hw,bottom,cx+hw,bottom+h,0xff74b9e6);
@@ -445,6 +505,13 @@ public final class BridgePanel {
                 draw.addRectFilled(center-half,bottom+h,center+half,bottom+h+26,0xffbaaa97);
             }
             extra = h+26;
+        }
+        if (BridgeAbutments.active(view) && geometryIssue == null) {
+            var abut = s.abutment();
+            float cx = x+(float)s.width()*scale/2;
+            float half = abut.width()*scale/2;
+            draw.addRectFilled(cx-half, bottom + extra, cx+half, bottom + extra + 22, 0xff987653);
+            extra += 22;
         }
         ImGui.dummy(available, (float) depth * scale + 12 + extra);
         ImGui.textUnformatted(tr("total_depth") + " " + depth);
@@ -470,11 +537,15 @@ public final class BridgePanel {
             roles.add(Role.PIER_CAP);
             roles.add(Role.PIER);
         }
+        if (abutments.get()) roles.add(Role.ABUTMENT_BODY);
         for (Role role : roles) {
             ImGui.pushID(role.name());
             try {
                 ImGui.textColored(0xffb9d594, tr(role.name()));
-                ImString field = role == Role.PIER ? pierState : role == Role.PIER_CAP ? capState : materials.get(role);
+                ImString field = role == Role.PIER ? pierState
+                    : role == Role.PIER_CAP ? capState
+                    : role == Role.ABUTMENT_BODY ? abutState
+                    : materials.get(role);
                 float iconX = ImGui.getCursorScreenPosX(), iconY = ImGui.getCursorScreenPosY();
                 ImGui.dummy(20, 20);
                 if (ImGui.isItemVisible()) {
@@ -568,7 +639,9 @@ public final class BridgePanel {
         var terrain = runtime.terrain();
         int upper = runtime.count();
         if (terrain != null) {
-            upper -= terrain.caps()+terrain.piers();
+            var abut = terrain.abutments();
+            int abutBlocks = abut == null || abut.isEmpty() ? 0 : abut.blocks();
+            upper -= terrain.caps() + terrain.piers() + abutBlocks;
             ImGui.textWrapped(tr("sampled")+" "+terrain.ground().size()+"   "+tr("upper")+" "+upper);
             ImGui.textWrapped(tr("PIER_CAP")+" "+terrain.caps()+"   "+tr("PIER")+" "+terrain.piers());
             int dry = terrain.ground().size() - terrain.wetColumns();
@@ -586,6 +659,16 @@ public final class BridgePanel {
                 }
                 ImGui.textUnformatted(String.format(Locale.ROOT, "P%d  %s %d–%d",
                     i + 1, tr("pier_height"), min, max));
+            }
+            if (abut != null && !abut.isEmpty()) {
+                ImGui.textWrapped(tr("ABUTMENT_BODY") + " " + abut.blocks()
+                    + "   " + tr("abutment_columns") + " " + abut.ground().size());
+                if (!abut.startCells().isEmpty())
+                    ImGui.textUnformatted(String.format(Locale.ROOT, "%s  %s %d–%d",
+                        tr("START"), tr("abutment_height"), abut.startMin(), abut.startMax()));
+                if (!abut.endCells().isEmpty())
+                    ImGui.textUnformatted(String.format(Locale.ROOT, "%s  %s %d–%d",
+                        tr("END"), tr("abutment_height"), abut.endMin(), abut.endMax()));
             }
         }
         ImGui.textWrapped(tr("deck_group") + " " + (upper - runtime.girderCount())
@@ -612,8 +695,12 @@ public final class BridgePanel {
             automatic.get() ? preferred.get() : 0, pierType, pierWidth.get(), pierDepth.get(),
             pierType == Pier.DOUBLE ? pierGap.get() : 0, capWidth.get(), capDepth.get(), capHeight.get(),
             capState.get().strip(), pierState.get().strip(), allowWater.get()) : null;
+        AbutmentSpec abut = abutments.get()
+            ? new AbutmentSpec(abutPlacement, abutType, abutWidth.get(), abutDepth.get(), abutState.get().strip())
+            : null;
         int spans = spec == null ? Integer.parseInt(dimensions[1].get()) : automatic.get() ? 1 : manual.get();
-        Section section = new Section(structure,spans,number(dimensions[2]),number(dimensions[3]),palette,box,twin,spec);
+        Section section = new Section(structure, spans, number(dimensions[2]), number(dimensions[3]),
+            palette, box, twin, spec, abut);
         return selected.edit(name.get().strip(), a, number(dimensions[0]), section);
     }
 

@@ -58,6 +58,8 @@ public final class BridgePlanner {
             palette.put(Role.PIER_CAP,site.verifyMaterial(spec.capMaterial()));
             palette.put(Role.PIER,site.verifyMaterial(spec.pierMaterial()));
         }
+        if (BridgeAbutments.active(d))
+            palette.put(Role.ABUTMENT_BODY, site.verifyMaterial(d.section().abutment().material()));
         return palette;
     }
 
@@ -149,6 +151,9 @@ public final class BridgePlanner {
                 throw new IllegalArgumentException("expired");
             var palette = materials(design, site);
             var writes = new ArrayList<Write>(size);
+            var bearings = new ArrayList<Set<BridgeSupports.Cell>>();
+            int bearingTop = (int) (design.elevation() - design.section().thickness()
+                - design.section().girderHeight());
             for (Sweep sweep : sweeps) for (Span span : sweep.rows()) {
                 for (int x = span.start; x < span.end; x++) {
                     site.checkColumn(x, span.z, sweep.bottom(), sweep.top());
@@ -156,14 +161,37 @@ public final class BridgePlanner {
                         writes.add(new Write(x, y, span.z, palette.get(sweep.role())));
                 }
             }
+            for (var sweep : sweeps) if (sweep.bottom == bearingTop) {
+                var bearing = new HashSet<BridgeSupports.Cell>();
+                for (var row : sweep.rows) for (int x = row.start; x < row.end; x++)
+                    bearing.add(new BridgeSupports.Cell(x, row.z));
+                bearings.add(bearing);
+            }
             BridgeSupports.Snapshot snapshot = null;
+            Set<BridgeSupports.Cell> pierCells = new HashSet<>();
             if (supports != null) {
                 if (!(site instanceof BridgeSupports.Land land)) throw new IllegalArgumentException("no_ground");
                 snapshot = BridgeSupports.append(supports, land, palette, writes,
                     BridgeSupports.allowWater(design));
-                key = snapshot.bind(key);
+                for (var station : supports.stations()) {
+                    pierCells.addAll(station.cap());
+                    pierCells.addAll(station.feet());
+                }
             }
-            return new BridgePlacementPlan(key, job, writes, List.of(), MaterialStatus.VERIFIED,snapshot);
+            if (BridgeAbutments.active(design)) {
+                if (!(site instanceof BridgeSupports.Land land)) throw new IllegalArgumentException("no_ground");
+                var foot = BridgeAbutments.prepare(design, pierCells, bearings);
+                var abut = BridgeAbutments.append(design, foot, land, palette, writes, pierCells);
+                if (snapshot == null) {
+                    var emptyLayout = new BridgeSupports.Layout(bearingTop, bearingTop, List.of());
+                    snapshot = new BridgeSupports.Snapshot(emptyLayout, Map.of(), Map.of(), "", "", false,
+                        abut.digest(), 0, 0, 0, 0, abut);
+                } else {
+                    snapshot = snapshot.withAbutments(abut);
+                }
+            }
+            if (snapshot != null) key = snapshot.bind(key);
+            return new BridgePlacementPlan(key, job, writes, List.of(), MaterialStatus.VERIFIED, snapshot);
         }
     }
 

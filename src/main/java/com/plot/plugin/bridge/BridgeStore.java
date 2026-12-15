@@ -82,6 +82,7 @@ public final class BridgeStore {
                 if (support.has("allowWater") && !support.get("allowWater").getAsBoolean())
                     support.remove("allowWater");
             }
+            if (section.has("abutment") && section.get("abutment").isJsonNull()) section.remove("abutment");
             if (section.get("box").isJsonNull()) section.remove("box");
             if (section.get("twin").isJsonNull()) section.remove("twin");
         }

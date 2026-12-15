@@ -54,7 +54,10 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
     public static final int NAME_BYTES = 511;
 
     public enum Space { WORLD_XZ }
-    public enum Role { DECK_SURFACE, DECK_BODY, MAIN_GIRDER, PIER_CAP, PIER }
+    public enum Role { DECK_SURFACE, DECK_BODY, MAIN_GIRDER, PIER_CAP, PIER, ABUTMENT_BODY }
+    public enum AbutmentPlacement { NONE, START, END, BOTH }
+    /** Phase 1.3A.1: only STRAIGHT_WALL is constructible. */
+    public enum AbutmentType { STRAIGHT_WALL }
 
     public enum Structure {
         BEAM_SLAB, BEAM_BOX, BEAM_TWIN_GIRDER;
@@ -147,11 +150,39 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
         }
     }
 
+    /**
+     * Optional end abutments. Null or {@link AbutmentPlacement#NONE} means disabled.
+     * Top Y comes from superstructure bearing; bottom Y from per-column terrain.
+     */
+    public record AbutmentSpec(AbutmentPlacement placement, AbutmentType type, int width, int depth,
+                               String material) {
+        public AbutmentSpec {
+            if (placement == null || type == null) throw new IllegalArgumentException("abutment");
+            if (type != AbutmentType.STRAIGHT_WALL) throw new IllegalArgumentException("abutment_type");
+            if (placement != AbutmentPlacement.NONE) {
+                if (width < 1 || width > 64 || depth < 1 || depth > 32)
+                    throw new IllegalArgumentException("abutment_size");
+                if (material == null) throw new IllegalArgumentException("material");
+                checkState(material);
+            }
+        }
+
+        public boolean enabled() {
+            return placement != AbutmentPlacement.NONE;
+        }
+    }
+
     public record Section(Structure structure, int spanCount, double bandWidth, double thickness,
-                          Map<Role, String> materials, Box box, Twin twin, SupportSpec support) {
+                          Map<Role, String> materials, Box box, Twin twin, SupportSpec support,
+                          AbutmentSpec abutment) {
+        public Section(Structure structure, int spanCount, double bandWidth, double thickness,
+                       Map<Role, String> materials, Box box, Twin twin, SupportSpec support) {
+            this(structure, spanCount, bandWidth, thickness, materials, box, twin, support, null);
+        }
+
         public Section(Structure structure, int spanCount, double bandWidth, double thickness,
                        Map<Role, String> materials, Box box, Twin twin) {
-            this(structure, spanCount, bandWidth, thickness, materials, box, twin, null);
+            this(structure, spanCount, bandWidth, thickness, materials, box, twin, null, null);
         }
 
         public int spans(Alignment a) {
@@ -179,6 +210,8 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
                 throw new IllegalArgumentException("spacing");
             if (materials.size() != structure.roles().size()) throw new IllegalArgumentException("material");
             for (Role role : structure.roles()) checkState(materials.get(role));
+            if (abutment != null && abutment.enabled() && abutment.width() > bandWidth)
+                throw new IllegalArgumentException("abutment_size");
         }
 
         public int girderHeight() {
@@ -238,6 +271,8 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
                 checkState(section.support().pierMaterial());
                 checkState(section.support().capMaterial());
             }
+            if (section.abutment() != null && section.abutment().enabled())
+                checkState(section.abutment().material());
             if (alignment != null && Math.ceil(alignment.length()) * Math.ceil(section.width())
                     * (Math.ceil(section.thickness()) + section.girderHeight()) > MAX_VOLUME) throw new IllegalArgumentException("budget");
             if (revision < 1) throw new IllegalArgumentException("revision");
