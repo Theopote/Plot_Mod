@@ -9,7 +9,8 @@
       "com.plot.plugin.road.lamp.RoadLampGameTest",
       "com.plot.plugin.road.lamp.RoadRailGameTest",
       "com.plot.plugin.road.lamp.RoadTunnelGameTest",
-      "com.plot.plugin.road.lamp.RoadTerrainSnapshotGameTest"
+      "com.plot.plugin.road.lamp.RoadTerrainSnapshotGameTest",
+      "com.plot.plugin.bridge.BridgeUnderwaterGameTest"
     ]
   },
   "depends": {

@@ -7,7 +7,7 @@
 - `BridgePlacementPlan` 在存在地形快照时按 `PIER → PIER_CAP → 上部` 排序，层内仍为世界 XYZ。算法键升级为 `land-1.2b2`（水下为 `water-1`）。
 - `Snapshot.safe` 校验柱体连续性：柱身写入要求下方已是墩身材质；盖梁写入要求全部柱脚连续。缺失时停止后续发送，保留已确认历史。
 - `BridgeBuild.replay` 在完整/部分重做前调用 `admitRedo`；已等于目标态的位置跳过；撤销不走新建地形门禁。
-- 同一次 `submit` 内对 station 柱脚地面检查结果短周期复用（`BridgeSupports.Batch`）。
+- 1.2B.2.1：删除 `BridgeSupports.Batch`；施工按依赖 wave 发送（见 `PHASE_1_2B_2_1_HOTFIX.md`）。
 
 ## 地形列分类
 

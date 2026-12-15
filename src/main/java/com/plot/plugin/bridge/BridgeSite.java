@@ -63,6 +63,16 @@ final class BridgeSite implements BridgeSupports.Land {
             && key.session().equals(key.world() + "/" + System.identityHashCode(w));
     }
 
+    /** World bounds, chunk load, and placement reachability — never skips for water overlays. */
+    @Override public void checkReachable(int x, int z, int y) {
+        World w = world();
+        BlockPos p = new BlockPos(x, y, z);
+        if (y < w.getBottomY() || y >= w.getBottomY() + w.getHeight()
+                || !w.getWorldBorder().contains(p)) throw new IllegalArgumentException("bounds");
+        if (!w.isChunkLoaded(x >> 4, z >> 4)) throw new IllegalArgumentException("chunk");
+        if (!context.projection().canPlaceAt(p)) throw new IllegalArgumentException("chunk");
+    }
+
     @Override
     public void checkColumn(int x, int z, int bottom, int top) {
         World w = world();
@@ -91,7 +101,6 @@ final class BridgeSite implements BridgeSupports.Land {
         if (state.isOf(Blocks.AIR) || state.isOf(Blocks.CAVE_AIR)) return Sample.air();
         FluidState fluid = state.getFluidState();
         if (!fluid.isEmpty()) {
-            // Waterlogged blocks and lava stay protected for the first underwater release.
             if (!(state.getBlock() instanceof FluidBlock)
                     || fluid.getFluid() == net.minecraft.fluid.Fluids.LAVA
                     || fluid.getFluid() == net.minecraft.fluid.Fluids.FLOWING_LAVA)
@@ -120,6 +129,32 @@ final class BridgeSite implements BridgeSupports.Land {
         return state.isOf(Blocks.AIR) || state.isOf(Blocks.CAVE_AIR) || stable(state, w, pos);
     }
 
+    /** Current world state for history / continuity. Null only when the cell is unreachable. */
+    String observe(BlockPos pos) {
+        World w = world();
+        if (!w.getWorldBorder().contains(pos) || !w.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)
+                || pos.getY() < w.getBottomY() || pos.getY() >= w.getBottomY() + w.getHeight())
+            return null;
+        return describe(w.getBlockState(pos));
+    }
+
+    /**
+     * First-build overlay: planned still-water cells may be replaced.
+     * Does not by itself authorize skipping reachability checks.
+     */
+    boolean authorizeOverlay(BlockPos pos, BridgeSupports.Snapshot snapshot) {
+        if (snapshot == null) return false;
+        String water = snapshot.waterAt(pos.getX(), pos.getY(), pos.getZ());
+        if (water == null) return false;
+        Sample s = probe(new Cell(pos.getX(), pos.getZ()), pos.getY());
+        return s.kind() == Kind.WATER_SOURCE && water.equals(s.state());
+    }
+
+    boolean matchesExpected(BlockPos pos, String expected) {
+        String current = observe(pos);
+        return current != null && current.equals(expected);
+    }
+
     String baseline(BlockPos pos) {
         World w = world();
         if (!context.projection().canPlaceAt(pos) || !w.getWorldBorder().contains(pos)
@@ -128,26 +163,20 @@ final class BridgeSite implements BridgeSupports.Land {
         return restorable(state, w, pos) ? describe(state) : null;
     }
 
-    /** Scoped water capture for planned pier overlay cells only. */
+    /**
+     * History / construction baseline. Planned water cells use {@link #observe} so built pier
+     * shafts remain readable after overlay; dry cells keep the restorable allow-list.
+     */
     String baseline(BlockPos pos, BridgeSupports.Snapshot snapshot) {
-        if (snapshot != null) {
-            String water = snapshot.waterAt(pos.getX(), pos.getY(), pos.getZ());
-            if (water != null) {
-                World w = world();
-                if (!context.projection().canPlaceAt(pos) || !w.getWorldBorder().contains(pos)
-                        || !w.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) return null;
-                BlockState state = w.getBlockState(pos);
-                Sample s = probe(new Cell(pos.getX(), pos.getZ()), pos.getY());
-                if (s.kind() == Kind.WATER_SOURCE && water.equals(s.state())) return water;
-                return null;
-            }
+        if (snapshot != null && snapshot.waterAt(pos.getX(), pos.getY(), pos.getZ()) != null) {
+            if (!context.projection().canPlaceAt(pos)) return null;
+            return observe(pos);
         }
         return baseline(pos);
     }
 
     boolean observed(BlockPos pos, String value) {
-        World w = world();
-        return w.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4) && value.equals(describe(w.getBlockState(pos)));
+        return matchesExpected(pos, value);
     }
 
     private static <T extends Comparable<T>> String property(BlockState state, Property<T> p) {

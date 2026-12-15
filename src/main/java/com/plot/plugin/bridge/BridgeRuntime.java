@@ -184,10 +184,15 @@ final class BridgeRuntime {
             var key = snapshot == null ? base : snapshot.bind(base);
             var plan = preview.require(key);
             if (snapshot != null) snapshot.verify(site);
-            // Revalidate the exact list, never rerun scan conversion.
+            // Reachability for every cell; overlay type only relaxes restorable for planned water.
             for (var write : plan.writes()) {
-                if (snapshot != null && snapshot.waterAt(write.x(), write.y(), write.z()) != null) continue;
-                site.checkColumn(write.x(), write.z(), write.y(), write.y() + 1);
+                site.checkReachable(write.x(), write.z(), write.y());
+                BlockPos pos = new BlockPos(write.x(), write.y(), write.z());
+                if (snapshot != null && snapshot.waterAt(write.x(), write.y(), write.z()) != null) {
+                    if (!site.authorizeOverlay(pos, snapshot)) throw new IllegalArgumentException("protected");
+                } else {
+                    site.checkColumn(write.x(), write.z(), write.y(), write.y() + 1);
+                }
             }
             var access = new BridgeBuild.Access() {
                 public boolean owns(BridgePlacementPlan.Key current) {
@@ -209,24 +214,33 @@ final class BridgeRuntime {
                 }
                 private BridgeSupports.Looking looking() {
                     return (cell, y) -> {
-                        String value = before(new BlockPos(cell.x(), y, cell.z()));
+                        String value = site.observe(new BlockPos(cell.x(), y, cell.z()));
                         return value == null || value.equals("minecraft:air") || value.equals("minecraft:cave_air")
                             ? null : value;
                     };
                 }
                 public boolean safeToPlace(BlockPos pos) {
-                    return safeToPlace(pos, null);
-                }
-                public boolean safeToPlace(BlockPos pos, BridgeSupports.Batch batch) {
                     if (snapshot == null) return true;
                     var cell = new BridgeSupports.Cell(pos.getX(),pos.getZ());
                     try {
-                        if (snapshot.safe(site, cell, pos.getY(), looking(), batch)) return true;
+                        if (snapshot.safe(site, cell, pos.getY(), looking())) return true;
                         issue = "terrain_changed";
                         problem = cell;
                     } catch (RuntimeException unavailable) {
                         issue = diagnostic(unavailable);
                         problem = unavailable instanceof BridgeSupports.Problem p ? p.cell : cell;
+                    }
+                    return false;
+                }
+                public boolean stageReady(List<BlockWrite> upcoming) {
+                    if (snapshot == null || upcoming.isEmpty()) return true;
+                    if (upcoming.getFirst().pos().getY() < snapshot.layout().bottom()) return true;
+                    try {
+                        if (snapshot.supportsIntact(site, looking())) return true;
+                        issue = "terrain_changed";
+                        problem = snapshot.layout().stations().getFirst().feet().iterator().next();
+                    } catch (RuntimeException unavailable) {
+                        issue = diagnostic(unavailable);
                     }
                     return false;
                 }
@@ -239,7 +253,7 @@ final class BridgeRuntime {
                 }
                 public String before(BlockPos pos) { return site.baseline(pos, snapshot); }
                 public boolean observed(BlockPos pos, String state) {
-                    return site.sameWorld(key) && site.observed(pos, state);
+                    return site.sameWorld(key) && site.matchesExpected(pos, state);
                 }
             };
             start(new BridgeBuild(ctx.placement(), access, key, PlotI18n.tr("plugin.bridge.history") + " " + d.name()),

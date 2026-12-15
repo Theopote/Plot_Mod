@@ -93,10 +93,10 @@ final class WaterPierChecks {
             blocks.put(new net.minecraft.util.math.BlockPos(foot.x(), y, foot.z()), POST);
         // Gap at mid, then pretend higher pier exists — writing above the gap must fail.
         blocks.put(new net.minecraft.util.math.BlockPos(foot.x(), mid + 1, foot.z()), POST);
-        check(!p.terrain().safe(site, foot, mid + 2, look, null));
+        check(!p.terrain().safe(site, foot, mid + 2, look));
         // Cap requires continuous shaft.
         BridgeSupports.Cell cap = p.terrain().layout().stations().getFirst().cap().iterator().next();
-        check(!p.terrain().safe(site, cap, p.terrain().layout().bottom(), look, null));
+        check(!p.terrain().safe(site, cap, p.terrain().layout().bottom(), look));
     }
 
     /** W326: full redo admission rejects changed ground. */
@@ -245,9 +245,9 @@ final class WaterPierChecks {
         var blocks = new HashMap<net.minecraft.util.math.BlockPos, String>();
         var look = looking(blocks);
         BridgeSupports.Cell foot = p.terrain().ground().keySet().iterator().next();
-        check(p.terrain().safe(site, foot, 41, look, null));
+        check(p.terrain().safe(site, foot, 41, look));
         site.soil = "minecraft:stone";
-        check(!p.terrain().safe(site, foot, 41, look, null));
+        check(!p.terrain().safe(site, foot, 41, look));
     }
 
     /** W338: undo restores captured water baselines through Access. */
@@ -268,15 +268,16 @@ final class WaterPierChecks {
         var job = new BridgeBuild(queue, new BridgeBuild.Access() {
             public boolean valid(BridgePlacementPlan.Key key, boolean building) { return true; }
             public String before(net.minecraft.util.math.BlockPos pos) {
+                // Production-like observe: return the actual cell (water or built pier), never null after build.
                 String water = p.terrain().waterAt(pos.getX(), pos.getY(), pos.getZ());
-                if (water != null) return blocks.getOrDefault(pos, water);
-                return blocks.getOrDefault(pos, "minecraft:air");
+                if (blocks.containsKey(pos)) return blocks.get(pos);
+                return water != null ? water : "minecraft:air";
             }
             public boolean observed(net.minecraft.util.math.BlockPos pos, String state) {
                 return before(pos).equals(state);
             }
-            public boolean safeToPlace(net.minecraft.util.math.BlockPos pos, BridgeSupports.Batch batch) {
-                return p.terrain().safe(site, new BridgeSupports.Cell(pos.getX(), pos.getZ()), pos.getY(), look, batch);
+            public boolean safeToPlace(net.minecraft.util.math.BlockPos pos) {
+                return p.terrain().safe(site, new BridgeSupports.Cell(pos.getX(), pos.getZ()), pos.getY(), look);
             }
         }, p.key(), "water");
         var history = new ArrayList<com.plot.core.command.Command>();
@@ -293,22 +294,52 @@ final class WaterPierChecks {
         }
     }
 
-    /** W339: redo after partial failure keeps history. */
+    /** W339: partial redo admits upper-only remainders only when shafts stay intact. */
     static void w339_redoPartial() {
         var site = new Site();
         site.bed = 40;
         site.waterTop = 50;
         var p = make(bridge(wet(Pier.SINGLE)), site);
-        var remaining = List.of(p.writes().getFirst());
-        p.terrain().admit(site, (c, y) -> null, remaining.stream()
-            .filter(w -> w.y() < p.terrain().layout().bottom()).toList());
+        var blocks = new HashMap<net.minecraft.util.math.BlockPos, String>();
+        for (var w : p.writes()) {
+            if (w.y() < p.terrain().layout().top())
+                blocks.put(new net.minecraft.util.math.BlockPos(w.x(), w.y(), w.z()), w.state());
+        }
+        var upperOnly = p.writes().stream().filter(w -> w.y() >= p.terrain().layout().top()).toList();
+        check(!upperOnly.isEmpty());
+        p.terrain().admit(site, looking(blocks), upperOnly);
+        blocks.clear();
+        reject("terrain_changed", () -> p.terrain().admit(site, looking(blocks), upperOnly));
     }
 
-    /** W340: unconfirmed positions stay protected by BridgeBuild (smoke via empty remaining). */
+    /** W340: unconfirmed positions block blind redo resend. */
     static void w340_unconfirmed() {
         var site = new Site();
         var p = make(bridge(land(Pier.SINGLE)), site);
-        check(p.terrain() != null && !p.writes().isEmpty());
+        var queue = new com.plot.infrastructure.event.block.BlockPlacementScheduler();
+        var blocks = new HashMap<net.minecraft.util.math.BlockPos, String>();
+        queue.setBlockWriterForTest((pos, value) -> {
+            blocks.put(pos, value);
+            return true;
+        });
+        var look = looking(blocks);
+        var job = new BridgeBuild(queue, new BridgeBuild.Access() {
+            public boolean valid(BridgePlacementPlan.Key key, boolean building) { return true; }
+            public String before(net.minecraft.util.math.BlockPos pos) {
+                return blocks.getOrDefault(pos, "minecraft:air");
+            }
+            public boolean observed(net.minecraft.util.math.BlockPos pos, String state) {
+                // Never confirm — forces unconfirmed retention.
+                return false;
+            }
+            public boolean safeToPlace(net.minecraft.util.math.BlockPos pos) {
+                return p.terrain().safe(site, new BridgeSupports.Cell(pos.getX(), pos.getZ()), pos.getY(), look);
+            }
+        }, p.key(), "unc");
+        var history = new ArrayList<com.plot.core.command.Command>();
+        job.start(p, JOB, history::add);
+        for (int i = 0; i < 500 && queue.isBusy(); i++) queue.tickForTest();
+        check(job.result() != null && !job.result().unconfirmedIndices().isEmpty());
     }
 
     /** W341: combined write and sample budgets still enforced. */
@@ -325,20 +356,40 @@ final class WaterPierChecks {
             new Alignment(Space.WORLD_XZ, 0, 0, 150, 0), 64, crowded), new Site()));
     }
 
-    /** W342: land piers still work for all three decks. */
+    /** W342: land piers complete through scheduler waves for all three decks. */
     static void w342_landRegression() {
         for (String id : List.of(SLAB, BOX, TWIN)) for (Pier type : Pier.values()) {
             var s = PRESETS.get(id);
             var section = new Section(s.structure(), 2, s.width(), s.thickness(), s.materials(), s.box(), s.twin(), land(type));
             var d = BASE.edit(id, new Alignment(Space.WORLD_XZ, 0, 0, 48, 0), 64, section);
-            var p = make(d, new Site());
+            var site = new Site();
+            var p = make(d, site);
             check(p.terrain() != null && p.terrain().waterBlocks() == 0);
-            check(p.writes().getFirst().y() <= p.writes().getLast().y()
-                || p.terrain().rank(p.writes().getFirst()) <= p.terrain().rank(p.writes().getLast()));
+            var queue = new com.plot.infrastructure.event.block.BlockPlacementScheduler();
+            var blocks = new HashMap<net.minecraft.util.math.BlockPos, String>();
+            queue.setBlockWriterForTest((pos, value) -> { blocks.put(pos, value); return true; });
+            var look = looking(blocks);
+            var job = new BridgeBuild(queue, new BridgeBuild.Access() {
+                public boolean valid(BridgePlacementPlan.Key key, boolean building) { return true; }
+                public String before(net.minecraft.util.math.BlockPos pos) {
+                    return blocks.getOrDefault(pos, "minecraft:air");
+                }
+                public boolean observed(net.minecraft.util.math.BlockPos pos, String state) {
+                    return before(pos).equals(state);
+                }
+                public boolean safeToPlace(net.minecraft.util.math.BlockPos pos) {
+                    return p.terrain().safe(site, new BridgeSupports.Cell(pos.getX(), pos.getZ()), pos.getY(), look);
+                }
+            }, p.key(), id);
+            var history = new ArrayList<com.plot.core.command.Command>();
+            job.start(p, JOB, history::add);
+            for (int i = 0; i < 800 && queue.isBusy(); i++) queue.tickForTest();
+            check(job.result().isFullSuccess() && history.size() == 1);
+            check(blocks.size() == p.writes().size());
         }
     }
 
-    /** W343: preview plan order is pier → cap → upper. */
+    /** W343: Ghost-equivalent plan waves match construction index mapping. */
     static void w343_order() {
         var p = make(bridge(land(Pier.SINGLE)), new Site());
         int last = -1;
@@ -347,6 +398,11 @@ final class WaterPierChecks {
             check(rank >= last);
             last = rank;
         }
+        var waves = BridgeSupports.waves(p);
+        check(!waves.isEmpty());
+        var seen = new HashSet<Integer>();
+        for (var wave : waves) for (int i : wave) check(seen.add(i));
+        check(seen.size() == p.writes().size());
     }
 
     public static void main(String[] args) {

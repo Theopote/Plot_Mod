@@ -29,18 +29,14 @@ final class BridgeSupports {
     /** Classifies one column cell. Never uses null to mean air, fluid, and unknown together. */
     interface Land extends SlabPlanner.Site {
         Sample probe(Cell c, int y);
+        /** Bounds/chunk/reachability only — overlay type is separate. */
+        default void checkReachable(int x, int z, int y) { checkColumn(x, z, y, y + 1); }
     }
 
     /** Observed world contents for continuity; null/air-like means empty. */
     @FunctionalInterface
     interface Looking {
         String block(Cell c, int y);
-    }
-
-    /** Short-lived reuse of station foot checks within one construction batch. */
-    static final class Batch {
-        private final IdentityHashMap<Station, Boolean> feet = new IdentityHashMap<>();
-        void clear() { feet.clear(); }
     }
 
     static boolean active(Design d) {
@@ -126,6 +122,13 @@ final class BridgeSupports {
             return 2;
         }
 
+        /** Pier layer height above ground for dependency waves; 0 if not a pier shaft cell. */
+        int pierLayer(Write w) {
+            if (w.y() >= layout.bottom) return -1;
+            Ground g = ground.get(new Cell(w.x(), w.z()));
+            return g == null ? -1 : w.y() - g.y();
+        }
+
         private boolean clearance(Land site, Cell c, int y) {
             Sample s = site.probe(c, y);
             return switch (s.kind()) {
@@ -147,20 +150,24 @@ final class BridgeSupports {
             for (int y = from; y < toExclusive; y++) {
                 if (!pierMaterial.equals(world.block(foot, y))) return false;
             }
-            return from <= toExclusive;
+            return true;
         }
 
-        private boolean feetOk(Land site, Station station, Batch batch) {
-            if (batch != null) {
-                Boolean cached = batch.feet.get(station);
-                if (cached != null) return cached;
+        private boolean feetGroundOk(Land site, Station station) {
+            for (Cell foot : station.feet) if (!groundMatches(site, foot)) return false;
+            return true;
+        }
+
+        /** Bounded support integrity for stage gates and upper writes. */
+        boolean supportsIntact(Land site, Looking world) {
+            for (Station station : layout.stations) {
+                if (!feetGroundOk(site, station)) return false;
+                for (Cell foot : station.feet) {
+                    Ground base = ground.get(foot);
+                    if (!pierContinuous(world, foot, base.y + 1, layout.bottom)) return false;
+                }
             }
-            boolean ok = true;
-            for (Cell foot : station.feet) {
-                if (!groundMatches(site, foot)) { ok = false; break; }
-            }
-            if (batch != null) batch.feet.put(station, ok);
-            return ok;
+            return true;
         }
 
         void verify(Land site) {
@@ -195,13 +202,14 @@ final class BridgeSupports {
                 }
         }
 
-        /** Full redo / remaining lower-structure admission. Already-matching targets are ignored. */
+        /**
+         * Redo admission for remaining writes. Upper-only remainders still require intact supports.
+         */
         void admit(Land site, Looking world, Collection<Write> remaining) {
+            boolean anyLower = remaining.stream().anyMatch(w -> w.y() < layout.top);
+            boolean anyUpper = remaining.stream().anyMatch(w -> w.y() >= layout.top);
             var need = new HashSet<String>();
-            for (Write w : remaining) {
-                if (w.y() >= layout.top) continue;
-                need.add(w.x() + "," + w.y() + "," + w.z());
-            }
+            for (Write w : remaining) need.add(w.x() + "," + w.y() + "," + w.z());
             for (Write w : remaining) {
                 if (w.y() >= layout.top) continue;
                 Cell c = new Cell(w.x(), w.z());
@@ -220,6 +228,10 @@ final class BridgeSupports {
                     }
                 }
             }
+            if (anyUpper && (!anyLower || remaining.stream().noneMatch(w -> w.y() < layout.bottom))) {
+                if (!supportsIntact(site, world)) throw new Problem("terrain_changed",
+                    layout.stations.isEmpty() ? new Cell(0, 0) : layout.stations.getFirst().feet().iterator().next());
+            }
         }
 
         private boolean supportedOrScheduled(Looking world, Set<String> need, Cell foot, int from, int toExclusive) {
@@ -237,11 +249,11 @@ final class BridgeSupports {
         }
 
         boolean safe(Land site, Cell c, int y) {
-            return safe(site, c, y, (cc, yy) -> null, null);
+            return safe(site, c, y, (cc, yy) -> null);
         }
 
-        boolean safe(Land site, Cell c, int y, Looking world, Batch batch) {
-            if (y >= layout.top) return true;
+        boolean safe(Land site, Cell c, int y, Looking world) {
+            if (y >= layout.top) return supportsIntact(site, world);
             if (!clearance(site, c, y)) return false;
             Ground g = ground.get(c);
             if (y < layout.bottom) {
@@ -249,7 +261,7 @@ final class BridgeSupports {
                 return pierContinuous(world, c, g.y + 1, y);
             }
             for (var station : layout.stations) if (station.cap.contains(c)) {
-                if (!feetOk(site, station, batch)) return false;
+                if (!feetGroundOk(site, station)) return false;
                 for (Cell foot : station.feet) {
                     Ground base = ground.get(foot);
                     if (!pierContinuous(world, foot, base.y + 1, layout.bottom)) return false;
@@ -281,6 +293,7 @@ final class BridgeSupports {
                             throw new Problem("pier_water", c);
                         throw new Problem("pier_blocked", c);
                     }
+                    site.checkReachable(c.x, c.z, y);
                     writes.add(new Write(c.x,y,c.z,palette.get(Role.PIER_CAP)));
                     caps++;
                 }
@@ -326,15 +339,11 @@ final class BridgeSupports {
                         case FLOWING_WATER -> throw new Problem("pier_water", c);
                         default -> throw new Problem("pier_blocked", c);
                     }
+                    site.checkReachable(c.x, c.z, y);
                 }
-                // Dry segments still use the ordinary restorable check; water cells are scoped separately.
-                if (!allowWater || water.keySet().stream().noneMatch(k -> k.startsWith(c.x + ",") && k.endsWith("," + c.z)))
-                    site.checkColumn(c.x, c.z, start, bottom);
-                else {
-                    for (int y = start; y < bottom; y++) {
-                        if (water.containsKey(c.x + "," + y + "," + c.z)) continue;
-                        site.checkColumn(c.x, c.z, y, y + 1);
-                    }
+                for (int y = start; y < bottom; y++) {
+                    if (water.containsKey(c.x + "," + y + "," + c.z)) continue;
+                    site.checkColumn(c.x, c.z, y, y + 1);
                 }
                 for (int y=start;y<bottom;y++) writes.add(new Write(c.x,y,c.z,pierMaterial));
                 piers += height;
@@ -349,5 +358,37 @@ final class BridgeSupports {
 
     static Snapshot append(Layout layout, Land site, Map<Role,String> palette, List<Write> writes) {
         return append(layout, site, palette, writes, false);
+    }
+
+    /**
+     * Dependency waves over the immutable plan index space: pier layers by height, then caps, then upper.
+     */
+    static List<List<Integer>> waves(BridgePlacementPlan plan) {
+        Snapshot snap = plan.terrain();
+        List<Write> writes = plan.writes();
+        if (snap == null) {
+            var all = new ArrayList<Integer>(writes.size());
+            for (int i = 0; i < writes.size(); i++) all.add(i);
+            return List.of(all);
+        }
+        int maxLayer = 0;
+        for (Write w : writes) maxLayer = Math.max(maxLayer, snap.pierLayer(w));
+        var layers = new ArrayList<List<Integer>>();
+        for (int h = 1; h <= maxLayer; h++) {
+            var wave = new ArrayList<Integer>();
+            for (int i = 0; i < writes.size(); i++)
+                if (snap.pierLayer(writes.get(i)) == h) wave.add(i);
+            if (!wave.isEmpty()) layers.add(wave);
+        }
+        var caps = new ArrayList<Integer>();
+        var upper = new ArrayList<Integer>();
+        for (int i = 0; i < writes.size(); i++) {
+            int rank = snap.rank(writes.get(i));
+            if (rank == 1) caps.add(i);
+            else if (rank == 2) upper.add(i);
+        }
+        if (!caps.isEmpty()) layers.add(caps);
+        if (!upper.isEmpty()) layers.add(upper);
+        return List.copyOf(layers);
     }
 }

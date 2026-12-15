@@ -210,11 +210,8 @@ final class PierChecks {
             public boolean observed(net.minecraft.util.math.BlockPos pos,String state) {
                 return before(pos).equals(state);
             }
-            public boolean safeToPlace(net.minecraft.util.math.BlockPos pos, BridgeSupports.Batch batch) {
-                return p.terrain().safe(site, new Cell(pos.getX(), pos.getZ()), pos.getY(), looking, batch);
-            }
             public boolean safeToPlace(net.minecraft.util.math.BlockPos pos) {
-                return safeToPlace(pos, null);
+                return p.terrain().safe(site, new Cell(pos.getX(), pos.getZ()), pos.getY(), looking);
             }
         },p.key(),"land");
         var history = new ArrayList<com.plot.core.command.Command>();
@@ -231,7 +228,7 @@ final class PierChecks {
         check(!queue.isBusy() && blocks.values().stream().allMatch("minecraft:air"::equals));
         reject("terrain_changed",()->p.terrain().verify(site));
         check(!p.key().terrain().equals(make(d,site).key().terrain()));
-        check(!p.terrain().safe(site,new Cell(24,0),49, looking, null));
+        check(!p.terrain().safe(site,new Cell(24,0),49, looking));
         site.height = c -> 49;
         reject("terrain_changed",()->p.terrain().verify(site));
     }
