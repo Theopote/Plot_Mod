@@ -280,7 +280,7 @@ public final class TunnelJunctionConnectivityPass {
     }
 
     /**
-     * 连通清障体积硬夹：{@code Y < 自然地表}，且在提供路面标高场时 {@code Y < roadY + clearHeight}。
+     * 连通清障体积硬夹：{@code Y < 自然地表}，且在提供路面标高场时 {@code Y <= roadY + clearHeight}。
      */
     static Set<BlockPos> retainBelowDesignEnvelope(
             Set<BlockPos> volume,
@@ -316,8 +316,8 @@ public final class TunnelJunctionConnectivityPass {
             }
             if (roadYAt != null && clearHeight > 0 && plan != null) {
                 int roadY = roadYAt.applyAsInt(plan);
-                int cavityTop = roadY + clearHeight;
-                // 洞腔顶为 roadY+clearHeight；空气格不得触及或超过该标高（衬砌起始）。
+                int cavityTop = roadY + clearHeight + 1;
+                // The first lining cell is one block above the last air cell.
                 if (pos.getY() >= cavityTop) {
                     continue;
                 }

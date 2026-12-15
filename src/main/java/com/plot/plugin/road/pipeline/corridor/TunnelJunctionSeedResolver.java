@@ -246,7 +246,7 @@ public final class TunnelJunctionSeedResolver {
     }
 
     /**
-     * 平交广场净空绝对上限：各隧道进口设计洞腔顶（roadY+clearHeight）的最小值。
+     * 平交广场净空绝对上限：各隧道进口设计洞腔顶（roadY+clearHeight+1）的最小值。
      * <p>
      * 不含衬砌壳（{@code mask.maxY} 含 lining）；广场 {@code punchColumn} 无掩膜过滤，
      * 必须停在洞腔顶，否则会把洞顶衬砌与覆土当「上方障碍」掏穿成十字露天边坡。
@@ -261,7 +261,7 @@ public final class TunnelJunctionSeedResolver {
             if (approach == null || approach.tunnelStyle() == null) {
                 continue;
             }
-            cap = Math.min(cap, approach.roadY() + clearHeight);
+            cap = Math.min(cap, approach.roadY() + clearHeight + 1);
         }
         return cap == Integer.MAX_VALUE ? null : cap;
     }
@@ -344,7 +344,7 @@ public final class TunnelJunctionSeedResolver {
             if (style == null) {
                 continue;
             }
-            cap = Math.min(cap, junctionY + Math.max(1, style.clearHeight()));
+            cap = Math.min(cap, junctionY + Math.max(1, style.clearHeight()) + 1);
         }
         return cap == Integer.MAX_VALUE ? null : cap;
     }

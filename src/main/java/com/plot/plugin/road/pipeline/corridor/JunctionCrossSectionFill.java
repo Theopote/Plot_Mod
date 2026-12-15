@@ -507,7 +507,7 @@ public final class JunctionCrossSectionFill {
         if (!hasTunnelApproaches) {
             return true;
         }
-        int roofTop = roadY + Math.max(1, clearHeight) + Math.max(1, liningThickness) - 1;
+        int roofTop = roadY + Math.max(1, clearHeight) + Math.max(1, liningThickness);
         TunnelColumnConstruction.Mode mode = TunnelColumnConstruction.resolve(
             false, terrain, planPoint, roofTop);
         return mode != TunnelColumnConstruction.Mode.ENCLOSED;

@@ -287,4 +287,17 @@ class RoadNetworkMutationTransactionTest {
         assertEquals(1, changeNotifications.get());
         assertTrue(manager.canUndo());
     }
+
+    @Test
+    void nestedEditAndUndoCannotReplacePendingSnapshot() {
+        manager.beginNetworkEdit();
+        manager.getNetwork().createRoad("draft");
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+            () -> manager.mutateNetwork(() -> {}));
+        manager.undo();
+        assertTrue(manager.hasPendingNetworkEdit());
+        assertTrue(manager.getNetwork().getRoad("draft") != null);
+        manager.cancelPendingNetworkEdit();
+        assertTrue(manager.getNetwork().getRoad("draft") == null);
+    }
 }

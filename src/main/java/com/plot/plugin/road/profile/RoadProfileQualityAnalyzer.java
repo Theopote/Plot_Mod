@@ -94,7 +94,9 @@ public final class RoadProfileQualityAnalyzer {
             maxDeviation = Math.max(maxDeviation, Math.abs(designElevations.get(i) - build.get(i)));
 
             double mid = stations.get(i - 1) + span * 0.5;
-            int groundY = (int) Math.round(chart.groundElevationAt(mid));
+            double ground = chart.groundElevationAt(mid);
+            if (!Double.isFinite(ground)) continue;
+            int groundY = (int) Math.round(ground);
             int diff = prevBuildY - groundY;
             if (diff > 1) {
                 fill += (diff - 1) * span;
@@ -212,7 +214,9 @@ public final class RoadProfileQualityAnalyzer {
             BuildHeightSample sample,
             double span) {
         double mid = sample.station() + span * 0.5;
-        int groundY = (int) Math.round(chart.groundElevationAt(mid));
+        double ground = chart.groundElevationAt(mid);
+        if (!Double.isFinite(ground)) return new EarthworkDelta(0.0, 0.0);
+        int groundY = (int) Math.round(ground);
         int diff = sample.buildY() - groundY;
         if (diff > 1) {
             return new EarthworkDelta(0.0, (diff - 1) * span);

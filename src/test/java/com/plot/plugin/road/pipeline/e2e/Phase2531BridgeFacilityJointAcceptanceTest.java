@@ -302,6 +302,11 @@ class Phase2531BridgeFacilityJointAcceptanceTest {
     void sameEdgeUsesTheLocalRoleAtTwoGradeSeparatedJunctions() {
         var fixture = RoadGoldenScenarioFactory.r11GradeSeparated();
         var network = fixture.network();
+        // Keep the original six-block deck separation for this 100-block mixed-role fixture.
+        var underpassStyle = fixture.config().getTunnelStyle().copy();
+        underpassStyle.setClearHeight(4);
+        network.getRoad("ew").setTunnelStyle(underpassStyle);
+        network.getRoad("ns").setTunnelStyle(underpassStyle.copy());
         var upperJunction = network.getNodes().values().stream()
             .filter(RoadNode::isGradeSeparated).findFirst().orElseThrow();
         var formerNorthEdge = network.getEdges().values().stream()

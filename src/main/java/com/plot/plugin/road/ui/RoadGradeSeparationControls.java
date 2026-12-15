@@ -234,7 +234,7 @@ public final class RoadGradeSeparationControls {
                 crossing.roadAId(),
                 crossing.stationA(),
                 crossing.roadBId(),
-                crossing.stationB())) {
+                crossing.stationB(), config)) {
             return false;
         }
         RoadUiWidgets.textWrappedColored(
@@ -258,7 +258,7 @@ public final class RoadGradeSeparationControls {
         double stationA = resolveNodeStationOnRoad(network, node, roadIds.get(0));
         double stationB = resolveNodeStationOnRoad(network, node, roadIds.get(1));
         if (!CrossingGradeClassifier.profileSuggestsGradeSeparation(
-                network, roadIds.get(0), stationA, roadIds.get(1), stationB)) {
+                network, roadIds.get(0), stationA, roadIds.get(1), stationB, config)) {
             return false;
         }
         RoadUiWidgets.textWrappedColored(
@@ -276,7 +276,7 @@ public final class RoadGradeSeparationControls {
             RoadNetwork network,
             RoadSystemConfig config) {
         RoadStackCrossing classified = CrossingGradeClassifier.classifyStack(
-            network, stack.roadId(), stack.stationA(), stack.stationB(), stack.position());
+            network, stack.roadId(), stack.stationA(), stack.stationB(), stack.position(), config);
         if (stack.type() != CrossingType.AT_GRADE
                 || classified.type() != CrossingType.GRADE_SEPARATED) {
             return false;

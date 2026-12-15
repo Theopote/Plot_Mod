@@ -43,7 +43,7 @@ class TunnelCavityClearCapFallbackTest {
             "empty approaches alone yield no cap");
         Integer cap = TunnelJunctionSeedResolver.inferTunnelCavityClearCapFromEdges(
             network, edges, edgeResults, junctionY, config);
-        assertEquals(junctionY + clearHeight, cap);
+        assertEquals(junctionY + clearHeight + 1, cap);
     }
 
     @Test

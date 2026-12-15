@@ -97,8 +97,8 @@ public final class RoadAutoRepair {
 
         if (before.contains(RoadRepairIssue.INTERSECTION_INCOMPLETE)
                 || before.contains(RoadRepairIssue.INTERSECTION_PENDING)) {
-            RoadCrossingReconciler.reconcileCrossings(network);
-            com.plot.plugin.road.crossing.RoadStackCrossingReconciler.reconcileStackCrossings(network);
+            RoadCrossingReconciler.reconcileCrossingsDetailed(network, com.plot.plugin.road.async.RoadPreviewCancellationToken.none(), config);
+            com.plot.plugin.road.crossing.RoadStackCrossingReconciler.reconcileStackCrossingsDetailed(network, config);
             steps++;
             if (onIntersectionReconciled != null) {
                 onIntersectionReconciled.run();

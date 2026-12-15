@@ -171,4 +171,20 @@ class RoadStationMirroringTest {
         Integer width = section.getCarriageway().getWidth();
         return width != null ? width : 0;
     }
+
+    @Test
+    void smoothReversePreservesInterpolationAndRejectsLossyPartialReverse() {
+        var mode = com.plot.plugin.road.model.section.VariableCrossSectionTransitionMode.SMOOTH;
+        var base = sectionWithWidth(7);
+        var source = new RoadVariableCrossSections(List.of(
+            StationCrossSection.at(20, sectionWithWidth(9)),
+            StationCrossSection.at(80, sectionWithWidth(13))), mode);
+        var reversed = RoadStationMirroring.mirrorVariableCrossSections(source, base, 100);
+        assertEquals(mode, reversed.getTransitionMode());
+        assertEquals(List.of(0.0, 20.0, 80.0, 100.0),
+            reversed.sortedStations().stream().map(StationCrossSection::getStation).toList());
+        org.junit.jupiter.api.Assertions.assertThrows(StationMigrationRefuseException.class,
+            () -> RoadStationMirroring.mirrorVariableCrossSectionsInRange(source, base, 100, 30, 60));
+        assertEquals(2, source.stationCount());
+    }
 }

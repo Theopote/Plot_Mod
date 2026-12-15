@@ -166,6 +166,7 @@ public final class RoadStationMirroring {
                 mirrored.add(pvi.copy());
             }
         }
+        mirrored.sort(Comparator.comparingDouble(PointOfVerticalIntersection::getStation));
         return new RoadVerticalAlignment(mirrored);
     }
 
@@ -187,6 +188,10 @@ public final class RoadStationMirroring {
         }
 
         RoadCrossSection defaultSection = roadDefault != null ? roadDefault : new RoadCrossSection();
+        if (source.getTransitionMode() == com.plot.plugin.road.model.section.VariableCrossSectionTransitionMode.SMOOTH) {
+            // A discontinuity at either boundary cannot be represented by SMOOTH keys.
+            throw new StationMigrationRefuseException("Cannot reverse a partial SMOOTH profile losslessly");
+        }
         List<Interval> intervals = buildIntervals(sorted, defaultSection, totalLength);
         List<Interval> mirrored = new ArrayList<>();
         for (Interval interval : intervals) {
@@ -231,6 +236,20 @@ public final class RoadStationMirroring {
         }
 
         RoadCrossSection defaultSection = roadDefault != null ? roadDefault : new RoadCrossSection();
+        if (source.getTransitionMode() == com.plot.plugin.road.model.section.VariableCrossSectionTransitionMode.SMOOTH) {
+            List<StationCrossSection> keys = new ArrayList<>();
+            if (sorted.getLast().getStation() < totalLength - EPSILON) {
+                keys.add(StationCrossSection.at(0, sorted.getLast().getCrossSection().mirroredForReverseDirection()));
+            }
+            for (StationCrossSection key : sorted.reversed()) {
+                keys.add(StationCrossSection.at(Math.max(0, totalLength - key.getStation()),
+                    key.getCrossSection().mirroredForReverseDirection()));
+            }
+            if (sorted.getFirst().getStation() > EPSILON) {
+                keys.add(StationCrossSection.at(totalLength, defaultSection.mirroredForReverseDirection()));
+            }
+            return new RoadVariableCrossSections(keys, source.getTransitionMode());
+        }
         List<Interval> intervals = buildIntervals(sorted, defaultSection, totalLength);
         List<Interval> mirrored = new ArrayList<>();
         for (Interval interval : intervals) {
@@ -381,7 +400,7 @@ public final class RoadStationMirroring {
             parts.add(new Interval(
                 rangeStart + rangeEnd - midEnd,
                 rangeStart + rangeEnd - midStart,
-                interval.template));
+                interval.template.mirroredForReverseDirection()));
         }
         return parts;
     }

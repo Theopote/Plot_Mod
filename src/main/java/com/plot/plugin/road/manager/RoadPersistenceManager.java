@@ -118,6 +118,7 @@ public final class RoadPersistenceManager {
             Runnable onSelectionReset) {
         try {
             RoadNetwork loaded = RoadNetworkPersistence.load(file);
+            failedLoads.remove(file.toAbsolutePath().normalize());
             history.clear();
             onSelectionReset.run();
             return loaded;
@@ -133,6 +134,7 @@ public final class RoadPersistenceManager {
             Runnable onSelectionReset) {
         try {
             RoadNetwork loaded = RoadNetworkPersistence.load(file);
+            failedLoads.remove(file.toAbsolutePath().normalize());
             onLoaded.accept(loaded);
             onSelectionReset.run();
             return true;
@@ -142,7 +144,10 @@ public final class RoadPersistenceManager {
         }
     }
 
+    private final java.util.Set<Path> failedLoads = new java.util.HashSet<>();
+
     private void reportLoadFailure(Path file, IOException e) {
+        failedLoads.add(file.toAbsolutePath().normalize());
         LOGGER.error("加载道路网络失败: {}", e.getMessage(), e);
         if (e instanceof RoadNetworkFormatException) {
             status.error(e.getMessage());
@@ -152,6 +157,10 @@ public final class RoadPersistenceManager {
     }
 
     public boolean saveNetworkFile(Path file, RoadNetwork network) {
+        if (file != null && failedLoads.contains(file.toAbsolutePath().normalize())) {
+            status.error(PlotI18n.tr("plugin.road.network.save_failed", file.getFileName()));
+            return false;
+        }
         if (network == null || file == null) {
             return false;
         }

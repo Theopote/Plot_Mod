@@ -1499,8 +1499,14 @@ public class RoadNetwork {
                 RoadNetworkFormatException.Reason.VALIDATION_FAILED,
                 PlotI18n.error("error.plot.road.network.invalid_json"));
         }
-        validateNetworkData(data);
-        return migrateNetworkData(data).toNetwork();
+        try {
+            validateNetworkData(data);
+            return migrateNetworkData(data).toNetwork();
+        } catch (RuntimeException e) {
+            throw new RoadNetworkFormatException(
+                RoadNetworkFormatException.Reason.VALIDATION_FAILED,
+                PlotI18n.error("error.plot.road.network.invalid_json"), e);
+        }
     }
 
     private static NetworkData migrateNetworkData(NetworkData data) throws RoadNetworkFormatException {
@@ -1563,14 +1569,36 @@ public class RoadNetwork {
         }
     }
 
+    private static <T> java.util.Set<String> checkedIds(
+            List<T> records, java.util.function.Function<T, String> idOf) {
+        java.util.Set<String> ids = new java.util.HashSet<>();
+        for (T record : records) {
+            String id = record == null ? null : idOf.apply(record);
+            if (id == null || id.isBlank() || !ids.add(id)) {
+                throw new IllegalArgumentException("Missing or duplicate network id: " + id);
+            }
+        }
+        return ids;
+    }
+
     private static void validateNetworkData(NetworkData data) throws RoadNetworkFormatException {
         if (data.nodes == null || data.edges == null || data.roads == null) {
             throw new RoadNetworkFormatException(
                 RoadNetworkFormatException.Reason.VALIDATION_FAILED,
                 PlotI18n.error("error.plot.road.network.invalid_json"));
         }
+        var nodes = checkedIds(data.nodes, node -> node.id);
+        checkedIds(data.edges, edge -> edge.id);
+        checkedIds(data.roads, road -> road.id);
+        if (data.crossings != null) checkedIds(data.crossings, crossing -> crossing.id);
+        if (data.stackCrossings != null) checkedIds(data.stackCrossings, crossing -> crossing.id);
+        for (EdgeData edge : data.edges) {
+            if (!nodes.contains(edge.startNodeId) || !nodes.contains(edge.endNodeId)) {
+                throw new IllegalArgumentException("Missing endpoint for edge " + edge.id);
+            }
+        }
         for (RoadData roadData : data.roads) {
-            if (roadData != null && roadData.crossSection == null) {
+            if (roadData.crossSection == null) {
                 throw new RoadNetworkFormatException(
                     RoadNetworkFormatException.Reason.VALIDATION_FAILED,
                     "Road missing crossSection: " + roadData.id);

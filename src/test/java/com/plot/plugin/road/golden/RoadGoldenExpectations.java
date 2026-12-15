@@ -52,9 +52,9 @@ public final class RoadGoldenExpectations {
     public static final RoadGoldenMetrics R10 = new RoadGoldenMetrics(
         217, 0, 0, 0, 283, 0, 0, 0, 0, 500, 1, 0, List.of());
 
-    // GS boundary anchors raise the elevated deck; bearing slabs + clearance (219/714, 2 bridges).
+    // GS boundary anchors raise the elevated deck; bearing slabs + clearance (228/748, 2 bridges).
     public static final RoadGoldenMetrics R11 = new RoadGoldenMetrics(
-        420, 0, 0, 0, 219, 0, 0, 0, 0, 714, 2, 0, List.of());
+        420, 0, 0, 0, 228, 0, 0, 0, 0, 748, 2, 0, List.of());
 
     public static final RoadGoldenMetrics R12 = new RoadGoldenMetrics(
         370, 0, 0, 0, 0, 0, 0, 0, 0, 334, 0, 0, List.of());

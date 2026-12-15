@@ -437,12 +437,7 @@ abstract class AbstractRoadFloatingEditor implements RoadFloatingEditor {
         RoadFloatingEditorShell.renderCloseConfirmDialog(
             closeConfirmPopupId(),
             closeConfirmPending,
-            () -> {
-                // 弹窗被点掉：取消切换，留在当前路
-                pendingSwitchRoadId = "";
-                closeConfirmPending = false;
-                scopeBlocked = false;
-            },
+            () -> closeConfirmPending = false,
             () -> confirm(ctx),
             () -> {
                 String nextId = pendingSwitchRoadId;

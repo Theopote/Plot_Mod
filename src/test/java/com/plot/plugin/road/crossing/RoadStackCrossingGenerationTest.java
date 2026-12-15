@@ -91,8 +91,8 @@ class RoadStackCrossingGenerationTest {
         assertTrue(underpassY != null);
 
         int upperSurfaceAtCrossing = 0;
-        // Explicit 4.0 is raised to underpass tunnel clearHeight + support depth (default 5+1).
-        int expectedUpperY = underpassY + 6;
+        // Explicit 4.0 is raised to underpass tunnel clearHeight + support depth + pavement (default 5+1+1).
+        int expectedUpperY = underpassY + 7;
         for (var edgeResult : preview.edgeResults().values()) {
             for (var entry : edgeResult.placementRecords.entrySet()) {
                 var pos = entry.getKey();

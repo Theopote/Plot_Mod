@@ -29,6 +29,17 @@ public final class CrossingGradeClassifier {
             String roadBId,
             double stationB,
             Vec2d position) {
+        return classifyTwoRoad(network, roadAId, stationA, roadBId, stationB, position, null);
+    }
+
+    public static RoadCrossing classifyTwoRoad(
+            RoadNetwork network,
+            String roadAId,
+            double stationA,
+            String roadBId,
+            double stationB,
+            Vec2d position,
+            com.plot.plugin.config.RoadSystemConfig config) {
         OptionalDouble elevationA = designedElevation(network, roadAId, stationA);
         OptionalDouble elevationB = designedElevation(network, roadBId, stationB);
         if (elevationA.isPresent() && elevationB.isPresent()) {
@@ -37,7 +48,7 @@ public final class CrossingGradeClassifier {
             String elevatedRoadId = delta > 0.0 ? roadAId : roadBId;
             String underpassRoadId = delta > 0.0 ? roadBId : roadAId;
             double required = GradeSeparationClearance.fromUnderpassRoad(
-                network.getRoad(underpassRoadId), null);
+                network.getRoad(underpassRoadId), config);
             if (separation + EPSILON >= required) {
                 // Use the designed vertical separation as underpass clearance so auto-detect
                 // does not shrink a taller edited profile back to the tunnel clear-height default.
@@ -46,7 +57,7 @@ public final class CrossingGradeClassifier {
             }
         }
         RoadCrossing fromNode = classifyFromExistingGradeSeparatedNode(
-            network, roadAId, stationA, roadBId, stationB, position);
+            network, roadAId, stationA, roadBId, stationB, position, config);
         if (fromNode != null) {
             return fromNode;
         }
@@ -63,7 +74,8 @@ public final class CrossingGradeClassifier {
             double stationA,
             String roadBId,
             double stationB,
-            Vec2d position) {
+            Vec2d position,
+            com.plot.plugin.config.RoadSystemConfig config) {
         if (network == null || position == null) {
             return null;
         }
@@ -80,11 +92,8 @@ public final class CrossingGradeClassifier {
                 continue;
             }
             Double clearance = node.getCrossingClearance();
-            double resolvedClearance = clearance != null
-                ? clearance
-                : GradeSeparationClearance.fromUnderpassRoad(
-                    network.getRoad(elevated != null && elevated.equals(roadAId) ? roadBId : roadAId),
-                    null);
+            double resolvedClearance = GradeSeparationClearance.forNode(
+                clearance, node, network, elevated, config);
             return RoadCrossing.gradeSeparated(
                 roadAId,
                 stationA,
@@ -103,6 +112,16 @@ public final class CrossingGradeClassifier {
             double stationA,
             double stationB,
             Vec2d position) {
+        return classifyStack(network, roadId, stationA, stationB, position, null);
+    }
+
+    public static RoadStackCrossing classifyStack(
+            RoadNetwork network,
+            String roadId,
+            double stationA,
+            double stationB,
+            Vec2d position,
+            com.plot.plugin.config.RoadSystemConfig config) {
         OptionalDouble elevationA = designedElevation(network, roadId, stationA);
         OptionalDouble elevationB = designedElevation(network, roadId, stationB);
         if (elevationA.isEmpty() || elevationB.isEmpty()) {
@@ -111,7 +130,7 @@ public final class CrossingGradeClassifier {
         double delta = elevationA.getAsDouble() - elevationB.getAsDouble();
         double separation = Math.abs(delta);
         double required = GradeSeparationClearance.fromUnderpassRoad(
-            network.getRoad(roadId), null);
+            network.getRoad(roadId), config);
         if (separation + EPSILON < required) {
             return RoadStackCrossing.atGrade(roadId, stationA, stationB, position);
         }
@@ -128,6 +147,16 @@ public final class CrossingGradeClassifier {
             double stationA,
             String roadBId,
             double stationB) {
+        return profileSuggestsGradeSeparation(network, roadAId, stationA, roadBId, stationB, null);
+    }
+
+    public static boolean profileSuggestsGradeSeparation(
+            RoadNetwork network,
+            String roadAId,
+            double stationA,
+            String roadBId,
+            double stationB,
+            com.plot.plugin.config.RoadSystemConfig config) {
         OptionalDouble elevationA = designedElevation(network, roadAId, stationA);
         OptionalDouble elevationB = designedElevation(network, roadBId, stationB);
         if (elevationA.isEmpty() || elevationB.isEmpty()) {
@@ -136,7 +165,7 @@ public final class CrossingGradeClassifier {
         double delta = elevationA.getAsDouble() - elevationB.getAsDouble();
         String underpassRoadId = delta > 0.0 ? roadBId : roadAId;
         double required = GradeSeparationClearance.fromUnderpassRoad(
-            network.getRoad(underpassRoadId), null);
+            network.getRoad(underpassRoadId), config);
         return Math.abs(delta) + EPSILON >= required;
     }
 

@@ -24,8 +24,8 @@ class CenterlinePhase2ConsistencyPolicyTest {
             RoadStationMirroring.mirrorVerticalAlignmentInRange(source, 50.0, 100.0);
 
         assertEquals(10.0, mirrored.getPvis().get(0).getStation(), 1e-6);
-        assertEquals(80.0, mirrored.getPvis().get(1).getStation(), 1e-6);
-        assertEquals(55.0, mirrored.getPvis().get(2).getStation(), 1e-6);
+        assertEquals(55.0, mirrored.getPvis().get(1).getStation(), 1e-6);
+        assertEquals(80.0, mirrored.getPvis().get(2).getStation(), 1e-6);
     }
 
     @Test

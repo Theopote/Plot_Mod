@@ -148,6 +148,7 @@ final class FlatElevationRefinementEvaluator {
             null,
             1.0,
             road.getEffectiveBridgeThreshold(config));
-        return FlatElevationConstructionMetrics.aggregate(detection, solved.heightInfos());
+        return FlatElevationConstructionMetrics.aggregate(detection, solved.heightInfos(),
+            RoadModelUtils.getEffectiveWidth(network, edge, config));
     }
 }

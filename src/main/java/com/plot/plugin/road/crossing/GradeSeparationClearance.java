@@ -13,7 +13,7 @@ import com.plot.plugin.road.tunnel.TunnelStyle;
  * <p>
  * 语义不是「下层路面到桥底」：桥底 = 上层路面 − {@link
  * com.plot.plugin.road.pipeline.corridor.JunctionTerrainClearance#ELEVATED_DECK_SUPPORT_DEPTH}。
- * 因此下限 = 下穿隧道设计净高 {@link ResolvedTunnelStyle#clearHeight()} + 承重层厚度。
+ * 因此下限 = 下穿隧道设计净高 {@link ResolvedTunnelStyle#clearHeight()} + 1 + 承重层厚度。
  * 未显式指定时取该下限；显式值更大时保留，更小时抬到下限。
  */
 public final class GradeSeparationClearance {
@@ -31,7 +31,7 @@ public final class GradeSeparationClearance {
         return atLeast(explicitClearance, fromUnderpassRoad(underpassRoad, config));
     }
 
-    /** 下穿道路对应的最小路面高差；无道路时用配置默认隧道净高 + 承重层。 */
+    /** Minimum surface separation, including bearing and pavement. */
     public static double fromUnderpassRoad(Road underpassRoad, RoadSystemConfig config) {
         ResolvedTunnelStyle style = TunnelStyle.resolve(underpassRoad, config);
         return minimumSurfaceSeparation(style.clearHeight());
@@ -49,7 +49,7 @@ public final class GradeSeparationClearance {
         return atLeast(explicitClearance, minimumForNode(node, network, elevatedRoadId, config));
     }
 
-    /** 路口立交最小路面高差（下穿侧隧道净高 + 承重层）。 */
+    /** Minimum surface separation, including bearing and pavement. */
     public static double minimumForNode(
             RoadNode node,
             RoadNetwork network,
@@ -80,11 +80,11 @@ public final class GradeSeparationClearance {
     }
 
     /**
-     * 路面标高差下限：隧道净高占用可通行净空，上层承重层再占一格，故两者相加。
-     * 桥底净空格数 ≈ 返回值 − {@code ELEVATED_DECK_SUPPORT_DEPTH}。
+     * The first occupied cell above the air column is the deck bearing.
+     * 桥底净空格数 ≈ 返回值 − {@code ELEVATED_DECK_SUPPORT_DEPTH} - 1。
      */
     private static double minimumSurfaceSeparation(int tunnelClearHeight) {
-        return RoadParameterLimits.clampCrossingClearance(tunnelClearHeight
+        return RoadParameterLimits.clampCrossingClearance(tunnelClearHeight + 1
             + com.plot.plugin.road.pipeline.corridor.JunctionTerrainClearance.ELEVATED_DECK_SUPPORT_DEPTH);
     }
 

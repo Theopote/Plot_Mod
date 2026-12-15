@@ -26,6 +26,10 @@ public final class RoadCrossingDetector {
     }
 
     public static List<RoadCrossing> detectAll(RoadNetwork network) {
+        return detectAll(network, null);
+    }
+
+    public static List<RoadCrossing> detectAll(RoadNetwork network, com.plot.plugin.config.RoadSystemConfig config) {
         if (network == null) {
             return List.of();
         }
@@ -49,7 +53,7 @@ public final class RoadCrossingDetector {
                     continue;
                 }
                 for (Vec2d point : findSegmentIntersections(session, roadA, roadB, geomA, geomB)) {
-                    RoadCrossing crossing = toCrossing(session, roadA, roadB, point);
+                    RoadCrossing crossing = toCrossing(session, roadA, roadB, point, config);
                     if (crossing != null) {
                         deduped.putIfAbsent(dedupeKey(crossing), crossing);
                     }
@@ -184,7 +188,7 @@ public final class RoadCrossingDetector {
             RoadCrossingDetectionSupport.DetectionSession session,
             Road roadA,
             Road roadB,
-            Vec2d position) {
+            Vec2d position, com.plot.plugin.config.RoadSystemConfig config) {
         if (roadA == null || roadB == null) {
             return null;
         }
@@ -201,10 +205,10 @@ public final class RoadCrossingDetector {
         String bId = roadB.getId();
         if (aId.compareTo(bId) > 0) {
             return CrossingGradeClassifier.classifyTwoRoad(
-                session.network(), bId, stationB, aId, stationA, position);
+                session.network(), bId, stationB, aId, stationA, position, config);
         }
         return CrossingGradeClassifier.classifyTwoRoad(
-            session.network(), aId, stationA, bId, stationB, position);
+            session.network(), aId, stationA, bId, stationB, position, config);
     }
 
     private static String dedupeKey(RoadCrossing crossing) {

@@ -40,14 +40,18 @@ public final class FlatProfileCompiler {
 
         double base = intent.getBaseElevation();
         // 无局部 override 时保持严格水平；节点 manualElevation 不再把绿线拉弯。
-        if (!intent.hasIntersectionOverrides()) {
+        boolean hasStack = network.stackCrossingsForRoad(road.getId()).stream()
+            .anyMatch(stack -> stack.type() == com.plot.plugin.road.crossing.CrossingType.GRADE_SEPARATED);
+        if (!intent.hasIntersectionOverrides() && !hasStack) {
             return VerticalProfileDesignRules.flatAlignment(roadLength, base);
         }
         Map<String, Double> junctionStations = collectJunctionStations(network, road, intent);
         List<JunctionConstraint> constraints = new ArrayList<>();
         for (Map.Entry<String, Double> entry : junctionStations.entrySet()) {
+            if (!intent.hasIntersectionOverrides() && !entry.getKey().startsWith("stack:")) continue;
             double elevation = resolveJunctionElevation(entry.getKey(), base, intent, network);
-            if (Math.abs(elevation - base) > EPSILON || intent.hasOverride(entry.getKey())) {
+            if (Math.abs(elevation - base) > EPSILON || intent.hasOverride(entry.getKey())
+                    || (hasStack && entry.getKey().startsWith("stack:"))) {
                 constraints.add(new JunctionConstraint(entry.getKey(), entry.getValue(), elevation));
             }
         }
@@ -116,10 +120,10 @@ public final class FlatProfileCompiler {
         double runBefore = constraint.station();
         double runAfter = atEnd ? 0.0 : roadLength - constraint.station();
         double transitionIn = cappedTransitionLength(
-            runBefore, Math.max(runAfter, runBefore), required);
+            runBefore, required);
         double transitionOut = atEnd
             ? 0.0
-            : cappedTransitionLength(runAfter, runBefore, required);
+            : cappedTransitionLength(runAfter, required);
         double start = Math.max(0.0, constraint.station() - transitionIn);
         double end = atEnd ? roadLength : Math.min(roadLength, constraint.station() + transitionOut);
         return new InfluenceInterval(start, end);
@@ -138,22 +142,11 @@ public final class FlatProfileCompiler {
         JunctionConstraint first = cluster.getFirst();
         JunctionConstraint last = cluster.getLast();
 
-        if (first.station() <= cursor + EPSILON) {
-            mergeOrReplace(pvis, first.station(), first.elevation(), true);
-            double nextCursor = Math.max(cursor, first.station());
-            for (int i = 1; i < cluster.size(); i++) {
-                JunctionConstraint constraint = cluster.get(i);
-                mergeOrReplace(pvis, constraint.station(), constraint.elevation(), true);
-                nextCursor = Math.max(nextCursor, constraint.station());
-            }
-            return nextCursor;
-        }
-
         double runBefore = first.station() - cursor;
         double requiredFirst = VerticalProfileDesignRules.requiredRunLength(
             Math.abs(first.elevation() - base), maxGradePercent);
         double transitionIn = cappedTransitionLength(
-            runBefore, Math.max(roadLength - first.station(), runBefore), requiredFirst);
+            runBefore, requiredFirst);
 
         boolean lastAtEnd = Math.abs(last.station() - roadLength) <= EPSILON;
         double runAfter = lastAtEnd ? 0.0 : roadLength - last.station();
@@ -161,7 +154,7 @@ public final class FlatProfileCompiler {
             Math.abs(last.elevation() - base), maxGradePercent);
         double transitionOut = lastAtEnd
             ? 0.0
-            : cappedTransitionLength(runAfter, last.station() - cursor, requiredLast);
+            : cappedTransitionLength(runAfter, requiredLast);
 
         double clusterStart = Math.max(cursor, first.station() - transitionIn);
         double clusterEnd = lastAtEnd ? roadLength : Math.min(roadLength, last.station() + transitionOut);
@@ -245,7 +238,17 @@ public final class FlatProfileCompiler {
             if (crossing != null && crossing.sharedElevation() != null) return crossing.sharedElevation();
             return base;
         }
-        if (nodeId.startsWith("stack:")) return base;
+        if (nodeId.startsWith("stack:")) {
+            int split = nodeId.lastIndexOf(':');
+            if (split <= 6) return base;
+            var stack = network.getStackCrossing(nodeId.substring(6, split));
+            if (stack == null || stack.type() != com.plot.plugin.road.crossing.CrossingType.GRADE_SEPARATED
+                    || !nodeId.substring(split + 1).equals(Double.toString(stack.resolvedUpperStation()))) {
+                return base;
+            }
+            return base + com.plot.plugin.road.crossing.GradeSeparationClearance.resolve(
+                stack.crossingClearance(), network.getRoad(stack.roadId()), null);
+        }
         RoadNode node = network.getNode(nodeId);
         if (node != null && node.getManualElevation() != null) {
             return node.getManualElevation();
@@ -255,9 +258,8 @@ public final class FlatProfileCompiler {
 
     private static double cappedTransitionLength(
             double incomingRun,
-            double outgoingRun,
             double required) {
-        double suggested = VerticalProfileDesignRules.suggestedTransitionLength(incomingRun, outgoingRun);
+        double suggested = VerticalProfileDesignRules.MIN_GRADE_RUN_LENGTH;
         double length = Math.max(suggested, required);
         if (!Double.isFinite(length) || length <= EPSILON) {
             return Math.clamp(required, 0.0, incomingRun);

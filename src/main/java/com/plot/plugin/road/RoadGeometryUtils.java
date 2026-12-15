@@ -810,9 +810,7 @@ public final class RoadGeometryUtils {
             int maxWz = (int) Math.ceil(maxZ);
             long spanX = (long) maxWx - minWx + 1L;
             long spanZ = (long) maxWz - minWz + 1L;
-            if (spanX <= 0 || spanZ <= 0 || spanX * spanZ > 200_000L) {
-                return collectIntegerCanvasCells(canvasPolygon);
-            }
+            checkCellBudget(spanX, spanZ, maxWx, maxWz);
             List<Vec2d> planPoints = new ArrayList<>();
             for (int wx = minWx; wx <= maxWx; wx++) {
                 for (int wz = minWz; wz <= maxWz; wz++) {
@@ -823,8 +821,23 @@ public final class RoadGeometryUtils {
                 }
             }
             return planPoints;
-        } catch (RuntimeException ignored) {
-            return collectIntegerCanvasCells(canvasPolygon);
+        } catch (CellScanException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            throw new CellScanException("World projection failed", ex);
+        }
+    }
+
+    static final class CellScanException extends IllegalArgumentException {
+        CellScanException(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+
+    private static void checkCellBudget(long width, long height, int maxX, int maxZ) {
+        if (width <= 0 || height <= 0 || width > 200_000L / height
+                || maxX == Integer.MAX_VALUE || maxZ == Integer.MAX_VALUE) {
+            throw new CellScanException("Junction scan exceeds cell budget: " + width + " x " + height, null);
         }
     }
 
@@ -846,6 +859,9 @@ public final class RoadGeometryUtils {
             return List.of();
         }
         List<Vec2d> points = new ArrayList<>();
+        checkCellBudget((long) (int) Math.ceil(maxX) - (int) Math.floor(minX) + 1,
+            (long) (int) Math.ceil(maxY) - (int) Math.floor(minY) + 1,
+            (int) Math.ceil(maxX), (int) Math.ceil(maxY));
         for (int x = (int) Math.floor(minX); x <= (int) Math.ceil(maxX); x++) {
             for (int z = (int) Math.floor(minY); z <= (int) Math.ceil(maxY); z++) {
                 Vec2d cell = new Vec2d(x, z);

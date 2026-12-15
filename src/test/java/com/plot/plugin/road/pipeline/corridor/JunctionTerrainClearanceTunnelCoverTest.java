@@ -99,7 +99,7 @@ class JunctionTerrainClearanceTunnelCoverTest {
         // 有隧道进口参数时，即使浅覆土也必须安装洞顶 cap（与走廊一致），不得露天掏穿。
         int roadY = 64;
         int clearHeight = 5;
-        int flatCap = roadY + clearHeight; // 69
+        int flatCap = roadY + clearHeight + 1;
         int surfaceY = 67; // 地表落在路面与洞顶之间
         int tunnelThreshold = 4;
         Vec2d plan = new Vec2d(14, 14);
@@ -128,7 +128,7 @@ class JunctionTerrainClearanceTunnelCoverTest {
         // 有隧道上下文：清到洞顶下，保留覆土。
         int roadY = 64;
         int clearHeight = 5;
-        int flatCap = roadY + clearHeight; // 69
+        int flatCap = roadY + clearHeight + 1;
         int lining = 1;
         int surfaceY = 80;
         int tunnelThreshold = 4;
@@ -159,7 +159,7 @@ class JunctionTerrainClearanceTunnelCoverTest {
         // 地表落在路面与洞顶之间：浅覆土；仍保留洞顶 cap，实体开挖停于路面。
         int roadY = 64;
         int clearHeight = 5;
-        int flatCap = roadY + clearHeight; // 69
+        int flatCap = roadY + clearHeight + 1;
         int lining = 3;
         int surfaceY = 67;
         int tunnelThreshold = 4;
@@ -304,10 +304,10 @@ class JunctionTerrainClearanceTunnelCoverTest {
 
     @Test
     void gradedFilletUsesLoftedRoofCapNotFlatJunctionCap() {
-        // 坡降圆角：路面 loft 到 60，若仍用平坦 junction 洞顶 69，会挖穿应落顶衬的 65
+        // The lofted roof starts one block above the last air cell.
         int loftRoadY = 60;
         int clearHeight = 5;
-        int loftRoofY = loftRoadY + clearHeight; // 65
+        int loftRoofY = loftRoadY + clearHeight + 1;
         int flatJunctionRoofY = 69;
         int surfaceY = 80;
         Vec2d plan = new Vec2d(8, 8);
@@ -556,7 +556,7 @@ class JunctionTerrainClearanceTunnelCoverTest {
             terrain, plan, column, roadY,
             java.util.List.of(), java.util.Map.of(), edge -> java.util.List.of(),
             clearHeight, null, null, 1, 4);
-        assertEquals(roadY + clearHeight, cap,
+        assertEquals(roadY + clearHeight + 1, cap,
             "enclosed cover must install tunnel roof cap without tunnel-family nearest edge");
 
         RoadSolidModel solids = new RoadSolidModel();
@@ -568,6 +568,6 @@ class JunctionTerrainClearanceTunnelCoverTest {
             .max()
             .orElse(roadY);
         assertTrue(maxAirY < surfaceY, "must not daylight mountain above enclosed fillet");
-        assertTrue(maxAirY < roadY + clearHeight, "must stop below design roof");
+        assertTrue(maxAirY < roadY + clearHeight + 1, "must stop below design roof");
     }
 }

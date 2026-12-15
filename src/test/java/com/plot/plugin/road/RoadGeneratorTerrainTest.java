@@ -387,8 +387,8 @@ class RoadGeneratorTerrainTest {
         int elevatedHeight = generator.getTargetHeightAtNode(eastEdge, junction, network, terrain);
 
         assertEquals(70, underpassHeight);
-        // Explicit 3.0 is raised to underpass tunnel clearHeight + support depth (default 5+1).
-        assertEquals(76, elevatedHeight);
+        // Explicit 3.0 is raised to underpass tunnel clearHeight + support depth + pavement (default 5+1+1).
+        assertEquals(77, elevatedHeight);
     }
 
     @Test
@@ -425,8 +425,8 @@ class RoadGeneratorTerrainTest {
 
         assertEquals(eastAtJunction, westAtJunction);
         assertEquals(68, southAtJunction);
-        // Explicit 4.0 is raised to underpass tunnel clearHeight + support depth (default 5+1).
-        assertEquals(74, eastAtJunction);
+        // Explicit 4.0 is raised to underpass tunnel clearHeight + support depth + pavement (default 5+1+1).
+        assertEquals(75, eastAtJunction);
     }
 
     @Test
@@ -458,7 +458,7 @@ class RoadGeneratorTerrainTest {
 
         // 下穿 = 手动标高；上跨 = 手动标高 + max(显式净空, 下穿隧道净高 + 承重层)
         assertEquals(80, generator.getTargetHeightAtNode(northEdge, junction, network, terrain));
-        assertEquals(86, generator.getTargetHeightAtNode(eastEdge, junction, network, terrain));
+        assertEquals(87, generator.getTargetHeightAtNode(eastEdge, junction, network, terrain));
     }
 
     @Test

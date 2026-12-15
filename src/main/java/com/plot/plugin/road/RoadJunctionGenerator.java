@@ -1108,7 +1108,7 @@ public class RoadJunctionGenerator {
             Integer elevatedClearCap) {
         Integer tunnelCap = null;
         if (tunnelClearHeight != null) {
-            tunnelCap = loftSurfaceY + Math.max(1, tunnelClearHeight);
+            tunnelCap = loftSurfaceY + Math.max(1, tunnelClearHeight) + 1;
         } else if (flatTunnelCavityCap != null) {
             tunnelCap = flatTunnelCavityCap;
         }
@@ -1234,7 +1234,7 @@ public class RoadJunctionGenerator {
         int clearHeight = tunnelClearHeight != null
             ? Math.max(1, tunnelClearHeight)
             : Math.max(1, flatTunnelCavityCap != null
-                ? flatTunnelCavityCap - loftSurfaceY
+                ? flatTunnelCavityCap - loftSurfaceY - 1
                 : 1);
         boolean enclosed = TunnelJunctionShellPass.columnHasEnclosedCover(
             terrain, planPoint, column, loftSurfaceY, clearHeight, liningThickness, tunnelThreshold);

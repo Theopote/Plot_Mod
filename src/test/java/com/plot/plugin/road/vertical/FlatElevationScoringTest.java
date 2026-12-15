@@ -174,8 +174,8 @@ class FlatElevationScoringTest {
         double roadLength = RoadStationing.canonicalLength(network, road);
 
         boolean reorderObserved = false;
-        for (int low = 62; low <= 66 && !reorderObserved; low++) {
-            for (int high = low + 1; high <= 70; high++) {
+        for (int low = 62; low <= 71 && !reorderObserved; low++) {
+            for (int high = low + 1; high <= 76; high++) {
                 FlatElevationCandidate stageALow = evaluateStageA(network, road, ramp, low, maxGrade, intent, costConfig, roadLength);
                 FlatElevationCandidate stageAHigh = evaluateStageA(network, road, ramp, high, maxGrade, intent, costConfig, roadLength);
                 if (!stageALow.feasible() || !stageAHigh.feasible()) {

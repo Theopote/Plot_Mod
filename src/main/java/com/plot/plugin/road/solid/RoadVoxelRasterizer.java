@@ -183,6 +183,10 @@ public final class RoadVoxelRasterizer {
             return;
         }
         java.util.Objects.requireNonNull(projectionHandler, "projectionHandler");
+        if (solids.getDroppedDueToLimit() > 0) {
+            result.droppedSolidCount += solids.getDroppedDueToLimit();
+            return;
+        }
         Set<String> safeParticipants = participantEdgeIds != null ? participantEdgeIds : Set.of();
 
         Set<BlockPos> protectedPlacements = new LinkedHashSet<>(upperPlacements);

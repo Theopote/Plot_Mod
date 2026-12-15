@@ -128,14 +128,14 @@ class TunnelFilletRoofFollowsPavementTest {
                 "column roof must track pavement clearHeight; roadY=" + roadY
                     + " roofY=" + actualRoof + " offset=" + offset);
             matchedColumns++;
-            if (offset == CLEAR_HEIGHT) {
+            if (offset == CLEAR_HEIGHT + 1) {
                 exactClearHeightColumns++;
             }
         }
         assertTrue(matchedColumns >= 4,
             "need denser per-column roof/pavement coverage, got " + matchedColumns);
         assertTrue(exactClearHeightColumns >= 2,
-            "at least two columns must sit exactly at roadY+clearHeight, got "
+            "at least two columns must sit exactly at roadY+clearHeight+1, got "
                 + exactClearHeightColumns);
     }
 
@@ -148,7 +148,7 @@ class TunnelFilletRoofFollowsPavementTest {
             if (offset < CLEAR_HEIGHT - 1 || offset > CLEAR_HEIGHT + LINING) {
                 continue;
             }
-            int delta = Math.abs(offset - CLEAR_HEIGHT);
+            int delta = Math.abs(offset - CLEAR_HEIGHT - 1);
             if (delta < bestDelta) {
                 bestDelta = delta;
                 best = roadY;

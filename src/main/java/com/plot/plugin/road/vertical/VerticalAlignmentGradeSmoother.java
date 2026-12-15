@@ -8,14 +8,9 @@ import com.plot.plugin.road.station.RoadStationing;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * 纵断面坡度自动平缓：在保留起点桩号/标高的前提下，调整 PVI 标高使采样坡度不超过限值。
- * <p>
- * 与 {@link com.plot.plugin.road.RoadNetworkEngineeringValidator} 使用相同的采样步长与容差。
- */
+/** Limits each tangent grade, including short runs between adjacent PVIs. */
 public final class VerticalAlignmentGradeSmoother {
 
-    static final double SAMPLE_SPACING = 5.0;
     private static final float GRADE_TOLERANCE_PERCENT = 0.05f;
     private static final double STATION_EPSILON = 1e-9;
     private static final int MAX_ITERATIONS = 64;
@@ -27,7 +22,7 @@ public final class VerticalAlignmentGradeSmoother {
     }
 
     public static boolean exceedsGradeLimit(RoadVerticalAlignment alignment, float maxGradePercent) {
-        return maxSampledAbsGrade(alignment) > maxGradePercent + GRADE_TOLERANCE_PERCENT;
+        return maxAbsTangentGrade(alignment) > maxGradePercent + GRADE_TOLERANCE_PERCENT;
     }
 
     /**
@@ -84,7 +79,7 @@ public final class VerticalAlignmentGradeSmoother {
             return false;
         }
         Result result = smooth(alignment, limit);
-        if (!result.changed()) {
+        if (!result.changed() || !result.withinLimit()) {
             return false;
         }
         road.setVerticalAlignment(result.alignment());
@@ -161,22 +156,17 @@ public final class VerticalAlignmentGradeSmoother {
             pvi.getStation(), elevation, pvi.getCurveLength(), pvi.getConstraint());
     }
 
-    private static double maxSampledAbsGrade(RoadVerticalAlignment alignment) {
+    private static double maxAbsTangentGrade(RoadVerticalAlignment alignment) {
         if (!VerticalAlignmentGeometry.isEvaluable(alignment)) {
             return 0.0;
         }
         double maxAbsGrade = 0.0;
-        double end = alignment.endStation();
-        for (double station = alignment.startStation();
-             station <= end + STATION_EPSILON;
-             station += SAMPLE_SPACING) {
-            maxAbsGrade = Math.max(
-                maxAbsGrade,
-                Math.abs(VerticalAlignmentGeometry.gradeAt(alignment, station).orElse(0.0)));
+        // Parabolic curves interpolate adjacent tangent grades linearly.
+        var points = alignment.getPvis();
+        for (int i = 1; i < points.size(); i++) {
+            maxAbsGrade = Math.max(maxAbsGrade, Math.abs(
+                VerticalAlignmentGeometry.tangentGradePercent(points.get(i - 1), points.get(i))));
         }
-        maxAbsGrade = Math.max(
-            maxAbsGrade,
-            Math.abs(VerticalAlignmentGeometry.gradeAt(alignment, end).orElse(0.0)));
         return maxAbsGrade;
     }
 }

@@ -183,4 +183,16 @@ class FlatProfileCompilerTest {
             List.of(new Vec2d(secondJunctionStation, 0), new Vec2d(secondJunctionStation, 20)), sideB.getId());
         return network;
     }
+
+    @Test
+    void stackWithoutNodeOverridesKeepsLowerStationAndRaisesUpperStation() {
+        RoadNetwork network = roadWithJunction(600, 300);
+        Road road = network.getRoad("main");
+        network.registerStackCrossing(com.plot.plugin.road.crossing.RoadStackCrossing.gradeSeparated(
+            road.getId(), 100, 400, new Vec2d(100, 0), 12));
+        var profile = FlatProfileCompiler.compile(network, road, new FlatVerticalIntent(60), 8);
+        assertEquals(60, VerticalAlignmentGeometry.elevationAt(profile, 100).orElseThrow(), 1e-6);
+        assertEquals(72, VerticalAlignmentGeometry.elevationAt(profile, 400).orElseThrow(), 1e-6);
+        assertEquals(60, VerticalAlignmentGeometry.elevationAt(profile, 590).orElseThrow(), 1e-6);
+    }
 }

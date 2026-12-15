@@ -308,7 +308,7 @@ public class RoadNetworkGenerator {
                 return;
             }
             failClosedJunctionIds.add(nodeId);
-            errors.add("junction " + nodeId + " tunnel-protect conflict (fail-closed): "
+            errors.add("junction " + nodeId + " (fail-closed): "
                 + (reason != null && !reason.isBlank() ? reason : "destructive clearance denied"));
         }
 
@@ -378,7 +378,7 @@ public class RoadNetworkGenerator {
                 details.add("skippedJunctions=" + skippedJunctionIds.size() + " " + skippedJunctionIds);
             }
             if (!failClosedJunctionIds.isEmpty()) {
-                details.add("tunnelProtectConflicts=" + failClosedJunctionIds);
+                details.add("failedJunctions=" + failClosedJunctionIds);
             }
             if (!protectedOverburdenViolationIds.isEmpty()) {
                 details.add("protectedOverburdenViolations=" + protectedOverburdenViolationIds);
@@ -512,7 +512,8 @@ public class RoadNetworkGenerator {
         // 先拷贝再 reconcile：不得改写 live 路网的 Crossing registry。
         RoadNetwork workingCopy = network.snapshot();
         NetworkGenerationResult networkResult = new NetworkGenerationResult();
-        IntersectionResult reconcileResult = reconcileCrossingsForGeneration(workingCopy);
+        IntersectionResult reconcileResult = reconcileCrossingsForGeneration(
+            workingCopy, com.plot.plugin.road.async.RoadPreviewCancellationToken.none(), roadGenerator.getConfig());
         if (reconcileResult == IntersectionResult.INCOMPLETE) {
             networkResult.recordCrossingReconcileIncomplete(
                 "crossing reconcile incomplete: unresolved match ambiguity");
@@ -591,7 +592,7 @@ public class RoadNetworkGenerator {
         long matT0 = System.nanoTime();
         RoadNetwork workingCopy = snapshotCopy.snapshot();
         NetworkGenerationResult networkResult = new NetworkGenerationResult();
-        IntersectionResult reconcileResult = reconcileCrossingsForGeneration(workingCopy, cancel);
+        IntersectionResult reconcileResult = reconcileCrossingsForGeneration(workingCopy, cancel, frozenConfig);
         cancel.throwIfCancelled();
         RoadNetwork generationNetwork;
         if (reconcileResult == IntersectionResult.INCOMPLETE) {
@@ -1675,12 +1676,24 @@ public class RoadNetworkGenerator {
                     }
                     continue;
                 }
-                JunctionBlocks junctionBlocks = pureJunctionGenerator.generateJunction(
-                    node,
-                    ownedWorkerNetwork,
-                    generationTerrain,
-                    elevations,
-                    safeEdgeResults);
+                JunctionBlocks junctionBlocks;
+                try {
+                    junctionBlocks = pureJunctionGenerator.generateJunction(
+                        node,
+                        ownedWorkerNetwork,
+                        generationTerrain,
+                        elevations,
+                        safeEdgeResults);
+                    int dropped = junctionBlocks.getSolids().getDroppedDueToLimit()
+                        + junctionBlocks.getElevatedSolids().getDroppedDueToLimit();
+                    if (dropped > 0) {
+                        throw new RoadGeometryUtils.CellScanException("Solid capacity exceeded, dropped " + dropped, null);
+                    }
+                } catch (RoadGeometryUtils.CellScanException ex) {
+                    failClosed.put(nodeId, ex.getMessage());
+                    if (progressCounter != null) progressCounter.set(processed);
+                    continue;
+                }
                 cancel.throwIfCancelled();
                 if (!junctionBlocks.isEmpty() || hasJunctionGenerationManifest(junctionBlocks)) {
                     generated.put(nodeId, junctionBlocks);
@@ -2102,13 +2115,23 @@ public class RoadNetworkGenerator {
                         : incrementalCache.getJunction(junctionCacheKey);
                 }
                 if (junctionBlocks == null) {
-                    junctionBlocks =
-                        junctionGenerator.generateJunction(
-                            node,
-                            generationNetwork,
-                            session.terrain(),
-                            nodeElevations,
-                            networkResult.getEdgeResults());
+                    try {
+                        junctionBlocks =
+                            junctionGenerator.generateJunction(
+                                node,
+                                generationNetwork,
+                                session.terrain(),
+                                nodeElevations,
+                                networkResult.getEdgeResults());
+                        int dropped = junctionBlocks.getSolids().getDroppedDueToLimit()
+                            + junctionBlocks.getElevatedSolids().getDroppedDueToLimit();
+                        if (dropped > 0) {
+                            throw new RoadGeometryUtils.CellScanException("Solid capacity exceeded, dropped " + dropped, null);
+                        }
+                    } catch (RoadGeometryUtils.CellScanException ex) {
+                        networkResult.recordFailClosedJunction(node.getId(), ex.getMessage());
+                        continue;
+                    }
                     if (useIncrementalCache && junctionCacheKey != null && session.isTerrainSessionStillValid()) {
                         if (boundClearEpoch >= 0L) {
                             incrementalCache.putJunctionIfEpochMatches(
@@ -2496,15 +2519,10 @@ public class RoadNetworkGenerator {
      * Reconcile two-road and stack crossings on the generation working copy.
      * Returns {@link IntersectionResult#INCOMPLETE} when either pass reports ambiguity.
      */
-    private static IntersectionResult reconcileCrossingsForGeneration(RoadNetwork network) {
-        return reconcileCrossingsForGeneration(
-            network, com.plot.plugin.road.async.RoadPreviewCancellationToken.none());
-    }
-
-    /** APB09: 支持协作取消检查点的交叉协调入口。 */
     private static IntersectionResult reconcileCrossingsForGeneration(
             RoadNetwork network,
-            com.plot.plugin.road.async.RoadPreviewCancellationToken cancellationToken) {
+            com.plot.plugin.road.async.RoadPreviewCancellationToken cancellationToken,
+            com.plot.plugin.config.RoadSystemConfig config) {
         var cancel = cancellationToken != null
             ? cancellationToken
             : com.plot.plugin.road.async.RoadPreviewCancellationToken.none();
@@ -2512,10 +2530,10 @@ public class RoadNetworkGenerator {
         if (network == null) {
             return IntersectionResult.COMPLETE;
         }
-        CrossingReconcileResult twoRoad = RoadCrossingReconciler.reconcileCrossingsDetailed(network, cancel);
+        CrossingReconcileResult twoRoad = RoadCrossingReconciler.reconcileCrossingsDetailed(network, cancel, config);
         cancel.throwIfCancelled();
         RoadStackCrossingReconciler.StackCrossingReconcileResult stacks =
-            RoadStackCrossingReconciler.reconcileStackCrossingsDetailed(network);
+            RoadStackCrossingReconciler.reconcileStackCrossingsDetailed(network, config);
         if (twoRoad.result() == IntersectionResult.INCOMPLETE
                 || twoRoad.hasAmbiguity()
                 || stacks.result() == IntersectionResult.INCOMPLETE

@@ -339,7 +339,7 @@ public final class TunnelJunctionShellPass {
                 Vec2d plan = planPoint(footprint, column, coordinateTransformer);
                 int surfaceY = terrain.sampleSurfaceY(plan);
                 int roadY = roadYByColumn.getOrDefault(column, junctionY);
-                int roofTop = roadY + clearHeight + liningThickness - 1;
+                int roofTop = roadY + clearHeight + liningThickness;
                 stabilizeBelowSurface(
                     carriers, column, roofTop, surfaceY, previousBlockResolver, terrain);
             }
@@ -429,7 +429,7 @@ public final class TunnelJunctionShellPass {
         if (!terrain.isChunkLoaded(plan) && !terrain.isChunkLoaded(column.worldX(), column.worldZ())) {
             return false;
         }
-        int roofY = roadY + Math.max(1, clearHeight);
+        int roofY = roadY + Math.max(1, clearHeight) + 1;
         int lining = Math.max(1, liningThickness);
         int surfaceY = terrain.sampleSurfaceY(plan);
         int coverAboveRoad = surfaceY - roadY;
@@ -461,7 +461,7 @@ public final class TunnelJunctionShellPass {
         for (ColumnKey column : wallColumns) {
             Vec2d plan = planPoint(footprint, column, transformer);
             int roadY = roadYByColumn.getOrDefault(column, 0);
-            int roofY = roadY + clear;
+            int roofY = roadY + clear + 1;
             int surfaceY = terrain != null ? terrain.sampleSurfaceY(plan) : Integer.MAX_VALUE;
             for (int y = roadY; y <= roofY + lining - 1; y++) {
                 if (y >= surfaceY) {
@@ -477,7 +477,7 @@ public final class TunnelJunctionShellPass {
             }
             Vec2d plan = planPoint(footprint, column, transformer);
             int roadY = roadYByColumn.getOrDefault(column, 0);
-            int roofY = roadY + clear;
+            int roofY = roadY + clear + 1;
             int surfaceY = terrain != null ? terrain.sampleSurfaceY(plan) : Integer.MAX_VALUE;
             int cavityTop = Math.min(roofY - 1, surfaceY - 1);
             for (int y = roadY + 1; y <= cavityTop; y++) {

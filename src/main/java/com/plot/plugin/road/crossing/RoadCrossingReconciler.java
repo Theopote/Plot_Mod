@@ -60,6 +60,13 @@ public final class RoadCrossingReconciler {
     public static CrossingReconcileResult reconcileCrossingsDetailed(
             RoadNetwork network,
             com.plot.plugin.road.async.RoadPreviewCancellationToken cancellationToken) {
+        return reconcileCrossingsDetailed(network, cancellationToken, null);
+    }
+
+    public static CrossingReconcileResult reconcileCrossingsDetailed(
+            RoadNetwork network,
+            com.plot.plugin.road.async.RoadPreviewCancellationToken cancellationToken,
+            com.plot.plugin.config.RoadSystemConfig config) {
         var cancel = cancellationToken != null
             ? cancellationToken
             : com.plot.plugin.road.async.RoadPreviewCancellationToken.none();
@@ -68,7 +75,7 @@ public final class RoadCrossingReconciler {
             return new CrossingReconcileResult(IntersectionResult.COMPLETE, 0, 0, 0, 0);
         }
         List<RoadCrossing> existingCrossings = List.copyOf(network.getCrossings().values());
-        List<RoadCrossing> detected = RoadCrossingDetector.detectAll(network);
+        List<RoadCrossing> detected = RoadCrossingDetector.detectAll(network, config);
         cancel.throwIfCancelled();
         Map<String, RoadCrossing> existingById = new HashMap<>();
         for (RoadCrossing crossing : existingCrossings) {

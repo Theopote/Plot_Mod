@@ -98,7 +98,7 @@ public final class VerticalAlignmentGeometry {
     }
 
     private static List<PointOfVerticalIntersection> orderedPvis(RoadVerticalAlignment alignment) {
-        if (alignment == null || !alignment.hasStrictlyIncreasingStorageOrder()) {
+        if (!isEvaluable(alignment)) {
             return List.of();
         }
         return alignment.getPvis();

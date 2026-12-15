@@ -87,13 +87,13 @@ class TunnelShellUsesJunctionElevationFieldTest {
                     continue;
                 }
                 matched++;
-                if (offset == CLEAR) {
+                if (offset == CLEAR + 1) {
                     exact++;
                 }
             }
         }
         assertTrue(matched >= 4, "need roof lining on authored columns, matched=" + matched);
-        assertTrue(exact >= 2, "roofs must sit at roadY+clearHeight for authored field; exact=" + exact);
+        assertTrue(exact >= 2, "roofs must sit at roadY+clearHeight+1 for authored field; exact=" + exact);
 
         // 同列：壳层不得使用与权威场不同的路面基准（差 ≥2 视为独立改写）。
         for (var entry : field.targetYByColumn().entrySet()) {

@@ -36,7 +36,11 @@ public final class FlatElevationOptimizer {
     private static final int DISPLAY_TOP_K = 3;
     private static final double EPSILON = 1e-6;
 
-    record TerrainSegmentSample(double segmentLength, int groundY) { }
+    record TerrainSegmentSample(double segmentLength, int groundY, int width) {
+        TerrainSegmentSample(double segmentLength, int groundY) {
+            this(segmentLength, groundY, 1);
+        }
+    }
 
     private FlatElevationOptimizer() {
     }
@@ -95,20 +99,7 @@ public final class FlatElevationOptimizer {
             .thenComparingInt(candidate -> Math.abs(candidate.elevation() - median))
             .thenComparingInt(FlatElevationCandidate::elevation));
         if (ranked.isEmpty()) {
-            FlatElevationCandidate fallback = evaluateCandidate(
-                network,
-                road,
-                samples,
-                median,
-                maxGrade,
-                intentTemplate,
-                scoreConfig,
-                RoadConstructionHeuristics.MIN_STRUCTURE_RUN,
-                RoadStationing.canonicalLength(network, road));
-            FlatElevationCandidate best = fallback.feasible()
-                ? fallback
-                : medianFallbackCandidate(samples, median, scoreConfig, RoadConstructionHeuristics.MIN_STRUCTURE_RUN);
-            return new FlatElevationRecommendation(best, List.of(best), samples.size());
+            return new FlatElevationRecommendation(FlatElevationCandidate.infeasible(median), List.of(), samples.size());
         }
 
         List<FlatElevationCandidate> stageA = ranked.stream().limit(REFINE_TOP_K).toList();
@@ -173,24 +164,6 @@ public final class FlatElevationOptimizer {
         return median.sampleCount() > 0 ? median.elevation() : TerrainSampler.DEFAULT_SEA_LEVEL;
     }
 
-    private static FlatElevationCandidate medianFallbackCandidate(
-            List<TerrainSegmentSample> samples,
-            int median,
-            RoadConstructionEvaluator.RoadConstructionScoreConfig scoreConfig,
-            double minimumRunLength) {
-        FlatElevationCandidate candidate = scoreSamples(
-            samples, median, scoreConfig, minimumRunLength, 0.0);
-        return new FlatElevationCandidate(
-            median,
-            candidate.score(),
-            candidate.estimatedCutVolume(),
-            candidate.estimatedFillVolume(),
-            candidate.estimatedBridgeLength(),
-            candidate.estimatedTunnelLength(),
-            candidate.estimatedEarthworkBlocks(),
-            true);
-    }
-
     private static FlatElevationCandidate evaluateCandidate(
             RoadNetwork network,
             Road road,
@@ -241,8 +214,8 @@ public final class FlatElevationOptimizer {
             scoreConfig,
             minimumRunLength);
 
-        int cutVolume = 0;
-        int fillVolume = 0;
+        double cutVolume = 0;
+        double fillVolume = 0;
         double bridgeLength = 0.0;
         double tunnelLength = 0.0;
         for (int i = 0; i < types.size(); i++) {
@@ -250,20 +223,20 @@ public final class FlatElevationOptimizer {
             int diff = candidateY - groundHeights.get(i);
             FlatElevationConstructionMetrics.EarthworkTotals totals =
                 FlatElevationConstructionMetrics.accumulateSegment(types.get(i), diff, distance);
-            cutVolume += totals.cutVolume();
-            fillVolume += totals.fillVolume();
+            cutVolume += totals.cutVolume() * samples.get(i).width();
+            fillVolume += totals.fillVolume() * samples.get(i).width();
             bridgeLength += totals.bridgeLength();
             tunnelLength += totals.tunnelLength();
         }
 
         FlatElevationConstructionMetrics.Metrics metrics = FlatElevationConstructionMetrics.fromStageA(
-            types, cutVolume, fillVolume, bridgeLength, tunnelLength);
+            types, (int) Math.round(cutVolume), (int) Math.round(fillVolume), bridgeLength, tunnelLength);
         double score = FlatElevationConstructionMetrics.score(metrics, scoreConfig, junctionPenalty);
         return new FlatElevationCandidate(
             candidateY,
             score,
-            cutVolume,
-            fillVolume,
+            metrics.cutVolume(),
+            metrics.fillVolume(),
             bridgeLength,
             tunnelLength,
             metrics.earthworkBlocks(),
@@ -412,13 +385,12 @@ public final class FlatElevationOptimizer {
             RoadSystemConfig config) {
         double spacing = Math.max(0.5, config.getPathSampleDistance());
         List<TerrainSegmentSample> samples = new ArrayList<>();
-        Map<Long, Integer> seenCells = new LinkedHashMap<>();
         for (String edgeId : road.getSegmentIds()) {
             RoadEdge edge = network.getEdge(edgeId);
             if (edge == null) {
                 continue;
             }
-            appendEdgeSamples(network, edge, terrain, config, spacing, seenCells, samples);
+            appendEdgeSamples(network, edge, terrain, config, spacing, samples);
         }
         return List.copyOf(samples);
     }
@@ -429,16 +401,12 @@ public final class FlatElevationOptimizer {
             TerrainSampler terrain,
             RoadSystemConfig config,
             double spacing,
-            Map<Long, Integer> seenCells,
             List<TerrainSegmentSample> samples) {
         List<Vec2d> centerline = edge.getCenterlinePoints();
         if (centerline == null || centerline.size() < 2) {
             return;
         }
         int width = RoadModelUtils.getEffectiveWidth(network, edge, config);
-        double halfWidth = RoadDimensionUtils.halfExtentFromCenter(width);
-
-        appendSample(centerline.getFirst(), centerline.get(1), halfWidth, terrain, seenCells, samples, spacing);
         double accumulated = 0.0;
         double nextSampleAt = spacing;
         for (int i = 0; i < centerline.size() - 1; i++) {
@@ -452,36 +420,26 @@ public final class FlatElevationOptimizer {
                 double t = (nextSampleAt - accumulated) / segLen;
                 t = Math.clamp(t, 0.0, 1.0);
                 Vec2d point = a.lerp(b, t);
-                appendSample(point, b.subtract(a), halfWidth, terrain, seenCells, samples, spacing);
+                appendSample(point, b.subtract(a), width, terrain, samples, spacing);
                 nextSampleAt += spacing;
             }
             accumulated += segLen;
         }
-        Vec2d last = centerline.getLast();
-        Vec2d prev = centerline.get(centerline.size() - 2);
-        appendSample(last, last.subtract(prev), halfWidth, terrain, seenCells, samples, spacing);
+        double remaining = accumulated - (nextSampleAt - spacing);
+        if (remaining > EPSILON) {
+            Vec2d last = centerline.getLast();
+            appendSample(last, last.subtract(centerline.get(centerline.size() - 2)),
+                width, terrain, samples, remaining);
+        }
     }
 
     private static void appendSample(
-            Vec2d point,
-            Vec2d tangent,
-            double halfWidth,
-            TerrainSampler terrain,
-            Map<Long, Integer> seenCells,
-            List<TerrainSegmentSample> samples,
-            double spacing) {
-        long key = cellKey(point);
-        if (seenCells.containsKey(key)) {
-            return;
+            Vec2d point, Vec2d tangent, int width, TerrainSampler terrain,
+            List<TerrainSegmentSample> samples, double distance) {
+        var ground = terrain.sampleLoadedCrossSectionGroundY(
+            point, tangent, RoadDimensionUtils.halfExtentFromCenter(width));
+        if (ground.isPresent()) {
+            samples.add(new TerrainSegmentSample(distance, ground.getAsInt(), width));
         }
-        int groundY = terrain.sampleCrossSectionGroundY(point, tangent, halfWidth);
-        seenCells.put(key, groundY);
-        samples.add(new TerrainSegmentSample(spacing, groundY));
-    }
-
-    private static long cellKey(Vec2d point) {
-        int x = (int) Math.round(point.x);
-        int z = (int) Math.round(point.y);
-        return (((long) x) << 32) ^ (z & 0xffffffffL);
     }
 }

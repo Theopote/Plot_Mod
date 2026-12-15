@@ -71,7 +71,7 @@ class RoadGoldenRegressionTest {
     void finalBridgeAuditDistinguishesLostBearingFromLowClearanceException() {
         var result = RoadGoldenHarness.run(RoadGoldenScenarioFactory.r11GradeSeparated()).preview().aggregate();
         assertEquals(0, result.lowClearanceBridgeSupportExemptionCount);
-        var bearing = new BlockPos(0, 74, -5);
+        var bearing = new BlockPos(0, 75, -5);
         assertEquals(RoadSolidLayer.BRIDGE, result.placementLayers.get(bearing));
         int before = result.missingFinalBridgeSupportCount;
         result.placementRecords.remove(bearing);

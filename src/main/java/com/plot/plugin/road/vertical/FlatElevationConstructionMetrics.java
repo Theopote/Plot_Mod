@@ -38,12 +38,16 @@ final class FlatElevationConstructionMetrics {
     }
 
     static Metrics aggregate(ConstructionDetection detection, List<SegmentHeightInfo> heightInfos) {
+        return aggregate(detection, heightInfos, 1);
+    }
+
+    static Metrics aggregate(ConstructionDetection detection, List<SegmentHeightInfo> heightInfos, int width) {
         if (detection == null || heightInfos == null || detection.constructionTypes().isEmpty()) {
             return Metrics.empty();
         }
 
-        int cutVolume = 0;
-        int fillVolume = 0;
+        double cutVolume = 0;
+        double fillVolume = 0;
         double bridgeLength = 0.0;
         double tunnelLength = 0.0;
         int segmentCount = Math.min(detection.constructionTypes().size(), heightInfos.size());
@@ -62,14 +66,10 @@ final class FlatElevationConstructionMetrics {
 
         int bridgeRunCount = structureRunCount(detection, RoadConstructionType.BRIDGE);
         int tunnelRunCount = structureRunCount(detection, RoadConstructionType.TUNNEL);
-        return new Metrics(
-            cutVolume,
-            fillVolume,
-            bridgeLength,
-            tunnelLength,
-            bridgeRunCount,
-            tunnelRunCount,
-            cutVolume + fillVolume);
+        int cut = (int) Math.round(cutVolume * width);
+        int fill = (int) Math.round(fillVolume * width);
+        return new Metrics(cut, fill, bridgeLength, tunnelLength,
+            bridgeRunCount, tunnelRunCount, cut + fill);
     }
 
     static Metrics fromStageA(
@@ -104,21 +104,20 @@ final class FlatElevationConstructionMetrics {
     }
 
     static EarthworkTotals accumulateSegment(RoadConstructionType type, int diff, double distance) {
-        int roundedDistance = (int) Math.round(distance);
-        int cutVolume = 0;
-        int fillVolume = 0;
+        double cutVolume = 0;
+        double fillVolume = 0;
         double bridgeLength = 0.0;
         double tunnelLength = 0.0;
         switch (type) {
-            case CUT -> cutVolume += Math.abs(diff) * roundedDistance;
-            case FILL -> fillVolume += diff * roundedDistance;
+            case CUT -> cutVolume += Math.abs((double) diff) * distance;
+            case FILL -> fillVolume += Math.max(0, diff) * distance;
             case BRIDGE, BRIDGE_ABUTMENT -> bridgeLength += distance;
             case TUNNEL, TUNNEL_PORTAL -> tunnelLength += distance;
             case ROAD -> {
                 if (diff > 1) {
-                    fillVolume += diff * roundedDistance;
+                    fillVolume += Math.max(0, diff) * distance;
                 } else if (diff < -1) {
-                    cutVolume += Math.abs(diff) * roundedDistance;
+                    cutVolume += Math.abs((double) diff) * distance;
                 }
             }
         }
@@ -149,6 +148,6 @@ final class FlatElevationConstructionMetrics {
         return (int) Math.round((a + b) / 2.0);
     }
 
-    record EarthworkTotals(int cutVolume, int fillVolume, double bridgeLength, double tunnelLength) {
+    record EarthworkTotals(double cutVolume, double fillVolume, double bridgeLength, double tunnelLength) {
     }
 }

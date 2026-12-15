@@ -326,6 +326,9 @@ public final class RoadNetworkManager {
      * 与 {@link #commitNetworkChange()} 配对：一次用户编辑 = 一次快照 + 一次 revision。
      */
     public void pushUndoSnapshot() {
+        if (history.hasStagedPush()) {
+            throw new IllegalStateException("A road edit is already pending");
+        }
         history.stagePush(network);
     }
 
@@ -409,8 +412,8 @@ public final class RoadNetworkManager {
     }
 
     public void beginNetworkEdit(RoadChangeKind kind) {
-        pendingChangeKind = kind != null ? kind : RoadChangeKind.GENERAL;
         pushUndoSnapshot();
+        pendingChangeKind = kind != null ? kind : RoadChangeKind.GENERAL;
     }
 
     /** {@link #commitNetworkChange()} 的语义别名。 */
@@ -458,6 +461,7 @@ public final class RoadNetworkManager {
     /** 丢弃未提交的撤销帧，并将 live 网络恢复为 mutation 前快照。 */
     private void abortPendingNetworkEdit() {
         network = history.discardStagedPush(network);
+        pendingChangeKind = RoadChangeKind.GENERAL;
         network.assertInvariants();
         ensureSelectionValid();
     }
@@ -477,6 +481,7 @@ public final class RoadNetworkManager {
     }
 
     public void undo() {
+        if (history.hasStagedPush()) return;
         network = history.undo(network);
         network.assertInvariants();
         ensureSelectionValid();
@@ -486,6 +491,7 @@ public final class RoadNetworkManager {
     }
 
     public void redo() {
+        if (history.hasStagedPush()) return;
         network = history.redo(network);
         network.assertInvariants();
         ensureSelectionValid();
@@ -1590,23 +1596,28 @@ public final class RoadNetworkManager {
             return null;
         }
         pushUndoSnapshot();
-        String newRoadId = network.splitRoadBeforeSegment(roadId, segmentEdgeId, config);
-        boolean migrationFailed = network.consumeCrossingMigrationFailure();
-        if (newRoadId == null || migrationFailed) {
-            abortPendingNetworkEdit();
-            Road stillThere = network.getRoad(roadId);
-            if (stillThere != null
-                    && stillThere.getTopologyMode() == RoadTopologyMode.LOOP
-                    && network.hasProtectedAlongTrackData(stillThere)) {
-                status.warning(PlotI18n.tr("plugin.road.edit_along_track_protected"));
-            } else {
-                status.warning(PlotI18n.tr("plugin.road.edit_crossing_migration_failed"));
+        try {
+            String newRoadId = network.splitRoadBeforeSegment(roadId, segmentEdgeId, config);
+            boolean migrationFailed = network.consumeCrossingMigrationFailure();
+            if (newRoadId == null || migrationFailed) {
+                abortPendingNetworkEdit();
+                Road stillThere = network.getRoad(roadId);
+                if (stillThere != null
+                        && stillThere.getTopologyMode() == RoadTopologyMode.LOOP
+                        && network.hasProtectedAlongTrackData(stillThere)) {
+                    status.warning(PlotI18n.tr("plugin.road.edit_along_track_protected"));
+                } else {
+                    status.warning(PlotI18n.tr("plugin.road.edit_crossing_migration_failed"));
+                }
+                return null;
             }
-            return null;
+            // Crossing ownership already reapplied on the working copy before adopt.
+            commitNetworkChange();
+            return newRoadId;
+        } catch (RuntimeException ex) {
+            if (hasPendingNetworkEdit()) abortPendingNetworkEdit();
+            throw ex;
         }
-        // Crossing ownership already reapplied on the working copy before adopt.
-        commitNetworkChange();
-        return newRoadId;
     }
 
     /**
@@ -1624,19 +1635,24 @@ public final class RoadNetworkManager {
         boolean alongProtected = network.hasProtectedAlongTrackData(headBefore)
             || network.hasProtectedAlongTrackData(tailBefore);
         pushUndoSnapshot();
-        String mergedId = network.mergeRoadTailIntoHead(headRoadId, tailRoadId, config);
-        boolean migrationFailed = network.consumeCrossingMigrationFailure();
-        if (mergedId == null || migrationFailed) {
-            abortPendingNetworkEdit();
-            if (alongProtected) {
-                status.warning(PlotI18n.tr("plugin.road.edit_along_track_protected"));
-            } else {
-                status.warning(PlotI18n.tr("plugin.road.edit_crossing_migration_failed"));
+        try {
+            String mergedId = network.mergeRoadTailIntoHead(headRoadId, tailRoadId, config);
+            boolean migrationFailed = network.consumeCrossingMigrationFailure();
+            if (mergedId == null || migrationFailed) {
+                abortPendingNetworkEdit();
+                if (alongProtected) {
+                    status.warning(PlotI18n.tr("plugin.road.edit_along_track_protected"));
+                } else {
+                    status.warning(PlotI18n.tr("plugin.road.edit_crossing_migration_failed"));
+                }
+                return null;
             }
-            return null;
+            commitNetworkChange();
+            return mergedId;
+        } catch (RuntimeException ex) {
+            if (hasPendingNetworkEdit()) abortPendingNetworkEdit();
+            throw ex;
         }
-        commitNetworkChange();
-        return mergedId;
     }
 
     public CenterlineEditResult insertPiAtLocalDistance(String edgeId, double localDistance) {
@@ -1779,9 +1795,9 @@ public final class RoadNetworkManager {
      */
     IntersectionResult reconcileCrossingsInPlace() {
         com.plot.plugin.road.crossing.CrossingReconcileResult twoRoad =
-            com.plot.plugin.road.crossing.RoadCrossingReconciler.reconcileCrossingsDetailed(network);
+            com.plot.plugin.road.crossing.RoadCrossingReconciler.reconcileCrossingsDetailed(network, com.plot.plugin.road.async.RoadPreviewCancellationToken.none(), config);
         var stacks =
-            com.plot.plugin.road.crossing.RoadStackCrossingReconciler.reconcileStackCrossingsDetailed(network);
+            com.plot.plugin.road.crossing.RoadStackCrossingReconciler.reconcileStackCrossingsDetailed(network, config);
         RoadProfileConstraintSynchronizer.releaseStaleCrossingAnchors(network, config);
         boolean incomplete = twoRoad.result() == IntersectionResult.INCOMPLETE
             || stacks.result() == IntersectionResult.INCOMPLETE
@@ -1905,6 +1921,16 @@ public final class RoadNetworkManager {
             return;
         }
 
+        if (hasPendingNetworkEdit()) return;
+        try {
+            adoptPathsInTransaction(selectedPaths);
+        } catch (RuntimeException ex) {
+            if (hasPendingNetworkEdit()) abortPendingNetworkEdit();
+            throw ex;
+        }
+    }
+
+    private void adoptPathsInTransaction(List<Shape> selectedPaths) {
         adoptIntersectionRepairPending = false;
         int adoptedCount = 0;
         int failedCount = 0;
@@ -2030,33 +2056,38 @@ public final class RoadNetworkManager {
      */
     public IntersectionResult reconcileCrossings() {
         pushUndoSnapshot();
-        com.plot.plugin.road.crossing.CrossingReconcileResult twoRoad =
-            com.plot.plugin.road.crossing.RoadCrossingReconciler.reconcileCrossingsDetailed(network);
-        com.plot.plugin.road.crossing.RoadStackCrossingReconciler.StackCrossingReconcileResult stacks =
-            com.plot.plugin.road.crossing.RoadStackCrossingReconciler.reconcileStackCrossingsDetailed(network);
-        RoadProfileConstraintSynchronizer.releaseStaleCrossingAnchors(network, config);
-        boolean changed = twoRoad.changed() || stacks.changed();
-        boolean incomplete = twoRoad.isPending() || stacks.hasAmbiguity()
-            || stacks.result() == IntersectionResult.INCOMPLETE;
-        if (!changed && !incomplete) {
-            abortPendingNetworkEdit();
-            adoptIntersectionRepairPending = false;
+        try {
+            com.plot.plugin.road.crossing.CrossingReconcileResult twoRoad =
+                com.plot.plugin.road.crossing.RoadCrossingReconciler.reconcileCrossingsDetailed(network, com.plot.plugin.road.async.RoadPreviewCancellationToken.none(), config);
+            com.plot.plugin.road.crossing.RoadStackCrossingReconciler.StackCrossingReconcileResult stacks =
+                com.plot.plugin.road.crossing.RoadStackCrossingReconciler.reconcileStackCrossingsDetailed(network, config);
+            RoadProfileConstraintSynchronizer.releaseStaleCrossingAnchors(network, config);
+            boolean changed = twoRoad.changed() || stacks.changed();
+            boolean incomplete = twoRoad.isPending() || stacks.hasAmbiguity()
+                || stacks.result() == IntersectionResult.INCOMPLETE;
+            if (!changed && !incomplete) {
+                abortPendingNetworkEdit();
+                adoptIntersectionRepairPending = false;
+                return IntersectionResult.COMPLETE;
+            }
+            if (!changed && incomplete) {
+                abortPendingNetworkEdit();
+                adoptIntersectionRepairPending = true;
+                status.warning(PlotI18n.tr("plugin.road.reconcile_intersections_incomplete"));
+                return IntersectionResult.INCOMPLETE;
+            }
+            commitNetworkChange();
+            adoptIntersectionRepairPending = incomplete;
+            if (incomplete) {
+                status.warning(PlotI18n.tr("plugin.road.reconcile_intersections_incomplete"));
+                return IntersectionResult.INCOMPLETE;
+            }
+            status.success(PlotI18n.tr("plugin.road.reconcile_intersections_success"));
             return IntersectionResult.COMPLETE;
+        } catch (RuntimeException ex) {
+            if (hasPendingNetworkEdit()) abortPendingNetworkEdit();
+            throw ex;
         }
-        if (!changed && incomplete) {
-            abortPendingNetworkEdit();
-            adoptIntersectionRepairPending = true;
-            status.warning(PlotI18n.tr("plugin.road.reconcile_intersections_incomplete"));
-            return IntersectionResult.INCOMPLETE;
-        }
-        commitNetworkChange();
-        adoptIntersectionRepairPending = incomplete;
-        if (incomplete) {
-            status.warning(PlotI18n.tr("plugin.road.reconcile_intersections_incomplete"));
-            return IntersectionResult.INCOMPLETE;
-        }
-        status.success(PlotI18n.tr("plugin.road.reconcile_intersections_success"));
-        return IntersectionResult.COMPLETE;
     }
 
     public RoadLoopSeamPickSession getLoopSeamPickSession() {
@@ -2139,14 +2170,19 @@ public final class RoadNetworkManager {
             return;
         }
         pushUndoSnapshot();
-        com.plot.plugin.road.ui.editor.CenterlineEditorApplier.applyToLive(network, working, roadId);
-        com.plot.plugin.road.crossing.RoadCrossingRegistrySync.copyForRoads(
-            network, working, java.util.Set.of(roadId));
-        // Migrator identity is authoritative — do not run mutating reconcile after apply.
-        clearPendingLoopSeamRemap();
-        loopSeamPickSession.cancel();
-        commitNetworkChange();
-        status.success(PlotI18n.tr("plugin.road.loop_seam_updated"));
+        try {
+            com.plot.plugin.road.ui.editor.CenterlineEditorApplier.applyToLive(network, working, roadId);
+            com.plot.plugin.road.crossing.RoadCrossingRegistrySync.copyForRoads(
+                network, working, java.util.Set.of(roadId));
+            // Migrator identity is authoritative — do not run mutating reconcile after apply.
+            clearPendingLoopSeamRemap();
+            loopSeamPickSession.cancel();
+            commitNetworkChange();
+            status.success(PlotI18n.tr("plugin.road.loop_seam_updated"));
+        } catch (RuntimeException ex) {
+            if (hasPendingNetworkEdit()) abortPendingNetworkEdit();
+            throw ex;
+        }
     }
 
     /** Pending seam shift (canonical meters) while remap confirm is open; NaN when idle. */
@@ -2272,12 +2308,17 @@ public final class RoadNetworkManager {
             || !network.stackCrossingsForRoad(road.getId()).isEmpty();
         if (!hasStationData) {
             pushUndoSnapshot();
-            road.setLoopSeam(replacement);
-            loopSeamPickSession.cancel();
-            clearPendingLoopSeamRemap();
-            commitNetworkChange();
-            status.success(PlotI18n.tr("plugin.road.loop_seam_updated"));
-            return true;
+            try {
+                road.setLoopSeam(replacement);
+                loopSeamPickSession.cancel();
+                clearPendingLoopSeamRemap();
+                commitNetworkChange();
+                status.success(PlotI18n.tr("plugin.road.loop_seam_updated"));
+                return true;
+            } catch (RuntimeException ex) {
+                if (hasPendingNetworkEdit()) abortPendingNetworkEdit();
+                throw ex;
+            }
         }
         double loopLength = RoadStationing.canonicalLength(network, road);
         RoadEdge pickEdge = network.getEdge(projection.segmentId());
@@ -2575,16 +2616,21 @@ public final class RoadNetworkManager {
      */
     public RoadTopologyRoadSplitter.RepairResult repairTopology(Road road) {
         pushUndoSnapshot();
-        RoadTopologyRoadSplitter.RepairResult result = road != null
-            ? RoadTopologyRoadSplitter.repairRoad(network, road)
-            : RoadTopologyRoadSplitter.repairAfterAdopt(network);
-        if (result.migrationFailed()) {
-            abortPendingNetworkEdit();
-            status.warning(PlotI18n.tr("plugin.road.edit_crossing_migration_failed"));
+        try {
+            RoadTopologyRoadSplitter.RepairResult result = road != null
+                ? RoadTopologyRoadSplitter.repairRoad(network, road)
+                : RoadTopologyRoadSplitter.repairAfterAdopt(network);
+            if (result.migrationFailed()) {
+                abortPendingNetworkEdit();
+                status.warning(PlotI18n.tr("plugin.road.edit_crossing_migration_failed"));
+                return result;
+            }
+            commitNetworkChange();
             return result;
+        } catch (RuntimeException ex) {
+            if (hasPendingNetworkEdit()) abortPendingNetworkEdit();
+            throw ex;
         }
-        commitNetworkChange();
-        return result;
     }
 
     /**
@@ -2595,19 +2641,24 @@ public final class RoadNetworkManager {
             return new com.plot.plugin.road.repair.RoadAutoRepair.Result("", List.of(), List.of(), 0);
         }
         pushUndoSnapshot();
-        com.plot.plugin.road.repair.RoadAutoRepair.Result result = com.plot.plugin.road.repair.RoadAutoRepair.fix(
-            network,
-            road,
-            config,
-            networkBuilder,
-            () -> adoptIntersectionRepairPending = false);
-        if (result.changed()) {
-            commitNetworkChange();
-        } else {
-            // 无实际改动：丢弃暂存快照，避免空撤销步与无反馈的「假修复」。
-            abortPendingNetworkEdit();
+        try {
+            com.plot.plugin.road.repair.RoadAutoRepair.Result result = com.plot.plugin.road.repair.RoadAutoRepair.fix(
+                network,
+                road,
+                config,
+                networkBuilder,
+                () -> adoptIntersectionRepairPending = false);
+            if (result.changed()) {
+                commitNetworkChange();
+            } else {
+                // 无实际改动：丢弃暂存快照，避免空撤销步与无反馈的「假修复」。
+                abortPendingNetworkEdit();
+            }
+            return result;
+        } catch (RuntimeException ex) {
+            if (hasPendingNetworkEdit()) abortPendingNetworkEdit();
+            throw ex;
         }
-        return result;
     }
 
     /**
@@ -3081,10 +3132,15 @@ public final class RoadNetworkManager {
             return false;
         }
         pushUndoSnapshot();
-        pendingChangeKind = RoadChangeKind.GENERATION_SETTINGS;
-        applyNormalizedSlopeOverrides(edge, normalized);
-        commitNetworkChange(RoadChangeKind.GENERATION_SETTINGS);
-        return true;
+        try {
+            pendingChangeKind = RoadChangeKind.GENERATION_SETTINGS;
+            applyNormalizedSlopeOverrides(edge, normalized);
+            commitNetworkChange(RoadChangeKind.GENERATION_SETTINGS);
+            return true;
+        } catch (RuntimeException ex) {
+            if (hasPendingNetworkEdit()) abortPendingNetworkEdit();
+            throw ex;
+        }
     }
 
     /**
@@ -3146,9 +3202,9 @@ public final class RoadNetworkManager {
     public void cancelPendingNetworkEdit() {
         uniformElevationDragActive = false;
         network = history.discardStagedPush(network);
+        pendingChangeKind = RoadChangeKind.GENERAL;
         network.assertInvariants();
         ensureSelectionValid();
-        pendingChangeKind = RoadChangeKind.GENERAL;
     }
 
     static List<RoadEdge.SlopeOverride> normalizeSlopeOverrides(

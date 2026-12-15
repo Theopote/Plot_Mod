@@ -22,11 +22,16 @@ public final class RoadStackCrossingReconciler {
     }
 
     public static StackCrossingReconcileResult reconcileStackCrossingsDetailed(RoadNetwork network) {
+        return reconcileStackCrossingsDetailed(network, null);
+    }
+
+    public static StackCrossingReconcileResult reconcileStackCrossingsDetailed(RoadNetwork network,
+            com.plot.plugin.config.RoadSystemConfig config) {
         if (network == null) {
             return new StackCrossingReconcileResult(IntersectionResult.COMPLETE, 0, 0, 0, 0);
         }
         List<RoadStackCrossing> existing = List.copyOf(network.getStackCrossings().values());
-        List<RoadStackCrossing> detected = RoadStackCrossingDetector.detectAll(network);
+        List<RoadStackCrossing> detected = RoadStackCrossingDetector.detectAll(network, config);
         Map<String, RoadStackCrossing> byId = new HashMap<>();
         for (RoadStackCrossing stack : existing) {
             byId.put(stack.id(), stack);

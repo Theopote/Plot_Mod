@@ -27,6 +27,10 @@ public final class RoadStackCrossingDetector {
     }
 
     public static List<RoadStackCrossing> detectAll(RoadNetwork network) {
+        return detectAll(network, null);
+    }
+
+    public static List<RoadStackCrossing> detectAll(RoadNetwork network, com.plot.plugin.config.RoadSystemConfig config) {
         if (network == null) {
             return List.of();
         }
@@ -34,7 +38,7 @@ public final class RoadStackCrossingDetector {
         RoadCrossingDetectionSupport.DetectionSession session =
             new RoadCrossingDetectionSupport.DetectionSession(network);
         for (Road road : network.getRoads().values()) {
-            for (RoadStackCrossing stack : detectForRoad(session, road)) {
+            for (RoadStackCrossing stack : detectForRoad(session, road, config)) {
                 deduped.putIfAbsent(stack.stableKey(), stack);
             }
         }
@@ -45,7 +49,7 @@ public final class RoadStackCrossingDetector {
         if (network == null || road == null) {
             return List.of();
         }
-        return detectForRoad(new RoadCrossingDetectionSupport.DetectionSession(network), road);
+        return detectForRoad(new RoadCrossingDetectionSupport.DetectionSession(network), road, null);
     }
 
     /**
@@ -94,7 +98,7 @@ public final class RoadStackCrossingDetector {
 
     private static List<RoadStackCrossing> detectForRoad(
             RoadCrossingDetectionSupport.DetectionSession session,
-            Road road) {
+            Road road, com.plot.plugin.config.RoadSystemConfig config) {
         RoadCrossingDetectionSupport.CachedRoadGeometry geometry = session.geometryFor(road);
         if (!geometry.valid()) {
             return List.of();
@@ -157,7 +161,7 @@ public final class RoadStackCrossingDetector {
                         road.getId(),
                         canonicalA,
                         canonicalB,
-                        hit.copy());
+                        hit.copy(), config);
                     detected.putIfAbsent(stack.stableKey(canonicalLoopLength, isLoop), stack);
                 }
             }

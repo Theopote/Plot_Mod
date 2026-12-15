@@ -25,7 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CrossingPavementContinuityTest {
     @ParameterizedTest
-    @CsvSource({"false, 80, 12, 0, false", "true, 80, 12, 0, false", "false, 64, 12, 0, false", "true, 64, 12, 0, false", "true, 80, 6, 0, false", "true, 72, 6, 0, false", "true, 68, 6, 0, false", "true, 80, 6, 30, false", "true, 80, 6, 45, false", "false, 80, 12, 30, false", "true, 80, 6, 0, true", "true, 80, 6, 30, true", "false, -1, 12, 0, false"})
+    @CsvSource({"false, 80, 12, 0, false", "true, 80, 12, 0, false", "false, 64, 12, 0, false", "true, 64, 12, 0, false", "true, 80, 7, 0, false", "true, 72, 7, 0, false", "true, 68, 7, 0, false", "true, 80, 7, 30, false", "true, 80, 7, 45, false", "false, 80, 12, 30, false", "true, 80, 7, 0, true", "true, 80, 7, 30, true", "false, -1, 12, 0, false"})
     void bothRoadsHaveContinuousPavementAndShouldersThroughTheJunction(boolean separated, int terrainY, int clearance, int angle, boolean sloped) {
         RoadSystemConfig config = new RoadSystemConfig("crossing-pavement");
         config.setRoadWidth(7);

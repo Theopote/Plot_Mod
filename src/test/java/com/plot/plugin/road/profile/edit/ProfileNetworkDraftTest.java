@@ -92,12 +92,12 @@ class ProfileNetworkDraftTest {
             RoadProfileIntersectionDragEditor.DragTarget.OTHER, 90, markers);
         var preview = edit.previewNetwork(network, upper, config);
         var shownRoad = preview.getRoad("upper");
-        assertEquals(96, at(shownRoad, 50), 1e-6);
-        assertEquals(96, VerticalAlignmentGeometry.elevationAt(
+        assertEquals(97, at(shownRoad, 50), 1e-6);
+        assertEquals(97, VerticalAlignmentGeometry.elevationAt(
             edit.effectiveAlignment(preview, shownRoad), 50).orElseThrow(), 1e-6);
         var shownMarkers = edit.effectiveIntersections(preview, shownRoad,
             RoadProfileIntersectionResolver.forRoadDesign(preview, shownRoad, config));
-        assertEquals(96, shownMarkers.getFirst().currentRoadElevation(), 1e-6);
+        assertEquals(97, shownMarkers.getFirst().currentRoadElevation(), 1e-6);
         assertEquals(90, shownMarkers.getFirst().otherRoadElevation(), 1e-6);
         assertEquals(88, at(upper, 50), 1e-6);
     }
@@ -189,11 +189,11 @@ class ProfileNetworkDraftTest {
         edit.updateIntersectionDrag(0, RoadProfileIntersectionDragEditor.DragTarget.CURRENT, 72);
         var preview = edit.previewNetwork(network, road, config);
         assertEquals(72, at(preview.getRoad("self"), 75), 1e-6);
-        assertEquals(78, at(preview.getRoad("self"), 25), 1e-6);
+        assertEquals(79, at(preview.getRoad("self"), 25), 1e-6);
         assertEquals(64, at(road, 25), 1e-6);
         edit.commitEdit(network, road, config, null, null, null);
         assertEquals(72, at(road, 75), 1e-6);
-        assertEquals(78, at(road, 25), 1e-6);
+        assertEquals(79, at(road, 25), 1e-6);
     }
 
     @Test
@@ -229,7 +229,7 @@ class ProfileNetworkDraftTest {
         edit.updateIntersectionDrag(0, RoadProfileIntersectionDragEditor.DragTarget.OTHER, 90);
         var preview = edit.previewNetwork(network, upper, config);
         assertEquals(90, at(preview.getRoad("lower"), 50), 1e-6);
-        assertEquals(96, at(preview.getRoad("upper"), 50), 1e-6);
+        assertEquals(97, at(preview.getRoad("upper"), 50), 1e-6);
         assertEquals(88, at(upper, 50), 1e-6);
     }
 

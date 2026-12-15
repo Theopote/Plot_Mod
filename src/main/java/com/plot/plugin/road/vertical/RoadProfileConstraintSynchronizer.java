@@ -197,6 +197,7 @@ public final class RoadProfileConstraintSynchronizer {
                 network.setStackCrossingSharedElevation(link.id.substring(6), value);
             }
         }
+        unresolved.addAll(validate(network, connected, config));
         return new Result(changedRoads, unresolved);
     }
 

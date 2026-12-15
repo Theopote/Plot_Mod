@@ -139,6 +139,11 @@ class RoadCrossingDetectorTest {
         RoadCrossing crossing = network.getCrossings().values().iterator().next();
         assertEquals(CrossingType.GRADE_SEPARATED, crossing.type());
         assertEquals(roadB.getId(), crossing.elevatedRoadId());
+
+        var config = new RoadSystemConfig("tall-tunnel");
+        config.getTunnelStyle().setClearHeight(7);
+        assertEquals(CrossingType.AT_GRADE, RoadCrossingDetector.detectAll(network, config).getFirst().type());
+        assertEquals(CrossingType.GRADE_SEPARATED, network.getCrossing(crossing.id()).type());
     }
 
     @Test

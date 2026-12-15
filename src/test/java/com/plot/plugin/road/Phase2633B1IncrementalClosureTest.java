@@ -155,7 +155,7 @@ class Phase2633B1IncrementalClosureTest {
         RoadNetworkGenerator gsGen = newGenerator(config);
         RoadNetworkGenerator.PreviewResult gsBefore = gsGen.generatePreview(gsNet, terrain);
 
-        gsCenter.setCrossingClearance(7.0);
+        gsCenter.setCrossingClearance(8.0);
         gsGen.incrementalCache().resetStats();
         RoadNetworkGenerator.PreviewResult gsAfter = gsGen.generatePreview(gsNet, terrain);
         assertTrue(gsGen.incrementalCache().stats().edgeMisses() > 0,

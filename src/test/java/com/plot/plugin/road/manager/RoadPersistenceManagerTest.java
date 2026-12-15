@@ -103,4 +103,21 @@ class RoadPersistenceManagerTest {
         network.createEdge(a.getId(), b.getId(), List.of(a.getPosition(), b.getPosition()), road.getId());
         return network;
     }
+
+    @Test
+    void brokenSidecarSurvivesSaveAndDisableUntilSuccessfulReload(@TempDir Path dir) throws Exception {
+        var manager = new RoadPersistenceManager(dir.toFile(), new RoadProjectStatus(),
+            PluginContext.from(ApplicationContext.getInstance()));
+        Path file = manager.getCurrentNetworkPath();
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, "{broken");
+        var loaded = new AtomicReference<RoadNetwork>();
+        manager.loadForCurrentProject(loaded::set, () -> {});
+        assertTrue(!manager.saveNetworkFile(file, loaded.get()));
+        manager.saveOnDisable(loaded.get());
+        assertEquals("{broken", Files.readString(file));
+        Files.writeString(file, sampleNetwork().toJson());
+        manager.loadForCurrentProject(loaded::set, () -> {});
+        assertTrue(manager.saveNetworkFile(file, loaded.get()));
+    }
 }

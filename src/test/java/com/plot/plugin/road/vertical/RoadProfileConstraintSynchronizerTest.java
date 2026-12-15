@@ -141,7 +141,7 @@ class RoadProfileConstraintSynchronizerTest {
         raise(lower, 50, 78);
         RoadProfileConstraintSynchronizer.synchronize(network, lower, before, config);
         assertEquals(78, at(lower, 50), 1e-6);
-        assertEquals(84, at(upper, 50), 1e-6);
+        assertEquals(85, at(upper, 50), 1e-6);
     }
 
     @Test
@@ -153,7 +153,7 @@ class RoadProfileConstraintSynchronizerTest {
         raise(upper, 50, 60);
         var result = RoadProfileConstraintSynchronizer.synchronize(network, upper, before, config);
         assertTrue(result.unresolvedConstraints().isEmpty());
-        assertEquals(54, at(lower, 50), 1e-6);
+        assertEquals(53, at(lower, 50), 1e-6);
         assertEquals(60, at(upper, 50), 1e-6);
     }
 
@@ -183,7 +183,7 @@ class RoadProfileConstraintSynchronizerTest {
         var result = RoadProfileConstraintSynchronizer.synchronize(network, road, before, config);
         assertTrue(result.unresolvedConstraints().isEmpty());
         assertEquals(72, at(road, 75), 1e-6);
-        assertEquals(78, at(road, 25), 1e-6);
+        assertEquals(79, at(road, 25), 1e-6);
     }
 
     @Test
@@ -321,7 +321,7 @@ class RoadProfileConstraintSynchronizerTest {
         raise(lower, 50, 90);
         RoadProfileConstraintSynchronizer.synchronize(network, lower, before, config);
         assertEquals(90, at(lower, 50), 1e-6);
-        assertEquals(96, at(upper, 50), 1e-6);
+        assertEquals(97, at(upper, 50), 1e-6);
     }
 
     private Road road(String id, double elevation) {

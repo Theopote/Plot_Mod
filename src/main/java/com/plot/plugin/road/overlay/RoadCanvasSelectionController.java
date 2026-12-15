@@ -194,7 +194,7 @@ public final class RoadCanvasSelectionController {
 
         if (!shapeHits.isEmpty()) {
             selectCanvasShapes(appState, shapeHits, ctrl);
-            if (!ctrl) {
+            if (!ctrl && roadIds.isEmpty()) {
                 networkManager.clearCanvasSelection();
             }
         }

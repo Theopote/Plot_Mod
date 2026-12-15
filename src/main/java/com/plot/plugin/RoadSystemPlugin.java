@@ -152,6 +152,9 @@ public class RoadSystemPlugin extends Plugin implements RoadJunctionPropertyProv
 
     @Override
     public void onDisable() {
+        if (previewManager != null) {
+            previewManager.shutdownAsyncExecutor();
+        }
         if (persistenceManager != null && networkManager != null) {
             persistenceManager.saveOnDisable(networkManager.getNetwork());
         }

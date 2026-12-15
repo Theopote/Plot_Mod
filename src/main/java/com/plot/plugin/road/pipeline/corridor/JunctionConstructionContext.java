@@ -455,7 +455,7 @@ public final class JunctionConstructionContext {
                     rules.put(column, new ColumnRule(
                         ColumnRole.ENCLOSED_TUNNEL,
                         designY,
-                        clearHeight != null ? designY + Math.max(1, clearHeight) : designY + 1,
+                        clearHeight != null ? designY + Math.max(1, clearHeight) + 1 : designY + 1,
                         surfaceY,
                         CLEAR_DENIED,
                         false));
@@ -552,7 +552,7 @@ public final class JunctionConstructionContext {
             boolean filletZone = isFilletProtectionZone(
                 elevRole, column, filletColumns, tunnelEntryPlaza);
 
-            int roofY = designY + resolvedClear;
+            int roofY = designY + resolvedClear + 1;
             if (flatTunnelCavityCap != null) {
                 roofY = Math.min(roofY, flatTunnelCavityCap);
             }
@@ -646,7 +646,7 @@ public final class JunctionConstructionContext {
                     continue;
                 }
                 int designY = existing.designRoadY();
-                int roofY = designY + Math.max(1, resolvedClear);
+                int roofY = designY + Math.max(1, resolvedClear) + 1;
                 if (flatTunnelCavityCap != null) {
                     roofY = Math.min(roofY, flatTunnelCavityCap);
                 }

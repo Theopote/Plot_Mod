@@ -184,14 +184,14 @@ public final class RoadStationDataTransforms {
                 }
             }
         }
+        if (nativeExtractRequired && (extractedHead.isEmpty() || extractedTail.isEmpty())) {
+            return StationMigrationResult.rejected("HA native extract failed");
+        }
         StationMigrationResult result = applyRoadSplit(head, tail, splitStation, totalLength, defaults);
         if (!result.isSuccess()) {
             return result;
         }
         if (nativeExtractRequired) {
-            if (extractedHead.isEmpty() || extractedTail.isEmpty()) {
-                return StationMigrationResult.rejected("HA native extract failed");
-            }
             head.setHorizontalAlignment(extractedHead.get());
             tail.setHorizontalAlignment(extractedTail.get());
             result = StationMigrationResult.ok(false);
@@ -946,24 +946,27 @@ public final class RoadStationDataTransforms {
             return;
         }
 
-        road.setVerticalAlignment(rescaleVerticalAlignment(
+        var alignment = rescaleVerticalAlignment(
             road.getVerticalAlignment(),
             rangeStart,
             oldSegmentLength,
-            newSegmentLength));
-        road.setVariableCrossSections(rescaleVariableCrossSections(
+            newSegmentLength);
+        var sections = rescaleVariableCrossSections(
             road.getVariableCrossSections(),
             road.getCrossSection(),
             totalLengthBefore,
             rangeStart,
             oldSegmentLength,
-            newSegmentLength));
-        road.setStationFacilities(rescaleStationFacilities(
+            newSegmentLength);
+        var facilities = rescaleStationFacilities(
             road.getStationFacilities(),
             totalLengthBefore,
             rangeStart,
             oldSegmentLength,
-            newSegmentLength));
+            newSegmentLength);
+        road.setVerticalAlignment(alignment);
+        road.setVariableCrossSections(sections);
+        road.setStationFacilities(facilities);
     }
 
     /**
@@ -1126,7 +1129,7 @@ public final class RoadStationDataTransforms {
             if (!remapped.isEmpty()) {
                 PointOfVerticalIntersection last = remapped.getLast();
                 if (Math.abs(last.getStation() - station) <= EPSILON) {
-                    continue;
+                    throw new StationMigrationRefuseException("PVI station collision");
                 }
             }
             remapped.add(new PointOfVerticalIntersection(
