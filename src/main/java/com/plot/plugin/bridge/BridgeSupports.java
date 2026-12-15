@@ -102,9 +102,10 @@ final class BridgeSupports {
     }
 
     record Snapshot(Layout layout, Map<Cell,Ground> ground, Map<String,String> water, String pierMaterial,
-                    boolean allowWater, String digest, int caps, int piers, int wetColumns, int waterBlocks) {
+                    String capMaterial, boolean allowWater, String digest, int caps, int piers,
+                    int wetColumns, int waterBlocks) {
         Snapshot(Layout layout, Map<Cell,Ground> ground, String digest, int caps, int piers) {
-            this(layout, ground, Map.of(), "", false, digest, caps, piers, 0, 0);
+            this(layout, ground, Map.of(), "", "", false, digest, caps, piers, 0, 0);
         }
 
         Key bind(Key base) {
@@ -131,12 +132,11 @@ final class BridgeSupports {
 
         private boolean clearance(Land site, Cell c, int y) {
             Sample s = site.probe(c, y);
-            return switch (s.kind()) {
-                case AIR -> true;
-                case WATER_SOURCE -> allowWater && waterAt(c.x, y, c.z) != null
-                    && waterAt(c.x, y, c.z).equals(s.state());
-                default -> false;
-            };
+            String planned = waterAt(c.x, y, c.z);
+            if (planned != null) {
+                return allowWater && s.kind() == Kind.WATER_SOURCE && planned.equals(s.state());
+            }
+            return s.kind() == Kind.AIR;
         }
 
         private boolean groundMatches(Land site, Cell c) {
@@ -158,14 +158,46 @@ final class BridgeSupports {
             return true;
         }
 
-        /** Bounded support integrity for stage gates and upper writes. */
-        boolean supportsIntact(Land site, Looking world) {
+        boolean groundIntact(Land site) {
+            for (Station station : layout.stations) if (!feetGroundOk(site, station)) return false;
+            return true;
+        }
+
+        boolean shaftsIntact(Looking world) {
             for (Station station : layout.stations) {
-                if (!feetGroundOk(site, station)) return false;
                 for (Cell foot : station.feet) {
                     Ground base = ground.get(foot);
-                    if (!pierContinuous(world, foot, base.y + 1, layout.bottom)) return false;
+                    if (base == null || !pierContinuous(world, foot, base.y + 1, layout.bottom)) return false;
                 }
+            }
+            return true;
+        }
+
+        boolean capsIntact(Looking world) {
+            if (capMaterial == null || capMaterial.isEmpty()) return true;
+            for (Station station : layout.stations) for (Cell c : station.cap)
+                for (int y = layout.bottom; y < layout.top; y++)
+                    if (!capMaterial.equals(world.block(c, y))) return false;
+            return true;
+        }
+
+        /** Ground + shafts (legacy facade). Caps are checked via {@link #structureIntact}. */
+        boolean supportsIntact(Land site, Looking world) {
+            return groundIntact(site) && shaftsIntact(world);
+        }
+
+        /** Full support chain including caps — upper stage and final settle. */
+        boolean structureIntact(Land site, Looking world) {
+            return groundIntact(site) && shaftsIntact(world) && capsIntact(world);
+        }
+
+        boolean waterStillMatches(Land site) {
+            for (var entry : water.entrySet()) {
+                String[] parts = entry.getKey().split(",");
+                Cell c = new Cell(Integer.parseInt(parts[0]), Integer.parseInt(parts[2]));
+                int y = Integer.parseInt(parts[1]);
+                Sample s = site.probe(c, y);
+                if (s.kind() != Kind.WATER_SOURCE || !entry.getValue().equals(s.state())) return false;
             }
             return true;
         }
@@ -206,7 +238,6 @@ final class BridgeSupports {
          * Redo admission for remaining writes. Upper-only remainders still require intact supports.
          */
         void admit(Land site, Looking world, Collection<Write> remaining) {
-            boolean anyLower = remaining.stream().anyMatch(w -> w.y() < layout.top);
             boolean anyUpper = remaining.stream().anyMatch(w -> w.y() >= layout.top);
             var need = new HashSet<String>();
             for (Write w : remaining) need.add(w.x() + "," + w.y() + "," + w.z());
@@ -228,10 +259,15 @@ final class BridgeSupports {
                     }
                 }
             }
-            if (anyUpper && (!anyLower || remaining.stream().noneMatch(w -> w.y() < layout.bottom))) {
-                if (!supportsIntact(site, world)) throw new Problem("terrain_changed",
-                    layout.stations.isEmpty() ? new Cell(0, 0) : layout.stations.getFirst().feet().iterator().next());
-            }
+            // Upper-only remainder still needs existing ground + shafts + caps.
+            boolean onlyUpper = anyUpper && remaining.stream().allMatch(w -> w.y() >= layout.top);
+            if (onlyUpper && !structureIntact(site, world)) throw new Problem("terrain_changed",
+                layout.stations.isEmpty() ? new Cell(0, 0) : layout.stations.getFirst().feet().iterator().next());
+            // Cap remainder without pier writes still needs ground + shafts.
+            boolean needsShafts = remaining.stream().noneMatch(w -> w.y() < layout.bottom)
+                && remaining.stream().anyMatch(w -> w.y() < layout.top);
+            if (needsShafts && !supportsIntact(site, world)) throw new Problem("terrain_changed",
+                layout.stations.isEmpty() ? new Cell(0, 0) : layout.stations.getFirst().feet().iterator().next());
         }
 
         private boolean supportedOrScheduled(Looking world, Set<String> need, Cell foot, int from, int toExclusive) {
@@ -253,7 +289,8 @@ final class BridgeSupports {
         }
 
         boolean safe(Land site, Cell c, int y, Looking world) {
-            if (y >= layout.top) return supportsIntact(site, world);
+            // Upper writes rely on stage gates + final settle (not per-block full pier scans).
+            if (y >= layout.top) return clearance(site, c, y);
             if (!clearance(site, c, y)) return false;
             Ground g = ground.get(c);
             if (y < layout.bottom) {
@@ -279,6 +316,7 @@ final class BridgeSupports {
         int[] reads = {0};
         int caps = 0, piers = 0, wet = 0;
         String pierMaterial = palette.get(Role.PIER);
+        String capMaterial = palette.get(Role.PIER_CAP);
         StringBuilder evidence = new StringBuilder();
         evidence.append(allowWater ? "water-1|" : "land-1.2b2|");
         for (Station station : layout.stations) {
@@ -294,7 +332,7 @@ final class BridgeSupports {
                         throw new Problem("pier_blocked", c);
                     }
                     site.checkReachable(c.x, c.z, y);
-                    writes.add(new Write(c.x,y,c.z,palette.get(Role.PIER_CAP)));
+                    writes.add(new Write(c.x,y,c.z,capMaterial));
                     caps++;
                 }
                 site.checkColumn(c.x,c.z,layout.bottom,layout.top);
@@ -352,8 +390,8 @@ final class BridgeSupports {
         }
         String hash = UUID.nameUUIDFromBytes(evidence.append(ground).append(water).toString()
             .getBytes(StandardCharsets.UTF_8)).toString();
-        return new Snapshot(layout, Map.copyOf(ground), Map.copyOf(water), pierMaterial, allowWater,
-            hash, caps, piers, wet, water.size());
+        return new Snapshot(layout, Map.copyOf(ground), Map.copyOf(water), pierMaterial, capMaterial,
+            allowWater, hash, caps, piers, wet, water.size());
     }
 
     static Snapshot append(Layout layout, Land site, Map<Role,String> palette, List<Write> writes) {

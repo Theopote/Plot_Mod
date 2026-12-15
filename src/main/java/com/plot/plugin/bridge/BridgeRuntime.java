@@ -234,15 +234,28 @@ final class BridgeRuntime {
                 }
                 public boolean stageReady(List<BlockWrite> upcoming) {
                     if (snapshot == null || upcoming.isEmpty()) return true;
-                    if (upcoming.getFirst().pos().getY() < snapshot.layout().bottom()) return true;
+                    int y = upcoming.getFirst().pos().getY();
+                    if (y < snapshot.layout().bottom()) return true;
                     try {
-                        if (snapshot.supportsIntact(site, looking())) return true;
+                        boolean ok = y >= snapshot.layout().top()
+                            ? snapshot.structureIntact(site, looking())
+                            : snapshot.supportsIntact(site, looking());
+                        if (ok) return true;
                         issue = "terrain_changed";
                         problem = snapshot.layout().stations().getFirst().feet().iterator().next();
                     } catch (RuntimeException unavailable) {
                         issue = diagnostic(unavailable);
                     }
                     return false;
+                }
+                public boolean structureIntact() {
+                    if (snapshot == null) return true;
+                    try {
+                        return snapshot.structureIntact(site, looking());
+                    } catch (RuntimeException unavailable) {
+                        issue = diagnostic(unavailable);
+                        return false;
+                    }
                 }
                 public void admitRedo(List<BlockWrite> remaining) {
                     if (snapshot == null) return;

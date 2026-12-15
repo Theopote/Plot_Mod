@@ -157,7 +157,12 @@ final class HotfixChecks {
             public boolean stageReady(List<BlockWrite> upcoming) {
                 if (upcoming.isEmpty() || upcoming.getFirst().pos().getY() < p.terrain().layout().bottom())
                     return true;
+                if (upcoming.getFirst().pos().getY() >= p.terrain().layout().top())
+                    return p.terrain().structureIntact(site, look);
                 return p.terrain().supportsIntact(site, look);
+            }
+            public boolean structureIntact() {
+                return p.terrain().structureIntact(site, look);
             }
         };
     }

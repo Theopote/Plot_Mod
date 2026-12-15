@@ -68,6 +68,8 @@ final class BridgeBuild implements CommandService.AsyncReplay {
         default void admitRedo(List<BlockWrite> remaining) {}
         /** Optional stage gate before a dependency wave (caps / upper). */
         default boolean stageReady(List<BlockWrite> upcomingWave) { return true; }
+        /** Final settle: necessary supports (incl. caps) still present. */
+        default boolean structureIntact() { return true; }
         boolean observed(BlockPos pos, String state);
     }
 
@@ -78,11 +80,19 @@ final class BridgeBuild implements CommandService.AsyncReplay {
     private final Date timestamp = new Date();
     private List<BlockWrite> applied = List.of();
     private List<BlockWrite> originals = List.of();
+    /** Retained plan writes for redo/undo wave filtering. */
+    private List<BlockWrite> planFull = List.of();
+    private List<List<Integer>> planWaves = List.of();
+    private final Map<BlockPos, Integer> planIndexByPos = new HashMap<>();
     private boolean stop;
     private boolean running;
     private int total;
     private int progressed;
+    private int aggSuccess;
+    private int aggFailed;
+    private int aggUnchanged;
     private ExecutionResult result;
+    private boolean settled;
 
     BridgeBuild(IBlockPlacementService scheduler, Access access, Key key, String title) {
         this.scheduler = scheduler;
@@ -96,67 +106,126 @@ final class BridgeBuild implements CommandService.AsyncReplay {
             new BlockWrite(new BlockPos(w.x(), w.y(), w.z()), w.state())).toList();
     }
 
+    private void resetProgress(int operationTotal) {
+        total = operationTotal;
+        progressed = 0;
+        aggSuccess = 0;
+        aggFailed = 0;
+        aggUnchanged = 0;
+        settled = false;
+        stop = false;
+    }
+
     void start(BridgePlacementPlan plan, UUID token, Consumer<Command> history) {
         if (!plan.isUsableFor(key, token) || total != 0) throw new IllegalStateException("expired");
         planHash = plan.writeHash();
         List<BlockWrite> full = writes(plan);
         if (journal != null) journal.check(key, full);
-        List<List<Integer>> waves = BridgeSupports.waves(plan);
-        total = full.size();
-        progressed = 0;
+        planFull = List.copyOf(full);
+        planWaves = BridgeSupports.waves(plan);
+        planIndexByPos.clear();
+        for (int i = 0; i < full.size(); i++) planIndexByPos.put(full.get(i).pos(), i);
+        operation = "construction";
+        resetProgress(full.size());
         List<BlockWrite> after = new ArrayList<>();
         List<BlockWrite> before = new ArrayList<>();
         boolean[] planSuccess = new boolean[full.size()];
         String[] planBaselines = new String[full.size()];
-        int[] counts = new int[2]; // [failed, unchanged] accumulated across waves
-        runWave(0, waves, full, planSuccess, planBaselines, counts, after, before, history);
+        int[] counts = new int[2];
+        runWave(0, planWaves, full, null, true, planSuccess, planBaselines, counts, after, before,
+            () -> finishConstruction(full, planSuccess, planBaselines, counts, after, before, history, false),
+            cancelled -> finishConstruction(full, planSuccess, planBaselines, counts, after, before, history, cancelled));
     }
 
+    /**
+     * Shared dependency-wave runner for construction and replay.
+     * @param expectedByPlanIndex null for construction; otherwise parallel expected baselines by plan index
+     * @param gateStages whether to call stageReady (false for undo)
+     */
     private void runWave(int waveIndex, List<List<Integer>> waves, List<BlockWrite> full,
+                         String[] expectedByPlanIndex, boolean gateStages,
                          boolean[] planSuccess, String[] planBaselines, int[] counts,
-                         List<BlockWrite> after, List<BlockWrite> before, Consumer<Command> history) {
+                         List<BlockWrite> after, List<BlockWrite> before,
+                         Runnable onComplete, Consumer<Boolean> onAbort) {
         if (stop || waveIndex >= waves.size()) {
-            finishConstruction(full, planSuccess, planBaselines, counts, after, before, history, false);
+            onComplete.run();
             return;
         }
         List<Integer> planIdx = waves.get(waveIndex);
-        List<BlockWrite> wave = planIdx.stream().map(full::get).toList();
-        if (!access.stageReady(wave)) {
-            stop = true;
-            finishConstruction(full, planSuccess, planBaselines, counts, after, before, history, true);
+        if (planIdx.isEmpty()) {
+            runWave(waveIndex + 1, waves, full, expectedByPlanIndex, gateStages,
+                planSuccess, planBaselines, counts, after, before, onComplete, onAbort);
             return;
         }
-        submit(wave, null, false, done -> {
-            counts[0] += done.failed();
-            counts[1] += done.unchanged();
-            List<String> captured = done.capturedBaselinesAtWriteTime();
-            for (int local : done.successfulWriteIndices()) {
-                int pi = planIdx.get(local);
-                planSuccess[pi] = true;
-                planBaselines[pi] = local < captured.size() ? captured.get(local) : "";
-                after.add(full.get(pi));
-                before.add(new BlockWrite(full.get(pi).pos(), planBaselines[pi]));
-            }
-            for (int local : done.unconfirmedIndices()) {
-                int pi = planIdx.get(local);
-                if (local < captured.size()) planBaselines[pi] = captured.get(local);
-                uncertainReplay.add(wave.get(local).pos());
-                audit("UNCONFIRMED", wave.get(local), planBaselines[pi]);
-            }
-            progressed += done.sent() + done.unchanged();
-            boolean waveOk = done.isFullSuccess() && done.unconfirmedIndices().isEmpty() && !stop;
-            if (!waveOk) {
-                finishConstruction(full, planSuccess, planBaselines, counts, after, before, history,
-                    done.cancelled() || stop);
-                return;
-            }
-            runWave(waveIndex + 1, waves, full, planSuccess, planBaselines, counts, after, before, history);
-        });
+        List<BlockWrite> wave = planIdx.stream().map(full::get).toList();
+        List<BlockWrite> expected = null;
+        if (expectedByPlanIndex != null) {
+            expected = new ArrayList<>(wave.size());
+            for (int pi : planIdx) expected.add(new BlockWrite(full.get(pi).pos(), expectedByPlanIndex[pi]));
+        }
+        if (gateStages && !access.stageReady(wave)) {
+            stop = true;
+            onAbort.accept(true);
+            return;
+        }
+        try {
+            submit(wave, expected, false, done -> {
+                counts[0] += done.failed();
+                counts[1] += done.unchanged();
+                aggFailed += done.failed();
+                aggUnchanged += done.unchanged();
+                aggSuccess += done.success();
+                List<String> captured = done.capturedBaselinesAtWriteTime();
+                for (int local : done.successfulWriteIndices()) {
+                    int pi = planIdx.get(local);
+                    planSuccess[pi] = true;
+                    if (expectedByPlanIndex == null) {
+                        planBaselines[pi] = local < captured.size() ? captured.get(local) : "";
+                        after.add(full.get(pi));
+                        before.add(new BlockWrite(full.get(pi).pos(), planBaselines[pi]));
+                    }
+                    uncertainReplay.remove(wave.get(local).pos());
+                }
+                for (int local : done.unconfirmedIndices()) {
+                    int pi = planIdx.get(local);
+                    if (expectedByPlanIndex == null && local < captured.size())
+                        planBaselines[pi] = captured.get(local);
+                    uncertainReplay.add(wave.get(local).pos());
+                    audit("UNCONFIRMED", wave.get(local),
+                        local < captured.size() ? captured.get(local) : "");
+                }
+                progressed += done.sent() + done.unchanged();
+                boolean waveOk = done.isFullSuccess() && done.unconfirmedIndices().isEmpty() && !stop;
+                if (!waveOk) {
+                    onAbort.accept(done.cancelled() || stop);
+                    return;
+                }
+                try {
+                    runWave(waveIndex + 1, waves, full, expectedByPlanIndex, gateStages,
+                        planSuccess, planBaselines, counts, after, before, onComplete, onAbort);
+                } catch (RuntimeException error) {
+                    LOG.error("Bridge wave submit failed for {}", key, error);
+                    stop = true;
+                    onAbort.accept(true);
+                }
+            });
+        } catch (RuntimeException error) {
+            LOG.error("Bridge wave submit failed for {}", key, error);
+            running = false;
+            stop = true;
+            onAbort.accept(true);
+        }
     }
 
     private void finishConstruction(List<BlockWrite> full, boolean[] planSuccess, String[] planBaselines,
                                     int[] counts, List<BlockWrite> after, List<BlockWrite> before,
                                     Consumer<Command> history, boolean cancelled) {
+        if (settled) return;
+        settled = true;
+        if (!cancelled && !after.isEmpty() && !access.structureIntact()) {
+            counts[0] = Math.max(counts[0], 1);
+            aggFailed = Math.max(aggFailed, 1);
+        }
         applied = List.copyOf(after);
         originals = List.copyOf(before);
         List<Integer> successIdx = new ArrayList<>();
@@ -239,7 +308,7 @@ final class BridgeBuild implements CommandService.AsyncReplay {
                 try {
                     complete.accept(done);
                 } finally {
-                    if (releaseOnDone && building && owner != null) owner.releasePlacement(this);
+                    if (releaseOnDone && owner != null) owner.releasePlacement(this);
                 }
             });
         } catch (RuntimeException error) {
@@ -248,43 +317,143 @@ final class BridgeBuild implements CommandService.AsyncReplay {
         }
     }
 
-    @Override public void replay(boolean undo, Consumer<Boolean> settled) {
+    @Override public void replay(boolean undo, Consumer<Boolean> settledCallback) {
         List<BlockWrite> target = undo ? originals : applied;
         List<BlockWrite> source = undo ? applied : originals;
-        List<BlockWrite> remaining = new ArrayList<>(), expected = new ArrayList<>();
         if (running || !current() || !access.valid(key, false)) throw new IllegalStateException("expired");
+        Map<BlockPos, BlockWrite> want = new LinkedHashMap<>();
+        Map<BlockPos, String> expect = new HashMap<>();
         for (int i = 0; i < target.size(); i++) {
             BlockWrite write = target.get(i);
             if (write.blockId().equals(access.before(write.pos()))) continue;
             if (uncertainReplay.contains(write.pos())) throw new IllegalStateException("unconfirmed");
-            remaining.add(write);
-            expected.add(source.get(i));
+            want.put(write.pos(), write);
+            expect.put(write.pos(), source.get(i).blockId());
         }
         operation = undo ? "undo_action" : "redo_action";
-        if (remaining.isEmpty()) {
+        if (want.isEmpty()) {
             result = new ExecutionResult(0, 0, target.size(), false, List.of(), List.of(), target.size(), List.of());
             uncertainReplay.clear();
-            settled.accept(true);
-        } else {
-            if (!undo) access.admitRedo(remaining);
-            total = remaining.size();
+            settledCallback.accept(true);
+            return;
+        }
+        if (!undo) access.admitRedo(List.copyOf(want.values()));
+        resetProgress(want.size());
+
+        // Prefer retained plan waves; fall back to a single wave of remaining indices.
+        List<List<Integer>> baseWaves = planWaves.isEmpty() || planFull.isEmpty()
+            ? List.of(new ArrayList<>(java.util.stream.IntStream.range(0, Math.max(planFull.size(), want.size()))
+                .boxed().toList()))
+            : planWaves;
+        if (planFull.isEmpty()) {
+            // Legacy: no retained plan — single bulk remaining submit (should not happen after this closure).
+            List<BlockWrite> remaining = new ArrayList<>(want.values());
+            List<BlockWrite> expected = remaining.stream()
+                .map(w -> new BlockWrite(w.pos(), expect.get(w.pos()))).toList();
             submit(remaining, expected, true, done -> {
                 boolean success = done.isFullSuccess() && ownedHere();
                 if (success) uncertainReplay.clear();
-                settled.accept(success);
+                settledCallback.accept(success);
             });
+            return;
         }
+
+        List<BlockWrite> full = planFull;
+        String[] expectedByPlan = new String[full.size()];
+        boolean[] planSuccess = new boolean[full.size()];
+        String[] planBaselines = new String[full.size()];
+        Set<Integer> need = new HashSet<>();
+        for (var e : want.entrySet()) {
+            Integer pi = planIndexByPos.get(e.getKey());
+            if (pi == null) {
+                // Position not in plan map — append synthetic single-item handling via bulk path.
+                List<BlockWrite> remaining = new ArrayList<>(want.values());
+                List<BlockWrite> expected = remaining.stream()
+                    .map(w -> new BlockWrite(w.pos(), expect.get(w.pos()))).toList();
+                submit(remaining, expected, true, done -> {
+                    boolean success = done.isFullSuccess() && ownedHere();
+                    if (success) uncertainReplay.clear();
+                    settledCallback.accept(success);
+                });
+                return;
+            }
+            need.add(pi);
+            // For redo: write applied target; expected current is original baseline.
+            // For undo: write original baseline; expected current is applied target.
+            expectedByPlan[pi] = expect.get(e.getKey());
+        }
+
+        List<List<Integer>> filtered = new ArrayList<>();
+        List<List<Integer>> ordered = undo ? new ArrayList<>(baseWaves) : baseWaves;
+        if (undo) Collections.reverse(ordered);
+        for (List<Integer> wave : ordered) {
+            var part = new ArrayList<Integer>();
+            for (int pi : wave) if (need.contains(pi)) part.add(pi);
+            if (!part.isEmpty()) filtered.add(part);
+        }
+        // Any remaining plan indices not covered by waves (shouldn't happen) — append.
+        Set<Integer> covered = new HashSet<>();
+        for (var w : filtered) covered.addAll(w);
+        var orphan = new ArrayList<Integer>();
+        for (int pi : need) if (!covered.contains(pi)) orphan.add(pi);
+        if (!orphan.isEmpty()) filtered.add(orphan);
+
+        // Replay writes the target states; build a synthetic "full" of targets for submit.
+        List<BlockWrite> replayFull = new ArrayList<>(full);
+        for (int pi : need) replayFull.set(pi, want.get(full.get(pi).pos()));
+
+        int[] counts = new int[2];
+        List<BlockWrite> after = new ArrayList<>();
+        List<BlockWrite> before = new ArrayList<>();
+        runWave(0, filtered, replayFull, expectedByPlan, !undo, planSuccess, planBaselines, counts,
+            after, before,
+            () -> finishReplay(want.size(), counts, settledCallback, false),
+            cancelled -> finishReplay(want.size(), counts, settledCallback, cancelled));
+    }
+
+    private void finishReplay(int operationTotal, int[] counts, Consumer<Boolean> settledCallback,
+                              boolean cancelled) {
+        if (settled) return;
+        settled = true;
+        if (!cancelled && !"undo_action".equals(operation) && !access.structureIntact()) {
+            counts[0] = Math.max(counts[0], 1);
+            aggFailed = Math.max(aggFailed, 1);
+        }
+        boolean ok = !cancelled && counts[0] == 0 && ownedHere()
+            && aggSuccess + aggUnchanged >= operationTotal;
+        if (ok) uncertainReplay.clear();
+        var unconfirmedIdx = new ArrayList<Integer>();
+        if (!uncertainReplay.isEmpty()) {
+            int i = 0;
+            for (BlockPos ignored : uncertainReplay) unconfirmedIdx.add(i++);
+        }
+        result = new ExecutionResult(aggSuccess, counts[0], operationTotal, cancelled,
+            List.of(), List.of(), aggUnchanged, List.copyOf(unconfirmedIdx));
+        running = false;
+        if (journal != null) {
+            try {
+                journal.save(key, planHash, operation, applied, result, !ownedHere());
+            } catch (java.io.IOException | RuntimeException error) {
+                journalFailed = true;
+                LOG.error("Cannot persist bridge recovery for {}", key, error);
+            }
+        }
+        if (owner != null) owner.releasePlacement(this);
+        settledCallback.accept(ok);
     }
 
     boolean running() { return running; }
     void cancel() { stop = true; }
     ExecutionResult result() { return result; }
     ProgressSnapshot progress() {
-        if (!running) return null;
+        if (!running && !scheduler.isBusy()) return null;
         ProgressSnapshot snap = scheduler.getProgressSnapshot();
-        if (snap == null) return null;
-        return new ProgressSnapshot(progressed + snap.processed(), total, snap.success(), snap.failed(),
-            snap.unchanged(), snap.awaiting());
+        if (snap == null) {
+            return new ProgressSnapshot(progressed, total, aggSuccess, aggFailed, aggUnchanged, 0);
+        }
+        return new ProgressSnapshot(progressed + snap.processed(), total,
+            aggSuccess + snap.success(), aggFailed + snap.failed(),
+            aggUnchanged + snap.unchanged(), snap.awaiting());
     }
 
     @Override public void execute() { redo(); }

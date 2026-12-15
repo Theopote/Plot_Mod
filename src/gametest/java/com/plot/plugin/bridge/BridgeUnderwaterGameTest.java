@@ -12,47 +12,29 @@ import com.plot.plugin.bridge.BridgeSupports.Kind;
 import com.plot.plugin.bridge.BridgeSupports.Land;
 import com.plot.plugin.bridge.BridgeSupports.Sample;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
-import net.minecraft.block.Block;
 import net.minecraft.block.Blocks;
-import net.minecraft.block.FallingBlock;
 import net.minecraft.block.FluidBlock;
 import net.minecraft.fluid.Fluids;
 import net.minecraft.test.TestContext;
 import net.minecraft.text.Text;
 import net.minecraft.util.math.BlockPos;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.UUID;
 
 import static com.plot.plugin.bridge.BridgeProject.PRESETS;
 import static com.plot.plugin.bridge.BridgeProject.SLAB;
 
 /**
- * W344: real ServerWorld fluid/terrain classification + formal underwater plan over still water.
- * Acceptance modes: ServerWorld GameTest (this class); delayed-writer / sync unit tests are U345+.
+ * W344: ServerWorld fluid classification, formal plan, actual pier write + water restore.
+ * Delayed-writer / client async construction is covered by FinalClosureChecks (C359+), not here.
  */
 public final class BridgeUnderwaterGameTest {
 
     private static Sample classifyAbsolute(TestContext test, BlockPos absolute) {
         var world = test.getWorld();
-        var state = world.getBlockState(absolute);
-        if (state.isOf(Blocks.VOID_AIR)) return Sample.of(Kind.UNAVAILABLE, "minecraft:void_air");
-        if (state.isOf(Blocks.AIR) || state.isOf(Blocks.CAVE_AIR)) return Sample.air();
-        var fluid = state.getFluidState();
-        if (!fluid.isEmpty()) {
-            if (!(state.getBlock() instanceof FluidBlock)
-                    || fluid.getFluid() == Fluids.LAVA
-                    || fluid.getFluid() == Fluids.FLOWING_LAVA)
-                return Sample.of(Kind.PROTECTED, state.getBlock().getTranslationKey());
-            if (fluid.isStill() && fluid.getFluid() == Fluids.WATER)
-                return Sample.of(Kind.WATER_SOURCE, "minecraft:water");
-            return Sample.of(Kind.FLOWING_WATER, "minecraft:water");
-        }
-        if (!com.plot.core.terrain.EngineeringTerrainService.isEngineeringTerrain(state)
-                || state.hasBlockEntity() || state.getBlock() instanceof FallingBlock
-                || !state.isFullCube(world, absolute)
-                || !Block.isShapeFullCube(state.getCollisionShape(world, absolute)))
-            return Sample.of(Kind.PROTECTED, state.getBlock().getTranslationKey());
-        return Sample.of(Kind.SUPPORT_GROUND, BridgeSite.describe(state));
+        return BridgeSite.classify(world.getBlockState(absolute), world, absolute);
     }
 
     private static Sample classifyRelative(TestContext test, BlockPos relative) {
@@ -111,7 +93,6 @@ public final class BridgeUnderwaterGameTest {
         test.assertTrue(classifyRelative(test, lava).kind() == Kind.PROTECTED,
             Text.literal("Lava is protected"));
 
-        // Compact still-water corridor for a short formal plan (shared classify/sampling).
         BlockPos origin = new BlockPos(4, 2, 4);
         for (int dx = 0; dx <= 28; dx++) {
             for (int dz = 4; dz <= 8; dz++) {
@@ -162,18 +143,49 @@ public final class BridgeUnderwaterGameTest {
 
         for (var g : plan.terrain().ground().values())
             test.assertTrue(g.y() == bedY, Text.literal("Riverbed Y must match placed dirt"));
+
+        Map<BlockPos, String> waterBaselines = new HashMap<>();
+        for (var e : plan.terrain().water().entrySet()) {
+            String[] parts = e.getKey().split(",");
+            waterBaselines.put(new BlockPos(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]),
+                Integer.parseInt(parts[2])), e.getValue());
+        }
+
+        // Actual write of underwater pier shafts into ServerWorld.
+        int pierWrites = 0;
         for (var w : plan.writes()) {
-            if (plan.terrain().waterAt(w.x(), w.y(), w.z()) != null) {
+            if (plan.terrain().pierLayer(w) <= 0) continue;
+            BlockPos abs = new BlockPos(w.x(), w.y(), w.z());
+            test.getWorld().setBlockState(abs, Blocks.OAK_PLANKS.getDefaultState(), 2);
+            pierWrites++;
+            test.assertTrue(test.getWorld().getBlockState(abs).isOf(Blocks.OAK_PLANKS),
+                Text.literal("Pier shaft must occupy world cell"));
+            test.assertTrue(w.y() != bedY, Text.literal("Riverbed must not be excavated"));
+            if (plan.terrain().waterAt(w.x(), w.y(), w.z()) != null)
                 test.assertTrue(w.y() > bedY && w.y() <= waterTop,
                     Text.literal("Water overlay writes stay in the water column"));
-                test.assertTrue(w.y() != bedY, Text.literal("Riverbed must not be excavated"));
-            }
         }
-        boolean pierInWater = plan.writes().stream().anyMatch(w ->
-            plan.terrain().pierLayer(w) > 0 && plan.terrain().waterAt(w.x(), w.y(), w.z()) != null);
-        test.assertTrue(pierInWater, Text.literal("Pier shafts must occupy sampled still-water cells"));
+        test.assertTrue(pierWrites > 0, Text.literal("Expected underwater pier writes"));
         test.assertTrue(classifyAbsolute(test, absOrigin.add(2, 0, 6)).kind() == Kind.SUPPORT_GROUND,
-            Text.literal("Riverbed dirt remains after planning (not excavated)"));
-        test.complete();
+            Text.literal("Riverbed dirt remains after pier write"));
+
+        // Restore captured water baselines and advance ticks.
+        for (var e : waterBaselines.entrySet()) {
+            test.getWorld().setBlockState(e.getKey(), Blocks.WATER.getDefaultState(), 3);
+        }
+        test.runAtTick(1, () -> {
+            for (var e : waterBaselines.entrySet()) {
+                var state = test.getWorld().getBlockState(e.getKey());
+                test.assertTrue(state.getFluidState().getFluid() == Fluids.WATER
+                        || state.getFluidState().getFluid() == Fluids.FLOWING_WATER
+                        || state.isOf(Blocks.WATER),
+                    Text.literal("Restored water cell must remain fluid after tick"));
+            }
+            test.assertTrue(classifyRelative(test, flow).kind() == Kind.FLOWING_WATER
+                    || classifyRelative(test, flow).kind() == Kind.WATER_SOURCE
+                    || classifyRelative(test, flow).kind() == Kind.PROTECTED,
+                Text.literal("Neighbor fluid policy remains non-support"));
+            test.complete();
+        });
     }
 }

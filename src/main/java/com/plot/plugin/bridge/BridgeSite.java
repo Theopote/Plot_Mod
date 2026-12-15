@@ -96,7 +96,14 @@ final class BridgeSite implements BridgeSupports.Land {
         if (y < w.getBottomY()) throw new BridgeSupports.Problem("no_ground", c);
         if (y >= w.getBottomY() + w.getHeight() || !w.getWorldBorder().contains(p))
             throw new BridgeSupports.Problem("bounds", c);
-        BlockState state = w.getBlockState(p);
+        return classify(w.getBlockState(p), w, p);
+    }
+
+    /**
+     * Shared terrain classification for production probe and ServerWorld GameTests.
+     * Caller is responsible for chunk/bounds checks.
+     */
+    static Sample classify(BlockState state, World w, BlockPos pos) {
         if (state.isOf(Blocks.VOID_AIR)) return Sample.of(Kind.UNAVAILABLE, describe(state));
         if (state.isOf(Blocks.AIR) || state.isOf(Blocks.CAVE_AIR)) return Sample.air();
         FluidState fluid = state.getFluidState();
@@ -111,7 +118,7 @@ final class BridgeSite implements BridgeSupports.Land {
         }
         if (!com.plot.core.terrain.EngineeringTerrainService.isEngineeringTerrain(state)
                 || state.hasBlockEntity() || state.getBlock() instanceof FallingBlock
-                || !state.isFullCube(w, p) || !Block.isShapeFullCube(state.getCollisionShape(w, p)))
+                || !state.isFullCube(w, pos) || !Block.isShapeFullCube(state.getCollisionShape(w, pos)))
             return Sample.of(Kind.PROTECTED, describe(state));
         return Sample.of(Kind.SUPPORT_GROUND, describe(state));
     }
