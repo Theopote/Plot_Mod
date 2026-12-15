@@ -9,7 +9,7 @@ import static com.plot.plugin.bridge.SlabPlanner.MAX_WRITES;
 
 /** Bounded horizontal layout, followed by explicit, client-thread terrain capture. */
 final class BridgeSupports {
-    static final int MAX_COLUMNS = 256, MAX_DEPTH = 96, READ_LIMIT = 12288;
+    static final int MAX_COLUMNS = ProbeBudget.MAX_COLUMNS, MAX_DEPTH = 96, READ_LIMIT = ProbeBudget.READ_LIMIT;
 
     enum Kind { AIR, WATER_SOURCE, FLOWING_WATER, SUPPORT_GROUND, PROTECTED, UNAVAILABLE }
 
@@ -470,10 +470,10 @@ final class BridgeSupports {
     }
 
     static Snapshot append(Layout layout, Land site, Map<Role,String> palette, List<Write> writes,
-                           boolean allowWater) {
+                           boolean allowWater, ProbeBudget budget) {
+        Objects.requireNonNull(budget, "budget");
         var ground = new LinkedHashMap<Cell,Ground>();
         var water = new LinkedHashMap<String,String>();
-        int[] reads = {0};
         int caps = 0, piers = 0, wet = 0;
         String pierMaterial = palette.get(Role.PIER);
         String capMaterial = palette.get(Role.PIER_CAP);
@@ -484,7 +484,7 @@ final class BridgeSupports {
             for (Cell c : station.cap) {
                 if (writes.size()+layout.top-layout.bottom > MAX_WRITES) throw new Problem("budget",c);
                 for (int y=layout.bottom;y<layout.top;y++) {
-                    if (++reads[0] > READ_LIMIT) throw new Problem("terrain_budget",c);
+                    budget.read(c);
                     Sample s = site.probe(c, y);
                     if (s.kind() != Kind.AIR) {
                         if (s.kind() == Kind.WATER_SOURCE || s.kind() == Kind.FLOWING_WATER)
@@ -498,10 +498,11 @@ final class BridgeSupports {
                 site.checkColumn(c.x,c.z,layout.bottom,layout.top);
             }
             for (Cell c : station.feet) {
+                budget.column(c);
                 int bottom = layout.bottom;
                 int[] wetFlag = {0};
                 var found = EngineeringTerrainService.findEngineeringGroundY(bottom-1,bottom-1-MAX_DEPTH,y -> {
-                    if (++reads[0] > READ_LIMIT) throw new Problem("terrain_budget",c);
+                    budget.read(c);
                     Sample s = site.probe(c, y);
                     return switch (s.kind()) {
                         case AIR -> false;
@@ -525,7 +526,7 @@ final class BridgeSupports {
                 int height = bottom-start;
                 if (writes.size()+height > MAX_WRITES) throw new Problem("budget",c);
                 for (int y = start; y < bottom; y++) {
-                    if (++reads[0] > READ_LIMIT) throw new Problem("terrain_budget",c);
+                    budget.read(c);
                     Sample s = site.probe(c, y);
                     switch (s.kind()) {
                         case AIR -> { }
@@ -552,6 +553,11 @@ final class BridgeSupports {
             .getBytes(StandardCharsets.UTF_8)).toString();
         return new Snapshot(layout, Map.copyOf(ground), Map.copyOf(water), pierMaterial, capMaterial,
             allowWater, hash, caps, piers, wet, water.size());
+    }
+
+    static Snapshot append(Layout layout, Land site, Map<Role,String> palette, List<Write> writes,
+                           boolean allowWater) {
+        return append(layout, site, palette, writes, allowWater, new ProbeBudget());
     }
 
     static Snapshot append(Layout layout, Land site, Map<Role,String> palette, List<Write> writes) {

@@ -142,25 +142,30 @@ public final class BridgePlanner {
             supports = BridgeSupports.prepare(d, total, bearings);
         }
         // Geometry-only abutment checks before any terrain reads (overlap / contact / pier exclusive).
+        BridgeAbutments.Footprint abutments = null;
         if (BridgeAbutments.active(d)) {
             Set<BridgeSupports.Cell> pierCells = new HashSet<>();
             if (supports != null) for (var station : supports.stations()) {
                 pierCells.addAll(station.cap());
                 pierCells.addAll(station.feet());
             }
-            BridgeAbutments.prepare(d, pierCells, bearings);
+            abutments = BridgeAbutments.prepare(d, pierCells, bearings);
         }
-        return new Layout(d, List.copyOf(sweeps), total, supports);
+        return new Layout(d, List.copyOf(sweeps), total, supports, abutments);
 
     }
 
-    record Layout(Design design, List<Sweep> sweeps, int size, BridgeSupports.Layout supports) {
+    record Layout(Design design, List<Sweep> sweeps, int size, BridgeSupports.Layout supports,
+                  BridgeAbutments.Footprint abutments) {
+        Layout(Design design, List<Sweep> sweeps, int size, BridgeSupports.Layout supports) {
+            this(design, sweeps, size, supports, null);
+        }
+
         BridgePlacementPlan finish(Key key, UUID job, Site site) {
             if (!key.bridge().equals(design.id()) || key.revision() != design.revision())
                 throw new IllegalArgumentException("expired");
             var palette = materials(design, site);
             var writes = new ArrayList<Write>(size);
-            var bearings = new ArrayList<Set<BridgeSupports.Cell>>();
             int bearingTop = (int) (design.elevation() - design.section().thickness()
                 - design.section().girderHeight());
             for (Sweep sweep : sweeps) for (Span span : sweep.rows()) {
@@ -170,27 +175,21 @@ public final class BridgePlanner {
                         writes.add(new Write(x, y, span.z, palette.get(sweep.role())));
                 }
             }
-            for (var sweep : sweeps) if (sweep.bottom == bearingTop) {
-                var bearing = new HashSet<BridgeSupports.Cell>();
-                for (var row : sweep.rows) for (int x = row.start; x < row.end; x++)
-                    bearing.add(new BridgeSupports.Cell(x, row.z));
-                bearings.add(bearing);
-            }
+            var budget = new ProbeBudget();
             BridgeSupports.Snapshot snapshot = null;
             Set<BridgeSupports.Cell> pierCells = new HashSet<>();
             if (supports != null) {
                 if (!(site instanceof BridgeSupports.Land land)) throw new IllegalArgumentException("no_ground");
                 snapshot = BridgeSupports.append(supports, land, palette, writes,
-                    BridgeSupports.allowWater(design));
+                    BridgeSupports.allowWater(design), budget);
                 for (var station : supports.stations()) {
                     pierCells.addAll(station.cap());
                     pierCells.addAll(station.feet());
                 }
             }
-            if (BridgeAbutments.active(design)) {
+            if (abutments != null && (!abutments.start().isEmpty() || !abutments.end().isEmpty())) {
                 if (!(site instanceof BridgeSupports.Land land)) throw new IllegalArgumentException("no_ground");
-                var foot = BridgeAbutments.prepare(design, pierCells, bearings);
-                var abut = BridgeAbutments.append(design, foot, land, palette, writes, pierCells);
+                var abut = BridgeAbutments.append(design, abutments, land, palette, writes, pierCells, budget);
                 if (snapshot == null) {
                     var emptyLayout = new BridgeSupports.Layout(bearingTop, bearingTop, List.of());
                     snapshot = new BridgeSupports.Snapshot(emptyLayout, Map.of(), Map.of(), "", "", false,

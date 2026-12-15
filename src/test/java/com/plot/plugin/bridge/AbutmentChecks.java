@@ -491,17 +491,24 @@ final class AbutmentChecks {
         }
     }
 
-    /** A399: Only body Y range yields positive abutmentLayer. */
+    /** A399: Only body Y range yields positive abutmentLayer; body writes are ABUT and in waves. */
     static void a399_bodyLayerYBounded() {
         var p = make(bridge(BOX, null, abut(AbutmentPlacement.BOTH, 11, 2), 1, 40));
         var abut = p.terrain().abutments();
         int top = abut.top();
-        for (Write w : p.writes()) {
+        var waves = BridgeSupports.waves(p);
+        var waveOf = new int[p.writes().size()];
+        Arrays.fill(waveOf, -1);
+        for (int wi = 0; wi < waves.size(); wi++)
+            for (int i : waves.get(wi)) waveOf[i] = wi;
+        for (int i = 0; i < p.writes().size(); i++) {
+            Write w = p.writes().get(i);
             int layer = abut.abutmentLayer(w);
             if (layer > 0) {
                 check(abut.containsBody(new Cell(w.x(), w.z()), w.y()));
                 check(w.y() < top);
-                check(ABUT.equals(w.state()) || true); // material may match by coincidence
+                check(ABUT.equals(w.state()));
+                check(waveOf[i] >= 0);
             } else if (abut.ground().containsKey(new Cell(w.x(), w.z())) && w.y() >= top) {
                 check(layer < 0);
             }
@@ -553,13 +560,28 @@ final class AbutmentChecks {
         }
     }
 
-    /** A402: Variable abutment + pier ground heights still wave-complete. */
+    /** A402: Lag delayed full construct on variable ground. */
     static void a402_variableWaveComplete() {
         var site = new LandSite();
         site.height = c -> 42 + Math.floorMod(c.x() + c.z(), 7);
-        var p = make(bridge(BOX, pier(Pier.SINGLE), abut(AbutmentPlacement.BOTH, 11, 2), 2, 48), site);
+        var d = bridge(BOX, pier(Pier.SINGLE), abut(AbutmentPlacement.BOTH, 11, 2), 2, 48);
+        var p = make(d, site);
         a403_uniqueWaveMembership(p);
         check(p.terrain().abutments().blocks() > 0);
+        var blocks = new HashMap<BlockPos, String>();
+        var lag = new Lag(3);
+        var queue = new BlockPlacementScheduler();
+        queue.setBlockWriterForTest((pos, value) -> {
+            lag.sent.put(pos, value);
+            lag.readyAt.put(pos, lag.clock + lag.lag);
+            return true;
+        });
+        var job = new BridgeBuild(queue, lagAccess(p, site, blocks, lag), p.key(), "a402");
+        var history = new ArrayList<Command>();
+        job.start(p, JOB, history::add);
+        lagDrain(job, queue, lag, blocks);
+        check(job.result() != null && job.result().isFullSuccess());
+        check(count(p, ABUT) > 0 && count(p, POST) > 0);
     }
 
     /** A403: Every plan index appears in exactly one wave. */
@@ -578,30 +600,91 @@ final class AbutmentChecks {
         for (int n : seen) check(n == 1);
     }
 
-    /** A404: Depths 1–8 orthogonal start occupancy matches [0, depth). */
+    /** A404: Lengths 2–128, depths 1–8, START/END/BOTH, X/Z, reverse — exact along span == depth. */
     static void a404_oddEvenDepth() {
-        for (int depth = 1; depth <= 8; depth++) {
-            var d = bridge(SLAB, null, abut(AbutmentPlacement.START, 7, depth), 1, 32);
-            var p = make(d);
-            IntSummaryStatistics xs = p.terrain().abutments().startCells().stream()
-                .mapToInt(Cell::x).summaryStatistics();
-            check(xs.getMin() >= 0);
-            check(xs.getMax() < depth);
-            check(xs.getMax() - xs.getMin() + 1 <= depth + 1);
-            // Exact thickness: span of occupied columns equals depth on axis-aligned integer path.
-            check(xs.getMax() - xs.getMin() + 1 == depth);
+        for (int length : new int[]{2, 7, 22, 25, 32, 39, 41, 50, 69, 128}) {
+            for (int depth = 1; depth <= 8 && depth < length; depth++) {
+                for (AbutmentPlacement place : AbutmentPlacement.values()) {
+                    if (place == AbutmentPlacement.NONE) continue;
+                    if (place == AbutmentPlacement.BOTH && depth * 2 >= length) continue;
+                    for (boolean alongZ : new boolean[]{false, true}) {
+                        for (boolean reverse : new boolean[]{false, true}) {
+                            Design base = bridge(SLAB, null, abut(place, 7, depth), 1, length);
+                            Design d = alongZ
+                                ? path(base, 0, reverse ? length : 0, 0, reverse ? 0 : length)
+                                : path(base, reverse ? length : 0, 0, reverse ? 0 : length, 0);
+                            var p = make(d);
+                            var abut = p.terrain().abutments();
+                            if (place == AbutmentPlacement.START || place == AbutmentPlacement.BOTH)
+                                check(alongSpan(abut.startCells(), alongZ) == depth);
+                            if (place == AbutmentPlacement.END || place == AbutmentPlacement.BOTH)
+                                check(alongSpan(abut.endCells(), alongZ) == depth);
+                        }
+                    }
+                }
+            }
         }
     }
 
-    /** A405: Fractional endpoints keep abutment inside path length. */
-    static void a405_fractionalEnds() {
-        var d = path(bridge(SLAB, null, abut(AbutmentPlacement.BOTH, 7, 3), 1, 40),
-            0.25, 0, 32.25, 0);
-        var p = make(d);
-        for (Cell c : p.terrain().abutments().ground().keySet()) {
-            check(c.x() >= 0 && c.x() < 33);
+    private static int alongSpan(Set<Cell> cells, boolean alongZ) {
+        check(!cells.isEmpty());
+        IntSummaryStatistics s = cells.stream()
+            .mapToInt(c -> alongZ ? c.z() : c.x()).summaryStatistics();
+        return s.getMax() - s.getMin() + 1;
+    }
+
+    /** Positive-area cells for continuous axis-aligned rect [x0,x1)×[z0,z1). */
+    private static Set<Cell> positiveArea(double x0, double z0, double x1, double z1) {
+        int xl = (int) Math.floor(Math.min(x0, x1));
+        int xh = (int) Math.ceil(Math.max(x0, x1));
+        int zl = (int) Math.floor(Math.min(z0, z1));
+        int zh = (int) Math.ceil(Math.max(z0, z1));
+        var cells = new LinkedHashSet<Cell>();
+        for (int z = zl; z < zh; z++) for (int x = xl; x < xh; x++) {
+            double ix0 = Math.max(x, Math.min(x0, x1)), ix1 = Math.min(x + 1, Math.max(x0, x1));
+            double iz0 = Math.max(z, Math.min(z0, z1)), iz1 = Math.min(z + 1, Math.max(z0, z1));
+            if (ix1 > ix0 && iz1 > iz0) cells.add(new Cell(x, z));
         }
-        check(p.terrain().abutments().blocks() > 0);
+        return cells;
+    }
+
+    /** A405: Independent positive-area reference vs plan cells (neg/fractional/diagonal/large). */
+    static void a405_fractionalEnds() {
+        record Case(double x, double z, double u, double v, int depth) {}
+        for (Case c : List.of(
+            new Case(0.25, 0, 32.25, 0, 3),
+            new Case(-12.5, 4, 20.5, 4, 4),
+            new Case(1000, -3.25, 1040, -3.25, 5),
+            new Case(0, 0, 0, 30, 3),
+            new Case(2, 2, 28, 18, 3)
+        )) {
+            var d = path(bridge(SLAB, null, abut(AbutmentPlacement.BOTH, 7, c.depth), 1, 40),
+                c.x, c.z, c.u, c.v);
+            var p = make(d);
+            check(p.terrain().abutments().blocks() > 0);
+            if (!BridgePlanner.cardinal(d.alignment())) continue;
+            boolean swap = d.alignment().x1() > d.alignment().x2()
+                || (d.alignment().x1() == d.alignment().x2() && d.alignment().z1() > d.alignment().z2());
+            var startPoly = SlabPlanner.endOutline(d, !swap, 7, c.depth);
+            var endPoly = SlabPlanner.endOutline(d, swap, 7, c.depth);
+            check(p.terrain().abutments().startCells().equals(
+                positiveArea(minX(startPoly), minZ(startPoly), maxX(startPoly), maxZ(startPoly))));
+            check(p.terrain().abutments().endCells().equals(
+                positiveArea(minX(endPoly), minZ(endPoly), maxX(endPoly), maxZ(endPoly))));
+        }
+    }
+
+    private static double minX(SlabPlanner.Point[] p) {
+        return Math.min(Math.min(p[0].x(), p[1].x()), Math.min(p[2].x(), p[3].x()));
+    }
+    private static double maxX(SlabPlanner.Point[] p) {
+        return Math.max(Math.max(p[0].x(), p[1].x()), Math.max(p[2].x(), p[3].x()));
+    }
+    private static double minZ(SlabPlanner.Point[] p) {
+        return Math.min(Math.min(p[0].z(), p[1].z()), Math.min(p[2].z(), p[3].z()));
+    }
+    private static double maxZ(SlabPlanner.Point[] p) {
+        return Math.max(Math.max(p[0].z(), p[1].z()), Math.max(p[2].z(), p[3].z()));
     }
 
     /** A406: Twin missing one girder contact rejected. */
@@ -634,14 +717,194 @@ final class AbutmentChecks {
         }
     }
 
-    /** A409: Pier+cap+abutment delayed build/undo/redo. */
+    /** A409: Own mixed pier+abut lag undo/redo (does not call A397). */
     static void a409_fullDelayedHistory() {
-        a397_buildUndoRedo();
+        var site = new LandSite();
+        site.height = c -> 45 + Math.floorMod(c.x() * 3 + c.z(), 5);
+        var d = bridge(TWIN, pier(Pier.SINGLE), abut(AbutmentPlacement.BOTH, 11, 3), 2, 56);
+        var p = make(d, site);
+        var blocks = new HashMap<BlockPos, String>();
+        var lag = new Lag(5);
+        var queue = new BlockPlacementScheduler();
+        queue.setBlockWriterForTest((pos, value) -> {
+            lag.sent.put(pos, value);
+            lag.readyAt.put(pos, lag.clock + lag.lag);
+            return true;
+        });
+        var job = new BridgeBuild(queue, lagAccess(p, site, blocks, lag), p.key(), "a409");
+        var history = new ArrayList<Command>();
+        job.start(p, JOB, history::add);
+        lagDrain(job, queue, lag, blocks);
+        check(job.result() != null && job.result().isFullSuccess());
+        check(count(p, ABUT) > 0 && count(p, POST) > 0 && count(p, CAP) > 0);
+        check(history.size() == 1);
+        Map<BlockPos, String> built = new HashMap<>(blocks);
+        history.getFirst().undo();
+        lagDrain(job, queue, lag, blocks);
+        check(blocks.values().stream().allMatch("minecraft:air"::equals));
+        history.getFirst().redo();
+        lagDrain(job, queue, lag, blocks);
+        check(job.result().isFullSuccess());
+        check(blocks.equals(built));
     }
 
-    /** A410: Partial history via Command undo/redo (covered in A398). */
+    /** A410: CommandService cursor / pending / settle / indices (RecoveryClosure R380 pattern). */
     static void a410_partialCommandHistory() {
-        a398_partialHistoryIndices();
+        var history = com.plot.core.context.ApplicationContext.getInstance().getCommandService();
+        history.clear();
+        var site = new LandSite();
+        var d = bridge(BOX, pier(Pier.SINGLE), abut(AbutmentPlacement.BOTH, 11, 2), 2, 48);
+        var p = make(d, site);
+        var blocks = new HashMap<BlockPos, String>();
+        var queue = new BlockPlacementScheduler();
+        queue.setBlockWriterForTest((pos, value) -> { blocks.put(pos, value); return true; });
+        var job = new BridgeBuild(queue, access(p, site, blocks), p.key(), "a410");
+        job.startOwned(p, JOB, history);
+        drain(job, queue);
+        check(job.result().isFullSuccess() && history.size() == 1);
+        check(history.getCurrentIndex() == 0);
+        check(history.undo() && history.replayPending());
+        check(history.getCurrentIndex() == 0);
+        drain(job, queue);
+        check(!history.replayPending());
+        check(history.getCurrentIndex() == -1);
+        for (Write w : p.writes()) {
+            if (w.y() >= p.terrain().layout().top())
+                blocks.put(new BlockPos(w.x(), w.y(), w.z()), "minecraft:air");
+            else
+                blocks.put(new BlockPos(w.x(), w.y(), w.z()), w.state());
+        }
+        check(history.redo() && history.replayPending());
+        check(history.getCurrentIndex() == -1);
+        check(history.pendingCommand() == job);
+        drain(job, queue);
+        check(!history.replayPending());
+        check(history.getCurrentIndex() == 0);
+        check(job.result() != null && job.result().failed() == 0 && !job.result().cancelled());
+        for (int i : job.result().successfulWriteIndices())
+            check(i >= 0 && i < p.writes().size());
+        for (Write w : p.writes())
+            check(w.state().equals(blocks.get(new BlockPos(w.x(), w.y(), w.z()))));
+    }
+
+    /** A411: Orthogonal float counterexamples — along span == depth before/after occupancy. */
+    static void a411_orthogonalFloatCounterexamples() {
+        record Case(int length, int depth, AbutmentPlacement place) {}
+        for (Case c : List.of(
+            new Case(22, 7, AbutmentPlacement.END),
+            new Case(25, 7, AbutmentPlacement.START),
+            new Case(39, 8, AbutmentPlacement.END),
+            new Case(41, 7, AbutmentPlacement.START),
+            new Case(50, 7, AbutmentPlacement.START),
+            new Case(69, 6, AbutmentPlacement.END)
+        )) {
+            var d = bridge(SLAB, null, abut(c.place, 7, c.depth), 1, c.length);
+            var p = make(d);
+            var abut = p.terrain().abutments();
+            Set<Cell> cells = c.place == AbutmentPlacement.START ? abut.startCells() : abut.endCells();
+            check(alongSpan(cells, false) == c.depth);
+            int height = abut.top() - 49; // ground Y=48 → body [49, top)
+            check(height > 0);
+            long body = p.writes().stream().filter(w -> abut.abutmentLayer(w) > 0).count();
+            check(body == (long) cells.size() * height);
+        }
+    }
+
+    /** A412: Diagonal endRect matches independent sign/Cut d√Q reference. */
+    static void a412_diagonalEndExact() {
+        var d = path(bridge(SLAB, null, abut(AbutmentPlacement.BOTH, 7, 4), 1, 40), 0, 0, 36, 24);
+        var p = make(d);
+        boolean swap = d.alignment().x1() > d.alignment().x2()
+            || (d.alignment().x1() == d.alignment().x2() && d.alignment().z1() > d.alignment().z2());
+        check(p.terrain().abutments().startCells().equals(satEndCells(d, !swap, 7, 4)));
+        check(p.terrain().abutments().endCells().equals(satEndCells(d, swap, 7, 4)));
+    }
+
+    /** Independent diagonal end raster: cell overlaps when all four half-planes have max proj > 0. */
+    private static Set<Cell> satEndCells(Design design, boolean atNormalizedStart, int width, int depth) {
+        Alignment a = design.alignment();
+        var deck = SlabPlanner.outline(design);
+        boolean swap = a.x1() > a.x2() || (a.x1() == a.x2() && a.z1() > a.z2());
+        double x0 = swap ? a.x2() : a.x1(), z0 = swap ? a.z2() : a.z1();
+        double x1 = swap ? a.x1() : a.x2(), z1 = swap ? a.z1() : a.z2();
+        if (x0 == x1) x0 = x1 = (deck[0].x() + deck[3].x()) / 2;
+        if (z0 == z1) z0 = z1 = (deck[0].z() + deck[3].z()) / 2;
+        java.math.BigDecimal ax = new java.math.BigDecimal(x0), az = new java.math.BigDecimal(z0);
+        java.math.BigDecimal dx = new java.math.BigDecimal(x1).subtract(ax);
+        java.math.BigDecimal dz = new java.math.BigDecimal(z1).subtract(az);
+        java.math.BigDecimal Q = dx.multiply(dx).add(dz.multiply(dz));
+        java.math.BigDecimal originDot = ax.multiply(dx).add(az.multiply(dz));
+        java.math.BigDecimal depthBd = java.math.BigDecimal.valueOf(depth);
+        java.math.BigDecimal low = java.math.BigDecimal.valueOf(-width / 2.0);
+        java.math.BigDecimal high = java.math.BigDecimal.valueOf(width / 2.0);
+        java.math.BigDecimal cross0 = az.multiply(dx).subtract(ax.multiply(dz));
+        var poly = SlabPlanner.endOutline(design, atNormalizedStart, width, depth);
+        int xl = (int) Math.floor(minX(poly)) - 1, xh = (int) Math.ceil(maxX(poly)) + 1;
+        int zl = (int) Math.floor(minZ(poly)) - 1, zh = (int) Math.ceil(maxZ(poly)) + 1;
+        var cells = new LinkedHashSet<Cell>();
+        for (int cz = zl; cz < zh; cz++) for (int cx = xl; cx < xh; cx++) {
+            if (halfPlane(dx, dz, atNormalizedStart ? originDot.negate() : originDot.add(Q).negate(),
+                    atNormalizedStart ? java.math.BigDecimal.ZERO : depthBd, Q, cx, cz)
+                && halfPlane(dx.negate(), dz.negate(),
+                    atNormalizedStart ? originDot : originDot.add(Q),
+                    atNormalizedStart ? depthBd : java.math.BigDecimal.ZERO, Q, cx, cz)
+                && halfPlane(dz.negate(), dx, cross0.negate(), low.negate(), Q, cx, cz)
+                && halfPlane(dz, dx.negate(), cross0, high, Q, cx, cz))
+                cells.add(new Cell(cx, cz));
+        }
+        return cells;
+    }
+
+    /** True when the unit cell's maximizing corner has p + q√Q strictly positive (Cut overlap). */
+    private static boolean halfPlane(java.math.BigDecimal coeffX, java.math.BigDecimal coeffZ,
+                                     java.math.BigDecimal constant, java.math.BigDecimal radial,
+                                     java.math.BigDecimal Q, int cx, int cz) {
+        int ox = coeffX.signum() > 0 ? 1 : 0;
+        int oz = coeffZ.signum() > 0 ? 1 : 0;
+        java.math.BigDecimal p = constant
+            .add(coeffX.multiply(java.math.BigDecimal.valueOf(cx + ox)))
+            .add(coeffZ.multiply(java.math.BigDecimal.valueOf(cz + oz)));
+        return satSign(p, radial, Q) > 0;
+    }
+
+    private static int satSign(java.math.BigDecimal p, java.math.BigDecimal q, java.math.BigDecimal lengthSquared) {
+        if (p.signum() == 0) return q.signum();
+        if (q.signum() == 0 || p.signum() == q.signum()) return p.signum();
+        return p.signum() * p.multiply(p).compareTo(q.multiply(q).multiply(lengthSquared));
+    }
+
+    /** A413: Shared probe budget exhausts once across pier feet + abutment columns. */
+    static void a413_sharedProbeBudget() {
+        // 25 pier stations × 5×2 feet = 250 columns; BOTH abut add more → >256 on one budget.
+        var support = new SupportSpec(LayoutMode.MANUAL, 0, Pier.WALL, 5, 2, 0, 7, 2, 1, CAP, POST, false);
+        var d = bridge(SLAB, support, abut(AbutmentPlacement.BOTH, 7, 2), 26, 200);
+        reject("terrain_budget", () -> make(d));
+        // Reads: seed near READ_LIMIT then abut append on shared budget.
+        var site = new LandSite();
+        var simple = bridge(SLAB, null, abut(AbutmentPlacement.START, 7, 2), 1, 32);
+        var foot = BridgeAbutments.prepare(simple, Set.of(), List.of());
+        var palette = BridgePlanner.materials(simple, site);
+        var writes = new ArrayList<Write>();
+        var budget = new ProbeBudget().seed(ProbeBudget.READ_LIMIT - 3, 0);
+        reject("terrain_budget", () -> BridgeAbutments.append(simple, foot, site, palette, writes, Set.of(), budget));
+    }
+
+    /** A414: Canvas outline end position matches formal Footprint / Layout abutments. */
+    static void a414_outlineFormalConsistent() {
+        var d = bridge(SLAB, null, abut(AbutmentPlacement.BOTH, 7, 5), 1, 40);
+        var layout = BridgePlanner.prepare(d);
+        check(layout.abutments() != null);
+        var outlines = BridgeAbutments.outlineRects(d);
+        check(outlines.size() == 2);
+        for (var o : outlines) {
+            Set<Cell> formal = "START".equals(o.label()) ? layout.abutments().start() : layout.abutments().end();
+            Set<Cell> fromOutline = positiveArea(minX(o.polygon()), minZ(o.polygon()),
+                maxX(o.polygon()), maxZ(o.polygon()));
+            check(formal.equals(fromOutline));
+        }
+        var p = layout.finish(key(d), JOB, new LandSite());
+        check(p.terrain().abutments().startCells().equals(layout.abutments().start()));
+        check(p.terrain().abutments().endCells().equals(layout.abutments().end()));
     }
 
     public static void main(String[] args) throws Exception {
@@ -675,5 +938,9 @@ final class AbutmentChecks {
         a408_outlineLocal(); System.out.println("A408 passed");
         a409_fullDelayedHistory(); System.out.println("A409 passed");
         a410_partialCommandHistory(); System.out.println("A410 passed");
+        a411_orthogonalFloatCounterexamples(); System.out.println("A411 passed");
+        a412_diagonalEndExact(); System.out.println("A412 passed");
+        a413_sharedProbeBudget(); System.out.println("A413 passed");
+        a414_outlineFormalConsistent(); System.out.println("A414 passed");
     }
 }

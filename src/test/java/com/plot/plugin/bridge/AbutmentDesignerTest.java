@@ -33,4 +33,8 @@ final class AbutmentDesignerTest {
     @Test void a408_outlineLocal() { AbutmentChecks.a408_outlineLocal(); }
     @Test void a409_fullDelayedHistory() { AbutmentChecks.a409_fullDelayedHistory(); }
     @Test void a410_partialCommandHistory() { AbutmentChecks.a410_partialCommandHistory(); }
+    @Test void a411_orthogonalFloatCounterexamples() { AbutmentChecks.a411_orthogonalFloatCounterexamples(); }
+    @Test void a412_diagonalEndExact() { AbutmentChecks.a412_diagonalEndExact(); }
+    @Test void a413_sharedProbeBudget() { AbutmentChecks.a413_sharedProbeBudget(); }
+    @Test void a414_outlineFormalConsistent() { AbutmentChecks.a414_outlineFormalConsistent(); }
 }

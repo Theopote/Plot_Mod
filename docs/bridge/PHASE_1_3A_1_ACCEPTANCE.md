@@ -2,19 +2,31 @@
 
 Straight-wall dry abutments only. 1.2B pier/wave/recovery frozen. No wing/stepped/fill/water abutments.
 
-Hotfix: see [`PHASE_1_3A_1_HOTFIX.md`](PHASE_1_3A_1_HOTFIX.md) (P0 wave Y-bounds, end geometry, canvas outline, twin contact).
+Hotfix: see [`PHASE_1_3A_1_HOTFIX.md`](PHASE_1_3A_1_HOTFIX.md). Precision closure: [`PHASE_1_3A_1_PRECISION_CLOSURE.md`](PHASE_1_3A_1_PRECISION_CLOSURE.md).
 
 ## Scope check
 
 | Item | Status |
 |---|---|
 | `AbutmentSpec` / `Role.ABUTMENT_BODY` / persistence | Implemented |
-| Inward START/END/BOTH exact along ranges + reverse | Hotfixed |
+| Cardinal endpoint±depth + diagonal `endRect` SAT | Precision closure |
+| Shared `ProbeBudget` + Layout `Footprint` reuse | Precision closure |
 | Per-column dry terrain; no excavate/fill | Implemented |
 | Single plan + body-only abutment→pier→cap→upper waves | Hotfixed |
 | Design / Components / Generate / mid-span & bridge-head UI | Hotfixed |
-| A381–A410 | Implemented |
+| A381–A414 | Implemented |
 | Wing / stepped / water abutments | Out of scope |
+
+## Orthogonal float counterexamples (before → after)
+
+| Case | Before (ratio ceil) | After |
+|---|---|---|
+| L22/d7 END | along span 8 | 7 |
+| L25/d7 START | along span 8 | 7 |
+| L39/d8 END | along span 9 | 8 |
+| L41/d7 START | along span 8 | 7 |
+| L50/d7 START | along span 8 | 7 |
+| L69/d6 END | along span 7 | 6 |
 
 ## Tests
 
@@ -30,9 +42,10 @@ Hotfix: see [`PHASE_1_3A_1_HOTFIX.md`](PHASE_1_3A_1_HOTFIX.md) (P0 wave Y-bounds
 | A395 | Legacy JSON + new field persist |
 | A396 | Preview == construct writes |
 | A397–A398 | Lag delayed build/undo/redo + partial Command history |
-| A399–A403 | containsBody / upper waves / unique membership / mixed delayed |
-| A404–A408 | Depths 1–8 / fractional ends / twin reject / BOTH reverse / outline |
-| A409–A410 | Full delayed history / partial Command redo |
+| A399–A403 | containsBody / upper waves / unique membership / lag on variable ground |
+| A404–A408 | Exact depth span X/Z/reverse / positive-area ref / twin reject / outline |
+| A409–A410 | Own mixed lag history / CommandService cursor settle |
+| A411–A414 | Float counterexamples / diagonal SAT / shared budget / outline≡Footprint |
 
 ## Commands
 
@@ -46,7 +59,7 @@ Hotfix: see [`PHASE_1_3A_1_HOTFIX.md`](PHASE_1_3A_1_HOTFIX.md) (P0 wave Y-bounds
 
 | Command | Result |
 |---|---|
-| bridge `*` tests | 通过（含 A381–A410） |
+| bridge `*` tests | 通过（含 A381–A414） |
 | `test` | 通过 |
 | `build` | 通过 |
 | `runServerSmoke` | 通过 |
@@ -56,10 +69,10 @@ Hotfix: see [`PHASE_1_3A_1_HOTFIX.md`](PHASE_1_3A_1_HOTFIX.md) (P0 wave Y-bounds
 
 | Mode | Status |
 |---|---|
-| Automatic JUnit (`AbutmentDesignerTest` A381–A410) | Required for hotfix |
+| Automatic JUnit (`AbutmentDesignerTest` A381–A414) | Required |
 | GameTest 17/17 | Required |
 | Minecraft client manual (abutment waves + canvas) | **Not replaced by CI** |
 
 ## Stop line
 
-Phase 1.3A.1 hotfix complete when the commands above pass. Do not start wing/stepped/fill abutments in this change set.
+Phase 1.3A.1 precision closure complete when the commands above pass. Do not start wing/stepped/fill abutments in this change set.
