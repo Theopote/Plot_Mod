@@ -29,89 +29,99 @@ public final class RoadLampPlacementPass {
         result.openRoadClearanceTops.forEach((pos, top) -> reserved
             .computeIfAbsent(column(pos), ignored -> new ArrayList<>()).add(new Headroom(pos, top)));
         for (var lamp : result.roadLampCandidates) {
-            var support = result.placementRecords.get(lamp.support());
-            var layer = result.placementLayers.get(lamp.support());
-            BlockPos pavementBase = layer == RoadSolidLayer.MEDIAN
-                ? MedianSupport.pavementBelow(result, lamp.foundation()) : lamp.support();
-            if (support == null || layer != lamp.supportLayer()
-                    || !lamp.foundation().equals(result.expectedRoadSurfaces.get(lamp.support()))
-                    || !RoadPavementSupportMaterials.isGeneratedStructuralSupport(layer, support.newBlockId)
-                    || !matches(support.newBlockId, lamp.foundation().materialId())
-                    || pavementBase == null) {
-                continue;
+            if (tryPlace(result, junctionColumns, worldBlock, reserved, lamp)) continue;
+            for (var alternative : lamp.alternatives()) {
+                if (tryPlace(result, junctionColumns, worldBlock, reserved, alternative)) break;
             }
-
-            Map<BlockPos, String> previous = new HashMap<>();
-            var foundationKey = column(lamp.support());
-            for (var voxel : lamp.voxels()) {
-                var pos = voxel.position();
-                var key = column(pos);
-                boolean foundationColumn = key.equals(foundationKey);
-                // LF05: 2D junction exclusion is foundation-only; overhang arms use 3D headroom/tunnel checks.
-                if ((foundationColumn && junctionColumns.contains(key))
-                        || result.expectedTunnelCavity.contains(pos)
-                        || result.expectedTunnelLining.contains(pos)) break;
-                var existing = result.placementRecords.get(pos);
-                var existingLayer = result.placementLayers.get(pos);
-                var purpose = result.placementClearancePurposes.get(pos);
-                // 路堑/开敞/桥梁自身清障空气中，灯柱（基座列或距基座 ≥3 格的悬臂）允许落位；
-                // 隧道洞腔（TUNNEL_INTERIOR）、边坡开挖（SLOPE_EXCAVATION）与下穿立交净空仍禁止。
-                boolean allowedClearanceAir = (purpose == ClearancePurpose.ROAD_HEADROOM
-                        || (lamp.bridgeDeck() && purpose == ClearancePurpose.GRADE_SEPARATION))
-                    && (foundationColumn || pos.getY() >= lamp.support().getY() + 3);
-                if (purpose != null && !allowedClearanceAir) break;
-                if (reserved.getOrDefault(key, List.of()).stream().anyMatch(clearance -> {
-                    if (!clearance.contains(pos) || pavementBase.equals(clearance.surface())) {
-                        return false;
-                    }
-                    // 同层道路悬臂灯头（距基座与车行道均 ≥3 格）允许悬挑在相邻车道高空，不视为侵占行车净空。
-                    boolean highSameGradeOverhang = !foundationColumn
-                        && pos.getY() >= lamp.support().getY() + 3
-                        && pos.getY() >= clearance.surface().getY() + 3
-                        && Math.abs(clearance.surface().getY() - lamp.support().getY()) <= 2;
-                    return !highSameGradeOverhang;
-                })) break;
-                if (existing != null) {
-                    String effectivePrev = existing.previousBlockId;
-                    if (purpose == null && isAir(effectivePrev) && worldBlock != null) {
-                        String captured = worldBlock.apply(pos);
-                        if (captured != null && !isAir(captured)) {
-                            effectivePrev = captured;
-                        }
-                    }
-                    // 非隧道/非立交遮挡位置，灯杆基座在无内缩余地（或非桥面护栏）时允许直接替换路侧护栏（GUARDRAIL），
-                    // 避免 1 格宽人行道桥梁/护栏段整段无路灯，同时保护宽人行道内缩布灯的连续桥面护栏。
-                    boolean replaceableGuardrail = foundationColumn
-                        && lamp.mayReplaceGuardrail()
-                        && existingLayer == RoadSolidLayer.GUARDRAIL;
-                    if ((!isAir(existing.newBlockId) && !replaceableGuardrail)
-                            || (purpose == null && !replaceableGuardrail && !isAirOrClearableFoliage(effectivePrev)
-                                && !matches(effectivePrev, voxel.block()))) break;
-                    previous.put(pos, effectivePrev);
-                } else {
-                    String block = null;
-                    if (worldBlock != null) {
-                        block = worldBlock.apply(pos);
-                    }
-                    if (block == null || (!isAirOrClearableFoliage(block) && !matches(block, voxel.block()))) break;
-                    previous.put(pos, block);
-                }
-            }
-            if (previous.size() != lamp.voxels().size()) continue;
-            for (var voxel : lamp.voxels()) {
-                var pos = voxel.position();
-                // Append the compiled support-first order after the existing pavement.
-                result.placementRecords.remove(pos);
-                result.recordPlacementOverride(pos, previous.get(pos), voxel.block());
-                result.placementLayers.put(pos, RoadSolidLayer.STREETLIGHT);
-                result.placementMaterialPriorities.put(pos, RoadSolidMaterialPriority.DEFAULT);
-                result.placementClearancePurposes.remove(pos);
-                result.streetlightBlocks.add(pos);
-            }
-            result.acceptedRoadLamps.add(lamp);
-            result.streetlightCount++;
         }
         result.roadLampCandidates.clear();
+    }
+
+    private static boolean tryPlace(RoadGenerationResult result, Set<ColumnKey> junctionColumns,
+                                    Function<BlockPos, String> worldBlock, Map<ColumnKey, List<Headroom>> reserved,
+                                    RoadLampPlanner.Candidate lamp) {
+        var support = result.placementRecords.get(lamp.support());
+        var layer = result.placementLayers.get(lamp.support());
+        BlockPos pavementBase = layer == RoadSolidLayer.MEDIAN
+            ? MedianSupport.pavementBelow(result, lamp.foundation()) : lamp.support();
+        if (support == null || layer != lamp.supportLayer()
+                || !lamp.foundation().equals(result.expectedRoadSurfaces.get(lamp.support()))
+                || !RoadPavementSupportMaterials.isGeneratedStructuralSupport(layer, support.newBlockId)
+                || !matches(support.newBlockId, lamp.foundation().materialId())
+                || pavementBase == null) {
+            return false;
+        }
+
+        Map<BlockPos, String> previous = new HashMap<>();
+        var foundationKey = column(lamp.support());
+        for (var voxel : lamp.voxels()) {
+            var pos = voxel.position();
+            var key = column(pos);
+            boolean foundationColumn = key.equals(foundationKey);
+            // LF05: 2D junction exclusion is foundation-only; overhang arms use 3D headroom/tunnel checks.
+            if ((foundationColumn && junctionColumns.contains(key))
+                    || result.expectedTunnelCavity.contains(pos)
+                    || result.expectedTunnelLining.contains(pos)) break;
+            var existing = result.placementRecords.get(pos);
+            var existingLayer = result.placementLayers.get(pos);
+            var purpose = result.placementClearancePurposes.get(pos);
+            // 路堑/开敞/桥梁自身清障空气中，灯柱（基座列或距基座 ≥3 格的悬臂）允许落位；
+            // 隧道洞腔（TUNNEL_INTERIOR）、边坡开挖（SLOPE_EXCAVATION）与下穿立交净空仍禁止。
+            boolean allowedClearanceAir = (purpose == ClearancePurpose.ROAD_HEADROOM
+                    || (lamp.bridgeDeck() && purpose == ClearancePurpose.GRADE_SEPARATION))
+                && (foundationColumn || pos.getY() >= lamp.support().getY() + 3);
+            if (purpose != null && !allowedClearanceAir) break;
+            if (reserved.getOrDefault(key, List.of()).stream().anyMatch(clearance -> {
+                if (!clearance.contains(pos) || pavementBase.equals(clearance.surface())) {
+                    return false;
+                }
+                // 同层道路悬臂灯头（距基座与车行道均 ≥3 格）允许悬挑在相邻车道高空，不视为侵占行车净空。
+                boolean highSameGradeOverhang = !foundationColumn
+                    && pos.getY() >= lamp.support().getY() + 3
+                    && pos.getY() >= clearance.surface().getY() + 3
+                    && Math.abs(clearance.surface().getY() - lamp.support().getY()) <= 2;
+                return !highSameGradeOverhang;
+            })) break;
+            if (existing != null) {
+                String effectivePrev = existing.previousBlockId;
+                if (purpose == null && isAir(effectivePrev) && worldBlock != null) {
+                    String captured = worldBlock.apply(pos);
+                    if (captured != null && !isAir(captured)) {
+                        effectivePrev = captured;
+                    }
+                }
+                // 非隧道/非立交遮挡位置，灯杆基座在无内缩余地（或非桥面护栏）时允许直接替换路侧护栏（GUARDRAIL），
+                // 避免 1 格宽人行道桥梁/护栏段整段无路灯，同时保护宽人行道内缩布灯的连续桥面护栏。
+                boolean replaceableGuardrail = foundationColumn
+                    && lamp.mayReplaceGuardrail()
+                    && existingLayer == RoadSolidLayer.GUARDRAIL;
+                if ((!isAir(existing.newBlockId) && !replaceableGuardrail)
+                        || (purpose == null && !replaceableGuardrail && !isAirOrClearableFoliage(effectivePrev)
+                            && !matches(effectivePrev, voxel.block()))) break;
+                previous.put(pos, effectivePrev);
+            } else {
+                String block = null;
+                if (worldBlock != null) {
+                    block = worldBlock.apply(pos);
+                }
+                if (block == null || (!isAirOrClearableFoliage(block) && !matches(block, voxel.block()))) break;
+                previous.put(pos, block);
+            }
+        }
+        if (previous.size() != lamp.voxels().size()) return false;
+        for (var voxel : lamp.voxels()) {
+            var pos = voxel.position();
+            // Append the compiled support-first order after the existing pavement.
+            result.placementRecords.remove(pos);
+            result.recordPlacementOverride(pos, previous.get(pos), voxel.block());
+            result.placementLayers.put(pos, RoadSolidLayer.STREETLIGHT);
+            result.placementMaterialPriorities.put(pos, RoadSolidMaterialPriority.DEFAULT);
+            result.placementClearancePurposes.remove(pos);
+            result.streetlightBlocks.add(pos);
+        }
+        result.acceptedRoadLamps.add(lamp);
+        result.streetlightCount++;
+        return true;
     }
 
     private static ColumnKey column(BlockPos pos) {

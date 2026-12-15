@@ -15,6 +15,7 @@ import com.plot.plugin.road.solid.RoadSolidLayer;
 import com.plot.plugin.road.station.OrientedRoadSegment;
 import net.minecraft.util.math.BlockPos;
 
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -29,7 +30,20 @@ public final class RoadLampPlanner {
             ExpectedRoadSurface foundation,
             boolean bridgeDeck,
             boolean mayReplaceGuardrail,
-            List<RoadLampCompiler.Voxel> voxels) {
+            List<RoadLampCompiler.Voxel> voxels,
+            List<Candidate> alternatives) {
+        public Candidate(ExpectedRoadSurface foundation, boolean bridgeDeck, boolean mayReplaceGuardrail,
+                         List<RoadLampCompiler.Voxel> voxels) {
+            this(foundation, bridgeDeck, mayReplaceGuardrail, voxels, List.of());
+        }
+
+        public List<RoadLampCompiler.Voxel> captureVoxels() {
+            if (alternatives.isEmpty()) return voxels;
+            var all = new ArrayList<>(voxels);
+            for (var alternative : alternatives) all.addAll(alternative.voxels());
+            return all;
+        }
+
         public Candidate(ExpectedRoadSurface foundation, boolean bridgeDeck, List<RoadLampCompiler.Voxel> voxels) {
             this(foundation, bridgeDeck, !bridgeDeck, voxels);
         }
@@ -67,8 +81,14 @@ public final class RoadLampPlanner {
         double setback = placement.junctionSetback() * scale;
         double start = trim.skipStart() + (crossSections.setbackStart() ? setback : 0.0);
         double end = length - trim.skipEnd() - (crossSections.setbackEnd() ? setback : 0.0);
+        if (end < start) return;
         var orientations = crossSections.lightingOrientations();
-        var slots = new LinkedHashMap<Slot, Sample>();
+        double first = crossSections.physicalStationAtGeometryLocal(start) / scale;
+        double last = crossSections.physicalStationAtGeometryLocal(end) / scale;
+        double low = Math.min(first, last);
+        double high = Math.max(first, last);
+        boolean trimmedHigh = first > last ? start > 1e-6 : end < length - 1e-6;
+        var slots = new LinkedHashMap<Slot, List<Sample>>();
         // Sampler chainage arg is geometry-local so lamp phase uses physical and VCS uses canonical.
         RoadPathStationSampler.forEach(
             ctx.segments(),
@@ -124,9 +144,26 @@ public final class RoadLampPlanner {
         var projection = host.coordinateTransformer() != null
             ? host.coordinateTransformer().captureProjection() : WorldProjectionSnapshot.UNKNOWN;
         slots.entrySet().stream().sorted(Comparator.comparingDouble(e -> e.getKey().station())).forEach(entry -> {
-            Candidate candidate = anchor(ctx, host, entry.getValue(), entry.getKey().side(), scale,
-                shape, placement, projection);
-            if (candidate != null) ctx.result().roadLampCandidates.add(candidate);
+            var samples = entry.getValue();
+            // Assign shared endpoints to one edge, even when the geometry runs backwards.
+            // A loop can wrap at zero, so its endpoint extrema do not bound the samples.
+            double target = entry.getKey().station();
+            if (crossSections.isLoopTopology() || !Double.isFinite(low) || !Double.isFinite(high)) {
+                if (samples.getFirst().error() > 0.51) return;
+            } else if (target < low - 1e-6 || target > high + 1e-6
+                    || (!trimmedHigh && target >= high - 1e-6)) {
+                return;
+            }
+            var choices = new LinkedHashMap<BlockPos, Candidate>();
+            for (var sample : samples) {
+                var candidate = anchor(ctx, host, sample, entry.getKey().side(), scale, shape, placement, projection);
+                if (candidate != null) choices.putIfAbsent(candidate.support(), candidate);
+                if (choices.size() == 5) break;
+            }
+            if (choices.isEmpty()) return;
+            var primary = choices.pollFirstEntry().getValue();
+            ctx.result().roadLampCandidates.add(new Candidate(primary.foundation(), primary.bridgeDeck(),
+                primary.mayReplaceGuardrail(), primary.voxels(), List.copyOf(choices.values())));
         });
     }
 
@@ -139,7 +176,7 @@ public final class RoadLampPlanner {
         return orientations.isEmpty() ? null : orientations.getLast();
     }
 
-    private static void offer(Map<Slot, Sample> slots, ResolvedCrossSection section, Vec2d center, Vec2d left,
+    private static void offer(Map<Slot, List<Sample>> slots, ResolvedCrossSection section, Vec2d center, Vec2d left,
                                double station, double sectionStation, int designY, int spacing, int side,
                                double phase) {
         double scheduled = Math.round((station - phase) / spacing) * (double) spacing + phase;
@@ -149,15 +186,15 @@ public final class RoadLampPlanner {
         // 半格相位先量化到整数采样格，再与路径采样比对；与情境预览共用 nearestStationSample。
         int target = nearestStationSample(scheduled);
         double error = Math.abs(station - target);
-        if (error > 0.51) {
+        if (error > Math.min(3.0, spacing * 0.25)) {
             return;
         }
         var slot = new Slot(target, side);
-        Sample existing = slots.get(slot);
+        var samples = slots.computeIfAbsent(slot, ignored -> new ArrayList<>());
         Sample next = new Sample(center, left, error, station, sectionStation, designY, section);
-        if (existing == null || preferLampSample(next, existing)) {
-            slots.put(slot, next);
-        }
+        int index = 0;
+        while (index < samples.size() && !preferLampSample(next, samples.get(index))) index++;
+        samples.add(index, next);
     }
 
     /**

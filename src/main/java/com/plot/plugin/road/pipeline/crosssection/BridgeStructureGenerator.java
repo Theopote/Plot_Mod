@@ -22,6 +22,8 @@ import com.plot.plugin.road.solid.RoadSolidLayer;
 import com.plot.plugin.road.solid.RoadSolidModel;
 import com.plot.core.terrain.TerrainSampler;
 
+import net.minecraft.util.math.BlockPos;
+
 import java.util.*;
 
 /**
@@ -669,33 +671,57 @@ public final class BridgeStructureGenerator {
         Vec2d normal = leftNormal.lengthSquared() > EPSILON
             ? leftNormal.normalize()
             : new Vec2d(0, 1);
-        if (style == BridgePierStyle.DOUBLE
-                && offset < 2
-                && Math.abs(normal.x) > 0.25
-                && Math.abs(normal.y) > 0.25) {
-            if (2 * diameter + offset + 2 <= deckWidthBlocks) {
-                offset += 2;
-            } else if (2 * diameter + offset + 1 <= deckWidthBlocks) {
-                offset += 1;
-            }
-        }
         Vec2d forward = segmentForward(segment);
-        Set<Vec2d> footprint = new LinkedHashSet<>();
-        int[] centers = style == BridgePierStyle.DOUBLE
-            ? RoadDimensionUtils.doublePierCenters(offset, diameter) : new int[]{0};
-        for (int lateralCenter : centers) {
-            for (int[] cell : RoadDimensionUtils.pierCylinderDiskOffsets(diameter)) {
-                Vec2d point = center.add(normal.multiply((lateralCenter + cell[0]) * scale))
-                    .add(forward.multiply(cell[1] * scale));
-                footprint.add(point);
-                if (heavyPier) {
-                    footprint.add(point.add(forward.multiply(scale)));
+        int[][] disk = RoadDimensionUtils.pierCylinderDiskOffsets(diameter);
+        Set<Vec2d> footprint;
+        if (style == BridgePierStyle.DOUBLE) {
+            int[] centers = RoadDimensionUtils.doublePierCenters(offset, diameter);
+            // Check the rounded world columns, including the extra row on heavy piers.
+            // Half a block per side suffices even on a 45-degree diagonal.
+            double spread = 0;
+            while (true) {
+                footprint = pierDisk(center, normal, forward, scale, centers[0] - spread, disk, heavyPier);
+                var right = pierDisk(center, normal, forward, scale, centers[1] + spread, disk, heavyPier);
+                if (!touching(solids, footprint, right, scale)) {
+                    footprint.addAll(right);
+                    break;
                 }
+                if (spread >= 0.5) return;
+                spread += 0.25;
             }
+        } else {
+            footprint = pierDisk(center, normal, forward, scale, 0, disk, heavyPier);
         }
         fillPierFootprint(solids, footprint, deckY, terrain, pierBlockId, gradeSeparation);
         placeDeckSlab(
             solids, center, leftNormal, deckWidthBlocks, deckY - 1, deckSlabBlockId, unitsPerBlock, gradeSeparation);
+    }
+
+    private static Set<Vec2d> pierDisk(Vec2d center, Vec2d normal, Vec2d forward, double scale,
+                                        double lateral, int[][] disk, boolean heavy) {
+        Set<Vec2d> points = new LinkedHashSet<>();
+        for (int[] cell : disk) {
+            Vec2d point = center.add(normal.multiply((lateral + cell[0]) * scale))
+                .add(forward.multiply(cell[1] * scale));
+            points.add(point);
+            if (heavy) points.add(point.add(forward.multiply(scale)));
+        }
+        return points;
+    }
+
+    private static boolean touching(RoadSolidModel solids, Set<Vec2d> left, Set<Vec2d> right, double scale) {
+        var columns = new HashSet<BlockPos>();
+        double factor = solids.hasCoordinateService() ? 1.0 : 1.0 / scale;
+        for (var point : left) columns.add(solids.projectedBlock(point.multiply(factor), 0));
+        for (var point : right) {
+            var pos = solids.projectedBlock(point.multiply(factor), 0);
+            for (int x = -1; x <= 1; x++) {
+                for (int z = -1; z <= 1; z++) {
+                    if (columns.contains(pos.add(x, 0, z))) return true;
+                }
+            }
+        }
+        return false;
     }
 
     private static void placeDeckSlab(

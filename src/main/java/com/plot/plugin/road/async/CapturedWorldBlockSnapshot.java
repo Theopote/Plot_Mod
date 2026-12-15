@@ -76,7 +76,7 @@ public final class CapturedWorldBlockSnapshot {
                     if (lamp == null) {
                         continue;
                     }
-                    for (var voxel : lamp.voxels()) {
+                    for (var voxel : lamp.captureVoxels()) {
                         BlockPos pos = voxel.position();
                         if (pos == null) {
                             continue;
@@ -129,7 +129,7 @@ public final class CapturedWorldBlockSnapshot {
                     if (lamp == null) {
                         continue;
                     }
-                    for (var voxel : lamp.voxels()) {
+                    for (var voxel : lamp.captureVoxels()) {
                         BlockPos pos = voxel.position();
                         if (pos == null) {
                             continue;

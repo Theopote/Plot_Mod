@@ -227,14 +227,14 @@ public final class RoadSolidModel {
     }
 
     private BlockPos expectationBlockPos(RoadSolidPrimitive primitive) {
+        return projectedBlock(primitive.planPoint(), primitive.elevation());
+    }
+
+    public BlockPos projectedBlock(Vec2d point, int elevation) {
         if (coordinateService != null) {
-            return RoadVoxelRasterizer.toBlockPos(
-                primitive.planPoint(), primitive.elevation(), coordinateService);
+            return RoadVoxelRasterizer.toBlockPos(point, elevation, coordinateService);
         }
-        return new BlockPos(
-            (int) Math.round(primitive.planPoint().x),
-            primitive.elevation(),
-            (int) Math.round(primitive.planPoint().y));
+        return new BlockPos((int) Math.round(point.x), elevation, (int) Math.round(point.y));
     }
 
     public Set<BlockPos> expectedTunnelCavityPositions() {

@@ -59,6 +59,32 @@ class BridgePierFootprintTest {
         assertEquals(Set.of(-20L, 20L), laterals);
     }
 
+    @Test
+    void doublePiersKeepAnEmptyBlockBetweenRoundedShafts() {
+        for (int angle : List.of(0, 15, 30, 45, 60, 75, 135)) {
+            double dx = Math.cos(Math.toRadians(angle)), dz = Math.sin(Math.toRadians(angle));
+            for (int diameter : List.of(1, 2, 3)) {
+                var center = new Vec2d(10.49, 0.49);
+                var half = new Vec2d(10 * dx, 10 * dz);
+                var segment = new PathSegment(center.add(half.multiply(-1)), center.add(half));
+                var solids = generateInteriorSolids(BridgePierStyle.DOUBLE, diameter, 1, 2 * diameter + 1, segment);
+                var shafts = solids.primitives().stream()
+                    .filter(p -> p.elevation() == 55 && p.layer() == RoadSolidLayer.BRIDGE)
+                    .map(p -> p.planPoint())
+                    .filter(p -> Math.abs((p.x - center.x) * dx + (p.y - center.y) * dz) < 3)
+                    .collect(Collectors.partitioningBy(p -> (p.y - center.y) * dx > (p.x - center.x) * dz));
+                String label = "angle=" + angle + ", diameter=" + diameter;
+                assertTrue(shafts.values().stream().noneMatch(List::isEmpty), label);
+                for (var a : shafts.get(true)) {
+                    for (var b : shafts.get(false)) {
+                        assertTrue(Math.abs(Math.round(a.x) - Math.round(b.x)) >= 2
+                            || Math.abs(Math.round(a.y) - Math.round(b.y)) >= 2, label);
+                    }
+                }
+            }
+        }
+    }
+
     private static Set<Long> generateInteriorLaterals(
             BridgePierStyle style,
             int diameter,
@@ -94,8 +120,14 @@ class BridgePierFootprintTest {
             int diameter,
             int offset,
             int roadWidth) {
+        return generateInteriorSolids(style, diameter, offset, roadWidth,
+            new PathSegment(new Vec2d(0, 0), new Vec2d(20, 0)));
+    }
+
+    private static RoadSolidModel generateInteriorSolids(
+            BridgePierStyle style, int diameter, int offset, int roadWidth, PathSegment segment) {
         RoadSolidModel solids = new RoadSolidModel();
-        List<PathSegment> segments = List.of(new PathSegment(new Vec2d(0, 0), new Vec2d(20, 0)));
+        List<PathSegment> segments = List.of(segment);
         List<SegmentHeightInfo> heightInfos = List.of(
             new SegmentHeightInfo(segments.getFirst(), 50, 50, 69, 69, 64, 64, 64, 64, 20.0));
         WaterCrossing bridge = new WaterCrossing(

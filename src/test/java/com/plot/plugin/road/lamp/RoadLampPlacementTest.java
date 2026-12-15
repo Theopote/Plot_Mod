@@ -1,5 +1,6 @@
 package com.plot.plugin.road.lamp;
 
+import com.plot.api.geometry.Vec2d;
 import com.plot.plugin.road.golden.RoadGoldenHarness;
 import com.plot.plugin.road.golden.RoadGoldenScenario;
 import com.plot.plugin.road.golden.RoadGoldenScenarioFactory;
@@ -58,6 +59,57 @@ class RoadLampPlacementTest {
                     assertEquals(voxel.block(), result.placementRecords.get(voxel.position()).newBlockId);
                 }
             }
+        }
+    }
+
+    @Test
+    void curvedRoadKeepsBothRowsOnScheduleWhenPreferredSupportsAreBlocked() {
+        var result = run(RoadGoldenScenarioFactory.r02Curved()).aggregate();
+        var lamps = List.copyOf(result.acceptedRoadLamps);
+        assertEquals(8, lamps.size(), () -> lamps.stream().map(l -> l.support()).toList().toString());
+        for (var lamp : lamps) {
+            var test = new RoadGenerationResult(10);
+            test.roadLampCandidates.add(lamp);
+            var choices = new java.util.ArrayList<>(lamp.alternatives());
+            choices.add(lamp);
+            for (var choice : choices) {
+                test.recordExpectedRoadSurface(choice.foundation());
+                test.recordPlacementOverride(choice.support(), "minecraft:air", choice.foundation().materialId());
+                test.placementLayers.put(choice.support(), choice.supportLayer());
+            }
+            RoadLampPlacementPass.apply(test, Set.of(), pos ->
+                pos.equals(lamp.support().up()) ? "minecraft:stone" : "minecraft:air");
+            assertEquals(1, test.streetlightCount, lamp.support().toString());
+            var moved = test.acceptedRoadLamps.getFirst().support();
+            assertNotEquals(lamp.support(), moved);
+            assertTrue(moved.getSquaredDistance(lamp.support()) <= 16);
+            assertFalse(test.streetlightBlocks.contains(lamp.support().up()));
+        }
+    }
+
+    @Test
+    void shortConnectedEdgesKeepTheSameLightingScheduleAroundABend() {
+        var base = RoadGoldenScenarioFactory.r02Curved();
+        var network = new RoadNetwork();
+        var road = network.createRoad("arc");
+        var point = new Vec2d(40, 0);
+        var node = network.createNode(point);
+        for (int i = 1; i <= 24; i++) {
+            double angle = Math.PI * i / 24;
+            var next = new Vec2d(40 * Math.cos(angle), 40 * Math.sin(angle));
+            var end = network.createNode(next);
+            network.createEdge(node.getId(), end.getId(), List.of(point, next), road.getId());
+            node = end;
+            point = next;
+        }
+        var lamps = run(new RoadGoldenScenario("arc", "connected arc", network, base.terrain(), base.config()))
+            .aggregate().acceptedRoadLamps;
+        var stations = lamps.stream().map(l -> 40 * Math.atan2(l.support().getZ(), l.support().getX()))
+            .sorted().toList();
+        assertEquals(30, stations.size(), stations::toString);
+        // The physical walk may begin at either end of the arc.
+        for (int i = 2; i < stations.size(); i++) {
+            assertEquals(8, stations.get(i) - stations.get(i - 2), 2.5, stations::toString);
         }
     }
 
