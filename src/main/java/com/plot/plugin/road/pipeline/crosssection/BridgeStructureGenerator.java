@@ -271,7 +271,7 @@ public final class BridgeStructureGenerator {
             pierSpacingBlocks > EPSILON ? pierSpacingBlocks : DEFAULT_PIER_SPACING_BLOCKS);
         Set<String> dedupe = new LinkedHashSet<>();
         List<StructureStation> stations = new ArrayList<>();
-        appendAbutmentStations(stations, dedupe, profileWaterCrossings, crossSections, scale);
+        appendAbutmentStations(stations, dedupe, profileWaterCrossings, crossSections, scale, spacing);
         appendInteriorPierStations(
             stations,
             dedupe,
@@ -290,19 +290,34 @@ public final class BridgeStructureGenerator {
             Set<String> dedupe,
             List<WaterCrossing> profileWaterCrossings,
             CrossSectionBuildContext crossSections,
-            double scale) {
+            double scale,
+            double pierSpacingBlocks) {
         if (profileWaterCrossings == null || profileWaterCrossings.isEmpty()) {
             return;
         }
+        List<WaterCrossing> bridges = new ArrayList<>();
         for (WaterCrossing crossing : profileWaterCrossings) {
-            if (crossing.strategy() != WaterCrossingStrategy.BRIDGE
-                    && crossing.strategy() != WaterCrossingStrategy.LONG_BRIDGE) {
-                continue;
+            if (crossing.strategy() == WaterCrossingStrategy.BRIDGE
+                    || crossing.strategy() == WaterCrossingStrategy.LONG_BRIDGE) {
+                bridges.add(crossing);
             }
-            addAbutmentStation(
-                stations, dedupe, crossing.crossingStartStation(), crossSections, scale, -1);
-            addAbutmentStation(
-                stations, dedupe, crossing.crossingEndStation(), crossSections, scale, 1);
+        }
+        bridges.sort(Comparator.comparingDouble(WaterCrossing::crossingStartStation));
+        double minIslandGap = Math.max(4.0, pierSpacingBlocks * 0.5);
+        for (int i = 0; i < bridges.size(); i++) {
+            WaterCrossing crossing = bridges.get(i);
+            boolean mergeWithPrev = i > 0
+                && (crossing.crossingStartStation() - bridges.get(i - 1).crossingEndStation()) < minIslandGap;
+            boolean mergeWithNext = i + 1 < bridges.size()
+                && (bridges.get(i + 1).crossingStartStation() - crossing.crossingEndStation()) < minIslandGap;
+            if (!mergeWithPrev) {
+                addAbutmentStation(
+                    stations, dedupe, crossing.crossingStartStation(), crossSections, scale, -1);
+            }
+            if (!mergeWithNext) {
+                addAbutmentStation(
+                    stations, dedupe, crossing.crossingEndStation(), crossSections, scale, 1);
+            }
         }
     }
 
@@ -375,7 +390,7 @@ public final class BridgeStructureGenerator {
         double actualSpacing = spanBlocks / bayCount;
         for (int bay = 1; bay < bayCount; bay++) {
             double worldStation = crossing.crossingStartStation() + bay * actualSpacing;
-            if (isNearAbutment(stations, worldStation)) {
+            if (isNearAbutment(stations, worldStation, pierSpacingBlocks)) {
                 continue;
             }
             boolean heavyPier = crossing.strategy() == WaterCrossingStrategy.LONG_BRIDGE;
@@ -422,16 +437,19 @@ public final class BridgeStructureGenerator {
                     ? pillarChainage <= maxChainage + EPSILON
                     : pillarChainage >= minChainage - EPSILON) {
                 if (pillarChainage >= minChainage - EPSILON && pillarChainage <= maxChainage + EPSILON) {
-                    double geometryDistance = crossSections.orientedSegment() != null
-                        ? Objects.requireNonNull(crossSections.orientedSegment())
-                            .geometryLocalAtRoadStation(pillarChainage)
-                            .orElse(accumulated)
-                        : pillarChainage;
+                    // 直接在当前边段 [accumulated, segmentEnd] 内线性插值，避免多边道路无变量横断面时
+                    // orientedSegment()==null 导致把全局桩号误当成边内几何距离而全部堆叠在边末。
+                    double segChainageSpan = Math.abs(chainageB - chainageA);
+                    double frac = segChainageSpan > EPSILON
+                        ? Math.clamp(Math.abs(pillarChainage - chainageA) / segChainageSpan, 0.0, 1.0)
+                        : 0.0;
+                    double geometryDistance = accumulated + frac * segment.distance;
                     double worldStation = geometryDistance / scale;
                     // 水域跨越区间已由 appendPiersForCrossingSpan（或涵洞/路堤策略）单独处理；
-                    // 非水域山谷/高架桥梁按用户设定的 pierSpacingBlocks 正常布墩。
+                    // 非水域山谷/高架桥梁按用户设定的 pierSpacingBlocks 正常布墩，且与已有桥台/桥墩保持最小净距防粘连。
                     if (!isInsideAnyWaterCrossing(profileWaterCrossings, worldStation)
-                            && !isNearAbutment(stations, worldStation)) {
+                            && !isNearAbutment(stations, worldStation, pierSpacingBlocks)
+                            && !isNearExistingPier(stations, worldStation, pierSpacingBlocks)) {
                         double desiredSpacingBlocks = WaterCrossingConstructionResolver.bridgePillarSpacingBlocks(
                             profileWaterCrossings,
                             worldStation,
@@ -480,10 +498,28 @@ public final class BridgeStructureGenerator {
         }
     }
 
-    private static boolean isNearAbutment(List<StructureStation> stations, double worldStation) {
+    private static boolean isNearAbutment(
+            List<StructureStation> stations,
+            double worldStation,
+            double pierSpacingBlocks) {
+        double minClear = Math.max(2.5, pierSpacingBlocks * 0.35);
         for (StructureStation station : stations) {
             if (station.kind() == StructureKind.ABUTMENT
-                    && Math.abs(station.worldStation() - worldStation) <= 1.0 + EPSILON) {
+                    && Math.abs(station.worldStation() - worldStation) < minClear - EPSILON) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isNearExistingPier(
+            List<StructureStation> stations,
+            double worldStation,
+            double pierSpacingBlocks) {
+        double minClear = Math.max(3.0, pierSpacingBlocks * 0.45);
+        for (StructureStation station : stations) {
+            if (station.kind() == StructureKind.INTERIOR_PIER
+                    && Math.abs(station.worldStation() - worldStation) < minClear - EPSILON) {
                 return true;
             }
         }

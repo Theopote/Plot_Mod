@@ -444,10 +444,15 @@ public final class TunnelFinalVoxelValidator {
                 && !RoadPavementSupportMaterials.isNonLoadBearingId(record.newBlockId)
                 && !RoadRailShapeResolver.isRailBlockId(record.newBlockId)) {
             for (int dy = 1; dy <= 2; dy++) {
-                ExpectedRoadSurface above = expectedRoadSurfaceAt(result, pos.up(dy));
-                if (above != null && above.isStructuralSurface()
-                        && result.canSurfaceSupersedeTunnelExpectation(pos, above.roadId(), false)) {
-                    return true;
+                BlockPos abovePos = pos.up(dy);
+                ExpectedRoadSurface above = expectedRoadSurfaceAt(result, abovePos);
+                if (above != null && above.isStructuralSurface()) {
+                    java.util.Set<String> participants = (above.roadId() == null || above.roadId().isBlank())
+                        ? result.junctionPlazaParticipantEdges.get(abovePos.toImmutable())
+                        : null;
+                    if (result.canSurfaceSupersedeTunnelExpectation(pos, above.roadId(), participants, false)) {
+                        return true;
+                    }
                 }
             }
         }

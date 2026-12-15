@@ -153,15 +153,9 @@ public final class BridgeGuardrailGenerator {
                 boolean bridgeStation = RoadConstructionClassifier.constructionTypeAt(
                     constructionTypes, segmentIndex).isBridgeFamily();
                 double worldStation = geometryLocal / scale;
-                boolean insideAnyWaterCrossing = isInsideAnyWaterCrossing(profileWaterCrossings, worldStation);
                 boolean waterCrossingReject = corridorPlan == null
-                    ? !WaterCrossingConstructionResolver.isBridgeDeckStation(profileWaterCrossings, worldStation)
-                    : (insideAnyWaterCrossing
-                        && !WaterCrossingConstructionResolver.isBridgeDeckStation(
-                            profileWaterCrossings, worldStation));
-                if ((corridorPlan == null && !bridgeStation)
-                        || (corridorPlan != null && !corridorPlan.isBridgeDeckColumn(column(host.canvasToBlockPos(center))))
-                        || waterCrossingReject) {
+                    && !WaterCrossingConstructionResolver.isBridgeDeckStation(profileWaterCrossings, worldStation);
+                if ((corridorPlan == null && !bridgeStation) || waterCrossingReject) {
                     left.reset();
                     right.reset();
                     return;
@@ -189,22 +183,42 @@ public final class BridgeGuardrailGenerator {
         ColumnKey outside = column(host.canvasToBlockPos(center.add(outward.multiply(8 * scale))));
         Vec2d worldOutward = new Vec2d(outside.worldX() - origin.worldX(), outside.worldZ() - origin.worldZ());
         Edge last = null;
-        for (int step = 0; step <= outerSteps + 6; step++) {
+        for (int step = 0; step <= outerSteps + 4; step++) {
             Vec2d point = center.add(outward.multiply(step * scale));
             ColumnKey key = column(host.canvasToBlockPos(point));
             SurfaceCell cell = plan.surfaceMask().get(key);
             if (cell == null) {
-                return last;
+                return isOutwardRim(plan, last, worldOutward) ? last : null;
             }
-            if (last == null && cell.layer() == RoadSolidLayer.MEDIAN) {
-                continue;
+            if (last == null && !isSupportedDeck(plan, key, cell)) {
+                // 中心线可能是隔离带或浅土坎，继续向外扫描以命中真正的桥面边缘。
+                if (cell.layer() == RoadSolidLayer.MEDIAN || isHardDeckLayer(cell.layer())) {
+                    continue;
+                }
+                return null;
             }
             if (!isSupportedDeck(plan, key, cell) || Math.abs(cell.surfaceY() - designY) > 1) {
-                return last;
+                return isOutwardRim(plan, last, worldOutward) ? last : null;
             }
             last = new Edge(key, cell.planPoint(), cell.surfaceY(), worldOutward);
         }
-        return last;
+        // 射线在 outerSteps + 4 格内未离开路面（常见于尖角折转重叠区或路口广场内部），禁止把护栏插进路中。
+        return null;
+    }
+
+    private static boolean isOutwardRim(RoadCorridorPlan plan, Edge edge, Vec2d outward) {
+        if (plan == null || edge == null || edge.column() == null) {
+            return false;
+        }
+        ColumnKey key = edge.column();
+        int[][] cardinal = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        for (int[] step : cardinal) {
+            if (step[0] * outward.x + step[1] * outward.y >= -1e-6
+                    && plan.surfaceMask().get(new ColumnKey(key.worldX() + step[0], key.worldZ() + step[1])) == null) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean isInsideAnyWaterCrossing(List<WaterCrossing> crossings, double worldStation) {

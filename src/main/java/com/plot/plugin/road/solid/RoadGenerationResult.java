@@ -1330,13 +1330,14 @@ public class RoadGenerationResult {
                     && incomingLayer == RoadSolidLayer.TUNNEL
                     && source.expectedTunnelLining != null
                     && source.expectedTunnelLining.contains(pos);
-            // 合法壳层顶衬/侧墙：禁止被边坡开挖空气抹掉，且覆盖优先级更低的挡墙（RETAINING_WALL < TUNNEL），保持双合并顺序对称。
+            // 合法壳层顶衬/侧墙：禁止被边坡开挖空气抹掉，且覆盖优先级更低的挡墙（RETAINING_WALL < TUNNEL）与路基填方（SUBGRADE < TUNNEL），保持双合并顺序对称。
             // 覆土保护主路径是清障 cap（Phase 1）；洞腔/立交/行车净空仍可打开误入行驶包络的衬砌。
             boolean replaceWithAuthorizedLining = existing != null
                     && incomingAuthorizedLining
                     && (("minecraft:air".equals(existing.newBlockId)
                             && existingPurpose == ClearancePurpose.SLOPE_EXCAVATION)
-                        || existingRetaining);
+                        || existingRetaining
+                        || existingLayer == RoadSolidLayer.SUBGRADE);
             boolean authorizedLiningBlocksClearance = existingAuthorizedLining
                     && incomingPurpose == ClearancePurpose.SLOPE_EXCAVATION;
             boolean replaceWithClearance = existing != null && incomingAir && !existingSurface
@@ -1380,6 +1381,11 @@ public class RoadGenerationResult {
                     }
                 }
             } else if (!placementRecords.containsKey(pos)) {
+                // 原世界本就是空气的隧道洞腔不会生成 air→air 的 placementRecord，但仍登记在 expectedTunnelCavity；
+                // 禁止后合并的路基填方（SUBGRADE）把这部分隧道洞腔重新填死。
+                if (!incomingAir && incomingLayer == RoadSolidLayer.SUBGRADE && expectedTunnelCavity.contains(pos)) {
+                    continue;
+                }
                 placementRecords.put(pos, incoming);
                 if (incomingAir && incomingPurpose != null) {
                     placementClearancePurposes.put(pos, incomingPurpose);
@@ -1413,10 +1419,33 @@ public class RoadGenerationResult {
             }
         }
         for (Map.Entry<BlockPos, RoadSolidLayer> entry : source.placementLayers.entrySet()) {
-            placementLayers.putIfAbsent(entry.getKey(), entry.getValue());
+            if (placementRecords.containsKey(entry.getKey())) {
+                placementLayers.putIfAbsent(entry.getKey(), entry.getValue());
+            }
         }
         for (Map.Entry<BlockPos, Integer> entry : source.placementMaterialPriorities.entrySet()) {
-            placementMaterialPriorities.putIfAbsent(entry.getKey(), entry.getValue());
+            if (placementRecords.containsKey(entry.getKey())) {
+                placementMaterialPriorities.putIfAbsent(entry.getKey(), entry.getValue());
+            }
+        }
+        // 双合并顺序对称：若路基填方（SUBGRADE）先于原世界为空气的隧道洞腔合并，需在此清除侵入洞腔的 SUBGRADE。
+        for (BlockPos cavityPos : source.expectedTunnelCavity) {
+            if (placementLayers.get(cavityPos) == RoadSolidLayer.SUBGRADE) {
+                BlockRecord rec = placementRecords.get(cavityPos);
+                if (rec != null && !"minecraft:air".equals(rec.newBlockId)) {
+                    if (rec.previousBlockId == null || "minecraft:air".equals(rec.previousBlockId)) {
+                        placementRecords.remove(cavityPos);
+                        placementLayers.remove(cavityPos);
+                        placementMaterialPriorities.remove(cavityPos);
+                        placementClearancePurposes.remove(cavityPos);
+                    } else {
+                        recordPlacementOverride(cavityPos, rec.previousBlockId, "minecraft:air");
+                        placementLayers.put(cavityPos, RoadSolidLayer.TUNNEL);
+                        placementMaterialPriorities.put(cavityPos, RoadSolidMaterialPriority.AIR);
+                        placementClearancePurposes.put(cavityPos, ClearancePurpose.TUNNEL_INTERIOR);
+                    }
+                }
+            }
         }
         // TFC03: bind embedded tunnel light design strictly to the winning placement record.
         for (BlockPos adopted : adoptedPlacementFromSource) {

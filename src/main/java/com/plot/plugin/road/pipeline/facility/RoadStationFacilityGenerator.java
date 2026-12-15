@@ -367,9 +367,30 @@ public final class RoadStationFacilityGenerator {
             if (isProtectedEdge(planPoint, corridorPlan, columnResolver)) {
                 return;
             }
+            if (!isCorridorOuterBoundary(planPoint, corridorPlan, columnResolver)) {
+                continue;
+            }
             solids.add(planPoint, surfaceY + 1, RoadSolidLayer.GUARDRAIL, blockId);
             return;
         }
+    }
+
+    /** 尖角折转或路口加宽区内，已被路面四面包围的内部格不得放置路侧护栏。 */
+    private static boolean isCorridorOuterBoundary(
+            Vec2d planPoint,
+            RoadCorridorPlan corridorPlan,
+            ColumnResolver columnResolver) {
+        if (corridorPlan == null || columnResolver == null || corridorPlan.surfaceMask() == null) {
+            return true;
+        }
+        BlockPos col = columnResolver.canvasToBlockPos(planPoint);
+        int[][] cardinal = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        for (int[] step : cardinal) {
+            if (corridorPlan.surfaceMask().get(new ColumnKey(col.getX() + step[0], col.getZ() + step[1])) == null) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static void placeRetainingWall(

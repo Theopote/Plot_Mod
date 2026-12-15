@@ -54,11 +54,12 @@ public final class RoadLampPlacementPass {
                 var existing = result.placementRecords.get(pos);
                 var existingLayer = result.placementLayers.get(pos);
                 var purpose = result.placementClearancePurposes.get(pos);
-                // 路堑/开敞路段中，灯柱悬臂（距基座 ≥3 格，不侵占行车净高）允许落在 ROAD_HEADROOM 空气内；
-                // 立交净空（GRADE_SEPARATION）与隧道洞腔仍严格禁止。
-                boolean allowedHeadroomAir = purpose == ClearancePurpose.ROAD_HEADROOM
+                // 路堑/开敞/桥梁自身清障空气中，灯柱（基座列或距基座 ≥3 格的悬臂）允许落位；
+                // 隧道洞腔（TUNNEL_INTERIOR）、边坡开挖（SLOPE_EXCAVATION）与下穿立交净空仍禁止。
+                boolean allowedClearanceAir = (purpose == ClearancePurpose.ROAD_HEADROOM
+                        || (lamp.bridgeDeck() && purpose == ClearancePurpose.GRADE_SEPARATION))
                     && (foundationColumn || pos.getY() >= lamp.support().getY() + 3);
-                if (purpose != null && !allowedHeadroomAir) break;
+                if (purpose != null && !allowedClearanceAir) break;
                 if (reserved.getOrDefault(key, List.of()).stream().anyMatch(clearance -> {
                     if (!clearance.contains(pos) || pavementBase.equals(clearance.surface())) {
                         return false;
@@ -139,7 +140,10 @@ public final class RoadLampPlacementPass {
             || id.equals("minecraft:vine")
             || id.equals("minecraft:bush")
             || id.equals("minecraft:dead_bush")
-            || id.equals("minecraft:leaf_litter");
+            || id.equals("minecraft:leaf_litter")
+            || id.equals("minecraft:red_mushroom_block")
+            || id.equals("minecraft:brown_mushroom_block")
+            || id.equals("minecraft:mushroom_stem");
     }
 
     private static boolean matches(String world, String wanted) {
