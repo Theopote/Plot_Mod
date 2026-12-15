@@ -37,4 +37,10 @@ final class AbutmentDesignerTest {
     @Test void a412_diagonalEndExact() { AbutmentChecks.a412_diagonalEndExact(); }
     @Test void a413_sharedProbeBudget() { AbutmentChecks.a413_sharedProbeBudget(); }
     @Test void a414_outlineFormalConsistent() { AbutmentChecks.a414_outlineFormalConsistent(); }
+    @Test void a415_diagonalGolden17() { AbutmentChecks.a415_diagonalGolden17(); }
+    @Test void a416_lateralParitySnap() { AbutmentChecks.a416_lateralParitySnap(); }
+    @Test void a417_orthogonalExactOccupancy() { AbutmentChecks.a417_orthogonalExactOccupancy(); }
+    @Test void a418_diagonalClipOracle() { AbutmentChecks.a418_diagonalClipOracle(); }
+    @Test void a419_translateReverseOutline() { AbutmentChecks.a419_translateReverseOutline(); }
+    @Test void a420_mixedConstructUnchanged() { AbutmentChecks.a420_mixedConstructUnchanged(); }
 }

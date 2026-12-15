@@ -2,19 +2,20 @@
 
 Straight-wall dry abutments only. 1.2B pier/wave/recovery frozen. No wing/stepped/fill/water abutments.
 
-Hotfix: see [`PHASE_1_3A_1_HOTFIX.md`](PHASE_1_3A_1_HOTFIX.md). Precision closure: [`PHASE_1_3A_1_PRECISION_CLOSURE.md`](PHASE_1_3A_1_PRECISION_CLOSURE.md).
+Hotfix: [`PHASE_1_3A_1_HOTFIX.md`](PHASE_1_3A_1_HOTFIX.md). Precision closure: [`PHASE_1_3A_1_PRECISION_CLOSURE.md`](PHASE_1_3A_1_PRECISION_CLOSURE.md). Rasterization final gate: [`PHASE_1_3A_1_RASTERIZATION_FINAL_GATE.md`](PHASE_1_3A_1_RASTERIZATION_FINAL_GATE.md).
 
 ## Scope check
 
 | Item | Status |
 |---|---|
 | `AbutmentSpec` / `Role.ABUTMENT_BODY` / persistence | Implemented |
-| Cardinal endpoint±depth + diagonal `endRect` SAT | Precision closure |
+| Cardinal endpoint±depth + whole-unit lateral snap | Final gate |
+| Diagonal `endRect` full SAT (true X/Z `edge` bounds) | Final gate |
 | Shared `ProbeBudget` + Layout `Footprint` reuse | Precision closure |
 | Per-column dry terrain; no excavate/fill | Implemented |
 | Single plan + body-only abutment→pier→cap→upper waves | Hotfixed |
 | Design / Components / Generate / mid-span & bridge-head UI | Hotfixed |
-| A381–A414 | Implemented |
+| A381–A420 | Implemented |
 | Wing / stepped / water abutments | Out of scope |
 
 ## Orthogonal float counterexamples (before → after)
@@ -28,24 +29,26 @@ Hotfix: see [`PHASE_1_3A_1_HOTFIX.md`](PHASE_1_3A_1_HOTFIX.md). Precision closur
 | L50/d7 START | along span 8 | 7 |
 | L69/d6 END | along span 7 | 6 |
 
+## Diagonal golden (P1-01)
+
+| Case | Before | After |
+|---|---|---|
+| (0,0)→(30,40) w7 d1 START | 18 cols incl. (−3,3) | **17** cols; excludes (−3,3) |
+
+## Lateral parity (P1-02) — deck width 8
+
+| Abut width | Actual transverse span |
+|---|---|
+| 1–8 | equals setting (whole-unit snap) |
+
 ## Tests
 
 | ID | Focus |
 |---|---|
-| A381 | Abutment off → hash/writes unchanged |
-| A382–A384 | Slab BOTH / box bearing / twin both girders (strict) |
-| A385–A386 | START only / END only |
-| A387 | Path reverse semantics |
-| A388–A389 | Diagonal + negative/fractional ends |
-| A390 | Variable column heights |
-| A391–A394 | Overlap / water-protected / chunk-depth-budget rejects |
-| A395 | Legacy JSON + new field persist |
-| A396 | Preview == construct writes |
-| A397–A398 | Lag delayed build/undo/redo + partial Command history |
-| A399–A403 | containsBody / upper waves / unique membership / lag on variable ground |
-| A404–A408 | Exact depth span X/Z/reverse / positive-area ref / twin reject / outline |
-| A409–A410 | Own mixed lag history / CommandService cursor settle |
-| A411–A414 | Float counterexamples / diagonal SAT / shared budget / outline≡Footprint |
+| A381–A410 | Prior straight-wall / history coverage |
+| A411–A414 | Float counterexamples / clip oracle / budget / Footprint |
+| A415–A419 | Golden 17 / parity snap / orthogonal / multi-diagonal / translate |
+| A420 | Mixed pier/abut construct unchanged |
 
 ## Commands
 
@@ -59,7 +62,7 @@ Hotfix: see [`PHASE_1_3A_1_HOTFIX.md`](PHASE_1_3A_1_HOTFIX.md). Precision closur
 
 | Command | Result |
 |---|---|
-| bridge `*` tests | 通过（含 A381–A414） |
+| bridge `*` tests | 通过（含 A381–A420） |
 | `test` | 通过 |
 | `build` | 通过 |
 | `runServerSmoke` | 通过 |
@@ -69,10 +72,10 @@ Hotfix: see [`PHASE_1_3A_1_HOTFIX.md`](PHASE_1_3A_1_HOTFIX.md). Precision closur
 
 | Mode | Status |
 |---|---|
-| Automatic JUnit (`AbutmentDesignerTest` A381–A414) | Required |
+| Automatic JUnit (`AbutmentDesignerTest` A381–A420) | Required |
 | GameTest 17/17 | Required |
 | Minecraft client manual (abutment waves + canvas) | **Not replaced by CI** |
 
 ## Stop line
 
-Phase 1.3A.1 precision closure complete when the commands above pass. Do not start wing/stepped/fill abutments in this change set.
+Phase 1.3A.1 rasterization final gate complete when the commands above pass. Straight-wall abutment geometry core is frozen; next functional phase is 1.3A.2 wing/stepped.

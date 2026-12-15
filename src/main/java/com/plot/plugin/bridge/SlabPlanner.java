@@ -188,6 +188,15 @@ public final class SlabPlanner {
     }
 
     /**
+     * Whole-unit lateral snap (girder rule): snap one edge, other = edge + integer width.
+     * Allows ≤½-cell center shift when deck/abutment parity differs; never changes width.
+     */
+    private static double[] abutLateral(double deckWidth, int abutWidth) {
+        double left = Math.floor((deckWidth - abutWidth) / 2.0);
+        return new double[]{left, left + abutWidth};
+    }
+
+    /**
      * Continuous abutment end rectangle (normalized START or END), for canvas / tests.
      * Same endpoint±depth definition as {@link #endRect} — no length-ratio interpolation.
      */
@@ -195,12 +204,13 @@ public final class SlabPlanner {
         if (depth < 1 || width < 1) throw new IllegalArgumentException("abutment");
         Point[] deck = outline(design);
         double dw = design.section().width();
-        double leftT = dw / 2.0 - width / 2.0, rightT = leftT + width;
         if (BridgePlanner.cardinal(design.alignment())) {
+            double[] lat = abutLateral(dw, width);
             Point[] seg = cardinalEndSeg(deck, design.alignment(), atNormalizedStart, depth);
-            return strip(seg, dw, leftT, rightT);
+            return strip(seg, dw, lat[0], lat[1]);
         }
-        // Diagonal: interpolate along edges at exact depth/|D| using hypot of snapped edge (outline only).
+        // Diagonal: continuous ±width/2 (voxel SAT is endRect); outline only.
+        double leftT = dw / 2.0 - width / 2.0, rightT = leftT + width;
         double lx = deck[1].x - deck[0].x, lz = deck[1].z - deck[0].z;
         double edgeLen = Math.hypot(lx, lz);
         double t = depth / edgeLen;
@@ -256,16 +266,16 @@ public final class SlabPlanner {
 
     /**
      * Positive-area raster of an abutment end wall of integer {@code depth} along the path.
-     * Cardinal: endpoint ± depth (no length-ratio). Diagonal: SAT with {@code d√Q} planes via {@link #sign}.
+     * Cardinal: endpoint ± depth + whole-unit lateral snap. Diagonal: full SAT via {@link #sign}/{@link #edge}.
      */
     static void endRect(Design design, boolean atNormalizedStart, int width, int depth, Row row) {
         if (depth < 1 || width < 1) throw new IllegalArgumentException("abutment");
         Alignment a = design.alignment();
         Point[] deck = outline(design);
         double dw = design.section().width();
-        double leftT = dw / 2.0 - width / 2.0, rightT = leftT + width;
+        double[] lat = abutLateral(dw, width);
         if (BridgePlanner.cardinal(a)) {
-            Point[] poly = strip(cardinalEndSeg(deck, a, atNormalizedStart, depth), dw, leftT, rightT);
+            Point[] poly = strip(cardinalEndSeg(deck, a, atNormalizedStart, depth), dw, lat[0], lat[1]);
             int pl = (int) Math.floor(Math.min(Math.min(poly[0].x, poly[1].x), Math.min(poly[2].x, poly[3].x)));
             int pr = (int) Math.ceil(Math.max(Math.max(poly[0].x, poly[1].x), Math.max(poly[2].x, poly[3].x)));
             int pf = (int) Math.floor(Math.min(Math.min(poly[0].z, poly[1].z), Math.min(poly[2].z, poly[3].z)));
@@ -281,6 +291,7 @@ public final class SlabPlanner {
         if (z == ez) z = ez = (deck[0].z + deck[3].z) / 2;
         BigDecimal ax = new BigDecimal(x), az = new BigDecimal(z);
         BigDecimal dx = new BigDecimal(ex).subtract(ax), dz = new BigDecimal(ez).subtract(az);
+        BigDecimal bx = ax.add(dx), bz = az.add(dz);
         BigDecimal squared = dx.multiply(dx).add(dz.multiply(dz));
         BigDecimal low = BigDecimal.valueOf(-width / 2.0), high = BigDecimal.valueOf(width / 2.0);
         BigDecimal cross = az.multiply(dx).subtract(ax.multiply(dz));
@@ -296,17 +307,40 @@ public final class SlabPlanner {
             alongLo = new Cut(dx, dz, originDot.add(squared).negate(), depthBd);
             alongHi = new Cut(dx.negate(), dz.negate(), originDot.add(squared), BigDecimal.ZERO);
         }
-        BigDecimal x1 = dz.negate().multiply(low), x2 = dz.negate().multiply(high);
-        BigDecimal hx = dx.multiply(depthBd), hz = dz.abs().multiply(depthBd);
         double length = a.length();
-        // AABB mid is a loose guess only; longitudinal membership is decided by sign/Cut.
-        double midFrac = atNormalizedStart ? (0.5 * depth) / length : 1.0 - (0.5 * depth) / length;
-        BigDecimal cx = ax.add(dx.multiply(BigDecimal.valueOf(midFrac)));
-        BigDecimal cz = az.add(dz.multiply(BigDecimal.valueOf(midFrac)));
-        int left = edge(cx, x1.min(x2).subtract(hx), squared, length, false);
-        int right = edge(cx, x1.max(x2).add(hx), squared, length, true);
-        int first = edge(cz, dx.multiply(low).subtract(hz), squared, length, false);
-        int end = edge(cz, dx.multiply(high).add(hz), squared, length, true);
+        // True X/Z projection from rectangle corners (radical offsets) — world axes for full SAT.
+        int left = Integer.MAX_VALUE, right = Integer.MIN_VALUE;
+        int first = Integer.MAX_VALUE, end = Integer.MIN_VALUE;
+        BigDecimal[] us = {low, high};
+        if (atNormalizedStart) {
+            for (BigDecimal u : us) {
+                BigDecimal xNear = dz.negate().multiply(u), zNear = dx.multiply(u);
+                BigDecimal xFar = depthBd.multiply(dx).add(xNear), zFar = depthBd.multiply(dz).add(zNear);
+                left = Math.min(left, Math.min(edge(ax, xNear, squared, length, false),
+                    edge(ax, xFar, squared, length, false)));
+                right = Math.max(right, Math.max(edge(ax, xNear, squared, length, true),
+                    edge(ax, xFar, squared, length, true)));
+                first = Math.min(first, Math.min(edge(az, zNear, squared, length, false),
+                    edge(az, zFar, squared, length, false)));
+                end = Math.max(end, Math.max(edge(az, zNear, squared, length, true),
+                    edge(az, zFar, squared, length, true)));
+            }
+        } else {
+            // Outer at P1; inward = P1 - depth·D̂ expressed as base=P1, offset=-depth·D ± transverse.
+            for (BigDecimal u : us) {
+                BigDecimal xOuter = dz.negate().multiply(u), zOuter = dx.multiply(u);
+                BigDecimal xIn = depthBd.multiply(dx).negate().add(xOuter);
+                BigDecimal zIn = depthBd.multiply(dz).negate().add(zOuter);
+                left = Math.min(left, Math.min(edge(bx, xOuter, squared, length, false),
+                    edge(bx, xIn, squared, length, false)));
+                right = Math.max(right, Math.max(edge(bx, xOuter, squared, length, true),
+                    edge(bx, xIn, squared, length, true)));
+                first = Math.min(first, Math.min(edge(bz, zOuter, squared, length, false),
+                    edge(bz, zIn, squared, length, false)));
+                end = Math.max(end, Math.max(edge(bz, zOuter, squared, length, true),
+                    edge(bz, zIn, squared, length, true)));
+            }
+        }
         if (end - first > MAX_ROWS) throw new IllegalArgumentException("budget");
         Cut[] cuts = {
             alongLo, alongHi,

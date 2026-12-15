@@ -810,67 +810,113 @@ final class AbutmentChecks {
         }
     }
 
-    /** A412: Diagonal endRect matches independent sign/Cut d√Q reference. */
+    /** Deck width forced (for parity snap cases); abutment may be narrower than deck. */
+    private static Design deckBridge(int deckWidth, AbutmentSpec abutment, double x, double z, double u, double v) {
+        var s = PRESETS.get(SLAB);
+        var section = new Section(s.structure(), 1, deckWidth, s.thickness(), s.materials(),
+            null, null, null, abutment);
+        return BASE.edit("abut", new Alignment(Space.WORLD_XZ, x, z, u, v), 64, section);
+    }
+
+    /** A412: Diagonal endRect matches independent polygon-clip positive-area reference. */
     static void a412_diagonalEndExact() {
         var d = path(bridge(SLAB, null, abut(AbutmentPlacement.BOTH, 7, 4), 1, 40), 0, 0, 36, 24);
         var p = make(d);
         boolean swap = d.alignment().x1() > d.alignment().x2()
             || (d.alignment().x1() == d.alignment().x2() && d.alignment().z1() > d.alignment().z2());
-        check(p.terrain().abutments().startCells().equals(satEndCells(d, !swap, 7, 4)));
-        check(p.terrain().abutments().endCells().equals(satEndCells(d, swap, 7, 4)));
+        check(p.terrain().abutments().startCells().equals(clipEndCells(d, !swap, 7, 4)));
+        check(p.terrain().abutments().endCells().equals(clipEndCells(d, swap, 7, 4)));
     }
 
-    /** Independent diagonal end raster: cell overlaps when all four half-planes have max proj > 0. */
-    private static Set<Cell> satEndCells(Design design, boolean atNormalizedStart, int width, int depth) {
+    /**
+     * Independent continuous abutment quad (normalized path frame) — does not call endRect/Cut.
+     * Corners: along {0,depth} or {L−depth,L} × transverse ±width/2.
+     */
+    private static double[][] independentEndQuad(Design design, boolean atNormalizedStart, int width, int depth) {
         Alignment a = design.alignment();
-        var deck = SlabPlanner.outline(design);
         boolean swap = a.x1() > a.x2() || (a.x1() == a.x2() && a.z1() > a.z2());
         double x0 = swap ? a.x2() : a.x1(), z0 = swap ? a.z2() : a.z1();
         double x1 = swap ? a.x1() : a.x2(), z1 = swap ? a.z1() : a.z2();
-        if (x0 == x1) x0 = x1 = (deck[0].x() + deck[3].x()) / 2;
-        if (z0 == z1) z0 = z1 = (deck[0].z() + deck[3].z()) / 2;
-        java.math.BigDecimal ax = new java.math.BigDecimal(x0), az = new java.math.BigDecimal(z0);
-        java.math.BigDecimal dx = new java.math.BigDecimal(x1).subtract(ax);
-        java.math.BigDecimal dz = new java.math.BigDecimal(z1).subtract(az);
-        java.math.BigDecimal Q = dx.multiply(dx).add(dz.multiply(dz));
-        java.math.BigDecimal originDot = ax.multiply(dx).add(az.multiply(dz));
-        java.math.BigDecimal depthBd = java.math.BigDecimal.valueOf(depth);
-        java.math.BigDecimal low = java.math.BigDecimal.valueOf(-width / 2.0);
-        java.math.BigDecimal high = java.math.BigDecimal.valueOf(width / 2.0);
-        java.math.BigDecimal cross0 = az.multiply(dx).subtract(ax.multiply(dz));
-        var poly = SlabPlanner.endOutline(design, atNormalizedStart, width, depth);
-        int xl = (int) Math.floor(minX(poly)) - 1, xh = (int) Math.ceil(maxX(poly)) + 1;
-        int zl = (int) Math.floor(minZ(poly)) - 1, zh = (int) Math.ceil(maxZ(poly)) + 1;
+        double dx = x1 - x0, dz = z1 - z0;
+        double len = Math.hypot(dx, dz);
+        double ux = dx / len, uz = dz / len;
+        double nx = -uz, nz = ux;
+        double half = width / 2.0;
+        double s0 = atNormalizedStart ? 0 : len - depth;
+        double s1 = atNormalizedStart ? depth : len;
+        // CCW: near-left, far-left, far-right, near-right
+        return new double[][]{
+            {x0 + s0 * ux - half * nx, z0 + s0 * uz - half * nz},
+            {x0 + s1 * ux - half * nx, z0 + s1 * uz - half * nz},
+            {x0 + s1 * ux + half * nx, z0 + s1 * uz + half * nz},
+            {x0 + s0 * ux + half * nx, z0 + s0 * uz + half * nz}
+        };
+    }
+
+    /** Positive-area unit squares overlapping the independent quad (Sutherland–Hodgman + shoelace). */
+    private static Set<Cell> clipEndCells(Design design, boolean atNormalizedStart, int width, int depth) {
+        double[][] quad = independentEndQuad(design, atNormalizedStart, width, depth);
+        double minX = Double.POSITIVE_INFINITY, maxX = Double.NEGATIVE_INFINITY;
+        double minZ = Double.POSITIVE_INFINITY, maxZ = Double.NEGATIVE_INFINITY;
+        for (double[] p : quad) {
+            minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]);
+            minZ = Math.min(minZ, p[1]); maxZ = Math.max(maxZ, p[1]);
+        }
+        int xl = (int) Math.floor(minX), xh = (int) Math.ceil(maxX);
+        int zl = (int) Math.floor(minZ), zh = (int) Math.ceil(maxZ);
         var cells = new LinkedHashSet<Cell>();
         for (int cz = zl; cz < zh; cz++) for (int cx = xl; cx < xh; cx++) {
-            if (halfPlane(dx, dz, atNormalizedStart ? originDot.negate() : originDot.add(Q).negate(),
-                    atNormalizedStart ? java.math.BigDecimal.ZERO : depthBd, Q, cx, cz)
-                && halfPlane(dx.negate(), dz.negate(),
-                    atNormalizedStart ? originDot : originDot.add(Q),
-                    atNormalizedStart ? depthBd : java.math.BigDecimal.ZERO, Q, cx, cz)
-                && halfPlane(dz.negate(), dx, cross0.negate(), low.negate(), Q, cx, cz)
-                && halfPlane(dz, dx.negate(), cross0, high, Q, cx, cz))
-                cells.add(new Cell(cx, cz));
+            double[][] square = {
+                {cx, cz}, {cx + 1, cz}, {cx + 1, cz + 1}, {cx, cz + 1}
+            };
+            if (polygonArea(clipConvex(square, quad)) > 0) cells.add(new Cell(cx, cz));
         }
         return cells;
     }
 
-    /** True when the unit cell's maximizing corner has p + q√Q strictly positive (Cut overlap). */
-    private static boolean halfPlane(java.math.BigDecimal coeffX, java.math.BigDecimal coeffZ,
-                                     java.math.BigDecimal constant, java.math.BigDecimal radial,
-                                     java.math.BigDecimal Q, int cx, int cz) {
-        int ox = coeffX.signum() > 0 ? 1 : 0;
-        int oz = coeffZ.signum() > 0 ? 1 : 0;
-        java.math.BigDecimal p = constant
-            .add(coeffX.multiply(java.math.BigDecimal.valueOf(cx + ox)))
-            .add(coeffZ.multiply(java.math.BigDecimal.valueOf(cz + oz)));
-        return satSign(p, radial, Q) > 0;
+    /** Clip subject polygon to the inside of a convex CCW clip polygon. */
+    private static double[][] clipConvex(double[][] subject, double[][] clip) {
+        List<double[]> out = new ArrayList<>(Arrays.asList(subject));
+        for (int i = 0; i < clip.length; i++) {
+            double[] a = clip[i], b = clip[(i + 1) % clip.length];
+            List<double[]> inp = out;
+            out = new ArrayList<>();
+            if (inp.isEmpty()) break;
+            double[] prev = inp.get(inp.size() - 1);
+            for (double[] cur : inp) {
+                boolean curIn = cross(a, b, cur) >= 0, prevIn = cross(a, b, prev) >= 0;
+                if (curIn) {
+                    if (!prevIn) out.add(intersect(a, b, prev, cur));
+                    out.add(cur);
+                } else if (prevIn) {
+                    out.add(intersect(a, b, prev, cur));
+                }
+                prev = cur;
+            }
+        }
+        return out.toArray(new double[0][]);
     }
 
-    private static int satSign(java.math.BigDecimal p, java.math.BigDecimal q, java.math.BigDecimal lengthSquared) {
-        if (p.signum() == 0) return q.signum();
-        if (q.signum() == 0 || p.signum() == q.signum()) return p.signum();
-        return p.signum() * p.multiply(p).compareTo(q.multiply(q).multiply(lengthSquared));
+    private static double cross(double[] a, double[] b, double[] p) {
+        return (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+    }
+
+    private static double[] intersect(double[] a, double[] b, double[] p, double[] q) {
+        double dx = b[0] - a[0], dz = b[1] - a[1];
+        double ex = q[0] - p[0], ez = q[1] - p[1];
+        double den = dx * ez - dz * ex;
+        double t = ((p[0] - a[0]) * ez - (p[1] - a[1]) * ex) / den;
+        return new double[]{a[0] + t * dx, a[1] + t * dz};
+    }
+
+    private static double polygonArea(double[][] poly) {
+        if (poly.length < 3) return 0;
+        double sum = 0;
+        for (int i = 0; i < poly.length; i++) {
+            double[] p = poly[i], q = poly[(i + 1) % poly.length];
+            sum += p[0] * q[1] - q[0] * p[1];
+        }
+        return Math.abs(sum) * 0.5;
     }
 
     /** A413: Shared probe budget exhausts once across pier feet + abutment columns. */
@@ -905,6 +951,109 @@ final class AbutmentChecks {
         var p = layout.finish(key(d), JOB, new LandSite());
         check(p.terrain().abutments().startCells().equals(layout.abutments().start()));
         check(p.terrain().abutments().endCells().equals(layout.abutments().end()));
+    }
+
+    /** A415: Golden diagonal (0,0)→(30,40) START depth 1 width 7 → 17 cells, excludes (−3,3). */
+    static void a415_diagonalGolden17() {
+        var d = path(bridge(SLAB, null, abut(AbutmentPlacement.START, 7, 1), 1, 50), 0, 0, 30, 40);
+        var p = make(d);
+        Set<Cell> start = p.terrain().abutments().startCells();
+        check(start.size() == 17);
+        check(!start.contains(new Cell(-3, 3)));
+        check(start.equals(clipEndCells(d, true, 7, 1)));
+    }
+
+    /** A416: Deck width 8 × abutment widths 1–8 — transverse span equals setting. */
+    static void a416_lateralParitySnap() {
+        for (int w = 1; w <= 8; w++) {
+            var d = deckBridge(8, abut(AbutmentPlacement.START, w, 2), 0, 0, 40, 0);
+            var p = make(d);
+            Set<Cell> cells = p.terrain().abutments().startCells();
+            check(alongSpan(cells, true) == w); // along X path → transverse is Z
+            check(alongSpan(cells, false) == 2);
+            var outline = SlabPlanner.endOutline(d, true, w, 2);
+            check(positiveArea(minX(outline), minZ(outline), maxX(outline), maxZ(outline)).equals(cells));
+        }
+    }
+
+    /** A417: Orthogonal X/Z, reverse, negative/fractional ends — exact occupancy. */
+    static void a417_orthogonalExactOccupancy() {
+        record Case(double x, double z, double u, double v, int depth, int width, boolean integerEnds) {}
+        for (Case c : List.of(
+            new Case(0, 0, 32, 0, 3, 7, true),
+            new Case(0, 0, 0, 32, 4, 5, true),
+            new Case(32, 0, 0, 0, 3, 7, true),
+            new Case(-10.25, 2, 22.25, 2, 3, 7, false),
+            new Case(5, -8.5, 5, 24.5, 2, 6, false)
+        )) {
+            var d = deckBridge(Math.max(8, c.width), abut(AbutmentPlacement.BOTH, c.width, c.depth),
+                c.x, c.z, c.u, c.v);
+            var p = make(d);
+            boolean alongZ = d.alignment().x1() == d.alignment().x2();
+            boolean swap = d.alignment().x1() > d.alignment().x2()
+                || (d.alignment().x1() == d.alignment().x2() && d.alignment().z1() > d.alignment().z2());
+            if (c.integerEnds) {
+                check(alongSpan(p.terrain().abutments().startCells(), alongZ) == c.depth);
+                check(alongSpan(p.terrain().abutments().endCells(), alongZ) == c.depth);
+            }
+            check(alongSpan(p.terrain().abutments().startCells(), !alongZ) == c.width);
+            check(alongSpan(p.terrain().abutments().endCells(), !alongZ) == c.width);
+            var startPoly = SlabPlanner.endOutline(d, !swap, c.width, c.depth);
+            var endPoly = SlabPlanner.endOutline(d, swap, c.width, c.depth);
+            check(p.terrain().abutments().startCells().equals(
+                positiveArea(minX(startPoly), minZ(startPoly), maxX(startPoly), maxZ(startPoly))));
+            check(p.terrain().abutments().endCells().equals(
+                positiveArea(minX(endPoly), minZ(endPoly), maxX(endPoly), maxZ(endPoly))));
+        }
+    }
+
+    /** A418: Multi-quadrant / angle / depth / width vs clip oracle. */
+    static void a418_diagonalClipOracle() {
+        record Case(double x, double z, double u, double v, int width, int depth) {}
+        for (Case c : List.of(
+            new Case(0, 0, 30, 40, 7, 1),
+            new Case(0, 0, -30, 40, 5, 2),
+            new Case(0, 0, 40, -30, 7, 3),
+            new Case(10, -5, 50, 35, 6, 2),
+            new Case(-20, -20, 10, 20, 7, 4)
+        )) {
+            var d = path(bridge(SLAB, null, abut(AbutmentPlacement.BOTH, c.width, c.depth), 1, 80),
+                c.x, c.z, c.u, c.v);
+            var p = make(d);
+            boolean swap = d.alignment().x1() > d.alignment().x2()
+                || (d.alignment().x1() == d.alignment().x2() && d.alignment().z1() > d.alignment().z2());
+            check(p.terrain().abutments().startCells().equals(clipEndCells(d, !swap, c.width, c.depth)));
+            check(p.terrain().abutments().endCells().equals(clipEndCells(d, swap, c.width, c.depth)));
+        }
+    }
+
+    /** A419: Large translation, BOTH reverse, outline↔Footprint consistency. */
+    static void a419_translateReverseOutline() {
+        var base = path(bridge(SLAB, null, abut(AbutmentPlacement.BOTH, 7, 3), 1, 40), 1000, -500, 1030, -460);
+        var rev = path(base, 1030, -460, 1000, -500);
+        var pf = make(base);
+        var pr = make(rev);
+        check(new HashSet<>(pf.terrain().abutments().ground().keySet())
+            .equals(new HashSet<>(pr.terrain().abutments().ground().keySet())));
+        var layout = BridgePlanner.prepare(base);
+        for (var o : BridgeAbutments.outlineRects(base)) {
+            Set<Cell> formal = "START".equals(o.label()) ? layout.abutments().start() : layout.abutments().end();
+            boolean swap = base.alignment().x1() > base.alignment().x2()
+                || (base.alignment().x1() == base.alignment().x2() && base.alignment().z1() > base.alignment().z2());
+            boolean atStart = "START".equals(o.label()) ? !swap : swap;
+            check(formal.equals(clipEndCells(base, atStart, 7, 3)));
+        }
+    }
+
+    /** A420: Mixed pier/cap/abutment delayed construct unchanged (strengthens A401). */
+    static void a420_mixedConstructUnchanged() {
+        a401_mixedDelayedBuild();
+        var site = new LandSite();
+        site.height = c -> 44 + Math.floorMod(c.x() + 2 * c.z(), 6);
+        var p = make(bridge(BOX, pier(Pier.SINGLE), abut(AbutmentPlacement.BOTH, 11, 2), 2, 48), site);
+        check(count(p, ABUT) > 0 && count(p, POST) > 0 && count(p, CAP) > 0);
+        a403_uniqueWaveMembership(p);
+        check(p.terrain().abutments().blocks() > 0);
     }
 
     public static void main(String[] args) throws Exception {
@@ -942,5 +1091,11 @@ final class AbutmentChecks {
         a412_diagonalEndExact(); System.out.println("A412 passed");
         a413_sharedProbeBudget(); System.out.println("A413 passed");
         a414_outlineFormalConsistent(); System.out.println("A414 passed");
+        a415_diagonalGolden17(); System.out.println("A415 passed");
+        a416_lateralParitySnap(); System.out.println("A416 passed");
+        a417_orthogonalExactOccupancy(); System.out.println("A417 passed");
+        a418_diagonalClipOracle(); System.out.println("A418 passed");
+        a419_translateReverseOutline(); System.out.println("A419 passed");
+        a420_mixedConstructUnchanged(); System.out.println("A420 passed");
     }
 }
