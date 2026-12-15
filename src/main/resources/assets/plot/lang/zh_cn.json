@@ -45,6 +45,8 @@
   "plugin.bridge.abutments": "桥台",
   "plugin.bridge.abutment_placement": "布置位置",
   "plugin.bridge.abutment_type": "桥台类型",
+  "plugin.bridge.section_midspan": "跨中",
+  "plugin.bridge.section_bridgehead": "桥头",
   "plugin.bridge.abutment_width": "桥台宽度",
   "plugin.bridge.abutment_depth": "桥台纵深",
   "plugin.bridge.abutment_height_auto": "高度按各列地形自动取样，本阶段仅陆地。",

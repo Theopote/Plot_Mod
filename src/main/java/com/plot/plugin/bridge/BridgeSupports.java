@@ -132,8 +132,7 @@ final class BridgeSupports {
 
         int rank(Write w) {
             if (abutments != null && !abutments.isEmpty()
-                    && abutments.ground().containsKey(new Cell(w.x(), w.z()))
-                    && w.y() < layout.top) {
+                    && abutments.containsBody(new Cell(w.x(), w.z()), w.y())) {
                 return 0;
             }
             if (w.y() < layout.bottom) return 0;
@@ -144,6 +143,9 @@ final class BridgeSupports {
         /** Pier layer height above ground for dependency waves; -1 if not a pier shaft cell. */
         int pierLayer(Write w) {
             if (w.y() >= layout.bottom) return -1;
+            if (abutments != null && !abutments.isEmpty()
+                    && abutments.containsBody(new Cell(w.x(), w.z()), w.y())) return -1;
+            // Abutment column XZ still holds upper structure above bearing top — those are not piers.
             if (abutments != null && abutments.ground().containsKey(new Cell(w.x(), w.z()))) return -1;
             Ground g = ground.get(new Cell(w.x(), w.z()));
             return g == null ? -1 : w.y() - g.y();
@@ -204,9 +206,10 @@ final class BridgeSupports {
 
         boolean abutmentsIntact(Looking world) {
             if (abutments == null || abutments.isEmpty()) return true;
+            int top = abutments.top();
             for (var e : abutments.ground().entrySet()) {
                 Cell foot = e.getKey();
-                if (!abutmentContinuous(world, foot, e.getValue().y() + 1, layout.top)) return false;
+                if (!abutmentContinuous(world, foot, e.getValue().y() + 1, top)) return false;
             }
             return true;
         }
@@ -256,7 +259,7 @@ final class BridgeSupports {
             var stationsNeeded = new HashSet<Station>();
             for (Write w : scope) {
                 Cell c = new Cell(w.x(), w.z());
-                if (abutmentColumn(c) && w.y() < layout.top) {
+                if (abutments != null && abutments.containsBody(c, w.y())) {
                     anyAbut = true;
                     abutNeeded.add(c);
                     Ground g = abutments.ground().get(c);
@@ -292,9 +295,10 @@ final class BridgeSupports {
             // Cap-in-history: verify scoped cap cells themselves, not only shafts below.
             if (anyCap && capMaterial != null && !capMaterial.isEmpty()) {
                 for (Write w : scope) {
-                    if (abutmentColumn(new Cell(w.x(), w.z()))) continue;
+                    Cell c = new Cell(w.x(), w.z());
+                    if (abutments != null && abutments.containsBody(c, w.y())) continue;
                     if (w.y() < layout.bottom || w.y() >= layout.top) continue;
-                    if (!capMaterial.equals(world.block(new Cell(w.x(), w.z()), w.y()))) return false;
+                    if (!capMaterial.equals(world.block(c, w.y()))) return false;
                 }
             }
             if (anyUpper) {
@@ -339,13 +343,14 @@ final class BridgeSupports {
                 }
             }
             if (abutments != null && !abutments.isEmpty()) {
+                int top = abutments.top();
                 for (var entry : abutments.ground().entrySet()) {
                     Cell c = entry.getKey();
                     Ground g = entry.getValue();
                     Sample soil = site.probe(c, g.y());
                     if (soil.kind() != Kind.SUPPORT_GROUND || !g.state().equals(soil.state()))
                         throw new Problem("terrain_changed", c);
-                    for (int y = g.y() + 1; y < layout.top; y++) {
+                    for (int y = g.y() + 1; y < top; y++) {
                         Sample open = site.probe(c, y);
                         if (open.kind() != Kind.AIR)
                             throw new Problem(open.kind() == Kind.WATER_SOURCE || open.kind() == Kind.FLOWING_WATER
@@ -377,7 +382,7 @@ final class BridgeSupports {
             for (Write w : remaining) {
                 if (w.y() >= layout.top) continue;
                 Cell c = new Cell(w.x(), w.z());
-                if (abutmentColumn(c)) {
+                if (abutments != null && abutments.containsBody(c, w.y())) {
                     if (!abutmentGroundMatches(site, c)) throw new Problem("terrain_changed", c);
                     if (!supportedOrScheduled(world, need, abutments.material(), c,
                         abutments.ground().get(c).y() + 1, w.y()))
@@ -403,9 +408,10 @@ final class BridgeSupports {
             boolean onlyUpper = anyUpper && remaining.stream().allMatch(w -> w.y() >= layout.top);
             if (onlyUpper && !structureIntact(site, world)) throw new Problem("terrain_changed",
                 problemCell());
-            // Cap remainder without pier/abutment writes still needs ground + shafts.
+            // Cap remainder without pier/abutment body writes still needs ground + shafts.
             boolean needsShafts = remaining.stream().noneMatch(w ->
-                    abutmentColumn(new Cell(w.x(), w.z())) || w.y() < layout.bottom)
+                    (abutments != null && abutments.containsBody(new Cell(w.x(), w.z()), w.y()))
+                        || w.y() < layout.bottom)
                 && remaining.stream().anyMatch(w -> w.y() < layout.top);
             if (needsShafts && !supportsIntact(site, world)) throw new Problem("terrain_changed",
                 problemCell());
@@ -440,7 +446,7 @@ final class BridgeSupports {
         boolean safe(Land site, Cell c, int y, Looking world) {
             // Upper occupancy matches first-build checkColumn/restorable (not air-only clearance).
             if (y >= layout.top) return true;
-            if (abutmentColumn(c)) {
+            if (abutments != null && abutments.containsBody(c, y)) {
                 if (!clearance(site, c, y)) return false;
                 if (!abutmentGroundMatches(site, c)) return false;
                 return abutmentContinuous(world, c, abutments.ground().get(c).y() + 1, y);

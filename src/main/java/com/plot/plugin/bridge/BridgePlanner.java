@@ -129,17 +129,26 @@ public final class BridgePlanner {
             total += columns * height;
             sweeps.add(new Sweep(rows, top - height, top, band.role()));
         }
+        int bearingTop = (int) (d.elevation() - s.thickness() - s.girderHeight());
+        var bearings = new ArrayList<Set<BridgeSupports.Cell>>();
+        for (var sweep : sweeps) if (sweep.bottom == bearingTop) {
+            var bearing = new HashSet<BridgeSupports.Cell>();
+            for (var row : sweep.rows) for (int x = row.start; x < row.end; x++)
+                bearing.add(new BridgeSupports.Cell(x, row.z));
+            bearings.add(bearing);
+        }
         BridgeSupports.Layout supports = null;
         if (BridgeSupports.active(d)) {
-            int bottom = (int)(d.elevation() - s.thickness() - s.girderHeight());
-            var bearings = new ArrayList<Set<BridgeSupports.Cell>>();
-            for (var sweep : sweeps) if (sweep.bottom == bottom) {
-                var bearing = new HashSet<BridgeSupports.Cell>();
-                for (var row : sweep.rows) for (int x=row.start;x<row.end;x++)
-                    bearing.add(new BridgeSupports.Cell(x,row.z));
-                bearings.add(bearing);
+            supports = BridgeSupports.prepare(d, total, bearings);
+        }
+        // Geometry-only abutment checks before any terrain reads (overlap / contact / pier exclusive).
+        if (BridgeAbutments.active(d)) {
+            Set<BridgeSupports.Cell> pierCells = new HashSet<>();
+            if (supports != null) for (var station : supports.stations()) {
+                pierCells.addAll(station.cap());
+                pierCells.addAll(station.feet());
             }
-            supports = BridgeSupports.prepare(d,total,bearings);
+            BridgeAbutments.prepare(d, pierCells, bearings);
         }
         return new Layout(d, List.copyOf(sweeps), total, supports);
 

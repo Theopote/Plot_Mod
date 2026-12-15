@@ -187,6 +187,66 @@ public final class SlabPlanner {
         rows(row, squared, left, right, first, end, cuts);
     }
 
+    /**
+     * Positive-area raster of a longitudinal segment [s0, s1] along the normalized path
+     * (path length units from the normalized start). Same strict cuts as {@link #support}.
+     */
+    static void along(Design design, double s0, double s1, double u, int width, Row row) {
+        if (!(s1 > s0)) throw new IllegalArgumentException("abutment");
+        Alignment a = design.alignment();
+        Point[] deck = outline(design);
+        boolean swap = a.x1() > a.x2() || (a.x1() == a.x2() && a.z1() > a.z2());
+        double x = swap ? a.x2() : a.x1(), z = swap ? a.z2() : a.z1();
+        double ex = swap ? a.x1() : a.x2(), ez = swap ? a.z1() : a.z2();
+        if (x == ex) x = ex = (deck[0].x + deck[3].x) / 2;
+        if (z == ez) z = ez = (deck[0].z + deck[3].z) / 2;
+        double length = a.length();
+        BigDecimal ax = new BigDecimal(x), az = new BigDecimal(z);
+        BigDecimal dx = new BigDecimal(ex).subtract(ax), dz = new BigDecimal(ez).subtract(az);
+        BigDecimal squared = dx.multiply(dx).add(dz.multiply(dz));
+        BigDecimal low = BigDecimal.valueOf(u - width / 2.0), high = BigDecimal.valueOf(u + width / 2.0);
+        BigDecimal cross = az.multiply(dx).subtract(ax.multiply(dz));
+        BigDecimal len = BigDecimal.valueOf(length);
+        // (p-a)·(dx,dz) ∈ [s0/L, s1/L] · squared  ≡  [s0·L, s1·L]
+        BigDecimal alongLo = BigDecimal.valueOf(s0).multiply(squared).divide(len, java.math.MathContext.DECIMAL128);
+        BigDecimal alongHi = BigDecimal.valueOf(s1).multiply(squared).divide(len, java.math.MathContext.DECIMAL128);
+        BigDecimal originDot = ax.multiply(dx).add(az.multiply(dz));
+        BigDecimal x1 = dz.negate().multiply(low), x2 = dz.negate().multiply(high);
+        BigDecimal hx = dx.multiply(BigDecimal.valueOf(Math.max(s1 - s0, 0) / 2));
+        BigDecimal hz = dz.abs().multiply(BigDecimal.valueOf(Math.max(s1 - s0, 0) / 2));
+        BigDecimal mid = BigDecimal.valueOf((s0 + s1) / (2 * length));
+        BigDecimal cx = ax.add(dx.multiply(mid)), cz = az.add(dz.multiply(mid));
+        int left = edge(cx, x1.min(x2).subtract(hx), squared, length, false);
+        int right = edge(cx, x1.max(x2).add(hx), squared, length, true);
+        int first = edge(cz, dx.multiply(low).subtract(hz), squared, length, false);
+        int end = edge(cz, dx.multiply(high).add(hz), squared, length, true);
+        if (BridgePlanner.cardinal(a)) {
+            double t0 = s0 / length, t1 = s1 / length;
+            Point[] seg = {
+                across(deck[0], deck[1], t0), across(deck[0], deck[1], t1),
+                across(deck[3], deck[2], t1), across(deck[3], deck[2], t0)
+            };
+            double dw = design.section().width();
+            double leftT = dw / 2 + u - width / 2.0, rightT = leftT + width;
+            Point[] poly = strip(seg, dw, leftT, rightT);
+            int pl = (int) Math.floor(Math.min(Math.min(poly[0].x, poly[1].x), Math.min(poly[2].x, poly[3].x)));
+            int pr = (int) Math.ceil(Math.max(Math.max(poly[0].x, poly[1].x), Math.max(poly[2].x, poly[3].x)));
+            int pf = (int) Math.floor(Math.min(Math.min(poly[0].z, poly[1].z), Math.min(poly[2].z, poly[3].z)));
+            int pe = (int) Math.ceil(Math.max(Math.max(poly[0].z, poly[1].z), Math.max(poly[2].z, poly[3].z)));
+            if (pe - pf > MAX_ROWS) throw new IllegalArgumentException("budget");
+            for (int rz = pf; rz < pe; rz++) row.visit(rz, pl, pr);
+            return;
+        }
+        if (end - first > MAX_ROWS) throw new IllegalArgumentException("budget");
+        Cut[] cuts = {
+            new Cut(dx, dz, originDot.add(alongLo).negate(), BigDecimal.ZERO),
+            new Cut(dx.negate(), dz.negate(), originDot.add(alongHi), BigDecimal.ZERO),
+            new Cut(dz.negate(), dx, cross.negate(), low.negate()),
+            new Cut(dz, dx.negate(), cross, high)
+        };
+        rows(row, squared, left, right, first, end, cuts);
+    }
+
     public static BridgePlacementPlan plan(Design d, Key key, UUID job, Site site) {
         return BridgePlanner.plan(d, key, job, site);
     }

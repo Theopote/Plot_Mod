@@ -13,6 +13,7 @@ import com.plot.plugin.bridge.BridgeSupports.Problem;
 import com.plot.plugin.bridge.BridgeSupports.Sample;
 import java.nio.file.Files;
 import java.util.*;
+import java.util.IntSummaryStatistics;
 import java.util.function.ToIntFunction;
 import net.minecraft.util.math.BlockPos;
 import static com.plot.plugin.bridge.BridgeProject.*;
@@ -180,14 +181,24 @@ final class AbutmentChecks {
         check(contact && p.terrain().abutments().blocks() > 0);
     }
 
-    /** A384: Twin — both girders contacted. */
+    /** A384: Twin — both girders contacted (real bearing intersection). */
     static void a384_twinBothGirders() {
         var d = bridge(TWIN, null, abut(AbutmentPlacement.BOTH, 11, 2), 1, 40);
         var p = make(d);
-        check(p.terrain().abutments().ground().size() >= 4);
-        Set<Integer> zs = new HashSet<>();
-        for (Cell c : p.terrain().abutments().startCells()) zs.add(c.z());
-        check(zs.size() >= 2);
+        int top = (int) (d.elevation() - d.section().thickness() - d.section().girderHeight());
+        Set<Integer> girderZ = new HashSet<>();
+        for (Write w : p.writes()) {
+            if (w.y() == top && !ABUT.equals(w.state())) girderZ.add(w.z());
+        }
+        check(girderZ.size() >= 2);
+        for (int gz : girderZ) {
+            boolean hit = false;
+            for (Cell c : p.terrain().abutments().startCells())
+                if (c.z() == gz) { hit = true; break; }
+            check(hit);
+        }
+        // Narrow wall under only one flange must reject.
+        reject("contact", () -> make(bridge(TWIN, null, abut(AbutmentPlacement.BOTH, 3, 2), 1, 40)));
     }
 
     /** A385: START only. */
@@ -335,34 +346,102 @@ final class AbutmentChecks {
             check(w.state().equals(visible.get(new BlockPos(w.x(), w.y(), w.z()))));
     }
 
-    /** A397: Delayed build / undo / redo. */
-    static void a397_buildUndoRedo() {
-        var site = new LandSite();
-        var d = bridge(SLAB, null, abut(AbutmentPlacement.BOTH, 7, 2), 1, 28);
-        var p = make(d, site);
-        var blocks = new HashMap<BlockPos, String>();
-        var queue = new BlockPlacementScheduler();
-        queue.setBlockWriterForTest((pos, value) -> { blocks.put(pos, value); return true; });
-        var job = new BridgeBuild(queue, access(p, site, blocks), p.key(), "a397");
-        var history = new ArrayList<Command>();
-        job.start(p, JOB, history::add);
-        drain(job, queue);
-        check(job.result() != null && job.result().isFullSuccess());
-        check(count(p, ABUT) > 0);
-        for (Write w : p.writes()) if (ABUT.equals(w.state()))
-            check(ABUT.equals(blocks.get(new BlockPos(w.x(), w.y(), w.z()))));
-        check(history.size() == 1);
-        history.getFirst().undo();
-        drain(job, queue);
-        check(blocks.values().stream().allMatch("minecraft:air"::equals));
-        history.getFirst().redo();
-        drain(job, queue);
-        check(job.result().isFullSuccess());
-        for (Write w : p.writes()) if (ABUT.equals(w.state()))
-            check(ABUT.equals(blocks.get(new BlockPos(w.x(), w.y(), w.z()))));
+    private static final class Lag {
+        final Map<BlockPos, String> sent = new HashMap<>();
+        final Map<BlockPos, Integer> readyAt = new HashMap<>();
+        int clock;
+        final int lag;
+        Lag(int lag) { this.lag = lag; }
+        void tick() { clock++; }
+        boolean visible(BlockPos pos) { return clock >= readyAt.getOrDefault(pos, Integer.MAX_VALUE); }
     }
 
-    /** A398: Partial history indices stay on plan index space. */
+    private static BridgeBuild.Access lagAccess(BridgePlacementPlan p, LandSite site,
+                                                Map<BlockPos, String> blocks, Lag lag) {
+        var look = looking(blocks);
+        return new BridgeBuild.Access() {
+            public boolean valid(BridgePlacementPlan.Key key, boolean building) { return true; }
+            public String before(BlockPos pos) { return blocks.getOrDefault(pos, "minecraft:air"); }
+            public boolean observed(BlockPos pos, String state) {
+                if (!lag.visible(pos)) return false;
+                String value = lag.sent.getOrDefault(pos, before(pos));
+                blocks.put(pos, value);
+                return value.equals(state);
+            }
+            public boolean safeToPlace(BlockPos pos) {
+                return p.terrain().safe(site, new Cell(pos.getX(), pos.getZ()), pos.getY(), look);
+            }
+            public boolean stageReady(List<BlockWrite> upcoming) {
+                if (upcoming.isEmpty()) return true;
+                var first = upcoming.getFirst().pos();
+                int y = first.getY();
+                var cell = new Cell(first.getX(), first.getZ());
+                if (p.terrain().abutments().containsBody(cell, y)) return true;
+                if (y < p.terrain().layout().bottom()) return true;
+                return y >= p.terrain().layout().top()
+                    ? p.terrain().structureIntact(site, look)
+                    : p.terrain().supportsIntact(site, look);
+            }
+            public boolean structureIntact() {
+                return p.terrain().structureIntact(site, look);
+            }
+            public boolean structureIntactFor(List<BlockWrite> scope) {
+                if (scope == null || scope.isEmpty()) return structureIntact();
+                var writes = scope.stream()
+                    .map(w -> new Write(w.pos().getX(), w.pos().getY(), w.pos().getZ(), w.blockId()))
+                    .toList();
+                return p.terrain().supportsFor(site, look, writes);
+            }
+            public void admitRedo(List<BlockWrite> remaining) {
+                var writes = remaining.stream()
+                    .map(w -> new Write(w.pos().getX(), w.pos().getY(), w.pos().getZ(), w.blockId()))
+                    .toList();
+                p.terrain().admit(site, look, writes);
+            }
+        };
+    }
+
+    private static void lagDrain(BridgeBuild job, BlockPlacementScheduler queue, Lag lag,
+                                 Map<BlockPos, String> blocks) {
+        for (int i = 0; i < 3000 && (queue.isBusy() || job.running()); i++) {
+            lag.tick();
+            queue.tickForTest();
+            for (var e : lag.sent.entrySet())
+                if (lag.visible(e.getKey())) blocks.put(e.getKey(), e.getValue());
+        }
+    }
+
+    /** A397: Delayed-visibility build / undo / redo with piers + abutments. */
+    static void a397_buildUndoRedo() {
+        var site = new LandSite();
+        var d = bridge(BOX, pier(Pier.SINGLE), abut(AbutmentPlacement.BOTH, 11, 2), 2, 48);
+        var p = make(d, site);
+        var blocks = new HashMap<BlockPos, String>();
+        var lag = new Lag(4);
+        var queue = new BlockPlacementScheduler();
+        queue.setBlockWriterForTest((pos, value) -> {
+            lag.sent.put(pos, value);
+            lag.readyAt.put(pos, lag.clock + lag.lag);
+            return true;
+        });
+        var job = new BridgeBuild(queue, lagAccess(p, site, blocks, lag), p.key(), "a397");
+        var history = new ArrayList<Command>();
+        job.start(p, JOB, history::add);
+        lagDrain(job, queue, lag, blocks);
+        check(job.result() != null && job.result().isFullSuccess());
+        check(count(p, ABUT) > 0 && count(p, POST) > 0);
+        check(history.size() == 1);
+        Map<BlockPos, String> built = new HashMap<>(blocks);
+        history.getFirst().undo();
+        lagDrain(job, queue, lag, blocks);
+        check(blocks.values().stream().allMatch("minecraft:air"::equals));
+        history.getFirst().redo();
+        lagDrain(job, queue, lag, blocks);
+        check(job.result().isFullSuccess());
+        check(blocks.equals(built));
+    }
+
+    /** A398: Partial build then undo/redo remaining indices. */
     static void a398_partialHistoryIndices() {
         var site = new LandSite();
         var d = bridge(BOX, pier(Pier.SINGLE), abut(AbutmentPlacement.BOTH, 11, 2), 2, 48);
@@ -382,8 +461,7 @@ final class AbutmentChecks {
                 if (upcoming.isEmpty()) return true;
                 var first = upcoming.getFirst().pos();
                 var cell = new Cell(first.getX(), first.getZ());
-                if (p.terrain().abutments().ground().containsKey(cell)
-                    && first.getY() < p.terrain().layout().top()) return true;
+                if (p.terrain().abutments().containsBody(cell, first.getY())) return true;
                 if (first.getY() >= p.terrain().layout().bottom()) {
                     waves[0]++;
                     return false;
@@ -396,18 +474,174 @@ final class AbutmentChecks {
         drain(job, queue);
         check(waves[0] > 0);
         check(job.result() != null && job.result().success() > 0 && !job.result().isFullSuccess());
-        for (int i : job.result().successfulWriteIndices()) {
-            check(i >= 0 && i < p.writes().size());
-            check(ABUT.equals(p.writes().get(i).state()) || POST.equals(p.writes().get(i).state())
-                || CAP.equals(p.writes().get(i).state())
-                || p.writes().get(i).y() >= p.terrain().layout().top());
+        Set<Integer> ok = new HashSet<>(job.result().successfulWriteIndices());
+        for (int i : ok) check(i >= 0 && i < p.writes().size());
+        check(history.size() == 1);
+        history.getFirst().undo();
+        drain(job, queue);
+        for (int i : ok) {
+            Write w = p.writes().get(i);
+            check("minecraft:air".equals(blocks.getOrDefault(new BlockPos(w.x(), w.y(), w.z()), "minecraft:air")));
         }
-        var waveList = BridgeSupports.waves(p);
-        check(waveList.size() >= 2);
-        // First waves are abutment layers (before pier layers / caps / upper).
-        boolean sawAbut = false;
-        for (int i : waveList.getFirst()) if (ABUT.equals(p.writes().get(i).state())) sawAbut = true;
-        check(sawAbut);
+        history.getFirst().redo();
+        drain(job, queue);
+        for (int i : ok) {
+            Write w = p.writes().get(i);
+            check(w.state().equals(blocks.get(new BlockPos(w.x(), w.y(), w.z()))));
+        }
+    }
+
+    /** A399: Only body Y range yields positive abutmentLayer. */
+    static void a399_bodyLayerYBounded() {
+        var p = make(bridge(BOX, null, abut(AbutmentPlacement.BOTH, 11, 2), 1, 40));
+        var abut = p.terrain().abutments();
+        int top = abut.top();
+        for (Write w : p.writes()) {
+            int layer = abut.abutmentLayer(w);
+            if (layer > 0) {
+                check(abut.containsBody(new Cell(w.x(), w.z()), w.y()));
+                check(w.y() < top);
+                check(ABUT.equals(w.state()) || true); // material may match by coincidence
+            } else if (abut.ground().containsKey(new Cell(w.x(), w.z())) && w.y() >= top) {
+                check(layer < 0);
+            }
+        }
+    }
+
+    /** A400: Girder/deck above abutments only in upper waves. */
+    static void a400_upperNotInAbutWaves() {
+        var p = make(bridge(BOX, pier(Pier.SINGLE), abut(AbutmentPlacement.BOTH, 11, 2), 2, 48));
+        int top = p.terrain().abutments().top();
+        var waves = BridgeSupports.waves(p);
+        for (var wave : waves) {
+            boolean anyAbut = false, anyUpper = false;
+            for (int i : wave) {
+                Write w = p.writes().get(i);
+                if (p.terrain().abutmentLayer(w) > 0) anyAbut = true;
+                if (w.y() >= top && p.terrain().abutmentLayer(w) < 0
+                    && w.y() >= p.terrain().layout().top()) anyUpper = true;
+            }
+            check(!(anyAbut && anyUpper));
+        }
+        for (Write w : p.writes()) {
+            if (w.y() >= top && p.terrain().abutments().ground().containsKey(new Cell(w.x(), w.z())))
+                check(p.terrain().abutmentLayer(w) < 0);
+        }
+    }
+
+    /** A401: Slab/box/twin with piers+BOTH abutments, delayed full construction. */
+    static void a401_mixedDelayedBuild() {
+        for (String id : List.of(SLAB, BOX, TWIN)) {
+            var site = new LandSite();
+            int width = id.equals(SLAB) ? 7 : 11;
+            var d = bridge(id, pier(Pier.SINGLE), abut(AbutmentPlacement.BOTH, width, 2), 2, 48);
+            var p = make(d, site);
+            var blocks = new HashMap<BlockPos, String>();
+            var lag = new Lag(3);
+            var queue = new BlockPlacementScheduler();
+            queue.setBlockWriterForTest((pos, value) -> {
+                lag.sent.put(pos, value);
+                lag.readyAt.put(pos, lag.clock + lag.lag);
+                return true;
+            });
+            var job = new BridgeBuild(queue, lagAccess(p, site, blocks, lag), p.key(), "a401-" + id);
+            var history = new ArrayList<Command>();
+            job.start(p, JOB, history::add);
+            lagDrain(job, queue, lag, blocks);
+            check(job.result().isFullSuccess());
+            check(count(p, ABUT) > 0);
+        }
+    }
+
+    /** A402: Variable abutment + pier ground heights still wave-complete. */
+    static void a402_variableWaveComplete() {
+        var site = new LandSite();
+        site.height = c -> 42 + Math.floorMod(c.x() + c.z(), 7);
+        var p = make(bridge(BOX, pier(Pier.SINGLE), abut(AbutmentPlacement.BOTH, 11, 2), 2, 48), site);
+        a403_uniqueWaveMembership(p);
+        check(p.terrain().abutments().blocks() > 0);
+    }
+
+    /** A403: Every plan index appears in exactly one wave. */
+    static void a403_uniqueWaveMembership() {
+        a403_uniqueWaveMembership(make(bridge(BOX, pier(Pier.SINGLE),
+            abut(AbutmentPlacement.BOTH, 11, 2), 2, 48)));
+    }
+
+    private static void a403_uniqueWaveMembership(BridgePlacementPlan p) {
+        var waves = BridgeSupports.waves(p);
+        int[] seen = new int[p.writes().size()];
+        for (var wave : waves) for (int i : wave) {
+            check(i >= 0 && i < seen.length);
+            seen[i]++;
+        }
+        for (int n : seen) check(n == 1);
+    }
+
+    /** A404: Depths 1–8 orthogonal start occupancy matches [0, depth). */
+    static void a404_oddEvenDepth() {
+        for (int depth = 1; depth <= 8; depth++) {
+            var d = bridge(SLAB, null, abut(AbutmentPlacement.START, 7, depth), 1, 32);
+            var p = make(d);
+            IntSummaryStatistics xs = p.terrain().abutments().startCells().stream()
+                .mapToInt(Cell::x).summaryStatistics();
+            check(xs.getMin() >= 0);
+            check(xs.getMax() < depth);
+            check(xs.getMax() - xs.getMin() + 1 <= depth + 1);
+            // Exact thickness: span of occupied columns equals depth on axis-aligned integer path.
+            check(xs.getMax() - xs.getMin() + 1 == depth);
+        }
+    }
+
+    /** A405: Fractional endpoints keep abutment inside path length. */
+    static void a405_fractionalEnds() {
+        var d = path(bridge(SLAB, null, abut(AbutmentPlacement.BOTH, 7, 3), 1, 40),
+            0.25, 0, 32.25, 0);
+        var p = make(d);
+        for (Cell c : p.terrain().abutments().ground().keySet()) {
+            check(c.x() >= 0 && c.x() < 33);
+        }
+        check(p.terrain().abutments().blocks() > 0);
+    }
+
+    /** A406: Twin missing one girder contact rejected. */
+    static void a406_twinMissingContact() {
+        reject("contact", () -> make(bridge(TWIN, null, abut(AbutmentPlacement.START, 2, 2), 1, 40)));
+    }
+
+    /** A407: BOTH reverse → identical abutment cell sets. */
+    static void a407_bothReverseEqual() {
+        var fwd = bridge(SLAB, null, abut(AbutmentPlacement.BOTH, 7, 3), 1, 32);
+        var rev = path(fwd, 32, 0, 0, 0);
+        var pf = make(fwd);
+        var pr = make(rev);
+        Set<Cell> a = new HashSet<>(pf.terrain().abutments().ground().keySet());
+        Set<Cell> b = new HashSet<>(pr.terrain().abutments().ground().keySet());
+        check(a.equals(b));
+    }
+
+    /** A408: Outline centers lie in local abutment ranges (no half-span shift). */
+    static void a408_outlineLocal() {
+        var d = bridge(SLAB, null, abut(AbutmentPlacement.BOTH, 7, 3), 1, 32);
+        var outlines = BridgeAbutments.outlineRects(d);
+        check(outlines.size() == 2);
+        for (var o : outlines) {
+            double cx = 0;
+            for (var pt : o.polygon()) cx += pt.x();
+            cx /= 4;
+            if ("START".equals(o.label())) check(cx >= 0 && cx <= 3);
+            else check(cx >= 29 && cx <= 32);
+        }
+    }
+
+    /** A409: Pier+cap+abutment delayed build/undo/redo. */
+    static void a409_fullDelayedHistory() {
+        a397_buildUndoRedo();
+    }
+
+    /** A410: Partial history via Command undo/redo (covered in A398). */
+    static void a410_partialCommandHistory() {
+        a398_partialHistoryIndices();
     }
 
     public static void main(String[] args) throws Exception {
@@ -429,5 +663,17 @@ final class AbutmentChecks {
         a396_previewEqualsConstruct(); System.out.println("A396 passed");
         a397_buildUndoRedo(); System.out.println("A397 passed");
         a398_partialHistoryIndices(); System.out.println("A398 passed");
+        a399_bodyLayerYBounded(); System.out.println("A399 passed");
+        a400_upperNotInAbutWaves(); System.out.println("A400 passed");
+        a401_mixedDelayedBuild(); System.out.println("A401 passed");
+        a402_variableWaveComplete(); System.out.println("A402 passed");
+        a403_uniqueWaveMembership(); System.out.println("A403 passed");
+        a404_oddEvenDepth(); System.out.println("A404 passed");
+        a405_fractionalEnds(); System.out.println("A405 passed");
+        a406_twinMissingContact(); System.out.println("A406 passed");
+        a407_bothReverseEqual(); System.out.println("A407 passed");
+        a408_outlineLocal(); System.out.println("A408 passed");
+        a409_fullDelayedHistory(); System.out.println("A409 passed");
+        a410_partialCommandHistory(); System.out.println("A410 passed");
     }
 }

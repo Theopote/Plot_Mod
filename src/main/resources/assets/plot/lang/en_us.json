@@ -45,6 +45,8 @@
   "plugin.bridge.abutments": "Abutments",
   "plugin.bridge.abutment_placement": "Placement",
   "plugin.bridge.abutment_type": "Abutment type",
+  "plugin.bridge.section_midspan": "Mid-span",
+  "plugin.bridge.section_bridgehead": "Bridge head",
   "plugin.bridge.abutment_width": "Abutment width",
   "plugin.bridge.abutment_depth": "Abutment depth along bridge",
   "plugin.bridge.abutment_height_auto": "Height follows terrain under each column. Dry land only.",

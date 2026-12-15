@@ -21,4 +21,16 @@ final class AbutmentDesignerTest {
     @Test void a396_previewEqualsConstruct() { AbutmentChecks.a396_previewEqualsConstruct(); }
     @Test void a397_buildUndoRedo() { AbutmentChecks.a397_buildUndoRedo(); }
     @Test void a398_partialHistoryIndices() { AbutmentChecks.a398_partialHistoryIndices(); }
+    @Test void a399_bodyLayerYBounded() { AbutmentChecks.a399_bodyLayerYBounded(); }
+    @Test void a400_upperNotInAbutWaves() { AbutmentChecks.a400_upperNotInAbutWaves(); }
+    @Test void a401_mixedDelayedBuild() { AbutmentChecks.a401_mixedDelayedBuild(); }
+    @Test void a402_variableWaveComplete() { AbutmentChecks.a402_variableWaveComplete(); }
+    @Test void a403_uniqueWaveMembership() { AbutmentChecks.a403_uniqueWaveMembership(); }
+    @Test void a404_oddEvenDepth() { AbutmentChecks.a404_oddEvenDepth(); }
+    @Test void a405_fractionalEnds() { AbutmentChecks.a405_fractionalEnds(); }
+    @Test void a406_twinMissingContact() { AbutmentChecks.a406_twinMissingContact(); }
+    @Test void a407_bothReverseEqual() { AbutmentChecks.a407_bothReverseEqual(); }
+    @Test void a408_outlineLocal() { AbutmentChecks.a408_outlineLocal(); }
+    @Test void a409_fullDelayedHistory() { AbutmentChecks.a409_fullDelayedHistory(); }
+    @Test void a410_partialCommandHistory() { AbutmentChecks.a410_partialCommandHistory(); }
 }

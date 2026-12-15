@@ -134,26 +134,14 @@ final class BridgeRuntime {
             }
         }
         if (BridgeAbutments.active(d)) {
-            var abut = section.abutment();
-            double length = d.alignment().length();
-            double dx = outline[1].x()-outline[0].x(), dz = outline[1].z()-outline[0].z();
-            double x = (outline[0].x()+outline[3].x())/2, z = (outline[0].z()+outline[3].z())/2;
-            boolean both = abut.placement() == AbutmentPlacement.BOTH;
-            boolean start = both || abut.placement() == AbutmentPlacement.START;
-            boolean end = both || abut.placement() == AbutmentPlacement.END;
-            double inset = Math.min(0.5, abut.depth() / (2.0 * Math.max(1, length)));
-            for (int endIdx = 0; endIdx < 2; endIdx++) {
-                if (endIdx == 0 && !start) continue;
-                if (endIdx == 1 && !end) continue;
-                double t = endIdx == 0 ? inset : 1 - inset;
-                double cx = x + dx * (t - 0.5), cz = z + dz * (t - 0.5);
-                var box = new SlabPlanner.Point[4];
-                for (int j = 0; j < 4; j++) {
-                    double s = (j == 0 || j == 3 ? -.5 : .5) * abut.depth() / length;
-                    double u = (j < 2 ? .5 : -.5) * abut.width() / length;
-                    box[j] = new SlabPlanner.Point(cx + dx * s - dz * u, cz + dz * s + dx * u);
-                }
-                contour.accept(box, 0xff987653);
+            for (var outlineAbut : BridgeAbutments.outlineRects(d)) {
+                contour.accept(outlineAbut.polygon(), 0xff987653);
+                double cx = 0, cz = 0;
+                for (var p : outlineAbut.polygon()) { cx += p.x(); cz += p.z(); }
+                cx /= 4; cz /= 4;
+                var screen = camera.worldToScreen(projection.toCanvas(new Vec2d(cx, cz)));
+                draw.addCircleFilled((float) screen.x, (float) screen.y, 4, 0xff987653);
+                draw.addText((float) screen.x + 4, (float) screen.y + 4, 0xff987653, outlineAbut.label());
             }
         }
         Alignment line = d.alignment();
@@ -261,9 +249,8 @@ final class BridgeRuntime {
                     var first = upcoming.getFirst().pos();
                     int y = first.getY();
                     var cell = new BridgeSupports.Cell(first.getX(), first.getZ());
-                    // Abutment columns (incl. Y overlapping the cap band) build before pier/cap gates.
-                    if (snapshot.abutments() != null && !snapshot.abutments().isEmpty()
-                        && snapshot.abutments().ground().containsKey(cell) && y < snapshot.layout().top())
+                    // Abutment body cells build before pier/cap gates (Y-bounded, not full column).
+                    if (snapshot.abutments() != null && snapshot.abutments().containsBody(cell, y))
                         return true;
                     if (y < snapshot.layout().bottom()) return true;
                     try {
