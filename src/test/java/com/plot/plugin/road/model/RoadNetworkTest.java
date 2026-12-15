@@ -188,6 +188,7 @@ class RoadNetworkTest {
     void jsonLoadReconcilesRoadSegmentLinks() {
         String json = """
             {
+              "schemaVersion": 4,
               "nodes": [
                 {"id":"n1","position":{"x":0,"y":0},"connectedEdgeIds":[]},
                 {"id":"n2","position":{"x":10,"y":0},"connectedEdgeIds":[]}
@@ -266,6 +267,7 @@ class RoadNetworkTest {
         Path file = tempDir.resolve("empty-document.json");
         Files.writeString(file, """
             {
+              "schemaVersion": 4,
               "nodes": [],
               "edges": [],
               "roads": []
@@ -935,6 +937,7 @@ class RoadNetworkTest {
         // 节点 connectedEdgeIds 故意缺失，应从边 start/end 重建
         String json = """
             {
+              "schemaVersion": 4,
               "nodes": [
                 {"id": "n1", "position": {"x": 0, "y": 0}, "connectedEdgeIds": []},
                 {"id": "n2", "position": {"x": 10, "y": 0}, "connectedEdgeIds": []}
@@ -971,6 +974,7 @@ class RoadNetworkTest {
     void fromJsonRejectsRoadMissingCrossSection() {
         String json = """
             {
+              "schemaVersion": 4,
               "nodes": [
                 {"id": "n1", "position": {"x": 0, "y": 0}},
                 {"id": "n2", "position": {"x": 10, "y": 0}}

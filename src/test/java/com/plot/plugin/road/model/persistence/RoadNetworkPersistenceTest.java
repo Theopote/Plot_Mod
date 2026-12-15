@@ -63,7 +63,7 @@ class RoadNetworkPersistenceTest {
     }
 
     @Test
-    void legacyJsonWithoutSchemaVersionLoads() throws Exception {
+    void rejectsMissingSchemaVersion() throws Exception {
         String legacy = """
             {
               "nodes": [],
@@ -71,13 +71,13 @@ class RoadNetworkPersistenceTest {
               "roads": []
             }
             """;
-        RoadNetwork loaded = RoadNetworkPersistence.deserialize(legacy);
-        assertTrue(loaded.getEdges().isEmpty());
-        assertTrue(loaded.validateInvariants().isValid());
+        org.junit.jupiter.api.Assertions.assertThrows(
+            com.plot.plugin.road.model.RoadNetworkFormatException.class,
+            () -> RoadNetworkPersistence.deserialize(legacy));
     }
 
     @Test
-    void legacyPreV2EditedGeometrySignatureHealsOnLoadWhileTamperedV2StaysInvalid() throws Exception {
+    void onlyCurrentMatchingGeometrySignatureIsTrusted() throws Exception {
         RoadNetwork network = sampleNetwork();
         Road road = network.getRoads().values().iterator().next();
         road.setVerticalMode(com.plot.plugin.road.vertical.RoadVerticalMode.FIT_TERRAIN);
@@ -94,14 +94,14 @@ class RoadNetworkPersistenceTest {
         assertTrue(com.plot.plugin.road.vertical.ResolvedProfileAuthority.hasValidEditedProfile(
             restoredV2, restoredV2Road));
 
-        // 2) Pre-v2 JSON (no editedGeometrySignatureVersion, old JVM Enum.hashCode() offset) heals on load
+        // 2) Unversioned signatures must never be auto-confirmed on load
         String legacyPreV2Json = v2Json
             .replaceAll("\"editedGeometrySignature\":\\s*-?\\d+", "\"editedGeometrySignature\": 123456789")
             .replaceAll(",?\\s*\"editedGeometrySignatureVersion\":\\s*2", "");
-        RoadNetwork healedLegacy = RoadNetworkPersistence.deserialize(legacyPreV2Json);
-        Road healedRoad = healedLegacy.getRoad(road.getId());
-        assertTrue(com.plot.plugin.road.vertical.ResolvedProfileAuthority.hasValidEditedProfile(
-            healedLegacy, healedRoad));
+        RoadNetwork unsignedNetwork = RoadNetworkPersistence.deserialize(legacyPreV2Json);
+        Road unsignedRoad = unsignedNetwork.getRoad(road.getId());
+        org.junit.jupiter.api.Assertions.assertFalse(com.plot.plugin.road.vertical.ResolvedProfileAuthority.hasValidEditedProfile(
+            unsignedNetwork, unsignedRoad));
 
         // 3) Post-v2 JSON with mismatched signature must NOT silently heal
         String tamperedV2Json = v2Json

@@ -1,6 +1,9 @@
 package com.plot.plugin.road.ui.editor;
 
 import com.plot.plugin.config.RoadSystemConfig;
+import com.plot.plugin.road.lamp.RoadLampPlacement;
+import com.plot.plugin.road.lamp.RoadLampPresets;
+import com.plot.plugin.road.lamp.RoadLampPlanner;
 import com.plot.plugin.road.model.section.BridgePierStyle;
 import com.plot.plugin.road.model.section.CenterLineStyle;
 import com.plot.plugin.road.model.section.CrossSectionDraft;
@@ -14,6 +17,36 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CrossSectionSegmentPreviewTest {
+
+    @Test
+    void designedLampsRespectSidePhaseAndDisabledState() {
+        var config = previewConfig("lamp-side");
+        config.setIncludeSidewalk(true);
+        config.setSidewalkWidth(3);
+        config.setStreetlightSpacing(8);
+        var section = CrossSectionDraft.fromConfig(config).toCrossSection();
+        var style = RoadLampPresets.ALL.getFirst().style();
+        var furniture = section.getStreetFurniture();
+        for (var mode : RoadLampPlacement.Sides.values()) {
+            var placement = new RoadLampPlacement(style, mode, 9, 1, 0, true, false);
+            furniture.setRoadLampPlacement(placement);
+            var draft = CrossSectionDraft.fromCrossSection(section, config);
+            var resolved = draft.toCrossSection().resolve(config);
+            assertEquals(placement, resolved.roadLampPlacement);
+            var scene = CrossSectionSegmentPreview.buildSurfaceSegment(resolved, 24);
+            for (int side : new int[]{1, -1}) {
+                int x = RoadLampPlanner.lateralOffset(resolved, side, 1);
+                int z = side == -1 ? RoadLampPlanner.nearestStationSample(placement.rightSidePhase()) : 0;
+                boolean expected = mode == RoadLampPlacement.Sides.BOTH || mode == RoadLampPlacement.Sides.STAGGERED
+                    || mode == (side == 1 ? RoadLampPlacement.Sides.LEFT : RoadLampPlacement.Sides.RIGHT);
+                assertEquals(expected, scene.stream().anyMatch(v -> v.position().getX() == x
+                    && v.position().getY() == 1 && v.position().getZ() == z), mode.name());
+            }
+        }
+        furniture.setRoadLampPlacement(new RoadLampPlacement(style, RoadLampPlacement.Sides.BOTH, 9, 1, 0, false, false));
+        var disabled = CrossSectionSegmentPreview.buildSurfaceSegment(section.resolve(config), 24);
+        assertFalse(disabled.stream().anyMatch(v -> v.position().getY() >= 2));
+    }
 
     @Test
     void buildSurfaceSegmentUsesLongRoadAndLampStubs() {

@@ -36,4 +36,21 @@ class VerticalAlignmentProfileOverlayDraftTest {
         assertEquals(60.0, overlay.elevations().getFirst(), 1e-6);
         assertEquals(68.0, overlay.elevations().getLast(), 1e-6);
     }
+
+    @Test
+    void partialProfileUsesNearestEndpointAndKeepsShortGradeBreaks() {
+        var network = new RoadNetwork();
+        var road = network.createRoad("partial");
+        var a = network.createNode(new Vec2d(0, 0));
+        var b = network.createNode(new Vec2d(800, 0));
+        network.createEdge(a.getId(), b.getId(), List.of(a.getPosition(), b.getPosition()), road.getId());
+        var draft = new RoadVerticalAlignment(List.of(
+            PointOfVerticalIntersection.of(10, 60), PointOfVerticalIntersection.of(21, 65),
+            PointOfVerticalIntersection.of(22, 61), PointOfVerticalIntersection.of(790, 80)));
+        var overlay = VerticalAlignmentProfileOverlay.forAlignment(network, road, draft).orElseThrow();
+        assertEquals(60, overlay.elevations().getFirst());
+        assertEquals(80, overlay.elevations().getLast());
+        assertEquals(65, overlay.elevations().get(overlay.stations().indexOf(21.0)));
+        assertEquals(61, overlay.elevations().get(overlay.stations().indexOf(22.0)));
+    }
 }

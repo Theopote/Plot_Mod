@@ -1058,6 +1058,9 @@ public final class RoadIncrementalGenerationCache {
         h.mixString(road.getId());
         h.mixInt(road.getTopologyMode() != null ? road.getTopologyMode().ordinal() : -1);
         h.mixJson(road.getLoopSeam());
+        h.mixString(road.getDesignEntryNodeId());
+        h.mixString(road.getDesignEntryEdgeId());
+        h.mixInt(road.getEditedGeometrySignature());
         h.mixString(road.getStyleId());
         h.mixString(road.getThemeId());
         h.mixInt(road.getMaxSlope() != null ? Float.floatToIntBits(road.getMaxSlope()) : Integer.MIN_VALUE);
@@ -1085,7 +1088,7 @@ public final class RoadIncrementalGenerationCache {
 
         RoadVerticalAlignment va = road.getVerticalAlignment();
         if (va != null) {
-            h.mixInt(va.getPvis().size());
+            h.mixInt(va.pviCount());
             for (PointOfVerticalIntersection pvi : va.getPvis()) {
                 h.mixDouble(pvi.getStation());
                 h.mixDouble(pvi.getElevation());

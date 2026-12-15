@@ -21,6 +21,7 @@ public record RoadCrossing(
         Double cornerRadius) {
 
     public RoadCrossing {
+        cornerRadius = com.plot.plugin.road.model.RoadNode.clampCornerRadius(cornerRadius);
         if (position != null) {
             position = position.copy();
         }

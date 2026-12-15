@@ -6,7 +6,6 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonSyntaxException;
 import com.google.gson.JsonParser;
 import com.plot.api.geometry.Vec2d;
 import com.plot.core.material.MaterialMix;
@@ -437,14 +436,14 @@ public class RoadNetwork {
 
         String oldRoadId = edge.getRoadId();
         boolean alreadyOnTarget = newRoadId.equals(oldRoadId)
-            && newRoad.getOrderedSegmentIds().contains(edgeId);
+            && newRoad.containsSegment(edgeId);
         // Always scrub other roads' stale membership; only skip sync on the target when
         // the edge is already correctly listed there (load/reconcile must not rewrite order).
         for (Road road : roads.values()) {
             if (road == null || road.getId() == null || road.getId().equals(newRoadId)) {
                 continue;
             }
-            if (road.getOrderedSegmentIds().contains(edgeId)
+            if (road.containsSegment(edgeId)
                     || (oldRoadId != null && oldRoadId.equals(road.getId()))) {
                 road.removeSegment(edgeId);
                 RoadTopologyInvariantValidator.syncStorageOrderIfMaintainable(this, road);
@@ -469,7 +468,7 @@ public class RoadNetwork {
             return false;
         }
         for (Road road : roads.values()) {
-            if (road != null && road.getOrderedSegmentIds().contains(edgeId)) {
+            if (road != null && road.containsSegment(edgeId)) {
                 road.removeSegment(edgeId);
                 RoadTopologyInvariantValidator.syncStorageOrderIfMaintainable(this, road);
             }
@@ -483,7 +482,7 @@ public class RoadNetwork {
      */
     public void reconcileRoadSegmentLinks() {
         for (Road road : roads.values()) {
-            for (String segmentId : List.copyOf(road.getOrderedSegmentIds())) {
+            for (String segmentId : road.getOrderedSegmentIds()) {
                 if (!edges.containsKey(segmentId)) {
                     road.removeSegment(segmentId);
                     continue;
@@ -496,22 +495,21 @@ public class RoadNetwork {
                 }
             }
         }
+        // Stale claims are gone. Restore missing memberships once per owner.
+        Set<Road> repaired = new LinkedHashSet<>();
         for (RoadEdge edge : edges.values()) {
             String roadId = edge.getRoadId();
-            if (roadId == null || roadId.isBlank()) {
-                // Ensure no road still lists this unowned edge.
-                for (Road road : roads.values()) {
-                    if (road.getOrderedSegmentIds().contains(edge.getId())) {
-                        road.removeSegment(edge.getId());
-                    }
-                }
-                continue;
-            }
-            if (!roads.containsKey(roadId)) {
+            if (roadId == null || roadId.isBlank()) continue;
+            Road owner = roads.get(roadId);
+            if (owner == null) {
                 edge.setRoadId(null);
-                continue;
+            } else if (!owner.containsSegment(edge.getId())) {
+                owner.addSegment(edge.getId());
+                repaired.add(owner);
             }
-            assignEdgeToRoad(edge.getId(), roadId);
+        }
+        for (Road owner : repaired) {
+            RoadTopologyInvariantValidator.syncStorageOrderIfMaintainable(this, owner);
         }
     }
 
@@ -1477,6 +1475,12 @@ public class RoadNetwork {
                     PlotI18n.error("error.plot.road.network.invalid_json"));
             }
             root = element.getAsJsonObject();
+            for (String key : List.of("nodes", "edges", "roads")) {
+                if (!root.has(key) || !root.get(key).isJsonArray()) {
+                    throw new RoadNetworkFormatException(
+                        RoadNetworkFormatException.Reason.VALIDATION_FAILED, "Missing road network array: " + key);
+                }
+            }
         } catch (RuntimeException e) {
             throw new RoadNetworkFormatException(
                 RoadNetworkFormatException.Reason.INVALID_JSON,
@@ -1487,7 +1491,7 @@ public class RoadNetwork {
         final NetworkData data;
         try {
             data = GSON.fromJson(root, NetworkData.class);
-        } catch (JsonSyntaxException e) {
+        } catch (RuntimeException e) {
             throw new RoadNetworkFormatException(
                 RoadNetworkFormatException.Reason.INVALID_JSON,
                 PlotI18n.error("error.plot.road.network.invalid_json"),
@@ -1501,7 +1505,8 @@ public class RoadNetwork {
         }
         try {
             validateNetworkData(data);
-            return migrateNetworkData(data).toNetwork();
+            applyCurrentSchemaDefaults(data);
+            return data.toNetwork();
         } catch (RuntimeException e) {
             throw new RoadNetworkFormatException(
                 RoadNetworkFormatException.Reason.VALIDATION_FAILED,
@@ -1509,23 +1514,6 @@ public class RoadNetwork {
         }
     }
 
-    private static NetworkData migrateNetworkData(NetworkData data) throws RoadNetworkFormatException {
-        int version = data.schemaVersion;
-        if (version <= 0) {
-            data.schemaVersion = CURRENT_SCHEMA_VERSION;
-        } else if (version != CURRENT_SCHEMA_VERSION) {
-            throw new RoadNetworkFormatException(
-                RoadNetworkFormatException.Reason.UNSUPPORTED_FORMAT_VERSION,
-                PlotI18n.error(
-                    "error.plot.road.network.unsupported_format_version",
-                    version,
-                    CURRENT_SCHEMA_VERSION));
-        }
-        applyCurrentSchemaDefaults(data);
-        return data;
-    }
-
-    /** 填充当前 schema 下可省略字段的默认值（非旧版迁移）。 */
     private static void applyCurrentSchemaDefaults(NetworkData data) {
         if (data.elevationMode == null || data.elevationMode.isBlank()) {
             data.elevationMode = NetworkElevationMode.PER_ROAD.name();
@@ -1569,6 +1557,16 @@ public class RoadNetwork {
         }
     }
 
+    private static boolean validStation(double station) {
+        return Double.isFinite(station) && station >= 0;
+    }
+
+    private static void requirePoint(Vec2dData point, String id) {
+        if (point == null || !Double.isFinite(point.x) || !Double.isFinite(point.y)) {
+            throw new IllegalArgumentException("Invalid coordinates for " + id);
+        }
+    }
+
     private static <T> java.util.Set<String> checkedIds(
             List<T> records, java.util.function.Function<T, String> idOf) {
         java.util.Set<String> ids = new java.util.HashSet<>();
@@ -1582,6 +1580,12 @@ public class RoadNetwork {
     }
 
     private static void validateNetworkData(NetworkData data) throws RoadNetworkFormatException {
+        if (data.schemaVersion != CURRENT_SCHEMA_VERSION) {
+            throw new RoadNetworkFormatException(
+                RoadNetworkFormatException.Reason.UNSUPPORTED_FORMAT_VERSION,
+                PlotI18n.error("error.plot.road.network.unsupported_format_version",
+                    data.schemaVersion, CURRENT_SCHEMA_VERSION));
+        }
         if (data.nodes == null || data.edges == null || data.roads == null) {
             throw new RoadNetworkFormatException(
                 RoadNetworkFormatException.Reason.VALIDATION_FAILED,
@@ -1589,10 +1593,39 @@ public class RoadNetwork {
         }
         var nodes = checkedIds(data.nodes, node -> node.id);
         checkedIds(data.edges, edge -> edge.id);
-        checkedIds(data.roads, road -> road.id);
-        if (data.crossings != null) checkedIds(data.crossings, crossing -> crossing.id);
-        if (data.stackCrossings != null) checkedIds(data.stackCrossings, crossing -> crossing.id);
+        var roads = checkedIds(data.roads, road -> road.id);
+        for (NodeData node : data.nodes) {
+            requirePoint(node.position, node.id);
+        }
+        if (data.crossings != null) {
+            checkedIds(data.crossings, crossing -> crossing.id);
+            for (CrossingData crossing : data.crossings) {
+                requirePoint(crossing.position, crossing.id);
+                if (!roads.contains(crossing.roadAId) || !roads.contains(crossing.roadBId)
+                        || crossing.roadAId.equals(crossing.roadBId)
+                        || !validStation(crossing.stationA) || !validStation(crossing.stationB)) {
+                    throw new IllegalArgumentException("Invalid crossing " + crossing.id);
+                }
+            }
+        }
+        if (data.stackCrossings != null) {
+            checkedIds(data.stackCrossings, crossing -> crossing.id);
+            for (StackCrossingData crossing : data.stackCrossings) {
+                requirePoint(crossing.position, crossing.id);
+                if (!roads.contains(crossing.roadId) || !validStation(crossing.stationA)
+                        || !validStation(crossing.stationB) || crossing.stationA == crossing.stationB) {
+                    throw new IllegalArgumentException("Invalid self-crossing " + crossing.id);
+                }
+            }
+        }
         for (EdgeData edge : data.edges) {
+            if (edge.roadId != null && !edge.roadId.isBlank() && !roads.contains(edge.roadId)) {
+                throw new IllegalArgumentException("Unknown road for edge " + edge.id);
+            }
+            if (edge.centerlinePoints == null || edge.centerlinePoints.size() < 2) {
+                throw new IllegalArgumentException("Missing centerline for edge " + edge.id);
+            }
+            for (Vec2dData point : edge.centerlinePoints) requirePoint(point, edge.id);
             if (!nodes.contains(edge.startNodeId) || !nodes.contains(edge.endNodeId)) {
                 throw new IllegalArgumentException("Missing endpoint for edge " + edge.id);
             }
@@ -1727,8 +1760,8 @@ public class RoadNetwork {
     }
 
     static class Vec2dData {
-        double x;
-        double y;
+        double x = Double.NaN;
+        double y = Double.NaN;
 
         Vec2dData() {
         }
@@ -2073,9 +2106,9 @@ public class RoadNetwork {
     static class CrossingData {
         String id;
         String roadAId;
-        double stationA;
+        double stationA = Double.NaN;
         String roadBId;
-        double stationB;
+        double stationB = Double.NaN;
         Vec2dData position;
         String type;
         String elevatedRoadId;
@@ -2088,8 +2121,8 @@ public class RoadNetwork {
         String id;
         String roadId;
         Vec2dData position;
-        double stationA;
-        double stationB;
+        double stationA = Double.NaN;
+        double stationB = Double.NaN;
         String type;
         Double lowerStation;
         Double upperStation;
@@ -2098,7 +2131,7 @@ public class RoadNetwork {
     }
 
     static class NetworkData {
-        int schemaVersion = CURRENT_SCHEMA_VERSION;
+        int schemaVersion;
         String elevationMode;
         Integer uniformElevationY;
         List<NodeData> nodes = new ArrayList<>();
@@ -2330,7 +2363,7 @@ public class RoadNetwork {
                         roadData.verticalMode));
                     road.setProfileSource(com.plot.plugin.road.vertical.ProfileSource.fromStored(
                         roadData.profileSource));
-                    if (roadData.editedGeometrySignature != null) {
+                    if (roadData.editedGeometrySignature != null && Integer.valueOf(2).equals(roadData.editedGeometrySignatureVersion)) {
                         road.setEditedGeometrySignature(roadData.editedGeometrySignature);
                     }
                     if (roadData.terrainStyle != null && !roadData.terrainStyle.isBlank()) {
@@ -2375,8 +2408,8 @@ public class RoadNetwork {
                     }
                 }
 
-                String roadId = edgeData.roadId != null ? edgeData.roadId : edgeData.sourceRoadId;
-                String adoptGroupId = edgeData.roadId != null ? edgeData.sourceRoadId : null;
+                String roadId = edgeData.roadId;
+                String adoptGroupId = edgeData.sourceRoadId;
                 RoadEdge edge = new RoadEdge(
                     edgeData.id,
                     edgeData.startNodeId,
@@ -2389,13 +2422,6 @@ public class RoadNetwork {
                 network.edges.put(edge.getId(), edge);
                 // Do not assignEdgeToRoad here: syncStorageOrder→ensureBound on a partial edge
                 // set rewrites persisted segment order (ConcurrentHashMap-sensitive on Linux CI).
-                // Membership comes from roadData.segmentIds; orphans are fixed in reconcile.
-                if (roadId != null && !roadId.isBlank()) {
-                    Road road = network.roads.get(roadId);
-                    if (road != null && !road.getOrderedSegmentIds().contains(edge.getId())) {
-                        road.addSegment(edge.getId());
-                    }
-                }
             }
 
             if (crossings != null) {
@@ -2454,30 +2480,10 @@ public class RoadNetwork {
                 }
             }
             network.reconcileRoadSegmentLinks();
-            if (hasRoadData) {
-                for (RoadData roadData : roads) {
-                    if (roadData == null || roadData.id == null
-                            || roadData.editedGeometrySignature == null
-                            || roadData.editedGeometrySignature == 0
-                            || (roadData.editedGeometrySignatureVersion != null
-                                && roadData.editedGeometrySignatureVersion >= 2)) {
-                        continue;
-                    }
-                    Road road = network.roads.get(roadData.id);
-                    if (road != null
-                            && road.getEffectiveProfileSource()
-                                == com.plot.plugin.road.vertical.ProfileSource.EDITED) {
-                        int prevSig = road.getEditedGeometrySignature();
-                        road.setEditedGeometrySignature(
-                            com.plot.plugin.road.vertical.EditedProfileGeometry.signature(network, road));
-                        if (!com.plot.plugin.road.vertical.ResolvedProfileAuthority
-                                .hasValidEditedProfile(network, road)) {
-                            road.setEditedGeometrySignature(prevSig);
-                        }
-                    }
-                }
+            var validation = network.validateInvariants();
+            if (!validation.isValid()) {
+                throw new IllegalArgumentException("Invalid road network: " + validation.violations());
             }
-            network.assertInvariants();
             return network;
         }
 

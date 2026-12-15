@@ -50,17 +50,7 @@ public final class RoadProfileConstraintSynchronizer {
         }
         List<Link> links = collectLinks(network, config, source, before);
         // Include the whole connected set of roads, without touching unrelated road networks.
-        Set<String> connected = new HashSet<>(Set.of(source.getId()));
-        boolean expanded;
-        do {
-            expanded = false;
-            for (Link link : links) {
-                if (connected.contains(link.a.roadId) || connected.contains(link.b.roadId)) {
-                    expanded |= connected.add(link.a.roadId);
-                    expanded |= connected.add(link.b.roadId);
-                }
-            }
-        } while (expanded);
+        Set<String> connected = connectedRoads(links, Set.of(source.getId()));
         links.removeIf(link -> !connected.contains(link.a.roadId));
         Map<Point, Point> parents = new LinkedHashMap<>();
         for (Link link : links) {
@@ -71,6 +61,20 @@ public final class RoadProfileConstraintSynchronizer {
             if (!link.separated) parents.put(root(parents, link.b), root(parents, link.a));
         }
         Set<String> unresolved = new LinkedHashSet<>();
+        // All stations on a strict flat road must share one elevation before solving locks.
+        Map<String, Point> flatPlanes = new LinkedHashMap<>();
+        Set<String> steppedRoads = new HashSet<>();
+        for (Link link : links) {
+            if (link.separated && link.a.roadId.equals(link.b.roadId)) steppedRoads.add(link.a.roadId);
+        }
+        for (Point point : parents.keySet()) {
+            Road road = network.getRoad(point.roadId);
+            if (road == null || road.getVerticalMode() != RoadVerticalMode.FLAT
+                    || FlatVerticalIntentSupport.hasLocalJunctionBends(road)
+                    || steppedRoads.contains(point.roadId)) continue;
+            Point first = flatPlanes.putIfAbsent(point.roadId, point);
+            if (first != null) parents.put(root(parents, point), root(parents, first));
+        }
         Map<Point, Group> groups = new LinkedHashMap<>();
         for (Point point : parents.keySet()) {
             Road road = network.getRoad(point.roadId);
@@ -152,22 +156,25 @@ public final class RoadProfileConstraintSynchronizer {
         // An infeasible cycle or missing sampled profile must not partially rewrite its neighbours.
         if (!unresolved.isEmpty()) return new Result(Set.of(), unresolved);
         Set<String> changedRoads = new LinkedHashSet<>();
-        Map<String, Double> flatRoadElevations = new LinkedHashMap<>();
-        Map<String, Double> flatRoadPriorities = new LinkedHashMap<>();
+        // Do not silently replace local overrides or a self-overpass with a single plane.
         for (Point point : parents.keySet()) {
-            accumulateFlatRoadElevation(
-                network, point, groups, parents, source, flatRoadElevations, flatRoadPriorities);
-        }
-        for (Map.Entry<String, Double> entry : flatRoadElevations.entrySet()) {
-            Road flatRoad = network.getRoad(entry.getKey());
-            if (flatRoad == null) {
-                continue;
+            Road road = network.getRoad(point.roadId);
+            if (road.getVerticalMode() != RoadVerticalMode.FLAT || flatPlanes.containsKey(point.roadId)) continue;
+            double target = groups.get(root(parents, point)).elevation;
+            double actual = VerticalAlignmentGeometry.elevationAt(road.getVerticalAlignment(), point.station).orElseThrow();
+            if (Math.abs(target - actual) > EPSILON) {
+                unresolved.add("local-flat-profile:" + point.roadId + ":" + point.station);
             }
-            FlatVerticalIntentSupport.setWholeRoadElevation(
-                network,
-                flatRoad,
-                entry.getValue(),
-                effectiveMaxGrade(flatRoad, config));
+        }
+        if (!unresolved.isEmpty()) return new Result(Set.of(), unresolved);
+        for (var entry : flatPlanes.entrySet()) {
+            Road road = network.getRoad(entry.getKey());
+            double elevation = groups.get(root(parents, entry.getValue())).elevation;
+            var intent = road.getFlatVerticalIntent();
+            if (intent != null && Math.abs(intent.getBaseElevation() - elevation) <= EPSILON
+                    && road.getVerticalAlignment().getPvis().stream()
+                        .allMatch(p -> Math.abs(p.getElevation() - elevation) <= EPSILON)) continue;
+            FlatVerticalIntentSupport.setWholeRoadElevation(network, road, elevation, effectiveMaxGrade(road, config));
             changedRoads.add(entry.getKey());
         }
         Map<String, Map<Double, Double>> targets = new LinkedHashMap<>();
@@ -209,31 +216,6 @@ public final class RoadProfileConstraintSynchronizer {
     }
 
     /** 水平道路在约束求解后保持单一基准高程，不再写入 per-junction override。 */
-    private static void accumulateFlatRoadElevation(
-            RoadNetwork network,
-            Point point,
-            Map<Point, Group> groups,
-            Map<Point, Point> parents,
-            Road source,
-            Map<String, Double> elevations,
-            Map<String, Double> priorities) {
-        Road road = network.getRoad(point.roadId);
-        if (road == null || road.getVerticalMode() != RoadVerticalMode.FLAT) {
-            return;
-        }
-        Group group = groups.get(root(parents, point));
-        if (group == null || !Double.isFinite(group.elevation)) {
-            return;
-        }
-        double priority = source.getId().equals(point.roadId) ? (group.pinned ? 3.0 : 2.0) : 1.0;
-        Double existing = priorities.get(point.roadId);
-        if (existing == null || priority > existing) {
-            elevations.put(point.roadId, group.elevation);
-            priorities.put(point.roadId, priority);
-        }
-    }
-
-    /** Materialize tangent crossing anchors for editor handles without changing the curve. */
     public static Set<String> seedCrossingAnchors(RoadNetwork network, RoadSystemConfig config) {
         Set<String> changed = new LinkedHashSet<>();
         for (var link : collectLinks(network, config)) {
@@ -413,11 +395,12 @@ public final class RoadProfileConstraintSynchronizer {
         }
         var updated = VerticalProfileControlPoints.withAnchoredElevations(new RoadVerticalAlignment(points), anchors);
         var previous = road.getVerticalAlignment().getPvis();
-        boolean changed = previous.size() != updated.pviCount();
+        var nextPoints = updated.getPvis();
+        boolean changed = previous.size() != nextPoints.size();
         if (!changed) {
             for (int i = 0; i < previous.size(); i++) {
                 var a = previous.get(i);
-                var b = updated.getPvis().get(i);
+                var b = nextPoints.get(i);
                 changed |= Math.abs(a.getElevation() - b.getElevation()) > EPSILON
                     || !Objects.equals(a.getCurveLength(), b.getCurveLength()) || a.getConstraint() != b.getConstraint();
             }
@@ -428,27 +411,34 @@ public final class RoadProfileConstraintSynchronizer {
 
     private static Point root(Map<Point, Point> parents, Point point) {
         Point parent = parents.get(point);
-        if (!parent.equals(point)) {
-            parent = root(parents, parent);
-            parents.put(point, parent);
+        while (!parent.equals(point)) {
+            Point next = parents.get(parent);
+            parents.put(point, next);
+            point = parent;
+            parent = next;
         }
-        return parent;
+        return point;
     }
 
-    /** Validate the final connected design without changing any user's control points. */
-    public static Set<String> validate(RoadNetwork network, Set<String> roadIds, RoadSystemConfig config) {
-        Set<String> connected = new HashSet<>(roadIds);
-        List<Link> links = collectLinks(network, config);
-        boolean changed;
-        do {
-            changed = false;
-            for (Link link : links) {
-                if (connected.contains(link.a.roadId) || connected.contains(link.b.roadId)) {
-                    changed |= connected.add(link.a.roadId);
-                    changed |= connected.add(link.b.roadId);
-                }
+    private static Set<String> connectedRoads(List<Link> links, Set<String> seeds) {
+        Map<String, List<String>> adjacent = new HashMap<>();
+        for (Link link : links) {
+            adjacent.computeIfAbsent(link.a.roadId, ignored -> new ArrayList<>()).add(link.b.roadId);
+            adjacent.computeIfAbsent(link.b.roadId, ignored -> new ArrayList<>()).add(link.a.roadId);
+        }
+        Set<String> connected = new HashSet<>(seeds);
+        var pending = new ArrayDeque<>(seeds);
+        while (!pending.isEmpty()) {
+            for (String id : adjacent.getOrDefault(pending.removeFirst(), List.of())) {
+                if (connected.add(id)) pending.addLast(id);
             }
-        } while (changed);
+        }
+        return connected;
+    }
+
+    public static Set<String> validate(RoadNetwork network, Set<String> roadIds, RoadSystemConfig config) {
+        List<Link> links = collectLinks(network, config);
+        Set<String> connected = connectedRoads(links, roadIds);
         Set<String> unresolved = new LinkedHashSet<>();
         for (Link link : links) {
             if (!connected.contains(link.a.roadId)) continue;

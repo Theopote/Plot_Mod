@@ -23,6 +23,7 @@ public final class VerticalAlignmentGeometry {
 
     private sealed interface CompiledSegment permits TangentSegment, CurveSegment {
         boolean contains(double station);
+        double endStation();
 
         double elevationAt(double station);
 
@@ -60,6 +61,8 @@ public final class VerticalAlignmentGeometry {
             double incomingGradePercent,
             double outgoingGradePercent) implements CompiledSegment {
 
+        @Override public double endStation() { return evcStation; }
+
         private double length() {
             return evcStation - bvcStation;
         }
@@ -94,53 +97,48 @@ public final class VerticalAlignmentGeometry {
     }
 
     public static boolean isEvaluable(RoadVerticalAlignment alignment) {
-        return VerticalAlignmentValidator.isEvaluable(alignment);
+        return alignment != null && !alignment.profileIndex().segments.isEmpty();
     }
 
-    private static List<PointOfVerticalIntersection> orderedPvis(RoadVerticalAlignment alignment) {
-        if (!isEvaluable(alignment)) {
-            return List.of();
+    static final class ProfileIndex {
+        private final List<CompiledSegment> segments;
+
+        private ProfileIndex(List<CompiledSegment> segments) {
+            this.segments = segments;
         }
-        return alignment.getPvis();
+
+        private CompiledSegment find(double station) {
+            // Match the earlier segment at a shared endpoint, as in the linear scan.
+            int low = 0;
+            int high = segments.size();
+            while (low < high) {
+                int mid = (low + high) >>> 1;
+                if (segments.get(mid).endStation() + EPSILON < station) low = mid + 1;
+                else high = mid;
+            }
+            if (low == segments.size()) return null;
+            var segment = segments.get(low);
+            return segment.contains(station) ? segment : null;
+        }
+    }
+
+    static ProfileIndex buildIndex(RoadVerticalAlignment alignment) {
+        return new ProfileIndex(VerticalAlignmentValidator.isEvaluable(alignment)
+            ? compile(alignment.getPvis()) : List.of());
+    }
+
+    private static CompiledSegment segmentAt(RoadVerticalAlignment alignment, double station) {
+        return alignment == null || !Double.isFinite(station) ? null : alignment.profileIndex().find(station);
     }
 
     public static OptionalDouble elevationAt(RoadVerticalAlignment alignment, double station) {
-        if (alignment == null || station < alignment.startStation() - EPSILON) {
-            return OptionalDouble.empty();
-        }
-        List<PointOfVerticalIntersection> pvis = orderedPvis(alignment);
-        if (pvis.size() < 2) {
-            return OptionalDouble.empty();
-        }
-        if (station > pvis.getLast().getStation() + EPSILON) {
-            return OptionalDouble.empty();
-        }
-        for (CompiledSegment segment : compile(pvis)) {
-            if (segment.contains(station)) {
-                return OptionalDouble.of(segment.elevationAt(station));
-            }
-        }
-        return OptionalDouble.of(pvis.getLast().getElevation());
+        var segment = segmentAt(alignment, station);
+        return segment == null ? OptionalDouble.empty() : OptionalDouble.of(segment.elevationAt(station));
     }
 
     public static OptionalDouble gradeAt(RoadVerticalAlignment alignment, double station) {
-        if (alignment == null || station < alignment.startStation() - EPSILON) {
-            return OptionalDouble.empty();
-        }
-        List<PointOfVerticalIntersection> pvis = orderedPvis(alignment);
-        if (pvis.size() < 2) {
-            return OptionalDouble.empty();
-        }
-        if (station > pvis.getLast().getStation() + EPSILON) {
-            return OptionalDouble.empty();
-        }
-        for (CompiledSegment segment : compile(pvis)) {
-            if (segment.contains(station)) {
-                return OptionalDouble.of(segment.gradeAt(station));
-            }
-        }
-        int last = pvis.size() - 1;
-        return OptionalDouble.of(tangentGradePercent(pvis.get(last - 1), pvis.get(last)));
+        var segment = segmentAt(alignment, station);
+        return segment == null ? OptionalDouble.empty() : OptionalDouble.of(segment.gradeAt(station));
     }
 
     /**

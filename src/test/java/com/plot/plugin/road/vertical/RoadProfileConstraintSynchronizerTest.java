@@ -324,6 +324,47 @@ class RoadProfileConstraintSynchronizerTest {
         assertEquals(97, at(upper, 50), 1e-6);
     }
 
+    @Test
+    void flatRoadPropagatesAnEditAcrossBothIntersectionsRegardlessOfOrder() {
+        Road driver = road("driver", 64);
+        Road flat = road("flat", 64);
+        Road far = road("far", 64);
+        flat.setVerticalMode(RoadVerticalMode.FLAT);
+        flat.setFlatVerticalIntent(new FlatVerticalIntent(64));
+        network.registerCrossing(new RoadCrossing("first", "flat", 25, "far", 50, new Vec2d(25, 0),
+            CrossingType.AT_GRADE, null, null, null, null));
+        network.registerCrossing(new RoadCrossing("second", "flat", 75, "driver", 50, new Vec2d(75, 0),
+            CrossingType.AT_GRADE, null, null, null, null));
+        var before = driver.getVerticalAlignment();
+        raise(driver, 50, 70);
+        var result = RoadProfileConstraintSynchronizer.synchronize(network, driver, before, config);
+        assertTrue(result.unresolvedConstraints().isEmpty());
+        assertEquals(70, at(flat, 25), 1e-6);
+        assertEquals(70, at(flat, 75), 1e-6);
+        assertEquals(70, at(far, 50), 1e-6);
+    }
+
+    @Test
+    void conflictingLockedPlanesLeaveFlatNeighbourUntouched() {
+        Road driver = road("driver", 64);
+        Road flat = road("flat", 64);
+        Road locked = road("locked", 64);
+        flat.setVerticalMode(RoadVerticalMode.FLAT);
+        flat.setFlatVerticalIntent(new FlatVerticalIntent(64));
+        var points = new java.util.ArrayList<>(locked.getVerticalAlignment().getPvis());
+        points.set(1, points.get(1).withConstraint(VerticalControlPointConstraint.USER_LOCKED));
+        locked.setVerticalAlignment(new RoadVerticalAlignment(points));
+        network.registerCrossing(RoadCrossing.atGrade("flat", 25, "locked", 50, new Vec2d(25, 0)));
+        network.registerCrossing(RoadCrossing.atGrade("flat", 75, "driver", 50, new Vec2d(75, 0)));
+        var before = driver.getVerticalAlignment();
+        raise(driver, 50, 70);
+        var result = RoadProfileConstraintSynchronizer.synchronize(network, driver, before, config);
+        assertFalse(result.unresolvedConstraints().isEmpty());
+        assertTrue(result.changedRoadIds().isEmpty());
+        assertEquals(64, flat.getFlatVerticalIntent().getBaseElevation());
+        assertEquals(64, at(locked, 50));
+    }
+
     private Road road(String id, double elevation) {
         Road road = network.createRoad(id);
         var a = network.createNode(new Vec2d(0, 0));

@@ -26,7 +26,6 @@ import com.plot.plugin.road.station.RoadStationing;
 import com.plot.plugin.road.style.RoadStyle;
 import com.plot.plugin.road.style.RoadStyleCatalog;
 
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -97,7 +96,7 @@ public class Road {
     private FlatVerticalIntent flatVerticalIntent;
     private RoadVariableCrossSections variableCrossSections;
     private RoadStationFacilities stationFacilities;
-    private final List<String> segmentIds = new ArrayList<>();
+    private final LinkedHashSet<String> segmentIds = new LinkedHashSet<>();
 
     public Road() {
         this(UUID.randomUUID().toString());
@@ -919,8 +918,12 @@ public class Road {
         return List.copyOf(segmentIds);
     }
 
+    boolean containsSegment(String edgeId) {
+        return segmentIds.contains(edgeId);
+    }
+
     public void addSegment(String edgeId) {
-        if (edgeId != null && !edgeId.isBlank() && !segmentIds.contains(edgeId)) {
+        if (edgeId != null && !edgeId.isBlank()) {
             segmentIds.add(edgeId);
         }
     }
@@ -936,7 +939,7 @@ public class Road {
         if (orderedIds == null || orderedIds.isEmpty()) {
             return;
         }
-        List<String> remaining = new ArrayList<>(segmentIds);
+        var remaining = new LinkedHashSet<>(segmentIds);
         segmentIds.clear();
         for (String edgeId : orderedIds) {
             if (edgeId != null && !edgeId.isBlank() && remaining.remove(edgeId)) {

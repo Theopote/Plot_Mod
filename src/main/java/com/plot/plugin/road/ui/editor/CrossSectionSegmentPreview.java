@@ -132,7 +132,11 @@ final class CrossSectionSegmentPreview {
             }
         }
         appendPiers(scene, section, bridge, z0, z1);
-        appendLampStubs(scene, section, z0, z1);
+        if (section.roadLampPlacement == null) {
+            appendLampStubs(scene, section, z0, z1);
+        } else if (section.roadLampPlacement.enabled()) {
+            appendDesignedLamps(scene, section, z0, z1);
+        }
         return scene;
     }
 
@@ -216,6 +220,28 @@ final class CrossSectionSegmentPreview {
     }
 
     /** 有路灯间距时，两侧外侧条带上放细竖杆示意位置。 */
+    private static void appendDesignedLamps(
+            List<RoadLampCompiler.Voxel> scene, ResolvedCrossSection section, int z0, int z1) {
+        var placement = section.roadLampPlacement;
+        var shape = RoadLampCompiler.compile(placement.style());
+        int[] sides = switch (placement.sides()) {
+            case LEFT -> new int[] {1};
+            case RIGHT -> new int[] {-1};
+            case MEDIAN -> new int[] {0};
+            case BOTH, STAGGERED -> new int[] {1, -1};
+        };
+        for (int side : sides) {
+            if (RoadLampPlanner.supportLayer(section, side, placement.inset()) == null) continue;
+            int x = RoadLampPlanner.lateralOffset(section, side, placement.inset());
+            int y = side == 0 ? section.medianHeight : 0;
+            int phase = side == -1 ? RoadLampPlanner.nearestStationSample(placement.rightSidePhase()) : 0;
+            int first = z0 + Math.floorMod(phase - z0, placement.spacing());
+            for (int z = first; z <= z1; z += placement.spacing()) {
+                scene.addAll(RoadLampCompiler.position(shape, new BlockPos(x, y, z), side == 1 ? -1 : 1, 0));
+            }
+        }
+    }
+
     private static void appendLampStubs(
             List<RoadLampCompiler.Voxel> scene,
             ResolvedCrossSection section,

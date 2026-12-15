@@ -33,6 +33,11 @@ public final class CrossSectionDraft {
     private int medianHeight = RoadParameterLimits.DEFAULT_MEDIAN_HEIGHT_BLOCKS;
     private String medianMaterial;
     private int streetlightSpacing;
+    private com.plot.plugin.road.lamp.RoadLampPlacement roadLampPlacement;
+
+    public com.plot.plugin.road.lamp.RoadLampPlacement roadLampPlacement() {
+        return roadLampPlacement;
+    }
     private boolean laneDividers;
     private CenterLineStyle centerLineStyle;
     /** 中央公路标线是否实线；与 {@link #centerLineStyle} 占格解耦。 */
@@ -208,6 +213,7 @@ public final class CrossSectionDraft {
     public RoadCrossSection toCrossSection() {
         RoadCrossSection section = new RoadCrossSection();
         applyExposedFieldsOnto(section);
+        section.getStreetFurniture().setRoadLampPlacement(roadLampPlacement);
         return section;
     }
 
@@ -398,6 +404,7 @@ public final class CrossSectionDraft {
         medianHeight = other.medianHeight;
         medianMaterial = other.medianMaterial;
         streetlightSpacing = other.streetlightSpacing;
+        roadLampPlacement = other.roadLampPlacement;
         laneDividers = other.laneDividers;
         centerLineStyle = other.centerLineStyle;
         centerLineSolid = other.centerLineSolid;
@@ -502,6 +509,7 @@ public final class CrossSectionDraft {
         } else {
             draft.medianMaterial = RoadParameterLimits.DEFAULT_MEDIAN_MATERIAL;
         }
+        draft.roadLampPlacement = road.getCrossSection().getStreetFurniture().getRoadLampPlacement();
         draft.streetlightSpacing = road.getStreetlightSpacing() != null
             ? road.getStreetlightSpacing()
             : defaults.getStreetlightSpacing();
@@ -597,6 +605,7 @@ public final class CrossSectionDraft {
             ? resolved.medianHeight
             : RoadParameterLimits.DEFAULT_MEDIAN_HEIGHT_BLOCKS;
         draft.medianMaterial = resolved.medianMaterial;
+        draft.roadLampPlacement = resolved.roadLampPlacement;
         draft.streetlightSpacing = resolved.streetlightSpacing != null ? resolved.streetlightSpacing : 0;
         draft.laneDividers = resolved.laneDividers;
         draft.centerLineStyle = resolved.centerLineStyle != null

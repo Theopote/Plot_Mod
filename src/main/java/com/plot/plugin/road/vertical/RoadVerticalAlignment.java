@@ -13,6 +13,18 @@ public final class RoadVerticalAlignment {
 
     private final List<PointOfVerticalIntersection> pvis = new ArrayList<>();
 
+    // Derived from immutable PVIs. Never serialize the compiled lookup table.
+    private transient volatile VerticalAlignmentGeometry.ProfileIndex index;
+
+    VerticalAlignmentGeometry.ProfileIndex profileIndex() {
+        var current = index;
+        if (current == null) {
+            current = VerticalAlignmentGeometry.buildIndex(this);
+            index = current;
+        }
+        return current;
+    }
+
     public RoadVerticalAlignment() {
     }
 
@@ -31,11 +43,13 @@ public final class RoadVerticalAlignment {
     public void addPvi(PointOfVerticalIntersection pvi) {
         if (pvi != null) {
             pvis.add(pvi);
+            index = null;
         }
     }
 
     public void clearPvis() {
         pvis.clear();
+        index = null;
     }
 
     public boolean isEmpty() {

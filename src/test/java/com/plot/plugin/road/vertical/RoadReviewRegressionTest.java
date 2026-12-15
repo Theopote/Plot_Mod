@@ -15,10 +15,45 @@ import static org.junit.jupiter.api.Assertions.*;
 class RoadReviewRegressionTest {
     @Test
     void invalidNetworkRecordsProduceFormatErrors() {
-        for (String json : List.of("{'nodes':[null]}", "{'nodes':[{}]}",
-                "{'nodes':[{'id':'a'},{'id':'a'}]}", "{'edges':[{'id':'e','startNodeId':'x','endNodeId':'y'}]}")) {
+        assertThrows(RoadNetworkFormatException.class, () -> RoadNetwork.fromJson("{}"));
+        for (String nodes : List.of("[null]", "[{}]", "[{'id':'a'}]",
+                "[{'id':'a','position':{'x':0}}]",
+                "[{'id':'a','position':{'x':0,'y':1}},{'id':'a','position':{'x':1,'y':2}}]")) {
+            String json = "{'schemaVersion':4,'edges':[],'roads':[],'nodes':" + nodes + "}";
             assertThrows(RoadNetworkFormatException.class, () -> RoadNetwork.fromJson(json.replace("'", "\"")));
         }
+        String orphan = """
+            {"schemaVersion":4,"nodes":[],"roads":[],"edges":[{"id":"e","startNodeId":"x",
+            "endNodeId":"y","centerlinePoints":[{"x":0,"y":0},{"x":1,"y":1}]}]}
+            """;
+        assertThrows(RoadNetworkFormatException.class, () -> RoadNetwork.fromJson(orphan));
+    }
+
+    @Test
+    void compiledProfileTracksEditsAndRejectsNonFiniteStations() {
+        var alignment = new RoadVerticalAlignment(List.of(
+            new PointOfVerticalIntersection(0, 60), new PointOfVerticalIntersection(10, 61)));
+        assertTrue(VerticalAlignmentGeometry.gradeAt(alignment, Double.NaN).isEmpty());
+        assertTrue(VerticalAlignmentGeometry.elevationAt(alignment, Double.NaN).isEmpty());
+        assertEquals(60.5, VerticalAlignmentGeometry.elevationAt(alignment, 5).orElseThrow());
+        var index = alignment.profileIndex();
+        assertEquals(10, VerticalAlignmentGeometry.gradeAt(alignment, 5).orElseThrow());
+        assertSame(index, alignment.profileIndex());
+        alignment.addPvi(new PointOfVerticalIntersection(20, 59));
+        assertEquals(10, VerticalAlignmentGeometry.gradeAt(alignment, 10).orElseThrow());
+        assertEquals(-20, VerticalAlignmentGeometry.gradeAt(alignment, 15).orElseThrow());
+        assertNotSame(index, alignment.profileIndex());
+        alignment.clearPvis();
+        assertTrue(VerticalAlignmentGeometry.elevationAt(alignment, 5).isEmpty());
+    }
+
+    @Test
+    void crossingRadiusUsesNodeLimits() {
+        var crossing = com.plot.plugin.road.crossing.RoadCrossing.atGrade(
+            "a", 1, "b", 2, new Vec2d(1, 2));
+        assertEquals(com.plot.plugin.road.model.RoadNode.MAX_CORNER_RADIUS,
+            crossing.withCornerRadius(1e20).cornerRadius());
+        assertNull(crossing.withCornerRadius(Double.NaN).cornerRadius());
     }
 
     @Test

@@ -224,6 +224,8 @@ public final class RoadCrossSectionEditor {
         h = 31 * h + Objects.hashCode(road.getEffectiveCutSlopeMaterial(config));
         h = 31 * h + Objects.hashCode(road.getEffectiveRetainingWallMaterial(config));
         h = 31 * h + Objects.hashCode(road.getStreetlightSpacing());
+        h = 31 * h + Objects.hashCode(road.getCrossSection().getStreetFurniture().getRoadLampPlacement());
+        h = 31 * h + com.plot.plugin.road.pipeline.crosssection.ResolvedBridgeStructure.resolve(road, config).hashCode();
         // 用 resolve 后的有效材质内容哈希：继承全局时改配置也会刷新；勿用 MaterialMix 身份哈希。
         ResolvedCrossSection effective = road.getCrossSection() != null
             ? road.getCrossSection().resolve(config)
@@ -283,6 +285,7 @@ public final class RoadCrossSectionEditor {
         h = 31 * h + resolved.medianWidth;
         h = 31 * h + resolved.medianHeight;
         h = 31 * h + Objects.hashCode(resolved.streetlightSpacing);
+        h = 31 * h + Objects.hashCode(resolved.roadLampPlacement);
         h = 31 * h + (resolved.laneDividers ? 1 : 0);
         h = 31 * h + Objects.hashCode(resolved.centerLineStyle);
         h = 31 * h + (resolved.centerLineSolid ? 1 : 0);
@@ -323,6 +326,7 @@ public final class RoadCrossSectionEditor {
         h = 31 * h + draft.medianWidth();
         h = 31 * h + draft.medianHeight();
         h = 31 * h + draft.streetlightSpacing();
+        h = 31 * h + Objects.hashCode(draft.roadLampPlacement());
         h = 31 * h + (draft.laneDividers() ? 1 : 0);
         h = 31 * h + Objects.hashCode(draft.centerLineStyle());
         h = 31 * h + (draft.centerLineSolid() ? 1 : 0);

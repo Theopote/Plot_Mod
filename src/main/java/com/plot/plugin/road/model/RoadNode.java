@@ -310,15 +310,15 @@ public class RoadNode {
         return copy;
     }
 
-    private static Double clampCornerRadius(Double radius) {
-        if (radius == null) {
+    public static Double clampCornerRadius(Double radius) {
+        if (radius == null || !Double.isFinite(radius)) {
             return null;
         }
         return Math.clamp(radius, MIN_CORNER_RADIUS, MAX_CORNER_RADIUS);
     }
 
     private static Double clampPlazaRadius(Double radius) {
-        if (radius == null) {
+        if (radius == null || !Double.isFinite(radius)) {
             return null;
         }
         return Math.clamp(radius, MIN_PLAZA_RADIUS, MAX_PLAZA_RADIUS);

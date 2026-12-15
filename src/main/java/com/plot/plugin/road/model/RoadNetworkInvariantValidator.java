@@ -182,7 +182,7 @@ public final class RoadNetworkInvariantValidator {
                 continue;
             }
             Road road = roads.get(roadId);
-            if (!road.getSegmentIds().contains(edge.getId())) {
+            if (!road.containsSegment(edge.getId())) {
                 violations.add("edge " + edge.getId() + " roadId is " + roadId
                     + " but road.segmentIds omits it");
             }

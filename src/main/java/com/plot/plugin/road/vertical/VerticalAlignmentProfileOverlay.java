@@ -6,9 +6,9 @@ import com.plot.plugin.road.pipeline.profile.VerticalAlignmentProfileSupport;
 import com.plot.plugin.road.station.RoadStationing;
 
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.TreeSet;
 
 /**
  * 设计纵断面叠加线：道路级 canonical station + double 高程。
@@ -62,55 +62,34 @@ public record VerticalAlignmentProfileOverlay(List<Double> stations, List<Double
             return Optional.empty();
         }
         double roadLength = RoadStationing.canonicalLength(network, road);
-        double spacing = Math.max(MIN_SAMPLE_SPACING, roadLength / 80.0);
-        List<Double> sampleStations = new ArrayList<>();
-        List<Double> sampleElevations = new ArrayList<>();
-        for (VerticalAlignmentGeometry.ProfileSample sample
-                : VerticalAlignmentGeometry.sample(alignment, spacing)) {
-            if (sample.station() < -1e-6 || sample.station() > roadLength + 1e-6) {
-                continue;
-            }
-            sampleStations.add(sample.station());
-            sampleElevations.add(sample.elevation());
-        }
-        appendEndpointIfMissing(sampleStations, sampleElevations, 0.0, alignment);
-        appendEndpointIfMissing(sampleStations, sampleElevations, roadLength, alignment);
-        if (sampleStations.size() < 2) {
+        if (!Double.isFinite(roadLength) || roadLength <= 0
+                || alignment.endStation() < 0 || alignment.startStation() > roadLength) {
             return Optional.empty();
         }
+        // Bound uniform sampling by visible road length, even for an oversized draft.
+        double spacing = Math.max(MIN_SAMPLE_SPACING, roadLength / 80.0);
+        var stations = new TreeSet<Double>();
+        stations.add(0.0);
+        stations.add(roadLength);
+        for (int i = 1; i < 80 && i * spacing < roadLength; i++) {
+            stations.add(i * spacing);
+        }
+        var points = alignment.getPvis();
+        for (var point : points) stations.add(point.getStation());
+        for (var curve : VerticalAlignmentValidator.curveIntervals(points)) {
+            stations.add(curve.bvcStation());
+            stations.add(curve.evcStation());
+        }
+        List<Double> sampleStations = new ArrayList<>();
+        List<Double> sampleElevations = new ArrayList<>();
+        for (double station : stations.subSet(0.0, true, roadLength, true)) {
+            // Extend each end from its nearest authored point, never from the opposite end.
+            double sample = Math.clamp(station, alignment.startStation(), alignment.endStation());
+            var elevation = VerticalAlignmentGeometry.elevationAt(alignment, sample);
+            if (elevation.isEmpty()) return Optional.empty();
+            sampleStations.add(station);
+            sampleElevations.add(elevation.getAsDouble());
+        }
         return Optional.of(new VerticalAlignmentProfileOverlay(sampleStations, sampleElevations));
-    }
-
-    private static void appendEndpointIfMissing(
-            List<Double> stations,
-            List<Double> elevations,
-            double station,
-            RoadVerticalAlignment alignment) {
-        if (stations.stream().anyMatch(value -> Math.abs(value - station) < 1e-6)) {
-            return;
-        }
-        double height = VerticalAlignmentGeometry.elevationAt(alignment, station)
-                .orElse(elevations.isEmpty() ? 64.0 : elevations.getLast());
-        stations.add(station);
-        elevations.add(height);
-        sortByStation(stations, elevations);
-    }
-
-    private static void sortByStation(List<Double> stations, List<Double> elevations) {
-        List<Integer> indices = new ArrayList<>();
-        for (int i = 0; i < stations.size(); i++) {
-            indices.add(i);
-        }
-        indices.sort(Comparator.comparingDouble(stations::get));
-        List<Double> sortedStations = new ArrayList<>();
-        List<Double> sortedElevations = new ArrayList<>();
-        for (int index : indices) {
-            sortedStations.add(stations.get(index));
-            sortedElevations.add(elevations.get(index));
-        }
-        stations.clear();
-        elevations.clear();
-        stations.addAll(sortedStations);
-        elevations.addAll(sortedElevations);
     }
 }
