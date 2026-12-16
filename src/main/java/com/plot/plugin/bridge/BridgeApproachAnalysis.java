@@ -64,7 +64,9 @@ final class BridgeApproachAnalysis {
                   int fillColumns, int cutColumns,
                   int terrainFillBlocks, int structureOccupied, int netFillBlocks, int netCutBlocks,
                   int noneColumns, int abutConflict, int unsafe,
-                  List<CellDiff> diffs, Map<Cell, Ground> ground, String issue, Cell problemCell) {
+                  List<CellDiff> diffs, Map<Cell, Ground> ground,
+                  BridgeApproachExcavation.Summary excavation,
+                  String issue, Cell problemCell) {
         boolean ok() { return issue == null; }
 
         /** UI primary: net fill. */
@@ -153,11 +155,12 @@ final class BridgeApproachAnalysis {
 
         EndAnalysis startEnd;
         EndAnalysis endEnd;
+        var excavCols = new ArrayList<BridgeApproachExcavation.ColumnEvidence>();
         try {
             startEnd = analyzeEnd(d, site, foot.start(), true, deckWalkY, spec, abutFoot, deck,
-                ground, budget, evidence, bounds);
+                ground, budget, evidence, bounds, excavCols);
             endEnd = analyzeEnd(d, site, foot.end(), false, deckWalkY, spec, abutFoot, deck,
-                ground, budget, evidence, bounds);
+                ground, budget, evidence, bounds, excavCols);
         } catch (Problem p) {
             return fail(d, worldKey, foot, p.getMessage(), p.cell);
         } catch (IllegalArgumentException e) {
@@ -176,21 +179,27 @@ final class BridgeApproachAnalysis {
         int none = startEnd.noneColumns() + endEnd.noneColumns();
         int conflict = startEnd.abutConflict() + endEnd.abutConflict();
         int unsafe = startEnd.unsafe() + endEnd.unsafe();
+        var excav = BridgeApproachExcavation.summarize(excavCols);
 
         String digest = UUID.nameUUIDFromBytes(evidence.append('|')
             .append(startEnd.targetWalkY()).append('/')
             .append(endEnd.targetWalkY()).append('|')
-            .append(netFill).append('/').append(netCut).toString()
+            .append(netFill).append('/').append(netCut).append('|')
+            .append(spec.allowsExcavationAnalysis()).append('/')
+            .append(excav.safeBlocks()).append('/')
+            .append(excav.overDepthBlocks()).append('/')
+            .append(excav.unsafeBlocks()).toString()
             .getBytes(StandardCharsets.UTF_8)).toString();
         return new Result(stamp(d, worldKey, digest), foot, startEnd, endEnd,
             fillCols, cutCols, terrainFill, occupied, netFill, netCut, none, conflict, unsafe,
-            List.copyOf(diffs), Map.copyOf(ground), null, null);
+            List.copyOf(diffs), Map.copyOf(ground), excav, null, null);
     }
 
     private static EndAnalysis analyzeEnd(Design d, Land site, Set<Cell> cells, boolean startSide,
                                           int deckWalkY, ApproachSpec spec, Footprint abutFoot,
                                           Set<Cell> deckCells, Map<Cell, Ground> ground,
-                                          ProbeBudget budget, StringBuilder evidence, WorldBounds bounds) {
+                                          ProbeBudget budget, StringBuilder evidence, WorldBounds bounds,
+                                          List<BridgeApproachExcavation.ColumnEvidence> excavOut) {
         if (cells.isEmpty()) return EndAnalysis.empty();
 
         for (Cell c : cells) {
@@ -284,8 +293,16 @@ final class BridgeApproachAnalysis {
                 case CUT -> {
                     cutCols++;
                     netCutSum += netC;
+                    if (spec.allowsExcavationAnalysis() && excavOut != null)
+                        excavOut.add(BridgeApproachExcavation.assessCut(
+                            c, groundBlockY, targetWalk, site, budget));
                 }
-                case ABUT_CONFLICT -> conflict++;
+                case ABUT_CONFLICT -> {
+                    conflict++;
+                    if (spec.allowsExcavationAnalysis() && excavOut != null)
+                        excavOut.add(BridgeApproachExcavation.structureConflict(
+                            c, groundBlockY, targetWalk, "abut_conflict"));
+                }
                 case UNSAFE -> unsafe++;
                 case OWNED_BY_ABUT -> { /* counted via occupied */ }
                 case OWNED_BY_DECK -> ownedDeck++;
@@ -497,12 +514,14 @@ final class BridgeApproachAnalysis {
     private static Result empty(Design d, String worldKey, String issue) {
         return new Result(stamp(d, worldKey, ""), BridgeApproach.Footprint.empty(),
             EndAnalysis.empty(), EndAnalysis.empty(),
-            0, 0, 0, 0, 0, 0, 0, 0, 0, List.of(), Map.of(), issue, null);
+            0, 0, 0, 0, 0, 0, 0, 0, 0, List.of(), Map.of(),
+            BridgeApproachExcavation.Summary.none(), issue, null);
     }
 
     private static Result fail(Design d, String worldKey, BridgeApproach.Footprint foot,
                                String issue, Cell cell) {
         return new Result(stamp(d, worldKey, ""), foot, EndAnalysis.empty(), EndAnalysis.empty(),
-            0, 0, 0, 0, 0, 0, 0, 0, 0, List.of(), Map.of(), issue, cell);
+            0, 0, 0, 0, 0, 0, 0, 0, 0, List.of(), Map.of(),
+            BridgeApproachExcavation.Summary.none(), issue, cell);
     }
 }

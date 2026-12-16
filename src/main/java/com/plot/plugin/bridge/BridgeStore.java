@@ -100,6 +100,9 @@ public final class BridgeStore {
                     || ap.get("fillMaterial").getAsString().isBlank())) ap.remove("fillMaterial");
                 // Default paveSurface=true omitted for old-JSON round-trip.
                 if (ap.has("paveSurface") && ap.get("paveSurface").getAsBoolean()) ap.remove("paveSurface");
+                // Default allowExcavation=false omitted for old-JSON round-trip.
+                if (ap.has("allowExcavation") && !ap.get("allowExcavation").getAsBoolean())
+                    ap.remove("allowExcavation");
             }
             if (section.get("box").isJsonNull()) section.remove("box");
             if (section.get("twin").isJsonNull()) section.remove("twin");

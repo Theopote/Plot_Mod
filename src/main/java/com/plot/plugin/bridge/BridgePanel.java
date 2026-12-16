@@ -54,6 +54,7 @@ public final class BridgePanel {
         abutState = new ImString(512), approachSurfaceState = new ImString(512),
         approachFillState = new ImString(512);
     private final ImBoolean approachPave = new ImBoolean(true);
+    private final ImBoolean approachExcavate = new ImBoolean(false);
     private Pier pierType;
     private AbutmentPlacement abutPlacement = AbutmentPlacement.BOTH;
     private AbutmentType abutType = AbutmentType.STRAIGHT_WALL;
@@ -207,6 +208,7 @@ public final class BridgePanel {
             approachFillState.set(ap == null || ap.fillMaterial() == null || ap.fillMaterial().isBlank()
                 ? "minecraft:stone_bricks" : ap.fillMaterial());
             approachPave.set(ap == null || ap.shouldPave());
+            approachExcavate.set(ap != null && ap.allowsExcavationAnalysis());
             dimensions[1].set(Integer.toString(spec == null ? s.spanCount() : 1));
             dimensions[2].set(Double.toString(s.width()));
             dimensions[3].set(Double.toString(s.thickness()));
@@ -469,6 +471,9 @@ public final class BridgePanel {
         }
         if (approachTargetMode == ApproachTargetMode.MANUAL) integer("approach_target", approachTargetY);
         dirty |= ImGui.checkbox(tr("approach_pave"), approachPave);
+        dirty |= ImGui.checkbox(tr("approach_excavate"), approachExcavate);
+        if (approachExcavate.get())
+            ImGui.textWrapped(tr("approach_excavate_hint"));
         ImGui.textWrapped(tr("approach_hint"));
     }
 
@@ -729,9 +734,10 @@ public final class BridgePanel {
                 float gTop = elevY.screen(gWalk);
                 if (gTop < bodyTop) gTop = bodyTop;
                 if (gTop > bodyBot - 1) gTop = bodyBot - 1;
-                if (gTop > top)
-                    draw.addRectFilled(x0, top, x1, gTop, 0xff3e5a6b);
-                else if (gTop < top)
+                if (gTop > top) {
+                    int cutColor = excavationStationColor(analysis, start, i, d, ap.length(), 0xff3e5a6b);
+                    draw.addRectFilled(x0, top, x1, gTop, cutColor);
+                } else if (gTop < top)
                     draw.addRectFilled(x0, gTop, x1, top, 0xff3a8cff);
             }
             draw.addRectFilled(x0, top, x1, Math.min(bodyBot, top + 3), live ? 0xff8a8a70 : 0xff707060);
@@ -753,6 +759,41 @@ public final class BridgePanel {
         var sorted = new ArrayList<>(ys);
         Collections.sort(sorted);
         return sorted.get(sorted.size() / 2);
+    }
+
+    private static String trOrRaw(String key) {
+        String t = PlotI18n.tr("plugin.bridge." + key);
+        return t == null || t.isBlank() || t.equals("plugin.bridge." + key) ? key : t;
+    }
+
+    /** Elevation cut fill color by excavation verdict for this station (fallback = legacy cut). */
+    private static int excavationStationColor(BridgeApproachAnalysis.Result analysis, boolean start,
+                                              int station, Design d, int length, int fallback) {
+        if (analysis == null || analysis.excavation() == null || analysis.excavation().columns().isEmpty())
+            return fallback;
+        BridgeApproachExcavation.Verdict worst = null;
+        for (var col : analysis.excavation().columns()) {
+            int st = BridgeApproachAnalysis.stationIndex(col.cell(), d, start, length);
+            if (st != station) continue;
+            var v = col.verdict();
+            if (worst == null || verdictRank(v) > verdictRank(worst)) worst = v;
+        }
+        if (worst == null) return fallback;
+        return switch (worst) {
+            case SAFE -> 0xff3e5a6b;
+            case OVER_DEPTH -> 0xff2a2a9a;
+            case UNSAFE -> 0xff2a4cff;
+            case STRUCTURE_CONFLICT -> 0xff4a2a8a;
+        };
+    }
+
+    private static int verdictRank(BridgeApproachExcavation.Verdict v) {
+        return switch (v) {
+            case SAFE -> 1;
+            case OVER_DEPTH -> 2;
+            case STRUCTURE_CONFLICT -> 3;
+            case UNSAFE -> 4;
+        };
     }
 
     private void design() {
@@ -1024,6 +1065,22 @@ public final class BridgePanel {
                     ImGui.textWrapped(tr("approach_estimate_hint"));
                     if (analysis.cutBlocks() > 0 || analysis.cutColumns() > 0)
                         ImGui.textWrapped(tr("approach_cut_blocks_construct"));
+                    var excav = analysis.excavation();
+                    if (excav != null && !excav.columns().isEmpty()) {
+                        ImGui.textWrapped(String.format(Locale.ROOT, "%s %d   %s %d   %s %d   %s %d   %s %d",
+                            tr("approach_excav_demand"), excav.demandBlocks(),
+                            tr("approach_excav_safe"), excav.safeBlocks(),
+                            tr("approach_excav_over"), excav.overDepthBlocks(),
+                            tr("approach_excav_unsafe"), excav.unsafeBlocks(),
+                            tr("approach_excav_conflict"), excav.conflictColumns()));
+                        ImGui.textWrapped(tr("approach_excav_analysis_only"));
+                        excav.columns().stream()
+                            .filter(col -> col.verdict() != BridgeApproachExcavation.Verdict.SAFE)
+                            .limit(6)
+                            .forEach(col -> ImGui.textWrapped(String.format(Locale.ROOT, "  %s (%d,%d) %s",
+                                col.verdict().name(), col.cell().x(), col.cell().z(),
+                                col.reason() == null ? "" : trOrRaw(col.reason()))));
+                    }
                     else
                         ImGui.textWrapped(tr("approach_construct_hint"));
                 }
@@ -1139,7 +1196,8 @@ public final class BridgePanel {
             String fill = approachFillState.get().strip();
             approach = new ApproachSpec(approachPlacement, approachLength.get(), approachWidthMode, w,
                 approachTargetMode, ty,
-                surf.isBlank() ? null : surf, fill.isBlank() ? null : fill, approachPave.get());
+                surf.isBlank() ? null : surf, fill.isBlank() ? null : fill,
+                approachPave.get(), approachExcavate.get());
         }
         int spans = spec == null ? Integer.parseInt(dimensions[1].get()) : automatic.get() ? 1 : manual.get();
         Section section = new Section(structure, spans, number(dimensions[2]), number(dimensions[3]),

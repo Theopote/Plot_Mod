@@ -601,4 +601,73 @@ public final class BridgeUnderwaterGameTest {
             Text.literal("Clearance obstacle must refuse formal plan, got: " + refuse));
         test.complete();
     }
+
+    /**
+     * A507: 3.2B.1 classification-only — natural / artificial / gravity / cavity.
+     * Must not execute formal excavation writes.
+     */
+    @GameTest(structure = "plot_lamp_test:lamp_yard", maxTicks = 200)
+    public void a507_excavationClassify(TestContext test) {
+        BlockPos dirt = new BlockPos(2, 1, 2);
+        BlockPos bricks = new BlockPos(3, 1, 2);
+        BlockPos sand = new BlockPos(4, 1, 2);
+        BlockPos cavity = new BlockPos(5, 1, 2);
+        test.setBlockState(dirt, Blocks.DIRT.getDefaultState());
+        test.setBlockState(bricks, Blocks.STONE_BRICKS.getDefaultState());
+        test.setBlockState(sand, Blocks.SAND.getDefaultState());
+        test.setBlockState(cavity, Blocks.AIR.getDefaultState());
+
+        test.assertTrue(classifyRelative(test, dirt).kind() == Kind.SUPPORT_GROUND,
+            Text.literal("Dirt must be SUPPORT_GROUND"));
+        test.assertTrue(classifyRelative(test, bricks).kind() == Kind.PROTECTED,
+            Text.literal("Stone bricks must be PROTECTED"));
+        test.assertTrue(classifyRelative(test, sand).kind() == Kind.PROTECTED,
+            Text.literal("Sand (gravity) must be PROTECTED"));
+        test.assertTrue(classifyRelative(test, cavity).kind() == Kind.AIR,
+            Text.literal("Air cavity must be AIR"));
+
+        // Analysis admission on a synthetic column via production classify Land adapter.
+        Land land = serverLand(test);
+        Cell c = new Cell(test.getAbsolutePos(dirt).getX(), test.getAbsolutePos(dirt).getZ());
+        int G = test.getAbsolutePos(dirt).getY();
+        int W = G - 3; // depth 4 when ground is continuous dirt upward — fill stack
+        // Build continuous dirt [W,G] above origin dirt for cutDepth=4.
+        BlockPos absDirt = test.getAbsolutePos(dirt);
+        for (int y = W; y <= G; y++) {
+            test.getWorld().setBlockState(new BlockPos(absDirt.getX(), y, absDirt.getZ()),
+                Blocks.DIRT.getDefaultState(), 2);
+        }
+        // Support under S=W-1
+        test.getWorld().setBlockState(new BlockPos(absDirt.getX(), W - 1, absDirt.getZ()),
+            Blocks.DIRT.getDefaultState(), 2);
+
+        var safe = BridgeApproachExcavation.assessCut(c, G, W, land, new ProbeBudget());
+        test.assertTrue(safe.verdict() == BridgeApproachExcavation.Verdict.SAFE,
+            Text.literal("Continuous dirt cut must be SAFE, got " + safe.verdict()
+                + " " + safe.reason()));
+        test.assertTrue(safe.clears().size() == 4, Text.literal("Safe cut must list 4 clears"));
+        test.assertTrue(safe.clears().stream().noneMatch(v -> v.y() == W - 1),
+            Text.literal("Pave S must not be in clear set"));
+
+        // Inject cavity mid-column → UNSAFE.
+        test.getWorld().setBlockState(new BlockPos(absDirt.getX(), W + 1, absDirt.getZ()),
+            Blocks.AIR.getDefaultState(), 2);
+        var cavityCol = BridgeApproachExcavation.assessCut(c, G, W, land, new ProbeBudget());
+        test.assertTrue(cavityCol.verdict() == BridgeApproachExcavation.Verdict.UNSAFE,
+            Text.literal("Cavity must be UNSAFE"));
+        test.assertTrue("excavation_cavity".equals(cavityCol.reason()),
+            Text.literal("Expected excavation_cavity, got " + cavityCol.reason()));
+
+        // Artificial mid-column → UNSAFE protected.
+        test.getWorld().setBlockState(new BlockPos(absDirt.getX(), W + 1, absDirt.getZ()),
+            Blocks.STONE_BRICKS.getDefaultState(), 2);
+        var prot = BridgeApproachExcavation.assessCut(c, G, W, land, new ProbeBudget());
+        test.assertTrue(prot.verdict() == BridgeApproachExcavation.Verdict.UNSAFE,
+            Text.literal("Bricks must be UNSAFE"));
+        test.assertTrue("excavation_protected".equals(prot.reason()),
+            Text.literal("Expected excavation_protected, got " + prot.reason()));
+
+        // No formal dig: leave world without approach_cut Placement Plan AIR writes.
+        test.complete();
+    }
 }

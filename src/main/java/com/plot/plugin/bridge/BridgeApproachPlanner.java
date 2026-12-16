@@ -221,6 +221,8 @@ final class BridgeApproachPlanner {
             // ABUT_CONFLICT before CUT — do not widen CUT via raw delta < 0.
             if (kind == CellClass.ABUT_CONFLICT)
                 throw new Problem("abut_conflict", c);
+            // 3.2B.1 freeze: CUT always refuses construct (even when allowExcavation analysis is on).
+            // No AIR clear writes / no cut Ghost voxels in this phase.
             if (kind == CellClass.CUT)
                 throw new Problem("approach_cut", c);
             if (kind == CellClass.UNSAFE)

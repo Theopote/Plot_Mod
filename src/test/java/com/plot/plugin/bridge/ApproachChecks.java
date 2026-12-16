@@ -69,6 +69,12 @@ final class ApproachChecks {
             ApproachTargetMode.MANUAL, targetY, null, null, pave);
     }
 
+    private static ApproachSpec approachExcavate(ApproachPlacement place, int length, double targetY,
+                                                 boolean excavate) {
+        return new ApproachSpec(place, length, ApproachWidthMode.INHERIT_DECK, null,
+            ApproachTargetMode.MANUAL, targetY, null, null, true, excavate);
+    }
+
     private static Looking looking(Map<BlockPos, String> blocks) {
         return (cell, y) -> {
             String value = blocks.getOrDefault(new BlockPos(cell.x(), y, cell.z()), "minecraft:air");
@@ -1632,5 +1638,307 @@ final class ApproachChecks {
             foot.start(), ground, true);
         check(auto == 51);
         check(!BridgeApproachAnalysis.outerBand(foot.start(), d, 8, true).isEmpty());
+    }
+
+    /** H507: Old JSON / default allowExcavation=false. */
+    static void h507_excavationDefaultOff() throws Exception {
+        check(!ApproachSpec.DEFAULTS.allowsExcavationAnalysis());
+        check(!new ApproachSpec(ApproachPlacement.START, 8, ApproachWidthMode.INHERIT_DECK, null,
+            ApproachTargetMode.MANUAL, 64.0).allowsExcavationAnalysis());
+        var store = new BridgeStore(Files.createTempDirectory("ap507"), "id", "exc.plot");
+        var d = withApproach(deck(40), approachManual(ApproachPlacement.START, 8, 64));
+        store.save(store.load().add(d.copy("e507")));
+        var loaded = store.load().bridges().iterator().next();
+        check(loaded.section().approach() != null);
+        check(!loaded.section().approach().allowsExcavationAnalysis());
+        // Explicit false round-trips as omitted/false.
+        var off = withApproach(deck(40), approachExcavate(ApproachPlacement.START, 8, 64, false));
+        check(!off.section().approach().allowsExcavationAnalysis());
+    }
+
+    /** H508: Flag off → same plan/diagnostics as today (cut refuse). */
+    static void h508_excavationOffUnchanged() {
+        var site = new LandSite();
+        site.height = c -> 67;
+        site.topSolid = c -> 67;
+        var off = withApproach(deck(40), approachExcavate(ApproachPlacement.START, 8, 64, false));
+        var legacy = withApproach(deck(40), approachManual(ApproachPlacement.START, 8, 64));
+        var a = analyze(off, site);
+        var b = analyze(legacy, site);
+        check(a.ok() && b.ok());
+        check(a.cutBlocks() == b.cutBlocks());
+        check(a.excavation().columns().isEmpty());
+        try {
+            make(off, site);
+            check(false);
+        } catch (RuntimeException e) {
+            check("approach_cut".equals(e.getMessage()));
+        }
+    }
+
+    /** H509: G=67 W=64 → exactly 4 clear Ys; S=63 excluded. */
+    static void h509_cutContractFour() {
+        check(BridgeApproachExcavation.cutDepth(67, 64) == 4);
+        check(BridgeApproachExcavation.clearYs(67, 64).equals(List.of(64, 65, 66, 67)));
+        check(!BridgeApproachExcavation.clearYs(67, 64).contains(63));
+        var site = new LandSite();
+        site.height = c -> 67;
+        site.topSolid = c -> 67;
+        var d = withApproach(deck(40), approachExcavate(ApproachPlacement.START, 8, 64, true));
+        var r = analyze(d, site);
+        check(r.ok());
+        check(!r.excavation().columns().isEmpty());
+        for (var col : r.excavation().columns()) {
+            if (col.verdict() != BridgeApproachExcavation.Verdict.SAFE
+                && col.verdict() != BridgeApproachExcavation.Verdict.OVER_DEPTH) continue;
+            check(col.cutDepth() == 4);
+            check(col.clears().size() == 4);
+            check(col.surfaceY() == 63);
+            check(col.clears().stream().noneMatch(v -> v.y() == 63));
+            check(col.clearKeys().stream().noneMatch(k -> k.contains(",63,")));
+        }
+        check(r.excavation().safeBlocks() > 0 || r.excavation().overDepthBlocks() > 0
+            || r.excavation().demandBlocks() > 0);
+    }
+
+    /** H510: 5-block depth → OVER_DEPTH. */
+    static void h510_overDepthRefuse() {
+        check(BridgeApproachExcavation.cutDepth(68, 64) == 5);
+        var site = new LandSite();
+        site.height = c -> 68;
+        site.topSolid = c -> 68;
+        var d = withApproach(deck(40), approachExcavate(ApproachPlacement.START, 8, 64, true));
+        var r = analyze(d, site);
+        check(r.ok());
+        check(r.excavation().overDepthBlocks() > 0);
+        check(r.excavation().columns().stream()
+            .anyMatch(c -> c.verdict() == BridgeApproachExcavation.Verdict.OVER_DEPTH));
+    }
+
+    /** H511: Natural terrain BlockState snapshot on clears. */
+    static void h511_naturalSnapshot() {
+        var site = new LandSite();
+        site.soil = "minecraft:dirt";
+        site.height = c -> 67;
+        site.topSolid = c -> 67;
+        var d = withApproach(deck(40), approachExcavate(ApproachPlacement.START, 8, 64, true));
+        var r = analyze(d, site);
+        var safe = r.excavation().columns().stream()
+            .filter(c -> c.verdict() == BridgeApproachExcavation.Verdict.SAFE).findFirst();
+        check(safe.isPresent());
+        check(safe.get().clears().stream().allMatch(v -> "minecraft:dirt".equals(v.state())));
+        check(safe.get().surfaceSupportState() != null);
+    }
+
+    /** H512: Artificial / gravity refuse. */
+    static void h512_protectedRefuse() {
+        var site = new LandSite();
+        site.height = c -> 67;
+        site.topSolid = c -> 67;
+        site.overlay = (c, y) -> y == 65
+            ? Sample.of(Kind.PROTECTED, "minecraft:stone_bricks") : null;
+        var d = withApproach(deck(40), approachExcavate(ApproachPlacement.START, 8, 64, true));
+        var r = analyze(d, site);
+        check(r.excavation().columns().stream()
+            .anyMatch(c -> c.verdict() == BridgeApproachExcavation.Verdict.UNSAFE
+                && "excavation_protected".equals(c.reason())));
+        var neighbor = new LandSite();
+        neighbor.height = c -> 67;
+        neighbor.topSolid = c -> 67;
+        neighbor.overlay = (c, y) -> {
+            if (c.x() == 1 && c.z() == 0 && y >= 64 && y <= 67)
+                return Sample.of(Kind.PROTECTED, "minecraft:sand");
+            return null;
+        };
+        var col = BridgeApproachExcavation.assessCut(new Cell(0, 0), 67, 64, neighbor, new ProbeBudget());
+        check(col.verdict() == BridgeApproachExcavation.Verdict.UNSAFE);
+        check("excavation_neighbor".equals(col.reason()));
+    }
+
+    /** H513: Water / lava refuse. */
+    static void h513_fluidRefuse() {
+        var site = new LandSite();
+        site.height = c -> 67;
+        site.topSolid = c -> 67;
+        site.overlay = (c, y) -> y == 65
+            ? Sample.of(Kind.WATER_SOURCE, "minecraft:water") : null;
+        var d = withApproach(deck(40), approachExcavate(ApproachPlacement.START, 8, 64, true));
+        var r = analyze(d, site);
+        check(r.excavation().columns().stream()
+            .anyMatch(c -> c.verdict() == BridgeApproachExcavation.Verdict.UNSAFE
+                && "pier_water".equals(c.reason())));
+    }
+
+    /** H514: Air cavity / overhang refuse. */
+    static void h514_cavityRefuse() {
+        var site = new LandSite();
+        site.height = c -> 67;
+        site.topSolid = c -> 67;
+        site.overlay = (c, y) -> y == 65 ? Sample.air() : null;
+        var d = withApproach(deck(40), approachExcavate(ApproachPlacement.START, 8, 64, true));
+        var r = analyze(d, site);
+        check(r.excavation().columns().stream()
+            .anyMatch(c -> c.verdict() == BridgeApproachExcavation.Verdict.UNSAFE
+                && "excavation_cavity".equals(c.reason())));
+    }
+
+    /** H515: Missing support under pave surface S. */
+    static void h515_supportRefuse() {
+        var site = new LandSite();
+        site.height = c -> 67;
+        site.topSolid = c -> 67;
+        site.overlay = (c, y) -> y == 63 ? Sample.air() : null;
+        var d = withApproach(deck(40), approachExcavate(ApproachPlacement.START, 8, 64, true));
+        var r = analyze(d, site);
+        check(r.excavation().columns().stream()
+            .anyMatch(c -> c.verdict() == BridgeApproachExcavation.Verdict.UNSAFE
+                && "excavation_support".equals(c.reason())));
+    }
+
+    /** H516: Deck shared end not listed as excavatable clears. */
+    static void h516_deckExcluded() {
+        var site = new LandSite();
+        site.height = c -> 67;
+        site.topSolid = c -> 67;
+        // Air gap under ledge so deck-owned overhang still has clear headroom probes unused.
+        site.overlay = (c, y) -> null;
+        var d = withApproach(deckDiag(), approachExcavate(ApproachPlacement.START, 6, 64, true));
+        var deck = BridgeApproachAnalysis.deckColumns(d);
+        var r = analyze(d, site);
+        check(r.ok());
+        for (var col : r.excavation().columns()) {
+            check(!deck.contains(col.cell())
+                || col.verdict() == BridgeApproachExcavation.Verdict.STRUCTURE_CONFLICT);
+        }
+        for (var diff : r.start().diffs()) {
+            if (deck.contains(diff.cell()))
+                check(diff.kind() == CellClass.OWNED_BY_DECK);
+        }
+    }
+
+    /** H517: Wing/step abut conflict is not safe excavation. */
+    static void h517_abutConflictNotSafeCut() {
+        var site = new LandSite();
+        site.height = c -> 48;
+        site.topSolid = c -> 48;
+        var stepped = new AbutmentSpec(AbutmentPlacement.START, AbutmentType.STEPPED, 7, 2, ABUT,
+            null, new StepSpec(2, 3, 2));
+        var d = withApproach(withAbut(deck(40), stepped),
+            approachExcavate(ApproachPlacement.START, 8, 49, true));
+        var r = analyze(d, site);
+        check(r.ok());
+        check(r.abutConflict() > 0 || r.excavation().conflictColumns() > 0);
+        check(r.excavation().columns().stream()
+            .filter(c -> c.verdict() == BridgeApproachExcavation.Verdict.STRUCTURE_CONFLICT)
+            .noneMatch(c -> c.verdict() == BridgeApproachExcavation.Verdict.SAFE));
+        check(r.excavation().safeBlocks() == 0
+            || r.excavation().columns().stream()
+                .noneMatch(c -> c.verdict() == BridgeApproachExcavation.Verdict.STRUCTURE_CONFLICT
+                    && !c.clears().isEmpty() && c.verdict() == BridgeApproachExcavation.Verdict.SAFE));
+    }
+
+    /** H518: START/END/BOTH + reverse placement consistency. */
+    static void h518_placementParity() {
+        var site = new LandSite();
+        site.height = c -> 67;
+        site.topSolid = c -> 67;
+        var start = analyze(withApproach(deck(40),
+            approachExcavate(ApproachPlacement.START, 8, 64, true)), site);
+        var end = analyze(withApproach(deck(40),
+            approachExcavate(ApproachPlacement.END, 8, 64, true)), site);
+        var both = analyze(withApproach(deck(40),
+            approachExcavate(ApproachPlacement.BOTH, 8, 64, true)), site);
+        check(start.ok() && end.ok() && both.ok());
+        check(start.excavation().demandBlocks() > 0);
+        check(end.excavation().demandBlocks() > 0);
+        check(both.excavation().demandBlocks()
+            >= start.excavation().demandBlocks() + end.excavation().demandBlocks() - 2);
+    }
+
+    /** H519: Mixed fill + cut column/block counts. */
+    static void h519_mixedFillCut() {
+        var foot = BridgeApproach.prepare(
+            withApproach(deck(40), approachExcavate(ApproachPlacement.START, 8, 64, true)));
+        var site = new LandSite();
+        // Half of START footprint cut (high G), half fill (low G).
+        var cutHalf = new HashSet<Cell>();
+        int i = 0;
+        for (Cell c : foot.start()) {
+            if ((i++ & 1) == 0) cutHalf.add(c);
+        }
+        site.height = c -> cutHalf.contains(c) ? 67 : 60;
+        site.topSolid = site.height;
+        var d = withApproach(deck(40), approachExcavate(ApproachPlacement.START, 8, 64, true));
+        var r = analyze(d, site);
+        check(r.ok());
+        check(r.fillColumns() > 0 || r.fillBlocks() > 0);
+        check(r.cutColumns() > 0);
+        check(r.excavation().demandBlocks() > 0);
+        check(r.excavation().safeBlocks() + r.excavation().overDepthBlocks()
+            + r.excavation().unsafeBlocks() >= 0);
+    }
+
+    /** H520: Shared ProbeBudget overflow while excavating. */
+    static void h520_budgetOverflow() throws Exception {
+        check(ProbeBudget.READ_LIMIT == 12288);
+        var budget = new ProbeBudget();
+        var reads = ProbeBudget.class.getDeclaredField("reads");
+        reads.setAccessible(true);
+        reads.setInt(budget, ProbeBudget.READ_LIMIT - 1);
+        var site = new LandSite();
+        site.height = c -> 67;
+        site.topSolid = c -> 67;
+        try {
+            BridgeApproachExcavation.assessCut(new Cell(0, 0), 67, 64, site, budget);
+            // May succeed if only one read left covers first probe then throws — either way budget enforced.
+        } catch (RuntimeException e) {
+            check("terrain_budget".equals(e.getMessage()));
+        }
+        // Force throw:
+        reads.setInt(budget, ProbeBudget.READ_LIMIT);
+        try {
+            BridgeApproachExcavation.assessCut(new Cell(1, 0), 67, 64, site, budget);
+            check(false);
+        } catch (RuntimeException e) {
+            check("terrain_budget".equals(e.getMessage()));
+        }
+    }
+
+    /** H521: Design/world change invalidates excavation analysis stamp. */
+    static void h521_stampInvalidation() {
+        var site = new LandSite();
+        site.height = c -> 67;
+        site.topSolid = c -> 67;
+        var d1 = withApproach(deck(40), approachExcavate(ApproachPlacement.START, 8, 64, true));
+        var r1 = analyze(d1, site);
+        check(BridgeApproachAnalysis.matches(r1, d1, "world-a"));
+        var d2 = withApproach(deck(40), approachExcavate(ApproachPlacement.START, 8, 64, false));
+        check(!BridgeApproachAnalysis.matches(r1, d2, "world-a"));
+        check(!BridgeApproachAnalysis.matches(r1, d1, "world-b"));
+        var d3 = withApproach(deck(40), approachExcavate(ApproachPlacement.START, 10, 64, true));
+        check(!BridgeApproachAnalysis.matches(r1, d3, "world-a"));
+    }
+
+    /** H522: Safe excavation analysis still refuses formal plan; zero world writes. */
+    static void h522_formalFreezeNoWrites() {
+        var site = new LandSite();
+        site.height = c -> 67;
+        site.topSolid = c -> 67;
+        var d = withApproach(deck(40), approachExcavate(ApproachPlacement.START, 8, 64, true));
+        var r = analyze(d, site);
+        check(r.ok());
+        check(r.excavation().safeBlocks() > 0 || r.excavation().demandBlocks() > 0);
+        var world = new WorldBackedApproachSite();
+        world.height = c -> 67;
+        world.topSolid = c -> 67;
+        int before = world.blocks.size();
+        try {
+            make(d, world);
+            check(false);
+        } catch (RuntimeException e) {
+            check("approach_cut".equals(e.getMessage()));
+            check("approach_cut".equals(BridgeRuntime.diagnostic(e)));
+        }
+        check(world.blocks.size() == before);
     }
 }

@@ -6,7 +6,7 @@
 
 Construction Integration Hotfix + Lifecycle Hotfixes 2–5 satisfy the original Tasks A–L plus analysis/planner CUT/deck/conflict parity. This document is the **gap matrix and freeze line**, not a re-implementation.
 
-**Frozen:** no limited excavation, no Phase 1.3A.3.2B.
+**Frozen for 3.2A hotfixes.** Limited excavation analysis continues in [3.2B.1](PHASE_1_3A_3_2B_1_IMPLEMENTATION.md) (construct dig still frozen).
 
 ## Hotfix commit chain (post-`85ea672`)
 

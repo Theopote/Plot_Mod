@@ -61,4 +61,20 @@ final class ApproachDesignerTest {
     @Test void h504_deckOwnsBeforeCut() { ApproachChecks.h504_deckOwnsBeforeCut(); }
     @Test void h505_abutAboveCutCounted() { ApproachChecks.h505_abutAboveCutCounted(); }
     @Test void h506_abutConflictBeforeCut() { ApproachChecks.h506_abutConflictBeforeCut(); }
+    @Test void h507_excavationDefaultOff() throws Exception { ApproachChecks.h507_excavationDefaultOff(); }
+    @Test void h508_excavationOffUnchanged() { ApproachChecks.h508_excavationOffUnchanged(); }
+    @Test void h509_cutContractFour() { ApproachChecks.h509_cutContractFour(); }
+    @Test void h510_overDepthRefuse() { ApproachChecks.h510_overDepthRefuse(); }
+    @Test void h511_naturalSnapshot() { ApproachChecks.h511_naturalSnapshot(); }
+    @Test void h512_protectedRefuse() { ApproachChecks.h512_protectedRefuse(); }
+    @Test void h513_fluidRefuse() { ApproachChecks.h513_fluidRefuse(); }
+    @Test void h514_cavityRefuse() { ApproachChecks.h514_cavityRefuse(); }
+    @Test void h515_supportRefuse() { ApproachChecks.h515_supportRefuse(); }
+    @Test void h516_deckExcluded() { ApproachChecks.h516_deckExcluded(); }
+    @Test void h517_abutConflictNotSafeCut() { ApproachChecks.h517_abutConflictNotSafeCut(); }
+    @Test void h518_placementParity() { ApproachChecks.h518_placementParity(); }
+    @Test void h519_mixedFillCut() { ApproachChecks.h519_mixedFillCut(); }
+    @Test void h520_budgetOverflow() throws Exception { ApproachChecks.h520_budgetOverflow(); }
+    @Test void h521_stampInvalidation() { ApproachChecks.h521_stampInvalidation(); }
+    @Test void h522_formalFreezeNoWrites() { ApproachChecks.h522_formalFreezeNoWrites(); }
 }

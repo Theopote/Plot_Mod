@@ -218,22 +218,33 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
     /**
      * Optional bridgehead approach. Null or {@link ApproachPlacement#NONE} means disabled.
      * Phase 1.3A.3.2A: formal pave + limited fill when enabled.
+     * Phase 1.3A.3.2B.1: {@code allowExcavation} enables cut analysis only (construct still refused).
      */
     public record ApproachSpec(ApproachPlacement placement, int length, ApproachWidthMode widthMode,
                                Integer width, ApproachTargetMode targetMode, Double targetElevation,
-                               String surfaceMaterial, String fillMaterial, Boolean paveSurface) {
+                               String surfaceMaterial, String fillMaterial, Boolean paveSurface,
+                               Boolean allowExcavation) {
         public static final ApproachSpec DEFAULTS = new ApproachSpec(
             ApproachPlacement.NONE, 12, ApproachWidthMode.INHERIT_DECK, null,
-            ApproachTargetMode.AUTO_TERRAIN, null, null, null, true);
+            ApproachTargetMode.AUTO_TERRAIN, null, null, null, true, false);
 
-        /** Compat ctor — pave on, inherit materials. */
+        /** Compat ctor — pave on, excavate off, inherit materials. */
         public ApproachSpec(ApproachPlacement placement, int length, ApproachWidthMode widthMode,
                             Integer width, ApproachTargetMode targetMode, Double targetElevation) {
-            this(placement, length, widthMode, width, targetMode, targetElevation, null, null, true);
+            this(placement, length, widthMode, width, targetMode, targetElevation, null, null, true, false);
+        }
+
+        /** Compat ctor — excavate off. */
+        public ApproachSpec(ApproachPlacement placement, int length, ApproachWidthMode widthMode,
+                            Integer width, ApproachTargetMode targetMode, Double targetElevation,
+                            String surfaceMaterial, String fillMaterial, Boolean paveSurface) {
+            this(placement, length, widthMode, width, targetMode, targetElevation,
+                surfaceMaterial, fillMaterial, paveSurface, false);
         }
 
         public ApproachSpec {
             if (paveSurface == null) paveSurface = true;
+            if (allowExcavation == null) allowExcavation = false;
             if (placement == null || widthMode == null || targetMode == null)
                 throw new IllegalArgumentException("approach");
             if (placement == ApproachPlacement.NONE) {
@@ -262,6 +273,11 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
         /** Effective pave flag (null/true → pave). */
         public boolean shouldPave() {
             return paveSurface == null || paveSurface;
+        }
+
+        /** Analysis-only excavation admission (null/false → off). */
+        public boolean allowsExcavationAnalysis() {
+            return allowExcavation != null && allowExcavation;
         }
 
         public int resolvedWidth(double deckWidth) {

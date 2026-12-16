@@ -302,6 +302,8 @@ final class BridgeRuntime {
                  "single", "path_required", "integer", "expired", "budget", "pick_line", "changed",
                  "abutment_overlap", "abutment_size", "abutment",
                  "approach_cut", "approach_step", "clearance", "abut_conflict", "approach",
+                 "excavation_depth", "excavation_cavity", "excavation_protected",
+                 "excavation_support", "excavation_neighbor",
                  "approach_target", "geometry_unavailable" -> e.getMessage();
             default -> "runtime_error";
         };
