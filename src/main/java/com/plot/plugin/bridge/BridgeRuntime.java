@@ -97,50 +97,33 @@ final class BridgeRuntime {
     }
 
     /**
-     * Explicit Generate action. Abutment from current prepare; enabled abut + prepare failure
-     * → analysis unavailable (no silent empty Footprint).
+     * Explicit Generate read. Any BridgePlanner.prepare failure → geometry_unavailable
+     * immediately (no terrain sampling, no empty-deck degrade).
      */
     BridgeApproachAnalysis.Result analyzeApproach(Design d) {
         approachAnalysis = null;
         if (d == null || !BridgeApproach.active(d)) return null;
         String worldKey = approachWorldKeyOrNull();
         if (worldKey == null) {
-            approachAnalysis = BridgeApproachAnalysis.analyze(d, site, "invalid", null,
-                BridgeApproachAnalysis.WorldBounds.DEFAULT, Set.of());
+            approachAnalysis = BridgeApproachAnalysis.emptyIssue(d, "invalid", "world");
             return approachAnalysis;
         }
         BridgeApproachAnalysis.WorldBounds bounds;
         try {
             bounds = site.worldBounds();
         } catch (RuntimeException e) {
-            approachAnalysis = BridgeApproachAnalysis.analyze(d, site, "invalid", null,
-                BridgeApproachAnalysis.WorldBounds.DEFAULT, Set.of());
+            approachAnalysis = BridgeApproachAnalysis.emptyIssue(d, "invalid", "world");
             return approachAnalysis;
         }
-        BridgeAbutments.Footprint abutFoot = null;
-        Set<BridgeSupports.Cell> deck = Set.of();
-        boolean abutOn = BridgeAbutments.active(d);
+        BridgeAbutments.Footprint abutFoot;
+        Set<BridgeSupports.Cell> deck;
         try {
             var layout = BridgePlanner.prepare(d);
             abutFoot = layout.abutments();
             deck = BridgePlanner.deckCells(layout);
         } catch (RuntimeException e) {
-            if (abutOn) {
-                approachAnalysis = BridgeApproachAnalysis.analyze(d, site, worldKey, null, bounds, Set.of());
-                // Force unavailable: wrap by replacing with fail via empty + issue
-                approachAnalysis = new BridgeApproachAnalysis.Result(
-                    BridgeApproachAnalysis.stamp(d, worldKey, ""),
-                    BridgeApproach.Footprint.empty(),
-                    BridgeApproachAnalysis.EndAnalysis.empty(),
-                    BridgeApproachAnalysis.EndAnalysis.empty(),
-                    0, 0, 0, 0, 0, 0, 0, 0, 0, List.of(), Map.of(),
-                    "geometry_unavailable", null);
-                return approachAnalysis;
-            }
-            // No abutment — empty Footprint is legitimate; still need deck if possible.
-            try {
-                deck = BridgePlanner.deckCells(BridgePlanner.prepare(d));
-            } catch (RuntimeException ignored) {}
+            approachAnalysis = BridgeApproachAnalysis.emptyIssue(d, worldKey, "geometry_unavailable");
+            return approachAnalysis;
         }
         approachAnalysis = BridgeApproachAnalysis.analyze(d, site, worldKey, abutFoot, bounds, deck);
         return approachAnalysis;

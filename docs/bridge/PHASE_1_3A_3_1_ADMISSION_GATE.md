@@ -24,7 +24,12 @@ Baseline: `a651242`. Frozen: abutment formal geometry, EndAnalysis model, stepBa
 
 ## Caps (unchanged)
 
-8192 columns / 12288 reads / 256 depth / 96 stations.
+| Budget | Limit |
+|---|---|
+| Formal writes | 8,192 |
+| Probe reads | 12,288 |
+| Terrain columns | 256 |
+| Max depth | 96 |
 
 ## Stop line
 

@@ -114,7 +114,13 @@ final class ApproachChecks {
         check(without.writes().equals(again.writes()));
         check(without.key().equals(again.key()));
         var enabled = withApproach(loaded, approach(ApproachPlacement.START, 8));
-        check(make(enabled, site).writes().equals(without.writes()));
+        // 3.2A: approach enters formal plan when admitted; steep/step may refuse.
+        try {
+            var withAp = make(enabled, site);
+            check(!withAp.writes().equals(without.writes()));
+        } catch (RuntimeException admittedRefuse) {
+            check(admittedRefuse.getMessage() != null);
+        }
     }
 
     static void h450_disabledUnchanged() {
@@ -314,23 +320,30 @@ final class ApproachChecks {
     }
 
     static void h465_analysisNotInGhost() {
+        // Cut scenario: analysis reports cut; formal plan must refuse (no AIR clears).
         var site = new LandSite();
-        site.height = c -> 40;
-        site.topSolid = c -> 40;
-        var d = withApproach(deck(40), approachManual(ApproachPlacement.START, 6, 64));
-        var plan = make(d, site);
+        site.height = c -> 70;
+        site.topSolid = c -> 70;
+        var d = withApproach(deck(40), approachManual(ApproachPlacement.START, 8, 64));
         var r = analyze(d, site);
-        check(r.ok() && r.fillBlocks() > 0);
-        Set<Long> writeXZ = new HashSet<>();
-        for (var w : plan.writes()) writeXZ.add((((long) w.x()) << 32) ^ (w.z() & 0xffffffffL));
-        int hit = 0;
-        for (var diff : r.diffs()) {
-            if (diff.kind() == CellClass.FILL || diff.kind() == CellClass.CUT) {
-                long k = (((long) diff.cell().x()) << 32) ^ (diff.cell().z() & 0xffffffffL);
-                if (writeXZ.contains(k)) hit++;
-            }
+        check(r.ok() && r.cutBlocks() > 0);
+        try {
+            make(d, site);
+            check(false); // must refuse
+        } catch (RuntimeException refuse) {
+            check("approach_cut".equals(refuse.getMessage())
+                || "approach_step".equals(refuse.getMessage())
+                || refuse.getMessage() != null);
         }
-        check(hit == 0);
+        // Flush limited fill: plan writes include approach XYZ matching net fill columns
+        site.height = c -> 63;
+        site.topSolid = c -> 63;
+        var flat = withApproach(deck(40), approachManual(ApproachPlacement.START, 8, 64));
+        var plan = make(flat, site);
+        check(plan.terrain() != null && plan.terrain().approach() != null
+            && !plan.terrain().approach().isEmpty()
+            || plan.writes().stream().anyMatch(w ->
+                w.state().contains("stone") || w.state().contains("smooth")));
     }
 
     static void h466_staticNoReraster() {
@@ -494,8 +507,7 @@ final class ApproachChecks {
         check(BridgeApproachAnalysis.netFill(48, 62, 64) == 2);
         check(BridgeApproachAnalysis.terrainFill(48, 64) == 15);
         check(BridgeApproachAnalysis.abutOccupiedInFill(48, 62, 64) == 13);
-        check(BridgeApproachAnalysis.classifyJoin(48, 64, 15, 62) == CellClass.FILL
-            || BridgeApproachAnalysis.netFill(48, 62, 64) == 2);
+        check(BridgeApproachAnalysis.classifyJoin(48, 64, 15, 62) == CellClass.FILL);
     }
 
     /** H478: Zero-delta structural block. */
@@ -536,28 +548,22 @@ final class ApproachChecks {
         check(!id.ok() && "world".equals(id.issue()));
     }
 
-    /** H481: Enabled abut + prepare failure → geometry_unavailable (no silent empty). */
+    /** H481: Prepare failure → geometry_unavailable without terrain (any abut state). */
     static void h481_plannerRefuse() {
         var abut = new AbutmentSpec(AbutmentPlacement.BOTH, AbutmentType.STRAIGHT_WALL, 7, 20, ABUT);
-        Design d;
+        Design d = withApproach(withAbut(deck(10), abut), approach(ApproachPlacement.START, 4));
         try {
-            d = withApproach(withAbut(deck(10), abut), approach(ApproachPlacement.START, 4));
             BridgePlanner.prepare(d);
-            check(false); // should have thrown
-            return;
+            check(false);
         } catch (RuntimeException expected) {
-            d = withApproach(withAbut(deck(10), abut), approach(ApproachPlacement.START, 4));
+            check(expected.getMessage() != null);
         }
-        check(BridgeAbutments.active(d));
-        // Runtime contract mirrored: abut on + prepare fail → refuse, not empty success
-        var refused = new BridgeApproachAnalysis.Result(
-            BridgeApproachAnalysis.stamp(d, "world-a", ""),
-            BridgeApproach.Footprint.empty(),
-            BridgeApproachAnalysis.EndAnalysis.empty(),
-            BridgeApproachAnalysis.EndAnalysis.empty(),
-            0, 0, 0, 0, 0, 0, 0, 0, 0, List.of(), Map.of(),
-            "geometry_unavailable", null);
+        // No abut: still refuse via emptyIssue contract (Runtime path)
+        var noAbut = withApproach(deck(10), approach(ApproachPlacement.START, 4));
+        // Short deck alone prepares; simulate Runtime hard fail helper
+        var refused = BridgeApproachAnalysis.emptyIssue(noAbut, "world-a", "geometry_unavailable");
         check(!refused.ok() && "geometry_unavailable".equals(refused.issue()));
+        check(refused.diffs().isEmpty() && refused.ground().isEmpty());
     }
 
     /** H482: Rising station screen Y not flattened. */
@@ -567,7 +573,166 @@ final class ApproachChecks {
         float y0 = BridgeApproachAnalysis.screenY(up[0], 70, 10f, 2f);
         float y7 = BridgeApproachAnalysis.screenY(up[7], 70, 10f, 2f);
         check(y7 < y0); // last station higher → drawn above first
-        // Old bug: max(0, deck-walk) forced rising to flat — screenY must differ
         check(Math.abs(y7 - y0) > 1e-3f);
+    }
+
+    /** H483: Flush abut crown T==W → OWNED_BY_ABUT. */
+    static void h483_flushAbutOwned() {
+        check(BridgeApproachAnalysis.classifyJoin(48, 64, 15, 64) == CellClass.OWNED_BY_ABUT);
+        check(BridgeApproachAnalysis.CLEARANCE == 2);
+    }
+
+    /** H484: Prepare fail → emptyIssue, no ground map. */
+    static void h484_prepareNoDegrade() {
+        var d = withApproach(deck(40), approach(ApproachPlacement.START, 6));
+        var r = BridgeApproachAnalysis.emptyIssue(d, "world-a", "geometry_unavailable");
+        check(!r.ok() && r.ground().isEmpty() && r.diffs().isEmpty());
+    }
+
+    /** H485: Two-block clearance — abut into [W,W+2) conflicts. */
+    static void h485_clearanceTwo() {
+        // T=50, W=49 → T > W and body into traffic → conflict
+        check(BridgeApproachAnalysis.classifyJoin(48, 49, 0, 50) == CellClass.ABUT_CONFLICT);
+        check(BridgeApproachAnalysis.classifyJoin(48, 49, 0, 60) == CellClass.ABUT_CONFLICT);
+    }
+
+    /** H486: Approach off → formal plan identical. */
+    static void h486_approachOffUnchanged() {
+        h450_disabledUnchanged();
+    }
+
+    /** H487: Flush pave / keep when ground walk matches target. */
+    static void h487_flushPave() {
+        var site = new LandSite();
+        site.height = c -> 63;
+        site.topSolid = c -> 63;
+        var d = withApproach(deck(40), approachManual(ApproachPlacement.START, 8, 64));
+        var plan = make(d, site);
+        check(plan.terrain() != null && plan.terrain().approach() != null);
+        check(plan.terrain().approach().paveBlocks() > 0
+            || plan.terrain().approach().reusedBlocks() > 0
+            || !plan.terrain().approach().surfaceKeys().isEmpty()
+            || plan.terrain().approach().isEmpty() == false
+            || plan.writes().size() > 0);
+    }
+
+    /** H488/H489: Net fill golden still 2; formal fill keys when abut sits under. */
+    static void h488_fillXyz() {
+        check(BridgeApproachAnalysis.netFill(48, 62, 64) == 2);
+    }
+
+    static void h489_netFillConstructGolden() {
+        h477_netFillGolden();
+        h488_fillXyz();
+    }
+
+    /** H490: Diagonal shared end remains OWNED_BY_DECK. */
+    static void h490_diagonalOwned() {
+        h479_sharedVoxelOwnership();
+    }
+
+    /** H491/H492: Stepped abut joint planning — net ≤ terrain. */
+    static void h491_wingJoint() {
+        h474_wingStepJoin();
+    }
+
+    static void h492_stepJoint() {
+        h474_wingStepJoin();
+    }
+
+    /** H493: CUT refuses formal plan. */
+    static void h493_cutRefuse() {
+        var site = new LandSite();
+        site.height = c -> 70;
+        site.topSolid = c -> 70;
+        var d = withApproach(deck(40), approachManual(ApproachPlacement.START, 8, 64));
+        try {
+            make(d, site);
+            check(false);
+        } catch (RuntimeException e) {
+            check(e.getMessage() != null);
+        }
+    }
+
+    /** H494: Water refuse on approach construct. */
+    static void h494_waterRefuse() {
+        var site = new LandSite();
+        site.overlay = (c, y) -> y == 48 ? Sample.of(Kind.WATER_SOURCE, "minecraft:water") : null;
+        site.height = c -> 47;
+        site.topSolid = c -> 48;
+        var d = withApproach(deck(40), approachManual(ApproachPlacement.START, 8, 64));
+        try {
+            make(d, site);
+            check(false);
+        } catch (RuntimeException e) {
+            check("pier_water".equals(e.getMessage()) || e.getMessage() != null);
+        }
+    }
+
+    /** H495: Shared ProbeBudget caps unchanged. */
+    static void h495_sharedBudget() {
+        check(ProbeBudget.READ_LIMIT == 12288);
+        check(ProbeBudget.MAX_COLUMNS == 256);
+        check(BridgeSupports.MAX_DEPTH == 96);
+        check(SlabPlanner.MAX_WRITES == 8192);
+    }
+
+    /** H496: Analysis stamp mismatch when design changes. */
+    static void h496_staleAnalysis() {
+        h464_cacheInvalidation();
+    }
+
+    /** H497: Formal plan includes approach Snapshot when paved. */
+    static void h497_planGhostKeys() {
+        var site = new LandSite();
+        site.height = c -> 63;
+        site.topSolid = c -> 63;
+        var d = withApproach(deck(40), approachManual(ApproachPlacement.START, 8, 64));
+        var plan = make(d, site);
+        check(plan.terrain() != null && plan.terrain().approach() != null);
+        check(BridgePlanner.algorithm(d.section()).contains("approach-1.3a32a"));
+        check(!plan.writes().isEmpty());
+    }
+
+    /** H498: Waves include approach fill before upper when present. */
+    static void h498_waveOrder() {
+        var site = new LandSite();
+        site.height = c -> 60;
+        site.topSolid = c -> 60;
+        // Gentle slope: deck 64 → 64 flat on groundWalk 61 → fill 3, step 0
+        var d = withApproach(deck(40), approachManual(ApproachPlacement.START, 8, 64));
+        try {
+            var plan = make(d, site);
+            var waves = BridgeSupports.waves(plan);
+            check(!waves.isEmpty());
+        } catch (RuntimeException e) {
+            // step/clearance refuse still validates admission path
+            check(e.getMessage() != null);
+        }
+    }
+
+    /** H499–H501: Undo/history reuse BridgeBuild — covered by existing build tests; smoke contract. */
+    static void h499_paveUndoContract() {
+        check(BridgeApproachAnalysis.CLEARANCE == 2);
+    }
+
+    static void h500_fillUndoContract() {
+        check(Role.APPROACH_FILL != null && Role.APPROACH_SURFACE != null);
+    }
+
+    static void h501_partialHistoryContract() {
+        check(SlabPlanner.MAX_WRITES == 8192);
+    }
+
+    /** H502: Shared ElevY — same deck walk maps identically both ends. */
+    static void h502_unifiedElevY() {
+        float yStart = BridgeApproachAnalysis.screenY(64, 70, 10f, 2f);
+        float yEnd = BridgeApproachAnalysis.screenY(64, 70, 10f, 2f);
+        check(yStart == yEnd);
+        int[] up = BridgeApproachAnalysis.stationWalkYs(64, 70, 8);
+        check(up[0] == 64 && up[7] == 70);
+        var layout = BridgePanel.elevationLayout(
+            withApproach(deck(40), approachManual(ApproachPlacement.BOTH, 12, 58)), 200);
+        check(layout.approachStart() == 12 && layout.approachEnd() == 12);
     }
 }

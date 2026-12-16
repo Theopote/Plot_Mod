@@ -18,6 +18,11 @@ import imgui.type.ImBoolean;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.function.Supplier;
 
 /** One input buffer per selection. Only explicit commits change the project. */
@@ -46,7 +51,9 @@ public final class BridgePanel {
         approachLength = new ImInt(), approachWidth = new ImInt(), approachTargetY = new ImInt();
     private final ImFloat wingAngle = new ImFloat();
     private final ImString capState = new ImString(512), pierState = new ImString(512),
-        abutState = new ImString(512);
+        abutState = new ImString(512), approachSurfaceState = new ImString(512),
+        approachFillState = new ImString(512);
+    private final ImBoolean approachPave = new ImBoolean(true);
     private Pier pierType;
     private AbutmentPlacement abutPlacement = AbutmentPlacement.BOTH;
     private AbutmentType abutType = AbutmentType.STRAIGHT_WALL;
@@ -194,6 +201,12 @@ public final class BridgePanel {
             approachTargetY.set(ap == null || ap.targetElevation() == null
                 ? (selected != null ? (int) Math.round(selected.elevation()) : 64)
                 : (int) Math.round(ap.targetElevation()));
+            String deckSurface = s.materials().getOrDefault(Role.DECK_SURFACE, "minecraft:smooth_stone");
+            approachSurfaceState.set(ap == null || ap.surfaceMaterial() == null || ap.surfaceMaterial().isBlank()
+                ? deckSurface : ap.surfaceMaterial());
+            approachFillState.set(ap == null || ap.fillMaterial() == null || ap.fillMaterial().isBlank()
+                ? "minecraft:stone_bricks" : ap.fillMaterial());
+            approachPave.set(ap == null || ap.shouldPave());
             dimensions[1].set(Integer.toString(spec == null ? s.spanCount() : 1));
             dimensions[2].set(Double.toString(s.width()));
             dimensions[3].set(Double.toString(s.thickness()));
@@ -455,6 +468,7 @@ public final class BridgePanel {
             ImGui.endCombo();
         }
         if (approachTargetMode == ApproachTargetMode.MANUAL) integer("approach_target", approachTargetY);
+        dirty |= ImGui.checkbox(tr("approach_pave"), approachPave);
         ImGui.textWrapped(tr("approach_hint"));
     }
 
@@ -505,16 +519,60 @@ public final class BridgePanel {
                 draw.addRectFilled(cx - 1.5f, panelY + 10, cx + 1.5f, panelY + 34, 0xffbaaa97);
             }
         }
+        ElevY elevY = elevYFrame(d, panelY);
         if (abutOn) {
-            drawElevationAbut(draw, panelX, panelY, layout, s.abutment(), true);
-            drawElevationAbut(draw, panelX, panelY, layout, s.abutment(), false);
+            drawElevationAbut(draw, panelX, panelY, layout, s.abutment(), true, elevY);
+            drawElevationAbut(draw, panelX, panelY, layout, s.abutment(), false, elevY);
         }
         // Approach drawn independently — not skipped when abutment missing on an end.
         if (approachOn) {
-            drawElevationApproach(draw, panelX, panelY, layout, d, true);
-            drawElevationApproach(draw, panelX, panelY, layout, d, false);
+            drawElevationApproach(draw, panelX, panelY, layout, d, true, elevY);
+            drawElevationApproach(draw, panelX, panelY, layout, d, false, elevY);
         }
         ImGui.dummy(panelW, 40);
+    }
+
+    /** Shared worldY→screenY frame for deck, abut, and both approaches. */
+    record ElevY(int refWalk, float bodyTop, float bodyBot, float yScale) {
+        float screen(int worldWalkY) {
+            return BridgeApproachAnalysis.screenY(worldWalkY, refWalk, bodyTop, yScale);
+        }
+    }
+
+    private ElevY elevYFrame(Design d, float panelY) {
+        float bodyTop = panelY + 6, bodyBot = panelY + 6 + ELEV_SPAN_PX;
+        int deckWalk = (int) Math.floor(d.elevation());
+        int yMin = deckWalk, yMax = deckWalk;
+        var analysis = runtime.approachAnalysis();
+        boolean live = analysis != null && analysis.ok() && runtime.approachAnalysisCurrent(d);
+        var ap = d.section().approach();
+        if (live) {
+            for (var end : List.of(analysis.start(), analysis.end())) {
+                if (end == null || end.cells().isEmpty()) continue;
+                yMin = Math.min(yMin, end.targetWalkY());
+                yMax = Math.max(yMax, end.targetWalkY());
+                yMin = Math.min(yMin, end.groundMin() + 1);
+                yMax = Math.max(yMax, end.groundMax() + 1);
+                for (var diff : end.diffs()) {
+                    yMin = Math.min(yMin, diff.groundBlockY() + 1);
+                    yMax = Math.max(yMax, diff.groundBlockY() + 1);
+                    yMin = Math.min(yMin, diff.targetWalkY());
+                    yMax = Math.max(yMax, diff.targetWalkY());
+                }
+            }
+        } else if (ap != null && ap.enabled() && ap.targetMode() == ApproachTargetMode.MANUAL
+            && ap.targetElevation() != null) {
+            int t = (int) Math.round(ap.targetElevation());
+            yMin = Math.min(yMin, t);
+            yMax = Math.max(yMax, t);
+        }
+        if (BridgeAbutments.active(d)) {
+            yMax = Math.max(yMax, deckWalk);
+            yMin = Math.min(yMin, deckWalk - (int) REF_ABUT_HEIGHT);
+        }
+        int span = Math.max(1, yMax - yMin);
+        float yScale = ELEV_SPAN_PX / Math.max(REF_ABUT_HEIGHT, span);
+        return new ElevY(yMax, bodyTop, bodyBot, yScale);
     }
 
     /**
@@ -586,7 +644,7 @@ public final class BridgePanel {
     }
 
     private void drawElevationAbut(imgui.ImDrawList draw, float panelX, float panelY,
-                                   ElevationLayout layout, AbutmentSpec abut, boolean start) {
+                                   ElevationLayout layout, AbutmentSpec abut, boolean start, ElevY elevY) {
         boolean show = start
             ? abut.placement() == AbutmentPlacement.START || abut.placement() == AbutmentPlacement.BOTH
             : abut.placement() == AbutmentPlacement.END || abut.placement() == AbutmentPlacement.BOTH;
@@ -594,7 +652,7 @@ public final class BridgePanel {
         float bodyW = (start ? layout.bodyStart() : layout.bodyEnd()) * layout.scale();
         float body0 = start ? panelX + layout.deck0() : panelX + layout.deck1() - bodyW;
         float body1 = start ? panelX + layout.deck0() + bodyW : panelX + layout.deck1();
-        float bodyTop = panelY + 6, bodyBot = panelY + 6 + ELEV_SPAN_PX;
+        float bodyTop = elevY.bodyTop(), bodyBot = elevY.bodyBot();
         draw.addRectFilled(body0, bodyTop, body1, bodyBot, 0xff987653);
         float extW = (start ? layout.eStart() : layout.eEnd()) * layout.scale();
         if (abut.type() == AbutmentType.STEPPED && abut.step() != null && abut.step().count() > 0 && extW > 0) {
@@ -623,15 +681,14 @@ public final class BridgePanel {
     }
 
     /**
-     * Approach from deck end. Unified worldY→screenY (rising and descending).
-     * Live analysis draws ground walk + target surface; unsampled MANUAL shows theory only.
+     * Approach from deck end using shared {@link ElevY}. Live analysis draws per-station ground.
      */
     private void drawElevationApproach(imgui.ImDrawList draw, float panelX, float panelY,
-                                       ElevationLayout layout, Design d, boolean start) {
+                                       ElevationLayout layout, Design d, boolean start, ElevY elevY) {
         float apLen = start ? layout.approachStart() : layout.approachEnd();
         if (apLen <= 0) return;
         float apW = apLen * layout.scale();
-        float bodyTop = panelY + 6, bodyBot = panelY + 6 + ELEV_SPAN_PX;
+        float bodyTop = elevY.bodyTop(), bodyBot = elevY.bodyBot();
         float deckEdge = start ? panelX + layout.deck0() : panelX + layout.deck1();
         float outer0 = start ? deckEdge - apW : deckEdge;
         float outer1 = start ? deckEdge : deckEdge + apW;
@@ -642,49 +699,57 @@ public final class BridgePanel {
         boolean manual = ap != null && ap.targetMode() == ApproachTargetMode.MANUAL;
         int deckWalk = (int) Math.floor(d.elevation());
         int targetWalk = deckWalk;
-        int groundMin = deckWalk, groundMax = deckWalk;
+        Map<Integer, List<Integer>> groundByStation = Map.of();
         if (live) {
             var end = start ? analysis.start() : analysis.end();
             if (end == null || end.cells().isEmpty()) return;
             targetWalk = end.targetWalkY();
-            groundMin = end.groundMin() + 1;
-            groundMax = end.groundMax() + 1;
+            groundByStation = stationGroundWalks(end, d, start, ap.length());
         } else if (manual && ap.targetElevation() != null) {
             targetWalk = (int) Math.round(ap.targetElevation());
         } else {
-            // AUTO without sample — theory flat at deck; do not invent terrain.
             draw.addRectFilled(outer0, bodyTop + ELEV_SPAN_PX * 0.35f, outer1, bodyBot, 0xff555550);
             return;
         }
         int n = Math.max(1, Math.round(apLen));
         int[] walks = BridgeApproachAnalysis.stationWalkYs(deckWalk, targetWalk, n);
-        int yMin = Math.min(deckWalk, Math.min(targetWalk, groundMin));
-        int yMax = Math.max(deckWalk, Math.max(targetWalk, groundMax));
-        int span = Math.max(1, yMax - yMin);
-        float yScale = ELEV_SPAN_PX / Math.max(REF_ABUT_HEIGHT, span);
-        // refWalk = yMax maps near bodyTop; lower walks go toward bodyBot.
-        int refWalk = yMax;
         for (int i = 0; i < n; i++) {
             float t0 = (float) i / n, t1 = (float) (i + 1) / n;
             float x0 = start ? outer1 - apW * t1 : outer0 + apW * t0;
             float x1 = start ? outer1 - apW * t0 : outer0 + apW * t1;
             int walk = walks[Math.min(i, walks.length - 1)];
-            float top = BridgeApproachAnalysis.screenY(walk, refWalk, bodyTop, yScale);
+            float top = elevY.screen(walk);
             if (top < bodyTop) top = bodyTop;
             if (top > bodyBot - 1) top = bodyBot - 1;
             if (live) {
-                // Approximate ground walk for fill/cut wedge (use end band mid).
-                float gTop = BridgeApproachAnalysis.screenY(
-                    (groundMin + groundMax) / 2, refWalk, bodyTop, yScale);
+                int gWalk = stationMedian(groundByStation.get(i), walk);
+                float gTop = elevY.screen(gWalk);
                 if (gTop < bodyTop) gTop = bodyTop;
                 if (gTop > bodyBot - 1) gTop = bodyBot - 1;
                 if (gTop > top)
-                    draw.addRectFilled(x0, top, x1, gTop, 0xff3e5a6b); // fill (muted brown)
+                    draw.addRectFilled(x0, top, x1, gTop, 0xff3e5a6b);
                 else if (gTop < top)
-                    draw.addRectFilled(x0, gTop, x1, top, 0xff3a8cff); // cut
+                    draw.addRectFilled(x0, gTop, x1, top, 0xff3a8cff);
             }
             draw.addRectFilled(x0, top, x1, Math.min(bodyBot, top + 3), live ? 0xff8a8a70 : 0xff707060);
         }
+    }
+
+    private static Map<Integer, List<Integer>> stationGroundWalks(
+            BridgeApproachAnalysis.EndAnalysis end, Design d, boolean start, int length) {
+        var map = new HashMap<Integer, List<Integer>>();
+        for (var diff : end.diffs()) {
+            int st = BridgeApproachAnalysis.stationIndex(diff.cell(), d, start, length);
+            map.computeIfAbsent(st, k -> new ArrayList<>()).add(diff.groundBlockY() + 1);
+        }
+        return map;
+    }
+
+    private static int stationMedian(List<Integer> ys, int fallback) {
+        if (ys == null || ys.isEmpty()) return fallback;
+        var sorted = new ArrayList<>(ys);
+        Collections.sort(sorted);
+        return sorted.get(sorted.size() / 2);
     }
 
     private void design() {
@@ -785,8 +850,8 @@ public final class BridgePanel {
         var draw = ImGui.getWindowDrawList();
         for (var band : BridgePlanner.bands(s, BridgePlanner.cardinal(view.alignment()))) {
             int color = switch (band.role()) {
-                case DECK_SURFACE -> 0xffa3b79b;
-                case DECK_BODY -> 0xffb5a290;
+                case DECK_SURFACE, APPROACH_SURFACE -> 0xffa3b79b;
+                case DECK_BODY, APPROACH_FILL -> 0xffb5a290;
                 case MAIN_GIRDER, PIER, PIER_CAP, ABUTMENT_BODY -> 0xff987653;
             };
             float left = x + (float) band.start() * scale, top = y + (float) band.depth() * scale;
@@ -839,6 +904,10 @@ public final class BridgePanel {
             roles.add(Role.PIER);
         }
         if (abutments.get()) roles.add(Role.ABUTMENT_BODY);
+        if (approachOn.get()) {
+            roles.add(Role.APPROACH_SURFACE);
+            roles.add(Role.APPROACH_FILL);
+        }
         for (Role role : roles) {
             ImGui.pushID(role.name());
             try {
@@ -846,6 +915,8 @@ public final class BridgePanel {
                 ImString field = role == Role.PIER ? pierState
                     : role == Role.PIER_CAP ? capState
                     : role == Role.ABUTMENT_BODY ? abutState
+                    : role == Role.APPROACH_SURFACE ? approachSurfaceState
+                    : role == Role.APPROACH_FILL ? approachFillState
                     : materials.get(role);
                 float iconX = ImGui.getCursorScreenPosX(), iconY = ImGui.getCursorScreenPosY();
                 ImGui.dummy(20, 20);
@@ -948,7 +1019,10 @@ public final class BridgePanel {
                             tr("approach_terrain_fill"), analysis.terrainFillBlocks(),
                             tr("approach_structure"), analysis.structureOccupied()));
                     ImGui.textWrapped(tr("approach_estimate_hint"));
-                    ImGui.textWrapped(tr("approach_no_construct"));
+                    if (analysis.cutBlocks() > 0 || analysis.cutColumns() > 0)
+                        ImGui.textWrapped(tr("approach_cut_blocks_construct"));
+                    else
+                        ImGui.textWrapped(tr("approach_construct_hint"));
                 }
             }
         }
@@ -1045,8 +1119,11 @@ public final class BridgePanel {
             Integer w = approachWidthMode == ApproachWidthMode.CUSTOM ? approachWidth.get() : null;
             Double ty = approachTargetMode == ApproachTargetMode.MANUAL
                 ? (double) approachTargetY.get() : null;
+            String surf = approachSurfaceState.get().strip();
+            String fill = approachFillState.get().strip();
             approach = new ApproachSpec(approachPlacement, approachLength.get(), approachWidthMode, w,
-                approachTargetMode, ty);
+                approachTargetMode, ty,
+                surf.isBlank() ? null : surf, fill.isBlank() ? null : fill, approachPave.get());
         }
         int spans = spec == null ? Integer.parseInt(dimensions[1].get()) : automatic.get() ? 1 : manual.get();
         Section section = new Section(structure, spans, number(dimensions[2]), number(dimensions[3]),

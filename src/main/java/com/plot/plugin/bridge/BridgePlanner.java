@@ -73,15 +73,28 @@ public final class BridgePlanner {
         }
         if (BridgeAbutments.active(d))
             palette.put(Role.ABUTMENT_BODY, site.verifyMaterial(d.section().abutment().material()));
+        if (BridgeApproach.active(d)) {
+            ApproachSpec ap = d.section().approach();
+            String surface = ap.surfaceMaterial() == null || ap.surfaceMaterial().isBlank()
+                ? d.section().materials().get(Role.DECK_SURFACE) : ap.surfaceMaterial();
+            String fill = ap.fillMaterial() == null || ap.fillMaterial().isBlank()
+                ? "minecraft:stone_bricks" : ap.fillMaterial();
+            palette.put(Role.APPROACH_SURFACE, site.verifyMaterial(surface));
+            palette.put(Role.APPROACH_FILL, site.verifyMaterial(fill));
+        }
         return palette;
     }
 
     static String algorithm(Section s) {
-        return switch (s.structure()) {
+        String base = switch (s.structure()) {
             case BEAM_SLAB -> "slab-1.2a-grid2";
             case BEAM_BOX -> "box-1.2a-grid2/" + s.box();
             case BEAM_TWIN_GIRDER -> "twin-1.2a-grid2/" + s.twin();
         };
+        if (s.approach() != null && s.approach().enabled())
+            base += "/approach-1.3a32a/" + s.approach().placement() + "/" + s.approach().length()
+                + (s.approach().shouldPave() ? "/pave" : "/nopave");
+        return base;
     }
 
     static boolean cardinal(Alignment a) {
@@ -209,6 +222,17 @@ public final class BridgePlanner {
                         abut.digest(), 0, 0, 0, 0, abut);
                 } else {
                     snapshot = snapshot.withAbutments(abut);
+                }
+            }
+            if (BridgeApproach.active(design)) {
+                if (!(site instanceof BridgeSupports.Land land)) throw new IllegalArgumentException("no_ground");
+                var approach = BridgeApproachPlanner.append(design, this, land, palette, writes, pierCells, budget);
+                if (snapshot == null) {
+                    var emptyLayout = new BridgeSupports.Layout(bearingTop, bearingTop, List.of());
+                    snapshot = new BridgeSupports.Snapshot(emptyLayout, Map.of(), Map.of(), "", "", false,
+                        approach.digest(), 0, 0, 0, 0, BridgeAbutments.Terrain.none(), approach);
+                } else {
+                    snapshot = snapshot.withApproach(approach);
                 }
             }
             if (snapshot != null) key = snapshot.bind(key);

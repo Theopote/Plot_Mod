@@ -20,8 +20,8 @@ import java.util.*;
 final class BridgeApproachAnalysis {
     static final int MAX_DEPTH = BridgeSupports.MAX_DEPTH;
     static final double STEEP_SLOPE = 0.5;
-    /** Conservative traffic headroom above walk Y (blocks). */
-    static final int CLEARANCE = 1;
+    /** Traffic headroom above walk Y (blocks). Fixed at 2 for player passage. */
+    static final int CLEARANCE = 2;
 
     private BridgeApproachAnalysis() {}
 
@@ -298,8 +298,10 @@ final class BridgeApproachAnalysis {
     }
 
     /**
-     * Space occupancy join. Legal sit-on: approach surface at/above abut exclusive top.
-     * delta=0 with abut body in traffic slab → conflict.
+     * Space occupancy join.
+     * T &lt; W: legal sit-on / fill above abut exclusive top.
+     * T == W: abut crown is the walk surface → OWNED_BY_ABUT (net 0).
+     * T &gt; W: abut body in traffic slab [W, W+CLEARANCE) → ABUT_CONFLICT.
      */
     static CellClass classifyJoin(int groundBlockY, int targetWalkY, int delta, Integer abutTopExclusive) {
         if (abutTopExclusive == null) {
@@ -308,36 +310,26 @@ final class BridgeApproachAnalysis {
         }
         int T = abutTopExclusive;
         int approachSurface = targetWalkY - 1;
+        // Flush crown: walk at exclusive abut top — structure provides the surface
+        if (targetWalkY == T) {
+            if (delta < 0) return CellClass.ABUT_CONFLICT;
+            return CellClass.OWNED_BY_ABUT;
+        }
         // Traffic / headroom: [W, W+CLEARANCE)
         int trafficLo = targetWalkY;
         int trafficHi = targetWalkY + CLEARANCE;
-        // Abut body open (G, T): intersects traffic if any Y with G < y < T and trafficLo <= y < trafficHi
-        // Equivalent: T > trafficLo && (groundBlockY+1) < trafficHi  — typically T > W when W <= T
-        boolean blocksTraffic = T > trafficLo && (groundBlockY + 1) < trafficHi && approachSurface < T;
-        if (blocksTraffic && approachSurface < T) {
-            // Sit-on legal only when surface at/above T
-            if (approachSurface >= T) {
-                // fall through
-            } else {
-                return CellClass.ABUT_CONFLICT;
-            }
-        }
+        // Abut body (G, T) intersects traffic when T > W and structure rises into the slab
+        boolean blocksTraffic = T > trafficLo && (groundBlockY + 1) < trafficHi;
+        if (blocksTraffic && approachSurface < T)
+            return CellClass.ABUT_CONFLICT;
         if (approachSurface >= T) {
             // Legal sit-on / fill above abut
-            if (delta == 0 && approachSurface >= T - 1 && targetWalkY >= T)
-                return CellClass.NONE; // walk at/above abut top, ground already matches — rare
             int net = netFill(groundBlockY, T, targetWalkY);
-            if (net == 0 && delta <= 0) {
-                if (delta < 0 && approachSurface < T) return CellClass.ABUT_CONFLICT;
-                return CellClass.NONE;
-            }
-            if (delta < 0 && approachSurface < T) return CellClass.ABUT_CONFLICT;
-            return net > 0 ? CellClass.FILL : (delta < 0 ? CellClass.CUT : CellClass.NONE);
+            if (net == 0 && delta <= 0) return CellClass.NONE;
+            if (delta < 0) return CellClass.CUT;
+            return net > 0 ? CellClass.FILL : CellClass.NONE;
         }
-        // Approach surface below abut top: structure owns column for approach purposes
-        if (delta == 0) return CellClass.ABUT_CONFLICT;
-        if (delta < 0) return CellClass.ABUT_CONFLICT;
-        // Fill that would pass through abut body → conflict (or OWNED — treat as conflict for safety)
+        // Surface below T but walk not flush — fill would pass through abut body
         return CellClass.ABUT_CONFLICT;
     }
 
@@ -457,8 +449,12 @@ final class BridgeApproachAnalysis {
         Double t = spec.targetElevation();
         if (t == null || !Double.isFinite(t)) throw new IllegalArgumentException("approach_target");
         if (t != Math.rint(t)) throw new IllegalArgumentException("approach_target");
-        long y = Math.round(t);
-        if (y < bounds.bottomY() || y >= bounds.topExclusive())
+        long walk = Math.round(t);
+        // Walk Y and surface block Y = walk-1 must both fit; clearance slab [W, W+CLEARANCE) too
+        if (walk < bounds.bottomY() + 1 || walk + CLEARANCE > bounds.topExclusive())
+            throw new IllegalArgumentException("approach_target");
+        long surface = walk - 1;
+        if (surface < bounds.bottomY() || surface >= bounds.topExclusive())
             throw new IllegalArgumentException("approach_target");
     }
 
@@ -489,6 +485,11 @@ final class BridgeApproachAnalysis {
      */
     static float screenY(int worldWalkY, int refWalkY, float bodyTop, float yScale) {
         return bodyTop - (worldWalkY - refWalkY) * yScale;
+    }
+
+    /** Hard-fail Result without terrain sampling (prepare / identity refuse). */
+    static Result emptyIssue(Design d, String worldKey, String issue) {
+        return empty(d, worldKey, issue);
     }
 
     private static Result empty(Design d, String worldKey, String issue) {

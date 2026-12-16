@@ -108,12 +108,20 @@ final class BridgeSupports {
 
     record Snapshot(Layout layout, Map<Cell,Ground> ground, Map<String,String> water, String pierMaterial,
                     String capMaterial, boolean allowWater, String digest, int caps, int piers,
-                    int wetColumns, int waterBlocks, BridgeAbutments.Terrain abutments) {
+                    int wetColumns, int waterBlocks, BridgeAbutments.Terrain abutments,
+                    BridgeApproachPlanner.Terrain approach) {
         Snapshot(Layout layout, Map<Cell,Ground> ground, Map<String,String> water, String pierMaterial,
                  String capMaterial, boolean allowWater, String digest, int caps, int piers,
                  int wetColumns, int waterBlocks) {
             this(layout, ground, water, pierMaterial, capMaterial, allowWater, digest, caps, piers,
-                wetColumns, waterBlocks, BridgeAbutments.Terrain.none());
+                wetColumns, waterBlocks, BridgeAbutments.Terrain.none(), BridgeApproachPlanner.Terrain.none());
+        }
+
+        Snapshot(Layout layout, Map<Cell,Ground> ground, Map<String,String> water, String pierMaterial,
+                 String capMaterial, boolean allowWater, String digest, int caps, int piers,
+                 int wetColumns, int waterBlocks, BridgeAbutments.Terrain abutments) {
+            this(layout, ground, water, pierMaterial, capMaterial, allowWater, digest, caps, piers,
+                wetColumns, waterBlocks, abutments, BridgeApproachPlanner.Terrain.none());
         }
 
         Snapshot(Layout layout, Map<Cell,Ground> ground, String digest, int caps, int piers) {
@@ -123,7 +131,15 @@ final class BridgeSupports {
         Snapshot withAbutments(BridgeAbutments.Terrain next) {
             String combined = digest + (next == null || next.isEmpty() ? "" : "/" + next.digest());
             return new Snapshot(layout, ground, water, pierMaterial, capMaterial, allowWater, combined,
-                caps, piers, wetColumns, waterBlocks, next == null ? BridgeAbutments.Terrain.none() : next);
+                caps, piers, wetColumns, waterBlocks,
+                next == null ? BridgeAbutments.Terrain.none() : next, approach);
+        }
+
+        Snapshot withApproach(BridgeApproachPlanner.Terrain next) {
+            String combined = digest + (next == null || next.isEmpty() ? "" : "/" + next.digest());
+            return new Snapshot(layout, ground, water, pierMaterial, capMaterial, allowWater, combined,
+                caps, piers, wetColumns, waterBlocks, abutments,
+                next == null ? BridgeApproachPlanner.Terrain.none() : next);
         }
 
         Key bind(Key base) {
@@ -136,6 +152,8 @@ final class BridgeSupports {
         }
 
         int rank(Write w) {
+            if (approach != null && !approach.isEmpty() && approach.isFill(w)) return 0;
+            if (approach != null && !approach.isEmpty() && approach.isSurface(w)) return 2;
             if (abutments != null && !abutments.isEmpty()
                     && abutments.containsBody(new Cell(w.x(), w.z()), w.y())) {
                 return 0;
@@ -147,6 +165,8 @@ final class BridgeSupports {
 
         /** Pier layer height above ground for dependency waves; -1 if not a pier shaft cell. */
         int pierLayer(Write w) {
+            if (approach != null && !approach.isEmpty()
+                && (approach.isFill(w) || approach.isSurface(w))) return -1;
             if (w.y() >= layout.bottom) return -1;
             if (abutments != null && !abutments.isEmpty()
                     && abutments.containsBody(new Cell(w.x(), w.z()), w.y())) return -1;
@@ -159,7 +179,15 @@ final class BridgeSupports {
         /** Abutment stack layer above ground; -1 if not an abutment body cell. */
         int abutmentLayer(Write w) {
             if (abutments == null || abutments.isEmpty()) return -1;
+            if (approach != null && !approach.isEmpty()
+                && (approach.isFill(w) || approach.isSurface(w))) return -1;
             return abutments.abutmentLayer(w);
+        }
+
+        /** Approach fill layer above ground; -1 if not approach fill. */
+        int approachFillLayer(Write w) {
+            if (approach == null || approach.isEmpty()) return -1;
+            return approach.fillLayer(w);
         }
 
         private boolean clearance(Land site, Cell c, int y) {
@@ -589,6 +617,14 @@ final class BridgeSupports {
                 if (snap.abutmentLayer(writes.get(i)) == h) wave.add(i);
             if (!wave.isEmpty()) layers.add(wave);
         }
+        int maxApproach = 0;
+        for (Write w : writes) maxApproach = Math.max(maxApproach, snap.approachFillLayer(w));
+        for (int h = 1; h <= maxApproach; h++) {
+            var wave = new ArrayList<Integer>();
+            for (int i = 0; i < writes.size(); i++)
+                if (snap.approachFillLayer(writes.get(i)) == h) wave.add(i);
+            if (!wave.isEmpty()) layers.add(wave);
+        }
         int maxLayer = 0;
         for (Write w : writes) maxLayer = Math.max(maxLayer, snap.pierLayer(w));
         for (int h = 1; h <= maxLayer; h++) {
@@ -601,6 +637,7 @@ final class BridgeSupports {
         var upper = new ArrayList<Integer>();
         for (int i = 0; i < writes.size(); i++) {
             if (snap.abutmentLayer(writes.get(i)) > 0) continue;
+            if (snap.approachFillLayer(writes.get(i)) > 0) continue;
             int rank = snap.rank(writes.get(i));
             if (rank == 1) caps.add(i);
             else if (rank == 2) upper.add(i);

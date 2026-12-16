@@ -94,6 +94,12 @@ public final class BridgeStore {
                 if (ap.has("width") && ap.get("width").isJsonNull()) ap.remove("width");
                 if (ap.has("targetElevation") && ap.get("targetElevation").isJsonNull())
                     ap.remove("targetElevation");
+                if (ap.has("surfaceMaterial") && (ap.get("surfaceMaterial").isJsonNull()
+                    || ap.get("surfaceMaterial").getAsString().isBlank())) ap.remove("surfaceMaterial");
+                if (ap.has("fillMaterial") && (ap.get("fillMaterial").isJsonNull()
+                    || ap.get("fillMaterial").getAsString().isBlank())) ap.remove("fillMaterial");
+                // Default paveSurface=true omitted for old-JSON round-trip.
+                if (ap.has("paveSurface") && ap.get("paveSurface").getAsBoolean()) ap.remove("paveSurface");
             }
             if (section.get("box").isJsonNull()) section.remove("box");
             if (section.get("twin").isJsonNull()) section.remove("twin");

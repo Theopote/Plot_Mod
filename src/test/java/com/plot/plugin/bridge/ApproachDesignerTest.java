@@ -37,4 +37,24 @@ final class ApproachDesignerTest {
     @Test void h480_worldBoundsIdentity() { ApproachChecks.h480_worldBoundsIdentity(); }
     @Test void h481_plannerRefuse() { ApproachChecks.h481_plannerRefuse(); }
     @Test void h482_risingY() { ApproachChecks.h482_risingY(); }
+    @Test void h483_flushAbutOwned() { ApproachChecks.h483_flushAbutOwned(); }
+    @Test void h484_prepareNoDegrade() { ApproachChecks.h484_prepareNoDegrade(); }
+    @Test void h485_clearanceTwo() { ApproachChecks.h485_clearanceTwo(); }
+    @Test void h486_approachOffUnchanged() { ApproachChecks.h486_approachOffUnchanged(); }
+    @Test void h487_flushPave() { ApproachChecks.h487_flushPave(); }
+    @Test void h488_fillXyz() { ApproachChecks.h488_fillXyz(); }
+    @Test void h489_netFillConstructGolden() { ApproachChecks.h489_netFillConstructGolden(); }
+    @Test void h490_diagonalOwned() { ApproachChecks.h490_diagonalOwned(); }
+    @Test void h491_wingJoint() { ApproachChecks.h491_wingJoint(); }
+    @Test void h492_stepJoint() { ApproachChecks.h492_stepJoint(); }
+    @Test void h493_cutRefuse() { ApproachChecks.h493_cutRefuse(); }
+    @Test void h494_waterRefuse() { ApproachChecks.h494_waterRefuse(); }
+    @Test void h495_sharedBudget() { ApproachChecks.h495_sharedBudget(); }
+    @Test void h496_staleAnalysis() { ApproachChecks.h496_staleAnalysis(); }
+    @Test void h497_planGhostKeys() { ApproachChecks.h497_planGhostKeys(); }
+    @Test void h498_waveOrder() { ApproachChecks.h498_waveOrder(); }
+    @Test void h499_paveUndoContract() { ApproachChecks.h499_paveUndoContract(); }
+    @Test void h500_fillUndoContract() { ApproachChecks.h500_fillUndoContract(); }
+    @Test void h501_partialHistoryContract() { ApproachChecks.h501_partialHistoryContract(); }
+    @Test void h502_unifiedElevY() { ApproachChecks.h502_unifiedElevY(); }
 }

@@ -54,7 +54,10 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
     public static final int NAME_BYTES = 511;
 
     public enum Space { WORLD_XZ }
-    public enum Role { DECK_SURFACE, DECK_BODY, MAIN_GIRDER, PIER_CAP, PIER, ABUTMENT_BODY }
+    public enum Role {
+        DECK_SURFACE, DECK_BODY, MAIN_GIRDER, PIER_CAP, PIER, ABUTMENT_BODY,
+        APPROACH_SURFACE, APPROACH_FILL
+    }
     public enum AbutmentPlacement { NONE, START, END, BOTH }
     /** Phase 1.3A.2: straight wall, wing wall, and stepped abutments. */
     public enum AbutmentType { STRAIGHT_WALL, WING_WALL, STEPPED }
@@ -214,15 +217,23 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
 
     /**
      * Optional bridgehead approach. Null or {@link ApproachPlacement#NONE} means disabled.
-     * Analysis-only in 1.3A.3.1 — never enters construct writes.
+     * Phase 1.3A.3.2A: formal pave + limited fill when enabled.
      */
     public record ApproachSpec(ApproachPlacement placement, int length, ApproachWidthMode widthMode,
-                               Integer width, ApproachTargetMode targetMode, Double targetElevation) {
+                               Integer width, ApproachTargetMode targetMode, Double targetElevation,
+                               String surfaceMaterial, String fillMaterial, Boolean paveSurface) {
         public static final ApproachSpec DEFAULTS = new ApproachSpec(
             ApproachPlacement.NONE, 12, ApproachWidthMode.INHERIT_DECK, null,
-            ApproachTargetMode.AUTO_TERRAIN, null);
+            ApproachTargetMode.AUTO_TERRAIN, null, null, null, true);
+
+        /** Compat ctor — pave on, inherit materials. */
+        public ApproachSpec(ApproachPlacement placement, int length, ApproachWidthMode widthMode,
+                            Integer width, ApproachTargetMode targetMode, Double targetElevation) {
+            this(placement, length, widthMode, width, targetMode, targetElevation, null, null, true);
+        }
 
         public ApproachSpec {
+            if (paveSurface == null) paveSurface = true;
             if (placement == null || widthMode == null || targetMode == null)
                 throw new IllegalArgumentException("approach");
             if (placement == ApproachPlacement.NONE) {
@@ -246,6 +257,11 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
 
         public boolean enabled() {
             return placement != ApproachPlacement.NONE;
+        }
+
+        /** Effective pave flag (null/true → pave). */
+        public boolean shouldPave() {
+            return paveSurface == null || paveSurface;
         }
 
         public int resolvedWidth(double deckWidth) {
