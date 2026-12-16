@@ -12,6 +12,8 @@ import net.minecraft.util.math.BlockPos;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
+import java.util.Set;
 
 /** Synchronous bounded preview. Only the host placement queue performs writes. */
 final class BridgeRuntime {
@@ -24,9 +26,28 @@ final class BridgeRuntime {
     private String issue;
     private int girders;
     private BridgeSupports.Cell problem;
+    private BridgeApproachAnalysis.Result approachAnalysis;
+    private BridgeApproach.Footprint approachGeometry;
+    private Design approachGeometryKey;
     BridgeSupports.Cell problem() { return problem; }
     BridgeSupports.Snapshot terrain() {
         return preview == null || preview.current() == null ? null : preview.current().terrain();
+    }
+    BridgeApproachAnalysis.Result approachAnalysis() { return approachAnalysis; }
+    BridgeApproach.Footprint approachGeometry(Design d) {
+        if (d == null || !BridgeApproach.active(d)) {
+            approachGeometry = null;
+            approachGeometryKey = null;
+            return BridgeApproach.Footprint.empty();
+        }
+        if (approachGeometryKey != null && approachGeometryKey.section().equals(d.section())
+            && Objects.equals(approachGeometryKey.alignment(), d.alignment())
+            && approachGeometryKey.elevation() == d.elevation()) {
+            return approachGeometry;
+        }
+        approachGeometry = BridgeApproach.prepare(d);
+        approachGeometryKey = d;
+        return approachGeometry;
     }
 
     static int countGirders(BridgePlacementPlan plan, Design design) {
@@ -46,6 +67,27 @@ final class BridgeRuntime {
     void invalidate() {
         if (preview != null) preview.clear();
         confirming = false;
+        approachAnalysis = null;
+        approachGeometry = null;
+        approachGeometryKey = null;
+    }
+
+    void clearApproachAnalysis() {
+        approachAnalysis = null;
+    }
+
+    /** Explicit Generate action — never runs during slider drag. */
+    BridgeApproachAnalysis.Result analyzeApproach(Design d, Set<BridgeSupports.Cell> abutCells) {
+        approachAnalysis = null;
+        if (d == null || !BridgeApproach.active(d)) return null;
+        String worldKey;
+        try {
+            worldKey = site.projection().toString();
+        } catch (RuntimeException e) {
+            worldKey = "";
+        }
+        approachAnalysis = BridgeApproachAnalysis.analyze(d, site, worldKey, abutCells);
+        return approachAnalysis;
     }
 
     void dispose() {
@@ -145,6 +187,33 @@ final class BridgeRuntime {
                 var screen = camera.worldToScreen(projection.toCanvas(new Vec2d(cx, cz)));
                 draw.addCircleFilled((float) screen.x, (float) screen.y, 4, 0xff987653);
                 draw.addText((float) screen.x + 4, (float) screen.y + 4, 0xff987653, outlineAbut.label());
+            }
+        }
+        if (BridgeApproach.active(d)) {
+            try {
+                for (var outlineAp : approachGeometry(d).outlines())
+                    contour.accept(outlineAp.polygon(), 0xff8a8a70); // blue-gray platform
+            } catch (RuntimeException ignored) {
+                // Incomplete approach params while editing.
+            }
+            String worldKey = "";
+            try { worldKey = site.projection().toString(); } catch (RuntimeException ignored) {}
+            if (approachAnalysis != null && BridgeApproachAnalysis.matches(approachAnalysis, d, worldKey)
+                && approachAnalysis.ok()) {
+                for (var diff : approachAnalysis.diffs()) {
+                    // ImGui ABGR: muted brown fill, muted orange cut, red conflict
+                    int color = switch (diff.kind()) {
+                        case FILL -> 0xff3e5a6b;
+                        case CUT -> 0xff3a8cff;
+                        case ABUT_CONFLICT -> 0xff2a2add;
+                        case UNSAFE -> 0xff2222aa;
+                        case NONE -> 0;
+                    };
+                    if (color == 0) continue;
+                    var p = camera.worldToScreen(projection.toCanvas(
+                        new Vec2d(diff.cell().x() + 0.5, diff.cell().z() + 0.5)));
+                    draw.addRectFilled((float) p.x - 3, (float) p.y - 3, (float) p.x + 3, (float) p.y + 3, color);
+                }
             }
         }
         Alignment line = d.alignment();

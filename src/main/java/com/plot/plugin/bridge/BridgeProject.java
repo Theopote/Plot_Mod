@@ -58,6 +58,10 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
     public enum AbutmentPlacement { NONE, START, END, BOTH }
     /** Phase 1.3A.2: straight wall, wing wall, and stepped abutments. */
     public enum AbutmentType { STRAIGHT_WALL, WING_WALL, STEPPED }
+    /** Phase 1.3A.3.1: optional bridgehead approach (design + read-only analysis). */
+    public enum ApproachPlacement { NONE, START, END, BOTH }
+    public enum ApproachWidthMode { INHERIT_DECK, CUSTOM }
+    public enum ApproachTargetMode { AUTO_TERRAIN, MANUAL }
 
     /** Wing arms outward from the landward face (length/angle/thickness in blocks / degrees). */
     public record WingSpec(int length, double angleDeg, int thickness) {
@@ -208,17 +212,66 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
         }
     }
 
+    /**
+     * Optional bridgehead approach. Null or {@link ApproachPlacement#NONE} means disabled.
+     * Analysis-only in 1.3A.3.1 — never enters construct writes.
+     */
+    public record ApproachSpec(ApproachPlacement placement, int length, ApproachWidthMode widthMode,
+                               Integer width, ApproachTargetMode targetMode, Double targetElevation) {
+        public static final ApproachSpec DEFAULTS = new ApproachSpec(
+            ApproachPlacement.NONE, 12, ApproachWidthMode.INHERIT_DECK, null,
+            ApproachTargetMode.AUTO_TERRAIN, null);
+
+        public ApproachSpec {
+            if (placement == null || widthMode == null || targetMode == null)
+                throw new IllegalArgumentException("approach");
+            if (placement == ApproachPlacement.NONE) {
+                // Disabled: ignore extras.
+            } else {
+                if (length < 4 || length > 32) throw new IllegalArgumentException("approach_length");
+                if (widthMode == ApproachWidthMode.CUSTOM) {
+                    if (width == null || width < 1 || width > MAX_WIDTH)
+                        throw new IllegalArgumentException("approach_width");
+                } else if (width != null) {
+                    throw new IllegalArgumentException("approach_width");
+                }
+                if (targetMode == ApproachTargetMode.MANUAL) {
+                    if (targetElevation == null || !Double.isFinite(targetElevation))
+                        throw new IllegalArgumentException("approach_target");
+                } else if (targetElevation != null) {
+                    throw new IllegalArgumentException("approach_target");
+                }
+            }
+        }
+
+        public boolean enabled() {
+            return placement != ApproachPlacement.NONE;
+        }
+
+        public int resolvedWidth(double deckWidth) {
+            if (!enabled()) return 0;
+            if (widthMode == ApproachWidthMode.CUSTOM) return width;
+            return Math.max(1, (int) Math.round(deckWidth));
+        }
+    }
+
     public record Section(Structure structure, int spanCount, double bandWidth, double thickness,
                           Map<Role, String> materials, Box box, Twin twin, SupportSpec support,
-                          AbutmentSpec abutment) {
+                          AbutmentSpec abutment, ApproachSpec approach) {
+        public Section(Structure structure, int spanCount, double bandWidth, double thickness,
+                       Map<Role, String> materials, Box box, Twin twin, SupportSpec support,
+                       AbutmentSpec abutment) {
+            this(structure, spanCount, bandWidth, thickness, materials, box, twin, support, abutment, null);
+        }
+
         public Section(Structure structure, int spanCount, double bandWidth, double thickness,
                        Map<Role, String> materials, Box box, Twin twin, SupportSpec support) {
-            this(structure, spanCount, bandWidth, thickness, materials, box, twin, support, null);
+            this(structure, spanCount, bandWidth, thickness, materials, box, twin, support, null, null);
         }
 
         public Section(Structure structure, int spanCount, double bandWidth, double thickness,
                        Map<Role, String> materials, Box box, Twin twin) {
-            this(structure, spanCount, bandWidth, thickness, materials, box, twin, null, null);
+            this(structure, spanCount, bandWidth, thickness, materials, box, twin, null, null, null);
         }
 
         public int spans(Alignment a) {
@@ -248,6 +301,9 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
             for (Role role : structure.roles()) checkState(materials.get(role));
             if (abutment != null && abutment.enabled() && abutment.width() > bandWidth)
                 throw new IllegalArgumentException("abutment_size");
+            if (approach != null && approach.enabled() && approach.widthMode() == ApproachWidthMode.CUSTOM
+                && approach.width() > bandWidth)
+                throw new IllegalArgumentException("approach_width");
         }
 
         public int girderHeight() {

@@ -268,7 +268,7 @@ final class BridgeAbutments {
         Point[] bandOutline() { return SlabPlanner.orientedOutline(ox0, oz0, bx, bz, halfT); }
     }
 
-    private static WingGeom wingGeom(EndFrame frame, WingSpec wing, boolean leftSide) {
+    static WingGeom wingGeom(EndFrame frame, WingSpec wing, boolean leftSide) {
         double ox = frame.ox(), oz = frame.oz(), lx = frame.lx(), lz = frame.lz();
         double ang = Math.toRadians(wing.angleDeg());
         double cos = Math.cos(ang), sin = Math.sin(ang);
@@ -281,6 +281,28 @@ final class BridgeAbutments {
         double ix = leftSide ? lx : -lx, iz = leftSide ? lz : -lz;
         double halfT = wing.thickness() / 2.0;
         return new WingGeom(outer.x() + ix * halfT, outer.z() + iz * halfT, wx, wz, ox, oz, halfT);
+    }
+
+    /**
+     * Max landward reach of both wing arms+bands projected onto the path outward axis
+     * from the landward face center. Used for theory elevation L_view only.
+     */
+    static double wingLandwardReach(Design d, boolean atNormalizedStart, WingSpec wing) {
+        if (wing == null) return 0;
+        int bearingTop = (int) (d.elevation() - d.section().thickness() - d.section().girderHeight());
+        EndFrame frame = endFrame(d, atNormalizedStart, bearingTop);
+        Point origin = frame.landCenter();
+        double max = 0;
+        for (boolean left : new boolean[]{true, false}) {
+            WingGeom g = wingGeom(frame, wing, left);
+            for (Point[] poly : List.of(g.armOutline(), g.bandOutline())) {
+                for (Point p : poly) {
+                    double proj = (p.x() - origin.x()) * frame.ox() + (p.z() - origin.z()) * frame.oz();
+                    if (proj > max) max = proj;
+                }
+            }
+        }
+        return max;
     }
 
     private static Set<Cell> rasterWing(EndFrame frame, WingSpec wing, boolean leftSide) {

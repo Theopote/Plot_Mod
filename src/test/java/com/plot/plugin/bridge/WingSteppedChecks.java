@@ -698,6 +698,17 @@ final class WingSteppedChecks {
         check(a.scale() == b.scale());
         // rise affects theory Y only — horizontal layout identical for same run/count.
         check(a.eStart() == b.eStart());
+        float[] t1 = BridgePanel.stepElevationTops(3, 1, BridgePanel.REF_ABUT_HEIGHT, BridgePanel.ELEV_SPAN_PX);
+        float[] t4 = BridgePanel.stepElevationTops(3, 4, BridgePanel.REF_ABUT_HEIGHT, BridgePanel.ELEV_SPAN_PX);
+        check(t1.length == 3 && t4.length == 3);
+        check(t1[0] < t4[0] && t1[2] < t4[2]); // rise changes tops
+        check(t1[2] < BridgePanel.ELEV_SPAN_PX); // last step still has positive height
+        check(Math.abs(t4[0] - 4 * BridgePanel.ELEV_SPAN_PX / BridgePanel.REF_ABUT_HEIGHT) < 1e-4f);
+        // WingGeom projection: angled wing reach > L*cos(θ) for thickness flare at tip.
+        var wingD = deckBridge(8, wing(AbutmentPlacement.START, 7, 2, new WingSpec(6, 30, 2)), 40);
+        float reach = BridgePanel.extensionWorld(wingD, wingD.section().abutment(), true);
+        float naive = (float) (6 * Math.cos(Math.toRadians(30)));
+        check(reach >= naive - 1e-3f);
     }
 
     /** W448: True mid-build cancel — history records only successes. */
@@ -764,23 +775,33 @@ final class WingSteppedChecks {
                 return p.terrain().safe(site, new Cell(pos.getX(), pos.getZ()), pos.getY(), look2);
             }
             public boolean stageReady(List<BlockWrite> upcoming) { return true; }
-            public boolean structureIntact() { return true; }
-            public boolean structureIntactFor(List<BlockWrite> scope) { return true; }
-            public void admitRedo(List<BlockWrite> remaining) { }
+            public boolean structureIntact() { return p.terrain().structureIntact(site, look2); }
+            public boolean structureIntactFor(List<BlockWrite> scope) { return structureIntact(); }
+            public void admitRedo(List<BlockWrite> remaining) {
+                var writes = remaining.stream()
+                    .map(w -> new Write(w.pos().getX(), w.pos().getY(), w.pos().getZ(), w.blockId()))
+                    .toList();
+                p.terrain().admit(site, look2, writes);
+            }
         }, p.key(), "w448c");
         job2.startOwned(p, JOB, svc);
         for (int i = 0; i < 50 && job2.running() && blocks2.size() < 6; i++) queue2.tickForTest();
         check(blocks2.size() > 0 && job2.running());
+        Map<BlockPos, String> partial2 = new HashMap<>(blocks2);
         job2.cancel();
         drain(job2, queue2);
         check(job2.result().cancelled() && svc.size() == 1);
+        check(job2.result().success() == partial2.size()
+            || blocks2.equals(partial2)); // recorded successes == world at cancel
         int idx = svc.getCurrentIndex();
         check(svc.undo());
         drain(job2, queue2);
         check(svc.getCurrentIndex() < idx || svc.getCurrentIndex() == -1);
+        check(blocks2.values().stream().allMatch("minecraft:air"::equals));
         check(svc.redo());
         drain(job2, queue2);
         check(svc.size() == 1);
+        check(blocks2.equals(partial2));
     }
 
     // --- Independent clip oracle (Alignment + snap rules; not production EndFrame) ---

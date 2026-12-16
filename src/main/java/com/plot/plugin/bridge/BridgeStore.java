@@ -88,6 +88,13 @@ public final class BridgeStore {
                 if (abut.has("wing") && abut.get("wing").isJsonNull()) abut.remove("wing");
                 if (abut.has("step") && abut.get("step").isJsonNull()) abut.remove("step");
             }
+            if (section.has("approach") && section.get("approach").isJsonNull()) section.remove("approach");
+            else if (section.has("approach") && section.get("approach").isJsonObject()) {
+                JsonObject ap = section.getAsJsonObject("approach");
+                if (ap.has("width") && ap.get("width").isJsonNull()) ap.remove("width");
+                if (ap.has("targetElevation") && ap.get("targetElevation").isJsonNull())
+                    ap.remove("targetElevation");
+            }
             if (section.get("box").isJsonNull()) section.remove("box");
             if (section.get("twin").isJsonNull()) section.remove("twin");
         }

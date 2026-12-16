@@ -37,23 +37,32 @@ public final class BridgePanel {
     private final ImBoolean hollow = new ImBoolean();
     private final ImBoolean piers = new ImBoolean(), automatic = new ImBoolean(), allowWater = new ImBoolean();
     private final ImBoolean abutments = new ImBoolean();
+    private final ImBoolean approachOn = new ImBoolean();
     private final ImInt preferred = new ImInt(), manual = new ImInt(), pierWidth = new ImInt(),
         pierDepth = new ImInt(), pierGap = new ImInt(), capWidth = new ImInt(), capDepth = new ImInt(),
         capHeight = new ImInt(), abutWidth = new ImInt(), abutDepth = new ImInt(),
         wingLength = new ImInt(), wingThickness = new ImInt(),
-        stepCount = new ImInt(), stepRun = new ImInt(), stepRise = new ImInt();
+        stepCount = new ImInt(), stepRun = new ImInt(), stepRise = new ImInt(),
+        approachLength = new ImInt(), approachWidth = new ImInt(), approachTargetY = new ImInt();
     private final ImFloat wingAngle = new ImFloat();
     private final ImString capState = new ImString(512), pierState = new ImString(512),
         abutState = new ImString(512);
     private Pier pierType;
     private AbutmentPlacement abutPlacement = AbutmentPlacement.BOTH;
     private AbutmentType abutType = AbutmentType.STRAIGHT_WALL;
+    private ApproachPlacement approachPlacement = ApproachPlacement.BOTH;
+    private ApproachWidthMode approachWidthMode = ApproachWidthMode.INHERIT_DECK;
+    private ApproachTargetMode approachTargetMode = ApproachTargetMode.AUTO_TERRAIN;
     private boolean deleting;
     private boolean dirty;
     private String error;
     private record GeometryInput(Alignment path, double y, Section section) {}
     private GeometryInput checked;
     private String geometryIssue;
+    private BridgePlanner.Layout cachedLayout;
+    /** Theory elevation reference abut height (cells); rise must not cancel against this. */
+    static final float REF_ABUT_HEIGHT = 16f;
+    static final float ELEV_SPAN_PX = 28f;
 
     public BridgePanel(BridgeSession session, PluginContext context) {
         runtime = new BridgeRuntime(context, session);
@@ -172,6 +181,19 @@ public final class BridgePanel {
             stepCount.set(step.count());
             stepRun.set(step.run());
             stepRise.set(step.rise());
+            var ap = s.approach();
+            approachOn.set(ap != null && ap.enabled());
+            approachPlacement = ap == null || !ap.enabled() ? ApproachPlacement.BOTH : ap.placement();
+            approachLength.set(ap == null || !ap.enabled() ? 12 : ap.length());
+            approachWidthMode = ap == null || ap.widthMode() == null
+                ? ApproachWidthMode.INHERIT_DECK : ap.widthMode();
+            approachWidth.set(ap == null || ap.width() == null
+                ? Math.max(1, (int) Math.round(s.width())) : ap.width());
+            approachTargetMode = ap == null || ap.targetMode() == null
+                ? ApproachTargetMode.AUTO_TERRAIN : ap.targetMode();
+            approachTargetY.set(ap == null || ap.targetElevation() == null
+                ? (selected != null ? (int) Math.round(selected.elevation()) : 64)
+                : (int) Math.round(ap.targetElevation()));
             dimensions[1].set(Integer.toString(spec == null ? s.spanCount() : 1));
             dimensions[2].set(Double.toString(s.width()));
             dimensions[3].set(Double.toString(s.thickness()));
@@ -307,8 +329,9 @@ public final class BridgePanel {
         if (!input.equals(checked)) {
             checked = input;
             geometryIssue = null;
+            cachedLayout = null;
             try {
-                BridgePlanner.prepare(view);
+                cachedLayout = BridgePlanner.prepare(view);
             } catch (IllegalArgumentException e) {
                 geometryIssue = BridgeRuntime.diagnostic(e);
             }
@@ -376,15 +399,48 @@ public final class BridgePanel {
             integer("step_rise", stepRise);
         }
         ImGui.textWrapped(tr("abutment_height_auto"));
-        if (geometryIssue == null && selected != null && selected.alignment() != null) {
-            try {
-                var foot = BridgeAbutments.prepare(edited(), java.util.Set.of(), java.util.List.of());
-                int cols = foot.start().size() + foot.end().size();
-                if (cols > 0) ImGui.textWrapped(tr("abutment_columns") + " " + cols);
-            } catch (RuntimeException ignored) {
-                // Incomplete params while editing.
-            }
+        if (geometryIssue == null && cachedLayout != null && cachedLayout.abutments() != null) {
+            var foot = cachedLayout.abutments();
+            int cols = foot.start().size() + foot.end().size();
+            if (cols > 0) ImGui.textWrapped(tr("abutment_columns") + " " + cols);
         }
+    }
+
+    private void approachControls() {
+        dirty |= ImGui.checkbox(tr("enable_approach"), approachOn);
+        if (!approachOn.get()) return;
+        if (ImGui.beginCombo(tr("approach_placement"), tr(approachPlacement.name()))) {
+            for (ApproachPlacement p : java.util.List.of(ApproachPlacement.START, ApproachPlacement.END,
+                ApproachPlacement.BOTH)) {
+                if (ImGui.selectable(tr(p.name()), p == approachPlacement)) {
+                    approachPlacement = p;
+                    dirty = true;
+                }
+            }
+            ImGui.endCombo();
+        }
+        integer("approach_length", approachLength);
+        if (ImGui.beginCombo(tr("approach_width_mode"), tr(approachWidthMode.name()))) {
+            for (ApproachWidthMode m : ApproachWidthMode.values()) {
+                if (ImGui.selectable(tr(m.name()), m == approachWidthMode)) {
+                    approachWidthMode = m;
+                    dirty = true;
+                }
+            }
+            ImGui.endCombo();
+        }
+        if (approachWidthMode == ApproachWidthMode.CUSTOM) integer("approach_width", approachWidth);
+        if (ImGui.beginCombo(tr("approach_target_mode"), tr(approachTargetMode.name()))) {
+            for (ApproachTargetMode m : ApproachTargetMode.values()) {
+                if (ImGui.selectable(tr(m.name()), m == approachTargetMode)) {
+                    approachTargetMode = m;
+                    dirty = true;
+                }
+            }
+            ImGui.endCombo();
+        }
+        if (approachTargetMode == ApproachTargetMode.MANUAL) integer("approach_target", approachTargetY);
+        ImGui.textWrapped(tr("approach_hint"));
     }
 
     private void capControls() {
@@ -403,15 +459,21 @@ public final class BridgePanel {
         if (d.alignment() == null) return;
         boolean piersOn = s.support() != null;
         boolean abutOn = BridgeAbutments.active(d);
-        if (!piersOn && !abutOn) return;
+        boolean approachOn = BridgeApproach.active(d);
+        if (!piersOn && !abutOn && !approachOn) return;
         double length = d.alignment().length();
         int n = s.spans(d.alignment());
         if (piersOn) {
             ImGui.textWrapped(String.format(Locale.ROOT,"%s %.2f   %s %d   %s %d   %s %.2f",
                 tr("length"),length,tr("manual_spans"),n,tr("pier_count"),n-1,tr("actual_span"),length/n));
         }
+        var approach = s.approach();
+        if (approach != null && approach.enabled()) {
+            ImGui.textWrapped(String.format(Locale.ROOT, "%s %.2f   %s %d",
+                tr("length"), length, tr("approach_length"), approach.length()));
+        }
         if (geometryIssue != null) return;
-        if (piersOn && (n == 1 || n > BridgeSupports.MAX_COLUMNS+1) && !abutOn) return;
+        if (piersOn && (n == 1 || n > BridgeSupports.MAX_COLUMNS+1) && !abutOn && !approachOn) return;
         ImGui.textWrapped(tr("theory"));
         float panelX = ImGui.getCursorScreenPosX(), panelY = ImGui.getCursorScreenPosY();
         float panelW = Math.max(30, ImGui.getContentRegionAvailX() - 6);
@@ -431,42 +493,77 @@ public final class BridgePanel {
         if (abutOn) {
             drawElevationAbut(draw, panelX, panelY, layout, s.abutment(), true);
             drawElevationAbut(draw, panelX, panelY, layout, s.abutment(), false);
+        } else if (BridgeApproach.active(d)) {
+            drawElevationApproach(draw, panelX, panelY, layout, true);
+            drawElevationApproach(draw, panelX, panelY, layout, false);
         }
         ImGui.dummy(panelW, 40);
     }
 
-    /** Unified L_view scale for theory elevation (bridge length text stays deck-only). */
+    /**
+     * Unified L_view scale for theory elevation (bridge length text stays deck-only).
+     * {@code eStart}/{@code eEnd} are abutment landward extensions only;
+     * {@code approachStart}/{@code approachEnd} are approach lengths beyond those.
+     */
     record ElevationLayout(float scale, float bridgePx, float deck0, float deck1,
-                           float eStart, float eEnd, float bodyStart, float bodyEnd) {}
+                           float eStart, float eEnd, float bodyStart, float bodyEnd,
+                           float approachStart, float approachEnd) {}
 
     static ElevationLayout elevationLayout(Design d, float panelW) {
         double length = d.alignment().length();
         AbutmentSpec abut = d.section().abutment();
         float eStart = 0, eEnd = 0, bodyStart = 0, bodyEnd = 0;
         if (abut != null && abut.enabled()) {
-            float ext = extensionWorld(abut);
             float body = abut.depth();
             if (abut.placement() == AbutmentPlacement.START || abut.placement() == AbutmentPlacement.BOTH) {
-                eStart = ext;
+                eStart = extensionWorld(d, abut, true);
                 bodyStart = body;
             }
             if (abut.placement() == AbutmentPlacement.END || abut.placement() == AbutmentPlacement.BOTH) {
-                eEnd = ext;
+                eEnd = extensionWorld(d, abut, false);
                 bodyEnd = body;
             }
         }
-        float lView = (float) (length + eStart + eEnd);
+        float approachStart = 0, approachEnd = 0;
+        var approach = d.section().approach();
+        if (approach != null && approach.enabled()) {
+            float len = approach.length();
+            if (approach.placement() == ApproachPlacement.START || approach.placement() == ApproachPlacement.BOTH)
+                approachStart = len;
+            if (approach.placement() == ApproachPlacement.END || approach.placement() == ApproachPlacement.BOTH)
+                approachEnd = len;
+        }
+        float padStart = eStart + approachStart, padEnd = eEnd + approachEnd;
+        float lView = (float) (length + padStart + padEnd);
         float scale = panelW / Math.max(1e-3f, lView);
-        float deck0 = eStart * scale;
+        float deck0 = padStart * scale;
         float bridgePx = (float) length * scale;
-        return new ElevationLayout(scale, bridgePx, deck0, deck0 + bridgePx, eStart, eEnd, bodyStart, bodyEnd);
+        return new ElevationLayout(scale, bridgePx, deck0, deck0 + bridgePx, eStart, eEnd,
+            bodyStart, bodyEnd, approachStart, approachEnd);
     }
 
-    private static float extensionWorld(AbutmentSpec abut) {
+    /**
+     * Theory step tops (pixels below body top). Uses fixed {@link #REF_ABUT_HEIGHT} so rise is not
+     * cancelled; last step still has positive height within the span.
+     */
+    static float[] stepElevationTops(int count, int rise, float refH, float spanPx) {
+        if (count < 1 || rise < 1 || !(refH > 0) || !(spanPx > 0)) return new float[0];
+        float yScale = spanPx / refH;
+        float[] tops = new float[count];
+        for (int i = 1; i <= count; i++) tops[i - 1] = i * rise * yScale;
+        return tops;
+    }
+
+    /** Landward abutment extension along path (WingGeom corner projection for wings). */
+    static float extensionWorld(Design d, AbutmentSpec abut, boolean userStart) {
         if (abut.type() == AbutmentType.STEPPED && abut.step() != null)
             return abut.step().count() * abut.step().run();
-        if (abut.type() == AbutmentType.WING_WALL && abut.wing() != null)
-            return (float) (abut.wing().length() * Math.cos(Math.toRadians(abut.wing().angleDeg())));
+        if (abut.type() == AbutmentType.WING_WALL && abut.wing() != null) {
+            Alignment a = d.alignment();
+            boolean swap = a.x1() > a.x2() || (a.x1() == a.x2() && a.z1() > a.z2());
+            boolean atNorm = userStart ? !swap : swap;
+            return (float) BridgeAbutments.wingLandwardReach(d, atNorm, abut.wing());
+        }
         return 0;
     }
 
@@ -479,16 +576,16 @@ public final class BridgePanel {
         float bodyW = (start ? layout.bodyStart() : layout.bodyEnd()) * layout.scale();
         float body0 = start ? panelX + layout.deck0() : panelX + layout.deck1() - bodyW;
         float body1 = start ? panelX + layout.deck0() + bodyW : panelX + layout.deck1();
-        draw.addRectFilled(body0, panelY + 6, body1, panelY + 34, 0xff987653);
+        float bodyTop = panelY + 6, bodyBot = panelY + 6 + ELEV_SPAN_PX;
+        draw.addRectFilled(body0, bodyTop, body1, bodyBot, 0xff987653);
         float extW = (start ? layout.eStart() : layout.eEnd()) * layout.scale();
         if (abut.type() == AbutmentType.STEPPED && abut.step() != null && abut.step().count() > 0 && extW > 0) {
             StepSpec step = abut.step();
             float runPx = extW / step.count();
-            float totalRise = step.count() * step.rise();
-            float yScale = totalRise > 0 ? 28f / totalRise : 0;
+            float[] tops = stepElevationTops(step.count(), step.rise(), REF_ABUT_HEIGHT, ELEV_SPAN_PX);
             for (int i = 1; i <= step.count(); i++) {
-                float top = panelY + 6 + i * step.rise() * yScale;
-                float bot = panelY + 34;
+                float top = bodyTop + tops[i - 1];
+                if (top >= bodyBot - 1) top = bodyBot - 1;
                 float s0, s1;
                 if (start) {
                     s1 = panelX + layout.deck0() - (i - 1) * runPx;
@@ -497,15 +594,32 @@ public final class BridgePanel {
                     s0 = panelX + layout.deck1() + (i - 1) * runPx;
                     s1 = panelX + layout.deck1() + i * runPx;
                 }
-                draw.addRectFilled(s0, top, s1, bot, 0xff987653);
+                draw.addRectFilled(s0, top, s1, bodyBot, 0xff987653);
             }
         } else if (abut.type() == AbutmentType.WING_WALL && abut.wing() != null && extW > 0) {
-            // Wing top flush with body (y+6), not inset.
-            if (start) draw.addRectFilled(panelX + layout.deck0() - extW, panelY + 6,
-                panelX + layout.deck0(), panelY + 34, 0xffa08060);
-            else draw.addRectFilled(panelX + layout.deck1(), panelY + 6,
-                panelX + layout.deck1() + extW, panelY + 34, 0xffa08060);
+            if (start) draw.addRectFilled(panelX + layout.deck0() - extW, bodyTop,
+                panelX + layout.deck0(), bodyBot, 0xffa08060);
+            else draw.addRectFilled(panelX + layout.deck1(), bodyTop,
+                panelX + layout.deck1() + extW, bodyBot, 0xffa08060);
         }
+        drawElevationApproach(draw, panelX, panelY, layout, start);
+    }
+
+    private void drawElevationApproach(imgui.ImDrawList draw, float panelX, float panelY,
+                                       ElevationLayout layout, boolean start) {
+        float apW = (start ? layout.approachStart() : layout.approachEnd()) * layout.scale();
+        if (apW <= 0) return;
+        float extW = (start ? layout.eStart() : layout.eEnd()) * layout.scale();
+        float bodyTop = panelY + 6, bodyBot = panelY + 6 + ELEV_SPAN_PX;
+        float outer0, outer1;
+        if (start) {
+            outer1 = panelX + layout.deck0() - extW;
+            outer0 = outer1 - apW;
+        } else {
+            outer0 = panelX + layout.deck1() + extW;
+            outer1 = outer0 + apW;
+        }
+        draw.addRectFilled(outer0, bodyTop + ELEV_SPAN_PX * 0.35f, outer1, bodyBot, 0xff8a8a70);
     }
 
     private void design() {
@@ -551,6 +665,8 @@ public final class BridgePanel {
             PluginSectionCard.SectionTone.LEVEL_2, true, this::capControls);
         PluginSectionCard.render("bridge.abutment", tr("abutments"), null,
             PluginSectionCard.SectionTone.LEVEL_1, true, this::abutmentControls);
+        PluginSectionCard.render("bridge.approach", tr("approach_group"), null,
+            PluginSectionCard.SectionTone.LEVEL_2, true, this::approachControls);
         Design view = draftView();
         if (view == null) {
             try { edited(); }
@@ -741,6 +857,35 @@ public final class BridgePanel {
             return;
         }
         if (selected.alignment() == null) return;
+        if (BridgeApproach.active(selected)) {
+            if (ImGui.button(tr("approach_read"))) {
+                java.util.Set<BridgeSupports.Cell> abutCells = java.util.Set.of();
+                if (cachedLayout != null && cachedLayout.abutments() != null) {
+                    var foot = cachedLayout.abutments();
+                    var u = new java.util.LinkedHashSet<BridgeSupports.Cell>();
+                    u.addAll(foot.start());
+                    u.addAll(foot.end());
+                    abutCells = u;
+                }
+                runtime.analyzeApproach(selected, abutCells);
+            }
+            var analysis = runtime.approachAnalysis();
+            if (analysis != null) {
+                if (!analysis.ok()) {
+                    ImGui.textWrapped(tr(analysis.issue() == null ? "approach_fail" : analysis.issue()));
+                } else {
+                    ImGui.textWrapped(String.format(Locale.ROOT,
+                        "%s %.2f%s   %s %d   %s %d   %s %d   %s %d",
+                        tr("approach_slope"), analysis.slope(),
+                        analysis.steep() ? " (" + tr("approach_steep") + ")" : "",
+                        tr("approach_fill"), analysis.fill(),
+                        tr("approach_cut"), analysis.cut(),
+                        tr("approach_conflict"), analysis.abutConflict(),
+                        tr("approach_unsafe"), analysis.unsafe()));
+                    ImGui.textWrapped(tr("approach_no_construct"));
+                }
+            }
+        }
         if (ImGui.button(tr("preview"))) runtime.refresh(selected);
         if (runtime.count() > 0) {
             ImGui.sameLine();
@@ -829,9 +974,17 @@ public final class BridgePanel {
             abut = new AbutmentSpec(abutPlacement, abutType, abutWidth.get(), abutDepth.get(),
                 abutState.get().strip(), wing, step);
         }
+        ApproachSpec approach = null;
+        if (approachOn.get()) {
+            Integer w = approachWidthMode == ApproachWidthMode.CUSTOM ? approachWidth.get() : null;
+            Double ty = approachTargetMode == ApproachTargetMode.MANUAL
+                ? (double) approachTargetY.get() : null;
+            approach = new ApproachSpec(approachPlacement, approachLength.get(), approachWidthMode, w,
+                approachTargetMode, ty);
+        }
         int spans = spec == null ? Integer.parseInt(dimensions[1].get()) : automatic.get() ? 1 : manual.get();
         Section section = new Section(structure, spans, number(dimensions[2]), number(dimensions[3]),
-            palette, box, twin, spec, abut);
+            palette, box, twin, spec, abut, approach);
         return selected.edit(name.get().strip(), a, number(dimensions[0]), section);
     }
 
