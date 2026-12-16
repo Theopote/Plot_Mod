@@ -372,9 +372,11 @@ final class BridgeRuntime {
                     int y = first.getY();
                     var cell = new BridgeSupports.Cell(first.getX(), first.getZ());
                     var ap = snapshot.approach();
-                    // Approach fill/surface: identity gate — do not require unrelated caps/piers.
-                    if (ap != null && !ap.isEmpty() && ap.isApproach(first.getX(), y, first.getZ()))
-                        return true;
+                    // Approach-only wave: skip pier/cap gates. Mixed waves must not early-out.
+                    boolean approachOnly = ap != null && !ap.isEmpty()
+                        && upcoming.stream().allMatch(w ->
+                            ap.isApproach(w.pos().getX(), w.pos().getY(), w.pos().getZ()));
+                    if (approachOnly) return true;
                     // Abutment body cells build before pier/cap gates (Y-bounded, not full column).
                     if (snapshot.abutments() != null && snapshot.abutments().containsBody(cell, y))
                         return true;

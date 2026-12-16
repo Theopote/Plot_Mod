@@ -10,8 +10,9 @@ Baseline: `85ea672` (hotfix over `fb550bc` surface/fill admission). Frozen: abut
 | B–F — Planner | [`BridgeApproachPlanner`](../../src/main/java/com/plot/plugin/bridge/BridgeApproachPlanner.java) appends after abutments in `Layout.finish`; role-keyed XYZ occupancy; flush pave; limited fill; CUT/step refuse; no forward AIR |
 | C — Ownership | Occupancy from emitted writes; deck/girder/pier/cap/abut win; approach never overwrites |
 | G — Materials | `Role.APPROACH_SURFACE` / `APPROACH_FILL`; `ApproachSpec.paveSurface` (default true); surface inherits deck; fill default `stone_bricks` |
-| H–J | Shared ProbeBudget caps; Snapshot `withApproach` + fill waves before upper; approach-first `safe`/`admit`/`verify`/`stageReady`; undo via existing BridgeBuild |
+| H–J | Shared ProbeBudget caps; Snapshot `withApproach` + fill waves + **surface wave** before pier/cap/upper; approach-first `safe`/`admit`/`verify`/`stageReady`; undo via existing BridgeBuild |
 | K — UI / elev | Components materials + pave; Generate formal approach counts; ElevY computed before deck draw; diagnostic map for approach codes |
+| Lifecycle 2 | Flush-pave settle ground; surface target AIR/baseline; `abutSupport`; whole-wave `stageReady`; unique `reusedBlocks` — [LIFECYCLE_HOTFIX_2](PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_2.md) |
 
 ## Caps (shared)
 

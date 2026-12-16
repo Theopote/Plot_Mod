@@ -8,10 +8,12 @@ Flush paving + limited support fill into the single `BridgePlacementPlan`. Cut /
 
 Approach fill/surface must pass Snapshot `safe` / Runtime `stageReady` **before** pier Y-band logic. See [PHASE_1_3A_3_2A_HOTFIX.md](PHASE_1_3A_3_2A_HOTFIX.md).
 
+Lifecycle Hotfix 2 (flush-pave settle, surface target, `abutSupport`, wave split): [PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_2.md](PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_2.md).
+
 ## Tests
 
-- Hardened **H484–H502** against production refuse / XYZ / undo paths (not placeholders).
-- ServerWorld GameTest: `BridgeUnderwaterGameTest.a503_approachPaveFill` (same fabric-gametest entrypoint as W344).
+- Hardened **H484–H502** against production refuse / XYZ / undo paths (`WorldBackedApproachSite`).
+- ServerWorld GameTest: `BridgeUnderwaterGameTest.a503_approachPaveFill` via **BridgeBuild + BlockPlacementScheduler** (pave/fill, settle, undo, fence clearance, abut-support destroy refuse).
 - Underwater W344 remains the pier fluid baseline.
 
 ## Goldens

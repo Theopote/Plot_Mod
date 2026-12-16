@@ -15,6 +15,10 @@ Approach writes already landed in `BridgePlacementPlan` and `waves()`, but Snaps
 | UI | ElevY before deck draw; Generate formal approach counts; diagnostic codes; `EndStats`; gitignore `compile-out.txt` / `test-out.txt` |
 | Tests | Hardened H484–H502; GameTest `BridgeUnderwaterGameTest.a503_approachPaveFill` |
 
+## Lifecycle Hotfix 2
+
+See [PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_2.md](PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_2.md): flush-pave settle ground rule, surface target AIR/baseline, `abutSupport` deps, whole-wave `stageReady`, `reusedBlocks` unique keys, approach-surface wave split, WorldBacked H484–H502 + BridgeBuild A503.
+
 ## Golden (slab-only)
 
 W=64, thickness 2 → bottom 62; G=60; fill 61–62; surface 63; no piers/abuts → production `safe` + `stageReady` admit approach fill without pier `ground`.

@@ -1,15 +1,20 @@
 package com.plot.plugin.bridge;
 
+import com.plot.api.world.IBlockPlacementService.BlockWrite;
+import com.plot.core.command.Command;
+import com.plot.infrastructure.event.block.BlockPlacementScheduler;
 import com.plot.plugin.bridge.BridgeProject.Alignment;
 import com.plot.plugin.bridge.BridgeProject.Design;
 import com.plot.plugin.bridge.BridgeProject.LayoutMode;
 import com.plot.plugin.bridge.BridgeProject.Pier;
 import com.plot.plugin.bridge.BridgeProject.Section;
 import com.plot.plugin.bridge.BridgeProject.Space;
+import com.plot.plugin.bridge.BridgeProject.StepSpec;
 import com.plot.plugin.bridge.BridgeProject.SupportSpec;
 import com.plot.plugin.bridge.BridgeSupports.Cell;
 import com.plot.plugin.bridge.BridgeSupports.Kind;
 import com.plot.plugin.bridge.BridgeSupports.Land;
+import com.plot.plugin.bridge.BridgeSupports.Looking;
 import com.plot.plugin.bridge.BridgeSupports.Sample;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.block.Blocks;
@@ -19,7 +24,9 @@ import net.minecraft.test.TestContext;
 import net.minecraft.text.Text;
 import net.minecraft.util.math.BlockPos;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -28,6 +35,7 @@ import static com.plot.plugin.bridge.BridgeProject.SLAB;
 
 /**
  * W344: ServerWorld fluid classification, formal plan, actual pier write + water restore.
+ * A503: Approach pave/fill via BridgeBuild + BlockPlacementScheduler (ServerWorld Land/Access).
  * Delayed-writer / client async construction is covered by FinalClosureChecks (C359+), not here.
  */
 public final class BridgeUnderwaterGameTest {
@@ -39,6 +47,93 @@ public final class BridgeUnderwaterGameTest {
 
     private static Sample classifyRelative(TestContext test, BlockPos relative) {
         return classifyAbsolute(test, test.getAbsolutePos(relative));
+    }
+
+    private static Looking worldLooking(TestContext test) {
+        return (cell, y) -> {
+            String value = BridgeSite.describe(test.getWorld().getBlockState(
+                new BlockPos(cell.x(), y, cell.z())));
+            return value.equals("minecraft:air") || value.startsWith("minecraft:cave_air")
+                || value.startsWith("minecraft:void_air") ? null : value;
+        };
+    }
+
+    private static Land serverLand(TestContext test) {
+        return new Land() {
+            public Sample probe(Cell c, int y) {
+                return classifyAbsolute(test, new BlockPos(c.x(), y, c.z()));
+            }
+            public int columnTopY(Cell c, int fallback) {
+                var world = test.getWorld();
+                int top = world.getBottomY() + world.getHeight() - 1;
+                for (int y = top; y >= world.getBottomY(); y--) {
+                    Sample s = probe(c, y);
+                    if (s.kind() == Kind.SUPPORT_GROUND) return y;
+                }
+                return fallback;
+            }
+            public String verifyMaterial(String state) { return state; }
+            public void checkColumn(int x, int z, int bottom, int top) {
+                var world = test.getWorld();
+                int maxY = world.getBottomY() + world.getHeight();
+                if (bottom < world.getBottomY() || top > maxY)
+                    throw new BridgeSupports.Problem("bounds", new Cell(x, z));
+            }
+        };
+    }
+
+    private static BridgeBuild.Access serverAccess(TestContext test, BridgePlacementPlan plan, Land land) {
+        Looking look = worldLooking(test);
+        return new BridgeBuild.Access() {
+            public boolean valid(BridgePlacementPlan.Key key, boolean building) { return true; }
+            public String before(BlockPos pos) {
+                return BridgeSite.describe(test.getWorld().getBlockState(pos));
+            }
+            public boolean observed(BlockPos pos, String state) {
+                return BridgeSite.describe(test.getWorld().getBlockState(pos)).equals(state)
+                    || (look.block(new Cell(pos.getX(), pos.getZ()), pos.getY()) == null
+                        && (state == null || state.equals("minecraft:air")
+                            || state.startsWith("minecraft:air")));
+            }
+            public boolean safeToPlace(BlockPos pos) {
+                return plan.terrain() == null
+                    || plan.terrain().safe(land, new Cell(pos.getX(), pos.getZ()), pos.getY(), look);
+            }
+            public boolean stageReady(List<BlockWrite> upcoming) {
+                if (plan.terrain() == null || upcoming.isEmpty()) return true;
+                var first = upcoming.getFirst().pos();
+                int y = first.getY();
+                var cell = new Cell(first.getX(), first.getZ());
+                var ap = plan.terrain().approach();
+                boolean approachOnly = ap != null && !ap.isEmpty()
+                    && upcoming.stream().allMatch(w ->
+                        ap.isApproach(w.pos().getX(), w.pos().getY(), w.pos().getZ()));
+                if (approachOnly) return true;
+                if (plan.terrain().abutments() != null && !plan.terrain().abutments().isEmpty()
+                    && plan.terrain().abutments().containsBody(cell, y))
+                    return true;
+                if (y < plan.terrain().layout().bottom()) return true;
+                return y >= plan.terrain().layout().top()
+                    ? plan.terrain().structureIntact(land, look)
+                    : plan.terrain().supportsIntact(land, look);
+            }
+            public boolean structureIntact() {
+                return plan.terrain() == null || plan.terrain().structureIntact(land, look);
+            }
+            public boolean structureIntactFor(List<BlockWrite> scope) {
+                if (plan.terrain() == null) return true;
+                if (scope == null || scope.isEmpty()) return structureIntact();
+                var writes = scope.stream()
+                    .map(w -> new BridgePlacementPlan.Write(
+                        w.pos().getX(), w.pos().getY(), w.pos().getZ(), w.blockId()))
+                    .toList();
+                return plan.terrain().supportsFor(land, look, writes);
+            }
+        };
+    }
+
+    private static void drain(BridgeBuild job, BlockPlacementScheduler queue) {
+        for (int i = 0; i < 4000 && (queue.isBusy() || job.running()); i++) queue.tickForTest();
     }
 
     @GameTest(structure = "plot_lamp_test:lamp_yard", maxTicks = 200)
@@ -108,18 +203,7 @@ public final class BridgeUnderwaterGameTest {
         int waterTop = bedY + 2;
         int x0 = absOrigin.getX() + 2;
         int z0 = absOrigin.getZ() + 6;
-        Land land = new Land() {
-            public Sample probe(Cell c, int y) {
-                return classifyAbsolute(test, new BlockPos(c.x(), y, c.z()));
-            }
-            public String verifyMaterial(String state) { return state; }
-            public void checkColumn(int x, int z, int bottom, int top) {
-                var world = test.getWorld();
-                int maxY = world.getBottomY() + world.getHeight();
-                if (bottom < world.getBottomY() || top > maxY)
-                    throw new BridgeSupports.Problem("bounds", new Cell(x, z));
-            }
-        };
+        Land land = serverLand(test);
 
         var preset = PRESETS.get(SLAB);
         var support = new SupportSpec(LayoutMode.MANUAL, 0, Pier.SINGLE, 3, 2, 0, 7, 2, 1,
@@ -219,8 +303,11 @@ public final class BridgeUnderwaterGameTest {
         });
     }
 
-    /** Phase 1.3A.3.2A: flush pave + limited fill write/restore + clearance refuse. */
-    @GameTest(structure = "plot_lamp_test:lamp_yard", maxTicks = 200)
+    /**
+     * Phase 1.3A.3.2A lifecycle: BridgeBuild + scheduler against ServerWorld Land/Access —
+     * pave/fill, settle, undo restore, fence clearance, abut-support destroy refuse.
+     */
+    @GameTest(structure = "plot_lamp_test:lamp_yard", maxTicks = 400)
     public void a503_approachPaveFill(TestContext test) {
         BlockPos origin = new BlockPos(4, 2, 4);
         for (int dx = 0; dx <= 36; dx++) {
@@ -238,28 +325,8 @@ public final class BridgeUnderwaterGameTest {
         int deckWalk = groundY + 4;
         int x0 = absOrigin.getX() + 8;
         int z0 = absOrigin.getZ() + 6;
-
-        Land land = new Land() {
-            public Sample probe(Cell c, int y) {
-                return classifyAbsolute(test, new BlockPos(c.x(), y, c.z()));
-            }
-            public int columnTopY(Cell c, int fallback) {
-                var world = test.getWorld();
-                int top = world.getBottomY() + world.getHeight() - 1;
-                for (int y = top; y >= world.getBottomY(); y--) {
-                    Sample s = probe(c, y);
-                    if (s.kind() == Kind.SUPPORT_GROUND) return y;
-                }
-                return fallback;
-            }
-            public String verifyMaterial(String state) { return state; }
-            public void checkColumn(int x, int z, int bottom, int top) {
-                var world = test.getWorld();
-                int maxY = world.getBottomY() + world.getHeight();
-                if (bottom < world.getBottomY() || top > maxY)
-                    throw new BridgeSupports.Problem("bounds", new Cell(x, z));
-            }
-        };
+        Land land = serverLand(test);
+        Looking look = worldLooking(test);
 
         var preset = PRESETS.get(SLAB);
         var approach = new BridgeProject.ApproachSpec(
@@ -267,8 +334,12 @@ public final class BridgeUnderwaterGameTest {
             BridgeProject.ApproachWidthMode.INHERIT_DECK, null,
             BridgeProject.ApproachTargetMode.MANUAL, (double) deckWalk,
             null, null, true);
+        // Stepped abut extends landward into approach so abutSupport deps are non-empty.
+        var abut = new BridgeProject.AbutmentSpec(
+            BridgeProject.AbutmentPlacement.START, BridgeProject.AbutmentType.STEPPED, 7, 2,
+            "minecraft:cobblestone", null, new StepSpec(2, 3, 2));
         var section = new Section(preset.structure(), 1, preset.width(), preset.thickness(),
-            preset.materials(), null, null, null, null, approach);
+            preset.materials(), null, null, null, abut, approach);
         Design design = Design.draft("A503").edit("a503",
             new Alignment(Space.WORLD_XZ, x0, z0, x0 + 16, z0),
             deckWalk, section);
@@ -287,33 +358,50 @@ public final class BridgeUnderwaterGameTest {
         var ap = plan.terrain().approach();
         test.assertTrue(ap.paveBlocks() > 0 || ap.fillBlocks() > 0,
             Text.literal("Expected flush pave and/or limited fill writes"));
+        test.assertTrue(!ap.abutSupport().isEmpty(),
+            Text.literal("Stepped join must emit abutSupport deps"));
 
-        Map<BlockPos, String> originals = new HashMap<>();
+        Map<BlockPos, String> approachOriginals = new HashMap<>();
         for (var w : plan.writes()) {
             if (!ap.isFill(w) && !ap.isSurface(w)) continue;
             BlockPos abs = new BlockPos(w.x(), w.y(), w.z());
-            originals.put(abs, BridgeSite.describe(test.getWorld().getBlockState(abs)));
+            approachOriginals.put(abs, BridgeSite.describe(test.getWorld().getBlockState(abs)));
         }
-        test.assertTrue(!originals.isEmpty(), Text.literal("Expected approach write cells"));
+        test.assertTrue(!approachOriginals.isEmpty(), Text.literal("Expected approach write cells"));
 
-        int approachWrites = 0;
-        for (var w : plan.writes()) {
-            if (!ap.isFill(w) && !ap.isSurface(w)) continue;
-            BlockPos abs = new BlockPos(w.x(), w.y(), w.z());
-            test.getWorld().setBlockState(abs, BridgeSite.parse(w.state()), 2);
-            approachWrites++;
+        UUID jobToken = UUID.randomUUID();
+        var queue = new BlockPlacementScheduler();
+        queue.setBlockWriterForTest((pos, value) -> {
+            test.getWorld().setBlockState(pos.toImmutable(), BridgeSite.parse(value), 2);
+            return true;
+        });
+        List<Command> history = new ArrayList<>();
+        var job = new BridgeBuild(queue, serverAccess(test, plan, land), plan.key(), "a503");
+        job.start(plan, jobToken, history::add);
+        drain(job, queue);
+        test.assertTrue(job.result() != null && job.result().isFullSuccess(),
+            Text.literal("BridgeBuild must fully succeed for approach+deck"));
+        test.assertTrue(plan.terrain().structureIntact(land, look),
+            Text.literal("Settle: structureIntact after BridgeBuild"));
+        test.assertTrue(history.size() == 1, Text.literal("Construction must push one history command"));
+
+        for (String sk : ap.surfaceKeys()) {
+            String[] p = sk.split(",");
+            BlockPos abs = new BlockPos(Integer.parseInt(p[0]), Integer.parseInt(p[1]), Integer.parseInt(p[2]));
+            test.assertTrue(ap.surfaceMaterial().equals(
+                    BridgeSite.describe(test.getWorld().getBlockState(abs))),
+                Text.literal("Surface write must land"));
         }
-        test.assertTrue(approachWrites == originals.size(), Text.literal("Approach write count matches"));
 
-        for (var e : originals.entrySet())
-            test.getWorld().setBlockState(e.getKey(), BridgeSite.parse(e.getValue()), 3);
-        for (var e : originals.entrySet()) {
+        history.getFirst().undo();
+        drain(job, queue);
+        for (var e : approachOriginals.entrySet()) {
             String now = BridgeSite.describe(test.getWorld().getBlockState(e.getKey()));
             test.assertTrue(e.getValue().equals(now),
-                Text.literal("Restored approach cell must match captured original"));
+                Text.literal("Undo must restore approach cell baseline"));
         }
 
-        // Prefer a non-deck approach column so clearance is re-checked on formal plan.
+        // Fence clearance refuse on formal re-plan.
         Cell sample = null;
         int W = 0;
         var deck = BridgeApproachAnalysis.deckColumns(design);
@@ -324,7 +412,6 @@ public final class BridgeUnderwaterGameTest {
             break;
         }
         test.assertTrue(sample != null, Text.literal("Need a non-deck approach column"));
-        // Non-full-cube PROTECTED obstacle: keeps dirt as SUPPORT_GROUND top, still blocks clearance.
         test.getWorld().setBlockState(new BlockPos(sample.x(), W, sample.z()),
             Blocks.OAK_FENCE.getDefaultState(), 2);
         String refuse = null;
@@ -335,6 +422,35 @@ public final class BridgeUnderwaterGameTest {
         }
         test.assertTrue("clearance".equals(refuse),
             Text.literal("Clearance obstacle must refuse formal plan, got: " + refuse));
+        test.getWorld().setBlockState(new BlockPos(sample.x(), W, sample.z()),
+            Blocks.AIR.getDefaultState(), 2);
+
+        // Abut-support destroy refuse: mutate a recorded abutSupport cell, then safe/structure fail.
+        BridgePlacementPlan clean;
+        try {
+            clean = BridgePlanner.plan(design, planKey, UUID.randomUUID(), land);
+        } catch (RuntimeException error) {
+            throw new AssertionError("Clean re-plan failed: " + error.getMessage(), error);
+        }
+        var cleanAp = clean.terrain().approach();
+        test.assertTrue(!cleanAp.abutSupport().isEmpty(), Text.literal("abutSupport required for refuse"));
+        String abutKey = cleanAp.abutSupport().keySet().iterator().next();
+        String[] ak = abutKey.split(",");
+        BlockPos abutPos = new BlockPos(Integer.parseInt(ak[0]), Integer.parseInt(ak[1]), Integer.parseInt(ak[2]));
+        test.getWorld().setBlockState(abutPos, Blocks.AIR.getDefaultState(), 2);
+        Looking lookAfter = worldLooking(test);
+        test.assertTrue(!BridgeApproachPlanner.approachStructureIntact(cleanAp, lookAfter),
+            Text.literal("Destroyed abutSupport must break approachStructureIntact"));
+        test.assertTrue(!clean.terrain().safe(land, new Cell(abutPos.getX(), abutPos.getZ()),
+                abutPos.getY() + 1, lookAfter)
+                || cleanAp.fillKeys().stream().anyMatch(fk -> {
+                    String[] p = fk.split(",");
+                    return Integer.parseInt(p[0]) == abutPos.getX()
+                        && Integer.parseInt(p[2]) == abutPos.getZ()
+                        && !clean.terrain().safe(land, new Cell(abutPos.getX(), abutPos.getZ()),
+                            Integer.parseInt(p[1]), lookAfter);
+                }),
+            Text.literal("Fill above destroyed abutSupport must refuse safe"));
         test.complete();
     }
 }

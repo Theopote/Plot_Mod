@@ -655,6 +655,15 @@ final class BridgeSupports {
                 if (snap.approachFillLayer(writes.get(i)) == h) wave.add(i);
             if (!wave.isEmpty()) layers.add(wave);
         }
+        // Approach surfaces after fill, before pier/cap/upper — sharing the deck upper wave
+        // makes stageReady require structureIntact (surfaces not yet placed) and abort.
+        var approachSurfaces = new ArrayList<Integer>();
+        var ap = snap.approach();
+        if (ap != null && !ap.isEmpty()) {
+            for (int i = 0; i < writes.size(); i++)
+                if (ap.isSurface(writes.get(i))) approachSurfaces.add(i);
+            if (!approachSurfaces.isEmpty()) layers.add(approachSurfaces);
+        }
         int maxLayer = 0;
         for (Write w : writes) maxLayer = Math.max(maxLayer, snap.pierLayer(w));
         for (int h = 1; h <= maxLayer; h++) {
@@ -668,6 +677,7 @@ final class BridgeSupports {
         for (int i = 0; i < writes.size(); i++) {
             if (snap.abutmentLayer(writes.get(i)) > 0) continue;
             if (snap.approachFillLayer(writes.get(i)) > 0) continue;
+            if (ap != null && !ap.isEmpty() && ap.isSurface(writes.get(i))) continue;
             int rank = snap.rank(writes.get(i));
             if (rank == 1) caps.add(i);
             else if (rank == 2) upper.add(i);

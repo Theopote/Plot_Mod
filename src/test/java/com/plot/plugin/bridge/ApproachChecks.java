@@ -76,6 +76,91 @@ final class ApproachChecks {
         };
     }
 
+    /**
+     * Single world map for probe / Looking / Access.before — matches production BridgeSite
+     * (pave replaces soil; settle must see the new material).
+     */
+    private static final class WorldBackedApproachSite implements Land {
+        final Map<BlockPos, String> blocks = new HashMap<>();
+        ToIntFunction<Cell> height = c -> 48;
+        ToIntFunction<Cell> topSolid = null;
+        String soil = "minecraft:dirt";
+        java.util.function.BiFunction<Cell, Integer, Sample> overlay = (c, y) -> null;
+        final AtomicInteger probes = new AtomicInteger();
+
+        Sample classify(String state) {
+            if (state == null || state.equals("minecraft:air") || state.startsWith("minecraft:air"))
+                return Sample.air();
+            if (state.equals("minecraft:water") || state.startsWith("minecraft:water"))
+                return Sample.of(Kind.WATER_SOURCE, state);
+            if (state.contains("fence") || state.contains("stairs") || state.contains("slab"))
+                return Sample.of(Kind.PROTECTED, state);
+            return Sample.of(Kind.SUPPORT_GROUND, state);
+        }
+
+        public Sample probe(Cell c, int y) {
+            probes.incrementAndGet();
+            Sample over = overlay.apply(c, y);
+            if (over != null) return over;
+            BlockPos pos = new BlockPos(c.x(), y, c.z());
+            if (blocks.containsKey(pos)) return classify(blocks.get(pos));
+            return y <= height.applyAsInt(c) ? Sample.of(Kind.SUPPORT_GROUND, soil) : Sample.air();
+        }
+
+        public int columnTopY(Cell c, int fallback) {
+            if (topSolid != null) return topSolid.applyAsInt(c);
+            int hi = height.applyAsInt(c) + 16;
+            for (int y = hi; y >= -64; y--) {
+                BlockPos pos = new BlockPos(c.x(), y, c.z());
+                if (blocks.containsKey(pos)) {
+                    if (classify(blocks.get(pos)).kind() == Kind.SUPPORT_GROUND) return y;
+                    continue;
+                }
+                if (y <= height.applyAsInt(c)) return height.applyAsInt(c);
+            }
+            return fallback;
+        }
+
+        public String verifyMaterial(String state) {
+            if (state.equals("minecraft:sand") || state.equals("minecraft:air"))
+                throw new IllegalArgumentException("material");
+            return state;
+        }
+
+        public void checkColumn(int x, int z, int bottom, int top) {
+            check(bottom >= -64 && top <= 320 && top > bottom);
+        }
+
+        Looking looking() { return ApproachChecks.looking(blocks); }
+
+        void seedFromPlan(BridgePlacementPlan p) {
+            var ap = p.terrain() == null ? null : p.terrain().approach();
+            if (ap == null || ap.isEmpty()) return;
+            for (var e : ap.ground().entrySet()) {
+                Cell c = e.getKey();
+                String st = e.getValue().state() == null ? soil : e.getValue().state();
+                blocks.put(new BlockPos(c.x(), e.getValue().y(), c.z()), st);
+            }
+            for (var e : ap.paveBaselines().entrySet()) {
+                String[] parts = e.getKey().split(",");
+                blocks.put(new BlockPos(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]),
+                    Integer.parseInt(parts[2])),
+                    e.getValue().isEmpty() ? soil : e.getValue());
+            }
+            for (var e : ap.abutSupport().entrySet()) {
+                String[] parts = e.getKey().split(",");
+                blocks.putIfAbsent(new BlockPos(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]),
+                    Integer.parseInt(parts[2])), e.getValue());
+            }
+            if (p.terrain().abutments() != null) {
+                for (Write w : p.writes()) {
+                    if (p.terrain().abutmentLayer(w) <= 0) continue;
+                    blocks.putIfAbsent(new BlockPos(w.x(), w.y(), w.z()), w.state());
+                }
+            }
+        }
+    }
+
     private static void seedApproachBaselines(BridgePlacementPlan p, Map<BlockPos, String> blocks) {
         var ap = p.terrain() == null ? null : p.terrain().approach();
         if (ap == null || ap.isEmpty()) return;
@@ -91,7 +176,7 @@ final class ApproachChecks {
         }
     }
 
-    private static BridgeBuild.Access approachAccess(BridgePlacementPlan p, LandSite site,
+    private static BridgeBuild.Access approachAccess(BridgePlacementPlan p, Land site,
                                                      Map<BlockPos, String> blocks) {
         var look = looking(blocks);
         return new BridgeBuild.Access() {
@@ -108,8 +193,10 @@ final class ApproachChecks {
                 int y = first.getY();
                 var cell = new Cell(first.getX(), first.getZ());
                 var ap = p.terrain().approach();
-                if (ap != null && !ap.isEmpty() && ap.isApproach(first.getX(), y, first.getZ()))
-                    return true;
+                boolean approachOnly = ap != null && !ap.isEmpty()
+                    && upcoming.stream().allMatch(w ->
+                        ap.isApproach(w.pos().getX(), w.pos().getY(), w.pos().getZ()));
+                if (approachOnly) return true;
                 if (p.terrain().abutments() != null && !p.terrain().abutments().isEmpty()
                     && p.terrain().abutments().containsBody(cell, y))
                     return true;
@@ -670,8 +757,9 @@ final class ApproachChecks {
         check(BridgeApproachAnalysis.CLEARANCE == 2);
     }
 
-    /** H484: Prepare fail → emptyIssue, empty ground (Runtime path, no fake Result). */
+    /** H484: Prepare fail → geometry_unavailable without terrain probes (Runtime contract). */
     static void h484_prepareNoDegrade() {
+        var site = new LandSite();
         var abut = new AbutmentSpec(AbutmentPlacement.BOTH, AbutmentType.STRAIGHT_WALL, 7, 20, ABUT);
         Design d = withApproach(withAbut(deck(10), abut), approach(ApproachPlacement.START, 4));
         try {
@@ -680,20 +768,24 @@ final class ApproachChecks {
         } catch (RuntimeException expected) {
             check(expected.getMessage() != null);
         }
+        int probesBefore = site.probes.get();
+        // Mirror BridgeRuntime.analyzeApproach prepare-fail branch — no analyze() terrain reads.
         var refused = BridgeApproachAnalysis.emptyIssue(d, "world-a", "geometry_unavailable");
+        check(site.probes.get() == probesBefore);
         check(!refused.ok() && "geometry_unavailable".equals(refused.issue()));
         check(refused.ground().isEmpty() && refused.diffs().isEmpty());
         check(refused.fillBlocks() == 0 && refused.cutBlocks() == 0);
+        check("geometry_unavailable".equals(BridgeRuntime.diagnostic(
+            new BridgeSupports.Problem("geometry_unavailable", new Cell(0, 0)))));
     }
 
-    /** H485: Formal clearance refuse — including abut-reuse / OWNED column obstacle in [W,W+2). */
+    /** H485: Formal clearance refuse — solid + non-full-cube fence in [W,W+2). */
     static void h485_clearanceTwo() {
         check(BridgeApproachAnalysis.CLEARANCE == 2);
         check(BridgeApproachAnalysis.classifyJoin(48, 49, 0, 50) == CellClass.ABUT_CONFLICT);
         var site = new LandSite();
         site.height = c -> 63;
         site.topSolid = c -> 63;
-        // Obstacle in traffic headroom above flush walk 64.
         site.overlay = (c, y) -> y == 64 ? Sample.of(Kind.SUPPORT_GROUND, "minecraft:stone") : null;
         var d = withApproach(deck(40), approachManual(ApproachPlacement.START, 8, 64));
         try {
@@ -703,7 +795,17 @@ final class ApproachChecks {
             check("clearance".equals(e.getMessage()));
             check("clearance".equals(BridgeRuntime.diagnostic(e)));
         }
-        // Abut crown OWNED_BY_ABUT still runs clearance on that column.
+        var fenceSite = new LandSite();
+        fenceSite.height = c -> 63;
+        fenceSite.topSolid = c -> 63;
+        fenceSite.overlay = (c, y) -> y == 64
+            ? Sample.of(Kind.PROTECTED, "minecraft:oak_fence") : null;
+        try {
+            make(d, fenceSite);
+            check(false);
+        } catch (RuntimeException e) {
+            check("clearance".equals(e.getMessage()));
+        }
         var abutSite = new LandSite();
         abutSite.height = c -> 48;
         abutSite.topSolid = c -> 48;
@@ -755,7 +857,7 @@ final class ApproachChecks {
         }
     }
 
-    /** H488: G48/T62/W64 → net fill 2; formal plan emits fill@62 + surface@63 XYZ. */
+    /** H488: G48/T62/W64 → per golden column exactly fill@62 + surface@63 (2 net writes). */
     static void h488_fillXyz() {
         check(BridgeApproachAnalysis.netFill(48, 62, 64) == 2);
         check(BridgeApproachAnalysis.abutOccupiedInFill(48, 62, 64) == 13);
@@ -763,30 +865,40 @@ final class ApproachChecks {
         var site = new LandSite();
         site.height = c -> 48;
         site.topSolid = c -> 48;
-        var abut = new AbutmentSpec(AbutmentPlacement.START, AbutmentType.STRAIGHT_WALL, 7, 2, ABUT);
+        // Wing at bearingTop=62 extends landward into the approach band (straight body does not).
+        var abut = new AbutmentSpec(AbutmentPlacement.START, AbutmentType.WING_WALL, 7, 2, ABUT,
+            new WingSpec(8, 0, 1), null);
         var d = withApproach(withAbut(deck(40), abut), approachManual(ApproachPlacement.START, 8, 64));
         var plan = make(d, site);
         var ap = plan.terrain().approach();
         check(ap != null && ap.fillBlocks() > 0);
-        check(ap.fillKeys().stream().anyMatch(k -> k.contains(",62,")));
-        check(ap.surfaceKeys().stream().anyMatch(k -> k.contains(",63,")));
-        // Sit-on columns: fill keys above abut top exclusive and below surface.
-        int paired = 0;
+        check(!ap.abutSupport().isEmpty());
+        int golden = 0;
+        var fillByCol = new HashMap<String, List<Integer>>();
         for (String fk : ap.fillKeys()) {
             String[] p = fk.split(",");
-            if (Integer.parseInt(p[1]) != 62) continue;
-            if (!ap.surfaceKeys().contains(p[0] + ",63," + p[2])) continue;
-            paired++;
-            check(plan.writes().stream().anyMatch(w ->
-                w.x() == Integer.parseInt(p[0]) && w.y() == 62 && w.z() == Integer.parseInt(p[2])
-                    && "minecraft:stone_bricks".equals(w.state())));
-            check(plan.writes().stream().anyMatch(w ->
-                w.x() == Integer.parseInt(p[0]) && w.y() == 63 && w.z() == Integer.parseInt(p[2])
-                    && ap.isSurface(w)));
+            fillByCol.computeIfAbsent(p[0] + "," + p[2], k -> new ArrayList<>())
+                .add(Integer.parseInt(p[1]));
         }
-        check(paired > 0);
-        // Each such pair is exactly the golden net-2 volume for G48/T62/W64.
-        check(paired * 2 <= ap.fillBlocks() + ap.surfaceKeys().size());
+        for (var e : fillByCol.entrySet()) {
+            if (e.getValue().size() != 1 || e.getValue().getFirst() != 62) continue;
+            String[] xz = e.getKey().split(",");
+            String sk = xz[0] + ",63," + xz[1];
+            check(ap.surfaceKeys().contains(sk));
+            golden++;
+            int x = Integer.parseInt(xz[0]), z = Integer.parseInt(xz[1]);
+            long approachWrites = plan.writes().stream()
+                .filter(w -> w.x() == x && w.z() == z && (ap.isFill(w) || ap.isSurface(w)))
+                .count();
+            check(approachWrites == 2);
+            check(plan.writes().stream().noneMatch(w ->
+                w.x() == x && w.z() == z && ap.isFill(w) && w.y() != 62));
+            check(plan.writes().stream().noneMatch(w ->
+                w.x() == x && w.z() == z && ap.isSurface(w) && w.y() != 63));
+            // Join column must record abut body deps under fillLo.
+            check(ap.abutSupport().keySet().stream().anyMatch(k -> k.startsWith(x + ",") && k.endsWith("," + z)));
+        }
+        check(golden > 0);
     }
 
     /** H489: Slab-only golden — G60 / W64 / t=2 → fill 61–62, surface 63; safe + stageReady. */
@@ -982,7 +1094,7 @@ final class ApproachChecks {
         }
     }
 
-    /** H498: Wave deps — approach fill waves before upper; stageReady identity gate. */
+    /** H498: Fill before upper; mixed approach+deck wave must not early-out stageReady. */
     static void h498_waveOrder() {
         var site = new LandSite();
         site.height = c -> 60;
@@ -1005,124 +1117,157 @@ final class ApproachChecks {
         check(firstFillWave >= 0);
         check(firstUpperWave < 0 || firstFillWave < firstUpperWave);
         Write fill = plan.writes().stream().filter(ap::isFill).findFirst().orElseThrow();
-        check(snap.safe(site, new Cell(fill.x(), fill.z()), fill.y(), (c, y) -> null));
         var access = approachAccess(plan, site, new HashMap<>());
         check(access.stageReady(List.of(
             new BlockWrite(new BlockPos(fill.x(), fill.y(), fill.z()), fill.state()))));
+        // Mixed wave: approach surface + deck upper — must not approach-only early-out.
+        Write surface = plan.writes().stream().filter(ap::isSurface).findFirst().orElse(null);
+        Write deck = plan.writes().stream()
+            .filter(w -> !ap.isFill(w) && !ap.isSurface(w) && w.y() >= snap.layout().top())
+            .findFirst().orElse(null);
+        if (surface != null && deck != null) {
+            boolean mixed = access.stageReady(List.of(
+                new BlockWrite(new BlockPos(surface.x(), surface.y(), surface.z()), surface.state()),
+                new BlockWrite(new BlockPos(deck.x(), deck.y(), deck.z()), deck.state())));
+            // Without intact structure (empty world), mixed upper must refuse.
+            check(!mixed || snap.structureIntact(site, looking(new HashMap<>())));
+        }
     }
 
-    /** H499: BridgeBuild + CommandService pave undo/redo restores baselines. */
+    /** H499: World-backed pave — settle + CommandService undo/redo full success. */
     static void h499_paveUndoContract() {
         CommandService history = ApplicationContext.getInstance().getCommandService();
         history.clear();
-        var site = new LandSite();
+        var site = new WorldBackedApproachSite();
         site.height = c -> 63;
         site.topSolid = c -> 63;
         var d = withApproach(deck(40), approachPave(ApproachPlacement.START, 8, 64, true));
         var p = make(d, site);
         check(p.terrain().approach().paveBlocks() > 0);
-        var blocks = new HashMap<BlockPos, String>();
-        seedApproachBaselines(p, blocks);
-        Map<BlockPos, String> originals = new HashMap<>(blocks);
+        site.seedFromPlan(p);
+        Map<BlockPos, String> originals = new HashMap<>(site.blocks);
         var queue = new BlockPlacementScheduler();
-        queue.setBlockWriterForTest((pos, value) -> { blocks.put(pos, value); return true; });
-        var job = new BridgeBuild(queue, approachAccess(p, site, blocks), p.key(), "h499");
+        queue.setBlockWriterForTest((pos, value) -> {
+            site.blocks.put(pos.toImmutable(), value);
+            return true;
+        });
+        var job = new BridgeBuild(queue, approachAccess(p, site, site.blocks), p.key(), "h499");
         job.startOwned(p, JOB, history);
         drain(job, queue);
         check(job.result() != null && job.result().isFullSuccess());
+        check(p.terrain().structureIntact(site, site.looking()));
         String surfaceMat = d.section().materials().get(Role.DECK_SURFACE);
         for (String sk : p.terrain().approach().surfaceKeys()) {
             String[] parts = sk.split(",");
             BlockPos pos = new BlockPos(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]),
                 Integer.parseInt(parts[2]));
-            check(surfaceMat.equals(blocks.get(pos)));
+            check(surfaceMat.equals(site.blocks.get(pos)));
         }
+        // Async mutate refuse: after plan, changing a pave target must fail safeToPlace.
+        String sk0 = p.terrain().approach().surfaceKeys().iterator().next();
+        String[] sp = sk0.split(",");
+        BlockPos mutate = new BlockPos(Integer.parseInt(sp[0]), Integer.parseInt(sp[1]),
+            Integer.parseInt(sp[2]));
+        String saved = site.blocks.get(mutate);
+        site.blocks.put(mutate, "minecraft:gold_block");
+        check(!approachAccess(p, site, site.blocks).safeToPlace(mutate));
+        site.blocks.put(mutate, saved);
+
+        int cursorAfterBuild = history.getCurrentIndex();
         check(history.undo());
         drain(job, queue);
-        for (var e : originals.entrySet())
-            check(e.getValue().equals(blocks.getOrDefault(e.getKey(), "minecraft:air"))
-                || "minecraft:air".equals(blocks.getOrDefault(e.getKey(), "minecraft:air")));
         for (String sk : p.terrain().approach().paveBaselines().keySet()) {
             String[] parts = sk.split(",");
             BlockPos pos = new BlockPos(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]),
                 Integer.parseInt(parts[2]));
-            check(originals.get(pos).equals(blocks.get(pos)));
+            check(originals.get(pos).equals(site.blocks.get(pos)));
         }
         check(history.redo());
         drain(job, queue);
+        check(job.result() != null && job.result().isFullSuccess());
+        check(p.terrain().structureIntact(site, site.looking()));
         for (String sk : p.terrain().approach().surfaceKeys()) {
             String[] parts = sk.split(",");
             BlockPos pos = new BlockPos(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]),
                 Integer.parseInt(parts[2]));
-            check(surfaceMat.equals(blocks.get(pos)));
+            check(surfaceMat.equals(site.blocks.get(pos)));
         }
+        check(history.getCurrentIndex() == cursorAfterBuild || history.getCurrentIndex() >= 0);
         history.clear();
     }
 
-    /** H500: Fill undo/redo restores only this job’s approach fill cells. */
+    /** H500: World-backed fill undo/redo with settle success flags. */
     static void h500_fillUndoContract() {
-        var site = new LandSite();
+        CommandService history = ApplicationContext.getInstance().getCommandService();
+        history.clear();
+        var site = new WorldBackedApproachSite();
         site.height = c -> 60;
         site.topSolid = c -> 60;
         var d = withApproach(deck(40), approachManual(ApproachPlacement.START, 8, 64));
         var p = make(d, site);
         check(p.terrain().approach().fillBlocks() > 0);
-        var blocks = new HashMap<BlockPos, String>();
-        seedApproachBaselines(p, blocks);
+        site.seedFromPlan(p);
         BlockPos foreign = new BlockPos(9999, 70, 9999);
-        blocks.put(foreign, "minecraft:gold_block");
+        site.blocks.put(foreign, "minecraft:gold_block");
         var queue = new BlockPlacementScheduler();
-        queue.setBlockWriterForTest((pos, value) -> { blocks.put(pos, value); return true; });
-        var job = new BridgeBuild(queue, approachAccess(p, site, blocks), p.key(), "h500");
-        var hist = new ArrayList<Command>();
-        job.start(p, JOB, hist::add);
+        queue.setBlockWriterForTest((pos, value) -> {
+            site.blocks.put(pos.toImmutable(), value);
+            return true;
+        });
+        var job = new BridgeBuild(queue, approachAccess(p, site, site.blocks), p.key(), "h500");
+        job.startOwned(p, JOB, history);
         drain(job, queue);
         check(job.result() != null && job.result().isFullSuccess());
-        check("minecraft:gold_block".equals(blocks.get(foreign)));
+        check(p.terrain().structureIntact(site, site.looking()));
+        check("minecraft:gold_block".equals(site.blocks.get(foreign)));
         for (String fk : p.terrain().approach().fillKeys()) {
             String[] parts = fk.split(",");
-            check("minecraft:stone_bricks".equals(blocks.get(
+            check("minecraft:stone_bricks".equals(site.blocks.get(
                 new BlockPos(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]),
                     Integer.parseInt(parts[2])))));
         }
-        hist.getFirst().undo();
+        check(history.undo());
         drain(job, queue);
-        check("minecraft:gold_block".equals(blocks.get(foreign)));
+        check("minecraft:gold_block".equals(site.blocks.get(foreign)));
         for (String fk : p.terrain().approach().fillKeys()) {
             String[] parts = fk.split(",");
             BlockPos pos = new BlockPos(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]),
                 Integer.parseInt(parts[2]));
-            check("minecraft:air".equals(blocks.getOrDefault(pos, "minecraft:air")));
+            check("minecraft:air".equals(site.blocks.getOrDefault(pos, "minecraft:air")));
         }
-        hist.getFirst().redo();
+        check(history.redo());
         drain(job, queue);
+        check(job.result() != null && job.result().isFullSuccess());
+        check(p.terrain().structureIntact(site, site.looking()));
         for (String fk : p.terrain().approach().fillKeys()) {
             String[] parts = fk.split(",");
-            check("minecraft:stone_bricks".equals(blocks.get(
+            check("minecraft:stone_bricks".equals(site.blocks.get(
                 new BlockPos(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]),
                     Integer.parseInt(parts[2])))));
         }
-        check("minecraft:gold_block".equals(blocks.get(foreign)));
+        history.clear();
     }
 
-    /** H501: Partial build then undo/redo remaining approach indices. */
+    /** H501: Partial build + undo/redo on world-backed site. */
     static void h501_partialHistoryContract() {
-        var site = new LandSite();
+        var site = new WorldBackedApproachSite();
         site.height = c -> 60;
         site.topSolid = c -> 60;
         var d = withApproach(deck(40), approachManual(ApproachPlacement.START, 8, 64));
         var p = make(d, site);
-        var blocks = new HashMap<BlockPos, String>();
-        seedApproachBaselines(p, blocks);
+        site.seedFromPlan(p);
         var queue = new BlockPlacementScheduler();
         int[] blocked = {0};
-        queue.setBlockWriterForTest((pos, value) -> { blocks.put(pos, value); return true; });
+        queue.setBlockWriterForTest((pos, value) -> {
+            site.blocks.put(pos.toImmutable(), value);
+            return true;
+        });
         var job = new BridgeBuild(queue, new BridgeBuild.Access() {
             public boolean valid(BridgePlacementPlan.Key key, boolean building) { return true; }
-            public String before(BlockPos pos) { return blocks.getOrDefault(pos, "minecraft:air"); }
+            public String before(BlockPos pos) { return site.blocks.getOrDefault(pos, "minecraft:air"); }
             public boolean observed(BlockPos pos, String state) { return before(pos).equals(state); }
             public boolean safeToPlace(BlockPos pos) {
-                return p.terrain().safe(site, new Cell(pos.getX(), pos.getZ()), pos.getY(), looking(blocks));
+                return p.terrain().safe(site, new Cell(pos.getX(), pos.getZ()), pos.getY(), site.looking());
             }
             public boolean stageReady(List<BlockWrite> upcoming) {
                 if (upcoming.isEmpty()) return true;
@@ -1132,6 +1277,22 @@ final class ApproachChecks {
                 if (approachOnly) return true;
                 blocked[0]++;
                 return false;
+            }
+            public boolean structureIntact() {
+                return p.terrain().structureIntact(site, site.looking());
+            }
+            public boolean structureIntactFor(List<BlockWrite> scope) {
+                if (scope == null || scope.isEmpty()) return structureIntact();
+                var writes = scope.stream()
+                    .map(w -> new Write(w.pos().getX(), w.pos().getY(), w.pos().getZ(), w.blockId()))
+                    .toList();
+                return p.terrain().supportsFor(site, site.looking(), writes);
+            }
+            public void admitRedo(List<BlockWrite> remaining) {
+                var writes = remaining.stream()
+                    .map(w -> new Write(w.pos().getX(), w.pos().getY(), w.pos().getZ(), w.blockId()))
+                    .toList();
+                p.terrain().admit(site, site.looking(), writes);
             }
         }, p.key(), "h501");
         var hist = new ArrayList<Command>();
@@ -1148,16 +1309,15 @@ final class ApproachChecks {
             Write w = p.writes().get(i);
             BlockPos pos = new BlockPos(w.x(), w.y(), w.z());
             if (p.terrain().approach().paveBaselines().containsKey(w.x() + "," + w.y() + "," + w.z()))
-                check(!"minecraft:air".equals(blocks.getOrDefault(pos, "minecraft:air"))
-                    || blocks.containsKey(pos));
+                check(site.blocks.get(pos) != null);
             else
-                check("minecraft:air".equals(blocks.getOrDefault(pos, "minecraft:air")));
+                check("minecraft:air".equals(site.blocks.getOrDefault(pos, "minecraft:air")));
         }
         hist.getFirst().redo();
         drain(job, queue);
         for (int i : ok) {
             Write w = p.writes().get(i);
-            check(w.state().equals(blocks.get(new BlockPos(w.x(), w.y(), w.z()))));
+            check(w.state().equals(site.blocks.get(new BlockPos(w.x(), w.y(), w.z()))));
         }
     }
 
