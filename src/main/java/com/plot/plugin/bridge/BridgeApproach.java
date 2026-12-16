@@ -6,8 +6,8 @@ import com.plot.plugin.bridge.SlabPlanner.Point;
 import java.util.*;
 
 /**
- * Design-time landward approach band (Phase 1.3A.3.1). Does not alter Alignment, spans, deck,
- * or abutment formal sets and never enters construct writes.
+ * Design-time landward approach band (Phase 1.3A.3.1). Reuses {@link SlabPlanner#stepBand}
+ * for parity-correct lateral snap. Does not alter Alignment, spans, deck, or abutment formal sets.
  */
 final class BridgeApproach {
     private BridgeApproach() {}
@@ -54,7 +54,6 @@ final class BridgeApproach {
         return new Footprint(Set.copyOf(start), Set.copyOf(end), List.copyOf(outlines));
     }
 
-    /** Continuous outlines for canvas (geometry cache only). */
     static List<Outline> outlineRects(Design d) {
         return prepare(d).outlines();
     }
@@ -67,12 +66,12 @@ final class BridgeApproach {
     }
 
     /**
-     * Landward band of {@code length} from the deck end face, width centered on path.
-     * Same START/END user-path semantics as abutments (swap → BOTH physical cells match).
+     * Landward band via {@link SlabPlanner#stepBand} (stepIndex=1) — same abutLateral parity snap
+     * as stepped abutments. From deck end face landward; does not change bridge length.
      */
     static Set<Cell> rasterBand(Design d, boolean atNormalizedStart, int width, int length) {
         var cells = new LinkedHashSet<Cell>();
-        approachBand(d, atNormalizedStart, width, length, (z, start, end) -> {
+        SlabPlanner.stepBand(d, atNormalizedStart, width, length, 1, (z, start, end) -> {
             for (int x = start; x < end; x++) {
                 if (Math.abs(x) > 30_000_000 || Math.abs(z) > 30_000_000)
                     throw new IllegalArgumentException("bounds");
@@ -84,41 +83,15 @@ final class BridgeApproach {
     }
 
     static Point[] bandOutline(Design d, boolean atNormalizedStart, int width, int length) {
-        Frame f = frame(d, atNormalizedStart, width);
-        return SlabPlanner.orientedOutline(f.sx, f.sz, f.ox * length, f.oz * length, f.half);
+        return SlabPlanner.stepBandOutline(d, atNormalizedStart, width, length, 1);
     }
 
-    private static void approachBand(Design d, boolean atNormalizedStart, int width, int length,
-                                     SlabPlanner.Row row) {
-        Frame f = frame(d, atNormalizedStart, width);
-        SlabPlanner.orientedRect(f.sx, f.sz, f.ox * length, f.oz * length, f.half, row);
-    }
-
-    private record Frame(double sx, double sz, double ox, double oz, double half) {}
-
-    private static Frame frame(Design d, boolean atNormalizedStart, int width) {
-        Alignment a = d.alignment();
-        Point[] deck = SlabPlanner.outline(d);
-        Point landLeft, landRight;
-        if (atNormalizedStart) {
-            landLeft = deck[0];
-            landRight = deck[3];
-        } else {
-            landLeft = deck[1];
-            landRight = deck[2];
-        }
-        boolean swap = a.x1() > a.x2() || (a.x1() == a.x2() && a.z1() > a.z2());
-        double x0 = swap ? a.x2() : a.x1(), z0 = swap ? a.z2() : a.z1();
-        double x1 = swap ? a.x1() : a.x2(), z1 = swap ? a.z1() : a.z2();
-        double dx = x1 - x0, dz = z1 - z0;
-        double len = Math.hypot(dx, dz);
-        if (len < 1e-9) throw new IllegalArgumentException("approach");
-        double ox = atNormalizedStart ? -dx / len : dx / len;
-        double oz = atNormalizedStart ? -dz / len : dz / len;
-        double mx = (landLeft.x() + landRight.x()) / 2, mz = (landLeft.z() + landRight.z()) / 2;
-        // Prefer deck lateral span; for CUSTOM width use ±width/2 about path.
-        double deckHalf = Math.hypot(landRight.x() - landLeft.x(), landRight.z() - landLeft.z()) / 2;
-        double half = width == Math.round(d.section().width()) ? deckHalf : width / 2.0;
-        return new Frame(mx, mz, ox, oz, half);
+    /** Orthogonal span of cells along the transverse axis (for width assertions). */
+    static int transverseSpan(Set<Cell> cells, Alignment a) {
+        if (cells.isEmpty()) return 0;
+        boolean alongX = a.z1() == a.z2();
+        IntSummaryStatistics s = cells.stream()
+            .mapToInt(c -> alongX ? c.z() : c.x()).summaryStatistics();
+        return s.getMax() - s.getMin() + 1;
     }
 }

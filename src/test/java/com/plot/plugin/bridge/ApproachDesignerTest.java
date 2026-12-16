@@ -21,4 +21,14 @@ final class ApproachDesignerTest {
     @Test void h464_cacheInvalidation() { ApproachChecks.h464_cacheInvalidation(); }
     @Test void h465_analysisNotInGhost() { ApproachChecks.h465_analysisNotInGhost(); }
     @Test void h466_staticNoReraster() { ApproachChecks.h466_staticNoReraster(); }
+    @Test void h467_highSurface() { ApproachChecks.h467_highSurface(); }
+    @Test void h468_walkContract() { ApproachChecks.h468_walkContract(); }
+    @Test void h469_dualAutoTargets() { ApproachChecks.h469_dualAutoTargets(); }
+    @Test void h470_parityWidth() { ApproachChecks.h470_parityWidth(); }
+    @Test void h471_diagonalBand() { ApproachChecks.h471_diagonalBand(); }
+    @Test void h472_profileEndpoints() { ApproachChecks.h472_profileEndpoints(); }
+    @Test void h473_columnsVsBlocks() { ApproachChecks.h473_columnsVsBlocks(); }
+    @Test void h474_wingStepJoin() { ApproachChecks.h474_wingStepJoin(); }
+    @Test void h475_elevationConsistency() { ApproachChecks.h475_elevationConsistency(); }
+    @Test void h476_noGhostWorldSwitch() { ApproachChecks.h476_noGhostWorldSwitch(); }
 }

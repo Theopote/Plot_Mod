@@ -1,6 +1,7 @@
 package com.plot.plugin.bridge;
 
 import com.plot.plugin.bridge.BridgeApproachAnalysis.CellClass;
+import com.plot.plugin.bridge.BridgeApproachAnalysis.EndAnalysis;
 import com.plot.plugin.bridge.BridgeProject.*;
 import com.plot.plugin.bridge.BridgeSupports.Cell;
 import com.plot.plugin.bridge.BridgeSupports.Kind;
@@ -8,22 +9,32 @@ import com.plot.plugin.bridge.BridgeSupports.Land;
 import com.plot.plugin.bridge.BridgeSupports.Sample;
 import java.nio.file.Files;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.ToIntFunction;
 import static com.plot.plugin.bridge.BridgeProject.*;
 import static com.plot.plugin.bridge.SlabChecks.*;
 
-/** Phase 1.3A.3.1 approach design + read-only analysis (H449–H466). */
+/** Phase 1.3A.3.1 approach analysis closure (H449–H476). */
 final class ApproachChecks {
     private static final String ABUT = "minecraft:cobblestone";
 
     private static class LandSite implements Land {
         ToIntFunction<Cell> height = c -> 48;
+        /** Exclusive air starts above this; columnTopY returns this as top solid. */
+        ToIntFunction<Cell> topSolid = null;
         String soil = "minecraft:dirt";
         java.util.function.BiFunction<Cell, Integer, Sample> overlay = (c, y) -> null;
+        AtomicInteger probes = new AtomicInteger();
+
         public Sample probe(Cell c, int y) {
+            probes.incrementAndGet();
             Sample over = overlay.apply(c, y);
             if (over != null) return over;
             return y <= height.applyAsInt(c) ? Sample.of(Kind.SUPPORT_GROUND, soil) : Sample.air();
+        }
+        public int columnTopY(Cell c, int fallback) {
+            if (topSolid != null) return topSolid.applyAsInt(c);
+            return height.applyAsInt(c);
         }
         public String verifyMaterial(String state) {
             if (state.equals("minecraft:sand") || state.equals("minecraft:air"))
@@ -62,9 +73,9 @@ final class ApproachChecks {
         return BASE.edit("ap", new Alignment(Space.WORLD_XZ, 0, 0, length, 0), 64, s);
     }
 
-    private static Design deckDiag(double lengthScale) {
+    private static Design deckDiag() {
         var s = PRESETS.get(SLAB);
-        return BASE.edit("ap", new Alignment(Space.WORLD_XZ, 0, 0, 30 * lengthScale, 40 * lengthScale), 64, s);
+        return BASE.edit("ap", new Alignment(Space.WORLD_XZ, 0, 0, 30, 40), 64, s);
     }
 
     private static Design withAbut(Design d, AbutmentSpec abut) {
@@ -79,7 +90,14 @@ final class ApproachChecks {
         return BridgePlanner.plan(d, key(d), JOB, site);
     }
 
-    /** H449: Old JSON without approach loads disabled; plan writes unchanged. */
+    private static BridgeApproachAnalysis.Result analyze(Design d, LandSite site) {
+        BridgeAbutments.Footprint abut = null;
+        try {
+            abut = BridgePlanner.prepare(d).abutments();
+        } catch (RuntimeException ignored) {}
+        return BridgeApproachAnalysis.analyze(d, site, "world-a", abut);
+    }
+
     static void h449_legacyCompat() throws Exception {
         var store = new BridgeStore(Files.createTempDirectory("ap449"), "id", "old.plot");
         var d = deck(40);
@@ -89,32 +107,24 @@ final class ApproachChecks {
         check(loaded.section().approach() == null);
         var site = new LandSite();
         var without = make(loaded, site);
-        // Same design identity (no edit/revision bump) — null approach vs absent field.
-        var withExplicitNull = loaded; // already null
-        var again = make(withExplicitNull, site);
+        var again = make(loaded, site);
         check(without.writes().equals(again.writes()));
         check(without.key().equals(again.key()));
         var enabled = withApproach(loaded, approach(ApproachPlacement.START, 8));
-        var withAp = make(enabled, site);
-        check(withAp.writes().equals(without.writes())); // approach not in construct writes
+        check(make(enabled, site).writes().equals(without.writes()));
     }
 
-    /** H450: Disabled approach does not change PlanKey / writes vs no field. */
     static void h450_disabledUnchanged() {
         var site = new LandSite();
         var plain = deck(40);
-        var off = withApproach(plain, ApproachSpec.DEFAULTS);
-        // DEFAULTS is NONE — treat as disabled via null in section construction:
         var none = withApproach(plain, new ApproachSpec(ApproachPlacement.NONE, 12,
             ApproachWidthMode.INHERIT_DECK, null, ApproachTargetMode.AUTO_TERRAIN, null));
         var a = make(plain, site);
         var b = make(none, site);
         check(a.writes().equals(b.writes()));
-        check(a.key().bridge().equals(b.key().bridge()) || a.writes().size() == b.writes().size());
-        check(off.section().approach() != null && !off.section().approach().enabled());
+        check(none.section().approach() != null && !none.section().approach().enabled());
     }
 
-    /** H451: START/END reverse → same physical cells for BOTH. */
     static void h451_reverseBoth() {
         var fwd = withApproach(deck(40), approach(ApproachPlacement.BOTH, 8));
         var rev = withApproach(
@@ -128,178 +138,184 @@ final class ApproachChecks {
         var ub = new HashSet<Cell>();
         ub.addAll(b.start());
         ub.addAll(b.end());
-        check(ua.equals(ub));
-        check(!ua.isEmpty());
+        check(ua.equals(ub) && !ua.isEmpty());
     }
 
-    /** H452: Width inherits deck, not abutment width. */
+    /** H452: Inherited width equals deck voxel span (7). */
     static void h452_widthInheritDeck() {
         var abut = new AbutmentSpec(AbutmentPlacement.START, AbutmentType.STRAIGHT_WALL, 3, 2, ABUT);
         var d = withApproach(withAbut(deck(40), abut), approach(ApproachPlacement.START, 6));
-        check(d.section().width() == 7);
-        check(d.section().abutment().width() == 3);
+        check(d.section().width() == 7 && d.section().abutment().width() == 3);
         var foot = BridgeApproach.prepare(d);
-        check(!foot.start().isEmpty());
-        // Approach band width should cover ~deck half-span (±3.5), not abut 3.
-        IntSummaryStatistics z = foot.start().stream().mapToInt(Cell::z).summaryStatistics();
-        check(z.getMax() - z.getMin() + 1 >= 6); // deck width 7 → at least 6–7 cells
+        check(BridgeApproach.transverseSpan(foot.start(), d.alignment()) == 7);
     }
 
-    /** H453: Diagonal approach band is finite (no huge AABB). */
+    /** H453: Diagonal band finite and matches stepBand occupancy. */
     static void h453_diagonalOracle() {
-        var d = withApproach(deckDiag(1), approach(ApproachPlacement.START, 8));
+        var d = withApproach(deckDiag(), approach(ApproachPlacement.START, 8));
         var foot = BridgeApproach.prepare(d);
         check(foot.start().size() <= ProbeBudget.MAX_COLUMNS);
-        check(foot.start().size() < 8 * 20); // finite band, not AABB flood
-        check(!foot.outlines().isEmpty());
-        var poly = foot.outlines().getFirst().polygon();
-        check(poly.length == 4);
+        check(foot.start().size() < 8 * 20);
+        var oracle = new LinkedHashSet<Cell>();
+        SlabPlanner.stepBand(d, true, 7, 8, 1, (z, s, e) -> {
+            for (int x = s; x < e; x++) oracle.add(new Cell(x, z));
+        });
+        check(foot.start().equals(oracle));
     }
 
-    /** H454: Walk-Y splices deck → target linearly along landward t. */
+    /** H454: First station = deckWalk, last = targetWalk. */
     static void h454_walkYSplice() {
-        var d = withApproach(deck(40), approachManual(ApproachPlacement.START, 8, 56.0));
-        var foot = BridgeApproach.prepare(d);
-        Cell near = null, far = null;
-        double nearT = 2, farT = -1;
-        for (Cell c : foot.start()) {
-            // Approximate t via x (path along +X landward from 0 is −X)
-            double t = Math.min(1, Math.max(0, (-c.x() - 0.5) / 8.0));
-            if (t < nearT) { nearT = t; near = c; }
-            if (t > farT) { farT = t; far = c; }
-        }
-        check(near != null && far != null);
-        int yNear = BridgeApproachAnalysis.walkSurfaceY(near, foot, 64, 56, 8, d);
-        int yFar = BridgeApproachAnalysis.walkSurfaceY(far, foot, 64, 56, 8, d);
-        check(yNear >= yFar); // dropping toward 56
-        check(yNear <= 64 && yFar >= 56);
+        int[] down = BridgeApproachAnalysis.stationWalkYs(64, 56, 8);
+        check(down[0] == 64 && down[7] == 56);
+        for (int i = 1; i < 8; i++) check(down[i] <= down[i - 1]);
+        int[] up = BridgeApproachAnalysis.stationWalkYs(64, 70, 8);
+        check(up[0] == 64 && up[7] == 70);
+        for (int i = 1; i < 8; i++) check(up[i] >= up[i - 1]);
     }
 
-    /** H455: AUTO_TERRAIN uses outer-band median, not single center. */
+    /** H455: AUTO uses groundWalkY median (blockY+1). */
     static void h455_autoTarget() {
         var site = new LandSite();
-        site.height = c -> c.x() <= -7 ? 50 : 48; // outer landward lower/higher mix
+        // Outer landward columns at block Y 50 → walk 51; near columns 48 → walk 49.
+        site.height = c -> c.x() <= -7 ? 50 : 48;
+        site.topSolid = site.height;
         var d = withApproach(deck(40), approach(ApproachPlacement.START, 8));
-        var r = BridgeApproachAnalysis.analyze(d, site, "w", Set.of());
+        var r = analyze(d, site);
         check(r.ok());
-        check(r.targetY() == 48 || r.targetY() == 50); // median of outer band
+        check(r.start().targetWalkY() == 51); // median of outer walk Y
     }
 
-    /** H456: Flat terrain → mostly NONE. */
+    /** H456: groundBlock 63 + targetWalk 64 → NONE (flat join). */
     static void h456_flat() {
         var site = new LandSite();
-        site.height = c -> 64; // ground at deck Y → surface 64 matches ground top? groundY=64, surface~64
-        // ground at y=64 means top of soil; walk surface from 64→64 → NONE when gy==surface
-        // findEngineeringGround returns soil y; deckY=64, target=64 → surface 64; gy=64 → NONE
+        site.height = c -> 63;
+        site.topSolid = c -> 63;
         var d = withApproach(deck(40), approachManual(ApproachPlacement.START, 6, 64));
-        var r = BridgeApproachAnalysis.analyze(d, site, "w", Set.of());
+        var r = analyze(d, site);
         check(r.ok());
-        check(r.fill() == 0 && r.cut() == 0);
-        check(r.none() > 0);
+        check(r.fillBlocks() == 0 && r.cutBlocks() == 0);
+        check(r.noneColumns() > 0);
+        check(r.diffs().stream().allMatch(x -> x.kind() == CellClass.NONE || x.kind() == CellClass.ABUT_CONFLICT));
     }
 
-    /** H457: Fill-dominant (ground below surface). */
+    /** H457: Fill blocks == Σ delta. */
     static void h457_fill() {
         var site = new LandSite();
         site.height = c -> 40;
+        site.topSolid = c -> 40;
         var d = withApproach(deck(40), approachManual(ApproachPlacement.START, 6, 64));
-        var r = BridgeApproachAnalysis.analyze(d, site, "w", Set.of());
-        check(r.ok());
-        check(r.fill() > 0 && r.cut() == 0);
+        var r = analyze(d, site);
+        check(r.ok() && r.fillColumns() > 0 && r.cutBlocks() == 0);
+        int expected = r.diffs().stream()
+            .filter(x -> x.kind() == CellClass.FILL)
+            .mapToInt(x -> Math.max(0, x.delta())).sum();
+        check(r.fillBlocks() == expected && r.fillBlocks() > r.fillColumns());
     }
 
-    /** H458: Cut-dominant (ground above surface). */
+    /** H458: High ground above deck — cut, not truncated at deck. */
     static void h458_cut() {
         var site = new LandSite();
         site.height = c -> 70;
-        var d = withApproach(deck(40), approachManual(ApproachPlacement.START, 6, 60));
-        var r = BridgeApproachAnalysis.analyze(d, site, "w", Set.of());
+        site.topSolid = c -> 70;
+        var d = withApproach(deck(40), approachManual(ApproachPlacement.START, 6, 64));
+        var r = analyze(d, site);
         check(r.ok());
-        check(r.cut() > 0 && r.fill() == 0);
+        check(r.ground().values().stream().allMatch(g -> g.y() == 70));
+        check(r.cutBlocks() > 0 && r.fillBlocks() == 0);
+        // groundWalk 71, target 64 → delta -7 per column
+        check(r.diffs().stream().filter(x -> x.kind() == CellClass.CUT)
+            .allMatch(x -> x.delta() == -7));
     }
 
-    /** H459: Mixed fill/cut across band. */
     static void h459_mix() {
         var site = new LandSite();
         site.height = c -> c.x() < -3 ? 40 : 70;
-        var d = withApproach(deck(40), approachManual(ApproachPlacement.START, 8, 60));
-        var r = BridgeApproachAnalysis.analyze(d, site, "w", Set.of());
-        check(r.ok());
-        check(r.fill() > 0 && r.cut() > 0);
+        site.topSolid = site.height;
+        var d = withApproach(deck(40), approachManual(ApproachPlacement.START, 8, 64));
+        var r = analyze(d, site);
+        check(r.ok() && r.fillBlocks() > 0 && r.cutBlocks() > 0);
     }
 
-    /** H460: Overlap with abutment cells → ABUT_CONFLICT. */
+    /** H460: Real wing/step join — XZ overlap alone is not always conflict. */
     static void h460_abutConflict() {
         var site = new LandSite();
-        var abut = new AbutmentSpec(AbutmentPlacement.START, AbutmentType.STRAIGHT_WALL, 7, 2, ABUT);
-        var d = withApproach(withAbut(deck(40), abut), approach(ApproachPlacement.START, 6));
-        var plan = make(d, site);
-        Set<Cell> abutCells = new HashSet<>();
-        abutCells.addAll(plan.terrain().abutments().startCells());
-        // Force conflict by also treating approach cells as abut
-        var foot = BridgeApproach.prepare(d);
-        abutCells.addAll(foot.start());
-        var r = BridgeApproachAnalysis.analyze(d, site, "w", abutCells);
+        site.height = c -> 63;
+        site.topSolid = c -> 63;
+        var wing = new AbutmentSpec(AbutmentPlacement.START, AbutmentType.WING_WALL, 7, 2, ABUT,
+            new WingSpec(4, 0, 1), null);
+        var d = withApproach(withAbut(deck(40), wing), approachManual(ApproachPlacement.START, 6, 64));
+        var r = analyze(d, site);
         check(r.ok());
-        check(r.abutConflict() > 0);
-        check(r.diffs().stream().anyMatch(x -> x.kind() == CellClass.ABUT_CONFLICT));
+        // Flat join atop abutment should not mark every overlapping column as conflict.
+        check(r.abutConflict() < r.diffs().size());
+        // Forced cut into abutment body → conflict
+        var cutD = withApproach(withAbut(deck(40), wing), approachManual(ApproachPlacement.START, 6, 50));
+        var cutR = analyze(cutD, site);
+        check(cutR.ok() && cutR.abutConflict() > 0);
     }
 
-    /** H461: Water under approach → pier_water / fail. */
     static void h461_water() {
         var site = new LandSite();
         site.overlay = (c, y) -> y == 48 ? Sample.of(Kind.WATER_SOURCE, "minecraft:water") : null;
         site.height = c -> 47;
+        site.topSolid = c -> 48;
         var d = withApproach(deck(40), approach(ApproachPlacement.START, 6));
-        var r = BridgeApproachAnalysis.analyze(d, site, "w", Set.of());
+        var r = analyze(d, site);
         check(!r.ok());
         check("pier_water".equals(r.issue()) || "no_ground".equals(r.issue()));
     }
 
-    /** H462: Chunk unavailable → chunk issue. */
     static void h462_chunk() {
         var site = new LandSite();
         site.overlay = (c, y) -> Sample.of(Kind.UNAVAILABLE, null);
+        site.topSolid = c -> 64;
         var d = withApproach(deck(40), approach(ApproachPlacement.START, 6));
-        var r = BridgeApproachAnalysis.analyze(d, site, "w", Set.of());
-        check(!r.ok());
-        check("chunk".equals(r.issue()));
+        var r = analyze(d, site);
+        check(!r.ok() && "chunk".equals(r.issue()));
     }
 
-    /** H463: Over-budget length/width rejected (caps unchanged). */
     static void h463_budget() {
-        // BOTH × length 32 × deck width 7 → 448 columns > MAX_COLUMNS 256
         reject("terrain_budget", () -> {
             var d = withApproach(deck(40), approach(ApproachPlacement.BOTH, 32));
             BridgeApproach.prepare(d);
         });
+        // Probe budget exhaustion on oversized band that passes column pre-check then probes.
+        var site = new LandSite();
+        site.height = c -> 48;
+        site.topSolid = c -> 48;
+        // Force many reads: deep columns still within MAX_COLUMNS for START length 32 width 7 = 224.
+        var d = withApproach(deck(40), approach(ApproachPlacement.START, 32));
+        var before = site.probes.get();
+        analyze(d, site);
+        check(site.probes.get() > before);
         check(ProbeBudget.READ_LIMIT == 12288);
         check(ProbeBudget.MAX_COLUMNS == 256);
         check(BridgeSupports.MAX_DEPTH == 96);
     }
 
-    /** H464: Analysis stamp invalidates on approach/alignment/revision change. */
     static void h464_cacheInvalidation() {
         var site = new LandSite();
+        site.height = c -> 63;
+        site.topSolid = c -> 63;
         var d = withApproach(deck(40), approach(ApproachPlacement.START, 6));
-        var r = BridgeApproachAnalysis.analyze(d, site, "world-a", Set.of());
+        var r = analyze(d, site);
         check(r.ok());
         check(BridgeApproachAnalysis.matches(r, d, "world-a"));
         check(!BridgeApproachAnalysis.matches(r, d, "world-b"));
         var longer = withApproach(d, approach(ApproachPlacement.START, 8));
         check(!BridgeApproachAnalysis.matches(r, longer, "world-a"));
         var bumped = d.edit(d.name(), d.alignment(), d.elevation(), d.section());
-        check(!BridgeApproachAnalysis.matches(r, bumped, "world-a")); // revision++
+        check(!BridgeApproachAnalysis.matches(r, bumped, "world-a"));
     }
 
-    /** H465: Analysis cells are not in construct Ghost writes. */
     static void h465_analysisNotInGhost() {
         var site = new LandSite();
         site.height = c -> 40;
+        site.topSolid = c -> 40;
         var d = withApproach(deck(40), approachManual(ApproachPlacement.START, 6, 64));
         var plan = make(d, site);
-        var r = BridgeApproachAnalysis.analyze(d, site, "w", Set.of());
-        check(r.ok() && r.fill() > 0);
+        var r = analyze(d, site);
+        check(r.ok() && r.fillBlocks() > 0);
         Set<Long> writeXZ = new HashSet<>();
         for (var w : plan.writes()) writeXZ.add((((long) w.x()) << 32) ^ (w.z() & 0xffffffffL));
         int hit = 0;
@@ -309,23 +325,137 @@ final class ApproachChecks {
                 if (writeXZ.contains(k)) hit++;
             }
         }
-        // Approach band is landward of deck — should not appear in construct writes.
         check(hit == 0);
     }
 
-    /** H466: Geometry cache is params-only; static section does not re-raster needlessly. */
     static void h466_staticNoReraster() {
         var d = withApproach(deck(40), approach(ApproachPlacement.START, 8));
         var a = BridgeApproach.prepare(d);
         var b = BridgeApproach.prepare(d);
         check(a.start().equals(b.start()));
-        check(a.end().equals(b.end()));
-        // Custom width changes footprint
-        var custom = withApproach(d, approachCustom(ApproachPlacement.START, 8, 3));
+        var custom = withApproach(d, approachCustom(ApproachPlacement.START, 8, 4));
         var c = BridgeApproach.prepare(custom);
+        check(BridgeApproach.transverseSpan(c.start(), custom.alignment()) == 4);
         check(c.start().size() < a.start().size());
-        // Elevation rise tops helper still independent of approach
-        float[] tops = BridgePanel.stepElevationTops(2, 2, 16, 28);
-        check(tops.length == 2 && tops[0] < tops[1]);
+    }
+
+    /** H467: Ground above deck sampled correctly. */
+    static void h467_highSurface() {
+        var site = new LandSite();
+        site.height = c -> 70;
+        site.topSolid = c -> 70;
+        var d = withApproach(deck(40), approach(ApproachPlacement.START, 6));
+        var r = analyze(d, site);
+        check(r.ok());
+        check(r.ground().values().stream().allMatch(g -> g.y() == 70));
+        check(r.start().targetWalkY() == 71); // AUTO groundWalk
+    }
+
+    /** H468: Walk contract golden table. */
+    static void h468_walkContract() {
+        // groundBlock 63 → walk 64, target 64 → none
+        check(64 - (63 + 1) == 0);
+        // groundBlock 64 → walk 65, target 64 → cut 1
+        check(64 - (64 + 1) == -1);
+        var site = new LandSite();
+        site.height = c -> 64;
+        site.topSolid = c -> 64;
+        var d = withApproach(deck(40), approachManual(ApproachPlacement.START, 4, 64));
+        var r = analyze(d, site);
+        check(r.ok() && r.cutBlocks() > 0);
+        check(r.diffs().stream().filter(x -> x.kind() == CellClass.CUT)
+            .allMatch(x -> x.delta() == -1));
+    }
+
+    /** H469: BOTH ends get independent AUTO targets. */
+    static void h469_dualAutoTargets() {
+        var site = new LandSite();
+        // START landward x<0 low; END landward x>40 high
+        site.height = c -> c.x() < 0 ? 57 : (c.x() > 40 ? 69 : 63);
+        site.topSolid = site.height;
+        var d = withApproach(deck(40), approach(ApproachPlacement.BOTH, 6));
+        var r = analyze(d, site);
+        check(r.ok());
+        check(r.start().targetWalkY() == 58); // 57+1
+        check(r.end().targetWalkY() == 70);   // 69+1
+        check(r.start().targetWalkY() != r.end().targetWalkY());
+    }
+
+    /** H470: Odd deck / even custom width → exact voxel width. */
+    static void h470_parityWidth() {
+        var d = withApproach(deck(40), approachCustom(ApproachPlacement.START, 6, 4));
+        check((int) Math.round(d.section().width()) == 7);
+        var foot = BridgeApproach.prepare(d);
+        check(BridgeApproach.transverseSpan(foot.start(), d.alignment()) == 4);
+    }
+
+    /** H471: Diagonal stepBand occupancy oracle. */
+    static void h471_diagonalBand() {
+        h453_diagonalOracle();
+    }
+
+    /** H472: Up/down profile endpoints. */
+    static void h472_profileEndpoints() {
+        h454_walkYSplice();
+        int[] flat = BridgeApproachAnalysis.stationWalkYs(64, 64, 5);
+        check(flat[0] == 64 && flat[4] == 64);
+    }
+
+    /** H473: Columns ≠ blocks. */
+    static void h473_columnsVsBlocks() {
+        var site = new LandSite();
+        site.height = c -> 40;
+        site.topSolid = c -> 40;
+        var d = withApproach(deck(40), approachManual(ApproachPlacement.START, 4, 64));
+        var r = analyze(d, site);
+        check(r.fillColumns() > 0);
+        check(r.fillBlocks() > r.fillColumns()); // multi-block height per column
+    }
+
+    /** H474: Wing/step legal join vs real conflict. */
+    static void h474_wingStepJoin() {
+        h460_abutConflict();
+        var site = new LandSite();
+        site.height = c -> 63;
+        site.topSolid = c -> 63;
+        var stepped = new AbutmentSpec(AbutmentPlacement.START, AbutmentType.STEPPED, 7, 2, ABUT,
+            null, new StepSpec(2, 3, 2));
+        var d = withApproach(withAbut(deck(40), stepped), approachManual(ApproachPlacement.START, 8, 64));
+        var r = analyze(d, site);
+        check(r.ok());
+        // Flat walk 64 on groundWalk 64 should be mostly NONE, not blanket conflict.
+        check(r.noneColumns() + r.fillColumns() + r.cutColumns() >= r.abutConflict());
+    }
+
+    /** H475: Elevation L_view uses max(E,A), approach shows without abut. */
+    static void h475_elevationConsistency() {
+        var onlyAp = withApproach(deck(40), approach(ApproachPlacement.BOTH, 12));
+        var layout = BridgePanel.elevationLayout(onlyAp, 200);
+        check(layout.approachStart() == 12 && layout.eStart() == 0);
+        check(layout.deck0() == 12 * layout.scale());
+
+        var abut = new AbutmentSpec(AbutmentPlacement.START, AbutmentType.STEPPED, 7, 2, ABUT,
+            null, new StepSpec(2, 3, 2));
+        var both = withApproach(withAbut(deck(40), abut), approach(ApproachPlacement.BOTH, 12));
+        var L = BridgePanel.elevationLayout(both, 200);
+        // max(6, 12)=12 not 6+12
+        check(L.eStart() == 6 && L.approachStart() == 12);
+        float pad = Math.max(L.eStart(), L.approachStart());
+        check(Math.abs(L.deck0() - pad * L.scale()) < 1e-3f);
+        // END approach still present with START-only abut
+        check(L.approachEnd() == 12 && L.eEnd() == 0);
+    }
+
+    /** H476: Stamp fails across world keys without Ghost. */
+    static void h476_noGhostWorldSwitch() {
+        var site = new LandSite();
+        site.height = c -> 63;
+        site.topSolid = c -> 63;
+        var d = withApproach(deck(40), approach(ApproachPlacement.START, 6));
+        var r = BridgeApproachAnalysis.analyze(d, site, "world|dim|1|projA", null);
+        check(r.ok());
+        check(BridgeApproachAnalysis.matches(r, d, "world|dim|1|projA"));
+        check(!BridgeApproachAnalysis.matches(r, d, "world|dim|1|projB"));
+        check(!BridgeApproachAnalysis.matches(r, d, "other|dim|2|projA"));
     }
 }

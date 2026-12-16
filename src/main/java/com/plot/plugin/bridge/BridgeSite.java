@@ -99,6 +99,29 @@ final class BridgeSite implements BridgeSupports.Land {
         return classify(w.getBlockState(p), w, p);
     }
 
+    /** Loaded-chunk WORLD_SURFACE top; never autoloads. UNAVAILABLE columns throw via probe path. */
+    @Override public int columnTopY(Cell c, int fallback) {
+        World w = world();
+        if (!w.isChunkLoaded(c.x() >> 4, c.z() >> 4))
+            throw new BridgeSupports.Problem("chunk", c);
+        try {
+            int top = w.getTopY(net.minecraft.world.Heightmap.Type.WORLD_SURFACE, c.x(), c.z());
+            // getTopY returns exclusive top (first air); solid top block is typically top-1.
+            return Math.max(w.getBottomY(), top - 1);
+        } catch (RuntimeException e) {
+            return fallback;
+        }
+    }
+
+    /** Stable world identity for approach analysis stamps (not projection alone). */
+    String approachWorldIdentity() {
+        World w = world();
+        String dim = w.getRegistryKey().getValue().toString();
+        String connection = context.clientWorld().worldSessionKey();
+        if (connection == null || connection.isBlank()) throw new IllegalArgumentException("world");
+        return connection + "|" + dim + "|" + System.identityHashCode(w) + "|" + projection().toString();
+    }
+
     /**
      * Shared terrain classification for production probe and ServerWorld GameTests.
      * Caller is responsible for chunk/bounds checks.

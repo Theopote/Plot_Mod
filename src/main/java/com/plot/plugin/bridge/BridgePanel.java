@@ -406,6 +406,16 @@ public final class BridgePanel {
         }
     }
 
+    private void showEndAnalysis(String label, BridgeApproachAnalysis.EndAnalysis end) {
+        if (end == null || end.cells().isEmpty()) return;
+        ImGui.textWrapped(String.format(Locale.ROOT,
+            "%s  Y %d   %s %.2f (%.0f%%)%s   %s %d–%d",
+            tr(label), end.targetWalkY(),
+            tr("approach_slope"), end.slope(), end.slope() * 100,
+            end.steep() ? " (" + tr("approach_steep") + ")" : "",
+            tr("approach_ground"), end.groundMin(), end.groundMax()));
+    }
+
     private void approachControls() {
         dirty |= ImGui.checkbox(tr("enable_approach"), approachOn);
         if (!approachOn.get()) return;
@@ -493,9 +503,11 @@ public final class BridgePanel {
         if (abutOn) {
             drawElevationAbut(draw, panelX, panelY, layout, s.abutment(), true);
             drawElevationAbut(draw, panelX, panelY, layout, s.abutment(), false);
-        } else if (BridgeApproach.active(d)) {
-            drawElevationApproach(draw, panelX, panelY, layout, true);
-            drawElevationApproach(draw, panelX, panelY, layout, false);
+        }
+        // Approach drawn independently — not skipped when abutment missing on an end.
+        if (approachOn) {
+            drawElevationApproach(draw, panelX, panelY, layout, d, true);
+            drawElevationApproach(draw, panelX, panelY, layout, d, false);
         }
         ImGui.dummy(panelW, 40);
     }
@@ -533,7 +545,8 @@ public final class BridgePanel {
             if (approach.placement() == ApproachPlacement.END || approach.placement() == ApproachPlacement.BOTH)
                 approachEnd = len;
         }
-        float padStart = eStart + approachStart, padEnd = eEnd + approachEnd;
+        // Shared deck-end origin: L_view uses max(abut extension, approach), not sum.
+        float padStart = Math.max(eStart, approachStart), padEnd = Math.max(eEnd, approachEnd);
         float lView = (float) (length + padStart + padEnd);
         float scale = panelW / Math.max(1e-3f, lView);
         float deck0 = padStart * scale;
@@ -561,7 +574,7 @@ public final class BridgePanel {
         if (abut.type() == AbutmentType.WING_WALL && abut.wing() != null) {
             Alignment a = d.alignment();
             boolean swap = a.x1() > a.x2() || (a.x1() == a.x2() && a.z1() > a.z2());
-            boolean atNorm = userStart ? !swap : swap;
+            boolean atNorm = userStart != swap;
             return (float) BridgeAbutments.wingLandwardReach(d, atNorm, abut.wing());
         }
         return 0;
@@ -602,24 +615,45 @@ public final class BridgePanel {
             else draw.addRectFilled(panelX + layout.deck1(), bodyTop,
                 panelX + layout.deck1() + extW, bodyBot, 0xffa08060);
         }
-        drawElevationApproach(draw, panelX, panelY, layout, start);
     }
 
+    /**
+     * Approach pad from deck end (shared origin with abut extension). When analysis is current,
+     * draws discrete target walk profile; otherwise a theory-only ramp hint.
+     */
     private void drawElevationApproach(imgui.ImDrawList draw, float panelX, float panelY,
-                                       ElevationLayout layout, boolean start) {
-        float apW = (start ? layout.approachStart() : layout.approachEnd()) * layout.scale();
-        if (apW <= 0) return;
-        float extW = (start ? layout.eStart() : layout.eEnd()) * layout.scale();
+                                       ElevationLayout layout, Design d, boolean start) {
+        float apLen = start ? layout.approachStart() : layout.approachEnd();
+        if (apLen <= 0) return;
+        float apW = apLen * layout.scale();
         float bodyTop = panelY + 6, bodyBot = panelY + 6 + ELEV_SPAN_PX;
-        float outer0, outer1;
-        if (start) {
-            outer1 = panelX + layout.deck0() - extW;
-            outer0 = outer1 - apW;
-        } else {
-            outer0 = panelX + layout.deck1() + extW;
-            outer1 = outer0 + apW;
+        // From deck end — not from abut extension tip.
+        float deckEdge = start ? panelX + layout.deck0() : panelX + layout.deck1();
+        float outer0 = start ? deckEdge - apW : deckEdge;
+        float outer1 = start ? deckEdge : deckEdge + apW;
+
+        var analysis = runtime.approachAnalysis();
+        boolean live = analysis != null && analysis.ok() && runtime.approachAnalysisCurrent(d);
+        int deckWalk = (int) Math.floor(d.elevation());
+        int targetWalk = deckWalk;
+        if (live) {
+            var end = start ? analysis.start() : analysis.end();
+            if (end != null && !end.cells().isEmpty()) targetWalk = end.targetWalkY();
+            else return;
         }
-        draw.addRectFilled(outer0, bodyTop + ELEV_SPAN_PX * 0.35f, outer1, bodyBot, 0xff8a8a70);
+        int n = Math.max(1, Math.round(apLen));
+        int[] walks = BridgeApproachAnalysis.stationWalkYs(deckWalk, targetWalk, n);
+        float yScale = ELEV_SPAN_PX / REF_ABUT_HEIGHT;
+        for (int i = 0; i < n; i++) {
+            float t0 = (float) i / n, t1 = (float) (i + 1) / n;
+            float x0 = start ? outer1 - apW * t1 : outer0 + apW * t0;
+            float x1 = start ? outer1 - apW * t0 : outer0 + apW * t1;
+            int walk = walks[Math.min(i, walks.length - 1)];
+            float top = bodyTop + Math.max(0, (deckWalk - walk) * yScale);
+            if (top > bodyBot - 1) top = bodyBot - 1;
+            int color = live ? 0xff8a8a70 : 0xff707060;
+            draw.addRectFilled(x0, top, x1, bodyBot, color);
+        }
     }
 
     private void design() {
@@ -858,30 +892,24 @@ public final class BridgePanel {
         }
         if (selected.alignment() == null) return;
         if (BridgeApproach.active(selected)) {
-            if (ImGui.button(tr("approach_read"))) {
-                java.util.Set<BridgeSupports.Cell> abutCells = java.util.Set.of();
-                if (cachedLayout != null && cachedLayout.abutments() != null) {
-                    var foot = cachedLayout.abutments();
-                    var u = new java.util.LinkedHashSet<BridgeSupports.Cell>();
-                    u.addAll(foot.start());
-                    u.addAll(foot.end());
-                    abutCells = u;
-                }
-                runtime.analyzeApproach(selected, abutCells);
-            }
+            if (ImGui.button(tr("approach_read"))) runtime.analyzeApproach(selected);
             var analysis = runtime.approachAnalysis();
-            if (analysis != null) {
+            if (analysis != null && !runtime.approachAnalysisCurrent(selected)) {
+                ImGui.textWrapped(tr("approach_expired"));
+            } else if (analysis != null) {
                 if (!analysis.ok()) {
                     ImGui.textWrapped(tr(analysis.issue() == null ? "approach_fail" : analysis.issue()));
                 } else {
+                    showEndAnalysis("START", analysis.start());
+                    showEndAnalysis("END", analysis.end());
                     ImGui.textWrapped(String.format(Locale.ROOT,
-                        "%s %.2f%s   %s %d   %s %d   %s %d   %s %d",
-                        tr("approach_slope"), analysis.slope(),
-                        analysis.steep() ? " (" + tr("approach_steep") + ")" : "",
-                        tr("approach_fill"), analysis.fill(),
-                        tr("approach_cut"), analysis.cut(),
-                        tr("approach_conflict"), analysis.abutConflict(),
-                        tr("approach_unsafe"), analysis.unsafe()));
+                        "%s %d (%s %d)   %s %d (%s %d)   %s %d",
+                        tr("approach_fill"), analysis.fillBlocks(),
+                        tr("approach_fill_cols"), analysis.fillColumns(),
+                        tr("approach_cut"), analysis.cutBlocks(),
+                        tr("approach_cut_cols"), analysis.cutColumns(),
+                        tr("approach_conflict"), analysis.abutConflict()));
+                    ImGui.textWrapped(tr("approach_estimate_hint"));
                     ImGui.textWrapped(tr("approach_no_construct"));
                 }
             }

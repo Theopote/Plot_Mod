@@ -31,6 +31,11 @@ final class BridgeSupports {
         Sample probe(Cell c, int y);
         /** Bounds/chunk/reachability only — overlay type is separate. */
         default void checkReachable(int x, int z, int y) { checkColumn(x, z, y, y + 1); }
+        /**
+         * Loaded-chunk column top hint for approach surface search (not pier support search).
+         * Default falls back to {@code fallback} when the site has no heightmap.
+         */
+        default int columnTopY(Cell c, int fallback) { return fallback; }
     }
 
     /** Observed world contents for continuity; null/air-like means empty. */

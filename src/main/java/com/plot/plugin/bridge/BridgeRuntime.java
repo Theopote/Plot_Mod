@@ -67,27 +67,48 @@ final class BridgeRuntime {
     void invalidate() {
         if (preview != null) preview.clear();
         confirming = false;
-        approachAnalysis = null;
-        approachGeometry = null;
-        approachGeometryKey = null;
+        clearApproachAnalysis();
+        clearApproachGeometry();
     }
 
     void clearApproachAnalysis() {
         approachAnalysis = null;
     }
 
-    /** Explicit Generate action — never runs during slider drag. */
-    BridgeApproachAnalysis.Result analyzeApproach(Design d, Set<BridgeSupports.Cell> abutCells) {
+    void clearApproachGeometry() {
+        approachGeometry = null;
+        approachGeometryKey = null;
+    }
+
+    String approachWorldKey() {
+        try {
+            return site.approachWorldIdentity();
+        } catch (RuntimeException e) {
+            try {
+                return "proj|" + site.projection();
+            } catch (RuntimeException e2) {
+                return "";
+            }
+        }
+    }
+
+    /** Explicit Generate action — never runs during slider drag. Abutment from current prepare. */
+    BridgeApproachAnalysis.Result analyzeApproach(Design d) {
         approachAnalysis = null;
         if (d == null || !BridgeApproach.active(d)) return null;
-        String worldKey;
+        BridgeAbutments.Footprint abutFoot = null;
         try {
-            worldKey = site.projection().toString();
-        } catch (RuntimeException e) {
-            worldKey = "";
+            var layout = BridgePlanner.prepare(d);
+            abutFoot = layout.abutments();
+        } catch (RuntimeException ignored) {
+            // No abutment / incomplete geometry — analyze without abut join.
         }
-        approachAnalysis = BridgeApproachAnalysis.analyze(d, site, worldKey, abutCells);
+        approachAnalysis = BridgeApproachAnalysis.analyze(d, site, approachWorldKey(), abutFoot);
         return approachAnalysis;
+    }
+
+    boolean approachAnalysisCurrent(Design d) {
+        return BridgeApproachAnalysis.matches(approachAnalysis, d, approachWorldKey());
     }
 
     void dispose() {
@@ -109,6 +130,12 @@ final class BridgeRuntime {
     }
 
     void tick(Design d) {
+        // Approach analysis must expire even without a formal Ghost.
+        if (approachAnalysis != null) {
+            if (d == null || !sameProject() || !approachAnalysisCurrent(d)) {
+                clearApproachAnalysis();
+            }
+        }
         if (preview == null || preview.current() == null) return;
         try {
             var key = preview.current().key();
@@ -116,7 +143,8 @@ final class BridgeRuntime {
                     || !key.bridge().equals(d.id()) || key.revision() != d.revision()
                     || !key.projection().equals(site.projection().toString())) throw new IllegalArgumentException();
         } catch (RuntimeException expired) {
-            invalidate();
+            if (preview != null) preview.clear();
+            confirming = false;
             issue = "expired";
         }
     }
@@ -196,10 +224,7 @@ final class BridgeRuntime {
             } catch (RuntimeException ignored) {
                 // Incomplete approach params while editing.
             }
-            String worldKey = "";
-            try { worldKey = site.projection().toString(); } catch (RuntimeException ignored) {}
-            if (approachAnalysis != null && BridgeApproachAnalysis.matches(approachAnalysis, d, worldKey)
-                && approachAnalysis.ok()) {
+            if (approachAnalysisCurrent(d) && approachAnalysis != null && approachAnalysis.ok()) {
                 for (var diff : approachAnalysis.diffs()) {
                     // ImGui ABGR: muted brown fill, muted orange cut, red conflict
                     int color = switch (diff.kind()) {
