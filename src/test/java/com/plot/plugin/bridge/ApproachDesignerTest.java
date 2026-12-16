@@ -57,4 +57,5 @@ final class ApproachDesignerTest {
     @Test void h500_fillUndoContract() { ApproachChecks.h500_fillUndoContract(); }
     @Test void h501_partialHistoryContract() { ApproachChecks.h501_partialHistoryContract(); }
     @Test void h502_unifiedElevY() { ApproachChecks.h502_unifiedElevY(); }
+    @Test void h503_verifyBeforeBuildAbutSupport() { ApproachChecks.h503_verifyBeforeBuildAbutSupport(); }
 }

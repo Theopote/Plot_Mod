@@ -410,16 +410,17 @@ final class BridgeApproachPlanner {
     }
 
     /**
-     * Post-construction settle ground rule: flush-paved columns must show surfaceMaterial
-     * at ground Y; all other columns keep original Ground.state.
+     * Post-construction settle ground rule: flush-paved columns require exact
+     * {@code surfaceMaterial} BlockState at ground Y (artificial pave may be
+     * {@link Kind#PROTECTED}, not {@link Kind#SUPPORT_GROUND}). Other columns keep
+     * original natural {@link Ground#state()}.
      */
     static boolean approachGroundOk(Terrain ap, Land site, Cell c) {
         Ground g = ap.ground().get(c);
         if (g == null) return false;
         if (ap.isFlushPaveColumn(c)) {
             Sample s = site.probe(c, g.y());
-            return s.kind() == Kind.SUPPORT_GROUND
-                && Objects.equals(ap.surfaceMaterial(), s.state());
+            return Objects.equals(ap.surfaceMaterial(), s.state());
         }
         return approachGroundMatches(ap, site, c);
     }
@@ -522,6 +523,7 @@ final class BridgeApproachPlanner {
             Sample s = site.probe(c, y);
             String baseline = ap.paveBaselines().get(sk);
             if (baseline != null) {
+                // Pre-build: original soil (SUPPORT_GROUND) must still match pave baseline.
                 if (s.kind() != Kind.SUPPORT_GROUND || !Objects.equals(baseline, s.state()))
                     throw new Problem("terrain_changed", c);
             } else if (s.kind() != Kind.AIR) {
@@ -529,14 +531,8 @@ final class BridgeApproachPlanner {
                     ? "pier_water" : "pier_blocked", c);
             }
         }
-        for (var e : ap.abutSupport().entrySet()) {
-            String[] p = e.getKey().split(",");
-            Cell c = new Cell(Integer.parseInt(p[0]), Integer.parseInt(p[2]));
-            int y = Integer.parseInt(p[1]);
-            Sample s = site.probe(c, y);
-            if (s.kind() != Kind.SUPPORT_GROUND || !Objects.equals(e.getValue(), s.state()))
-                throw new Problem("terrain_changed", c);
-        }
+        // abutSupport is a build-order dependency (after abutments land), not a pre-build
+        // world requirement. Snapshot.verify already demands AIR in abutment body range.
         for (var e : ap.walkY().entrySet()) {
             Cell c = e.getKey();
             int W = e.getValue();

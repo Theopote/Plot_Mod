@@ -28,6 +28,7 @@ import net.minecraft.text.Text;
 import net.minecraft.util.math.BlockPos;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -158,14 +159,27 @@ public final class BridgeUnderwaterGameTest {
         public void enqueueChecked(List<BlockWrite> writes, WriteGuard guard,
                                    java.util.function.Consumer<ExecutionResult> done) {
             List<Integer> ok = new ArrayList<>();
-            List<String> baselines = new ArrayList<>();
+            List<String> baselines = new ArrayList<>(Collections.nCopies(writes.size(), ""));
             int failed = 0, unchanged = 0;
+            boolean cancelled = false;
             for (int i = 0; i < writes.size(); i++) {
                 BlockWrite w = writes.get(i);
-                if (guard.cancelled()) break;
+                if (guard.cancelled()) {
+                    cancelled = true;
+                    break;
+                }
                 String baseline = guard.baseline(w);
-                baselines.add(baseline == null ? "" : baseline);
-                if (baseline != null && baseline.equals(w.blockId())) {
+                if (baseline == null) {
+                    // Match BlockPlacementScheduler.submitChecked: null baseline → no write.
+                    failed++;
+                    if (guard.cancelled()) {
+                        cancelled = true;
+                        break;
+                    }
+                    continue;
+                }
+                baselines.set(i, baseline);
+                if (baseline.equals(w.blockId())) {
                     unchanged++;
                     ok.add(i);
                     continue;
@@ -181,7 +195,7 @@ public final class BridgeUnderwaterGameTest {
                 ok.add(i);
             }
             // Must not hold busy across done — BridgeBuild chains the next wave synchronously.
-            done.accept(new ExecutionResult(ok.size(), failed, writes.size(), false,
+            done.accept(new ExecutionResult(ok.size(), failed, writes.size(), cancelled,
                 List.copyOf(ok), List.copyOf(baselines), unchanged, List.of()));
         }
     }
@@ -428,7 +442,13 @@ public final class BridgeUnderwaterGameTest {
         test.assertTrue(ap.paveBlocks() > 0 || ap.fillBlocks() > 0,
             Text.literal("Expected flush pave and/or limited fill writes"));
         test.assertTrue(!ap.abutSupport().isEmpty(),
-            Text.literal("Stepped join must emit abutSupport deps"));
+            Text.literal("Wing join must emit abutSupport deps"));
+        // Formal UI entry: verify must succeed while abutSupport cells are still AIR.
+        try {
+            plan.terrain().verify(land);
+        } catch (RuntimeException error) {
+            throw new AssertionError("Pre-build verify failed: " + error.getMessage(), error);
+        }
 
         Map<BlockPos, String> approachOriginals = new HashMap<>();
         for (var w : plan.writes()) {
@@ -464,6 +484,65 @@ public final class BridgeUnderwaterGameTest {
                 Text.literal("Surface write must land"));
         }
 
+        // Real abutSupport cells must exist after build.
+        for (var e : ap.abutSupport().entrySet()) {
+            String[] p = e.getKey().split(",");
+            BlockPos abs = new BlockPos(Integer.parseInt(p[0]), Integer.parseInt(p[1]), Integer.parseInt(p[2]));
+            test.assertTrue(e.getValue().equals(BridgeSite.describe(test.getWorld().getBlockState(abs))),
+                Text.literal("abutSupport must be placed by BridgeBuild"));
+        }
+        test.assertTrue(BridgeApproachPlanner.approachStructureIntact(ap, look),
+            Text.literal("approachStructureIntact after real abut placement"));
+
+        // Destroy a real abutSupport block → integrity fail + fill refuse (no overwrite).
+        String abutKey = ap.abutSupport().keySet().iterator().next();
+        String[] ak = abutKey.split(",");
+        BlockPos abutPos = new BlockPos(Integer.parseInt(ak[0]), Integer.parseInt(ak[1]), Integer.parseInt(ak[2]));
+        String abutMat = ap.abutSupport().get(abutKey);
+        test.getWorld().setBlockState(abutPos, Blocks.AIR.getDefaultState(), 2);
+        Looking lookAfter = worldLooking(test);
+        test.assertTrue(!BridgeApproachPlanner.approachStructureIntact(ap, lookAfter),
+            Text.literal("Destroyed abutSupport must break approachStructureIntact"));
+        BridgePlacementPlan.Write fillAbove = null;
+        for (var w : plan.writes()) {
+            if (ap.isFill(w) && w.x() == abutPos.getX() && w.z() == abutPos.getZ()
+                && w.y() > abutPos.getY()) {
+                fillAbove = w;
+                break;
+            }
+        }
+        if (fillAbove != null) {
+            BlockPos fillPos = new BlockPos(fillAbove.x(), fillAbove.y(), fillAbove.z());
+            String beforeFill = BridgeSite.describe(test.getWorld().getBlockState(fillPos));
+            test.assertTrue(!plan.terrain().safe(land, new Cell(fillAbove.x(), fillAbove.z()),
+                    fillAbove.y(), lookAfter),
+                Text.literal("Fill above destroyed abutSupport must refuse safe"));
+            // Sync adapter: null baseline must not write.
+            var refuseQueue = new SyncServerPlacement((pos, value) -> {
+                test.getWorld().setBlockState(pos, BridgeSite.parse(value), 2);
+                return true;
+            });
+            var access = serverAccess(test, plan, land);
+            test.assertTrue(!access.safeToPlace(fillPos), Text.literal("safeToPlace false after destroy"));
+            refuseQueue.enqueueChecked(
+                List.of(new BlockWrite(fillPos, fillAbove.state())),
+                new WriteGuard() {
+                    public boolean cancelled() { return false; }
+                    public String baseline(BlockWrite write) {
+                        return access.safeToPlace(write.pos()) ? access.before(write.pos()) : null;
+                    }
+                    public boolean observed(BlockWrite write) {
+                        return access.observed(write.pos(), write.blockId());
+                    }
+                },
+                r -> test.assertTrue(r.failed() > 0 && !r.isFullSuccess(),
+                    Text.literal("null-baseline wave must fail without full success")));
+            test.assertTrue(beforeFill.equals(BridgeSite.describe(test.getWorld().getBlockState(fillPos))),
+                Text.literal("Refused fill must not overwrite world"));
+        }
+        // Restore abut for undo path.
+        test.getWorld().setBlockState(abutPos, BridgeSite.parse(abutMat), 2);
+
         history.getFirst().undo();
         drain(job, queue);
         for (var e : approachOriginals.entrySet()) {
@@ -493,35 +572,6 @@ public final class BridgeUnderwaterGameTest {
         }
         test.assertTrue("clearance".equals(refuse),
             Text.literal("Clearance obstacle must refuse formal plan, got: " + refuse));
-        test.getWorld().setBlockState(new BlockPos(sample.x(), W, sample.z()),
-            Blocks.AIR.getDefaultState(), 2);
-
-        // Abut-support destroy refuse: mutate a recorded abutSupport cell, then safe/structure fail.
-        BridgePlacementPlan clean;
-        try {
-            clean = BridgePlanner.plan(design, planKey, UUID.randomUUID(), land);
-        } catch (RuntimeException error) {
-            throw new AssertionError("Clean re-plan failed: " + error.getMessage(), error);
-        }
-        var cleanAp = clean.terrain().approach();
-        test.assertTrue(!cleanAp.abutSupport().isEmpty(), Text.literal("abutSupport required for refuse"));
-        String abutKey = cleanAp.abutSupport().keySet().iterator().next();
-        String[] ak = abutKey.split(",");
-        BlockPos abutPos = new BlockPos(Integer.parseInt(ak[0]), Integer.parseInt(ak[1]), Integer.parseInt(ak[2]));
-        test.getWorld().setBlockState(abutPos, Blocks.AIR.getDefaultState(), 2);
-        Looking lookAfter = worldLooking(test);
-        test.assertTrue(!BridgeApproachPlanner.approachStructureIntact(cleanAp, lookAfter),
-            Text.literal("Destroyed abutSupport must break approachStructureIntact"));
-        test.assertTrue(!clean.terrain().safe(land, new Cell(abutPos.getX(), abutPos.getZ()),
-                abutPos.getY() + 1, lookAfter)
-                || cleanAp.fillKeys().stream().anyMatch(fk -> {
-                    String[] p = fk.split(",");
-                    return Integer.parseInt(p[0]) == abutPos.getX()
-                        && Integer.parseInt(p[2]) == abutPos.getZ()
-                        && !clean.terrain().safe(land, new Cell(abutPos.getX(), abutPos.getZ()),
-                            Integer.parseInt(p[1]), lookAfter);
-                }),
-            Text.literal("Fill above destroyed abutSupport must refuse safe"));
         test.complete();
     }
 }

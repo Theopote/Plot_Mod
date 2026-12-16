@@ -10,10 +10,12 @@ Approach fill/surface must pass Snapshot `safe` / Runtime `stageReady` **before*
 
 Lifecycle Hotfix 2 (flush-pave settle, surface target, `abutSupport`, wave split): [PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_2.md](PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_2.md).
 
+Lifecycle Hotfix 3 (verify↔abutSupport contract, smooth-stone settle, real destroy refuse): [PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_3.md](PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_3.md).
+
 ## Tests
 
-- Hardened **H484–H502** against production refuse / XYZ / undo paths (`WorldBackedApproachSite`).
-- ServerWorld GameTest: `BridgeUnderwaterGameTest.a503_approachPaveFill` via **BridgeBuild** + sync checked placement (pave/fill, settle, undo, fence clearance, abut-support destroy refuse; scheduler is JUnit-only — client tick API).
+- Hardened **H484–H503** (`WorldBackedApproachSite`; H503 = pre-build `verify` with unbuilt `abutSupport`).
+- ServerWorld GameTest: `BridgeUnderwaterGameTest.a503_approachPaveFill` — pre-build `verify`, BridgeBuild settle, **destroy built** abutSupport + fill refuse/no overwrite, undo, fence clearance.
 - Underwater W344 remains the pier fluid baseline.
 
 ## Goldens

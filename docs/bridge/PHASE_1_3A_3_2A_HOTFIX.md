@@ -19,6 +19,10 @@ Approach writes already landed in `BridgePlacementPlan` and `waves()`, but Snaps
 
 See [PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_2.md](PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_2.md): flush-pave settle ground rule, surface target AIR/baseline, `abutSupport` deps, whole-wave `stageReady`, `reusedBlocks` unique keys, approach-surface wave split, WorldBacked H484–H502 + BridgeBuild A503.
 
+## Lifecycle Hotfix 3
+
+See [PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_3.md](PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_3.md): `approachVerify` vs unbuilt `abutSupport` contract, smooth-stone settle without `SUPPORT_GROUND` kind, SyncServerPlacement null-baseline, real A503 abut destroy, H499 queue mutate + H503 verify entry.
+
 ## Golden (slab-only)
 
 W=64, thickness 2 → bottom 62; G=60; fill 61–62; surface 63; no piers/abuts → production `safe` + `stageReady` admit approach fill without pier `ground`.

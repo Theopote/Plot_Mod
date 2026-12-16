@@ -13,6 +13,7 @@ Baseline: `85ea672` (hotfix over `fb550bc` surface/fill admission). Frozen: abut
 | H–J | Shared ProbeBudget caps; Snapshot `withApproach` + fill waves + **surface wave** before pier/cap/upper; approach-first `safe`/`admit`/`verify`/`stageReady`; undo via existing BridgeBuild |
 | K — UI / elev | Components materials + pave; Generate formal approach counts; ElevY computed before deck draw; diagnostic map for approach codes |
 | Lifecycle 2 | Flush-pave settle ground; surface target AIR/baseline; `abutSupport`; whole-wave `stageReady`; unique `reusedBlocks` — [LIFECYCLE_HOTFIX_2](PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_2.md) |
+| Lifecycle 3 | `approachVerify` skips unbuilt `abutSupport`; flush-pave settle by exact BlockState (not `SUPPORT_GROUND`); SyncServerPlacement null-baseline; H503 + real A503 destroy — [LIFECYCLE_HOTFIX_3](PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_3.md) |
 
 ## Caps (shared)
 
