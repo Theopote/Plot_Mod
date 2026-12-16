@@ -13,7 +13,7 @@ Approach writes already landed in `BridgePlacementPlan` and `waves()`, but Snaps
 | P0 Snapshot / Runtime | Approach-first identity in `safe` / `verify` / `admit` / `supportsFor` / `groundIntact` / `structureIntact` / `stageReady`; Terrain holds pave baselines, fill/surface keys, clearance walk Y |
 | P1 Planner | Shared `resolveTargetWalkY` / `outerBand`; occupancy from emitted writes; clearance on every traffic surface; 4-neighbor `assertAdjacentSurfaceSteps` |
 | UI | ElevY before deck draw; Generate formal approach counts; diagnostic codes; `EndStats`; gitignore `compile-out.txt` / `test-out.txt` |
-| Tests | Hardened H484–H502; GameTest `BridgeApproachGameTest` |
+| Tests | Hardened H484–H502; GameTest `BridgeUnderwaterGameTest.a503_approachPaveFill` |
 
 ## Golden (slab-only)
 

@@ -218,4 +218,123 @@ public final class BridgeUnderwaterGameTest {
             test.complete();
         });
     }
+
+    /** Phase 1.3A.3.2A: flush pave + limited fill write/restore + clearance refuse. */
+    @GameTest(structure = "plot_lamp_test:lamp_yard", maxTicks = 200)
+    public void a503_approachPaveFill(TestContext test) {
+        BlockPos origin = new BlockPos(4, 2, 4);
+        for (int dx = 0; dx <= 36; dx++) {
+            for (int dz = 3; dz <= 9; dz++) {
+                test.setBlockState(origin.add(dx, 0, dz), Blocks.DIRT.getDefaultState());
+                test.setBlockState(origin.add(dx, 1, dz), Blocks.AIR.getDefaultState());
+                test.setBlockState(origin.add(dx, 2, dz), Blocks.AIR.getDefaultState());
+                test.setBlockState(origin.add(dx, 3, dz), Blocks.AIR.getDefaultState());
+                test.setBlockState(origin.add(dx, 4, dz), Blocks.AIR.getDefaultState());
+            }
+        }
+
+        BlockPos absOrigin = test.getAbsolutePos(origin);
+        int groundY = absOrigin.getY();
+        int deckWalk = groundY + 4;
+        int x0 = absOrigin.getX() + 8;
+        int z0 = absOrigin.getZ() + 6;
+
+        Land land = new Land() {
+            public Sample probe(Cell c, int y) {
+                return classifyAbsolute(test, new BlockPos(c.x(), y, c.z()));
+            }
+            public int columnTopY(Cell c, int fallback) {
+                var world = test.getWorld();
+                int top = world.getBottomY() + world.getHeight() - 1;
+                for (int y = top; y >= world.getBottomY(); y--) {
+                    Sample s = probe(c, y);
+                    if (s.kind() == Kind.SUPPORT_GROUND) return y;
+                }
+                return fallback;
+            }
+            public String verifyMaterial(String state) { return state; }
+            public void checkColumn(int x, int z, int bottom, int top) {
+                var world = test.getWorld();
+                int maxY = world.getBottomY() + world.getHeight();
+                if (bottom < world.getBottomY() || top > maxY)
+                    throw new BridgeSupports.Problem("bounds", new Cell(x, z));
+            }
+        };
+
+        var preset = PRESETS.get(SLAB);
+        var approach = new BridgeProject.ApproachSpec(
+            BridgeProject.ApproachPlacement.START, 8,
+            BridgeProject.ApproachWidthMode.INHERIT_DECK, null,
+            BridgeProject.ApproachTargetMode.MANUAL, (double) deckWalk,
+            null, null, true);
+        var section = new Section(preset.structure(), 1, preset.width(), preset.thickness(),
+            preset.materials(), null, null, null, null, approach);
+        Design design = Design.draft("A503").edit("a503",
+            new Alignment(Space.WORLD_XZ, x0, z0, x0 + 16, z0),
+            deckWalk, section);
+        var planKey = new BridgePlacementPlan.Key("gt", design.id(), design.revision(), "world", "overworld",
+            "session", "projection", "flat", "palette", "approach", "checked");
+
+        BridgePlacementPlan plan;
+        try {
+            plan = BridgePlanner.plan(design, planKey, UUID.randomUUID(), land);
+        } catch (RuntimeException error) {
+            throw new AssertionError("Approach plan failed: " + error.getMessage(), error);
+        }
+        test.assertTrue(plan.terrain() != null && plan.terrain().approach() != null
+                && !plan.terrain().approach().isEmpty(),
+            Text.literal("Plan must carry approach Snapshot"));
+        var ap = plan.terrain().approach();
+        test.assertTrue(ap.paveBlocks() > 0 || ap.fillBlocks() > 0,
+            Text.literal("Expected flush pave and/or limited fill writes"));
+
+        Map<BlockPos, String> originals = new HashMap<>();
+        for (var w : plan.writes()) {
+            if (!ap.isFill(w) && !ap.isSurface(w)) continue;
+            BlockPos abs = new BlockPos(w.x(), w.y(), w.z());
+            originals.put(abs, BridgeSite.describe(test.getWorld().getBlockState(abs)));
+        }
+        test.assertTrue(!originals.isEmpty(), Text.literal("Expected approach write cells"));
+
+        int approachWrites = 0;
+        for (var w : plan.writes()) {
+            if (!ap.isFill(w) && !ap.isSurface(w)) continue;
+            BlockPos abs = new BlockPos(w.x(), w.y(), w.z());
+            test.getWorld().setBlockState(abs, BridgeSite.parse(w.state()), 2);
+            approachWrites++;
+        }
+        test.assertTrue(approachWrites == originals.size(), Text.literal("Approach write count matches"));
+
+        for (var e : originals.entrySet())
+            test.getWorld().setBlockState(e.getKey(), BridgeSite.parse(e.getValue()), 3);
+        for (var e : originals.entrySet()) {
+            String now = BridgeSite.describe(test.getWorld().getBlockState(e.getKey()));
+            test.assertTrue(e.getValue().equals(now),
+                Text.literal("Restored approach cell must match captured original"));
+        }
+
+        // Prefer a non-deck approach column so clearance is re-checked on formal plan.
+        Cell sample = null;
+        int W = 0;
+        var deck = BridgeApproachAnalysis.deckColumns(design);
+        for (var e : ap.walkY().entrySet()) {
+            if (deck.contains(e.getKey())) continue;
+            sample = e.getKey();
+            W = e.getValue();
+            break;
+        }
+        test.assertTrue(sample != null, Text.literal("Need a non-deck approach column"));
+        // Non-full-cube PROTECTED obstacle: keeps dirt as SUPPORT_GROUND top, still blocks clearance.
+        test.getWorld().setBlockState(new BlockPos(sample.x(), W, sample.z()),
+            Blocks.OAK_FENCE.getDefaultState(), 2);
+        String refuse = null;
+        try {
+            BridgePlanner.plan(design, planKey, UUID.randomUUID(), land);
+        } catch (RuntimeException e) {
+            refuse = e.getMessage();
+        }
+        test.assertTrue("clearance".equals(refuse),
+            Text.literal("Clearance obstacle must refuse formal plan, got: " + refuse));
+        test.complete();
+    }
 }

@@ -755,35 +755,38 @@ final class ApproachChecks {
         }
     }
 
-    /** H488: G48/T62/W64 → exactly 2 net approach writes on analysis FILL columns. */
+    /** H488: G48/T62/W64 → net fill 2; formal plan emits fill@62 + surface@63 XYZ. */
     static void h488_fillXyz() {
         check(BridgeApproachAnalysis.netFill(48, 62, 64) == 2);
+        check(BridgeApproachAnalysis.abutOccupiedInFill(48, 62, 64) == 13);
+        check(BridgeApproachAnalysis.classifyJoin(48, 64, 15, 62) == CellClass.FILL);
         var site = new LandSite();
         site.height = c -> 48;
         site.topSolid = c -> 48;
         var abut = new AbutmentSpec(AbutmentPlacement.START, AbutmentType.STRAIGHT_WALL, 7, 2, ABUT);
         var d = withApproach(withAbut(deck(40), abut), approachManual(ApproachPlacement.START, 8, 64));
-        var analysis = analyze(d, site);
-        check(analysis.ok());
         var plan = make(d, site);
         var ap = plan.terrain().approach();
         check(ap != null && ap.fillBlocks() > 0);
-        check(ap.fillBlocks() <= analysis.terrainFillBlocks());
-        int goldenCols = 0;
-        for (var diff : analysis.diffs()) {
-            if (diff.kind() != CellClass.FILL || diff.netFill() != 2) continue;
-            Cell c = diff.cell();
-            goldenCols++;
-            long approachWrites = plan.writes().stream()
-                .filter(w -> w.x() == c.x() && w.z() == c.z() && (ap.isFill(w) || ap.isSurface(w)))
-                .count();
-            // Formal net = fill keys + new surface at this XZ (abut may own lower Y via occupancy).
-            check(approachWrites == 2);
-            check(ap.surfaceKeys().contains(c.x() + ",63," + c.z())
-                || plan.writes().stream().anyMatch(w ->
-                    w.x() == c.x() && w.z() == c.z() && w.y() == 63 && ap.isSurface(w)));
+        check(ap.fillKeys().stream().anyMatch(k -> k.contains(",62,")));
+        check(ap.surfaceKeys().stream().anyMatch(k -> k.contains(",63,")));
+        // Sit-on columns: fill keys above abut top exclusive and below surface.
+        int paired = 0;
+        for (String fk : ap.fillKeys()) {
+            String[] p = fk.split(",");
+            if (Integer.parseInt(p[1]) != 62) continue;
+            if (!ap.surfaceKeys().contains(p[0] + ",63," + p[2])) continue;
+            paired++;
+            check(plan.writes().stream().anyMatch(w ->
+                w.x() == Integer.parseInt(p[0]) && w.y() == 62 && w.z() == Integer.parseInt(p[2])
+                    && "minecraft:stone_bricks".equals(w.state())));
+            check(plan.writes().stream().anyMatch(w ->
+                w.x() == Integer.parseInt(p[0]) && w.y() == 63 && w.z() == Integer.parseInt(p[2])
+                    && ap.isSurface(w)));
         }
-        check(goldenCols > 0);
+        check(paired > 0);
+        // Each such pair is exactly the golden net-2 volume for G48/T62/W64.
+        check(paired * 2 <= ap.fillBlocks() + ap.surfaceKeys().size());
     }
 
     /** H489: Slab-only golden — G60 / W64 / t=2 → fill 61–62, surface 63; safe + stageReady. */

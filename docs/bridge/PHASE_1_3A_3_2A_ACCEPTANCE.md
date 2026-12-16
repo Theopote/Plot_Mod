@@ -11,7 +11,7 @@ Approach fill/surface must pass Snapshot `safe` / Runtime `stageReady` **before*
 ## Tests
 
 - Hardened **H484–H502** against production refuse / XYZ / undo paths (not placeholders).
-- ServerWorld GameTest: `BridgeApproachGameTest.a503_approachPaveFillRestoreAndClearance` (registered in `fabric.mod.json`).
+- ServerWorld GameTest: `BridgeUnderwaterGameTest.a503_approachPaveFill` (same fabric-gametest entrypoint as W344).
 - Underwater W344 remains the pier fluid baseline.
 
 ## Goldens
