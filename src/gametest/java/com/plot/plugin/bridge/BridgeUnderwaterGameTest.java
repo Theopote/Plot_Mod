@@ -1,8 +1,11 @@
 package com.plot.plugin.bridge;
 
+import com.plot.api.world.IBlockPlacementService;
 import com.plot.api.world.IBlockPlacementService.BlockWrite;
+import com.plot.api.world.IBlockPlacementService.ExecutionResult;
+import com.plot.api.world.IBlockPlacementService.ProgressSnapshot;
+import com.plot.api.world.IBlockPlacementService.WriteGuard;
 import com.plot.core.command.Command;
-import com.plot.infrastructure.event.block.BlockPlacementScheduler;
 import com.plot.plugin.bridge.BridgeProject.Alignment;
 import com.plot.plugin.bridge.BridgeProject.Design;
 import com.plot.plugin.bridge.BridgeProject.LayoutMode;
@@ -132,8 +135,66 @@ public final class BridgeUnderwaterGameTest {
         };
     }
 
-    private static void drain(BridgeBuild job, BlockPlacementScheduler queue) {
-        for (int i = 0; i < 4000 && (queue.isBusy() || job.running()); i++) queue.tickForTest();
+    /**
+     * Dedicated GameTest servers cannot load {@code ClientTickEvents} (client-only).
+     * Sync checked placement replaces {@code BlockPlacementScheduler} for BridgeBuild waves.
+     */
+    private static final class SyncServerPlacement implements IBlockPlacementService {
+        private final java.util.function.BiFunction<BlockPos, String, Boolean> writer;
+        private boolean busy;
+
+        SyncServerPlacement(java.util.function.BiFunction<BlockPos, String, Boolean> writer) {
+            this.writer = writer;
+        }
+
+        public boolean isBusy() { return busy; }
+        public ProgressSnapshot getProgressSnapshot() { return null; }
+        public boolean cancelAll() { return false; }
+        public boolean supportsCheckedWrites() { return true; }
+
+        public void enqueue(List<BlockWrite> writes, java.util.function.Consumer<ExecutionResult> onComplete) {
+            throw new UnsupportedOperationException("use enqueueChecked");
+        }
+
+        public void enqueueChecked(List<BlockWrite> writes, WriteGuard guard,
+                                   java.util.function.Consumer<ExecutionResult> done) {
+            busy = true;
+            try {
+                List<Integer> ok = new ArrayList<>();
+                List<String> baselines = new ArrayList<>();
+                int failed = 0, unchanged = 0;
+                for (int i = 0; i < writes.size(); i++) {
+                    BlockWrite w = writes.get(i);
+                    if (guard.cancelled()) break;
+                    String baseline = guard.baseline(w);
+                    baselines.add(baseline == null ? "" : baseline);
+                    if (baseline != null && baseline.equals(w.blockId())) {
+                        unchanged++;
+                        ok.add(i);
+                        continue;
+                    }
+                    if (!writer.apply(w.pos().toImmutable(), w.blockId())) {
+                        failed++;
+                        continue;
+                    }
+                    if (!guard.observed(w)) {
+                        failed++;
+                        continue;
+                    }
+                    ok.add(i);
+                }
+                done.accept(new ExecutionResult(ok.size(), failed, writes.size(), false,
+                    List.copyOf(ok), List.copyOf(baselines), unchanged, List.of()));
+            } finally {
+                busy = false;
+            }
+        }
+    }
+
+    private static void drain(BridgeBuild job, SyncServerPlacement queue) {
+        for (int i = 0; i < 4000 && (queue.isBusy() || job.running()); i++) {
+            // Sync placement completes inside enqueueChecked; spin only for async settle flags.
+        }
     }
 
     @GameTest(structure = "plot_lamp_test:lamp_yard", maxTicks = 200)
@@ -346,9 +407,10 @@ public final class BridgeUnderwaterGameTest {
         var planKey = new BridgePlacementPlan.Key("gt", design.id(), design.revision(), "world", "overworld",
             "session", "projection", "flat", "palette", "approach", "checked");
 
+        UUID jobToken = UUID.randomUUID();
         BridgePlacementPlan plan;
         try {
-            plan = BridgePlanner.plan(design, planKey, UUID.randomUUID(), land);
+            plan = BridgePlanner.plan(design, planKey, jobToken, land);
         } catch (RuntimeException error) {
             throw new AssertionError("Approach plan failed: " + error.getMessage(), error);
         }
@@ -369,15 +431,17 @@ public final class BridgeUnderwaterGameTest {
         }
         test.assertTrue(!approachOriginals.isEmpty(), Text.literal("Expected approach write cells"));
 
-        UUID jobToken = UUID.randomUUID();
-        var queue = new BlockPlacementScheduler();
-        queue.setBlockWriterForTest((pos, value) -> {
-            test.getWorld().setBlockState(pos.toImmutable(), BridgeSite.parse(value), 2);
+        var queue = new SyncServerPlacement((pos, value) -> {
+            test.getWorld().setBlockState(pos, BridgeSite.parse(value), 2);
             return true;
         });
         List<Command> history = new ArrayList<>();
         var job = new BridgeBuild(queue, serverAccess(test, plan, land), plan.key(), "a503");
-        job.start(plan, jobToken, history::add);
+        try {
+            job.start(plan, jobToken, history::add);
+        } catch (RuntimeException error) {
+            throw new AssertionError("BridgeBuild.start failed: " + error.getMessage(), error);
+        }
         drain(job, queue);
         test.assertTrue(job.result() != null && job.result().isFullSuccess(),
             Text.literal("BridgeBuild must fully succeed for approach+deck"));

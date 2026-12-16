@@ -13,7 +13,7 @@ Lifecycle Hotfix 2 (flush-pave settle, surface target, `abutSupport`, wave split
 ## Tests
 
 - Hardened **H484–H502** against production refuse / XYZ / undo paths (`WorldBackedApproachSite`).
-- ServerWorld GameTest: `BridgeUnderwaterGameTest.a503_approachPaveFill` via **BridgeBuild + BlockPlacementScheduler** (pave/fill, settle, undo, fence clearance, abut-support destroy refuse).
+- ServerWorld GameTest: `BridgeUnderwaterGameTest.a503_approachPaveFill` via **BridgeBuild** + sync checked placement (pave/fill, settle, undo, fence clearance, abut-support destroy refuse; scheduler is JUnit-only — client tick API).
 - Underwater W344 remains the pier fluid baseline.
 
 ## Goldens

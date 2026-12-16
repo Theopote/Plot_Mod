@@ -18,7 +18,7 @@
 - `WorldBackedApproachSite` in `ApproachChecks` (single map for probe / Looking / Access.before).
 - H484–H502 hardened; H488 uses wing join (landward overlap) for golden fill@62 + surface@63 + `abutSupport`.
 - Async surface-target mutate refuse covered in H499.
-- GameTest `BridgeUnderwaterGameTest.a503_approachPaveFill`: `BridgeBuild` + `BlockPlacementScheduler` on ServerWorld Land/Access — pave/fill, settle, undo restore, fence clearance, abut-support destroy refuse.
+- GameTest `BridgeUnderwaterGameTest.a503_approachPaveFill`: `BridgeBuild` on ServerWorld Land/Access via **sync checked placement** (dedicated GameTest cannot load client-only `BlockPlacementScheduler`/`ClientTickEvents`) — pave/fill, settle, undo restore, fence clearance, abut-support destroy refuse. JUnit keeps real `BlockPlacementScheduler` + `WorldBackedApproachSite`.
 
 ## Stop line
 
