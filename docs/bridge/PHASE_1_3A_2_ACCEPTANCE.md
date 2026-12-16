@@ -1,4 +1,4 @@
-# Phase 1.3A.2 Acceptance — Wing & Stepped Abutments
+# Phase 1.3A.2 Acceptance — Wing & Stepped Abutments (+ Geometry Hotfix)
 
 ## Scope
 
@@ -6,19 +6,39 @@
 |---|---|
 | `WING_WALL` / `STEPPED` + WingSpec / StepSpec | Implemented |
 | Per-column `topY` occupancy | Implemented |
-| Design UI type + params | Implemented |
-| W421–W438 | Implemented |
+| Shared `EndFrame` from `endOutline` | Implemented (hotfix) |
+| Step width inherits body lateral | Implemented (hotfix P1-01) |
+| Wing edge-anchored thickness | Implemented (hotfix P1-02) |
+| Stepped elevation preview + one label/end | Implemented (hotfix P1-04) |
+| Independent clip oracle | Implemented (hotfix) |
+| W421–W444 | Implemented |
 | Bridgehead cut/fill | Out of scope |
+
+## Occupancy (before → after)
+
+### Steps (deck 8 / abut 7 / 2×3×2)
+
+| | Before | After |
+|---|---|---|
+| Body transverse | 7 | 7 |
+| Step transverse | **8** (`±width/2`) | **7** (EndFrame corners) |
+
+### Wings (deck 8 / abut 8 / 0° / thickness 1)
+
+| | Before | After |
+|---|---|---|
+| Orthogonal thickness | **2** | **1** |
 
 ## Tests
 
 | ID | Focus |
 |---|---|
 | W421–W422 | Legacy straight + type persistence |
-| W423–W428 | Wings: 0°, angle, connect, no mid-fill, reverse/BOTH |
-| W429–W432 | Steps: tops, no float, occupancy, waves |
-| W433–W435 | Pier mix / rejects / Ghost==construct |
-| W436–W438 | Lag history + CommandService |
+| W423–W428 | Wings: 0° thickness, angle, full connect, no mid-fill, reverse/BOTH |
+| W429–W432 | Steps: tops/XYZ, forced high-ground reject, occupancy, waves |
+| W433–W435 | Pier mix / shared budget / chunk / BridgePreview Ghost |
+| W436–W438 | Lag full undo equality + CommandService partial |
+| W439–W444 | 7==7, thickness 1, EndFrame, clip oracle, translate/preview |
 
 Keep A415 / A416.
 
@@ -34,11 +54,11 @@ Keep A415 / A416.
 
 | Command | Result |
 |---|---|
-| bridge `*` | 通过（含 W421–W438、A381–A420） |
+| bridge `*` | 通过（含 W421–W444、A381–A420） |
 | `test` | 通过 |
 | `build` | 通过 |
 | `runServerSmoke` | 通过 |
-| `runGameTest` | 通过（17/17） |
+| `runGameTest` | 通过 |
 
 ## Stop line
 

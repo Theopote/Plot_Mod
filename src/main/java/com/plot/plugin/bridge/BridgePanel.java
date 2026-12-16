@@ -415,13 +415,53 @@ public final class BridgePanel {
         }
         if (abutOn) {
             var abut = s.abutment();
-            float half = (float) Math.max(3, w * abut.depth() / length / 2);
-            if (abut.placement() == AbutmentPlacement.START || abut.placement() == AbutmentPlacement.BOTH)
-                draw.addRectFilled(x, y + 6, x + half * 2, y + 34, 0xff987653);
-            if (abut.placement() == AbutmentPlacement.END || abut.placement() == AbutmentPlacement.BOTH)
-                draw.addRectFilled(x + w - half * 2, y + 6, x + w, y + 34, 0xff987653);
+            float bodyPx = (float) Math.max(3, w * abut.depth() / length);
+            float extPx = 0;
+            if (abut.type() == AbutmentType.STEPPED && abut.step() != null)
+                extPx = (float) Math.max(0, w * abut.step().count() * abut.step().run() / length);
+            else if (abut.type() == AbutmentType.WING_WALL && abut.wing() != null)
+                extPx = (float) Math.max(0, w * abut.wing().length() / length);
+            // Auto-scale so body + landward extension fit; reported bridge length stays deck-only.
+            float need = bodyPx + extPx;
+            float scale = need > w * 0.45f ? (w * 0.45f) / need : 1f;
+            bodyPx *= scale;
+            extPx *= scale;
+            drawElevationAbut(draw, x, y, w, bodyPx, extPx, abut, true);
+            drawElevationAbut(draw, x, y, w, bodyPx, extPx, abut, false);
         }
         ImGui.dummy(w,40);
+    }
+
+    private void drawElevationAbut(imgui.ImDrawList draw, float x, float y, float w,
+                                   float bodyPx, float extPx, AbutmentSpec abut, boolean start) {
+        boolean show = start
+            ? abut.placement() == AbutmentPlacement.START || abut.placement() == AbutmentPlacement.BOTH
+            : abut.placement() == AbutmentPlacement.END || abut.placement() == AbutmentPlacement.BOTH;
+        if (!show) return;
+        float body0 = start ? x : x + w - bodyPx;
+        float body1 = start ? x + bodyPx : x + w;
+        draw.addRectFilled(body0, y + 6, body1, y + 34, 0xff987653);
+        if (abut.type() == AbutmentType.STEPPED && abut.step() != null && abut.step().count() > 0) {
+            StepSpec step = abut.step();
+            float runPx = extPx / step.count();
+            float risePx = 28f / (step.count() + 1);
+            for (int i = 1; i <= step.count(); i++) {
+                float top = y + 6 + i * risePx;
+                float bot = y + 34;
+                float s0, s1;
+                if (start) {
+                    s0 = x - i * runPx;
+                    s1 = x - (i - 1) * runPx;
+                } else {
+                    s0 = x + w + (i - 1) * runPx;
+                    s1 = x + w + i * runPx;
+                }
+                draw.addRectFilled(s0, top, s1, bot, 0xff987653);
+            }
+        } else if (abut.type() == AbutmentType.WING_WALL && abut.wing() != null && extPx > 0) {
+            if (start) draw.addRectFilled(x - extPx, y + 14, x, y + 34, 0xffa08060);
+            else draw.addRectFilled(x + w, y + 14, x + w + extPx, y + 34, 0xffa08060);
+        }
     }
 
     private void design() {

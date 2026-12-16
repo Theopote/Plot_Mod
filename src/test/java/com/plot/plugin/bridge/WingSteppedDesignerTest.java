@@ -21,4 +21,10 @@ final class WingSteppedDesignerTest {
     @Test void w436_wingLagHistory() { WingSteppedChecks.w436_wingLagHistory(); }
     @Test void w437_stepLagHistory() { WingSteppedChecks.w437_stepLagHistory(); }
     @Test void w438_commandServicePartial() { WingSteppedChecks.w438_commandServicePartial(); }
+    @Test void w439_stepWidthMatchesBody() { WingSteppedChecks.w439_stepWidthMatchesBody(); }
+    @Test void w440_wingZeroThicknessOne() { WingSteppedChecks.w440_wingZeroThicknessOne(); }
+    @Test void w441_endFrameParity() { WingSteppedChecks.w441_endFrameParity(); }
+    @Test void w442_wingClipNeighbor() { WingSteppedChecks.w442_wingClipNeighbor(); }
+    @Test void w443_stepEnvelopeOracle() { WingSteppedChecks.w443_stepEnvelopeOracle(); }
+    @Test void w444_translateReversePreview() { WingSteppedChecks.w444_translateReversePreview(); }
 }

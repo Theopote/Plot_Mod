@@ -9,6 +9,7 @@ import com.plot.ui.canvas.CanvasCamera;
 import com.plot.utils.PlotI18n;
 import imgui.ImDrawList;
 import net.minecraft.util.math.BlockPos;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 
@@ -134,8 +135,10 @@ final class BridgeRuntime {
             }
         }
         if (BridgeAbutments.active(d)) {
+            var labeled = new HashSet<String>();
             for (var outlineAbut : BridgeAbutments.outlineRects(d)) {
                 contour.accept(outlineAbut.polygon(), 0xff987653);
+                if (!labeled.add(outlineAbut.label())) continue; // one label per end
                 double cx = 0, cz = 0;
                 for (var p : outlineAbut.polygon()) { cx += p.x(); cz += p.z(); }
                 cx /= 4; cz /= 4;
