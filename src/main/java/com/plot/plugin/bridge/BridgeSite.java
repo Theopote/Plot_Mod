@@ -162,6 +162,43 @@ final class BridgeSite implements BridgeSupports.Land {
         return state.isOf(Blocks.AIR) || state.isOf(Blocks.CAVE_AIR) || stable(state, w, pos);
     }
 
+    /**
+     * Excavation-only clearable check — does not change {@link #classify} semantics for piers.
+     * Natural engineering terrain that is diggable (hardness ≥ 0), no fluid / BE / FallingBlock.
+     * BlockState itself is the restorable snapshot for later Ghost undo.
+     */
+    boolean excavationClearableAt(int x, int y, int z) {
+        World w = world();
+        BlockPos pos = new BlockPos(x, y, z);
+        if (!w.getWorldBorder().contains(pos) || !w.isChunkLoaded(x >> 4, z >> 4)
+            || y < w.getBottomY() || y >= w.getBottomY() + w.getHeight())
+            return false;
+        BlockState state = w.getBlockState(pos);
+        Sample sample = classify(state, w, pos);
+        if (sample.kind() != Kind.SUPPORT_GROUND) return false;
+        if (!state.getFluidState().isEmpty()) return false;
+        if (state.hasBlockEntity() || state.getBlock() instanceof FallingBlock) return false;
+        if (state.getHardness(w, pos) < 0) return false;
+        return state.isFullCube(w, pos) && Block.isShapeFullCube(state.getCollisionShape(w, pos));
+    }
+
+    /**
+     * Excavation neighbor hazard reason, or null if safe to ignore.
+     * Detects water / flowing / lava / waterlogged / FallingBlock.
+     */
+    String excavationNeighborHazardAt(int x, int y, int z) {
+        World w = world();
+        BlockPos pos = new BlockPos(x, y, z);
+        if (!w.getWorldBorder().contains(pos) || !w.isChunkLoaded(x >> 4, z >> 4)
+            || y < w.getBottomY() || y >= w.getBottomY() + w.getHeight())
+            return "chunk";
+        BlockState state = w.getBlockState(pos);
+        FluidState fluid = state.getFluidState();
+        if (!fluid.isEmpty()) return "excavation_fluid";
+        if (state.getBlock() instanceof FallingBlock) return "excavation_gravity";
+        return null;
+    }
+
     /** Current world state for history / continuity. Null only when the cell is unreachable. */
     String observe(BlockPos pos) {
         World w = world();

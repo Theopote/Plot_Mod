@@ -77,4 +77,11 @@ final class ApproachDesignerTest {
     @Test void h520_budgetOverflow() throws Exception { ApproachChecks.h520_budgetOverflow(); }
     @Test void h521_stampInvalidation() { ApproachChecks.h521_stampInvalidation(); }
     @Test void h522_formalFreezeNoWrites() { ApproachChecks.h522_formalFreezeNoWrites(); }
+    @Test void h523_foundationCavity() { ApproachChecks.h523_foundationCavity(); }
+    @Test void h524_neighborHazards() { ApproachChecks.h524_neighborHazards(); }
+    @Test void h525_sandstoneOk() { ApproachChecks.h525_sandstoneOk(); }
+    @Test void h526_reachRefuse() { ApproachChecks.h526_reachRefuse(); }
+    @Test void h527_overDepthZeroProbes() { ApproachChecks.h527_overDepthZeroProbes(); }
+    @Test void h528_elevColorsEndIsolation() { ApproachChecks.h528_elevColorsEndIsolation(); }
+    @Test void h529_digestStateSensitive() { ApproachChecks.h529_digestStateSensitive(); }
 }

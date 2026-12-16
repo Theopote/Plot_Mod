@@ -14,7 +14,8 @@
 | Budget | Shared `ProbeBudget` inside `BridgeApproachAnalysis.analyze` |
 | Formal freeze | `BridgeApproachPlanner` still throws `approach_cut` for CUT when flag on |
 | UI | Analyze-limited-excavation checkbox + elevation cut colors + counters |
-| Tests | H507–H522; GameTest `a507_excavationClassify` (classify only) |
+| Tests | H507–H529; GameTest `a507_excavationClassify` (classify only + immutability) |
+| Closure | Foundation W−2, exact gravity, neighbor fluid/lava, local refuse, elev color swap |
 
 ## Not in this phase
 
@@ -35,4 +36,4 @@
 
 ## Stop line
 
-Complete 3.2B.1 then stop. Do not start 3.2B.2 Placement Plan until accepted.
+**3.2B.1 admission closed** — see [PHASE_1_3A_3_2B_1_CLOSURE.md](PHASE_1_3A_3_2B_1_CLOSURE.md). Do **not** start 3.2B.2 Placement Plan / AIR Ghost.

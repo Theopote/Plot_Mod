@@ -9,6 +9,8 @@ import com.plot.ui.canvas.CanvasCamera;
 import com.plot.utils.PlotI18n;
 import imgui.ImDrawList;
 import net.minecraft.util.math.BlockPos;
+import java.util.HashMap;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -247,16 +249,31 @@ final class BridgeRuntime {
                 // Incomplete approach params while editing.
             }
             if (approachAnalysisCurrent(d) && approachAnalysis != null && approachAnalysis.ok()) {
+                var excavByCell = new HashMap<BridgeSupports.Cell, BridgeApproachExcavation.Verdict>();
+                if (approachAnalysis.excavation() != null)
+                    for (var col : approachAnalysis.excavation().columns())
+                        excavByCell.put(col.cell(), col.verdict());
                 for (var diff : approachAnalysis.diffs()) {
-                    // ImGui ABGR: muted brown fill, muted orange cut, red conflict
-                    int color = switch (diff.kind()) {
-                        case FILL -> 0xff3e5a6b;
-                        case CUT -> 0xff3a8cff;
-                        case ABUT_CONFLICT -> 0xff2a2add;
-                        case UNSAFE -> 0xff2222aa;
-                        case OWNED_BY_DECK, OWNED_BY_ABUT -> 0xff556677;
-                        case NONE -> 0;
-                    };
+                    // ImGui ABGR: fill / cut safety / conflict legend colors
+                    int color;
+                    if (diff.kind() == BridgeApproachAnalysis.CellClass.CUT
+                        && excavByCell.containsKey(diff.cell())) {
+                        color = switch (excavByCell.get(diff.cell())) {
+                            case SAFE -> 0xff3e5a6b;
+                            case OVER_DEPTH -> 0xff2a2a9a;
+                            case UNSAFE -> 0xff2a4cff;
+                            case STRUCTURE_CONFLICT -> 0xff4a2a8a;
+                        };
+                    } else {
+                        color = switch (diff.kind()) {
+                            case FILL -> 0xff3a8cff;
+                            case CUT -> 0xff3e5a6b;
+                            case ABUT_CONFLICT -> 0xff2a2add;
+                            case UNSAFE -> 0xff2222aa;
+                            case OWNED_BY_DECK, OWNED_BY_ABUT -> 0xff556677;
+                            case NONE -> 0;
+                        };
+                    }
                     if (color == 0) continue;
                     var p = camera.worldToScreen(projection.toCanvas(
                         new Vec2d(diff.cell().x() + 0.5, diff.cell().z() + 0.5)));
@@ -303,7 +320,9 @@ final class BridgeRuntime {
                  "abutment_overlap", "abutment_size", "abutment",
                  "approach_cut", "approach_step", "clearance", "abut_conflict", "approach",
                  "excavation_depth", "excavation_cavity", "excavation_protected",
-                 "excavation_support", "excavation_neighbor",
+                 "excavation_support", "excavation_neighbor", "excavation_foundation",
+                 "excavation_fluid", "excavation_gravity", "excavation_reach",
+                 "excavation_material",
                  "approach_target", "geometry_unavailable" -> e.getMessage();
             default -> "runtime_error";
         };

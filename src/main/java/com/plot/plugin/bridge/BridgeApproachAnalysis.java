@@ -185,10 +185,8 @@ final class BridgeApproachAnalysis {
             .append(startEnd.targetWalkY()).append('/')
             .append(endEnd.targetWalkY()).append('|')
             .append(netFill).append('/').append(netCut).append('|')
-            .append(spec.allowsExcavationAnalysis()).append('/')
-            .append(excav.safeBlocks()).append('/')
-            .append(excav.overDepthBlocks()).append('/')
-            .append(excav.unsafeBlocks()).toString()
+            .append(spec.allowsExcavationAnalysis()).append('|')
+            .append(BridgeApproachExcavation.digestFragment(excav)).toString()
             .getBytes(StandardCharsets.UTF_8)).toString();
         return new Result(stamp(d, worldKey, digest), foot, startEnd, endEnd,
             fillCols, cutCols, terrainFill, occupied, netFill, netCut, none, conflict, unsafe,
@@ -216,23 +214,36 @@ final class BridgeApproachAnalysis {
             if (topY < bounds.bottomY() || topY >= bounds.topExclusive())
                 throw new Problem("bounds", c);
             int bottom = Math.max(bounds.bottomY(), topY - MAX_DEPTH);
-            var found = EngineeringTerrainService.findEngineeringGroundY(topY, bottom, y -> {
-                budget.read(c);
-                Sample s = site.probe(c, y);
-                return switch (s.kind()) {
-                    case AIR -> false;
-                    case WATER_SOURCE, FLOWING_WATER -> throw new Problem("pier_water", c);
-                    case SUPPORT_GROUND -> {
-                        ground.put(c, new Ground(y, s.state()));
-                        evidence.append(c).append('@').append(y).append(':')
-                            .append(s.state() == null ? "" : s.state()).append(';');
-                        yield true;
-                    }
-                    case PROTECTED -> throw new Problem("pier_blocked", c);
-                    case UNAVAILABLE -> throw new Problem("chunk", c);
-                };
-            });
-            if (found.isEmpty()) throw new Problem("no_ground", c);
+            try {
+                var found = EngineeringTerrainService.findEngineeringGroundY(topY, bottom, y -> {
+                    budget.read(c);
+                    Sample s = site.probe(c, y);
+                    return switch (s.kind()) {
+                        case AIR -> false;
+                        case WATER_SOURCE, FLOWING_WATER -> throw new Problem("pier_water", c);
+                        case SUPPORT_GROUND -> {
+                            ground.put(c, new Ground(y, s.state()));
+                            evidence.append(c).append('@').append(y).append(':')
+                                .append(s.state() == null ? "" : s.state()).append(';');
+                            yield true;
+                        }
+                        case PROTECTED -> throw new Problem("pier_blocked", c);
+                        case UNAVAILABLE -> throw new Problem("chunk", c);
+                    };
+                });
+                if (found.isEmpty()) throw new Problem("no_ground", c);
+            } catch (Problem p) {
+                // Local refuse: material/water/protected on one column must not abort whole analyze
+                // when excavation analysis is on. Chunk / budget / bounds stay global.
+                String code = p.getMessage();
+                boolean local = spec.allowsExcavationAnalysis() && excavOut != null
+                    && ("pier_water".equals(code) || "pier_blocked".equals(code)
+                        || "no_ground".equals(code));
+                if (!local) throw p;
+                String reason = "pier_blocked".equals(code) ? "excavation_protected"
+                    : "pier_water".equals(code) ? "excavation_fluid" : code;
+                excavOut.add(BridgeApproachExcavation.localUnsafe(c, topY, deckWalkY, reason));
+            }
         }
 
         int targetWalkY = resolveTargetWalkY(d, spec, cells, ground, startSide);

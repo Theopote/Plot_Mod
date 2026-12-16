@@ -21,20 +21,32 @@ final class BridgeApproachExcavation {
         SAFE, OVER_DEPTH, UNSAFE, STRUCTURE_CONFLICT
     }
 
-    record ClearVoxel(int x, int y, int z, String state) {}
+    record ClearVoxel(int x, int y, int z, String state) {
+        String key() { return x + "," + y + "," + z; }
+    }
 
     /**
      * Immutable per-column excavation evidence.
      *
-     * @param clearKeys XYZ keys {@code x,y,z} for candidates in [W,G]
+     * @param surfaceBaseline   pave cell W−1 original state
+     * @param foundationBaseline support cell W−2 original state (null if world bottom)
      */
-    record ColumnEvidence(Cell cell, int groundY, int walkY, int surfaceY, int cutDepth,
-                          List<ClearVoxel> clears, List<String> clearKeys,
-                          String surfaceSupportState, Verdict verdict, String reason) {
+    record ColumnEvidence(Cell cell, int groundY, int walkY, int surfaceY, int foundationY, int cutDepth,
+                          List<ClearVoxel> clears,
+                          String surfaceBaseline, String foundationBaseline,
+                          Verdict verdict, String reason) {
         ColumnEvidence {
             clears = List.copyOf(clears);
-            clearKeys = List.copyOf(clearKeys);
         }
+
+        List<String> clearKeys() {
+            var keys = new ArrayList<String>(clears.size());
+            for (ClearVoxel v : clears) keys.add(v.key());
+            return keys;
+        }
+
+        /** Compat alias used by older tests. */
+        String surfaceSupportState() { return surfaceBaseline; }
     }
 
     record Summary(int demandBlocks, int safeBlocks, int overDepthBlocks, int unsafeBlocks,
@@ -45,21 +57,6 @@ final class BridgeApproachExcavation {
 
         static Summary none() {
             return new Summary(0, 0, 0, 0, 0, List.of());
-        }
-
-        static Summary merge(Summary a, Summary b) {
-            if (a == null || a.columns.isEmpty()) return b == null ? none() : b;
-            if (b == null || b.columns.isEmpty()) return a;
-            var cols = new ArrayList<ColumnEvidence>(a.columns.size() + b.columns.size());
-            cols.addAll(a.columns);
-            cols.addAll(b.columns);
-            return new Summary(
-                a.demandBlocks + b.demandBlocks,
-                a.safeBlocks + b.safeBlocks,
-                a.overDepthBlocks + b.overDepthBlocks,
-                a.unsafeBlocks + b.unsafeBlocks,
-                a.conflictColumns + b.conflictColumns,
-                cols);
         }
     }
 
@@ -79,54 +76,101 @@ final class BridgeApproachExcavation {
 
     static ColumnEvidence structureConflict(Cell c, int groundY, int walkY, String reason) {
         int depth = cutDepth(groundY, walkY);
-        return new ColumnEvidence(c, groundY, walkY, walkY - 1, depth,
-            List.of(), List.of(), null, Verdict.STRUCTURE_CONFLICT,
+        int surfaceY = walkY - 1;
+        return new ColumnEvidence(c, groundY, walkY, surfaceY, surfaceY - 1, depth,
+            List.of(), null, null, Verdict.STRUCTURE_CONFLICT,
             reason == null ? "structure" : reason);
     }
 
+    /** Local ground-scan refuse (protected / fluid / no engineering ground). */
+    static ColumnEvidence localUnsafe(Cell c, int groundY, int walkY, String reason) {
+        int depth = cutDepth(groundY, walkY);
+        int surfaceY = walkY - 1;
+        return new ColumnEvidence(c, groundY, walkY, surfaceY, surfaceY - 1, depth,
+            List.of(), null, null, Verdict.UNSAFE, reason == null ? "excavation_protected" : reason);
+    }
+
     /**
-     * Assess a CUT column. Probes every candidate in [W,G] and support at S.
-     * Uses shared {@link ProbeBudget}; never mutates the world.
+     * Assess a CUT column. Uses shared {@link ProbeBudget}; never mutates the world.
+     * Over-depth rejects without probing the clear interval.
      */
     static ColumnEvidence assessCut(Cell c, int groundY, int walkY, Land site, ProbeBudget budget) {
         int surfaceY = walkY - 1;
+        int foundationY = surfaceY - 1;
         int depth = cutDepth(groundY, walkY);
-        var ys = clearYs(groundY, walkY);
         if (depth > MAX_EXCAVATION_DEPTH) {
-            var clears = snapshotClears(c, ys, site, budget);
-            return new ColumnEvidence(c, groundY, walkY, surfaceY, depth,
-                clears.voxels(), clears.keys(), clears.surfaceState(),
-                Verdict.OVER_DEPTH, "excavation_depth");
+            return new ColumnEvidence(c, groundY, walkY, surfaceY, foundationY, depth,
+                List.of(), null, null, Verdict.OVER_DEPTH, "excavation_depth");
         }
+        var ys = clearYs(groundY, walkY);
         var clears = snapshotClears(c, ys, site, budget);
         if (clears.failReason() != null) {
-            return new ColumnEvidence(c, groundY, walkY, surfaceY, depth,
-                clears.voxels(), clears.keys(), clears.surfaceState(),
-                Verdict.UNSAFE, clears.failReason());
+            return new ColumnEvidence(c, groundY, walkY, surfaceY, foundationY, depth,
+                clears.voxels(), null, null, Verdict.UNSAFE, clears.failReason());
         }
-        // Pave surface support: S must remain continuous engineering ground.
+
+        // Reachability for every clear XYZ.
+        for (ClearVoxel v : clears.voxels()) {
+            try {
+                site.checkReachable(v.x(), v.z(), v.y());
+            } catch (RuntimeException e) {
+                return new ColumnEvidence(c, groundY, walkY, surfaceY, foundationY, depth,
+                    clears.voxels(), null, null, Verdict.UNSAFE, "excavation_reach");
+            }
+        }
+
+        // Surface baseline W−1 (pave).
         if (budget != null) budget.read(c);
-        Sample under = site.probe(c, surfaceY);
-        if (under.kind() == Kind.UNAVAILABLE)
-            return new ColumnEvidence(c, groundY, walkY, surfaceY, depth,
-                clears.voxels(), clears.keys(), null, Verdict.UNSAFE, "chunk");
-        if (under.kind() != Kind.SUPPORT_GROUND)
-            return new ColumnEvidence(c, groundY, walkY, surfaceY, depth,
-                clears.voxels(), clears.keys(), under.state(),
-                Verdict.UNSAFE, "excavation_support");
-        if (neighborRisk(c, ys, site, budget))
-            return new ColumnEvidence(c, groundY, walkY, surfaceY, depth,
-                clears.voxels(), clears.keys(), under.state(),
-                Verdict.UNSAFE, "excavation_neighbor");
-        return new ColumnEvidence(c, groundY, walkY, surfaceY, depth,
-            clears.voxels(), clears.keys(), under.state(), Verdict.SAFE, null);
+        Sample surface;
+        try {
+            site.checkReachable(c.x(), c.z(), surfaceY);
+            surface = site.probe(c, surfaceY);
+        } catch (RuntimeException e) {
+            return new ColumnEvidence(c, groundY, walkY, surfaceY, foundationY, depth,
+                clears.voxels(), null, null, Verdict.UNSAFE, "excavation_reach");
+        }
+        if (surface.kind() == Kind.UNAVAILABLE)
+            return new ColumnEvidence(c, groundY, walkY, surfaceY, foundationY, depth,
+                clears.voxels(), null, null, Verdict.UNSAFE, "chunk");
+        if (!excavationClearable(site, c, surfaceY, surface))
+            return new ColumnEvidence(c, groundY, walkY, surfaceY, foundationY, depth,
+                clears.voxels(), surface.state(), null, Verdict.UNSAFE, "excavation_support");
+
+        // Foundation W−2 — continuous support under pave (respect world bottom via UNAVAILABLE).
+        if (budget != null) budget.read(c);
+        Sample foundation;
+        try {
+            site.checkReachable(c.x(), c.z(), foundationY);
+            foundation = site.probe(c, foundationY);
+        } catch (RuntimeException e) {
+            return new ColumnEvidence(c, groundY, walkY, surfaceY, foundationY, depth,
+                clears.voxels(), surface.state(), null, Verdict.UNSAFE, "excavation_reach");
+        }
+        if (foundation.kind() == Kind.UNAVAILABLE)
+            return new ColumnEvidence(c, groundY, walkY, surfaceY, foundationY, depth,
+                clears.voxels(), surface.state(), null, Verdict.UNSAFE, "chunk");
+        if (foundation.kind() == Kind.AIR
+            || foundation.kind() == Kind.WATER_SOURCE
+            || foundation.kind() == Kind.FLOWING_WATER
+            || !excavationClearable(site, c, foundationY, foundation))
+            return new ColumnEvidence(c, groundY, walkY, surfaceY, foundationY, depth,
+                clears.voxels(), surface.state(), foundation.state(),
+                Verdict.UNSAFE, "excavation_foundation");
+
+        String neighborReason = neighborRisk(c, groundY, ys, site, budget);
+        if (neighborReason != null)
+            return new ColumnEvidence(c, groundY, walkY, surfaceY, foundationY, depth,
+                clears.voxels(), surface.state(), foundation.state(),
+                Verdict.UNSAFE, neighborReason);
+
+        return new ColumnEvidence(c, groundY, walkY, surfaceY, foundationY, depth,
+            clears.voxels(), surface.state(), foundation.state(), Verdict.SAFE, null);
     }
 
-    private record Snap(List<ClearVoxel> voxels, List<String> keys, String surfaceState, String failReason) {}
+    private record Snap(List<ClearVoxel> voxels, String failReason) {}
 
     private static Snap snapshotClears(Cell c, List<Integer> ys, Land site, ProbeBudget budget) {
         var voxels = new ArrayList<ClearVoxel>(ys.size());
-        var keys = new ArrayList<String>(ys.size());
         String fail = null;
         for (int y : ys) {
             if (budget != null) budget.read(c);
@@ -135,44 +179,115 @@ final class BridgeApproachExcavation {
                 fail = "chunk";
                 break;
             }
-            if (s.kind() == Kind.WATER_SOURCE || s.kind() == Kind.FLOWING_WATER) {
-                fail = "pier_water";
+            if (s.kind() == Kind.WATER_SOURCE || s.kind() == Kind.FLOWING_WATER
+                || fluidishId(s.state()) || lavaId(s.state())) {
+                fail = "excavation_fluid";
                 break;
             }
             if (s.kind() == Kind.AIR) {
                 fail = "excavation_cavity";
                 break;
             }
-            if (s.kind() != Kind.SUPPORT_GROUND) {
-                fail = "excavation_protected";
+            if (!excavationClearable(site, c, y, s)) {
+                fail = s.kind() == Kind.PROTECTED ? "excavation_protected" : "excavation_material";
                 break;
             }
             String state = s.state() == null ? "" : s.state();
             voxels.add(new ClearVoxel(c.x(), y, c.z(), state));
-            keys.add(c.x() + "," + y + "," + c.z());
         }
-        return new Snap(voxels, keys, null, fail);
+        return new Snap(voxels, fail);
     }
 
-    private static boolean neighborRisk(Cell c, List<Integer> ys, Land site, ProbeBudget budget) {
+    /** Sample-level clearable (Land / tests). BridgeSite uses BlockState path when available. */
+    static boolean excavationClearable(Land site, Cell c, int y, Sample s) {
+        if (s == null || s.kind() == Kind.UNAVAILABLE) return false;
+        if (site instanceof BridgeSite bridge)
+            return bridge.excavationClearableAt(c.x(), y, c.z());
+        if (s.kind() != Kind.SUPPORT_GROUND) return false;
+        return !exactGravityId(s.state()) && !fluidishId(s.state());
+    }
+
+    /**
+     * Neighbor / edge gravity-fluid risk. Returns reason code or null if clear.
+     */
+    static String neighborRisk(Cell c, int groundY, List<Integer> ys, Land site, ProbeBudget budget) {
         int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
         for (int y : ys) {
             for (int[] d : dirs) {
                 Cell n = new Cell(c.x() + d[0], c.z() + d[1]);
-                if (budget != null) budget.read(n);
-                Sample s = site.probe(n, y);
-                if (s.kind() == Kind.WATER_SOURCE || s.kind() == Kind.FLOWING_WATER) return true;
-                if (gravityMaterial(s.state())) return true;
+                String reason = probeNeighborHazard(n, y, site, budget);
+                if (reason != null) return reason;
             }
         }
-        return false;
+        // Above clear stack (G+1) — gravity / fluid that would enter the cut.
+        String above = probeNeighborHazard(c, groundY + 1, site, budget);
+        if (above != null) return above;
+
+        // Adjacent columns at G+1 / top of clear — edge gravity losing lateral support.
+        int topClear = ys.isEmpty() ? groundY : ys.get(ys.size() - 1);
+        for (int[] d : dirs) {
+            Cell n = new Cell(c.x() + d[0], c.z() + d[1]);
+            String edge = probeNeighborHazard(n, groundY + 1, site, budget);
+            if (edge != null) return edge;
+            edge = probeNeighborHazard(n, topClear + 1, site, budget);
+            if (edge != null) return edge;
+        }
+        return null;
     }
 
-    static boolean gravityMaterial(String state) {
+    private static String probeNeighborHazard(Cell n, int y, Land site, ProbeBudget budget) {
+        if (budget != null) budget.read(n);
+        Sample s = site.probe(n, y);
+        if (s.kind() == Kind.UNAVAILABLE) return "chunk";
+        return neighborHazardReason(site, n, y, s);
+    }
+
+    static String neighborHazardReason(Land site, Cell c, int y, Sample s) {
+        if (site instanceof BridgeSite bridge) {
+            String r = bridge.excavationNeighborHazardAt(c.x(), y, c.z());
+            if (r != null) return r;
+        }
+        if (s.kind() == Kind.WATER_SOURCE || s.kind() == Kind.FLOWING_WATER) return "excavation_fluid";
+        if (s.kind() == Kind.PROTECTED && (fluidishId(s.state()) || lavaId(s.state())))
+            return "excavation_fluid";
+        if (exactGravityId(s.state())) return "excavation_gravity";
+        return null;
+    }
+
+    /** Exact gravity block ids — never match sandstone via contains("sand"). */
+    static boolean exactGravityId(String state) {
+        String id = blockId(state);
+        if (id.isEmpty()) return false;
+        return id.equals("sand") || id.equals("red_sand") || id.equals("gravel")
+            || id.endsWith("_concrete_powder")
+            || id.equals("anvil") || id.equals("chipped_anvil") || id.equals("damaged_anvil");
+    }
+
+    static boolean lavaId(String state) {
+        String id = blockId(state);
+        return id.equals("lava") || id.contains("lava");
+    }
+
+    static boolean fluidishId(String state) {
         if (state == null || state.isBlank()) return false;
         String s = state.toLowerCase(Locale.ROOT);
-        return s.contains("sand") || s.contains("gravel") || s.contains("concrete_powder")
-            || s.contains("anvil");
+        return s.contains("waterlogged=true") || s.contains("lava")
+            || s.contains("water[") || s.endsWith(":water");
+    }
+
+    private static String blockId(String state) {
+        if (state == null || state.isBlank()) return "";
+        String s = state.toLowerCase(Locale.ROOT);
+        int colon = s.indexOf(':');
+        if (colon >= 0) s = s.substring(colon + 1);
+        int bracket = s.indexOf('[');
+        if (bracket >= 0) s = s.substring(0, bracket);
+        return s;
+    }
+
+    /** @deprecated use {@link #exactGravityId(String)} */
+    static boolean gravityMaterial(String state) {
+        return exactGravityId(state);
     }
 
     static Summary summarize(List<ColumnEvidence> columns) {
@@ -187,5 +302,25 @@ final class BridgeApproachExcavation {
             }
         }
         return new Summary(demand, safe, over, unsafe, conflict, columns);
+    }
+
+    /** Stable digest fragment for stamp (ordered clears + baselines + verdict). */
+    static String digestFragment(Summary summary) {
+        if (summary == null || summary.columns().isEmpty()) return "excav0";
+        var cols = new ArrayList<>(summary.columns());
+        cols.sort(Comparator
+            .comparingInt((ColumnEvidence e) -> e.cell().x())
+            .thenComparingInt(e -> e.cell().z()));
+        StringBuilder sb = new StringBuilder();
+        for (ColumnEvidence e : cols) {
+            sb.append(e.cell().x()).append(',').append(e.cell().z()).append(':')
+                .append(e.verdict()).append('/').append(e.reason() == null ? "-" : e.reason())
+                .append('|').append(e.surfaceBaseline() == null ? "-" : e.surfaceBaseline())
+                .append('|').append(e.foundationBaseline() == null ? "-" : e.foundationBaseline());
+            for (ClearVoxel v : e.clears())
+                sb.append('#').append(v.key()).append('=').append(v.state());
+            sb.append(';');
+        }
+        return sb.toString();
     }
 }

@@ -18,11 +18,13 @@ import imgui.type.ImBoolean;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import com.plot.plugin.bridge.BridgeSupports.Cell;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Supplier;
 
 /** One input buffer per selection. Only explicit commits change the project. */
@@ -721,6 +723,9 @@ public final class BridgePanel {
         }
         int n = Math.max(1, Math.round(apLen));
         int[] walks = BridgeApproachAnalysis.stationWalkYs(deckWalk, targetWalk, n);
+        // Pre-aggregate excavation verdict by station for this end only (no cross-end pollution).
+        Map<Integer, BridgeApproachExcavation.Verdict> excavByStation = live
+            ? excavationVerdictByStation(analysis, start, d, ap.length()) : Map.of();
         for (int i = 0; i < n; i++) {
             float t0 = (float) i / n, t1 = (float) (i + 1) / n;
             float x0 = start ? outer1 - apW * t1 : outer0 + apW * t0;
@@ -734,11 +739,13 @@ public final class BridgePanel {
                 float gTop = elevY.screen(gWalk);
                 if (gTop < bodyTop) gTop = bodyTop;
                 if (gTop > bodyBot - 1) gTop = bodyBot - 1;
-                if (gTop > top) {
-                    int cutColor = excavationStationColor(analysis, start, i, d, ap.length(), 0xff3e5a6b);
-                    draw.addRectFilled(x0, top, x1, gTop, cutColor);
-                } else if (gTop < top)
-                    draw.addRectFilled(x0, gTop, x1, top, 0xff3a8cff);
+                // Screen Y grows downward: gTop > top → fill (ground below walk); gTop < top → cut.
+                if (gTop > top)
+                    draw.addRectFilled(x0, top, x1, gTop, 0xff3a8cff); // fill blue
+                else if (gTop < top) {
+                    int cutColor = elevCutColor(excavByStation.get(i), 0xff3e5a6b);
+                    draw.addRectFilled(x0, gTop, x1, top, cutColor);
+                }
             }
             draw.addRectFilled(x0, top, x1, Math.min(bodyBot, top + 3), live ? 0xff8a8a70 : 0xff707060);
         }
@@ -766,18 +773,30 @@ public final class BridgePanel {
         return t == null || t.isBlank() || t.equals("plugin.bridge." + key) ? key : t;
     }
 
-    /** Elevation cut fill color by excavation verdict for this station (fallback = legacy cut). */
-    private static int excavationStationColor(BridgeApproachAnalysis.Result analysis, boolean start,
-                                              int station, Design d, int length, int fallback) {
+    /**
+     * Worst excavation verdict per station for one approach end.
+     * Filters columns to that end's cells before stationIndex (no cross-end pollution).
+     */
+    static Map<Integer, BridgeApproachExcavation.Verdict> excavationVerdictByStation(
+            BridgeApproachAnalysis.Result analysis, boolean start, Design d, int length) {
+        var out = new HashMap<Integer, BridgeApproachExcavation.Verdict>();
         if (analysis == null || analysis.excavation() == null || analysis.excavation().columns().isEmpty())
-            return fallback;
-        BridgeApproachExcavation.Verdict worst = null;
+            return out;
+        var end = start ? analysis.start() : analysis.end();
+        if (end == null || end.cells().isEmpty()) return out;
+        Set<Cell> endCells = end.cells();
         for (var col : analysis.excavation().columns()) {
+            if (!endCells.contains(col.cell())) continue;
             int st = BridgeApproachAnalysis.stationIndex(col.cell(), d, start, length);
-            if (st != station) continue;
             var v = col.verdict();
-            if (worst == null || verdictRank(v) > verdictRank(worst)) worst = v;
+            var prev = out.get(st);
+            if (prev == null || verdictRank(v) > verdictRank(prev)) out.put(st, v);
         }
+        return out;
+    }
+
+    /** Cut band color from excavation verdict (fallback = legacy muted cut). */
+    static int elevCutColor(BridgeApproachExcavation.Verdict worst, int fallback) {
         if (worst == null) return fallback;
         return switch (worst) {
             case SAFE -> 0xff3e5a6b;
@@ -785,6 +804,13 @@ public final class BridgePanel {
             case UNSAFE -> 0xff2a4cff;
             case STRUCTURE_CONFLICT -> 0xff4a2a8a;
         };
+    }
+
+    /** Screen-space band kind: fill when gTop &gt; top, cut when gTop &lt; top. */
+    static int elevBandKind(float gTop, float top) {
+        if (gTop > top) return 1; // fill
+        if (gTop < top) return -1; // cut
+        return 0;
     }
 
     private static int verdictRank(BridgeApproachExcavation.Verdict v) {
@@ -1067,12 +1093,14 @@ public final class BridgePanel {
                         ImGui.textWrapped(tr("approach_cut_blocks_construct"));
                     var excav = analysis.excavation();
                     if (excav != null && !excav.columns().isEmpty()) {
-                        ImGui.textWrapped(String.format(Locale.ROOT, "%s %d   %s %d   %s %d   %s %d   %s %d",
+                        ImGui.textWrapped(String.format(Locale.ROOT, "%s %d   %s %d   %s %d   %s %d   %s %d %s",
                             tr("approach_excav_demand"), excav.demandBlocks(),
                             tr("approach_excav_safe"), excav.safeBlocks(),
                             tr("approach_excav_over"), excav.overDepthBlocks(),
                             tr("approach_excav_unsafe"), excav.unsafeBlocks(),
-                            tr("approach_excav_conflict"), excav.conflictColumns()));
+                            tr("approach_excav_conflict"), excav.conflictColumns(),
+                            tr("approach_excav_conflict_cols")));
+                        ImGui.textWrapped(tr("approach_excav_legend"));
                         ImGui.textWrapped(tr("approach_excav_analysis_only"));
                         excav.columns().stream()
                             .filter(col -> col.verdict() != BridgeApproachExcavation.Verdict.SAFE)
