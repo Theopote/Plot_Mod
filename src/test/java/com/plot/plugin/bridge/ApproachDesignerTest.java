@@ -31,4 +31,10 @@ final class ApproachDesignerTest {
     @Test void h474_wingStepJoin() { ApproachChecks.h474_wingStepJoin(); }
     @Test void h475_elevationConsistency() { ApproachChecks.h475_elevationConsistency(); }
     @Test void h476_noGhostWorldSwitch() { ApproachChecks.h476_noGhostWorldSwitch(); }
+    @Test void h477_netFillGolden() { ApproachChecks.h477_netFillGolden(); }
+    @Test void h478_zeroDeltaBlock() { ApproachChecks.h478_zeroDeltaBlock(); }
+    @Test void h479_sharedVoxelOwnership() { ApproachChecks.h479_sharedVoxelOwnership(); }
+    @Test void h480_worldBoundsIdentity() { ApproachChecks.h480_worldBoundsIdentity(); }
+    @Test void h481_plannerRefuse() { ApproachChecks.h481_plannerRefuse(); }
+    @Test void h482_risingY() { ApproachChecks.h482_risingY(); }
 }

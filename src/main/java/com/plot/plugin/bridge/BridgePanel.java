@@ -233,7 +233,7 @@ public final class BridgePanel {
                 ImGui.endTabBar();
             }
         } finally {
-            if (dirty) runtime.invalidate();
+            // Do not clear geometry/analysis/Ghost every dirty frame — only on explicit discard/apply.
             ImGui.popID();
         }
     }
@@ -414,6 +414,11 @@ public final class BridgePanel {
             tr("approach_slope"), end.slope(), end.slope() * 100,
             end.steep() ? " (" + tr("approach_steep") + ")" : "",
             tr("approach_ground"), end.groundMin(), end.groundMax()));
+        if (end.structureOccupied() > 0 || end.terrainFillBlocks() != end.netFillBlocks())
+            ImGui.textWrapped(String.format(Locale.ROOT, "  %s %d − %s %d → %s %d",
+                tr("approach_terrain_fill"), end.terrainFillBlocks(),
+                tr("approach_structure"), end.structureOccupied(),
+                tr("approach_fill"), end.netFillBlocks()));
     }
 
     private void approachControls() {
@@ -618,8 +623,8 @@ public final class BridgePanel {
     }
 
     /**
-     * Approach pad from deck end (shared origin with abut extension). When analysis is current,
-     * draws discrete target walk profile; otherwise a theory-only ramp hint.
+     * Approach from deck end. Unified worldY→screenY (rising and descending).
+     * Live analysis draws ground walk + target surface; unsampled MANUAL shows theory only.
      */
     private void drawElevationApproach(imgui.ImDrawList draw, float panelX, float panelY,
                                        ElevationLayout layout, Design d, boolean start) {
@@ -627,32 +632,58 @@ public final class BridgePanel {
         if (apLen <= 0) return;
         float apW = apLen * layout.scale();
         float bodyTop = panelY + 6, bodyBot = panelY + 6 + ELEV_SPAN_PX;
-        // From deck end — not from abut extension tip.
         float deckEdge = start ? panelX + layout.deck0() : panelX + layout.deck1();
         float outer0 = start ? deckEdge - apW : deckEdge;
         float outer1 = start ? deckEdge : deckEdge + apW;
 
         var analysis = runtime.approachAnalysis();
         boolean live = analysis != null && analysis.ok() && runtime.approachAnalysisCurrent(d);
+        var ap = d.section().approach();
+        boolean manual = ap != null && ap.targetMode() == ApproachTargetMode.MANUAL;
         int deckWalk = (int) Math.floor(d.elevation());
         int targetWalk = deckWalk;
+        int groundMin = deckWalk, groundMax = deckWalk;
         if (live) {
             var end = start ? analysis.start() : analysis.end();
-            if (end != null && !end.cells().isEmpty()) targetWalk = end.targetWalkY();
-            else return;
+            if (end == null || end.cells().isEmpty()) return;
+            targetWalk = end.targetWalkY();
+            groundMin = end.groundMin() + 1;
+            groundMax = end.groundMax() + 1;
+        } else if (manual && ap.targetElevation() != null) {
+            targetWalk = (int) Math.round(ap.targetElevation());
+        } else {
+            // AUTO without sample — theory flat at deck; do not invent terrain.
+            draw.addRectFilled(outer0, bodyTop + ELEV_SPAN_PX * 0.35f, outer1, bodyBot, 0xff555550);
+            return;
         }
         int n = Math.max(1, Math.round(apLen));
         int[] walks = BridgeApproachAnalysis.stationWalkYs(deckWalk, targetWalk, n);
-        float yScale = ELEV_SPAN_PX / REF_ABUT_HEIGHT;
+        int yMin = Math.min(deckWalk, Math.min(targetWalk, groundMin));
+        int yMax = Math.max(deckWalk, Math.max(targetWalk, groundMax));
+        int span = Math.max(1, yMax - yMin);
+        float yScale = ELEV_SPAN_PX / Math.max(REF_ABUT_HEIGHT, span);
+        // refWalk = yMax maps near bodyTop; lower walks go toward bodyBot.
+        int refWalk = yMax;
         for (int i = 0; i < n; i++) {
             float t0 = (float) i / n, t1 = (float) (i + 1) / n;
             float x0 = start ? outer1 - apW * t1 : outer0 + apW * t0;
             float x1 = start ? outer1 - apW * t0 : outer0 + apW * t1;
             int walk = walks[Math.min(i, walks.length - 1)];
-            float top = bodyTop + Math.max(0, (deckWalk - walk) * yScale);
+            float top = BridgeApproachAnalysis.screenY(walk, refWalk, bodyTop, yScale);
+            if (top < bodyTop) top = bodyTop;
             if (top > bodyBot - 1) top = bodyBot - 1;
-            int color = live ? 0xff8a8a70 : 0xff707060;
-            draw.addRectFilled(x0, top, x1, bodyBot, color);
+            if (live) {
+                // Approximate ground walk for fill/cut wedge (use end band mid).
+                float gTop = BridgeApproachAnalysis.screenY(
+                    (groundMin + groundMax) / 2, refWalk, bodyTop, yScale);
+                if (gTop < bodyTop) gTop = bodyTop;
+                if (gTop > bodyBot - 1) gTop = bodyBot - 1;
+                if (gTop > top)
+                    draw.addRectFilled(x0, top, x1, gTop, 0xff3e5a6b); // fill (muted brown)
+                else if (gTop < top)
+                    draw.addRectFilled(x0, gTop, x1, top, 0xff3a8cff); // cut
+            }
+            draw.addRectFilled(x0, top, x1, Math.min(bodyBot, top + 3), live ? 0xff8a8a70 : 0xff707060);
         }
     }
 
@@ -898,7 +929,10 @@ public final class BridgePanel {
                 ImGui.textWrapped(tr("approach_expired"));
             } else if (analysis != null) {
                 if (!analysis.ok()) {
-                    ImGui.textWrapped(tr(analysis.issue() == null ? "approach_fail" : analysis.issue()));
+                    String code = analysis.issue() == null ? "approach_fail" : analysis.issue();
+                    var cell = analysis.problemCell();
+                    ImGui.textWrapped(tr(code) + (cell == null ? ""
+                        : "  XZ (" + cell.x() + ", " + cell.z() + ")"));
                 } else {
                     showEndAnalysis("START", analysis.start());
                     showEndAnalysis("END", analysis.end());
@@ -909,6 +943,10 @@ public final class BridgePanel {
                         tr("approach_cut"), analysis.cutBlocks(),
                         tr("approach_cut_cols"), analysis.cutColumns(),
                         tr("approach_conflict"), analysis.abutConflict()));
+                    if (analysis.structureOccupied() > 0)
+                        ImGui.textWrapped(String.format(Locale.ROOT, "%s %d → %s %d",
+                            tr("approach_terrain_fill"), analysis.terrainFillBlocks(),
+                            tr("approach_structure"), analysis.structureOccupied()));
                     ImGui.textWrapped(tr("approach_estimate_hint"));
                     ImGui.textWrapped(tr("approach_no_construct"));
                 }

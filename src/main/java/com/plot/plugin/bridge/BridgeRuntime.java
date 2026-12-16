@@ -12,6 +12,7 @@ import net.minecraft.util.math.BlockPos;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -80,30 +81,68 @@ final class BridgeRuntime {
         approachGeometryKey = null;
     }
 
-    String approachWorldKey() {
+    /** Valid identity or null — never projection-only success. */
+    String approachWorldKeyOrNull() {
         try {
-            return site.approachWorldIdentity();
+            String key = site.approachWorldIdentity();
+            return key == null || key.isBlank() ? null : key;
         } catch (RuntimeException e) {
-            try {
-                return "proj|" + site.projection();
-            } catch (RuntimeException e2) {
-                return "";
-            }
+            return null;
         }
     }
 
-    /** Explicit Generate action — never runs during slider drag. Abutment from current prepare. */
+    String approachWorldKey() {
+        String key = approachWorldKeyOrNull();
+        return key == null ? "" : key;
+    }
+
+    /**
+     * Explicit Generate action. Abutment from current prepare; enabled abut + prepare failure
+     * → analysis unavailable (no silent empty Footprint).
+     */
     BridgeApproachAnalysis.Result analyzeApproach(Design d) {
         approachAnalysis = null;
         if (d == null || !BridgeApproach.active(d)) return null;
+        String worldKey = approachWorldKeyOrNull();
+        if (worldKey == null) {
+            approachAnalysis = BridgeApproachAnalysis.analyze(d, site, "invalid", null,
+                BridgeApproachAnalysis.WorldBounds.DEFAULT, Set.of());
+            return approachAnalysis;
+        }
+        BridgeApproachAnalysis.WorldBounds bounds;
+        try {
+            bounds = site.worldBounds();
+        } catch (RuntimeException e) {
+            approachAnalysis = BridgeApproachAnalysis.analyze(d, site, "invalid", null,
+                BridgeApproachAnalysis.WorldBounds.DEFAULT, Set.of());
+            return approachAnalysis;
+        }
         BridgeAbutments.Footprint abutFoot = null;
+        Set<BridgeSupports.Cell> deck = Set.of();
+        boolean abutOn = BridgeAbutments.active(d);
         try {
             var layout = BridgePlanner.prepare(d);
             abutFoot = layout.abutments();
-        } catch (RuntimeException ignored) {
-            // No abutment / incomplete geometry — analyze without abut join.
+            deck = BridgePlanner.deckCells(layout);
+        } catch (RuntimeException e) {
+            if (abutOn) {
+                approachAnalysis = BridgeApproachAnalysis.analyze(d, site, worldKey, null, bounds, Set.of());
+                // Force unavailable: wrap by replacing with fail via empty + issue
+                approachAnalysis = new BridgeApproachAnalysis.Result(
+                    BridgeApproachAnalysis.stamp(d, worldKey, ""),
+                    BridgeApproach.Footprint.empty(),
+                    BridgeApproachAnalysis.EndAnalysis.empty(),
+                    BridgeApproachAnalysis.EndAnalysis.empty(),
+                    0, 0, 0, 0, 0, 0, 0, 0, 0, List.of(), Map.of(),
+                    "geometry_unavailable", null);
+                return approachAnalysis;
+            }
+            // No abutment — empty Footprint is legitimate; still need deck if possible.
+            try {
+                deck = BridgePlanner.deckCells(BridgePlanner.prepare(d));
+            } catch (RuntimeException ignored) {}
         }
-        approachAnalysis = BridgeApproachAnalysis.analyze(d, site, approachWorldKey(), abutFoot);
+        approachAnalysis = BridgeApproachAnalysis.analyze(d, site, worldKey, abutFoot, bounds, deck);
         return approachAnalysis;
     }
 
@@ -232,6 +271,7 @@ final class BridgeRuntime {
                         case CUT -> 0xff3a8cff;
                         case ABUT_CONFLICT -> 0xff2a2add;
                         case UNSAFE -> 0xff2222aa;
+                        case OWNED_BY_DECK, OWNED_BY_ABUT -> 0xff556677;
                         case NONE -> 0;
                     };
                     if (color == 0) continue;

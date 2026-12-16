@@ -13,49 +13,64 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 /**
- * Read-only approach terrain analysis (Phase 1.3A.3.1 closure). Never writes AIR or construct
- * plan cells. Walk contract: groundWalkY = groundBlockY + 1; delta = targetWalkY - groundWalkY.
+ * Read-only approach terrain analysis (admission gate). Walk contract:
+ * groundWalkY = groundBlockY + 1; delta = targetWalkY - groundWalkY.
+ * Net fill deducts planned abutment occupancy. Never writes the world.
  */
 final class BridgeApproachAnalysis {
     static final int MAX_DEPTH = BridgeSupports.MAX_DEPTH;
-    /** Soft slope warn threshold (rise/run); does not auto-extend length. */
     static final double STEEP_SLOPE = 0.5;
+    /** Conservative traffic headroom above walk Y (blocks). */
+    static final int CLEARANCE = 1;
 
     private BridgeApproachAnalysis() {}
 
-    enum CellClass { NONE, FILL, CUT, ABUT_CONFLICT, UNSAFE }
-
-    /**
-     * @param groundBlockY top solid ground block Y
-     * @param targetWalkY walking elevation for this column
-     * @param delta targetWalkY - (groundBlockY + 1); &gt;0 fill, &lt;0 cut
-     */
-    record CellDiff(Cell cell, CellClass kind, int groundBlockY, int targetWalkY, int delta) {}
-
-    record EndAnalysis(int targetWalkY, double slope, boolean steep,
-                       int groundMin, int groundMax,
-                       int fillColumns, int cutColumns, int fillBlocks, int cutBlocks,
-                       int noneColumns, int abutConflict, int unsafe,
-                       List<CellDiff> diffs, Set<Cell> cells) {
-        static EndAnalysis empty() {
-            return new EndAnalysis(0, 0, false, 0, 0, 0, 0, 0, 0, 0, 0, 0, List.of(), Set.of());
-        }
+    enum CellClass {
+        NONE, FILL, CUT, ABUT_CONFLICT, UNSAFE, OWNED_BY_DECK, OWNED_BY_ABUT
     }
 
     /**
-     * Stamp: project/bridge/revision + world session/dimension/instance + projection + approach + digest.
+     * @param terrainFill max(0, W-(G+1)) raw terrain fill count
+     * @param structureOccupied abut blocks already in fill span
+     * @param netFill max(0, terrainFill - structureOccupied)
      */
+    record CellDiff(Cell cell, CellClass kind, int groundBlockY, int targetWalkY, int delta,
+                    int terrainFill, int structureOccupied, int netFill) {
+        CellDiff(Cell cell, CellClass kind, int groundBlockY, int targetWalkY, int delta) {
+            this(cell, kind, groundBlockY, targetWalkY, delta, Math.max(0, delta), 0, Math.max(0, delta));
+        }
+    }
+
+    record EndAnalysis(int targetWalkY, double slope, boolean steep,
+                       int groundMin, int groundMax,
+                       int fillColumns, int cutColumns,
+                       int terrainFillBlocks, int structureOccupied, int netFillBlocks, int netCutBlocks,
+                       int noneColumns, int abutConflict, int unsafe, int ownedByDeck,
+                       List<CellDiff> diffs, Set<Cell> cells) {
+        /** Primary UI metric: net new approach blocks. */
+        int fillBlocks() { return netFillBlocks; }
+        int cutBlocks() { return netCutBlocks; }
+
+        static EndAnalysis empty() {
+            return new EndAnalysis(0, 0, false, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, List.of(), Set.of());
+        }
+    }
+
     record Stamp(UUID bridgeId, long revision, Alignment alignment, ApproachSpec approach,
                  String worldKey, String digest) {}
 
     record Result(Stamp stamp, BridgeApproach.Footprint footprint,
                   EndAnalysis start, EndAnalysis end,
-                  int fillColumns, int cutColumns, int fillBlocks, int cutBlocks,
+                  int fillColumns, int cutColumns,
+                  int terrainFillBlocks, int structureOccupied, int netFillBlocks, int netCutBlocks,
                   int noneColumns, int abutConflict, int unsafe,
-                  List<CellDiff> diffs, Map<Cell, Ground> ground, String issue) {
+                  List<CellDiff> diffs, Map<Cell, Ground> ground, String issue, Cell problemCell) {
         boolean ok() { return issue == null; }
 
-        /** Prefer start target when present, else end (compat for single-end callers). */
+        /** UI primary: net fill. */
+        int fillBlocks() { return netFillBlocks; }
+        int cutBlocks() { return netCutBlocks; }
+
         int targetWalkY() {
             if (start != null && !start.cells().isEmpty()) return start.targetWalkY();
             if (end != null && !end.cells().isEmpty()) return end.targetWalkY();
@@ -75,18 +90,45 @@ final class BridgeApproachAnalysis {
         }
     }
 
-    /** World height bounds for MANUAL target validation (Minecraft-like defaults for tests). */
     record WorldBounds(int bottomY, int height) {
-        static WorldBounds DEFAULT = new WorldBounds(-64, 384);
+        static final WorldBounds DEFAULT = new WorldBounds(-64, 384);
         int topExclusive() { return bottomY + height; }
     }
 
+    /** Pure column accounting used by tests and analyzeEnd. */
+    static int terrainFill(int groundBlockY, int targetWalkY) {
+        return Math.max(0, targetWalkY - (groundBlockY + 1));
+    }
+
+    static int abutOccupiedInFill(int groundBlockY, int abutTopExclusive, int targetWalkY) {
+        // Abut body open interval (G, T): blocks G+1 .. T-1
+        int lo = groundBlockY + 1;
+        int hi = Math.min(targetWalkY, abutTopExclusive);
+        return Math.max(0, hi - lo);
+    }
+
+    static int netFill(int groundBlockY, Integer abutTopExclusive, int targetWalkY) {
+        int terrain = terrainFill(groundBlockY, targetWalkY);
+        if (abutTopExclusive == null) return terrain;
+        return Math.max(0, terrain - abutOccupiedInFill(groundBlockY, abutTopExclusive, targetWalkY));
+    }
+
     static Result analyze(Design d, Land site, String worldKey, Footprint abutFoot) {
-        return analyze(d, site, worldKey, abutFoot, WorldBounds.DEFAULT);
+        return analyze(d, site, worldKey, abutFoot, WorldBounds.DEFAULT, Set.of());
     }
 
     static Result analyze(Design d, Land site, String worldKey, Footprint abutFoot, WorldBounds bounds) {
+        return analyze(d, site, worldKey, abutFoot, bounds, Set.of());
+    }
+
+    /**
+     * @param deckCells XZ columns owned by deck/girder formal geometry (shared-end priority).
+     */
+    static Result analyze(Design d, Land site, String worldKey, Footprint abutFoot,
+                          WorldBounds bounds, Set<Cell> deckCells) {
         Objects.requireNonNull(site, "site");
+        if (worldKey == null || worldKey.isBlank() || worldKey.startsWith("proj|") || worldKey.equals("invalid"))
+            return empty(d, worldKey == null ? "" : worldKey, "world");
         if (!BridgeApproach.active(d)) {
             return empty(d, worldKey, "approach_off");
         }
@@ -100,23 +142,26 @@ final class BridgeApproachAnalysis {
         try {
             validateManualTarget(spec, bounds);
         } catch (IllegalArgumentException e) {
-            return fail(d, worldKey, foot, e.getMessage());
+            return fail(d, worldKey, foot, e.getMessage(), null);
         }
 
         int deckWalkY = (int) Math.floor(d.elevation());
         var budget = new ProbeBudget();
         var ground = new LinkedHashMap<Cell, Ground>();
-        StringBuilder evidence = new StringBuilder("approach-1.3a31c|");
+        StringBuilder evidence = new StringBuilder("approach-1.3a31g|");
+        Set<Cell> deck = deckCells == null ? Set.of() : deckCells;
 
         EndAnalysis startEnd;
         EndAnalysis endEnd;
         try {
-            startEnd = analyzeEnd(d, site, foot.start(), true, deckWalkY, spec, abutFoot, ground, budget, evidence);
-            endEnd = analyzeEnd(d, site, foot.end(), false, deckWalkY, spec, abutFoot, ground, budget, evidence);
+            startEnd = analyzeEnd(d, site, foot.start(), true, deckWalkY, spec, abutFoot, deck,
+                ground, budget, evidence, bounds);
+            endEnd = analyzeEnd(d, site, foot.end(), false, deckWalkY, spec, abutFoot, deck,
+                ground, budget, evidence, bounds);
         } catch (Problem p) {
-            return fail(d, worldKey, foot, p.getMessage());
+            return fail(d, worldKey, foot, p.getMessage(), p.cell);
         } catch (IllegalArgumentException e) {
-            return fail(d, worldKey, foot, e.getMessage());
+            return fail(d, worldKey, foot, e.getMessage(), null);
         }
 
         var diffs = new ArrayList<CellDiff>();
@@ -124,8 +169,10 @@ final class BridgeApproachAnalysis {
         diffs.addAll(endEnd.diffs());
         int fillCols = startEnd.fillColumns() + endEnd.fillColumns();
         int cutCols = startEnd.cutColumns() + endEnd.cutColumns();
-        int fillBlocks = startEnd.fillBlocks() + endEnd.fillBlocks();
-        int cutBlocks = startEnd.cutBlocks() + endEnd.cutBlocks();
+        int terrainFill = startEnd.terrainFillBlocks() + endEnd.terrainFillBlocks();
+        int occupied = startEnd.structureOccupied() + endEnd.structureOccupied();
+        int netFill = startEnd.netFillBlocks() + endEnd.netFillBlocks();
+        int netCut = startEnd.netCutBlocks() + endEnd.netCutBlocks();
         int none = startEnd.noneColumns() + endEnd.noneColumns();
         int conflict = startEnd.abutConflict() + endEnd.abutConflict();
         int unsafe = startEnd.unsafe() + endEnd.unsafe();
@@ -133,24 +180,33 @@ final class BridgeApproachAnalysis {
         String digest = UUID.nameUUIDFromBytes(evidence.append('|')
             .append(startEnd.targetWalkY()).append('/')
             .append(endEnd.targetWalkY()).append('|')
-            .append(fillBlocks).append('/').append(cutBlocks).toString()
+            .append(netFill).append('/').append(netCut).toString()
             .getBytes(StandardCharsets.UTF_8)).toString();
         return new Result(stamp(d, worldKey, digest), foot, startEnd, endEnd,
-            fillCols, cutCols, fillBlocks, cutBlocks, none, conflict, unsafe,
-            List.copyOf(diffs), Map.copyOf(ground), null);
+            fillCols, cutCols, terrainFill, occupied, netFill, netCut, none, conflict, unsafe,
+            List.copyOf(diffs), Map.copyOf(ground), null, null);
     }
 
     private static EndAnalysis analyzeEnd(Design d, Land site, Set<Cell> cells, boolean startSide,
                                           int deckWalkY, ApproachSpec spec, Footprint abutFoot,
-                                          Map<Cell, Ground> ground, ProbeBudget budget,
-                                          StringBuilder evidence) {
+                                          Set<Cell> deckCells, Map<Cell, Ground> ground,
+                                          ProbeBudget budget, StringBuilder evidence, WorldBounds bounds) {
         if (cells.isEmpty()) return EndAnalysis.empty();
 
         for (Cell c : cells) {
             if (ground.containsKey(c)) continue;
             budget.column(c);
-            int topY = site.columnTopY(c, deckWalkY + MAX_DEPTH);
-            int bottom = topY - MAX_DEPTH;
+            int topY;
+            try {
+                topY = site.columnTopY(c, Integer.MIN_VALUE);
+            } catch (Problem p) {
+                throw p;
+            }
+            if (topY == Integer.MIN_VALUE)
+                throw new Problem("chunk", c);
+            if (topY < bounds.bottomY() || topY >= bounds.topExclusive())
+                throw new Problem("bounds", c);
+            int bottom = Math.max(bounds.bottomY(), topY - MAX_DEPTH);
             var found = EngineeringTerrainService.findEngineeringGroundY(topY, bottom, y -> {
                 budget.read(c);
                 Sample s = site.probe(c, y);
@@ -175,57 +231,116 @@ final class BridgeApproachAnalysis {
         double run = Math.max(1, length);
         double slope = Math.abs(targetWalkY - deckWalkY) / run;
         boolean steep = slope > STEEP_SLOPE;
-
         int[] stationWalk = stationWalkYs(deckWalkY, targetWalkY, length);
 
         var diffs = new ArrayList<CellDiff>();
-        int fillCols = 0, cutCols = 0, fillBlocks = 0, cutBlocks = 0, none = 0, conflict = 0, unsafe = 0;
+        int fillCols = 0, cutCols = 0, terrainFillSum = 0, occupiedSum = 0, netFillSum = 0, netCutSum = 0;
+        int none = 0, conflict = 0, unsafe = 0, ownedDeck = 0;
         int gMin = Integer.MAX_VALUE, gMax = Integer.MIN_VALUE;
         Map<Cell, Integer> abutTops = abutFoot == null ? Map.of() : abutFoot.targetTop();
-        Set<Cell> abutCells = abutFoot == null ? Set.of()
-            : union(abutFoot.start(), abutFoot.end());
+        Set<Cell> abutCells = abutFoot == null ? Set.of() : union(abutFoot.start(), abutFoot.end());
 
         for (Cell c : cells) {
             Ground g = ground.get(c);
             if (g == null) {
-                diffs.add(new CellDiff(c, CellClass.UNSAFE, Integer.MIN_VALUE, deckWalkY, 0));
+                diffs.add(new CellDiff(c, CellClass.UNSAFE, Integer.MIN_VALUE, deckWalkY, 0, 0, 0, 0));
                 unsafe++;
                 continue;
             }
             int groundBlockY = g.y();
             gMin = Math.min(gMin, groundBlockY);
             gMax = Math.max(gMax, groundBlockY);
-            int groundWalkY = groundBlockY + 1;
-            int station = stationIndex(c, cells, d, startSide, length);
+            int station = stationIndex(c, d, startSide, length);
             int targetWalk = stationWalk[station];
-            int delta = targetWalk - groundWalkY;
+            int delta = targetWalk - (groundBlockY + 1);
+            int tFill = terrainFill(groundBlockY, targetWalk);
 
-            CellClass kind = classifyJoin(c, groundBlockY, groundWalkY, targetWalk, delta,
-                abutCells, abutTops);
-            diffs.add(new CellDiff(c, kind, groundBlockY, targetWalk, delta));
+            if (deckCells.contains(c)) {
+                diffs.add(new CellDiff(c, CellClass.OWNED_BY_DECK, groundBlockY, targetWalk, delta, tFill, 0, 0));
+                ownedDeck++;
+                continue;
+            }
+
+            Integer abutTop = abutCells.contains(c) ? abutTops.get(c) : null;
+            CellClass kind = classifyJoin(groundBlockY, targetWalk, delta, abutTop);
+            int occupied = abutTop == null ? 0 : abutOccupiedInFill(groundBlockY, abutTop, targetWalk);
+            int netF = kind == CellClass.ABUT_CONFLICT ? 0
+                : netFill(groundBlockY, abutTop, targetWalk);
+            int netC = kind == CellClass.CUT ? Math.max(0, -delta) : 0;
+            if (kind == CellClass.OWNED_BY_ABUT) {
+                occupied = tFill;
+                netF = 0;
+            }
+
+            diffs.add(new CellDiff(c, kind, groundBlockY, targetWalk, delta, tFill, occupied, netF));
+            terrainFillSum += tFill;
+            occupiedSum += occupied;
             switch (kind) {
                 case NONE -> none++;
                 case FILL -> {
                     fillCols++;
-                    fillBlocks += Math.max(0, delta);
+                    netFillSum += netF;
                 }
                 case CUT -> {
                     cutCols++;
-                    cutBlocks += Math.max(0, -delta);
+                    netCutSum += netC;
                 }
                 case ABUT_CONFLICT -> conflict++;
                 case UNSAFE -> unsafe++;
+                case OWNED_BY_ABUT -> { /* counted via occupied */ }
+                case OWNED_BY_DECK -> ownedDeck++;
             }
         }
         if (gMin == Integer.MAX_VALUE) { gMin = 0; gMax = 0; }
         return new EndAnalysis(targetWalkY, slope, steep, gMin, gMax,
-            fillCols, cutCols, fillBlocks, cutBlocks, none, conflict, unsafe,
-            List.copyOf(diffs), Set.copyOf(cells));
+            fillCols, cutCols, terrainFillSum, occupiedSum, netFillSum, netCutSum,
+            none, conflict, unsafe, ownedDeck, List.copyOf(diffs), Set.copyOf(cells));
     }
 
     /**
-     * Discrete walk profile: station 0 = deckWalkY, last = targetWalkY, interior monotonic.
+     * Space occupancy join. Legal sit-on: approach surface at/above abut exclusive top.
+     * delta=0 with abut body in traffic slab → conflict.
      */
+    static CellClass classifyJoin(int groundBlockY, int targetWalkY, int delta, Integer abutTopExclusive) {
+        if (abutTopExclusive == null) {
+            if (delta == 0) return CellClass.NONE;
+            return delta > 0 ? CellClass.FILL : CellClass.CUT;
+        }
+        int T = abutTopExclusive;
+        int approachSurface = targetWalkY - 1;
+        // Traffic / headroom: [W, W+CLEARANCE)
+        int trafficLo = targetWalkY;
+        int trafficHi = targetWalkY + CLEARANCE;
+        // Abut body open (G, T): intersects traffic if any Y with G < y < T and trafficLo <= y < trafficHi
+        // Equivalent: T > trafficLo && (groundBlockY+1) < trafficHi  — typically T > W when W <= T
+        boolean blocksTraffic = T > trafficLo && (groundBlockY + 1) < trafficHi && approachSurface < T;
+        if (blocksTraffic && approachSurface < T) {
+            // Sit-on legal only when surface at/above T
+            if (approachSurface >= T) {
+                // fall through
+            } else {
+                return CellClass.ABUT_CONFLICT;
+            }
+        }
+        if (approachSurface >= T) {
+            // Legal sit-on / fill above abut
+            if (delta == 0 && approachSurface >= T - 1 && targetWalkY >= T)
+                return CellClass.NONE; // walk at/above abut top, ground already matches — rare
+            int net = netFill(groundBlockY, T, targetWalkY);
+            if (net == 0 && delta <= 0) {
+                if (delta < 0 && approachSurface < T) return CellClass.ABUT_CONFLICT;
+                return CellClass.NONE;
+            }
+            if (delta < 0 && approachSurface < T) return CellClass.ABUT_CONFLICT;
+            return net > 0 ? CellClass.FILL : (delta < 0 ? CellClass.CUT : CellClass.NONE);
+        }
+        // Approach surface below abut top: structure owns column for approach purposes
+        if (delta == 0) return CellClass.ABUT_CONFLICT;
+        if (delta < 0) return CellClass.ABUT_CONFLICT;
+        // Fill that would pass through abut body → conflict (or OWNED — treat as conflict for safety)
+        return CellClass.ABUT_CONFLICT;
+    }
+
     static int[] stationWalkYs(int deckWalkY, int targetWalkY, int length) {
         if (length < 1) return new int[0];
         int[] ys = new int[length];
@@ -239,7 +354,6 @@ final class BridgeApproachAnalysis {
         }
         ys[0] = deckWalkY;
         ys[length - 1] = targetWalkY;
-        // Enforce monotonicity after endpoint clamp.
         if (targetWalkY >= deckWalkY) {
             for (int i = 1; i < length; i++) ys[i] = Math.max(ys[i], ys[i - 1]);
             for (int i = length - 2; i >= 0; i--) ys[i] = Math.min(ys[i], ys[i + 1]);
@@ -252,15 +366,13 @@ final class BridgeApproachAnalysis {
         return ys;
     }
 
-    /** Walk surface Y for a cell given its landward station. */
-    static int walkSurfaceY(Cell c, Set<Cell> endCells, Design d, boolean startSide,
+    static int walkSurfaceY(Cell c, Design d, boolean startSide,
                             int deckWalkY, int targetWalkY, int length) {
         int[] stations = stationWalkYs(deckWalkY, targetWalkY, length);
-        int idx = stationIndex(c, endCells, d, startSide, length);
-        return stations[idx];
+        return stations[stationIndex(c, d, startSide, length)];
     }
 
-    private static int stationIndex(Cell c, Set<Cell> endCells, Design d, boolean startSide, int length) {
+    static int stationIndex(Cell c, Design d, boolean startSide, int length) {
         Alignment a = d.alignment();
         boolean swap = a.x1() > a.x2() || (a.x1() == a.x2() && a.z1() > a.z2());
         boolean atNorm = startSide ? !swap : swap;
@@ -286,34 +398,13 @@ final class BridgeApproachAnalysis {
         return idx;
     }
 
-    private static CellClass classifyJoin(Cell c, int groundBlockY, int groundWalkY, int targetWalk,
-                                          int delta, Set<Cell> abutCells, Map<Cell, Integer> abutTops) {
-        if (!abutCells.contains(c)) {
-            if (delta == 0) return CellClass.NONE;
-            return delta > 0 ? CellClass.FILL : CellClass.CUT;
+    /** Deck/girder XZ footprint for shared-end ownership. */
+    static Set<Cell> deckColumns(Design d) {
+        try {
+            return BridgePlanner.deckCells(BridgePlanner.prepare(d));
+        } catch (RuntimeException e) {
+            return Set.of();
         }
-        Integer top = abutTops.get(c);
-        if (top == null) {
-            // Occupancy known but no top — treat as unresolved conflict.
-            return CellClass.ABUT_CONFLICT;
-        }
-        // Abutment body occupies (ground, top); approach surface block at targetWalk-1.
-        int approachSurfaceBlock = targetWalk - 1;
-        // Legal: approach surface at or above abutment top (sit on abut / step).
-        if (approachSurfaceBlock >= top) {
-            if (delta == 0) return CellClass.NONE;
-            return delta > 0 ? CellClass.FILL : CellClass.CUT;
-        }
-        // Cut that would remove abutment body cells (from groundWalk up through abut top).
-        if (delta < 0 && approachSurfaceBlock < top) {
-            return CellClass.ABUT_CONFLICT;
-        }
-        // Same XZ, approach below abut top but not cutting — still overlap risk.
-        if (approachSurfaceBlock < top && approachSurfaceBlock > groundBlockY) {
-            return CellClass.ABUT_CONFLICT;
-        }
-        if (delta == 0) return CellClass.NONE;
-        return delta > 0 ? CellClass.FILL : CellClass.CUT;
     }
 
     private static int resolveTargetWalkY(Design d, ApproachSpec spec, Set<Cell> endCells,
@@ -325,7 +416,7 @@ final class BridgeApproachAnalysis {
         var ys = new ArrayList<Integer>();
         for (Cell c : outer) {
             Ground g = ground.get(c);
-            if (g != null) ys.add(g.y() + 1); // groundWalkY
+            if (g != null) ys.add(g.y() + 1);
         }
         if (ys.isEmpty()) throw new IllegalArgumentException("no_ground");
         Collections.sort(ys);
@@ -369,8 +460,6 @@ final class BridgeApproachAnalysis {
         long y = Math.round(t);
         if (y < bounds.bottomY() || y >= bounds.topExclusive())
             throw new IllegalArgumentException("approach_target");
-        if (y > Integer.MAX_VALUE || y < Integer.MIN_VALUE)
-            throw new IllegalArgumentException("approach_target");
     }
 
     private static Set<Cell> union(Set<Cell> a, Set<Cell> b) {
@@ -394,14 +483,23 @@ final class BridgeApproachAnalysis {
             && Objects.equals(s.worldKey(), worldKey == null ? "" : worldKey);
     }
 
+    /**
+     * Screen Y for elevation panel: higher world Y → smaller screen Y (toward bodyTop).
+     * {@code refWalk} is mapped to {@code bodyTop}; each +1 world Y moves up by {@code yScale}.
+     */
+    static float screenY(int worldWalkY, int refWalkY, float bodyTop, float yScale) {
+        return bodyTop - (worldWalkY - refWalkY) * yScale;
+    }
+
     private static Result empty(Design d, String worldKey, String issue) {
         return new Result(stamp(d, worldKey, ""), BridgeApproach.Footprint.empty(),
             EndAnalysis.empty(), EndAnalysis.empty(),
-            0, 0, 0, 0, 0, 0, 0, List.of(), Map.of(), issue);
+            0, 0, 0, 0, 0, 0, 0, 0, 0, List.of(), Map.of(), issue, null);
     }
 
-    private static Result fail(Design d, String worldKey, BridgeApproach.Footprint foot, String issue) {
+    private static Result fail(Design d, String worldKey, BridgeApproach.Footprint foot,
+                               String issue, Cell cell) {
         return new Result(stamp(d, worldKey, ""), foot, EndAnalysis.empty(), EndAnalysis.empty(),
-            0, 0, 0, 0, 0, 0, 0, List.of(), Map.of(), issue);
+            0, 0, 0, 0, 0, 0, 0, 0, 0, List.of(), Map.of(), issue, cell);
     }
 }

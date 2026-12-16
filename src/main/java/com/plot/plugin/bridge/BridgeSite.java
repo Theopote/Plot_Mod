@@ -99,21 +99,24 @@ final class BridgeSite implements BridgeSupports.Land {
         return classify(w.getBlockState(p), w, p);
     }
 
-    /** Loaded-chunk WORLD_SURFACE top; never autoloads. UNAVAILABLE columns throw via probe path. */
+    /** Loaded-chunk WORLD_SURFACE top; never autoloads. Failures throw — no silent fallback. */
     @Override public int columnTopY(Cell c, int fallback) {
         World w = world();
         if (!w.isChunkLoaded(c.x() >> 4, c.z() >> 4))
             throw new BridgeSupports.Problem("chunk", c);
-        try {
-            int top = w.getTopY(net.minecraft.world.Heightmap.Type.WORLD_SURFACE, c.x(), c.z());
-            // getTopY returns exclusive top (first air); solid top block is typically top-1.
-            return Math.max(w.getBottomY(), top - 1);
-        } catch (RuntimeException e) {
-            return fallback;
-        }
+        int top = w.getTopY(net.minecraft.world.Heightmap.Type.WORLD_SURFACE, c.x(), c.z());
+        return Math.max(w.getBottomY(), top - 1);
     }
 
-    /** Stable world identity for approach analysis stamps (not projection alone). */
+    BridgeApproachAnalysis.WorldBounds worldBounds() {
+        World w = world();
+        return new BridgeApproachAnalysis.WorldBounds(w.getBottomY(), w.getHeight());
+    }
+
+    /**
+     * Stable world identity: session + dimension + world instance + projection.
+     * Throws on incomplete identity — do not invent a success stamp.
+     */
     String approachWorldIdentity() {
         World w = world();
         String dim = w.getRegistryKey().getValue().toString();

@@ -12,8 +12,21 @@ public final class BridgePlanner {
     private BridgePlanner() {}
 
     record Band(double start, double width, double depth, double height, Role role) {}
-    private record Span(int z, int start, int end) {}
-    private record Sweep(List<Span> rows, int bottom, int top, Role role) {}
+    record Span(int z, int start, int end) {}
+    record Sweep(List<Span> rows, int bottom, int top, Role role) {}
+
+    /** Deck/girder XZ columns from a prepared layout (approach ownership). */
+    static Set<BridgeSupports.Cell> deckCells(Layout layout) {
+        var cells = new LinkedHashSet<BridgeSupports.Cell>();
+        for (var sweep : layout.sweeps()) {
+            if (sweep.role() != Role.DECK_SURFACE && sweep.role() != Role.DECK_BODY
+                && sweep.role() != Role.MAIN_GIRDER) continue;
+            for (var row : sweep.rows())
+                for (int x = row.start(); x < row.end(); x++)
+                    cells.add(new BridgeSupports.Cell(x, row.z()));
+        }
+        return cells;
+    }
 
     static List<Band> bands(Section s, boolean cardinal) {
         var bands = new ArrayList<Band>();

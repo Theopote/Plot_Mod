@@ -10,6 +10,10 @@ import java.util.*;
  * for parity-correct lateral snap. Does not alter Alignment, spans, deck, or abutment formal sets.
  */
 final class BridgeApproach {
+    /** Test counter for geometry cache / prepare hits. */
+    static final java.util.concurrent.atomic.AtomicInteger prepareCalls =
+        new java.util.concurrent.atomic.AtomicInteger();
+
     private BridgeApproach() {}
 
     static boolean active(Design d) {
@@ -26,6 +30,7 @@ final class BridgeApproach {
     }
 
     static Footprint prepare(Design d) {
+        prepareCalls.incrementAndGet();
         if (!active(d)) return Footprint.empty();
         ApproachSpec spec = d.section().approach();
         Alignment a = d.alignment();
