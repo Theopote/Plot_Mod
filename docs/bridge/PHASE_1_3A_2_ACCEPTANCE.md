@@ -11,7 +11,10 @@
 | Wing edge-anchored thickness | Implemented (hotfix P1-02) |
 | Stepped elevation preview + one label/end | Implemented (hotfix P1-04) |
 | Independent clip oracle | Implemented (hotfix) |
-| W421–W444 | Implemented |
+| W421–W448 | Implemented |
+| Diagonal step radical bands | Implemented (closure) |
+| WingGeom arm+band outlines | Implemented (closure) |
+| Unified L_view elevation + rise | Implemented (closure) |
 | Bridgehead cut/fill | Out of scope |
 
 ## Occupancy (before → after)

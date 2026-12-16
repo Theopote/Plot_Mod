@@ -417,6 +417,149 @@ public final class SlabPlanner {
         };
     }
 
+    /**
+     * Landward step band {@code stepIndex} (1-based), run {@code run} along the path.
+     * Longitudinal bounds use raw Alignment {@code D} and radical offsets (same core as
+     * {@link #endRect}) — never a renormalized outline unit vector.
+     * <ul>
+     *   <li>START: {@code -(i·r)√Q ≤ (P−P0)·D ≤ -((i−1)·r)√Q}</li>
+     *   <li>END: mirrored from P1 / Q</li>
+     * </ul>
+     * Transverse inherits abutment width (cardinal: abutLateral strip; diagonal: ±width/2).
+     */
+    static void stepBand(Design design, boolean atNormalizedStart, int width, int run, int stepIndex,
+                         Row row) {
+        if (run < 1 || width < 1 || stepIndex < 1) throw new IllegalArgumentException("abutment");
+        Alignment a = design.alignment();
+        if (BridgePlanner.cardinal(a)) {
+            // Exact axis unit from Alignment; lateral from snapped endOutline landward edge.
+            Point[] poly = endOutline(design, atNormalizedStart, width, 1);
+            Point landLeft, landRight;
+            if (atNormalizedStart) {
+                landLeft = poly[0];
+                landRight = poly[3];
+            } else {
+                landLeft = poly[1];
+                landRight = poly[2];
+            }
+            boolean swap = a.x1() > a.x2() || (a.x1() == a.x2() && a.z1() > a.z2());
+            double x0 = swap ? a.x2() : a.x1(), z0 = swap ? a.z2() : a.z1();
+            double x1 = swap ? a.x1() : a.x2(), z1 = swap ? a.z1() : a.z2();
+            double dx = x1 - x0, dz = z1 - z0;
+            double len = Math.hypot(dx, dz);
+            double ox = atNormalizedStart ? -dx / len : dx / len;
+            double oz = atNormalizedStart ? -dz / len : dz / len;
+            double mx = (landLeft.x + landRight.x) / 2, mz = (landLeft.z + landRight.z) / 2;
+            double half = Math.hypot(landRight.x - landLeft.x, landRight.z - landLeft.z) / 2;
+            double sx = mx + ox * ((stepIndex - 1) * run);
+            double sz = mz + oz * ((stepIndex - 1) * run);
+            orientedRect(sx, sz, ox * run, oz * run, half, row);
+            return;
+        }
+        boolean swap = a.x1() > a.x2() || (a.x1() == a.x2() && a.z1() > a.z2());
+        double x = swap ? a.x2() : a.x1(), z = swap ? a.z2() : a.z1();
+        double ex = swap ? a.x1() : a.x2(), ez = swap ? a.z1() : a.z2();
+        Point[] deck = outline(design);
+        if (x == ex) x = ex = (deck[0].x + deck[3].x) / 2;
+        if (z == ez) z = ez = (deck[0].z + deck[3].z) / 2;
+        BigDecimal ax = new BigDecimal(x), az = new BigDecimal(z);
+        BigDecimal dx = new BigDecimal(ex).subtract(ax), dz = new BigDecimal(ez).subtract(az);
+        BigDecimal bx = ax.add(dx), bz = az.add(dz);
+        BigDecimal squared = dx.multiply(dx).add(dz.multiply(dz));
+        BigDecimal low = BigDecimal.valueOf(-width / 2.0), high = BigDecimal.valueOf(width / 2.0);
+        BigDecimal cross = az.multiply(dx).subtract(ax.multiply(dz));
+        BigDecimal originDot = ax.multiply(dx).add(az.multiply(dz));
+        BigDecimal outerR = BigDecimal.valueOf((long) stepIndex * run);
+        BigDecimal innerR = BigDecimal.valueOf((long) (stepIndex - 1) * run);
+        Cut alongLo;
+        Cut alongHi;
+        if (atNormalizedStart) {
+            // -(i·r)√Q ≤ (P−P0)·D ≤ -((i−1)·r)√Q  (endRect Cut convention)
+            alongLo = new Cut(dx, dz, originDot.negate(), outerR); // · ≥ -outerR√Q
+            alongHi = new Cut(dx.negate(), dz.negate(), originDot, innerR.negate()); // · ≤ -innerR√Q
+        } else {
+            // Q+(i−1)r√Q ≤ (P−P0)·D ≤ Q+i·r√Q
+            alongLo = new Cut(dx, dz, originDot.add(squared).negate(), innerR.negate()); // · ≥ Q+inner√Q
+            alongHi = new Cut(dx.negate(), dz.negate(), originDot.add(squared), outerR); // · ≤ Q+outer√Q
+        }
+        double length = a.length();
+        int left = Integer.MAX_VALUE, right = Integer.MIN_VALUE;
+        int first = Integer.MAX_VALUE, end = Integer.MIN_VALUE;
+        BigDecimal[] us = {low, high};
+        if (atNormalizedStart) {
+            for (BigDecimal u : us) {
+                BigDecimal xNear = dz.negate().multiply(u), zNear = dx.multiply(u);
+                // Corners at radial -innerR and -outerR along D from P0
+                BigDecimal xIn = dx.multiply(innerR).negate().add(xNear);
+                BigDecimal zIn = dz.multiply(innerR).negate().add(zNear);
+                BigDecimal xOut = dx.multiply(outerR).negate().add(xNear);
+                BigDecimal zOut = dz.multiply(outerR).negate().add(zNear);
+                left = Math.min(left, Math.min(edge(ax, xIn, squared, length, false),
+                    edge(ax, xOut, squared, length, false)));
+                right = Math.max(right, Math.max(edge(ax, xIn, squared, length, true),
+                    edge(ax, xOut, squared, length, true)));
+                first = Math.min(first, Math.min(edge(az, zIn, squared, length, false),
+                    edge(az, zOut, squared, length, false)));
+                end = Math.max(end, Math.max(edge(az, zIn, squared, length, true),
+                    edge(az, zOut, squared, length, true)));
+            }
+        } else {
+            for (BigDecimal u : us) {
+                BigDecimal xNear = dz.negate().multiply(u), zNear = dx.multiply(u);
+                BigDecimal xIn = dx.multiply(innerR).add(xNear);
+                BigDecimal zIn = dz.multiply(innerR).add(zNear);
+                BigDecimal xOut = dx.multiply(outerR).add(xNear);
+                BigDecimal zOut = dz.multiply(outerR).add(zNear);
+                left = Math.min(left, Math.min(edge(bx, xIn, squared, length, false),
+                    edge(bx, xOut, squared, length, false)));
+                right = Math.max(right, Math.max(edge(bx, xIn, squared, length, true),
+                    edge(bx, xOut, squared, length, true)));
+                first = Math.min(first, Math.min(edge(bz, zIn, squared, length, false),
+                    edge(bz, zOut, squared, length, false)));
+                end = Math.max(end, Math.max(edge(bz, zIn, squared, length, true),
+                    edge(bz, zOut, squared, length, true)));
+            }
+        }
+        if (end - first > MAX_ROWS) throw new IllegalArgumentException("budget");
+        Cut[] cuts = {
+            alongLo, alongHi,
+            new Cut(dz.negate(), dx, cross.negate(), low.negate()),
+            new Cut(dz, dx.negate(), cross, high)
+        };
+        rows(row, squared, left, right, first, end, cuts);
+    }
+
+    /** Continuous outline of {@link #stepBand} (preview / canvas). */
+    static Point[] stepBandOutline(Design design, boolean atNormalizedStart, int width, int run,
+                                   int stepIndex) {
+        if (run < 1 || width < 1 || stepIndex < 1) throw new IllegalArgumentException("abutment");
+        Alignment a = design.alignment();
+        boolean swap = a.x1() > a.x2() || (a.x1() == a.x2() && a.z1() > a.z2());
+        double x0 = swap ? a.x2() : a.x1(), z0 = swap ? a.z2() : a.z1();
+        double x1 = swap ? a.x1() : a.x2(), z1 = swap ? a.z1() : a.z2();
+        double dx = x1 - x0, dz = z1 - z0;
+        double len = Math.hypot(dx, dz);
+        double ux = dx / len, uz = dz / len;
+        double nx = -uz, nz = ux;
+        double half = width / 2.0;
+        if (BridgePlanner.cardinal(a)) {
+            Point[] poly = endOutline(design, atNormalizedStart, width, 1);
+            Point landLeft = atNormalizedStart ? poly[0] : poly[1];
+            Point landRight = atNormalizedStart ? poly[3] : poly[2];
+            half = Math.hypot(landRight.x - landLeft.x, landRight.z - landLeft.z) / 2;
+            double mx = (landLeft.x + landRight.x) / 2, mz = (landLeft.z + landRight.z) / 2;
+            double ox = atNormalizedStart ? -ux : ux, oz = atNormalizedStart ? -uz : uz;
+            return orientedOutline(mx + ox * ((stepIndex - 1) * run), mz + oz * ((stepIndex - 1) * run),
+                ox * run, oz * run, half);
+        }
+        // Diagonal continuous: ±width/2 about path, landward radical bands as unit outline.
+        double ox = atNormalizedStart ? -ux : ux, oz = atNormalizedStart ? -uz : uz;
+        double px = atNormalizedStart ? x0 : x1, pz = atNormalizedStart ? z0 : z1;
+        double sx = px + ox * ((stepIndex - 1) * run);
+        double sz = pz + oz * ((stepIndex - 1) * run);
+        return orientedOutline(sx, sz, ox * run, oz * run, half);
+    }
+
     public static BridgePlacementPlan plan(Design d, Key key, UUID job, Site site) {
         return BridgePlanner.plan(d, key, job, site);
     }

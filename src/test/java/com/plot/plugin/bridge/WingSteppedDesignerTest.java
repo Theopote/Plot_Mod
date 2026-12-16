@@ -27,4 +27,8 @@ final class WingSteppedDesignerTest {
     @Test void w442_wingClipNeighbor() { WingSteppedChecks.w442_wingClipNeighbor(); }
     @Test void w443_stepEnvelopeOracle() { WingSteppedChecks.w443_stepEnvelopeOracle(); }
     @Test void w444_translateReversePreview() { WingSteppedChecks.w444_translateReversePreview(); }
+    @Test void w445_diagonalStepRational() { WingSteppedChecks.w445_diagonalStepRational(); }
+    @Test void w446_wingBandOutline() { WingSteppedChecks.w446_wingBandOutline(); }
+    @Test void w447_elevationRiseLayout() { WingSteppedChecks.w447_elevationRiseLayout(); }
+    @Test void w448_midBuildPartialHistory() { WingSteppedChecks.w448_midBuildPartialHistory(); }
 }

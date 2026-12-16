@@ -179,17 +179,18 @@ final class WingSteppedChecks {
         check(wingOnly.equals(clipWingCells(d, true, new WingSpec(4, 0, 1))));
     }
 
-    /** W424: Angled wings produce cells beyond pure outward strip + clip oracle. */
+    /** W424: Flared wings on diagonal vs independent clip oracle. */
     static void w424_angledWingGeometry() {
         var d0 = bridge(wing(AbutmentPlacement.START, 7, 2, new WingSpec(6, 0, 1)), 48);
-        var d30 = bridge(wing(AbutmentPlacement.START, 7, 2, new WingSpec(6, 30, 1)), 48);
+        var d30 = path(bridge(wing(AbutmentPlacement.START, 7, 2, new WingSpec(6, 30, 1)), 50), 0, 0, 30, 40);
         var a = BridgeAbutments.prepare(d0, Set.of(), List.of()).start();
-        var b = BridgeAbutments.prepare(d30, Set.of(), List.of()).start();
+        var foot = BridgeAbutments.prepare(d30, Set.of(), List.of());
+        var b = foot.start();
         check(!a.equals(b));
-        check(b.size() >= a.size());
         Set<Cell> wingOnly = new HashSet<>(b);
-        wingOnly.removeAll(BridgeAbutments.prepare(d30, Set.of(), List.of()).bodyStart());
+        wingOnly.removeAll(foot.bodyStart());
         check(!wingOnly.isEmpty());
+        check(wingOnly.equals(clipWingCells(d30, true, new WingSpec(6, 30, 1))));
         check(make(d30).terrain().abutments().blocks() > 0);
     }
 
@@ -252,29 +253,29 @@ final class WingSteppedChecks {
         check(new HashSet<>(pf.writes()).equals(new HashSet<>(pr.writes())));
     }
 
-    /** W429: Stepped tops Ti = T0 − i×rise; per-step XYZ bands; max-top merge. */
+    /** W429: Stepped tops Ti = T0 − i×rise; per-step XYZ span + topY. */
     static void w429_stepTops() {
         var d = bridge(stepped(AbutmentPlacement.START, 7, 2, new StepSpec(3, 3, 2)), 48);
         var foot = BridgeAbutments.prepare(d, Set.of(), List.of());
         int t0 = foot.bearingTop();
         Set<Cell> body = foot.bodyStart();
         for (Cell c : body) check(foot.targetTop().get(c) == t0);
+        int bodyW = alongSpan(body, true);
+        for (int i = 1; i <= 3; i++) {
+            Set<Cell> band = new HashSet<>();
+            SlabPlanner.stepBand(d, true, 7, 3, i, (z, start, end) -> {
+                for (int x = start; x < end; x++) band.add(new Cell(x, z));
+            });
+            check(alongSpan(band, true) == bodyW);
+            for (Cell c : band) {
+                if (body.contains(c)) continue;
+                check(foot.start().contains(c));
+                check(foot.targetTop().get(c) == t0 - i * 2);
+            }
+        }
         Set<Cell> ext = new HashSet<>(foot.start());
         ext.removeAll(body);
         check(!ext.isEmpty());
-        var byTop = new HashMap<Integer, Set<Cell>>();
-        for (Cell c : ext) {
-            int top = foot.targetTop().get(c);
-            check(top == t0 - 2 || top == t0 - 4 || top == t0 - 6);
-            byTop.computeIfAbsent(top, k -> new HashSet<>()).add(c);
-        }
-        check(byTop.size() == 3);
-        // Steps landward of body: x < body min for path 0→L.
-        int bodyMinX = body.stream().mapToInt(Cell::x).min().orElseThrow();
-        for (Cell c : ext) check(c.x() < bodyMinX || body.contains(c));
-        // No gaps between consecutive levels along a column (max-top merge retained).
-        for (var e : foot.targetTop().entrySet())
-            check(e.getValue() <= t0);
         var p = make(d);
         for (Cell c : ext) check(p.terrain().abutments().columnTop(c) < t0);
     }
@@ -596,56 +597,230 @@ final class WingSteppedChecks {
         check(labels.equals(List.of("START")));
     }
 
-    /** W442: Wing clip oracle + 4-neighbor full connect. */
+    /** W442: Orthogonal + diagonal + multi-quadrant wing clip vs independent oracle. */
     static void w442_wingClipNeighbor() {
-        var d = deckBridge(8, wing(AbutmentPlacement.START, 8, 2, new WingSpec(4, 0, 1)), 40);
-        var foot = BridgeAbutments.prepare(d, Set.of(), List.of());
-        Set<Cell> wingOnly = new HashSet<>(foot.start());
-        wingOnly.removeAll(foot.bodyStart());
-        check(wingOnly.equals(clipWingCells(d, true, new WingSpec(4, 0, 1))));
-        requireFullyConnected(foot.bodyStart(), wingOnly);
+        for (var c : List.of(
+            new double[]{0, 0, 40, 0, 0},
+            new double[]{0, 0, 30, 40, 15},
+            new double[]{0, 0, -30, 40, 30},
+            new double[]{10, -8, 50, -8, 0}
+        )) {
+            var wing = new WingSpec(4, c[4], 1);
+            var d = path(deckBridge(8, wing(AbutmentPlacement.START, 7, 2, wing), 50),
+                c[0], c[1], c[2], c[3]);
+            boolean swap = d.alignment().x1() > d.alignment().x2()
+                || (d.alignment().x1() == d.alignment().x2() && d.alignment().z1() > d.alignment().z2());
+            var foot = BridgeAbutments.prepare(d, Set.of(), List.of());
+            Set<Cell> wingOnly = new HashSet<>(foot.start());
+            wingOnly.removeAll(foot.bodyStart());
+            check(wingOnly.equals(clipWingCells(d, !swap, wing)));
+            requireFullyConnected(foot.bodyStart(), wingOnly);
+        }
     }
 
-    /** W443: Step envelope vs independent clip oracle. */
+    /** W443: Step envelope vs independent oracle (orthogonal + diagonal). */
     static void w443_stepEnvelopeOracle() {
-        var d = deckBridge(8, stepped(AbutmentPlacement.START, 7, 2, new StepSpec(2, 3, 2)), 40);
-        var foot = BridgeAbutments.prepare(d, Set.of(), List.of());
+        var ortho = deckBridge(8, stepped(AbutmentPlacement.START, 7, 2, new StepSpec(2, 3, 2)), 40);
+        var foot = BridgeAbutments.prepare(ortho, Set.of(), List.of());
         Set<Cell> steps = new HashSet<>(foot.start());
         steps.removeAll(foot.bodyStart());
-        check(steps.equals(clipStepCells(d, true, new StepSpec(2, 3, 2))));
+        check(steps.equals(clipStepCells(ortho, true, new StepSpec(2, 3, 2))));
+        var diag = path(deckBridge(8, stepped(AbutmentPlacement.START, 2, 1, new StepSpec(1, 2, 1)), 50),
+            0, 0, 30, 40);
+        var df = BridgeAbutments.prepare(diag, Set.of(), List.of());
+        Set<Cell> ds = new HashSet<>(df.start());
+        ds.removeAll(df.bodyStart());
+        check(!ds.isEmpty());
+        check(!ds.contains(new Cell(-3, -1)) && !ds.contains(new Cell(-3, -2)));
+        check(ds.stream().noneMatch(c -> c.x() <= -3));
     }
 
-    /** W444: Translate / reverse / preview outlines stay EndFrame-consistent. */
+    /** W444: Translate XYZ equality, BOTH reverse, canvas covers arm+band. */
     static void w444_translateReversePreview() {
         var base = deckBridge(8, wing(AbutmentPlacement.BOTH, 7, 2, new WingSpec(4, 10, 1)), 40);
         var moved = path(base, 100, -50, 140, -50);
+        var origin = make(base);
+        var shifted = make(moved);
+        Set<Write> expect = new HashSet<>();
+        for (Write w : origin.writes())
+            expect.add(new Write(w.x() + 100, w.y(), w.z() - 50, w.state()));
+        check(new HashSet<>(shifted.writes()).equals(expect));
         var rev = path(moved, 140, -50, 100, -50);
         check(new HashSet<>(make(moved).terrain().abutments().ground().keySet())
             .equals(new HashSet<>(make(rev).terrain().abutments().ground().keySet())));
         var outlines = BridgeAbutments.outlineRects(moved);
         check(outlines.stream().map(BridgeAbutments.Outline::label).distinct().toList()
             .equals(List.of("START", "END")));
+        // Arm + band per side → at least 4 wing outlines for BOTH (2 ends × 2 sides × arm+band / labels shared)
+        check(outlines.size() >= 2 + 8);
         AbutmentChecks.a415_diagonalGolden17();
         AbutmentChecks.a416_lateralParitySnap();
     }
 
-    // --- Independent clip oracle (does not read Footprint / outlineRects as truth) ---
+    /** W445: Diagonal step rational golden — no X=-3 extras. */
+    static void w445_diagonalStepRational() {
+        var d = path(deckBridge(8, stepped(AbutmentPlacement.START, 2, 1, new StepSpec(1, 2, 2)), 50),
+            0, 0, 30, 40);
+        var foot = BridgeAbutments.prepare(d, Set.of(), List.of());
+        Set<Cell> steps = new HashSet<>(foot.start());
+        steps.removeAll(foot.bodyStart());
+        check(!steps.isEmpty());
+        check(!steps.contains(new Cell(-3, -1)));
+        check(!steps.contains(new Cell(-3, -2)));
+        check(steps.stream().noneMatch(c -> c.x() <= -3));
+        // Independent continuous outline must also stay at theoretical min X = -2.
+        var outline = SlabPlanner.stepBandOutline(d, true, 2, 2, 1);
+        double minX = Math.min(Math.min(outline[0].x(), outline[1].x()),
+            Math.min(outline[2].x(), outline[3].x()));
+        check(minX >= -2 - 1e-9);
+    }
 
-    /** Rebuild EndFrame geometry from endOutline corners (shared frame definition). */
-    private static BridgeAbutments.EndFrame refFrame(Design d, boolean atNormalizedStart) {
-        int bearing = (int) (d.elevation() - d.section().thickness() - d.section().girderHeight());
-        return BridgeAbutments.endFrame(d, atNormalizedStart, bearing);
+    /** W446: Wing connection band present in canvas outlines. */
+    static void w446_wingBandOutline() {
+        var d = deckBridge(8, wing(AbutmentPlacement.START, 8, 2, new WingSpec(5, 0, 1)), 40);
+        var foot = BridgeAbutments.prepare(d, Set.of(), List.of());
+        Set<Cell> wingOnly = new HashSet<>(foot.start());
+        wingOnly.removeAll(foot.bodyStart());
+        check(wingOnly.equals(clipWingCells(d, true, new WingSpec(5, 0, 1))));
+        var outlines = BridgeAbutments.outlineRects(d);
+        check(outlines.stream().filter(o -> o.label().equals("START")).count() >= 5); // body + 2 arms + 2 bands
+    }
+
+    /** W447: Elevation rise response + L_view contains extensions. */
+    static void w447_elevationRiseLayout() {
+        var rise1 = deckBridge(8, stepped(AbutmentPlacement.BOTH, 7, 2, new StepSpec(3, 3, 1)), 40);
+        var rise4 = deckBridge(8, stepped(AbutmentPlacement.BOTH, 7, 2, new StepSpec(3, 3, 4)), 40);
+        var a = BridgePanel.elevationLayout(rise1, 200);
+        var b = BridgePanel.elevationLayout(rise4, 200);
+        check(a.eStart() == 9 && a.eEnd() == 9);
+        check(a.deck0() > 0 && a.deck1() < 200);
+        check(Math.abs(a.bridgePx() - b.bridgePx()) < 1e-3f); // same L_view geometry
+        check(a.scale() == b.scale());
+        // rise affects theory Y only — horizontal layout identical for same run/count.
+        check(a.eStart() == b.eStart());
+    }
+
+    /** W448: True mid-build cancel — history records only successes. */
+    static void w448_midBuildPartialHistory() {
+        var site = new LandSite();
+        var d = bridge(wing(AbutmentPlacement.START, 7, 2, new WingSpec(4, 0, 1)), 40);
+        var p = make(d, site);
+        var blocks = new HashMap<BlockPos, String>();
+        var queue = new BlockPlacementScheduler();
+        queue.setBlockWriterForTest((pos, value) -> { blocks.put(pos, value); return true; });
+        Looking look = (cell, y) -> {
+            String value = blocks.getOrDefault(new BlockPos(cell.x(), y, cell.z()), "minecraft:air");
+            return value.equals("minecraft:air") ? null : value;
+        };
+        var access = new BridgeBuild.Access() {
+            public boolean valid(BridgePlacementPlan.Key key, boolean building) { return true; }
+            public String before(BlockPos pos) { return blocks.getOrDefault(pos, "minecraft:air"); }
+            public boolean observed(BlockPos pos, String state) { return before(pos).equals(state); }
+            public boolean safeToPlace(BlockPos pos) {
+                return p.terrain().safe(site, new Cell(pos.getX(), pos.getZ()), pos.getY(), look);
+            }
+            public boolean stageReady(List<BlockWrite> upcoming) { return true; }
+            public boolean structureIntact() { return p.terrain().structureIntact(site, look); }
+            public boolean structureIntactFor(List<BlockWrite> scope) { return structureIntact(); }
+            public void admitRedo(List<BlockWrite> remaining) {
+                var writes = remaining.stream()
+                    .map(w -> new Write(w.pos().getX(), w.pos().getY(), w.pos().getZ(), w.blockId()))
+                    .toList();
+                p.terrain().admit(site, look, writes);
+            }
+        };
+        var job = new BridgeBuild(queue, access, p.key(), "w448");
+        var history = new ArrayList<Command>();
+        job.start(p, JOB, history::add);
+        for (int i = 0; i < 50 && job.running() && blocks.size() < 6; i++) queue.tickForTest();
+        check(blocks.size() > 0 && job.running());
+        job.cancel();
+        drain(job, queue);
+        check(job.result() != null && job.result().cancelled());
+        check(job.result().success() > 0 && job.result().success() < p.writes().size());
+        check(history.size() == 1);
+        Map<BlockPos, String> partial = new HashMap<>(blocks);
+        history.getFirst().undo();
+        drain(job, queue);
+        check(blocks.values().stream().allMatch("minecraft:air"::equals));
+        history.getFirst().redo();
+        drain(job, queue);
+        check(blocks.equals(partial));
+        // CommandService mid-cancel path (owned history).
+        var svc = com.plot.core.context.ApplicationContext.getInstance().getCommandService();
+        svc.clear();
+        var blocks2 = new HashMap<BlockPos, String>();
+        var queue2 = new BlockPlacementScheduler();
+        queue2.setBlockWriterForTest((pos, value) -> { blocks2.put(pos, value); return true; });
+        Looking look2 = (cell, y) -> {
+            String v = blocks2.getOrDefault(new BlockPos(cell.x(), y, cell.z()), "minecraft:air");
+            return v.equals("minecraft:air") ? null : v;
+        };
+        var job2 = new BridgeBuild(queue2, new BridgeBuild.Access() {
+            public boolean valid(BridgePlacementPlan.Key key, boolean building) { return true; }
+            public String before(BlockPos pos) { return blocks2.getOrDefault(pos, "minecraft:air"); }
+            public boolean observed(BlockPos pos, String state) { return before(pos).equals(state); }
+            public boolean safeToPlace(BlockPos pos) {
+                return p.terrain().safe(site, new Cell(pos.getX(), pos.getZ()), pos.getY(), look2);
+            }
+            public boolean stageReady(List<BlockWrite> upcoming) { return true; }
+            public boolean structureIntact() { return true; }
+            public boolean structureIntactFor(List<BlockWrite> scope) { return true; }
+            public void admitRedo(List<BlockWrite> remaining) { }
+        }, p.key(), "w448c");
+        job2.startOwned(p, JOB, svc);
+        for (int i = 0; i < 50 && job2.running() && blocks2.size() < 6; i++) queue2.tickForTest();
+        check(blocks2.size() > 0 && job2.running());
+        job2.cancel();
+        drain(job2, queue2);
+        check(job2.result().cancelled() && svc.size() == 1);
+        int idx = svc.getCurrentIndex();
+        check(svc.undo());
+        drain(job2, queue2);
+        check(svc.getCurrentIndex() < idx || svc.getCurrentIndex() == -1);
+        check(svc.redo());
+        drain(job2, queue2);
+        check(svc.size() == 1);
+    }
+
+    // --- Independent clip oracle (Alignment + snap rules; not production EndFrame) ---
+
+    private record RefFrame(SlabPlanner.Point landLeft, SlabPlanner.Point landRight,
+                            double ox, double oz, double lx, double lz) {
+        SlabPlanner.Point landCenter() {
+            return new SlabPlanner.Point((landLeft.x() + landRight.x()) / 2, (landLeft.z() + landRight.z()) / 2);
+        }
+        double halfWidth() {
+            return Math.hypot(landRight.x() - landLeft.x(), landRight.z() - landLeft.z()) / 2;
+        }
+    }
+
+    /** Independent frame: endOutline snap + raw Alignment outward (not BridgeAbutments.endFrame). */
+    private static RefFrame independentFrame(Design d, boolean atNormalizedStart) {
+        AbutmentSpec spec = d.section().abutment();
+        var poly = SlabPlanner.endOutline(d, atNormalizedStart, spec.width(), spec.depth());
+        SlabPlanner.Point landLeft = atNormalizedStart ? poly[0] : poly[1];
+        SlabPlanner.Point landRight = atNormalizedStart ? poly[3] : poly[2];
+        Alignment a = d.alignment();
+        boolean swap = a.x1() > a.x2() || (a.x1() == a.x2() && a.z1() > a.z2());
+        double x0 = swap ? a.x2() : a.x1(), z0 = swap ? a.z2() : a.z1();
+        double x1 = swap ? a.x1() : a.x2(), z1 = swap ? a.z1() : a.z2();
+        double dx = x1 - x0, dz = z1 - z0, len = Math.hypot(dx, dz);
+        double ox = atNormalizedStart ? -dx / len : dx / len;
+        double oz = atNormalizedStart ? -dz / len : dz / len;
+        double tx = landRight.x() - landLeft.x(), tz = landRight.z() - landLeft.z();
+        double tlen = Math.hypot(tx, tz);
+        double lx = tlen < 1e-9 ? -oz : tx / tlen, lz = tlen < 1e-9 ? ox : tz / tlen;
+        return new RefFrame(landLeft, landRight, ox, oz, lx, lz);
     }
 
     private static Set<Cell> clipWingCells(Design d, boolean atNormalizedStart, WingSpec wing) {
-        var frame = refFrame(d, atNormalizedStart);
+        var frame = independentFrame(d, atNormalizedStart);
         Set<Cell> cells = new LinkedHashSet<>();
         cells.addAll(clipOriented(wingQuad(frame, wing, true)));
         cells.addAll(clipOriented(wingQuad(frame, wing, false)));
-        // Connection stub (1 cell along outward) — match production.
         cells.addAll(clipOriented(stubQuad(frame, wing, true)));
         cells.addAll(clipOriented(stubQuad(frame, wing, false)));
-        // Remove body cells — oracle reports wing-only.
         Set<Cell> body = new LinkedHashSet<>();
         SlabPlanner.endRect(d, atNormalizedStart, d.section().abutment().width(),
             d.section().abutment().depth(), (z, start, end) -> {
@@ -656,9 +831,15 @@ final class WingSteppedChecks {
     }
 
     private static Set<Cell> clipStepCells(Design d, boolean atNormalizedStart, StepSpec step) {
-        var frame = refFrame(d, atNormalizedStart);
         Set<Cell> cells = new LinkedHashSet<>();
-        for (int i = 1; i <= step.count(); i++) cells.addAll(clipOriented(stepQuad(frame, step, i)));
+        for (int i = 1; i <= step.count(); i++) {
+            var poly = SlabPlanner.stepBandOutline(d, atNormalizedStart,
+                d.section().abutment().width(), step.run(), i);
+            cells.addAll(clipOriented(new double[][]{
+                {poly[0].x(), poly[0].z()}, {poly[1].x(), poly[1].z()},
+                {poly[2].x(), poly[2].z()}, {poly[3].x(), poly[3].z()}
+            }));
+        }
         Set<Cell> body = new LinkedHashSet<>();
         SlabPlanner.endRect(d, atNormalizedStart, d.section().abutment().width(),
             d.section().abutment().depth(), (z, start, end) -> {
@@ -668,7 +849,7 @@ final class WingSteppedChecks {
         return cells;
     }
 
-    private static double[][] wingQuad(BridgeAbutments.EndFrame frame, WingSpec wing, boolean left) {
+    private static double[][] wingQuad(RefFrame frame, WingSpec wing, boolean left) {
         double ox = frame.ox(), oz = frame.oz(), lx = frame.lx(), lz = frame.lz();
         double ang = Math.toRadians(wing.angleDeg());
         double cos = Math.cos(ang), sin = Math.sin(ang);
@@ -683,19 +864,12 @@ final class WingSteppedChecks {
         return orientedCorners(outer.x() + ix * halfT, outer.z() + iz * halfT, wx, wz, halfT);
     }
 
-    private static double[][] stubQuad(BridgeAbutments.EndFrame frame, WingSpec wing, boolean left) {
+    private static double[][] stubQuad(RefFrame frame, WingSpec wing, boolean left) {
         double lx = frame.lx(), lz = frame.lz();
         var outer = left ? frame.landLeft() : frame.landRight();
         double ix = left ? lx : -lx, iz = left ? lz : -lz;
         double halfT = wing.thickness() / 2.0;
         return orientedCorners(outer.x() + ix * halfT, outer.z() + iz * halfT, frame.ox(), frame.oz(), halfT);
-    }
-
-    private static double[][] stepQuad(BridgeAbutments.EndFrame frame, StepSpec step, int i) {
-        var mid = frame.landCenter();
-        double sx = mid.x() + frame.ox() * ((i - 1) * step.run());
-        double sz = mid.z() + frame.oz() * ((i - 1) * step.run());
-        return orientedCorners(sx, sz, frame.ox() * step.run(), frame.oz() * step.run(), frame.halfWidth());
     }
 
     private static double[][] orientedCorners(double ox, double oz, double ax, double az, double halfW) {

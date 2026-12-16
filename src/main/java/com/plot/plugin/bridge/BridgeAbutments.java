@@ -104,20 +104,24 @@ final class BridgeAbutments {
         Point[] poly = SlabPlanner.endOutline(d, atNormalizedStart, spec.width(), spec.depth());
         // endOutline: [nearL, farL, farR, nearR] for START; landward = near edge poly[0], poly[3]
         // for END outline: landward is far edge poly[1], poly[2]
-        Point landLeft, landRight, inlandLeft;
+        Point landLeft, landRight;
         if (atNormalizedStart) {
             landLeft = poly[0];
             landRight = poly[3];
-            inlandLeft = poly[1];
         } else {
             landLeft = poly[1];
             landRight = poly[2];
-            inlandLeft = poly[0];
         }
-        double ix = inlandLeft.x() - landLeft.x(), iz = inlandLeft.z() - landLeft.z();
-        double ilen = Math.hypot(ix, iz);
-        if (ilen < 1e-9) throw new IllegalArgumentException("abutment");
-        double ox = -ix / ilen, oz = -iz / ilen; // landward
+        // Outward from raw Alignment D — never renormalize outline corner deltas (P1-01).
+        Alignment a = d.alignment();
+        boolean swap = a.x1() > a.x2() || (a.x1() == a.x2() && a.z1() > a.z2());
+        double x0 = swap ? a.x2() : a.x1(), z0 = swap ? a.z2() : a.z1();
+        double x1 = swap ? a.x1() : a.x2(), z1 = swap ? a.z1() : a.z2();
+        double dx = x1 - x0, dz = z1 - z0;
+        double len = Math.hypot(dx, dz);
+        if (len < 1e-9) throw new IllegalArgumentException("abutment");
+        double ox = atNormalizedStart ? -dx / len : dx / len;
+        double oz = atNormalizedStart ? -dz / len : dz / len;
         double tx = landRight.x() - landLeft.x(), tz = landRight.z() - landLeft.z();
         double tlen = Math.hypot(tx, tz);
         double lx = tlen < 1e-9 ? -oz : tx / tlen, lz = tlen < 1e-9 ? ox : tz / tlen; // left→right
@@ -150,14 +154,16 @@ final class BridgeAbutments {
                                              boolean atNormalizedStart, AbutmentSpec spec, int bearingTop) {
         EndFrame frame = endFrame(d, atNormalizedStart, bearingTop);
         if (spec.type() == AbutmentType.WING_WALL && spec.wing() != null) {
-            // One outline label per end — combine both wings under the end name for canvas.
-            for (Point[] wing : wingOutlines(frame, spec.wing()))
-                out.add(new Outline(label, wing));
+            for (WingGeom g : List.of(wingGeom(frame, spec.wing(), true), wingGeom(frame, spec.wing(), false))) {
+                out.add(new Outline(label, g.armOutline()));
+                out.add(new Outline(label, g.bandOutline()));
+            }
         }
         if (spec.type() == AbutmentType.STEPPED && spec.step() != null) {
             StepSpec step = spec.step();
             for (int i = 1; i <= step.count(); i++)
-                out.add(new Outline(label, stepOutline(frame, step, i)));
+                out.add(new Outline(label, SlabPlanner.stepBandOutline(d, atNormalizedStart,
+                    spec.width(), step.run(), i)));
         }
     }
 
@@ -254,51 +260,62 @@ final class BridgeAbutments {
     }
 
     /**
-     * Edge-anchored wing: outer face fixed on landward outer corner; thickness grows inward
-     * toward the abutment centerline. Length is exact landward reach (no pull fudge).
-     * A one-cell face-normal stub guarantees 4-neighbor contact when the arm is angled.
+     * Unified wing geometry: arm along wing axis + bounded 1-cell connection band along body
+     * outward. Length is along the wing axis only (band is not part of length).
      */
-    private static Set<Cell> rasterWing(EndFrame frame, WingSpec wing, boolean leftSide) {
+    record WingGeom(double ox0, double oz0, double wx, double wz, double bx, double bz, double halfT) {
+        Point[] armOutline() { return SlabPlanner.orientedOutline(ox0, oz0, wx, wz, halfT); }
+        Point[] bandOutline() { return SlabPlanner.orientedOutline(ox0, oz0, bx, bz, halfT); }
+    }
+
+    private static WingGeom wingGeom(EndFrame frame, WingSpec wing, boolean leftSide) {
         double ox = frame.ox(), oz = frame.oz(), lx = frame.lx(), lz = frame.lz();
         double ang = Math.toRadians(wing.angleDeg());
         double cos = Math.cos(ang), sin = Math.sin(ang);
-        // Flare away from centerline: left toward −lx, right toward +lx.
         double wx = leftSide ? ox * cos - lx * sin : ox * cos + lx * sin;
         double wz = leftSide ? oz * cos - lz * sin : oz * cos + lz * sin;
         double wlen = Math.hypot(wx, wz);
         wx = wx / wlen * wing.length();
         wz = wz / wlen * wing.length();
         Point outer = leftSide ? frame.landLeft() : frame.landRight();
-        // Thickness grows inward toward centerline so outer edge stays on the body outer edge.
         double ix = leftSide ? lx : -lx, iz = leftSide ? lz : -lz;
         double halfT = wing.thickness() / 2.0;
-        double ox0 = outer.x() + ix * halfT;
-        double oz0 = outer.z() + iz * halfT;
-        Set<Cell> cells = new LinkedHashSet<>(rasterOriented(ox0, oz0, wx, wz, halfT));
-        // Connection band: one cell along body outward from the landward face (not added to length).
-        cells.addAll(rasterOriented(ox0, oz0, ox, oz, halfT));
+        return new WingGeom(outer.x() + ix * halfT, outer.z() + iz * halfT, wx, wz, ox, oz, halfT);
+    }
+
+    private static Set<Cell> rasterWing(EndFrame frame, WingSpec wing, boolean leftSide) {
+        WingGeom g = wingGeom(frame, wing, leftSide);
+        Set<Cell> cells = new LinkedHashSet<>(rasterOriented(g.ox0(), g.oz0(), g.wx(), g.wz(), g.halfT()));
+        cells.addAll(rasterOriented(g.ox0(), g.oz0(), g.bx(), g.bz(), g.halfT()));
         return cells;
     }
 
     private static void mergeSteps(Design d, boolean atNormalizedStart, AbutmentSpec spec, Set<Cell> body,
                                    Set<Cell> into, Map<Cell, Integer> tops, int bearingTop,
                                    Set<Cell> pierExclusive) {
-        EndFrame frame = endFrame(d, atNormalizedStart, bearingTop);
         StepSpec step = spec.step();
-        double half = frame.halfWidth();
-        Point mid = frame.landCenter();
         for (int i = 1; i <= step.count(); i++) {
             int topY = bearingTop - i * step.rise();
-            // Face-adjacent: first step starts on the landward face (no pull into body).
-            double sx = mid.x() + frame.ox() * ((i - 1) * step.run());
-            double sz = mid.z() + frame.oz() * ((i - 1) * step.run());
-            Set<Cell> band = rasterOriented(sx, sz, frame.ox() * step.run(), frame.oz() * step.run(), half);
+            Set<Cell> band = rasterStepBand(d, atNormalizedStart, spec.width(), step.run(), i);
             for (Cell c : band) {
                 if (pierExclusive != null && pierExclusive.contains(c)) throw new Problem("pier_overlap", c);
                 into.add(c);
                 tops.merge(c, topY, Math::max);
             }
         }
+    }
+
+    private static Set<Cell> rasterStepBand(Design d, boolean atNormalizedStart, int width, int run, int i) {
+        var cells = new LinkedHashSet<Cell>();
+        SlabPlanner.stepBand(d, atNormalizedStart, width, run, i, (z, start, end) -> {
+            for (int x = start; x < end; x++) {
+                if (Math.abs(x) > 30_000_000 || Math.abs(z) > 30_000_000)
+                    throw new IllegalArgumentException("bounds");
+                cells.add(new Cell(x, z));
+            }
+        });
+        if (cells.isEmpty()) throw new IllegalArgumentException("abutment");
+        return cells;
     }
 
     private static Set<Cell> rasterOriented(double ox, double oz, double ax, double az, double halfW) {
@@ -351,33 +368,6 @@ final class BridgeAbutments {
         }
         for (Cell c : extras)
             if (!visited.contains(c)) throw new Problem("contact", c);
-    }
-
-    private static List<Point[]> wingOutlines(EndFrame frame, WingSpec wing) {
-        return List.of(wingOutline(frame, wing, true), wingOutline(frame, wing, false));
-    }
-
-    private static Point[] wingOutline(EndFrame frame, WingSpec wing, boolean leftSide) {
-        double ox = frame.ox(), oz = frame.oz(), lx = frame.lx(), lz = frame.lz();
-        double ang = Math.toRadians(wing.angleDeg());
-        double cos = Math.cos(ang), sin = Math.sin(ang);
-        double wx = leftSide ? ox * cos - lx * sin : ox * cos + lx * sin;
-        double wz = leftSide ? oz * cos - lz * sin : oz * cos + lz * sin;
-        double wlen = Math.hypot(wx, wz);
-        wx = wx / wlen * wing.length();
-        wz = wz / wlen * wing.length();
-        Point outer = leftSide ? frame.landLeft() : frame.landRight();
-        double ix = leftSide ? lx : -lx, iz = leftSide ? lz : -lz;
-        double halfT = wing.thickness() / 2.0;
-        return SlabPlanner.orientedOutline(outer.x() + ix * halfT, outer.z() + iz * halfT, wx, wz, halfT);
-    }
-
-    private static Point[] stepOutline(EndFrame frame, StepSpec step, int i) {
-        Point mid = frame.landCenter();
-        double sx = mid.x() + frame.ox() * ((i - 1) * step.run());
-        double sz = mid.z() + frame.oz() * ((i - 1) * step.run());
-        return SlabPlanner.orientedOutline(sx, sz, frame.ox() * step.run(), frame.oz() * step.run(),
-            frame.halfWidth());
     }
 
     static Terrain append(Design d, Footprint foot, Land site, Map<Role, String> palette,
