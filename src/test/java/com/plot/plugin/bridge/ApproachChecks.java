@@ -1437,21 +1437,171 @@ final class ApproachChecks {
         site.blocks.remove(fillPos); // ensure AIR target
         check(site.probe(new Cell(fillPos.getX(), fillPos.getZ()), fillPos.getY()).kind() == Kind.AIR);
 
-        // Control: support intact → fill may place.
-        check(p.terrain().safe(site, new Cell(fillAbove.x(), fillAbove.z()), fillAbove.y(),
-            site.looking()));
+        Cell fillCell = new Cell(fillAbove.x(), fillAbove.z());
+        Looking look = site.looking();
+
+        // Control: support intact → abutSupportOk + fill may place.
+        check(BridgeApproachPlanner.approachAbutSupportOk(ap, look, fillCell, fillAbove.y(), null));
+        check(p.terrain().safe(site, fillCell, fillAbove.y(), look));
 
         // Destroy: remove the dependent abutSupport → refuse while target stays AIR.
         site.blocks.put(supportPos, "minecraft:air");
-        check(!BridgeApproachPlanner.approachStructureIntact(ap, site.looking()));
-        check(!p.terrain().safe(site, new Cell(fillAbove.x(), fillAbove.z()), fillAbove.y(),
-            site.looking()));
+        check(!BridgeApproachPlanner.approachAbutSupportOk(ap, look, fillCell, fillAbove.y(), null));
+        check(!p.terrain().safe(site, fillCell, fillAbove.y(), look));
         check(site.probe(new Cell(fillPos.getX(), fillPos.getZ()), fillPos.getY()).kind() == Kind.AIR);
 
         // Restore support → allow again (proves refuse was abutSupport, not clearance).
         site.blocks.put(supportPos, supportMat);
-        check(p.terrain().safe(site, new Cell(fillAbove.x(), fillAbove.z()), fillAbove.y(),
-            site.looking()));
+        check(BridgeApproachPlanner.approachAbutSupportOk(ap, look, fillCell, fillAbove.y(), null));
+        check(p.terrain().safe(site, fillCell, fillAbove.y(), look));
+    }
+
+    /**
+     * H504: Shared deck XZ with overhang (delta &lt; 0, headroom clear) stays OWNED_BY_DECK —
+     * analysis and formal plan agree; planner does not throw approach_cut; clearance still runs.
+     */
+    static void h504_deckOwnsBeforeCut() {
+        var d = withApproach(deckDiag(), approachManual(ApproachPlacement.START, 6, 64));
+        var deck = BridgeApproachAnalysis.deckColumns(d);
+        var foot = BridgeApproach.prepare(d);
+        check(!deck.isEmpty());
+        boolean overlap = false;
+        for (Cell c : foot.start()) if (deck.contains(c)) { overlap = true; break; }
+        check(overlap);
+
+        var site = new LandSite();
+        // Deck-shared columns: high ledge (delta&lt;0) with air gap in [W,W+2) so clearance is clear.
+        // Other approach columns: flush pave ground.
+        site.height = c -> deck.contains(c) ? 70 : 63;
+        site.topSolid = site.height;
+        site.overlay = (c, y) -> {
+            if (deck.contains(c) && y >= 64 && y <= 69) return Sample.air();
+            return null;
+        };
+
+        var analysis = analyze(d, site);
+        check(analysis.ok());
+        int deckOwned = 0;
+        for (var diff : analysis.start().diffs()) {
+            if (diff.kind() == CellClass.OWNED_BY_DECK) {
+                deckOwned++;
+                check(diff.delta() < 0);
+            }
+            if (deck.contains(diff.cell()))
+                check(diff.kind() == CellClass.OWNED_BY_DECK);
+        }
+        check(deckOwned > 0);
+        check(analysis.start().diffs().stream()
+            .noneMatch(diff -> deck.contains(diff.cell()) && diff.kind() == CellClass.CUT));
+
+        // Formal plan must not refuse with approach_cut on deck-owned overhang.
+        var plan = make(d, site);
+        check(plan.terrain().approach() != null);
+
+        // Clearance still enforced on deck columns: obstacle in [W,W+2) refuses.
+        site.overlay = (c, y) -> {
+            if (deck.contains(c) && y >= 64 && y < 66)
+                return Sample.of(Kind.PROTECTED, "minecraft:oak_fence");
+            if (deck.contains(c) && y >= 66 && y <= 69) return Sample.air();
+            return null;
+        };
+        try {
+            make(d, site);
+            check(false);
+        } catch (RuntimeException e) {
+            check("clearance".equals(e.getMessage()));
+        }
+    }
+
+    /**
+     * H505: Abut below approach surface with high ground — CUT counted (not NONE),
+     * formal plan refuses approach_cut (not NONE-hidden).
+     */
+    static void h505_abutAboveCutCounted() {
+        // G=70, W=64, T=60 → delta=-7, net fill 0, but still CUT (not NONE).
+        check(BridgeApproachAnalysis.classifyJoin(70, 64, -7, 60) == CellClass.CUT);
+        check(BridgeApproachAnalysis.netFill(70, 60, 64) == 0);
+        check(BridgeApproachAnalysis.classifyJoin(70, 64, -7, 60) != CellClass.NONE);
+
+        // No abut: solid high ground → formal approach_cut (regression for diagnosis order).
+        var site = new LandSite();
+        site.height = c -> 70;
+        site.topSolid = c -> 70;
+        var plain = withApproach(deck(40), approachManual(ApproachPlacement.START, 8, 64));
+        try {
+            make(plain, site);
+            check(false);
+        } catch (RuntimeException e) {
+            check("approach_cut".equals(e.getMessage()));
+            check("approach_cut".equals(BridgeRuntime.diagnostic(e)));
+        }
+
+        // With abut top below surface: analysis must count CUT, not NONE.
+        var abut = new AbutmentSpec(AbutmentPlacement.START, AbutmentType.WING_WALL, 7, 2, ABUT,
+            new WingSpec(8, 0, 1), null);
+        var d = withApproach(withAbut(deck(40), abut), approachManual(ApproachPlacement.START, 8, 64));
+        var analysis = analyze(d, site);
+        check(analysis.ok());
+        boolean sawCut = false;
+        boolean sawHiddenNone = false;
+        for (var diff : analysis.start().diffs()) {
+            if (diff.kind() == CellClass.CUT) {
+                sawCut = true;
+                check(diff.delta() < 0);
+            }
+            // Must not hide required cut as NONE when abut top is below surface.
+            if (diff.delta() < 0 && diff.kind() == CellClass.NONE)
+                sawHiddenNone = true;
+        }
+        check(!sawHiddenNone);
+        check(sawCut || analysis.cutBlocks() > 0 || analysis.start().cutBlocks() > 0);
+    }
+
+    /**
+     * H506: ABUT_CONFLICT with delta &lt; 0 classifies as conflict (not CUT);
+     * formal plan reports abut_conflict, never approach_cut from the old delta&lt;0 widen.
+     */
+    static void h506_abutConflictBeforeCut() {
+        // Oracle: high ground + surface below abut top → conflict (old planner widened to approach_cut).
+        check(BridgeApproachAnalysis.classifyJoin(70, 64, -7, 66) == CellClass.ABUT_CONFLICT);
+        check(BridgeApproachAnalysis.classifyJoin(70, 64, -7, 66) != CellClass.CUT);
+
+        var stepped = new AbutmentSpec(AbutmentPlacement.START, AbutmentType.STEPPED, 7, 2, ABUT,
+            null, new StepSpec(2, 3, 2));
+        // Walk below abut crown → ABUT_CONFLICT on shared columns; G=48 lets abutments place.
+        var d = withApproach(withAbut(deck(40), stepped), approachManual(ApproachPlacement.START, 8, 49));
+        var site = new LandSite();
+        site.height = c -> 48;
+        site.topSolid = c -> 48;
+
+        var analysis = analyze(d, site);
+        check(analysis.ok());
+        check(analysis.abutConflict() > 0
+            || analysis.start().diffs().stream()
+                .anyMatch(diff -> diff.kind() == CellClass.ABUT_CONFLICT));
+
+        // Analysis with high ground still counts conflict (and delta&lt;0) without hiding as CUT-only.
+        site.height = c -> 70;
+        site.topSolid = c -> 70;
+        var high = analyze(d, site);
+        check(high.ok());
+        check(high.start().diffs().stream()
+            .anyMatch(diff -> diff.kind() == CellClass.ABUT_CONFLICT && diff.delta() < 0));
+
+        // Formal refuse: abut can build on G=48; approach must report abut_conflict (not approach_cut).
+        site.height = c -> 48;
+        site.topSolid = c -> 48;
+        try {
+            make(d, site);
+            check(false);
+        } catch (RuntimeException e) {
+            String code = e.getMessage();
+            String diag = BridgeRuntime.diagnostic(e);
+            if (!"abut_conflict".equals(code) && !"abut_conflict".equals(diag))
+                throw new AssertionError("expected abut_conflict, got msg=" + code + " diag=" + diag, e);
+            check(!"approach_cut".equals(code));
+            check(!"approach_cut".equals(diag));
+        }
     }
 
     /** H502: Shared ElevY — deck screen Y equals approach station-0 under rising target. */

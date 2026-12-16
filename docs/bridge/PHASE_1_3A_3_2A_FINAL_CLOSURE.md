@@ -2,9 +2,9 @@
 
 **Status:** CLOSED  
 **Baseline (original acceptance):** `85ea672`  
-**Closure HEAD:** `57a264a` (Lifecycle Hotfix 4 docs)  
+**Closure HEAD:** post Lifecycle Hotfix 5 (planner/analysis consistency)
 
-Construction Integration Hotfix + Lifecycle Hotfixes 2–4 already satisfy the original Tasks A–L. This document is the **gap matrix and freeze line**, not a re-implementation.
+Construction Integration Hotfix + Lifecycle Hotfixes 2–5 satisfy the original Tasks A–L plus analysis/planner CUT/deck/conflict parity. This document is the **gap matrix and freeze line**, not a re-implementation.
 
 **Frozen:** no limited excavation, no Phase 1.3A.3.2B.
 
@@ -19,8 +19,9 @@ Construction Integration Hotfix + Lifecycle Hotfixes 2–4 already satisfy the o
 | `b9eec8c` | Lifecycle 3: `approachVerify` vs unbuilt abutSupport; settle/Sync semantics |
 | `a9f1df6` | Lifecycle 4: A503/H503 control vs destroy authenticity |
 | `57a264a` | Lifecycle 4 implementation note |
+| Hotfix 5 | Deck before CUT; abut CUT stats; ABUT_CONFLICT diagnosis; H504–H506 |
 
-Detail docs: [HOTFIX](PHASE_1_3A_3_2A_HOTFIX.md) · [LH2](PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_2.md) · [LH3](PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_3.md) · [LH4](PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_4.md)
+Detail docs: [HOTFIX](PHASE_1_3A_3_2A_HOTFIX.md) · [LH2](PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_2.md) · [LH3](PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_3.md) · [LH4](PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_4.md) · [LH5](PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_5.md)
 
 ## Original P0 / P1 → HEAD
 
@@ -64,16 +65,16 @@ Detail docs: [HOTFIX](PHASE_1_3A_3_2A_HOTFIX.md) · [LH2](PHASE_1_3A_3_2A_LIFECY
 | 7 | Partial history replay | H501 mid-stop + CommandService path |
 | 8 | Real ServerWorld GameTest | A503 (control vs destroy, settle, undo, clearance) |
 
-## Closure verification (this round)
+## Closure verification
 
-| Gate | Result |
+| Gate | Hotfix 5 result |
 |---|---|
-| `ApproachDesignerTest` (H484–H503) | PASS |
+| `ApproachDesignerTest` (H484–H506) | PASS |
 | `gradlew test build` | PASS |
 | `runServerSmoke` | `PLOT_SERVER_SMOKE_PASS` |
-| `runGameTest` | **18/18** required tests passed (includes A503) |
+| `runGameTest` | **18/18** (includes A503) |
 
-No production regressions found; no code changes required beyond docs.
+Hotfix 5 planner/analysis consistency verified; still no excavation.
 
 ## Freeze line
 

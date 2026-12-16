@@ -1,6 +1,6 @@
 # Phase 1.3A.3.2A — Acceptance
 
-**Status: CLOSED** (flush pave + limited support fill). See [FINAL_CLOSURE](PHASE_1_3A_3_2A_FINAL_CLOSURE.md).
+**Status: CLOSED** (flush pave + limited support fill), after Hotfix 5 consistency. See [FINAL_CLOSURE](PHASE_1_3A_3_2A_FINAL_CLOSURE.md).
 
 **Frozen:** no limited excavation / no Phase 1.3A.3.2B.
 
@@ -18,11 +18,13 @@ Lifecycle Hotfix 3 (verify↔abutSupport contract, smooth-stone settle, real des
 
 Lifecycle Hotfix 4 (control vs destroy fill refuse authenticity): [PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_4.md](PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_4.md).
 
+Lifecycle Hotfix 5 (deck vs CUT order, abut CUT stats, conflict diagnosis, H503/H504–H506): [PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_5.md](PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_5.md).
+
 Final closure matrix (original `85ea672` P0/P1/Tasks A–L → HEAD): [PHASE_1_3A_3_2A_FINAL_CLOSURE.md](PHASE_1_3A_3_2A_FINAL_CLOSURE.md).
 
 ## Tests
 
-- Hardened **H484–H503** (`WorldBackedApproachSite`; H503 = pre-build `verify` with unbuilt `abutSupport`).
+- Hardened **H484–H506** (`WorldBackedApproachSite`; H503 = pre-build `verify` with unbuilt `abutSupport`; H504–H506 = deck/CUT/conflict consistency).
 - ServerWorld GameTest: `BridgeUnderwaterGameTest.a503_approachPaveFill` — pre-build `verify`, BridgeBuild settle, **destroy built** abutSupport + fill refuse/no overwrite, undo, fence clearance.
 - Underwater W344 remains the pier fluid baseline.
 

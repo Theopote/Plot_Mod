@@ -27,6 +27,10 @@ See [PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_3.md](PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_3.m
 
 See [PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_4.md](PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_4.md): A503/H503 control vs destroy (AIR target), SyncServerPlacement unchanged semantics, strict PROTECTED pave assert.
 
+## Lifecycle Hotfix 5
+
+See [PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_5.md](PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_5.md): deck ownership before CUT; abut CUT accounting; ABUT_CONFLICT diagnosis priority; H503/H504–H506.
+
 ## Golden (slab-only)
 
 W=64, thickness 2 → bottom 62; G=60; fill 61–62; surface 63; no piers/abuts → production `safe` + `stageReady` admit approach fill without pier `ground`.

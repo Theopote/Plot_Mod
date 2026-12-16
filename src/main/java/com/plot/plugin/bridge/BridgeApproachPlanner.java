@@ -207,22 +207,27 @@ final class BridgeApproachPlanner {
             Integer abutTop = abutCells.contains(c) ? abutTops.get(c) : null;
             CellClass kind = BridgeApproachAnalysis.classifyJoin(groundBlockY, W, delta, abutTop);
 
-            if (kind == CellClass.CUT || (delta < 0 && kind != CellClass.OWNED_BY_ABUT))
-                throw new Problem("approach_cut", c);
-            if (kind == CellClass.ABUT_CONFLICT)
-                throw new Problem("abut_conflict", c);
-            if (kind == CellClass.UNSAFE)
-                throw new Problem("approach", c);
-
-            // Clearance on every traffic surface — including owned deck / abut crown
-            assertClearance(site, occupancy, c, W, budget);
-
+            // Deck ownership before CUT (match analysis). Clearance still required.
+            // Do not run clearance before CUT on non-deck columns: overhanging soil in
+            // [W,W+CLEARANCE) would false-report clearance instead of approach_cut.
             if (deckCells.contains(c)) {
+                assertClearance(site, occupancy, c, W, budget);
                 reused += Math.max(0, delta);
                 reusedKeys.add(Terrain.key(c.x(), surfaceY, c.z()));
                 evidence.append(c).append("@deck;");
                 continue;
             }
+
+            // ABUT_CONFLICT before CUT — do not widen CUT via raw delta < 0.
+            if (kind == CellClass.ABUT_CONFLICT)
+                throw new Problem("abut_conflict", c);
+            if (kind == CellClass.CUT)
+                throw new Problem("approach_cut", c);
+            if (kind == CellClass.UNSAFE)
+                throw new Problem("approach", c);
+
+            // Clearance on every remaining traffic surface (fill / pave / abut crown).
+            assertClearance(site, occupancy, c, W, budget);
 
             if (kind == CellClass.OWNED_BY_ABUT) {
                 reused += BridgeApproachAnalysis.terrainFill(groundBlockY, W);

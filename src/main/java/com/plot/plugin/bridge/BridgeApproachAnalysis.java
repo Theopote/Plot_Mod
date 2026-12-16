@@ -323,11 +323,11 @@ final class BridgeApproachAnalysis {
         if (blocksTraffic && approachSurface < T)
             return CellClass.ABUT_CONFLICT;
         if (approachSurface >= T) {
-            // Legal sit-on / fill above abut
-            int net = netFill(groundBlockY, T, targetWalkY);
-            if (net == 0 && delta <= 0) return CellClass.NONE;
+            // Cut before net==0 NONE — abut below surface does not hide required excavation.
             if (delta < 0) return CellClass.CUT;
-            return net > 0 ? CellClass.FILL : CellClass.NONE;
+            int net = netFill(groundBlockY, T, targetWalkY);
+            if (net == 0) return CellClass.NONE;
+            return CellClass.FILL;
         }
         // Surface below T but walk not flush — fill would pass through abut body
         return CellClass.ABUT_CONFLICT;

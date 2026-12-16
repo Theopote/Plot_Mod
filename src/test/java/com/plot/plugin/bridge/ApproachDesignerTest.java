@@ -58,4 +58,7 @@ final class ApproachDesignerTest {
     @Test void h501_partialHistoryContract() { ApproachChecks.h501_partialHistoryContract(); }
     @Test void h502_unifiedElevY() { ApproachChecks.h502_unifiedElevY(); }
     @Test void h503_verifyBeforeBuildAbutSupport() { ApproachChecks.h503_verifyBeforeBuildAbutSupport(); }
+    @Test void h504_deckOwnsBeforeCut() { ApproachChecks.h504_deckOwnsBeforeCut(); }
+    @Test void h505_abutAboveCutCounted() { ApproachChecks.h505_abutAboveCutCounted(); }
+    @Test void h506_abutConflictBeforeCut() { ApproachChecks.h506_abutConflictBeforeCut(); }
 }
