@@ -12,8 +12,8 @@ import com.plot.plugin.bridge.BridgeProject.LayoutMode;
 import com.plot.plugin.bridge.BridgeProject.Pier;
 import com.plot.plugin.bridge.BridgeProject.Section;
 import com.plot.plugin.bridge.BridgeProject.Space;
-import com.plot.plugin.bridge.BridgeProject.StepSpec;
 import com.plot.plugin.bridge.BridgeProject.SupportSpec;
+import com.plot.plugin.bridge.BridgeProject.WingSpec;
 import com.plot.plugin.bridge.BridgeSupports.Cell;
 import com.plot.plugin.bridge.BridgeSupports.Kind;
 import com.plot.plugin.bridge.BridgeSupports.Land;
@@ -141,13 +141,12 @@ public final class BridgeUnderwaterGameTest {
      */
     private static final class SyncServerPlacement implements IBlockPlacementService {
         private final java.util.function.BiFunction<BlockPos, String, Boolean> writer;
-        private boolean busy;
 
         SyncServerPlacement(java.util.function.BiFunction<BlockPos, String, Boolean> writer) {
             this.writer = writer;
         }
 
-        public boolean isBusy() { return busy; }
+        public boolean isBusy() { return false; }
         public ProgressSnapshot getProgressSnapshot() { return null; }
         public boolean cancelAll() { return false; }
         public boolean supportsCheckedWrites() { return true; }
@@ -158,43 +157,39 @@ public final class BridgeUnderwaterGameTest {
 
         public void enqueueChecked(List<BlockWrite> writes, WriteGuard guard,
                                    java.util.function.Consumer<ExecutionResult> done) {
-            busy = true;
-            try {
-                List<Integer> ok = new ArrayList<>();
-                List<String> baselines = new ArrayList<>();
-                int failed = 0, unchanged = 0;
-                for (int i = 0; i < writes.size(); i++) {
-                    BlockWrite w = writes.get(i);
-                    if (guard.cancelled()) break;
-                    String baseline = guard.baseline(w);
-                    baselines.add(baseline == null ? "" : baseline);
-                    if (baseline != null && baseline.equals(w.blockId())) {
-                        unchanged++;
-                        ok.add(i);
-                        continue;
-                    }
-                    if (!writer.apply(w.pos().toImmutable(), w.blockId())) {
-                        failed++;
-                        continue;
-                    }
-                    if (!guard.observed(w)) {
-                        failed++;
-                        continue;
-                    }
+            List<Integer> ok = new ArrayList<>();
+            List<String> baselines = new ArrayList<>();
+            int failed = 0, unchanged = 0;
+            for (int i = 0; i < writes.size(); i++) {
+                BlockWrite w = writes.get(i);
+                if (guard.cancelled()) break;
+                String baseline = guard.baseline(w);
+                baselines.add(baseline == null ? "" : baseline);
+                if (baseline != null && baseline.equals(w.blockId())) {
+                    unchanged++;
                     ok.add(i);
+                    continue;
                 }
-                done.accept(new ExecutionResult(ok.size(), failed, writes.size(), false,
-                    List.copyOf(ok), List.copyOf(baselines), unchanged, List.of()));
-            } finally {
-                busy = false;
+                if (!writer.apply(w.pos().toImmutable(), w.blockId())) {
+                    failed++;
+                    continue;
+                }
+                if (!guard.observed(w)) {
+                    failed++;
+                    continue;
+                }
+                ok.add(i);
             }
+            // Must not hold busy across done — BridgeBuild chains the next wave synchronously.
+            done.accept(new ExecutionResult(ok.size(), failed, writes.size(), false,
+                List.copyOf(ok), List.copyOf(baselines), unchanged, List.of()));
         }
     }
 
     private static void drain(BridgeBuild job, SyncServerPlacement queue) {
-        for (int i = 0; i < 4000 && (queue.isBusy() || job.running()); i++) {
-            // Sync placement completes inside enqueueChecked; spin only for async settle flags.
-        }
+        // Sync placement completes inside enqueueChecked; waves chain before start() returns.
+        if (queue.isBusy() || job.running())
+            throw new IllegalStateException("sync placement left job running");
     }
 
     @GameTest(structure = "plot_lamp_test:lamp_yard", maxTicks = 200)
@@ -370,39 +365,51 @@ public final class BridgeUnderwaterGameTest {
      */
     @GameTest(structure = "plot_lamp_test:lamp_yard", maxTicks = 400)
     public void a503_approachPaveFill(TestContext test) {
-        BlockPos origin = new BlockPos(4, 2, 4);
-        for (int dx = 0; dx <= 36; dx++) {
-            for (int dz = 3; dz <= 9; dz++) {
+        try {
+            a503Body(test);
+        } catch (Throwable t) {
+            StringBuilder sb = new StringBuilder(String.valueOf(t));
+            for (StackTraceElement e : t.getStackTrace()) {
+                sb.append(" | ").append(e);
+                if (sb.length() > 900) break;
+            }
+            test.assertTrue(false, Text.literal(sb.toString()));
+        }
+    }
+
+    private void a503Body(TestContext test) {
+        BlockPos origin = new BlockPos(2, 2, 2);
+        // Wide pad: stepped abut + approach bands extend beyond the deck envelope.
+        for (int dx = 0; dx <= 40; dx++) {
+            for (int dz = 0; dz <= 14; dz++) {
                 test.setBlockState(origin.add(dx, 0, dz), Blocks.DIRT.getDefaultState());
-                test.setBlockState(origin.add(dx, 1, dz), Blocks.AIR.getDefaultState());
-                test.setBlockState(origin.add(dx, 2, dz), Blocks.AIR.getDefaultState());
-                test.setBlockState(origin.add(dx, 3, dz), Blocks.AIR.getDefaultState());
-                test.setBlockState(origin.add(dx, 4, dz), Blocks.AIR.getDefaultState());
+                for (int dy = 1; dy <= 8; dy++)
+                    test.setBlockState(origin.add(dx, dy, dz), Blocks.AIR.getDefaultState());
             }
         }
 
         BlockPos absOrigin = test.getAbsolutePos(origin);
         int groundY = absOrigin.getY();
         int deckWalk = groundY + 4;
-        int x0 = absOrigin.getX() + 8;
-        int z0 = absOrigin.getZ() + 6;
+        int x0 = absOrigin.getX() + 10;
+        int z0 = absOrigin.getZ() + 7;
         Land land = serverLand(test);
         Looking look = worldLooking(test);
 
         var preset = PRESETS.get(SLAB);
         var approach = new BridgeProject.ApproachSpec(
-            BridgeProject.ApproachPlacement.START, 8,
+            BridgeProject.ApproachPlacement.START, 6,
             BridgeProject.ApproachWidthMode.INHERIT_DECK, null,
             BridgeProject.ApproachTargetMode.MANUAL, (double) deckWalk,
             null, null, true);
-        // Stepped abut extends landward into approach so abutSupport deps are non-empty.
+        // Wing at bearingTop extends landward into approach (straight body stays under deck).
         var abut = new BridgeProject.AbutmentSpec(
-            BridgeProject.AbutmentPlacement.START, BridgeProject.AbutmentType.STEPPED, 7, 2,
-            "minecraft:cobblestone", null, new StepSpec(2, 3, 2));
+            BridgeProject.AbutmentPlacement.START, BridgeProject.AbutmentType.WING_WALL, 7, 2,
+            "minecraft:cobblestone", new WingSpec(6, 0, 1), null);
         var section = new Section(preset.structure(), 1, preset.width(), preset.thickness(),
             preset.materials(), null, null, null, abut, approach);
         Design design = Design.draft("A503").edit("a503",
-            new Alignment(Space.WORLD_XZ, x0, z0, x0 + 16, z0),
+            new Alignment(Space.WORLD_XZ, x0, z0, x0 + 14, z0),
             deckWalk, section);
         var planKey = new BridgePlacementPlan.Key("gt", design.id(), design.revision(), "world", "overworld",
             "session", "projection", "flat", "palette", "approach", "checked");
