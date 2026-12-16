@@ -38,7 +38,9 @@ public final class BridgePanel {
     private final ImBoolean abutments = new ImBoolean();
     private final ImInt preferred = new ImInt(), manual = new ImInt(), pierWidth = new ImInt(),
         pierDepth = new ImInt(), pierGap = new ImInt(), capWidth = new ImInt(), capDepth = new ImInt(),
-        capHeight = new ImInt(), abutWidth = new ImInt(), abutDepth = new ImInt();
+        capHeight = new ImInt(), abutWidth = new ImInt(), abutDepth = new ImInt(),
+        wingLength = new ImInt(), wingThickness = new ImInt(), wingAngle = new ImInt(),
+        stepCount = new ImInt(), stepRun = new ImInt(), stepRise = new ImInt();
     private final ImString capState = new ImString(512), pierState = new ImString(512),
         abutState = new ImString(512);
     private Pier pierType;
@@ -160,6 +162,14 @@ public final class BridgePanel {
             abutWidth.set(abut == null || !abut.enabled() ? defaultW : Math.min(64, abut.width()));
             abutDepth.set(abut == null || !abut.enabled() ? 2 : abut.depth());
             abutState.set(abut == null || abut.material() == null ? "minecraft:stone_bricks" : abut.material());
+            var wing = abut == null || abut.wing() == null ? WingSpec.DEFAULTS : abut.wing();
+            wingLength.set(wing.length());
+            wingAngle.set((int) Math.round(wing.angleDeg()));
+            wingThickness.set(wing.thickness());
+            var step = abut == null || abut.step() == null ? StepSpec.DEFAULTS : abut.step();
+            stepCount.set(step.count());
+            stepRun.set(step.run());
+            stepRise.set(step.rise());
             dimensions[1].set(Integer.toString(spec == null ? s.spanCount() : 1));
             dimensions[2].set(Double.toString(s.width()));
             dimensions[3].set(Double.toString(s.thickness()));
@@ -342,10 +352,26 @@ public final class BridgePanel {
             }
             ImGui.endCombo();
         }
-        ImGui.textWrapped(tr("abutment_type") + ": " + tr(AbutmentType.STRAIGHT_WALL.name()));
-        abutType = AbutmentType.STRAIGHT_WALL;
+        if (ImGui.beginCombo(tr("abutment_type"), tr(abutType.name()))) {
+            for (AbutmentType t : AbutmentType.values()) {
+                if (ImGui.selectable(tr(t.name()), t == abutType)) {
+                    abutType = t;
+                    dirty = true;
+                }
+            }
+            ImGui.endCombo();
+        }
         integer("abutment_width", abutWidth);
         integer("abutment_depth", abutDepth);
+        if (abutType == AbutmentType.WING_WALL) {
+            integer("wing_length", wingLength);
+            integer("wing_angle", wingAngle);
+            integer("wing_thickness", wingThickness);
+        } else if (abutType == AbutmentType.STEPPED) {
+            integer("step_count", stepCount);
+            integer("step_run", stepRun);
+            integer("step_rise", stepRise);
+        }
         ImGui.textWrapped(tr("abutment_height_auto"));
     }
 
@@ -710,9 +736,15 @@ public final class BridgePanel {
             automatic.get() ? preferred.get() : 0, pierType, pierWidth.get(), pierDepth.get(),
             pierType == Pier.DOUBLE ? pierGap.get() : 0, capWidth.get(), capDepth.get(), capHeight.get(),
             capState.get().strip(), pierState.get().strip(), allowWater.get()) : null;
-        AbutmentSpec abut = abutments.get()
-            ? new AbutmentSpec(abutPlacement, abutType, abutWidth.get(), abutDepth.get(), abutState.get().strip())
-            : null;
+        AbutmentSpec abut = null;
+        if (abutments.get()) {
+            WingSpec wing = abutType == AbutmentType.WING_WALL
+                ? new WingSpec(wingLength.get(), wingAngle.get(), wingThickness.get()) : null;
+            StepSpec step = abutType == AbutmentType.STEPPED
+                ? new StepSpec(stepCount.get(), stepRun.get(), stepRise.get()) : null;
+            abut = new AbutmentSpec(abutPlacement, abutType, abutWidth.get(), abutDepth.get(),
+                abutState.get().strip(), wing, step);
+        }
         int spans = spec == null ? Integer.parseInt(dimensions[1].get()) : automatic.get() ? 1 : manual.get();
         Section section = new Section(structure, spans, number(dimensions[2]), number(dimensions[3]),
             palette, box, twin, spec, abut);

@@ -350,6 +350,73 @@ public final class SlabPlanner {
         rows(row, squared, left, right, first, end, cuts);
     }
 
+    /**
+     * Positive-area raster of a local rectangle from origin along vector {@code (ax,az)}
+     * (world length {@code |A|}) with transverse half-width {@code halfW}.
+     * Reuses {@link #sign}/{@link #edge}/{@link #Cut}; does not alter {@link #endRect}/{@link #scan}/{@link #support}.
+     */
+    static void orientedRect(double ox, double oz, double ax, double az, double halfW, Row row) {
+        if (!(halfW > 0) || !(Math.abs(ox) <= 30_000_000 && Math.abs(oz) <= 30_000_000))
+            throw new IllegalArgumentException("abutment");
+        if (ax == 0 && az == 0) throw new IllegalArgumentException("abutment");
+        if (ax == 0 || az == 0) {
+            double x0 = ox, z0 = oz, x1 = ox + ax, z1 = oz + az;
+            double minX, maxX, minZ, maxZ;
+            if (az == 0) { // along X
+                minX = Math.min(x0, x1); maxX = Math.max(x0, x1);
+                minZ = z0 - halfW; maxZ = z0 + halfW;
+            } else {
+                minZ = Math.min(z0, z1); maxZ = Math.max(z0, z1);
+                minX = x0 - halfW; maxX = x0 + halfW;
+            }
+            int pl = (int) Math.floor(minX), pr = (int) Math.ceil(maxX);
+            int pf = (int) Math.floor(minZ), pe = (int) Math.ceil(maxZ);
+            if (pe - pf > MAX_ROWS) throw new IllegalArgumentException("budget");
+            for (int rz = pf; rz < pe; rz++) row.visit(rz, pl, pr);
+            return;
+        }
+        BigDecimal px = new BigDecimal(ox), pz = new BigDecimal(oz);
+        BigDecimal dx = new BigDecimal(ax), dz = new BigDecimal(az);
+        BigDecimal squared = dx.multiply(dx).add(dz.multiply(dz));
+        double length = Math.sqrt(squared.doubleValue());
+        BigDecimal low = BigDecimal.valueOf(-halfW), high = BigDecimal.valueOf(halfW);
+        BigDecimal originDot = px.multiply(dx).add(pz.multiply(dz));
+        BigDecimal cross = pz.multiply(dx).subtract(px.multiply(dz));
+        BigDecimal bx = px.add(dx), bz = pz.add(dz);
+        int left = Integer.MAX_VALUE, right = Integer.MIN_VALUE;
+        int first = Integer.MAX_VALUE, end = Integer.MIN_VALUE;
+        for (BigDecimal u : new BigDecimal[]{low, high}) {
+            BigDecimal xNear = dz.negate().multiply(u), zNear = dx.multiply(u);
+            left = Math.min(left, Math.min(edge(px, xNear, squared, length, false),
+                edge(bx, xNear, squared, length, false)));
+            right = Math.max(right, Math.max(edge(px, xNear, squared, length, true),
+                edge(bx, xNear, squared, length, true)));
+            first = Math.min(first, Math.min(edge(pz, zNear, squared, length, false),
+                edge(bz, zNear, squared, length, false)));
+            end = Math.max(end, Math.max(edge(pz, zNear, squared, length, true),
+                edge(bz, zNear, squared, length, true)));
+        }
+        if (end - first > MAX_ROWS) throw new IllegalArgumentException("budget");
+        Cut[] cuts = {
+            new Cut(dx, dz, originDot.negate(), BigDecimal.ZERO),
+            new Cut(dx.negate(), dz.negate(), originDot.add(squared), BigDecimal.ZERO),
+            new Cut(dz.negate(), dx, cross.negate(), low.negate()),
+            new Cut(dz, dx.negate(), cross, high)
+        };
+        rows(row, squared, left, right, first, end, cuts);
+    }
+
+    /** Continuous outline of the same local rectangle as {@link #orientedRect}. */
+    static Point[] orientedOutline(double ox, double oz, double ax, double az, double halfW) {
+        double len = Math.hypot(ax, az);
+        if (len == 0) throw new IllegalArgumentException("abutment");
+        double nx = -az / len * halfW, nz = ax / len * halfW;
+        return new Point[]{
+            new Point(ox - nx, oz - nz), new Point(ox + ax - nx, oz + az - nz),
+            new Point(ox + ax + nx, oz + az + nz), new Point(ox + nx, oz + nz)
+        };
+    }
+
     public static BridgePlacementPlan plan(Design d, Key key, UUID job, Site site) {
         return BridgePlanner.plan(d, key, job, site);
     }

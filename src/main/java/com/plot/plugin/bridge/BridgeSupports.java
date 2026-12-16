@@ -206,10 +206,10 @@ final class BridgeSupports {
 
         boolean abutmentsIntact(Looking world) {
             if (abutments == null || abutments.isEmpty()) return true;
-            int top = abutments.top();
             for (var e : abutments.ground().entrySet()) {
                 Cell foot = e.getKey();
-                if (!abutmentContinuous(world, foot, e.getValue().y() + 1, top)) return false;
+                if (!abutmentContinuous(world, foot, e.getValue().y() + 1, abutments.columnTop(foot)))
+                    return false;
             }
             return true;
         }
@@ -343,10 +343,10 @@ final class BridgeSupports {
                 }
             }
             if (abutments != null && !abutments.isEmpty()) {
-                int top = abutments.top();
                 for (var entry : abutments.ground().entrySet()) {
                     Cell c = entry.getKey();
                     Ground g = entry.getValue();
+                    int top = abutments.columnTop(c);
                     Sample soil = site.probe(c, g.y());
                     if (soil.kind() != Kind.SUPPORT_GROUND || !g.state().equals(soil.state()))
                         throw new Problem("terrain_changed", c);

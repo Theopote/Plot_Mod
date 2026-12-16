@@ -56,8 +56,27 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
     public enum Space { WORLD_XZ }
     public enum Role { DECK_SURFACE, DECK_BODY, MAIN_GIRDER, PIER_CAP, PIER, ABUTMENT_BODY }
     public enum AbutmentPlacement { NONE, START, END, BOTH }
-    /** Phase 1.3A.1: only STRAIGHT_WALL is constructible. */
-    public enum AbutmentType { STRAIGHT_WALL }
+    /** Phase 1.3A.2: straight wall, wing wall, and stepped abutments. */
+    public enum AbutmentType { STRAIGHT_WALL, WING_WALL, STEPPED }
+
+    /** Wing arms outward from the landward face (length/angle/thickness in blocks / degrees). */
+    public record WingSpec(int length, double angleDeg, int thickness) {
+        public static final WingSpec DEFAULTS = new WingSpec(6, 30, 1);
+        public WingSpec {
+            if (length < 2 || length > 16 || thickness < 1 || thickness > 3
+                || !Double.isFinite(angleDeg) || angleDeg < 0 || angleDeg > 45)
+                throw new IllegalArgumentException("wing");
+        }
+    }
+
+    /** Longitudinal stepped platforms outward from the body (count / run / rise). */
+    public record StepSpec(int count, int run, int rise) {
+        public static final StepSpec DEFAULTS = new StepSpec(2, 3, 2);
+        public StepSpec {
+            if (count < 1 || count > 3 || run < 1 || run > 8 || rise < 1 || rise > 4)
+                throw new IllegalArgumentException("step");
+        }
+    }
 
     public enum Structure {
         BEAM_SLAB, BEAM_BOX, BEAM_TWIN_GIRDER;
@@ -152,18 +171,35 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
 
     /**
      * Optional end abutments. Null or {@link AbutmentPlacement#NONE} means disabled.
-     * Top Y comes from superstructure bearing; bottom Y from per-column terrain.
+     * Top Y comes from superstructure bearing (per-column for stepped); bottom Y from terrain.
      */
     public record AbutmentSpec(AbutmentPlacement placement, AbutmentType type, int width, int depth,
-                               String material) {
+                               String material, WingSpec wing, StepSpec step) {
+        public AbutmentSpec(AbutmentPlacement placement, AbutmentType type, int width, int depth,
+                            String material) {
+            this(placement, type, width, depth, material, null, null);
+        }
+
         public AbutmentSpec {
             if (placement == null || type == null) throw new IllegalArgumentException("abutment");
-            if (type != AbutmentType.STRAIGHT_WALL) throw new IllegalArgumentException("abutment_type");
-            if (placement != AbutmentPlacement.NONE) {
+            if (placement == AbutmentPlacement.NONE) {
+                // Disabled: ignore type-specific extras.
+            } else {
                 if (width < 1 || width > 64 || depth < 1 || depth > 32)
                     throw new IllegalArgumentException("abutment_size");
                 if (material == null) throw new IllegalArgumentException("material");
                 checkState(material);
+                switch (type) {
+                    case STRAIGHT_WALL -> {
+                        if (wing != null || step != null) throw new IllegalArgumentException("abutment_type");
+                    }
+                    case WING_WALL -> {
+                        if (wing == null || step != null) throw new IllegalArgumentException("abutment_type");
+                    }
+                    case STEPPED -> {
+                        if (step == null || wing != null) throw new IllegalArgumentException("abutment_type");
+                    }
+                }
             }
         }
 
