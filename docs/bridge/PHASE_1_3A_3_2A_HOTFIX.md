@@ -1,0 +1,24 @@
+# Phase 1.3A.3.2A — Construction Integration & Replay Hotfix
+
+**Baseline:** `85ea672`. Frozen: abutment geometry, approach stepBand, net-fill helpers, `BridgeBuild` / scheduler / CommandService. **No excavation / no AIR clears / no 1.3A.3.2B.**
+
+## Root cause
+
+Approach writes already landed in `BridgePlacementPlan` and `waves()`, but Snapshot `safe` / `admit` / `supportsFor` still treated `y < layout.bottom` as **pier**. On slab-only bridges (`layout.bottom == bearingTop`, empty pier `ground`), fill below the deck failed `safeToPlace` while Ghost looked fine.
+
+## Fix summary
+
+| Area | Change |
+|---|---|
+| P0 Snapshot / Runtime | Approach-first identity in `safe` / `verify` / `admit` / `supportsFor` / `groundIntact` / `structureIntact` / `stageReady`; Terrain holds pave baselines, fill/surface keys, clearance walk Y |
+| P1 Planner | Shared `resolveTargetWalkY` / `outerBand`; occupancy from emitted writes; clearance on every traffic surface; 4-neighbor `assertAdjacentSurfaceSteps` |
+| UI | ElevY before deck draw; Generate formal approach counts; diagnostic codes; `EndStats`; gitignore `compile-out.txt` / `test-out.txt` |
+| Tests | Hardened H484–H502; GameTest `BridgeApproachGameTest` |
+
+## Golden (slab-only)
+
+W=64, thickness 2 → bottom 62; G=60; fill 61–62; surface 63; no piers/abuts → production `safe` + `stageReady` admit approach fill without pier `ground`.
+
+## Stop line
+
+Freeze at 1.3A.3.2A once construction verify + undo/redo + GameTest pass. Do not open limited excavation.

@@ -300,7 +300,9 @@ final class BridgeRuntime {
         return switch (String.valueOf(e.getMessage())) {
             case "pier_overlap", "contact", "terrain_budget", "no_ground", "pier_water", "pier_blocked", "terrain_changed", "separation", "review_writes", "journal_error", "bounds", "world", "projection", "chunk", "busy", "permission", "material", "protected",
                  "single", "path_required", "integer", "expired", "budget", "pick_line", "changed",
-                 "abutment_overlap", "abutment_size", "abutment" -> e.getMessage();
+                 "abutment_overlap", "abutment_size", "abutment",
+                 "approach_cut", "approach_step", "clearance", "abut_conflict", "approach",
+                 "approach_target", "geometry_unavailable" -> e.getMessage();
             default -> "runtime_error";
         };
     }
@@ -369,6 +371,10 @@ final class BridgeRuntime {
                     var first = upcoming.getFirst().pos();
                     int y = first.getY();
                     var cell = new BridgeSupports.Cell(first.getX(), first.getZ());
+                    var ap = snapshot.approach();
+                    // Approach fill/surface: identity gate — do not require unrelated caps/piers.
+                    if (ap != null && !ap.isEmpty() && ap.isApproach(first.getX(), y, first.getZ()))
+                        return true;
                     // Abutment body cells build before pier/cap gates (Y-bounded, not full column).
                     if (snapshot.abutments() != null && snapshot.abutments().containsBody(cell, y))
                         return true;

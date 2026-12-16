@@ -249,7 +249,8 @@ final class BridgeSupports {
 
         boolean groundIntact(Land site) {
             for (Station station : layout.stations) if (!feetGroundOk(site, station)) return false;
-            return BridgeAbutments.groundIntact(abutments, site);
+            if (!BridgeAbutments.groundIntact(abutments, site)) return false;
+            return BridgeApproachPlanner.approachGroundIntact(approach, site);
         }
 
         boolean shaftsIntact(Looking world) {
@@ -277,7 +278,9 @@ final class BridgeSupports {
 
         /** Full support chain including caps — upper stage and final settle. */
         boolean structureIntact(Land site, Looking world) {
-            return groundIntact(site) && shaftsIntact(world) && abutmentsIntact(world) && capsIntact(world);
+            return groundIntact(site) && shaftsIntact(world) && abutmentsIntact(world)
+                && capsIntact(world)
+                && BridgeApproachPlanner.approachStructureIntact(approach, world);
         }
 
         /**
@@ -286,12 +289,17 @@ final class BridgeSupports {
          */
         boolean supportsFor(Land site, Looking world, Collection<Write> scope) {
             if (scope == null || scope.isEmpty()) return true;
+            if (!BridgeApproachPlanner.approachSupportsFor(approach, site, world, scope)) return false;
             boolean anyPier = false, anyCap = false, anyUpper = false, anyAbut = false;
             var feetNeeded = new HashSet<Cell>();
             var abutNeeded = new HashSet<Cell>();
             var stationsNeeded = new HashSet<Station>();
             for (Write w : scope) {
                 Cell c = new Cell(w.x(), w.z());
+                if (approach != null && !approach.isEmpty()
+                    && (approach.isFill(w) || approach.isSurface(w))) {
+                    continue; // validated above
+                }
                 if (abutments != null && abutments.containsBody(c, w.y())) {
                     anyAbut = true;
                     abutNeeded.add(c);
@@ -403,16 +411,21 @@ final class BridgeSupports {
                 for (int y = layout.bottom; y < layout.top; y++) {
                     if (site.probe(c, y).kind() != Kind.AIR) throw new Problem("pier_blocked", c);
                 }
+            BridgeApproachPlanner.approachVerify(approach, site);
         }
 
         /**
          * Redo admission for remaining writes. Upper-only remainders still require intact supports.
          */
         void admit(Land site, Looking world, Collection<Write> remaining) {
-            boolean anyUpper = remaining.stream().anyMatch(w -> w.y() >= layout.top);
             var need = new HashSet<String>();
             for (Write w : remaining) need.add(w.x() + "," + w.y() + "," + w.z());
+            BridgeApproachPlanner.approachAdmit(approach, site, world, remaining, need);
+            boolean anyApproach = remaining.stream().anyMatch(this::isApproachWrite);
+            boolean anyUpper = remaining.stream().anyMatch(w ->
+                !isApproachWrite(w) && w.y() >= layout.top);
             for (Write w : remaining) {
+                if (isApproachWrite(w)) continue;
                 if (w.y() >= layout.top) continue;
                 Cell c = new Cell(w.x(), w.z());
                 if (abutments != null && abutments.containsBody(c, w.y())) {
@@ -437,23 +450,33 @@ final class BridgeSupports {
                     }
                 }
             }
-            // Upper-only remainder still needs existing ground + shafts + caps.
-            boolean onlyUpper = anyUpper && remaining.stream().allMatch(w -> w.y() >= layout.top);
+            // Upper-only redo still needs intact supports — but not when approach remainders
+            // are part of this redo (slab-only top==bottom would otherwise false-trigger).
+            boolean onlyUpper = anyUpper && !anyApproach && remaining.stream()
+                .filter(w -> !isApproachWrite(w))
+                .allMatch(w -> w.y() >= layout.top);
             if (onlyUpper && !structureIntact(site, world)) throw new Problem("terrain_changed",
                 problemCell());
-            // Cap remainder without pier/abutment body writes still needs ground + shafts.
             boolean needsShafts = remaining.stream().noneMatch(w ->
-                    (abutments != null && abutments.containsBody(new Cell(w.x(), w.z()), w.y()))
+                    isApproachWrite(w)
+                        || (abutments != null && abutments.containsBody(new Cell(w.x(), w.z()), w.y()))
                         || w.y() < layout.bottom)
-                && remaining.stream().anyMatch(w -> w.y() < layout.top);
+                && remaining.stream().anyMatch(w -> !isApproachWrite(w) && w.y() < layout.top);
             if (needsShafts && !supportsIntact(site, world)) throw new Problem("terrain_changed",
                 problemCell());
+        }
+
+        private boolean isApproachWrite(Write w) {
+            return approach != null && !approach.isEmpty()
+                && (approach.isFill(w) || approach.isSurface(w));
         }
 
         private Cell problemCell() {
             if (!layout.stations.isEmpty()) return layout.stations.getFirst().feet().iterator().next();
             if (abutments != null && !abutments.isEmpty())
                 return abutments.ground().keySet().iterator().next();
+            if (approach != null && !approach.isEmpty() && !approach.ground().isEmpty())
+                return approach.ground().keySet().iterator().next();
             return new Cell(0, 0);
         }
 
@@ -477,6 +500,13 @@ final class BridgeSupports {
         }
 
         boolean safe(Land site, Cell c, int y, Looking world) {
+            // Approach identity before pier Y-band (fill may sit below layout.bottom).
+            if (approach != null && !approach.isEmpty()
+                && approach.isApproach(c.x(), y, c.z())) {
+                // Fill must still be air; flush pave may overwrite existing ground at surface Y.
+                if (approach.isFill(c.x(), y, c.z()) && !clearance(site, c, y)) return false;
+                return BridgeApproachPlanner.approachSafe(approach, site, c, y, world);
+            }
             // Upper occupancy matches first-build checkColumn/restorable (not air-only clearance).
             if (y >= layout.top) return true;
             if (abutments != null && abutments.containsBody(c, y)) {

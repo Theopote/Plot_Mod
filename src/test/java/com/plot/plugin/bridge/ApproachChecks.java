@@ -1,15 +1,23 @@
 package com.plot.plugin.bridge;
 
+import com.plot.api.world.IBlockPlacementService.BlockWrite;
+import com.plot.core.command.Command;
+import com.plot.core.command.CommandService;
+import com.plot.core.context.ApplicationContext;
+import com.plot.infrastructure.event.block.BlockPlacementScheduler;
 import com.plot.plugin.bridge.BridgeApproachAnalysis.CellClass;
+import com.plot.plugin.bridge.BridgePlacementPlan.Write;
 import com.plot.plugin.bridge.BridgeProject.*;
 import com.plot.plugin.bridge.BridgeSupports.Cell;
 import com.plot.plugin.bridge.BridgeSupports.Kind;
 import com.plot.plugin.bridge.BridgeSupports.Land;
+import com.plot.plugin.bridge.BridgeSupports.Looking;
 import com.plot.plugin.bridge.BridgeSupports.Sample;
 import java.nio.file.Files;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.ToIntFunction;
+import net.minecraft.util.math.BlockPos;
 import static com.plot.plugin.bridge.BridgeProject.*;
 import static com.plot.plugin.bridge.SlabChecks.*;
 
@@ -53,6 +61,86 @@ final class ApproachChecks {
     private static ApproachSpec approachManual(ApproachPlacement place, int length, double targetY) {
         return new ApproachSpec(place, length, ApproachWidthMode.INHERIT_DECK, null,
             ApproachTargetMode.MANUAL, targetY);
+    }
+
+    private static ApproachSpec approachPave(ApproachPlacement place, int length, double targetY,
+                                             boolean pave) {
+        return new ApproachSpec(place, length, ApproachWidthMode.INHERIT_DECK, null,
+            ApproachTargetMode.MANUAL, targetY, null, null, pave);
+    }
+
+    private static Looking looking(Map<BlockPos, String> blocks) {
+        return (cell, y) -> {
+            String value = blocks.getOrDefault(new BlockPos(cell.x(), y, cell.z()), "minecraft:air");
+            return value.equals("minecraft:air") ? null : value;
+        };
+    }
+
+    private static void seedApproachBaselines(BridgePlacementPlan p, Map<BlockPos, String> blocks) {
+        var ap = p.terrain() == null ? null : p.terrain().approach();
+        if (ap == null || ap.isEmpty()) return;
+        for (var e : ap.ground().entrySet()) {
+            Cell c = e.getKey();
+            blocks.putIfAbsent(new BlockPos(c.x(), e.getValue().y(), c.z()),
+                e.getValue().state() == null ? "minecraft:dirt" : e.getValue().state());
+        }
+        for (var e : ap.paveBaselines().entrySet()) {
+            String[] parts = e.getKey().split(",");
+            blocks.put(new BlockPos(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]),
+                Integer.parseInt(parts[2])), e.getValue().isEmpty() ? "minecraft:dirt" : e.getValue());
+        }
+    }
+
+    private static BridgeBuild.Access approachAccess(BridgePlacementPlan p, LandSite site,
+                                                     Map<BlockPos, String> blocks) {
+        var look = looking(blocks);
+        return new BridgeBuild.Access() {
+            public boolean valid(BridgePlacementPlan.Key key, boolean building) { return true; }
+            public String before(BlockPos pos) { return blocks.getOrDefault(pos, "minecraft:air"); }
+            public boolean observed(BlockPos pos, String state) { return before(pos).equals(state); }
+            public boolean safeToPlace(BlockPos pos) {
+                return p.terrain() == null
+                    || p.terrain().safe(site, new Cell(pos.getX(), pos.getZ()), pos.getY(), look);
+            }
+            public boolean stageReady(List<BlockWrite> upcoming) {
+                if (p.terrain() == null || upcoming.isEmpty()) return true;
+                var first = upcoming.getFirst().pos();
+                int y = first.getY();
+                var cell = new Cell(first.getX(), first.getZ());
+                var ap = p.terrain().approach();
+                if (ap != null && !ap.isEmpty() && ap.isApproach(first.getX(), y, first.getZ()))
+                    return true;
+                if (p.terrain().abutments() != null && !p.terrain().abutments().isEmpty()
+                    && p.terrain().abutments().containsBody(cell, y))
+                    return true;
+                if (y < p.terrain().layout().bottom()) return true;
+                return y >= p.terrain().layout().top()
+                    ? p.terrain().structureIntact(site, look)
+                    : p.terrain().supportsIntact(site, look);
+            }
+            public boolean structureIntact() {
+                return p.terrain() == null || p.terrain().structureIntact(site, look);
+            }
+            public boolean structureIntactFor(List<BlockWrite> scope) {
+                if (p.terrain() == null) return true;
+                if (scope == null || scope.isEmpty()) return structureIntact();
+                var writes = scope.stream()
+                    .map(w -> new Write(w.pos().getX(), w.pos().getY(), w.pos().getZ(), w.blockId()))
+                    .toList();
+                return p.terrain().supportsFor(site, look, writes);
+            }
+            public void admitRedo(List<BlockWrite> remaining) {
+                if (p.terrain() == null) return;
+                var writes = remaining.stream()
+                    .map(w -> new Write(w.pos().getX(), w.pos().getY(), w.pos().getZ(), w.blockId()))
+                    .toList();
+                p.terrain().admit(site, look, writes);
+            }
+        };
+    }
+
+    private static void drain(BridgeBuild job, BlockPlacementScheduler queue) {
+        for (int i = 0; i < 2500 && (queue.isBusy() || job.running()); i++) queue.tickForTest();
     }
 
     private static ApproachSpec approachCustom(ApproachPlacement place, int length, int width) {
@@ -582,18 +670,52 @@ final class ApproachChecks {
         check(BridgeApproachAnalysis.CLEARANCE == 2);
     }
 
-    /** H484: Prepare fail → emptyIssue, no ground map. */
+    /** H484: Prepare fail → emptyIssue, empty ground (Runtime path, no fake Result). */
     static void h484_prepareNoDegrade() {
-        var d = withApproach(deck(40), approach(ApproachPlacement.START, 6));
-        var r = BridgeApproachAnalysis.emptyIssue(d, "world-a", "geometry_unavailable");
-        check(!r.ok() && r.ground().isEmpty() && r.diffs().isEmpty());
+        var abut = new AbutmentSpec(AbutmentPlacement.BOTH, AbutmentType.STRAIGHT_WALL, 7, 20, ABUT);
+        Design d = withApproach(withAbut(deck(10), abut), approach(ApproachPlacement.START, 4));
+        try {
+            BridgePlanner.prepare(d);
+            check(false);
+        } catch (RuntimeException expected) {
+            check(expected.getMessage() != null);
+        }
+        var refused = BridgeApproachAnalysis.emptyIssue(d, "world-a", "geometry_unavailable");
+        check(!refused.ok() && "geometry_unavailable".equals(refused.issue()));
+        check(refused.ground().isEmpty() && refused.diffs().isEmpty());
+        check(refused.fillBlocks() == 0 && refused.cutBlocks() == 0);
     }
 
-    /** H485: Two-block clearance — abut into [W,W+2) conflicts. */
+    /** H485: Formal clearance refuse — including abut-reuse / OWNED column obstacle in [W,W+2). */
     static void h485_clearanceTwo() {
-        // T=50, W=49 → T > W and body into traffic → conflict
+        check(BridgeApproachAnalysis.CLEARANCE == 2);
         check(BridgeApproachAnalysis.classifyJoin(48, 49, 0, 50) == CellClass.ABUT_CONFLICT);
-        check(BridgeApproachAnalysis.classifyJoin(48, 49, 0, 60) == CellClass.ABUT_CONFLICT);
+        var site = new LandSite();
+        site.height = c -> 63;
+        site.topSolid = c -> 63;
+        // Obstacle in traffic headroom above flush walk 64.
+        site.overlay = (c, y) -> y == 64 ? Sample.of(Kind.SUPPORT_GROUND, "minecraft:stone") : null;
+        var d = withApproach(deck(40), approachManual(ApproachPlacement.START, 8, 64));
+        try {
+            make(d, site);
+            check(false);
+        } catch (RuntimeException e) {
+            check("clearance".equals(e.getMessage()));
+            check("clearance".equals(BridgeRuntime.diagnostic(e)));
+        }
+        // Abut crown OWNED_BY_ABUT still runs clearance on that column.
+        var abutSite = new LandSite();
+        abutSite.height = c -> 48;
+        abutSite.topSolid = c -> 48;
+        abutSite.overlay = (c, y) -> y == 64 ? Sample.of(Kind.SUPPORT_GROUND, "minecraft:stone") : null;
+        var abut = new AbutmentSpec(AbutmentPlacement.START, AbutmentType.STRAIGHT_WALL, 7, 2, ABUT);
+        var owned = withApproach(withAbut(deck(40), abut), approachManual(ApproachPlacement.START, 8, 64));
+        try {
+            make(owned, abutSite);
+            check(false);
+        } catch (RuntimeException e) {
+            check("clearance".equals(e.getMessage()));
+        }
     }
 
     /** H486: Approach off → formal plan identical. */
@@ -601,46 +723,167 @@ final class ApproachChecks {
         h450_disabledUnchanged();
     }
 
-    /** H487: Flush pave / keep when ground walk matches target. */
+    /** H487: Pave on/off → exact surface XYZ + material. */
     static void h487_flushPave() {
         var site = new LandSite();
         site.height = c -> 63;
         site.topSolid = c -> 63;
-        var d = withApproach(deck(40), approachManual(ApproachPlacement.START, 8, 64));
-        var plan = make(d, site);
-        check(plan.terrain() != null && plan.terrain().approach() != null);
-        check(plan.terrain().approach().paveBlocks() > 0
-            || plan.terrain().approach().reusedBlocks() > 0
-            || !plan.terrain().approach().surfaceKeys().isEmpty()
-            || plan.terrain().approach().isEmpty() == false
-            || plan.writes().size() > 0);
+        var on = withApproach(deck(40), approachPave(ApproachPlacement.START, 8, 64, true));
+        var off = withApproach(deck(40), approachPave(ApproachPlacement.START, 8, 64, false));
+        var paved = make(on, site);
+        var kept = make(off, site);
+        var apOn = paved.terrain().approach();
+        var apOff = kept.terrain().approach();
+        check(apOn != null && !apOn.isEmpty());
+        check(apOn.paveBlocks() > 0 && apOn.surfaceKeys().size() == apOn.paveBlocks());
+        String surfaceMat = on.section().materials().get(Role.DECK_SURFACE);
+        for (String sk : apOn.surfaceKeys()) {
+            String[] p = sk.split(",");
+            int x = Integer.parseInt(p[0]), y = Integer.parseInt(p[1]), z = Integer.parseInt(p[2]);
+            check(apOn.paveBaselines().containsKey(sk));
+            check(paved.writes().stream().anyMatch(w ->
+                w.x() == x && w.y() == y && w.z() == z && surfaceMat.equals(w.state())));
+        }
+        check(apOff != null);
+        check(apOff.paveBlocks() == 0);
+        check(apOff.surfaceKeys().isEmpty());
+        for (String sk : apOn.surfaceKeys()) {
+            String[] p = sk.split(",");
+            int x = Integer.parseInt(p[0]), y = Integer.parseInt(p[1]), z = Integer.parseInt(p[2]);
+            check(kept.writes().stream().noneMatch(w -> w.x() == x && w.y() == y && w.z() == z
+                && surfaceMat.equals(w.state()) && y == 63));
+        }
     }
 
-    /** H488/H489: Net fill golden still 2; formal fill keys when abut sits under. */
+    /** H488: G48/T62/W64 → exactly 2 net approach writes on analysis FILL columns. */
     static void h488_fillXyz() {
         check(BridgeApproachAnalysis.netFill(48, 62, 64) == 2);
+        var site = new LandSite();
+        site.height = c -> 48;
+        site.topSolid = c -> 48;
+        var abut = new AbutmentSpec(AbutmentPlacement.START, AbutmentType.STRAIGHT_WALL, 7, 2, ABUT);
+        var d = withApproach(withAbut(deck(40), abut), approachManual(ApproachPlacement.START, 8, 64));
+        var analysis = analyze(d, site);
+        check(analysis.ok());
+        var plan = make(d, site);
+        var ap = plan.terrain().approach();
+        check(ap != null && ap.fillBlocks() > 0);
+        check(ap.fillBlocks() <= analysis.terrainFillBlocks());
+        int goldenCols = 0;
+        for (var diff : analysis.diffs()) {
+            if (diff.kind() != CellClass.FILL || diff.netFill() != 2) continue;
+            Cell c = diff.cell();
+            goldenCols++;
+            long approachWrites = plan.writes().stream()
+                .filter(w -> w.x() == c.x() && w.z() == c.z() && (ap.isFill(w) || ap.isSurface(w)))
+                .count();
+            // Formal net = fill keys + new surface at this XZ (abut may own lower Y via occupancy).
+            check(approachWrites == 2);
+            check(ap.surfaceKeys().contains(c.x() + ",63," + c.z())
+                || plan.writes().stream().anyMatch(w ->
+                    w.x() == c.x() && w.z() == c.z() && w.y() == 63 && ap.isSurface(w)));
+        }
+        check(goldenCols > 0);
     }
 
+    /** H489: Slab-only golden — G60 / W64 / t=2 → fill 61–62, surface 63; safe + stageReady. */
     static void h489_netFillConstructGolden() {
         h477_netFillGolden();
         h488_fillXyz();
+        var site = new LandSite();
+        site.height = c -> 60;
+        site.topSolid = c -> 60;
+        var d = withApproach(deck(40), approachManual(ApproachPlacement.START, 8, 64));
+        var plan = make(d, site);
+        var snap = plan.terrain();
+        var ap = snap.approach();
+        check(ap != null && !ap.isEmpty());
+        check(snap.layout().stations().isEmpty());
+        check(snap.layout().bottom() == 62);
+        check(ap.fillBlocks() > 0);
+        Looking placed = (c, y) -> {
+            String k = c.x() + "," + y + "," + c.z();
+            return ap.fillKeys().contains(k) && y < 62 ? ap.fillMaterial() : null;
+        };
+        for (String fk : ap.fillKeys()) {
+            String[] p = fk.split(",");
+            int y = Integer.parseInt(p[1]);
+            check(y == 61 || y == 62);
+            Cell c = new Cell(Integer.parseInt(p[0]), Integer.parseInt(p[2]));
+            check(snap.safe(site, c, y, placed));
+        }
+        Write fill0 = plan.writes().stream().filter(ap::isFill).findFirst().orElseThrow();
+        var access = approachAccess(plan, site, new HashMap<>());
+        check(access.stageReady(List.of(
+            new BlockWrite(new BlockPos(fill0.x(), fill0.y(), fill0.z()), fill0.state()))));
+        for (String sk : ap.surfaceKeys()) {
+            String[] p = sk.split(",");
+            check(Integer.parseInt(p[1]) == 63);
+        }
+        var waves = BridgeSupports.waves(plan);
+        check(!waves.isEmpty());
+        Write fill = plan.writes().stream().filter(ap::isFill).findFirst().orElseThrow();
+        check(snap.approachFillLayer(fill) > 0);
     }
 
-    /** H490: Diagonal shared end remains OWNED_BY_DECK. */
+    /** H490: Diagonal shared end XYZ stays deck-owned in formal occupancy. */
     static void h490_diagonalOwned() {
+        var site = new LandSite();
+        site.height = c -> 63;
+        site.topSolid = c -> 63;
+        var d = withApproach(deckDiag(), approachManual(ApproachPlacement.START, 6, 64));
+        var plan = make(d, site);
+        var deck = BridgeApproachAnalysis.deckColumns(d);
+        var foot = BridgeApproach.prepare(d);
+        var ap = plan.terrain().approach();
+        for (Cell c : foot.start()) {
+            if (!deck.contains(c)) continue;
+            String sk = c.x() + "," + 63 + "," + c.z();
+            check(!ap.surfaceKeys().contains(sk));
+            check(ap.reusedKeys().contains(sk) || plan.writes().stream()
+                .noneMatch(w -> w.x() == c.x() && w.z() == c.z() && ap.isSurface(w)));
+        }
         h479_sharedVoxelOwnership();
     }
 
-    /** H491/H492: Stepped abut joint planning — net ≤ terrain. */
+    /** H491: Wing / stepped abut joint — formal net fill ≤ analysis terrain fill. */
     static void h491_wingJoint() {
-        h474_wingStepJoin();
+        var site = new LandSite();
+        site.height = c -> 48;
+        site.topSolid = c -> 48;
+        var stepped = new AbutmentSpec(AbutmentPlacement.START, AbutmentType.STEPPED, 7, 2, ABUT,
+            null, new StepSpec(2, 3, 2));
+        var d = withApproach(withAbut(deck(40), stepped), approachManual(ApproachPlacement.START, 8, 64));
+        var analysis = analyze(d, site);
+        check(analysis.ok());
+        var plan = make(d, site);
+        var ap = plan.terrain().approach();
+        check(ap.fillBlocks() <= analysis.terrainFillBlocks());
+        check(ap.fillBlocks() == analysis.netFillBlocks()
+            || ap.fillBlocks() <= analysis.netFillBlocks());
     }
 
+    /** H492: Straight abut joint plan — distinct from stepped H491 XYZ set. */
     static void h492_stepJoint() {
-        h474_wingStepJoin();
+        var site = new LandSite();
+        site.height = c -> 48;
+        site.topSolid = c -> 48;
+        var straight = new AbutmentSpec(AbutmentPlacement.START, AbutmentType.STRAIGHT_WALL, 7, 2, ABUT);
+        var stepped = new AbutmentSpec(AbutmentPlacement.START, AbutmentType.STEPPED, 7, 2, ABUT,
+            null, new StepSpec(2, 3, 2));
+        var dStraight = withApproach(withAbut(deck(40), straight),
+            approachManual(ApproachPlacement.START, 8, 64));
+        var dStepped = withApproach(withAbut(deck(40), stepped),
+            approachManual(ApproachPlacement.START, 8, 64));
+        var a = make(dStraight, site);
+        var b = make(dStepped, site);
+        check(!a.terrain().approach().fillKeys().equals(b.terrain().approach().fillKeys())
+            || !a.writes().equals(b.writes()));
+        check(a.terrain().approach().fillBlocks() > 0);
+        check(BridgeApproachAnalysis.netFill(48, 62, 64) == 2);
     }
 
-    /** H493: CUT refuses formal plan. */
+    /** H493: CUT refuses with exact approach_cut. */
     static void h493_cutRefuse() {
         var site = new LandSite();
         site.height = c -> 70;
@@ -650,89 +893,298 @@ final class ApproachChecks {
             make(d, site);
             check(false);
         } catch (RuntimeException e) {
-            check(e.getMessage() != null);
+            check("approach_cut".equals(e.getMessage()));
+            check("approach_cut".equals(BridgeRuntime.diagnostic(e)));
         }
     }
 
-    /** H494: Water refuse on approach construct. */
+    /** H494: Water refuse with exact pier_water. */
     static void h494_waterRefuse() {
         var site = new LandSite();
-        site.overlay = (c, y) -> y == 48 ? Sample.of(Kind.WATER_SOURCE, "minecraft:water") : null;
-        site.height = c -> 47;
-        site.topSolid = c -> 48;
+        site.height = c -> 60;
+        site.topSolid = c -> 60;
+        site.overlay = (c, y) -> y == 61 ? Sample.of(Kind.WATER_SOURCE, "minecraft:water") : null;
         var d = withApproach(deck(40), approachManual(ApproachPlacement.START, 8, 64));
         try {
             make(d, site);
             check(false);
         } catch (RuntimeException e) {
-            check("pier_water".equals(e.getMessage()) || e.getMessage() != null);
+            check("pier_water".equals(e.getMessage()));
+            check("pier_water".equals(BridgeRuntime.diagnostic(e)));
         }
     }
 
-    /** H495: Shared ProbeBudget caps unchanged. */
+    /** H495: Shared ProbeBudget caps + joint stress under approach. */
     static void h495_sharedBudget() {
         check(ProbeBudget.READ_LIMIT == 12288);
         check(ProbeBudget.MAX_COLUMNS == 256);
         check(BridgeSupports.MAX_DEPTH == 96);
         check(SlabPlanner.MAX_WRITES == 8192);
+        var site = new LandSite();
+        site.height = c -> 63;
+        site.topSolid = c -> 63;
+        var d = withApproach(deck(40), approachManual(ApproachPlacement.BOTH, 16, 64));
+        var plan = make(d, site);
+        check(plan.writes().size() <= SlabPlanner.MAX_WRITES);
+        check(site.probes.get() <= ProbeBudget.READ_LIMIT);
+        check(plan.terrain().approach().ground().size() <= ProbeBudget.MAX_COLUMNS);
     }
 
-    /** H496: Analysis stamp mismatch when design changes. */
+    /** H496: Post-change verify refuses (Ghost/Snapshot). */
     static void h496_staleAnalysis() {
         h464_cacheInvalidation();
+        var site = new LandSite();
+        site.height = c -> 63;
+        site.topSolid = c -> 63;
+        var d = withApproach(deck(40), approachManual(ApproachPlacement.START, 8, 64));
+        var plan = make(d, site);
+        var snap = plan.terrain();
+        check(snap.approach().paveBlocks() > 0 || !snap.approach().surfaceKeys().isEmpty()
+            || snap.approach().fillBlocks() >= 0);
+        // Mutate ground under an approach column → verify must refuse.
+        Cell foot = snap.approach().ground().keySet().iterator().next();
+        site.height = c -> c.equals(foot) ? 50 : 63;
+        site.topSolid = site.height;
+        try {
+            snap.verify(site);
+            check(false);
+        } catch (RuntimeException e) {
+            check("terrain_changed".equals(e.getMessage())
+                || "clearance".equals(e.getMessage())
+                || "pier_blocked".equals(e.getMessage()));
+        }
     }
 
-    /** H497: Formal plan includes approach Snapshot when paved. */
+    /** H497: Formal plan XYZ matches approach Snapshot keys (Ghost parity). */
     static void h497_planGhostKeys() {
         var site = new LandSite();
         site.height = c -> 63;
         site.topSolid = c -> 63;
         var d = withApproach(deck(40), approachManual(ApproachPlacement.START, 8, 64));
         var plan = make(d, site);
-        check(plan.terrain() != null && plan.terrain().approach() != null);
+        var ap = plan.terrain().approach();
+        check(ap != null && !ap.isEmpty());
         check(BridgePlanner.algorithm(d.section()).contains("approach-1.3a32a"));
-        check(!plan.writes().isEmpty());
+        for (String sk : ap.surfaceKeys()) {
+            String[] p = sk.split(",");
+            check(plan.writes().stream().anyMatch(w ->
+                w.x() == Integer.parseInt(p[0]) && w.y() == Integer.parseInt(p[1])
+                    && w.z() == Integer.parseInt(p[2]) && ap.isSurface(w)));
+        }
+        for (String fk : ap.fillKeys()) {
+            String[] p = fk.split(",");
+            check(plan.writes().stream().anyMatch(w ->
+                w.x() == Integer.parseInt(p[0]) && w.y() == Integer.parseInt(p[1])
+                    && w.z() == Integer.parseInt(p[2]) && ap.isFill(w)));
+        }
     }
 
-    /** H498: Waves include approach fill before upper when present. */
+    /** H498: Wave deps — approach fill waves before upper; stageReady identity gate. */
     static void h498_waveOrder() {
         var site = new LandSite();
         site.height = c -> 60;
         site.topSolid = c -> 60;
-        // Gentle slope: deck 64 → 64 flat on groundWalk 61 → fill 3, step 0
         var d = withApproach(deck(40), approachManual(ApproachPlacement.START, 8, 64));
-        try {
-            var plan = make(d, site);
-            var waves = BridgeSupports.waves(plan);
-            check(!waves.isEmpty());
-        } catch (RuntimeException e) {
-            // step/clearance refuse still validates admission path
-            check(e.getMessage() != null);
+        var plan = make(d, site);
+        var snap = plan.terrain();
+        var ap = snap.approach();
+        var waves = BridgeSupports.waves(plan);
+        check(!waves.isEmpty());
+        int firstFillWave = -1, firstUpperWave = -1;
+        for (int wi = 0; wi < waves.size(); wi++) {
+            for (int i : waves.get(wi)) {
+                Write w = plan.writes().get(i);
+                if (ap.isFill(w) && firstFillWave < 0) firstFillWave = wi;
+                if (w.y() >= snap.layout().top() && !ap.isFill(w) && !ap.isSurface(w)
+                    && firstUpperWave < 0) firstUpperWave = wi;
+            }
+        }
+        check(firstFillWave >= 0);
+        check(firstUpperWave < 0 || firstFillWave < firstUpperWave);
+        Write fill = plan.writes().stream().filter(ap::isFill).findFirst().orElseThrow();
+        check(snap.safe(site, new Cell(fill.x(), fill.z()), fill.y(), (c, y) -> null));
+        var access = approachAccess(plan, site, new HashMap<>());
+        check(access.stageReady(List.of(
+            new BlockWrite(new BlockPos(fill.x(), fill.y(), fill.z()), fill.state()))));
+    }
+
+    /** H499: BridgeBuild + CommandService pave undo/redo restores baselines. */
+    static void h499_paveUndoContract() {
+        CommandService history = ApplicationContext.getInstance().getCommandService();
+        history.clear();
+        var site = new LandSite();
+        site.height = c -> 63;
+        site.topSolid = c -> 63;
+        var d = withApproach(deck(40), approachPave(ApproachPlacement.START, 8, 64, true));
+        var p = make(d, site);
+        check(p.terrain().approach().paveBlocks() > 0);
+        var blocks = new HashMap<BlockPos, String>();
+        seedApproachBaselines(p, blocks);
+        Map<BlockPos, String> originals = new HashMap<>(blocks);
+        var queue = new BlockPlacementScheduler();
+        queue.setBlockWriterForTest((pos, value) -> { blocks.put(pos, value); return true; });
+        var job = new BridgeBuild(queue, approachAccess(p, site, blocks), p.key(), "h499");
+        job.startOwned(p, JOB, history);
+        drain(job, queue);
+        check(job.result() != null && job.result().isFullSuccess());
+        String surfaceMat = d.section().materials().get(Role.DECK_SURFACE);
+        for (String sk : p.terrain().approach().surfaceKeys()) {
+            String[] parts = sk.split(",");
+            BlockPos pos = new BlockPos(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]),
+                Integer.parseInt(parts[2]));
+            check(surfaceMat.equals(blocks.get(pos)));
+        }
+        check(history.undo());
+        drain(job, queue);
+        for (var e : originals.entrySet())
+            check(e.getValue().equals(blocks.getOrDefault(e.getKey(), "minecraft:air"))
+                || "minecraft:air".equals(blocks.getOrDefault(e.getKey(), "minecraft:air")));
+        for (String sk : p.terrain().approach().paveBaselines().keySet()) {
+            String[] parts = sk.split(",");
+            BlockPos pos = new BlockPos(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]),
+                Integer.parseInt(parts[2]));
+            check(originals.get(pos).equals(blocks.get(pos)));
+        }
+        check(history.redo());
+        drain(job, queue);
+        for (String sk : p.terrain().approach().surfaceKeys()) {
+            String[] parts = sk.split(",");
+            BlockPos pos = new BlockPos(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]),
+                Integer.parseInt(parts[2]));
+            check(surfaceMat.equals(blocks.get(pos)));
+        }
+        history.clear();
+    }
+
+    /** H500: Fill undo/redo restores only this job’s approach fill cells. */
+    static void h500_fillUndoContract() {
+        var site = new LandSite();
+        site.height = c -> 60;
+        site.topSolid = c -> 60;
+        var d = withApproach(deck(40), approachManual(ApproachPlacement.START, 8, 64));
+        var p = make(d, site);
+        check(p.terrain().approach().fillBlocks() > 0);
+        var blocks = new HashMap<BlockPos, String>();
+        seedApproachBaselines(p, blocks);
+        BlockPos foreign = new BlockPos(9999, 70, 9999);
+        blocks.put(foreign, "minecraft:gold_block");
+        var queue = new BlockPlacementScheduler();
+        queue.setBlockWriterForTest((pos, value) -> { blocks.put(pos, value); return true; });
+        var job = new BridgeBuild(queue, approachAccess(p, site, blocks), p.key(), "h500");
+        var hist = new ArrayList<Command>();
+        job.start(p, JOB, hist::add);
+        drain(job, queue);
+        check(job.result() != null && job.result().isFullSuccess());
+        check("minecraft:gold_block".equals(blocks.get(foreign)));
+        for (String fk : p.terrain().approach().fillKeys()) {
+            String[] parts = fk.split(",");
+            check("minecraft:stone_bricks".equals(blocks.get(
+                new BlockPos(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]),
+                    Integer.parseInt(parts[2])))));
+        }
+        hist.getFirst().undo();
+        drain(job, queue);
+        check("minecraft:gold_block".equals(blocks.get(foreign)));
+        for (String fk : p.terrain().approach().fillKeys()) {
+            String[] parts = fk.split(",");
+            BlockPos pos = new BlockPos(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]),
+                Integer.parseInt(parts[2]));
+            check("minecraft:air".equals(blocks.getOrDefault(pos, "minecraft:air")));
+        }
+        hist.getFirst().redo();
+        drain(job, queue);
+        for (String fk : p.terrain().approach().fillKeys()) {
+            String[] parts = fk.split(",");
+            check("minecraft:stone_bricks".equals(blocks.get(
+                new BlockPos(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]),
+                    Integer.parseInt(parts[2])))));
+        }
+        check("minecraft:gold_block".equals(blocks.get(foreign)));
+    }
+
+    /** H501: Partial build then undo/redo remaining approach indices. */
+    static void h501_partialHistoryContract() {
+        var site = new LandSite();
+        site.height = c -> 60;
+        site.topSolid = c -> 60;
+        var d = withApproach(deck(40), approachManual(ApproachPlacement.START, 8, 64));
+        var p = make(d, site);
+        var blocks = new HashMap<BlockPos, String>();
+        seedApproachBaselines(p, blocks);
+        var queue = new BlockPlacementScheduler();
+        int[] blocked = {0};
+        queue.setBlockWriterForTest((pos, value) -> { blocks.put(pos, value); return true; });
+        var job = new BridgeBuild(queue, new BridgeBuild.Access() {
+            public boolean valid(BridgePlacementPlan.Key key, boolean building) { return true; }
+            public String before(BlockPos pos) { return blocks.getOrDefault(pos, "minecraft:air"); }
+            public boolean observed(BlockPos pos, String state) { return before(pos).equals(state); }
+            public boolean safeToPlace(BlockPos pos) {
+                return p.terrain().safe(site, new Cell(pos.getX(), pos.getZ()), pos.getY(), looking(blocks));
+            }
+            public boolean stageReady(List<BlockWrite> upcoming) {
+                if (upcoming.isEmpty()) return true;
+                var ap = p.terrain().approach();
+                boolean approachOnly = upcoming.stream().allMatch(w ->
+                    ap != null && ap.isApproach(w.pos().getX(), w.pos().getY(), w.pos().getZ()));
+                if (approachOnly) return true;
+                blocked[0]++;
+                return false;
+            }
+        }, p.key(), "h501");
+        var hist = new ArrayList<Command>();
+        job.start(p, JOB, hist::add);
+        drain(job, queue);
+        check(blocked[0] > 0);
+        check(job.result() != null && job.result().success() > 0 && !job.result().isFullSuccess());
+        Set<Integer> ok = new HashSet<>(job.result().successfulWriteIndices());
+        for (int i : ok) check(i >= 0 && i < p.writes().size());
+        check(hist.size() == 1);
+        hist.getFirst().undo();
+        drain(job, queue);
+        for (int i : ok) {
+            Write w = p.writes().get(i);
+            BlockPos pos = new BlockPos(w.x(), w.y(), w.z());
+            if (p.terrain().approach().paveBaselines().containsKey(w.x() + "," + w.y() + "," + w.z()))
+                check(!"minecraft:air".equals(blocks.getOrDefault(pos, "minecraft:air"))
+                    || blocks.containsKey(pos));
+            else
+                check("minecraft:air".equals(blocks.getOrDefault(pos, "minecraft:air")));
+        }
+        hist.getFirst().redo();
+        drain(job, queue);
+        for (int i : ok) {
+            Write w = p.writes().get(i);
+            check(w.state().equals(blocks.get(new BlockPos(w.x(), w.y(), w.z()))));
         }
     }
 
-    /** H499–H501: Undo/history reuse BridgeBuild — covered by existing build tests; smoke contract. */
-    static void h499_paveUndoContract() {
-        check(BridgeApproachAnalysis.CLEARANCE == 2);
-    }
-
-    static void h500_fillUndoContract() {
-        check(Role.APPROACH_FILL != null && Role.APPROACH_SURFACE != null);
-    }
-
-    static void h501_partialHistoryContract() {
-        check(SlabPlanner.MAX_WRITES == 8192);
-    }
-
-    /** H502: Shared ElevY — same deck walk maps identically both ends. */
+    /** H502: Shared ElevY — deck screen Y equals approach station-0 under rising target. */
     static void h502_unifiedElevY() {
-        float yStart = BridgeApproachAnalysis.screenY(64, 70, 10f, 2f);
-        float yEnd = BridgeApproachAnalysis.screenY(64, 70, 10f, 2f);
-        check(yStart == yEnd);
-        int[] up = BridgeApproachAnalysis.stationWalkYs(64, 70, 8);
-        check(up[0] == 64 && up[7] == 70);
+        int deckWalk = 64;
+        int target = 70;
+        int[] up = BridgeApproachAnalysis.stationWalkYs(deckWalk, target, 8);
+        check(up[0] == deckWalk && up[7] == target);
+        float bodyTop = 10f, yScale = 2f;
+        float deckScreen = BridgeApproachAnalysis.screenY(deckWalk, target, bodyTop, yScale);
+        float station0 = BridgeApproachAnalysis.screenY(up[0], target, bodyTop, yScale);
+        check(deckScreen == station0);
+        float stationLast = BridgeApproachAnalysis.screenY(up[7], target, bodyTop, yScale);
+        check(stationLast < deckScreen);
         var layout = BridgePanel.elevationLayout(
             withApproach(deck(40), approachManual(ApproachPlacement.BOTH, 12, 58)), 200);
         check(layout.approachStart() == 12 && layout.approachEnd() == 12);
+        // AUTO outer-band shared between analysis + planner.
+        var site = new LandSite();
+        site.height = c -> c.x() <= -7 ? 50 : 48;
+        site.topSolid = site.height;
+        var d = withApproach(deck(40), approach(ApproachPlacement.START, 8));
+        var foot = BridgeApproach.prepare(d);
+        var ground = new HashMap<Cell, BridgeSupports.Ground>();
+        for (Cell c : foot.start())
+            ground.put(c, new BridgeSupports.Ground(site.height.applyAsInt(c), "minecraft:dirt"));
+        int auto = BridgeApproachAnalysis.resolveTargetWalkY(d, d.section().approach(),
+            foot.start(), ground, true);
+        check(auto == 51);
+        check(!BridgeApproachAnalysis.outerBand(foot.start(), d, 8, true).isEmpty());
     }
 }

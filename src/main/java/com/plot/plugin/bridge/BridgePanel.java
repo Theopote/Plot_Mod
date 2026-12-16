@@ -508,23 +508,26 @@ public final class BridgePanel {
         float panelW = Math.max(30, ImGui.getContentRegionAvailX() - 6);
         var layout = elevationLayout(d, panelW);
         var draw = ImGui.getWindowDrawList();
+        ElevY elevY = elevYFrame(d, panelY);
         float deck0 = panelX + layout.deck0();
         float deck1 = panelX + layout.deck1();
-        draw.addRectFilled(deck0, panelY, deck1, panelY + 6, 0xffb5a290);
+        int deckWalk = (int) Math.floor(d.elevation());
+        float deckTop = elevY.screen(deckWalk);
+        if (deckTop < elevY.bodyTop()) deckTop = elevY.bodyTop();
+        if (deckTop > elevY.bodyBot() - 1) deckTop = elevY.bodyBot() - 1;
+        draw.addRectFilled(deck0, deckTop, deck1, Math.min(elevY.bodyBot(), deckTop + 6), 0xffb5a290);
         if (piersOn && n > 1 && n <= BridgeSupports.MAX_COLUMNS + 1) {
             for (int i = 1; i < n; i++) {
                 float cx = deck0 + layout.bridgePx() * i / n;
                 float half = (float) Math.max(2, layout.scale() * s.support().capDepth() / 2);
-                draw.addRectFilled(cx - half, panelY + 6, cx + half, panelY + 10, 0xff74b9e6);
-                draw.addRectFilled(cx - 1.5f, panelY + 10, cx + 1.5f, panelY + 34, 0xffbaaa97);
+                draw.addRectFilled(cx - half, deckTop + 6, cx + half, deckTop + 10, 0xff74b9e6);
+                draw.addRectFilled(cx - 1.5f, deckTop + 10, cx + 1.5f, elevY.bodyBot(), 0xffbaaa97);
             }
         }
-        ElevY elevY = elevYFrame(d, panelY);
         if (abutOn) {
             drawElevationAbut(draw, panelX, panelY, layout, s.abutment(), true, elevY);
             drawElevationAbut(draw, panelX, panelY, layout, s.abutment(), false, elevY);
         }
-        // Approach drawn independently — not skipped when abutment missing on an end.
         if (approachOn) {
             drawElevationApproach(draw, panelX, panelY, layout, d, true, elevY);
             drawElevationApproach(draw, panelX, panelY, layout, d, false, elevY);
@@ -1011,7 +1014,7 @@ public final class BridgePanel {
                         "%s %d (%s %d)   %s %d (%s %d)   %s %d",
                         tr("approach_fill"), analysis.fillBlocks(),
                         tr("approach_fill_cols"), analysis.fillColumns(),
-                        tr("approach_cut"), analysis.cutBlocks(),
+                        tr("approach_cut_est"), analysis.cutBlocks(),
                         tr("approach_cut_cols"), analysis.cutColumns(),
                         tr("approach_conflict"), analysis.abutConflict()));
                     if (analysis.structureOccupied() > 0)
@@ -1043,11 +1046,16 @@ public final class BridgePanel {
         ImGui.textUnformatted(tr("count") + " " + runtime.count());
         var terrain = runtime.terrain();
         int upper = runtime.count();
+        int approachWrites = 0;
         if (terrain != null) {
             var abut = terrain.abutments();
             int abutBlocks = abut == null || abut.isEmpty() ? 0 : abut.blocks();
+            var ap = terrain.approach();
+            if (ap != null && !ap.isEmpty())
+                approachWrites = ap.fillKeys().size() + ap.surfaceKeys().size();
             boolean hasPiers = !terrain.layout().stations().isEmpty();
-            upper -= terrain.caps() + terrain.piers() + abutBlocks;
+            upper -= terrain.caps() + terrain.piers() + abutBlocks + approachWrites;
+            ImGui.textWrapped(tr("plan_total") + " " + runtime.count());
             if (hasPiers) {
                 ImGui.textWrapped(tr("sampled")+" "+terrain.ground().size()+"   "+tr("upper")+" "+upper);
                 ImGui.textWrapped(tr("PIER_CAP")+" "+terrain.caps()+"   "+tr("PIER")+" "+terrain.piers());
@@ -1079,6 +1087,14 @@ public final class BridgePanel {
                 if (!abut.endCells().isEmpty())
                     ImGui.textUnformatted(String.format(Locale.ROOT, "%s  %s %d–%d",
                         tr("END"), tr("abutment_height"), abut.endMin(), abut.endMax()));
+            }
+            if (ap != null && !ap.isEmpty()) {
+                ImGui.textWrapped(tr("approach_plan_group"));
+                ImGui.textWrapped(tr("APPROACH_FILL") + " " + ap.fillBlocks()
+                    + "   " + tr("APPROACH_SURFACE") + " " + ap.surfaceKeys().size());
+                ImGui.textWrapped(tr("approach_pave_count") + " " + ap.paveBlocks()
+                    + "   " + tr("approach_reused") + " " + ap.reusedBlocks());
+                ImGui.textWrapped(tr("approach_no_cut"));
             }
         }
         ImGui.textWrapped(tr("deck_group") + " " + (upper - runtime.girderCount())

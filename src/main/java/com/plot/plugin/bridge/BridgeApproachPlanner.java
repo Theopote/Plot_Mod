@@ -9,6 +9,7 @@ import com.plot.plugin.bridge.BridgeSupports.Cell;
 import com.plot.plugin.bridge.BridgeSupports.Ground;
 import com.plot.plugin.bridge.BridgeSupports.Kind;
 import com.plot.plugin.bridge.BridgeSupports.Land;
+import com.plot.plugin.bridge.BridgeSupports.Looking;
 import com.plot.plugin.bridge.BridgeSupports.Problem;
 import com.plot.plugin.bridge.BridgeSupports.Sample;
 import java.nio.charset.StandardCharsets;
@@ -25,23 +26,42 @@ final class BridgeApproachPlanner {
     private BridgeApproachPlanner() {}
 
     /**
-     * Evidence for PlanKey / waves. Fill layers grow from ground; surface is upper-wave.
+     * Evidence for PlanKey / waves / Snapshot verify. Fill layers grow from ground;
+     * surface is upper-wave. Pave baselines are pre-construction surface BlockStates.
      */
     record Terrain(Map<Cell, Ground> ground, Map<Cell, Integer> surfaceBlockY,
-                   Set<String> fillKeys, Set<String> surfaceKeys,
+                   Map<Cell, Integer> walkY, Map<String, String> paveBaselines,
+                   Set<String> fillKeys, Set<String> surfaceKeys, Set<String> reusedKeys,
+                   String fillMaterial, String surfaceMaterial,
                    int fillBlocks, int paveBlocks, int reusedBlocks, String digest) {
         static Terrain none() {
-            return new Terrain(Map.of(), Map.of(), Set.of(), Set.of(), 0, 0, 0, "");
+            return new Terrain(Map.of(), Map.of(), Map.of(), Map.of(), Set.of(), Set.of(), Set.of(),
+                "", "", 0, 0, 0, "");
         }
 
-        boolean isEmpty() { return fillKeys.isEmpty() && surfaceKeys.isEmpty() && digest.isEmpty(); }
+        boolean isEmpty() {
+            return fillKeys.isEmpty() && surfaceKeys.isEmpty() && paveBaselines.isEmpty()
+                && reusedKeys.isEmpty() && digest.isEmpty();
+        }
 
         boolean isFill(Write w) {
             return fillKeys.contains(key(w.x(), w.y(), w.z()));
         }
 
+        boolean isFill(int x, int y, int z) {
+            return fillKeys.contains(key(x, y, z));
+        }
+
         boolean isSurface(Write w) {
             return surfaceKeys.contains(key(w.x(), w.y(), w.z()));
+        }
+
+        boolean isSurface(int x, int y, int z) {
+            return surfaceKeys.contains(key(x, y, z));
+        }
+
+        boolean isApproach(int x, int y, int z) {
+            return isFill(x, y, z) || isSurface(x, y, z);
         }
 
         /** Layer above ground for fill dependency waves; -1 if not approach fill. */
@@ -56,19 +76,15 @@ final class BridgeApproachPlanner {
         }
     }
 
-    /** XYZ occupancy from already-emitted bridge writes (deck/pier/abut). */
-    static Map<String, Role> occupancyIndex(List<Write> writes, Map<Role, String> palette) {
+    record EndStats(int pave, int reused, int fillAdded) {
+        static EndStats empty() { return new EndStats(0, 0, 0); }
+    }
+
+    /** Structural XYZ already emitted — presence only; never reverse-map Role from material. */
+    static Map<String, Role> occupancyFromWrites(List<Write> writes) {
         var index = new HashMap<String, Role>();
-        Map<String, Role> byState = new HashMap<>();
-        for (var e : palette.entrySet())
-            if (e.getValue() != null) byState.put(e.getValue(), e.getKey());
-        for (Write w : writes) {
-            Role role = byState.getOrDefault(w.state(), Role.DECK_BODY);
-            // Prefer structural roles when state is shared
-            if (role == Role.APPROACH_SURFACE || role == Role.APPROACH_FILL)
-                role = Role.DECK_BODY;
-            index.putIfAbsent(Terrain.key(w.x(), w.y(), w.z()), role);
-        }
+        for (Write w : writes)
+            index.putIfAbsent(Terrain.key(w.x(), w.y(), w.z()), Role.DECK_BODY);
         return index;
     }
 
@@ -92,7 +108,7 @@ final class BridgeApproachPlanner {
         if (surfaceMat == null || surfaceMat.isBlank() || fillMat == null || fillMat.isBlank())
             throw new IllegalArgumentException("material");
 
-        var occupancy = occupancyIndex(writes, palette);
+        var occupancy = occupancyFromWrites(writes);
         BridgeAbutments.Footprint abutFoot = layout.abutments();
         Set<Cell> deckCells = BridgePlanner.deckCells(layout);
         Map<Cell, Integer> abutTops = abutFoot == null ? Map.of() : abutFoot.targetTop();
@@ -102,59 +118,58 @@ final class BridgeApproachPlanner {
         int deckWalkY = (int) Math.floor(d.elevation());
         var ground = new LinkedHashMap<Cell, Ground>();
         var surfaceYs = new LinkedHashMap<Cell, Integer>();
+        var walkYs = new LinkedHashMap<Cell, Integer>();
+        var paveBaselines = new LinkedHashMap<String, String>();
         var fillKeys = new LinkedHashSet<String>();
         var surfaceKeys = new LinkedHashSet<String>();
-        int fillBlocks = 0, paveBlocks = 0, reused = 0;
+        var reusedKeys = new LinkedHashSet<String>();
         StringBuilder evidence = new StringBuilder("approach-1.3a32a|");
         evidence.append(spec.shouldPave()).append('|');
 
-        planEnd(d, site, foot.start(), true, deckWalkY, spec, abutTops, abutCells,
-            deckCells, occupancy, ground, surfaceYs, fillKeys, surfaceKeys, writes, budget, bounds,
-            surfaceMat, fillMat, evidence);
-        paveBlocks += lastPave;
-        reused += lastReused;
-        planEnd(d, site, foot.end(), false, deckWalkY, spec, abutTops, abutCells,
-            deckCells, occupancy, ground, surfaceYs, fillKeys, surfaceKeys, writes, budget, bounds,
-            surfaceMat, fillMat, evidence);
-        paveBlocks += lastPave;
-        reused += lastReused;
-        fillBlocks = fillKeys.size();
+        EndStats start = planEnd(d, site, foot.start(), true, deckWalkY, spec, abutTops, abutCells,
+            deckCells, occupancy, ground, surfaceYs, walkYs, paveBaselines, fillKeys, surfaceKeys,
+            reusedKeys, writes, budget, bounds, surfaceMat, fillMat, evidence);
+        EndStats end = planEnd(d, site, foot.end(), false, deckWalkY, spec, abutTops, abutCells,
+            deckCells, occupancy, ground, surfaceYs, walkYs, paveBaselines, fillKeys, surfaceKeys,
+            reusedKeys, writes, budget, bounds, surfaceMat, fillMat, evidence);
+
+        assertAdjacentSurfaceSteps(surfaceYs);
+
+        int paveBlocks = start.pave() + end.pave();
+        int reused = start.reused() + end.reused() + reusedKeys.size();
+        int fillBlocks = fillKeys.size();
 
         String hash = UUID.nameUUIDFromBytes(evidence.append('|').append(fillBlocks).append('/')
-            .append(paveBlocks).toString().getBytes(StandardCharsets.UTF_8)).toString();
-        return new Terrain(Map.copyOf(ground), Map.copyOf(surfaceYs), Set.copyOf(fillKeys),
-            Set.copyOf(surfaceKeys), fillBlocks, paveBlocks, reused, hash);
+            .append(paveBlocks).append('/').append(reused).toString()
+            .getBytes(StandardCharsets.UTF_8)).toString();
+        return new Terrain(Map.copyOf(ground), Map.copyOf(surfaceYs), Map.copyOf(walkYs),
+            Map.copyOf(paveBaselines), Set.copyOf(fillKeys), Set.copyOf(surfaceKeys),
+            Set.copyOf(reusedKeys), fillMat, surfaceMat, fillBlocks, paveBlocks, reused, hash);
     }
 
-    // Accumulators for pave/reuse from the last planEnd call (avoids a heavier return type).
-    private static int lastPave, lastReused;
-
-    private static int planEnd(Design d, Land site, Set<Cell> cells, boolean startSide,
-                               int deckWalkY, ApproachSpec spec,
-                               Map<Cell, Integer> abutTops, Set<Cell> abutCells, Set<Cell> deckCells,
-                               Map<String, Role> occupancy, Map<Cell, Ground> ground,
-                               Map<Cell, Integer> surfaceYs, Set<String> fillKeys, Set<String> surfaceKeys,
-                               List<Write> writes, ProbeBudget budget, WorldBounds bounds,
-                               String surfaceMat, String fillMat, StringBuilder evidence) {
-        lastPave = 0;
-        lastReused = 0;
-        if (cells.isEmpty()) return 0;
+    private static EndStats planEnd(Design d, Land site, Set<Cell> cells, boolean startSide,
+                                    int deckWalkY, ApproachSpec spec,
+                                    Map<Cell, Integer> abutTops, Set<Cell> abutCells, Set<Cell> deckCells,
+                                    Map<String, Role> occupancy, Map<Cell, Ground> ground,
+                                    Map<Cell, Integer> surfaceYs, Map<Cell, Integer> walkYs,
+                                    Map<String, String> paveBaselines,
+                                    Set<String> fillKeys, Set<String> surfaceKeys, Set<String> reusedKeys,
+                                    List<Write> writes, ProbeBudget budget, WorldBounds bounds,
+                                    String surfaceMat, String fillMat, StringBuilder evidence) {
+        if (cells.isEmpty()) return EndStats.empty();
+        int pave = 0, reused = 0, fillAdded = 0;
 
         for (Cell c : cells) {
             if (ground.containsKey(c)) continue;
             sampleGround(c, site, budget, bounds, ground, evidence);
         }
 
-        int targetWalkY = resolveTarget(d, spec, cells, ground);
+        int targetWalkY = BridgeApproachAnalysis.resolveTargetWalkY(d, spec, cells, ground, startSide);
         validateWalkBounds(targetWalkY, bounds);
         int length = spec.length();
         int[] stationWalk = BridgeApproachAnalysis.stationWalkYs(deckWalkY, targetWalkY, length);
+        evidence.append("T").append(startSide ? 'S' : 'E').append('=').append(targetWalkY).append('|');
 
-        // Adjacent surface step check along stations (centerline approximation via all cells)
-        int prevSurface = Integer.MIN_VALUE;
-        int fillAdded = 0;
-
-        // Sort cells by station for monotonic surface check
         var ordered = new ArrayList<>(cells);
         ordered.sort(Comparator.comparingInt(c -> BridgeApproachAnalysis.stationIndex(c, d, startSide, length)));
 
@@ -167,30 +182,33 @@ final class BridgeApproachPlanner {
             int surfaceY = W - 1;
             validateWalkBounds(W, bounds);
             int delta = W - (groundBlockY + 1);
-
-            if (prevSurface != Integer.MIN_VALUE && Math.abs(surfaceY - prevSurface) > 1)
-                throw new Problem("approach_step", c);
-            prevSurface = surfaceY;
-
-            if (deckCells.contains(c)) {
-                // Shared deck column: skip approach writes (XYZ ownership)
-                lastReused += Math.max(0, delta);
-                continue;
-            }
+            walkYs.put(c, W);
+            surfaceYs.put(c, surfaceY);
 
             Integer abutTop = abutCells.contains(c) ? abutTops.get(c) : null;
             CellClass kind = BridgeApproachAnalysis.classifyJoin(groundBlockY, W, delta, abutTop);
 
-            if (kind == CellClass.CUT || delta < 0 && kind != CellClass.OWNED_BY_ABUT)
+            if (kind == CellClass.CUT || (delta < 0 && kind != CellClass.OWNED_BY_ABUT))
                 throw new Problem("approach_cut", c);
             if (kind == CellClass.ABUT_CONFLICT)
                 throw new Problem("abut_conflict", c);
             if (kind == CellClass.UNSAFE)
                 throw new Problem("approach", c);
 
+            // Clearance on every traffic surface — including owned deck / abut crown
+            assertClearance(site, occupancy, c, W, budget);
+
+            if (deckCells.contains(c)) {
+                reused += Math.max(0, delta);
+                reusedKeys.add(Terrain.key(c.x(), surfaceY, c.z()));
+                evidence.append(c).append("@deck;");
+                continue;
+            }
+
             if (kind == CellClass.OWNED_BY_ABUT) {
-                lastReused += BridgeApproachAnalysis.terrainFill(groundBlockY, W);
-                surfaceYs.put(c, surfaceY);
+                reused += BridgeApproachAnalysis.terrainFill(groundBlockY, W);
+                reusedKeys.add(Terrain.key(c.x(), surfaceY, c.z()));
+                evidence.append(c).append("@abut;");
                 continue;
             }
 
@@ -198,29 +216,16 @@ final class BridgeApproachPlanner {
                 : BridgeApproachAnalysis.abutOccupiedInFill(groundBlockY, abutTop, W);
             int net = BridgeApproachAnalysis.netFill(groundBlockY, abutTop, W);
 
-            // Clearance: [W, W+CLEARANCE) must be free of non-owned solids
-            for (int y = W; y < W + BridgeApproachAnalysis.CLEARANCE; y++) {
-                budget.read(c);
-                String k = Terrain.key(c.x(), y, c.z());
-                if (occupancy.containsKey(k)) throw new Problem("clearance", c);
-                Sample s = site.probe(c, y);
-                if (s.kind() == Kind.UNAVAILABLE) throw new Problem("chunk", c);
-                if (s.kind() != Kind.AIR) throw new Problem("clearance", c);
-            }
-
-            // Fill from continuous support: max(ground+1, abutTop) up to surfaceY
             int fillLo = groundBlockY + 1 + occupied;
             if (abutTop != null && abutTop > fillLo) fillLo = Math.max(fillLo, abutTop);
-            // Only net new blocks above structure
-            int fillHi = surfaceY; // exclusive of surface; fill is [fillLo, surfaceY)
             if (fillLo > surfaceY) fillLo = surfaceY;
 
             if (net > 0 && kind == CellClass.FILL) {
-                int expected = 0;
                 for (int y = fillLo; y < surfaceY; y++) {
                     String k = Terrain.key(c.x(), y, c.z());
                     if (occupancy.containsKey(k)) {
-                        lastReused++;
+                        reused++;
+                        reusedKeys.add(k);
                         continue;
                     }
                     budget.read(c);
@@ -229,28 +234,24 @@ final class BridgeApproachPlanner {
                     if (s.kind() == Kind.WATER_SOURCE || s.kind() == Kind.FLOWING_WATER)
                         throw new Problem("pier_water", c);
                     if (s.kind() == Kind.PROTECTED) throw new Problem("pier_blocked", c);
-                    if (s.kind() != Kind.AIR) throw new Problem("pier_blocked", c); // no excavation
+                    if (s.kind() != Kind.AIR) throw new Problem("pier_blocked", c);
                     site.checkReachable(c.x(), c.z(), y);
                     site.checkColumn(c.x(), c.z(), y, y + 1);
                     if (writes.size() + 1 > MAX_WRITES) throw new Problem("budget", c);
                     writes.add(new Write(c.x(), y, c.z(), fillMat));
                     occupancy.put(k, Role.APPROACH_FILL);
                     fillKeys.add(k);
-                    expected++;
                     fillAdded++;
                 }
-                if (expected != net && abutTop == null) {
-                    // Without abut, net should match air span; with abut, occupancy may differ
-                }
             } else if (abutTop != null) {
-                lastReused += occupied;
+                reused += occupied;
             }
 
-            // Surface at W-1
             String sk = Terrain.key(c.x(), surfaceY, c.z());
             if (occupancy.containsKey(sk)) {
-                lastReused++;
-                surfaceYs.put(c, surfaceY);
+                reused++;
+                reusedKeys.add(sk);
+                evidence.append(c).append('@').append(W).append(';');
                 continue;
             }
             budget.read(c);
@@ -263,7 +264,6 @@ final class BridgeApproachPlanner {
             boolean flush = delta == 0 && surfaceSample.kind() == Kind.SUPPORT_GROUND;
             if (flush) {
                 if (spec.shouldPave()) {
-                    // Replace only restorable ground — Land.checkColumn/reachable enforce safety
                     try {
                         site.checkReachable(c.x(), c.z(), surfaceY);
                         site.checkColumn(c.x(), c.z(), surfaceY, surfaceY + 1);
@@ -271,12 +271,15 @@ final class BridgeApproachPlanner {
                         throw new Problem("pier_blocked", c);
                     }
                     if (writes.size() + 1 > MAX_WRITES) throw new Problem("budget", c);
+                    String baseline = surfaceSample.state() == null ? "" : surfaceSample.state();
+                    paveBaselines.put(sk, baseline);
                     writes.add(new Write(c.x(), surfaceY, c.z(), surfaceMat));
                     occupancy.put(sk, Role.APPROACH_SURFACE);
                     surfaceKeys.add(sk);
-                    lastPave++;
+                    pave++;
                 } else {
-                    lastReused++;
+                    reused++;
+                    reusedKeys.add(sk);
                 }
             } else if (surfaceSample.kind() == Kind.AIR) {
                 site.checkReachable(c.x(), c.z(), surfaceY);
@@ -285,14 +288,40 @@ final class BridgeApproachPlanner {
                 writes.add(new Write(c.x(), surfaceY, c.z(), surfaceMat));
                 occupancy.put(sk, Role.APPROACH_SURFACE);
                 surfaceKeys.add(sk);
-                fillAdded++; // surface counts as construct write; track separately via keys
+                fillAdded++;
             } else {
                 throw new Problem("pier_blocked", c);
             }
-            surfaceYs.put(c, surfaceY);
             evidence.append(c).append('@').append(W).append(';');
         }
-        return fillAdded;
+        return new EndStats(pave, reused, fillAdded);
+    }
+
+    static void assertClearance(Land site, Map<String, Role> occupancy, Cell c, int walkY,
+                                ProbeBudget budget) {
+        for (int y = walkY; y < walkY + BridgeApproachAnalysis.CLEARANCE; y++) {
+            if (budget != null) budget.read(c);
+            String k = Terrain.key(c.x(), y, c.z());
+            if (occupancy != null && occupancy.containsKey(k)) throw new Problem("clearance", c);
+            Sample s = site.probe(c, y);
+            if (s.kind() == Kind.UNAVAILABLE) throw new Problem("chunk", c);
+            if (s.kind() != Kind.AIR) throw new Problem("clearance", c);
+        }
+    }
+
+    /** Four-neighbor surface continuity: adjacent approach surfaces differ by at most 1. */
+    static void assertAdjacentSurfaceSteps(Map<Cell, Integer> surfaceYs) {
+        int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        for (var e : surfaceYs.entrySet()) {
+            Cell c = e.getKey();
+            int y = e.getValue();
+            for (int[] d : dirs) {
+                Cell n = new Cell(c.x() + d[0], c.z() + d[1]);
+                Integer ny = surfaceYs.get(n);
+                if (ny == null) continue;
+                if (Math.abs(y - ny) > 1) throw new Problem("approach_step", c);
+            }
+        }
     }
 
     private static void sampleGround(Cell c, Land site, ProbeBudget budget, WorldBounds bounds,
@@ -322,20 +351,6 @@ final class BridgeApproachPlanner {
         if (found.isEmpty()) throw new Problem("no_ground", c);
     }
 
-    private static int resolveTarget(Design d, ApproachSpec spec, Set<Cell> cells,
-                                     Map<Cell, Ground> ground) {
-        if (spec.targetMode() == ApproachTargetMode.MANUAL)
-            return (int) Math.round(spec.targetElevation());
-        var ys = new ArrayList<Integer>();
-        for (Cell c : cells) {
-            Ground g = ground.get(c);
-            if (g != null) ys.add(g.y() + 1);
-        }
-        if (ys.isEmpty()) throw new IllegalArgumentException("no_ground");
-        Collections.sort(ys);
-        return ys.get(ys.size() / 2);
-    }
-
     private static void validateWalkBounds(int walk, WorldBounds bounds) {
         if (walk < bounds.bottomY() + 1 || walk + BridgeApproachAnalysis.CLEARANCE > bounds.topExclusive())
             throw new IllegalArgumentException("approach_target");
@@ -348,5 +363,177 @@ final class BridgeApproachPlanner {
         var u = new LinkedHashSet<>(a);
         u.addAll(b);
         return u;
+    }
+
+    // --- Snapshot integrity helpers (P0) ---
+
+    static boolean approachGroundMatches(Terrain ap, Land site, Cell c) {
+        Ground g = ap.ground().get(c);
+        if (g == null) return false;
+        Sample s = site.probe(c, g.y());
+        return s.kind() == Kind.SUPPORT_GROUND && Objects.equals(g.state(), s.state());
+    }
+
+    static boolean approachFillContinuous(Terrain ap, Looking world, Cell c, int from, int toExclusive) {
+        String mat = ap.fillMaterial();
+        for (int y = from; y < toExclusive; y++) {
+            if (!ap.isFill(c.x(), y, c.z())) continue;
+            if (!mat.equals(world.block(c, y))) return false;
+        }
+        return true;
+    }
+
+    static boolean approachSafe(Terrain ap, Land site, Cell c, int y, Looking world) {
+        if (ap == null || ap.isEmpty()) return false;
+        if (ap.isFill(c.x(), y, c.z())) {
+            if (!approachGroundMatches(ap, site, c)) return false;
+            Ground g = ap.ground().get(c);
+            return approachFillContinuous(ap, world, c, g.y() + 1, y);
+        }
+        if (ap.isSurface(c.x(), y, c.z())) {
+            if (!approachGroundMatches(ap, site, c)) return false;
+            Ground g = ap.ground().get(c);
+            Integer surfaceY = ap.surfaceBlockY().get(c);
+            if (surfaceY == null || surfaceY != y) return false;
+            // Support: all fill keys below surface, or flush/reuse with ground at surface-1
+            for (String fk : ap.fillKeys()) {
+                String[] p = fk.split(",");
+                if (Integer.parseInt(p[0]) != c.x() || Integer.parseInt(p[2]) != c.z()) continue;
+                int fy = Integer.parseInt(p[1]);
+                if (fy >= y) continue;
+                if (!ap.fillMaterial().equals(world.block(c, fy))) return false;
+            }
+            return true;
+        }
+        return false;
+    }
+
+    static void approachVerify(Terrain ap, Land site) {
+        if (ap == null || ap.isEmpty()) return;
+        for (var e : ap.ground().entrySet()) {
+            Cell c = e.getKey();
+            Ground g = e.getValue();
+            Sample soil = site.probe(c, g.y());
+            if (soil.kind() != Kind.SUPPORT_GROUND || !Objects.equals(g.state(), soil.state()))
+                throw new Problem("terrain_changed", c);
+        }
+        for (String fk : ap.fillKeys()) {
+            String[] p = fk.split(",");
+            Cell c = new Cell(Integer.parseInt(p[0]), Integer.parseInt(p[2]));
+            int y = Integer.parseInt(p[1]);
+            Sample s = site.probe(c, y);
+            if (s.kind() != Kind.AIR) throw new Problem(
+                s.kind() == Kind.WATER_SOURCE || s.kind() == Kind.FLOWING_WATER
+                    ? "pier_water" : "pier_blocked", c);
+        }
+        for (String sk : ap.surfaceKeys()) {
+            String[] p = sk.split(",");
+            Cell c = new Cell(Integer.parseInt(p[0]), Integer.parseInt(p[2]));
+            int y = Integer.parseInt(p[1]);
+            Sample s = site.probe(c, y);
+            String baseline = ap.paveBaselines().get(sk);
+            if (baseline != null) {
+                // Pave: must still be original surface BlockState
+                if (s.kind() != Kind.SUPPORT_GROUND || !Objects.equals(baseline, s.state()))
+                    throw new Problem("terrain_changed", c);
+            } else if (s.kind() != Kind.AIR) {
+                throw new Problem(s.kind() == Kind.WATER_SOURCE || s.kind() == Kind.FLOWING_WATER
+                    ? "pier_water" : "pier_blocked", c);
+            }
+        }
+        for (var e : ap.walkY().entrySet()) {
+            Cell c = e.getKey();
+            int W = e.getValue();
+            for (int y = W; y < W + BridgeApproachAnalysis.CLEARANCE; y++) {
+                Sample s = site.probe(c, y);
+                if (s.kind() == Kind.UNAVAILABLE) throw new Problem("chunk", c);
+                if (s.kind() != Kind.AIR) throw new Problem("clearance", c);
+            }
+        }
+    }
+
+    static void approachAdmit(Terrain ap, Land site, Looking world, Collection<Write> remaining,
+                              Set<String> need) {
+        if (ap == null || ap.isEmpty()) return;
+        for (Write w : remaining) {
+            if (!ap.isFill(w) && !ap.isSurface(w)) continue;
+            Cell c = new Cell(w.x(), w.z());
+            if (!approachGroundMatches(ap, site, c)) throw new Problem("terrain_changed", c);
+            Ground g = ap.ground().get(c);
+            if (ap.isFill(w)) {
+                if (!supportedOrScheduled(world, need, ap.fillMaterial(), c, g.y() + 1, w.y()))
+                    throw new Problem("terrain_changed", c);
+            } else {
+                // Surface: every fill key in this column below surface must exist or be scheduled
+                for (String fk : ap.fillKeys()) {
+                    String[] p = fk.split(",");
+                    if (Integer.parseInt(p[0]) != c.x() || Integer.parseInt(p[2]) != c.z()) continue;
+                    int fy = Integer.parseInt(p[1]);
+                    if (fy >= w.y()) continue;
+                    if (ap.fillMaterial().equals(world.block(c, fy))) continue;
+                    if (need.contains(fk)) continue;
+                    throw new Problem("terrain_changed", c);
+                }
+            }
+        }
+    }
+
+    private static boolean supportedOrScheduled(Looking world, Set<String> need, String material,
+                                                Cell foot, int from, int toExclusive) {
+        for (int y = from; y < toExclusive; y++) {
+            if (material.equals(world.block(foot, y))) continue;
+            if (need.contains(foot.x() + "," + y + "," + foot.z())) continue;
+            return false;
+        }
+        return true;
+    }
+
+    static boolean approachSupportsFor(Terrain ap, Land site, Looking world, Collection<Write> scope) {
+        if (ap == null || ap.isEmpty() || scope == null || scope.isEmpty()) return true;
+        boolean anyApproach = false;
+        for (Write w : scope) {
+            if (!ap.isFill(w) && !ap.isSurface(w)) continue;
+            anyApproach = true;
+            Cell c = new Cell(w.x(), w.z());
+            if (!approachGroundMatches(ap, site, c)) return false;
+            if (ap.isFill(w)) {
+                Ground g = ap.ground().get(c);
+                if (!approachFillContinuous(ap, world, c, g.y() + 1, w.y() + 1)) return false;
+            } else {
+                for (String fk : ap.fillKeys()) {
+                    String[] p = fk.split(",");
+                    if (Integer.parseInt(p[0]) != w.x() || Integer.parseInt(p[2]) != w.z()) continue;
+                    int fy = Integer.parseInt(p[1]);
+                    if (fy >= w.y()) continue;
+                    if (!ap.fillMaterial().equals(world.block(c, fy))) return false;
+                }
+                if (!ap.surfaceMaterial().equals(world.block(c, w.y()))) return false;
+            }
+        }
+        return !anyApproach || true;
+    }
+
+    static boolean approachGroundIntact(Terrain ap, Land site) {
+        if (ap == null || ap.isEmpty()) return true;
+        for (Cell c : ap.ground().keySet())
+            if (!approachGroundMatches(ap, site, c)) return false;
+        return true;
+    }
+
+    static boolean approachStructureIntact(Terrain ap, Looking world) {
+        if (ap == null || ap.isEmpty()) return true;
+        for (String fk : ap.fillKeys()) {
+            String[] p = fk.split(",");
+            Cell c = new Cell(Integer.parseInt(p[0]), Integer.parseInt(p[2]));
+            int y = Integer.parseInt(p[1]);
+            if (!ap.fillMaterial().equals(world.block(c, y))) return false;
+        }
+        for (String sk : ap.surfaceKeys()) {
+            String[] p = sk.split(",");
+            Cell c = new Cell(Integer.parseInt(p[0]), Integer.parseInt(p[2]));
+            int y = Integer.parseInt(p[1]);
+            if (!ap.surfaceMaterial().equals(world.block(c, y))) return false;
+        }
+        return true;
     }
 }

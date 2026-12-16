@@ -55,3 +55,7 @@ logs/
 
 # local CI log/report downloads
 .tmp-ci-*/
+
+# local scratch compiler/test captures (do not track)
+compile-out.txt
+test-out.txt

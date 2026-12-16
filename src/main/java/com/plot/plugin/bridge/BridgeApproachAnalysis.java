@@ -399,8 +399,9 @@ final class BridgeApproachAnalysis {
         }
     }
 
-    private static int resolveTargetWalkY(Design d, ApproachSpec spec, Set<Cell> endCells,
-                                          Map<Cell, Ground> ground, boolean startSide) {
+    /** Shared AUTO outer-band median (walk Y). Used by analysis and formal planner. */
+    static int resolveTargetWalkY(Design d, ApproachSpec spec, Set<Cell> endCells,
+                                  Map<Cell, Ground> ground, boolean startSide) {
         if (spec.targetMode() == ApproachTargetMode.MANUAL)
             return (int) Math.round(spec.targetElevation());
         Set<Cell> outer = outerBand(endCells, d, spec.length(), startSide);
@@ -415,7 +416,8 @@ final class BridgeApproachAnalysis {
         return ys.get(ys.size() / 2);
     }
 
-    private static Set<Cell> outerBand(Set<Cell> side, Design d, int length, boolean startSide) {
+    /** Landwardmost station band used for AUTO target median. */
+    static Set<Cell> outerBand(Set<Cell> side, Design d, int length, boolean startSide) {
         if (side.isEmpty()) return Set.of();
         Alignment a = d.alignment();
         boolean swap = a.x1() > a.x2() || (a.x1() == a.x2() && a.z1() > a.z2());
