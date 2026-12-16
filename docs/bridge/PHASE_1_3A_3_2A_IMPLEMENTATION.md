@@ -1,5 +1,7 @@
 # Phase 1.3A.3.2A — Approach Surface & Limited Fill
 
+**Status: CLOSED.** Gap matrix: [FINAL_CLOSURE](PHASE_1_3A_3_2A_FINAL_CLOSURE.md).
+
 Baseline: `85ea672` (hotfix over `fb550bc` surface/fill admission). Frozen: abutment formal geometry, stepBand approach raster, walk-Y / net-fill helpers, `BridgePreview` / `BridgeBuild` / scheduler / CommandService history.
 
 ## Delivered
@@ -27,4 +29,4 @@ Baseline: `85ea672` (hotfix over `fb550bc` surface/fill admission). Frozen: abut
 
 ## Stop line
 
-No excavation / AIR clears. Do not start 1.3A.3.2B.
+**Phase CLOSED.** No excavation / AIR clears. Do not start 1.3A.3.2B.

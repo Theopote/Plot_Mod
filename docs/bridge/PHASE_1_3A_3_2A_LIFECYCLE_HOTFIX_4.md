@@ -12,4 +12,4 @@
 
 ## Stop line
 
-Re-run JUnit + GameTest + smoke. Then close 1.3A.3.2A lifecycle if green. Still no 1.3A.3.2B.
+Lifecycle closed under [FINAL_CLOSURE](PHASE_1_3A_3_2A_FINAL_CLOSURE.md). Still no 1.3A.3.2B / excavation.

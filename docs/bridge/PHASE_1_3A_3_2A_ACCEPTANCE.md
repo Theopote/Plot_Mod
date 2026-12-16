@@ -1,5 +1,9 @@
 # Phase 1.3A.3.2A — Acceptance
 
+**Status: CLOSED** (flush pave + limited support fill). See [FINAL_CLOSURE](PHASE_1_3A_3_2A_FINAL_CLOSURE.md).
+
+**Frozen:** no limited excavation / no Phase 1.3A.3.2B.
+
 ## Scope
 
 Flush paving + limited support fill into the single `BridgePlacementPlan`. Cut / clearance obstruction / adjacent surface step &gt; 1 → refuse approach construct.
@@ -13,6 +17,8 @@ Lifecycle Hotfix 2 (flush-pave settle, surface target, `abutSupport`, wave split
 Lifecycle Hotfix 3 (verify↔abutSupport contract, smooth-stone settle, real destroy refuse): [PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_3.md](PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_3.md).
 
 Lifecycle Hotfix 4 (control vs destroy fill refuse authenticity): [PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_4.md](PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_4.md).
+
+Final closure matrix (original `85ea672` P0/P1/Tasks A–L → HEAD): [PHASE_1_3A_3_2A_FINAL_CLOSURE.md](PHASE_1_3A_3_2A_FINAL_CLOSURE.md).
 
 ## Tests
 
@@ -38,3 +44,7 @@ Lifecycle Hotfix 4 (control vs destroy fill refuse authenticity): [PHASE_1_3A_3_
 - Generate shows formal approach fill / pave / reused counts (estimates labeled separately).
 - Undo restores paved surface BlockState; fill undo removes only this job’s blocks.
 - Dirty Design params still block Generate construct until applied.
+
+## Stop line
+
+Phase 1.3A.3.2A is **closed**. Do not start limited excavation or 1.3A.3.2B without a new approved plan.

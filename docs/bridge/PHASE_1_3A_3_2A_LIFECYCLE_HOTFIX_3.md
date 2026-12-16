@@ -26,4 +26,4 @@
 
 ## Stop line
 
-Freeze at 1.3A.3.2A once UI build + flush pave settle + abut destroy refuse + undo/redo pass. No excavation.
+Satisfied under [FINAL_CLOSURE](PHASE_1_3A_3_2A_FINAL_CLOSURE.md). No excavation / 1.3A.3.2B.

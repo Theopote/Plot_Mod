@@ -33,4 +33,4 @@ W=64, thickness 2 → bottom 62; G=60; fill 61–62; surface 63; no piers/abuts 
 
 ## Stop line
 
-Freeze at 1.3A.3.2A once construction verify + undo/redo + GameTest pass. Do not open limited excavation.
+**Satisfied.** Final closure: [PHASE_1_3A_3_2A_FINAL_CLOSURE.md](PHASE_1_3A_3_2A_FINAL_CLOSURE.md). Do not open limited excavation / 1.3A.3.2B.
