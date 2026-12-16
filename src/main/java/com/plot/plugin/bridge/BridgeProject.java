@@ -56,7 +56,7 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
     public enum Space { WORLD_XZ }
     public enum Role {
         DECK_SURFACE, DECK_BODY, MAIN_GIRDER, PIER_CAP, PIER, ABUTMENT_BODY,
-        APPROACH_SURFACE, APPROACH_FILL
+        APPROACH_SURFACE, APPROACH_FILL, APPROACH_CUT
     }
     public enum AbutmentPlacement { NONE, START, END, BOTH }
     /** Phase 1.3A.2: straight wall, wing wall, and stepped abutments. */

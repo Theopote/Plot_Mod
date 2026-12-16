@@ -16,33 +16,38 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 /**
- * Formal approach pave + limited fill (Phase 1.3A.3.2A). Appends into the shared
- * {@link BridgePlacementPlan} write list. Never emits forward AIR clears / excavation.
+ * Formal approach pave + limited fill (Phase 1.3A.3.2A) and formal AIR cuts (3.2B.2 preview).
+ * Appends into the shared {@link BridgePlacementPlan} write list.
+ * Construct of cutKeys remains frozen at BridgeRuntime.build.
  */
 final class BridgeApproachPlanner {
     static final int MAX_DEPTH = BridgeSupports.MAX_DEPTH;
     static final int MAX_WRITES = SlabPlanner.MAX_WRITES;
+    static final String AIR = "minecraft:air";
 
     private BridgeApproachPlanner() {}
 
     /**
      * Evidence for PlanKey / waves / Snapshot verify. Fill layers grow from ground;
      * surface is upper-wave. Pave baselines are pre-construction surface BlockStates.
+     * {@code cutKeys}/{@code cutBaselines} identify formal excavation AIR (never infer from air alone).
      * {@code abutSupport} maps reused abutment XYZ → expected material (plan-time occupancy).
      */
     record Terrain(Map<Cell, Ground> ground, Map<Cell, Integer> surfaceBlockY,
                    Map<Cell, Integer> walkY, Map<String, String> paveBaselines,
                    Set<String> fillKeys, Set<String> surfaceKeys, Set<String> reusedKeys,
+                   Set<String> cutKeys, Map<String, String> cutBaselines,
                    Map<String, String> abutSupport,
                    String fillMaterial, String surfaceMaterial,
-                   int fillBlocks, int paveBlocks, int reusedBlocks, String digest) {
+                   int fillBlocks, int paveBlocks, int reusedBlocks, int cutBlocks, String digest) {
         static Terrain none() {
             return new Terrain(Map.of(), Map.of(), Map.of(), Map.of(), Set.of(), Set.of(), Set.of(),
-                Map.of(), "", "", 0, 0, 0, "");
+                Set.of(), Map.of(), Map.of(), "", "", 0, 0, 0, 0, "");
         }
 
         boolean isEmpty() {
             return fillKeys.isEmpty() && surfaceKeys.isEmpty() && paveBaselines.isEmpty()
+                && cutKeys.isEmpty() && cutBaselines.isEmpty()
                 && reusedKeys.isEmpty() && abutSupport.isEmpty() && digest.isEmpty();
         }
 
@@ -71,8 +76,16 @@ final class BridgeApproachPlanner {
             return surfaceKeys.contains(key(x, y, z));
         }
 
+        boolean isCut(Write w) {
+            return cutKeys.contains(key(w.x(), w.y(), w.z()));
+        }
+
+        boolean isCut(int x, int y, int z) {
+            return cutKeys.contains(key(x, y, z));
+        }
+
         boolean isApproach(int x, int y, int z) {
-            return isFill(x, y, z) || isSurface(x, y, z);
+            return isFill(x, y, z) || isSurface(x, y, z) || isCut(x, y, z);
         }
 
         /** Layer above ground for fill dependency waves; -1 if not approach fill. */
@@ -137,31 +150,38 @@ final class BridgeApproachPlanner {
         var fillKeys = new LinkedHashSet<String>();
         var surfaceKeys = new LinkedHashSet<String>();
         var reusedKeys = new LinkedHashSet<String>();
+        var cutKeys = new LinkedHashSet<String>();
+        var cutBaselines = new LinkedHashMap<String, String>();
         var abutSupport = new LinkedHashMap<String, String>();
-        StringBuilder evidence = new StringBuilder("approach-1.3a32a|");
-        evidence.append(spec.shouldPave()).append('|');
+        StringBuilder evidence = new StringBuilder("approach-1.3a32b2|");
+        evidence.append(spec.shouldPave()).append('/').append(spec.allowsExcavationAnalysis()).append('|');
 
         EndStats start = planEnd(d, site, foot.start(), true, deckWalkY, spec, abutTops, abutCells,
             deckCells, occupancy, writeStates, ground, surfaceYs, walkYs, paveBaselines, fillKeys,
-            surfaceKeys, reusedKeys, abutSupport, writes, budget, bounds, surfaceMat, fillMat, evidence);
+            surfaceKeys, reusedKeys, cutKeys, cutBaselines, abutSupport, writes, budget, bounds,
+            surfaceMat, fillMat, evidence);
         EndStats end = planEnd(d, site, foot.end(), false, deckWalkY, spec, abutTops, abutCells,
             deckCells, occupancy, writeStates, ground, surfaceYs, walkYs, paveBaselines, fillKeys,
-            surfaceKeys, reusedKeys, abutSupport, writes, budget, bounds, surfaceMat, fillMat, evidence);
+            surfaceKeys, reusedKeys, cutKeys, cutBaselines, abutSupport, writes, budget, bounds,
+            surfaceMat, fillMat, evidence);
 
         assertAdjacentSurfaceSteps(surfaceYs);
 
         int paveBlocks = start.pave() + end.pave();
         int reused = reusedKeys.size(); // unique XYZ is authoritative
         int fillBlocks = fillKeys.size();
+        int cutBlocks = cutKeys.size();
 
         String hash = UUID.nameUUIDFromBytes(evidence.append('|').append(fillBlocks).append('/')
             .append(paveBlocks).append('/').append(reused).append('/')
+            .append(cutBlocks).append('/')
             .append(abutSupport.size()).toString()
             .getBytes(StandardCharsets.UTF_8)).toString();
         return new Terrain(Map.copyOf(ground), Map.copyOf(surfaceYs), Map.copyOf(walkYs),
             Map.copyOf(paveBaselines), Set.copyOf(fillKeys), Set.copyOf(surfaceKeys),
-            Set.copyOf(reusedKeys), Map.copyOf(abutSupport), fillMat, surfaceMat,
-            fillBlocks, paveBlocks, reused, hash);
+            Set.copyOf(reusedKeys), Set.copyOf(cutKeys), Map.copyOf(cutBaselines),
+            Map.copyOf(abutSupport), fillMat, surfaceMat,
+            fillBlocks, paveBlocks, reused, cutBlocks, hash);
     }
 
     private static EndStats planEnd(Design d, Land site, Set<Cell> cells, boolean startSide,
@@ -172,6 +192,7 @@ final class BridgeApproachPlanner {
                                     Map<Cell, Integer> surfaceYs, Map<Cell, Integer> walkYs,
                                     Map<String, String> paveBaselines,
                                     Set<String> fillKeys, Set<String> surfaceKeys, Set<String> reusedKeys,
+                                    Set<String> cutKeys, Map<String, String> cutBaselines,
                                     Map<String, String> abutSupport,
                                     List<Write> writes, ProbeBudget budget, WorldBounds bounds,
                                     String surfaceMat, String fillMat, StringBuilder evidence) {
@@ -211,7 +232,7 @@ final class BridgeApproachPlanner {
             // Do not run clearance before CUT on non-deck columns: overhanging soil in
             // [W,W+CLEARANCE) would false-report clearance instead of approach_cut.
             if (deckCells.contains(c)) {
-                assertClearance(site, occupancy, c, W, budget);
+                assertClearance(site, occupancy, cutKeys, c, W, budget);
                 reused += Math.max(0, delta);
                 reusedKeys.add(Terrain.key(c.x(), surfaceY, c.z()));
                 evidence.append(c).append("@deck;");
@@ -221,15 +242,24 @@ final class BridgeApproachPlanner {
             // ABUT_CONFLICT before CUT — do not widen CUT via raw delta < 0.
             if (kind == CellClass.ABUT_CONFLICT)
                 throw new Problem("abut_conflict", c);
-            // 3.2B.1 freeze: CUT always refuses construct (even when allowExcavation analysis is on).
-            // No AIR clear writes / no cut Ghost voxels in this phase.
-            if (kind == CellClass.CUT)
-                throw new Problem("approach_cut", c);
             if (kind == CellClass.UNSAFE)
                 throw new Problem("approach", c);
 
+            // Formal excavation (3.2B.2): flag off → approach_cut; flag on → all-SAFE AIR or refuse.
+            if (kind == CellClass.CUT) {
+                if (!spec.allowsExcavationAnalysis())
+                    throw new Problem("approach_cut", c);
+                emitFormalCut(c, groundBlockY, W, site, budget, occupancy, writeStates,
+                    cutKeys, cutBaselines, writes, evidence);
+                assertClearance(site, occupancy, cutKeys, c, W, budget);
+                // Surface S=W−1 after clears — pave or retain; never in cutKeys.
+                pave += planSurfaceAfterCut(c, surfaceY, site, budget, occupancy, writeStates,
+                    paveBaselines, surfaceKeys, reusedKeys, writes, surfaceMat, spec, evidence);
+                continue;
+            }
+
             // Clearance on every remaining traffic surface (fill / pave / abut crown).
-            assertClearance(site, occupancy, c, W, budget);
+            assertClearance(site, occupancy, cutKeys, c, W, budget);
 
             if (kind == CellClass.OWNED_BY_ABUT) {
                 reused += BridgeApproachAnalysis.terrainFill(groundBlockY, W);
@@ -338,12 +368,96 @@ final class BridgeApproachPlanner {
         return new EndStats(pave, reused, fillAdded);
     }
 
+    /**
+     * Emit formal AIR clears for a SAFE cut column. Any non-SAFE verdict refuses the whole plan.
+     */
+    private static void emitFormalCut(Cell c, int groundBlockY, int walkY, Land site, ProbeBudget budget,
+                                      Map<String, Role> occupancy, Map<String, String> writeStates,
+                                      Set<String> cutKeys, Map<String, String> cutBaselines,
+                                      List<Write> writes, StringBuilder evidence) {
+        var col = BridgeApproachExcavation.assessCut(c, groundBlockY, walkY, site, budget);
+        if (col.verdict() != BridgeApproachExcavation.Verdict.SAFE) {
+            String reason = col.reason() == null ? "approach_cut" : col.reason();
+            throw new Problem(reason, c);
+        }
+        for (var v : col.clears()) {
+            String k = Terrain.key(v.x(), v.y(), v.z());
+            Role prior = occupancy.get(k);
+            if (prior != null && prior != Role.APPROACH_CUT)
+                throw new Problem("approach", c); // structure XYZ wins — never cut structure
+            if (cutKeys.contains(k)) throw new Problem("approach", c);
+            if (writes.size() + 1 > MAX_WRITES) throw new Problem("budget", c);
+            site.checkReachable(v.x(), v.z(), v.y());
+            cutBaselines.put(k, v.state() == null ? "" : v.state());
+            cutKeys.add(k);
+            writes.add(new Write(v.x(), v.y(), v.z(), AIR));
+            occupancy.put(k, Role.APPROACH_CUT);
+            writeStates.put(k, AIR);
+            evidence.append("cut#").append(k).append('=').append(v.state()).append(';');
+        }
+        if (col.surfaceBaseline() != null)
+            evidence.append("S=").append(col.surfaceBaseline()).append(';');
+        if (col.foundationBaseline() != null)
+            evidence.append("F=").append(col.foundationBaseline()).append(';');
+    }
+
+    /** Pave or retain S=W−1 after formal clears. Returns 1 if pave write added. */
+    private static int planSurfaceAfterCut(Cell c, int surfaceY, Land site, ProbeBudget budget,
+                                           Map<String, Role> occupancy, Map<String, String> writeStates,
+                                           Map<String, String> paveBaselines, Set<String> surfaceKeys,
+                                           Set<String> reusedKeys, List<Write> writes,
+                                           String surfaceMat, ApproachSpec spec, StringBuilder evidence) {
+        String sk = Terrain.key(c.x(), surfaceY, c.z());
+        if (occupancy.containsKey(sk) && occupancy.get(sk) != Role.APPROACH_CUT) {
+            reusedKeys.add(sk);
+            evidence.append(c).append("@cut-reused;");
+            return 0;
+        }
+        if (budget != null) budget.read(c);
+        Sample surfaceSample = site.probe(c, surfaceY);
+        if (surfaceSample.kind() == Kind.UNAVAILABLE) throw new Problem("chunk", c);
+        if (surfaceSample.kind() == Kind.WATER_SOURCE || surfaceSample.kind() == Kind.FLOWING_WATER)
+            throw new Problem("pier_water", c);
+        if (surfaceSample.kind() == Kind.PROTECTED) throw new Problem("pier_blocked", c);
+        if (surfaceSample.kind() != Kind.SUPPORT_GROUND && surfaceSample.kind() != Kind.AIR)
+            throw new Problem("pier_blocked", c);
+        if (!spec.shouldPave()) {
+            reusedKeys.add(sk);
+            evidence.append(c).append("@cut-retain;");
+            return 0;
+        }
+        try {
+            site.checkReachable(c.x(), c.z(), surfaceY);
+            site.checkColumn(c.x(), c.z(), surfaceY, surfaceY + 1);
+        } catch (IllegalArgumentException e) {
+            throw new Problem("pier_blocked", c);
+        }
+        if (writes.size() + 1 > MAX_WRITES) throw new Problem("budget", c);
+        String baseline = surfaceSample.state() == null ? "" : surfaceSample.state();
+        paveBaselines.put(sk, baseline);
+        writes.add(new Write(c.x(), surfaceY, c.z(), surfaceMat));
+        occupancy.put(sk, Role.APPROACH_SURFACE);
+        writeStates.put(sk, surfaceMat);
+        surfaceKeys.add(sk);
+        evidence.append(c).append("@cut-pave;");
+        return 1;
+    }
+
     static void assertClearance(Land site, Map<String, Role> occupancy, Cell c, int walkY,
                                 ProbeBudget budget) {
+        assertClearance(site, occupancy, Set.of(), c, walkY, budget);
+    }
+
+    static void assertClearance(Land site, Map<String, Role> occupancy, Set<String> cutKeys,
+                                Cell c, int walkY, ProbeBudget budget) {
+        Set<String> cuts = cutKeys == null ? Set.of() : cutKeys;
         for (int y = walkY; y < walkY + BridgeApproachAnalysis.CLEARANCE; y++) {
             if (budget != null) budget.read(c);
             String k = Terrain.key(c.x(), y, c.z());
-            if (occupancy != null && occupancy.containsKey(k)) throw new Problem("clearance", c);
+            if (cuts.contains(k)) continue; // planned AIR clear covers this clearance cell
+            if (occupancy != null && occupancy.containsKey(k)
+                && occupancy.get(k) != Role.APPROACH_CUT)
+                throw new Problem("clearance", c);
             Sample s = site.probe(c, y);
             if (s.kind() == Kind.UNAVAILABLE) throw new Problem("chunk", c);
             if (s.kind() != Kind.AIR) throw new Problem("clearance", c);

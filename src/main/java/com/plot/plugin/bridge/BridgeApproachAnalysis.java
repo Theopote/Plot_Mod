@@ -39,6 +39,11 @@ final class BridgeApproachAnalysis {
         CellDiff(Cell cell, CellClass kind, int groundBlockY, int targetWalkY, int delta) {
             this(cell, kind, groundBlockY, targetWalkY, delta, Math.max(0, delta), 0, Math.max(0, delta));
         }
+
+        /** False when groundBlockY is the missing-height sentinel. */
+        boolean hasGround() {
+            return groundBlockY != Integer.MIN_VALUE;
+        }
     }
 
     record EndAnalysis(int targetWalkY, double slope, boolean steep,
@@ -200,6 +205,10 @@ final class BridgeApproachAnalysis {
                                           List<BridgeApproachExcavation.ColumnEvidence> excavOut) {
         if (cells.isEmpty()) return EndAnalysis.empty();
 
+        // Defer local-refuse ColumnEvidence until stationWalkYs is known (A3).
+        record LocalFail(Cell cell, int topY, String reason) {}
+        var localFails = new LinkedHashMap<Cell, LocalFail>();
+
         for (Cell c : cells) {
             if (ground.containsKey(c)) continue;
             budget.column(c);
@@ -242,7 +251,17 @@ final class BridgeApproachAnalysis {
                 if (!local) throw p;
                 String reason = "pier_blocked".equals(code) ? "excavation_protected"
                     : "pier_water".equals(code) ? "excavation_fluid" : code;
-                excavOut.add(BridgeApproachExcavation.localUnsafe(c, topY, deckWalkY, reason));
+                localFails.put(c, new LocalFail(c, topY, reason));
+            }
+        }
+
+        // AUTO: outer-band critical samples must not silently ignore local failures.
+        if (spec.targetMode() == ApproachTargetMode.AUTO_TERRAIN && !localFails.isEmpty()) {
+            Set<Cell> outer = outerBand(cells, d, spec.length(), startSide);
+            if (outer.isEmpty()) outer = cells;
+            for (Cell c : outer) {
+                if (localFails.containsKey(c) || !ground.containsKey(c))
+                    throw new Problem("approach_target", c);
             }
         }
 
@@ -252,6 +271,16 @@ final class BridgeApproachAnalysis {
         double slope = Math.abs(targetWalkY - deckWalkY) / run;
         boolean steep = slope > STEEP_SLOPE;
         int[] stationWalk = stationWalkYs(deckWalkY, targetWalkY, length);
+
+        // Emit deferred local-refuse evidence with real station walk Y.
+        if (excavOut != null) {
+            for (LocalFail fail : localFails.values()) {
+                int st = stationIndex(fail.cell(), d, startSide, length);
+                int walk = stationWalk[Math.min(st, stationWalk.length - 1)];
+                excavOut.add(BridgeApproachExcavation.localUnsafe(
+                    fail.cell(), fail.topY(), walk, fail.reason()));
+            }
+        }
 
         var diffs = new ArrayList<CellDiff>();
         int fillCols = 0, cutCols = 0, terrainFillSum = 0, occupiedSum = 0, netFillSum = 0, netCutSum = 0;
@@ -263,7 +292,9 @@ final class BridgeApproachAnalysis {
         for (Cell c : cells) {
             Ground g = ground.get(c);
             if (g == null) {
-                diffs.add(new CellDiff(c, CellClass.UNSAFE, Integer.MIN_VALUE, deckWalkY, 0, 0, 0, 0));
+                int st = stationIndex(c, d, startSide, length);
+                int walk = stationWalk[Math.min(st, stationWalk.length - 1)];
+                diffs.add(new CellDiff(c, CellClass.UNSAFE, Integer.MIN_VALUE, walk, 0, 0, 0, 0));
                 unsafe++;
                 continue;
             }

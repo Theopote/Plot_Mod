@@ -10,7 +10,6 @@ import com.plot.utils.PlotI18n;
 import imgui.ImDrawList;
 import net.minecraft.util.math.BlockPos;
 import java.util.HashMap;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -322,7 +321,7 @@ final class BridgeRuntime {
                  "excavation_depth", "excavation_cavity", "excavation_protected",
                  "excavation_support", "excavation_neighbor", "excavation_foundation",
                  "excavation_fluid", "excavation_gravity", "excavation_reach",
-                 "excavation_material",
+                 "excavation_material", "excavation_build_not_available",
                  "approach_target", "geometry_unavailable" -> e.getMessage();
             default -> "runtime_error";
         };
@@ -338,6 +337,10 @@ final class BridgeRuntime {
             var snapshot = terrain();
             var key = snapshot == null ? base : snapshot.bind(base);
             var plan = preview.require(key);
+            // 3.2B.2 hard stop: formal cutKeys may exist for Ghost preview but must not construct.
+            var ap = plan.terrain() == null ? null : plan.terrain().approach();
+            if (ap != null && !ap.isEmpty() && !ap.cutKeys().isEmpty())
+                throw new IllegalArgumentException("excavation_build_not_available");
             if (snapshot != null) snapshot.verify(site);
             // Reachability for every cell; overlay type only relaxes restorable for planned water.
             for (var write : plan.writes()) {

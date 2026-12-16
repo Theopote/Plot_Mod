@@ -630,6 +630,26 @@ public final class BridgeUnderwaterGameTest {
         test.assertTrue(classifyRelative(test, sandstone).kind() == Kind.SUPPORT_GROUND,
             Text.literal("Sandstone must be SUPPORT_GROUND (not gravity)"));
 
+        // Shared production admission (BlockState+World+BlockPos) — not instanceof BridgeSite.
+        var world = test.getWorld();
+        BlockPos absStoneCheck = test.getAbsolutePos(sandstone);
+        test.getWorld().setBlockState(absStoneCheck, Blocks.STONE.getDefaultState(), 2);
+        test.assertTrue(BridgeSite.excavationClearable(
+                Blocks.STONE.getDefaultState(), world, absStoneCheck),
+            Text.literal("Stone must pass shared excavationClearable+restorable"));
+        test.assertTrue(!BridgeSite.excavationClearable(
+                Blocks.GRASS_BLOCK.getDefaultState(), world, absStoneCheck),
+            Text.literal("Grass must fail restorable-aligned excavationClearable (random ticks / class)"));
+        test.assertTrue(!BridgeSite.excavationClearable(
+                Blocks.STONE_BRICKS.getDefaultState(), world, absStoneCheck),
+            Text.literal("Stone bricks (PROTECTED) must fail excavationClearable"));
+        test.assertTrue(BridgeSite.excavationNeighborHazard(
+                Blocks.LAVA.getDefaultState(), world, absStoneCheck) != null,
+            Text.literal("Lava must be neighbor hazard"));
+        test.assertTrue(BridgeSite.excavationNeighborHazard(
+                Blocks.SAND.getDefaultState(), world, absStoneCheck) != null,
+            Text.literal("Sand (FallingBlock) must be neighbor hazard"));
+
         Land land = serverLand(test);
         Cell c = new Cell(test.getAbsolutePos(dirt).getX(), test.getAbsolutePos(dirt).getZ());
         int G = test.getAbsolutePos(dirt).getY();

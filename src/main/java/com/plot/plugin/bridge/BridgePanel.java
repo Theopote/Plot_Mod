@@ -564,8 +564,10 @@ public final class BridgePanel {
                 yMin = Math.min(yMin, end.groundMin() + 1);
                 yMax = Math.max(yMax, end.groundMax() + 1);
                 for (var diff : end.diffs()) {
-                    yMin = Math.min(yMin, diff.groundBlockY() + 1);
-                    yMax = Math.max(yMax, diff.groundBlockY() + 1);
+                    if (diff.hasGround()) {
+                        yMin = Math.min(yMin, diff.groundBlockY() + 1);
+                        yMax = Math.max(yMax, diff.groundBlockY() + 1);
+                    }
                     yMin = Math.min(yMin, diff.targetWalkY());
                     yMax = Math.max(yMax, diff.targetWalkY());
                 }
@@ -755,6 +757,7 @@ public final class BridgePanel {
             BridgeApproachAnalysis.EndAnalysis end, Design d, boolean start, int length) {
         var map = new HashMap<Integer, List<Integer>>();
         for (var diff : end.diffs()) {
+            if (!diff.hasGround()) continue;
             int st = BridgeApproachAnalysis.stationIndex(diff.cell(), d, start, length);
             map.computeIfAbsent(st, k -> new ArrayList<>()).add(diff.groundBlockY() + 1);
         }
@@ -922,6 +925,7 @@ public final class BridgePanel {
             int color = switch (band.role()) {
                 case DECK_SURFACE, APPROACH_SURFACE -> 0xffa3b79b;
                 case DECK_BODY, APPROACH_FILL -> 0xffb5a290;
+                case APPROACH_CUT -> 0xff3e5a6b;
                 case MAIN_GIRDER, PIER, PIER_CAP, ABUTMENT_BODY -> 0xff987653;
             };
             float left = x + (float) band.start() * scale, top = y + (float) band.depth() * scale;
@@ -1137,7 +1141,7 @@ public final class BridgePanel {
             int abutBlocks = abut == null || abut.isEmpty() ? 0 : abut.blocks();
             var ap = terrain.approach();
             if (ap != null && !ap.isEmpty())
-                approachWrites = ap.fillKeys().size() + ap.surfaceKeys().size();
+                approachWrites = ap.fillKeys().size() + ap.surfaceKeys().size() + ap.cutKeys().size();
             boolean hasPiers = !terrain.layout().stations().isEmpty();
             upper -= terrain.caps() + terrain.piers() + abutBlocks + approachWrites;
             ImGui.textWrapped(tr("plan_total") + " " + runtime.count());
@@ -1179,7 +1183,13 @@ public final class BridgePanel {
                     + "   " + tr("APPROACH_SURFACE") + " " + ap.surfaceKeys().size());
                 ImGui.textWrapped(tr("approach_pave_count") + " " + ap.paveBlocks()
                     + "   " + tr("approach_reused") + " " + ap.reusedBlocks());
-                ImGui.textWrapped(tr("approach_no_cut"));
+                if (ap.cutBlocks() > 0) {
+                    ImGui.textWrapped(tr("APPROACH_CUT") + " " + ap.cutBlocks()
+                        + "   " + tr("approach_excav_formal_hint"));
+                    ImGui.textWrapped(tr("approach_excav_legend"));
+                } else {
+                    ImGui.textWrapped(tr("approach_no_cut"));
+                }
             }
         }
         ImGui.textWrapped(tr("deck_group") + " " + (upper - runtime.girderCount())

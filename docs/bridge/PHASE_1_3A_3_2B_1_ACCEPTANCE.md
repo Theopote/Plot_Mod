@@ -37,4 +37,4 @@ Read-only limited excavation admission for bridgehead approaches. Construct rema
 
 ## Stop line
 
-**3.2B.1 closed.** Do not start 3.2B.2 Placement Plan / AIR Ghost. Analysis-only; construct dig still frozen.
+**3.2B.1 closed.** See [3.2B.2](PHASE_1_3A_3_2B_2_IMPLEMENTATION.md) for formal plan/Ghost. Construct dig still frozen until 3.2B.3.

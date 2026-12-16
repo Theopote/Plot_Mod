@@ -64,6 +64,7 @@ public final class PlotClient implements ClientModInitializer {
 
             ImGuiWorldRenderer.init();
             GhostBlockWorldRenderer.init();
+            com.plot.plugin.bridge.BridgeCutOutlineRenderer.init();
 
             AppState appState = context.getAppState();
 

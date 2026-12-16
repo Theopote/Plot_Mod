@@ -84,4 +84,19 @@ final class ApproachDesignerTest {
     @Test void h527_overDepthZeroProbes() { ApproachChecks.h527_overDepthZeroProbes(); }
     @Test void h528_elevColorsEndIsolation() { ApproachChecks.h528_elevColorsEndIsolation(); }
     @Test void h529_digestStateSensitive() { ApproachChecks.h529_digestStateSensitive(); }
+    @Test void h530_admissionRestorableAligned() { ApproachChecks.h530_admissionRestorableAligned(); }
+    @Test void h531_invalidHeightElevScale() { ApproachChecks.h531_invalidHeightElevScale(); }
+    @Test void h532_localRefuseStationWalk() { ApproachChecks.h532_localRefuseStationWalk(); }
+    @Test void h533_autoOuterRefuse() { ApproachChecks.h533_autoOuterRefuse(); }
+    @Test void h534_formalFourAir() { ApproachChecks.h534_formalFourAir(); }
+    @Test void h535_paveNotInCuts() { ApproachChecks.h535_paveNotInCuts(); }
+    @Test void h536_foundationNeverWritten() { ApproachChecks.h536_foundationNeverWritten(); }
+    @Test void h537_flagOffUnchanged() { ApproachChecks.h537_flagOffUnchanged(); }
+    @Test void h538_staleWorldRefuse() { ApproachChecks.h538_staleWorldRefuse(); }
+    @Test void h539_structureOverlapRefuse() { ApproachChecks.h539_structureOverlapRefuse(); }
+    @Test void h540_jointUniqueXyz() { ApproachChecks.h540_jointUniqueXyz(); }
+    @Test void h541_airInSharedBudget() { ApproachChecks.h541_airInSharedBudget(); }
+    @Test void h542_ghostMatchesCutKeys() { ApproachChecks.h542_ghostMatchesCutKeys(); }
+    @Test void h543_clearOutlinesOnCancel() { ApproachChecks.h543_clearOutlinesOnCancel(); }
+    @Test void h544_buildRefuseDiagnostic() { ApproachChecks.h544_buildRefuseDiagnostic(); }
 }

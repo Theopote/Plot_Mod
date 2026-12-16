@@ -39,4 +39,4 @@
 
 ## Stop line
 
-**3.2B.1 admission is closed.** Do **not** start 3.2B.2 Placement Plan / AIR Ghost until a separate approved plan.
+**3.2B.1 admission is closed.** Formal Placement Plan / Ghost continues in [PHASE_1_3A_3_2B_2_IMPLEMENTATION.md](PHASE_1_3A_3_2B_2_IMPLEMENTATION.md). Construct dig still frozen until 3.2B.3.

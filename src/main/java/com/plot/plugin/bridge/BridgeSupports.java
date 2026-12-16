@@ -152,6 +152,8 @@ final class BridgeSupports {
         }
 
         int rank(Write w) {
+            // Cuts first (with fill) so AIR clears apply before pave/surface.
+            if (approach != null && !approach.isEmpty() && approach.isCut(w)) return 0;
             if (approach != null && !approach.isEmpty() && approach.isFill(w)) return 0;
             if (approach != null && !approach.isEmpty() && approach.isSurface(w)) return 2;
             if (abutments != null && !abutments.isEmpty()

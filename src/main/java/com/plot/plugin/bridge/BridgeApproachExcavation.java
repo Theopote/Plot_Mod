@@ -198,7 +198,10 @@ final class BridgeApproachExcavation {
         return new Snap(voxels, fail);
     }
 
-    /** Sample-level clearable (Land / tests). BridgeSite uses BlockState path when available. */
+    /**
+     * Sample-level clearable (Land / tests). When site is BridgeSite, uses shared production
+     * {@link BridgeSite#excavationClearable(net.minecraft.block.BlockState, net.minecraft.world.World, net.minecraft.util.math.BlockPos)}.
+     */
     static boolean excavationClearable(Land site, Cell c, int y, Sample s) {
         if (s == null || s.kind() == Kind.UNAVAILABLE) return false;
         if (site instanceof BridgeSite bridge)
@@ -223,14 +226,17 @@ final class BridgeApproachExcavation {
         String above = probeNeighborHazard(c, groundY + 1, site, budget);
         if (above != null) return above;
 
-        // Adjacent columns at G+1 / top of clear — edge gravity losing lateral support.
+        // Adjacent columns at G+1 / top of clear — skip duplicate when topClear == G.
         int topClear = ys.isEmpty() ? groundY : ys.get(ys.size() - 1);
+        boolean sameAbove = topClear == groundY;
         for (int[] d : dirs) {
             Cell n = new Cell(c.x() + d[0], c.z() + d[1]);
             String edge = probeNeighborHazard(n, groundY + 1, site, budget);
             if (edge != null) return edge;
-            edge = probeNeighborHazard(n, topClear + 1, site, budget);
-            if (edge != null) return edge;
+            if (!sameAbove) {
+                edge = probeNeighborHazard(n, topClear + 1, site, budget);
+                if (edge != null) return edge;
+            }
         }
         return null;
     }
@@ -286,6 +292,7 @@ final class BridgeApproachExcavation {
     }
 
     /** @deprecated use {@link #exactGravityId(String)} */
+    @Deprecated
     static boolean gravityMaterial(String state) {
         return exactGravityId(state);
     }
