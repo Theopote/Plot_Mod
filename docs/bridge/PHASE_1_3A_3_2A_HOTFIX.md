@@ -23,6 +23,10 @@ See [PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_2.md](PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_2.m
 
 See [PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_3.md](PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_3.md): `approachVerify` vs unbuilt `abutSupport` contract, smooth-stone settle without `SUPPORT_GROUND` kind, SyncServerPlacement null-baseline, real A503 abut destroy, H499 queue mutate + H503 verify entry.
 
+## Lifecycle Hotfix 4
+
+See [PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_4.md](PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_4.md): A503/H503 control vs destroy (AIR target), SyncServerPlacement unchanged semantics, strict PROTECTED pave assert.
+
 ## Golden (slab-only)
 
 W=64, thickness 2 → bottom 62; G=60; fill 61–62; surface 63; no piers/abuts → production `safe` + `stageReady` admit approach fill without pier `ground`.

@@ -12,6 +12,8 @@ Lifecycle Hotfix 2 (flush-pave settle, surface target, `abutSupport`, wave split
 
 Lifecycle Hotfix 3 (verify↔abutSupport contract, smooth-stone settle, real destroy refuse): [PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_3.md](PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_3.md).
 
+Lifecycle Hotfix 4 (control vs destroy fill refuse authenticity): [PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_4.md](PHASE_1_3A_3_2A_LIFECYCLE_HOTFIX_4.md).
+
 ## Tests
 
 - Hardened **H484–H503** (`WorldBackedApproachSite`; H503 = pre-build `verify` with unbuilt `abutSupport`).

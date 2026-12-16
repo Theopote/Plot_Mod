@@ -1193,8 +1193,7 @@ final class ApproachChecks {
             BlockPos pos = new BlockPos(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]),
                 Integer.parseInt(parts[2]));
             check(surfaceMat.equals(site.blocks.get(pos)));
-            check(site.probe(new Cell(pos.getX(), pos.getZ()), pos.getY()).kind() == Kind.PROTECTED
-                || Objects.equals(surfaceMat, site.blocks.get(pos)));
+            check(site.probe(new Cell(pos.getX(), pos.getZ()), pos.getY()).kind() == Kind.PROTECTED);
         }
         // Gold overwrite must fail integrity.
         BlockPos surf0 = new BlockPos(Integer.parseInt(sp[0]), Integer.parseInt(sp[1]),
@@ -1368,8 +1367,8 @@ final class ApproachChecks {
     }
 
     /**
-     * H503: Pre-build {@code snapshot.verify} must succeed with nonempty abutSupport
-     * while abutment body cells are still AIR (UI entry contract).
+     * H503: Pre-build verify with unbuilt abutSupport, then control vs destroy for fill safe.
+     * Fill target stays AIR so clearance cannot false-positive the refuse.
      */
     static void h503_verifyBeforeBuildAbutSupport() {
         var site = new WorldBackedApproachSite();
@@ -1381,52 +1380,78 @@ final class ApproachChecks {
         var p = make(d, site);
         var ap = p.terrain().approach();
         check(ap != null && !ap.abutSupport().isEmpty());
-        // Natural world only — abutSupport XYZ must still be AIR / unset.
         for (String k : ap.abutSupport().keySet()) {
             String[] parts = k.split(",");
             BlockPos pos = new BlockPos(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]),
                 Integer.parseInt(parts[2]));
             check(!site.blocks.containsKey(pos)
                 || "minecraft:air".equals(site.blocks.get(pos)));
-            Sample probe = site.probe(new Cell(pos.getX(), pos.getZ()), pos.getY());
-            check(probe.kind() == Kind.AIR);
+            check(site.probe(new Cell(pos.getX(), pos.getZ()), pos.getY()).kind() == Kind.AIR);
         }
         try {
-            p.terrain().verify(site); // must not throw terrain_changed on abutSupport
+            p.terrain().verify(site);
         } catch (RuntimeException e) {
             throw new AssertionError("pre-build verify: " + e.getMessage(), e);
         }
-        // Place abutSupport + approach fills/surfaces so structureIntact can pass, then destroy.
+
+        // Place abutments only — leave fill/surface targets AIR.
         for (var e : ap.abutSupport().entrySet()) {
             String[] parts = e.getKey().split(",");
             site.blocks.put(new BlockPos(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]),
                 Integer.parseInt(parts[2])), e.getValue());
         }
-        for (String fk : ap.fillKeys()) {
-            String[] parts = fk.split(",");
-            site.blocks.put(new BlockPos(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]),
-                Integer.parseInt(parts[2])), ap.fillMaterial());
+        // Also place other abutment body writes so column continuity matches plan occupancy.
+        if (p.terrain().abutments() != null) {
+            for (Write w : p.writes()) {
+                if (p.terrain().abutmentLayer(w) <= 0) continue;
+                site.blocks.putIfAbsent(new BlockPos(w.x(), w.y(), w.z()), w.state());
+            }
         }
-        for (String sk : ap.surfaceKeys()) {
-            String[] parts = sk.split(",");
-            site.blocks.put(new BlockPos(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]),
-                Integer.parseInt(parts[2])), ap.surfaceMaterial());
+
+        Write fillAbove = null;
+        BlockPos supportPos = null;
+        String supportMat = null;
+        for (var e : ap.abutSupport().entrySet()) {
+            String[] parts = e.getKey().split(",");
+            int sx = Integer.parseInt(parts[0]), sy = Integer.parseInt(parts[1]),
+                sz = Integer.parseInt(parts[2]);
+            Write cand = p.writes().stream()
+                .filter(w -> ap.isFill(w) && w.x() == sx && w.z() == sz && w.y() > sy)
+                .min(Comparator.comparingInt(Write::y))
+                .orElse(null);
+            if (cand == null) continue;
+            fillAbove = cand;
+            supportPos = new BlockPos(sx, sy, sz);
+            supportMat = e.getValue();
+            break;
         }
-        check(BridgeApproachPlanner.approachStructureIntact(ap, site.looking()));
-        String destroyKey = ap.abutSupport().keySet().iterator().next();
-        String[] dk = destroyKey.split(",");
-        BlockPos destroy = new BlockPos(Integer.parseInt(dk[0]), Integer.parseInt(dk[1]),
-            Integer.parseInt(dk[2]));
-        site.blocks.put(destroy, "minecraft:air");
+        check(fillAbove != null && supportPos != null);
+
+        // Lower fills in the same column (if any) must be present for continuous support.
+        for (Write w : p.writes()) {
+            if (!ap.isFill(w) || w.x() != fillAbove.x() || w.z() != fillAbove.z()) continue;
+            if (w.y() >= fillAbove.y()) continue;
+            site.blocks.put(new BlockPos(w.x(), w.y(), w.z()), w.state());
+        }
+        BlockPos fillPos = new BlockPos(fillAbove.x(), fillAbove.y(), fillAbove.z());
+        site.blocks.remove(fillPos); // ensure AIR target
+        check(site.probe(new Cell(fillPos.getX(), fillPos.getZ()), fillPos.getY()).kind() == Kind.AIR);
+
+        // Control: support intact → fill may place.
+        check(p.terrain().safe(site, new Cell(fillAbove.x(), fillAbove.z()), fillAbove.y(),
+            site.looking()));
+
+        // Destroy: remove the dependent abutSupport → refuse while target stays AIR.
+        site.blocks.put(supportPos, "minecraft:air");
         check(!BridgeApproachPlanner.approachStructureIntact(ap, site.looking()));
-        Write fillAbove = p.writes().stream()
-            .filter(w -> ap.isFill(w) && w.x() == destroy.getX() && w.z() == destroy.getZ()
-                && w.y() > destroy.getY())
-            .findFirst().orElse(null);
-        if (fillAbove != null) {
-            check(!p.terrain().safe(site, new Cell(fillAbove.x(), fillAbove.z()), fillAbove.y(),
-                site.looking()));
-        }
+        check(!p.terrain().safe(site, new Cell(fillAbove.x(), fillAbove.z()), fillAbove.y(),
+            site.looking()));
+        check(site.probe(new Cell(fillPos.getX(), fillPos.getZ()), fillPos.getY()).kind() == Kind.AIR);
+
+        // Restore support → allow again (proves refuse was abutSupport, not clearance).
+        site.blocks.put(supportPos, supportMat);
+        check(p.terrain().safe(site, new Cell(fillAbove.x(), fillAbove.z()), fillAbove.y(),
+            site.looking()));
     }
 
     /** H502: Shared ElevY — deck screen Y equals approach station-0 under rising target. */

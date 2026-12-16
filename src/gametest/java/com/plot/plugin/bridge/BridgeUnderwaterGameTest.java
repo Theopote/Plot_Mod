@@ -180,8 +180,8 @@ public final class BridgeUnderwaterGameTest {
                 }
                 baselines.set(i, baseline);
                 if (baseline.equals(w.blockId())) {
+                    // Match production: unchanged only — not a successful write index.
                     unchanged++;
-                    ok.add(i);
                     continue;
                 }
                 if (!writer.apply(w.pos().toImmutable(), w.blockId())) {
@@ -482,6 +482,10 @@ public final class BridgeUnderwaterGameTest {
             test.assertTrue(ap.surfaceMaterial().equals(
                     BridgeSite.describe(test.getWorld().getBlockState(abs))),
                 Text.literal("Surface write must land"));
+            Sample paved = BridgeSite.classify(test.getWorld().getBlockState(abs),
+                test.getWorld(), abs);
+            test.assertTrue(paved.kind() == Kind.PROTECTED,
+                Text.literal("Production classify: paved surface must be PROTECTED"));
         }
 
         // Real abutSupport cells must exist after build.
@@ -494,54 +498,77 @@ public final class BridgeUnderwaterGameTest {
         test.assertTrue(BridgeApproachPlanner.approachStructureIntact(ap, look),
             Text.literal("approachStructureIntact after real abut placement"));
 
-        // Destroy a real abutSupport block → integrity fail + fill refuse (no overwrite).
-        String abutKey = ap.abutSupport().keySet().iterator().next();
-        String[] ak = abutKey.split(",");
-        BlockPos abutPos = new BlockPos(Integer.parseInt(ak[0]), Integer.parseInt(ak[1]), Integer.parseInt(ak[2]));
-        String abutMat = ap.abutSupport().get(abutKey);
+        // Find abutSupport → approach fill dependency (lowest fill above that support).
+        BridgePlacementPlan.Write fillAbove = null;
+        BlockPos abutPos = null;
+        String abutMat = null;
+        for (var e : ap.abutSupport().entrySet()) {
+            String[] p = e.getKey().split(",");
+            int sx = Integer.parseInt(p[0]), sy = Integer.parseInt(p[1]), sz = Integer.parseInt(p[2]);
+            BridgePlacementPlan.Write cand = null;
+            for (var w : plan.writes()) {
+                if (!ap.isFill(w) || w.x() != sx || w.z() != sz || w.y() <= sy) continue;
+                if (cand == null || w.y() < cand.y()) cand = w;
+            }
+            if (cand == null) continue;
+            fillAbove = cand;
+            abutPos = new BlockPos(sx, sy, sz);
+            abutMat = e.getValue();
+            break;
+        }
+        test.assertTrue(fillAbove != null && abutPos != null,
+            Text.literal("Must find abutSupport with a dependent approach fill above it"));
+        BlockPos fillPos = new BlockPos(fillAbove.x(), fillAbove.y(), fillAbove.z());
+        String fillBaseline = approachOriginals.getOrDefault(fillPos, "minecraft:air");
+
+        // Restore fill target to AIR so clearance cannot false-positive refuse.
+        test.getWorld().setBlockState(fillPos, BridgeSite.parse(fillBaseline), 3);
+        test.assertTrue(classifyAbsolute(test, fillPos).kind() == Kind.AIR,
+            Text.literal("Dependent fill target must be AIR for control/destroy safe checks"));
+
+        var access = serverAccess(test, plan, land);
+        // Control: support intact → safeToPlace allows the AIR fill target.
+        test.assertTrue(access.safeToPlace(fillPos),
+            Text.literal("Control: fill above intact abutSupport must be safe"));
+
+        // Destroy: remove real abutSupport → refuse; checked placement must not write.
         test.getWorld().setBlockState(abutPos, Blocks.AIR.getDefaultState(), 2);
         Looking lookAfter = worldLooking(test);
         test.assertTrue(!BridgeApproachPlanner.approachStructureIntact(ap, lookAfter),
             Text.literal("Destroyed abutSupport must break approachStructureIntact"));
-        BridgePlacementPlan.Write fillAbove = null;
-        for (var w : plan.writes()) {
-            if (ap.isFill(w) && w.x() == abutPos.getX() && w.z() == abutPos.getZ()
-                && w.y() > abutPos.getY()) {
-                fillAbove = w;
-                break;
-            }
-        }
-        if (fillAbove != null) {
-            BlockPos fillPos = new BlockPos(fillAbove.x(), fillAbove.y(), fillAbove.z());
-            String beforeFill = BridgeSite.describe(test.getWorld().getBlockState(fillPos));
-            test.assertTrue(!plan.terrain().safe(land, new Cell(fillAbove.x(), fillAbove.z()),
-                    fillAbove.y(), lookAfter),
-                Text.literal("Fill above destroyed abutSupport must refuse safe"));
-            // Sync adapter: null baseline must not write.
-            var refuseQueue = new SyncServerPlacement((pos, value) -> {
-                test.getWorld().setBlockState(pos, BridgeSite.parse(value), 2);
-                return true;
+        test.assertTrue(!access.safeToPlace(fillPos),
+            Text.literal("Destroy: fill above missing abutSupport must refuse safeToPlace"));
+        String beforeRefuse = BridgeSite.describe(test.getWorld().getBlockState(fillPos));
+        int[] wrote = {0};
+        var refuseQueue = new SyncServerPlacement((pos, value) -> {
+            wrote[0]++;
+            test.getWorld().setBlockState(pos, BridgeSite.parse(value), 2);
+            return true;
+        });
+        refuseQueue.enqueueChecked(
+            List.of(new BlockWrite(fillPos, fillAbove.state())),
+            new WriteGuard() {
+                public boolean cancelled() { return false; }
+                public String baseline(BlockWrite write) {
+                    return access.safeToPlace(write.pos()) ? access.before(write.pos()) : null;
+                }
+                public boolean observed(BlockWrite write) {
+                    return access.observed(write.pos(), write.blockId());
+                }
+            },
+            r -> {
+                test.assertTrue(r.failed() > 0 && !r.isFullSuccess(),
+                    Text.literal("null-baseline wave must fail"));
+                test.assertTrue(r.successfulWriteIndices().isEmpty(),
+                    Text.literal("unchanged/failed must not claim successful indices"));
             });
-            var access = serverAccess(test, plan, land);
-            test.assertTrue(!access.safeToPlace(fillPos), Text.literal("safeToPlace false after destroy"));
-            refuseQueue.enqueueChecked(
-                List.of(new BlockWrite(fillPos, fillAbove.state())),
-                new WriteGuard() {
-                    public boolean cancelled() { return false; }
-                    public String baseline(BlockWrite write) {
-                        return access.safeToPlace(write.pos()) ? access.before(write.pos()) : null;
-                    }
-                    public boolean observed(BlockWrite write) {
-                        return access.observed(write.pos(), write.blockId());
-                    }
-                },
-                r -> test.assertTrue(r.failed() > 0 && !r.isFullSuccess(),
-                    Text.literal("null-baseline wave must fail without full success")));
-            test.assertTrue(beforeFill.equals(BridgeSite.describe(test.getWorld().getBlockState(fillPos))),
-                Text.literal("Refused fill must not overwrite world"));
-        }
-        // Restore abut for undo path.
+        test.assertTrue(wrote[0] == 0, Text.literal("Writer must not run on null baseline"));
+        test.assertTrue(beforeRefuse.equals(BridgeSite.describe(test.getWorld().getBlockState(fillPos))),
+            Text.literal("Refused fill must not overwrite world"));
+
+        // Restore abut + fill material for undo path of the original job.
         test.getWorld().setBlockState(abutPos, BridgeSite.parse(abutMat), 2);
+        test.getWorld().setBlockState(fillPos, BridgeSite.parse(fillAbove.state()), 2);
 
         history.getFirst().undo();
         drain(job, queue);
