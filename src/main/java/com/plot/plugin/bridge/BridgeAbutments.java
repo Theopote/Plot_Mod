@@ -37,6 +37,13 @@ final class BridgeAbutments {
     record Terrain(Map<Cell, Ground> ground, Map<Cell, Integer> tops, Set<Cell> startCells, Set<Cell> endCells,
                    String material, int blocks, int startMin, int startMax, int endMin, int endMax,
                    int top, String digest) {
+        Terrain {
+            ground = Map.copyOf(ground);
+            tops = Map.copyOf(tops);
+            startCells = Set.copyOf(startCells);
+            endCells = Set.copyOf(endCells);
+        }
+
         static Terrain none() {
             return new Terrain(Map.of(), Map.of(), Set.of(), Set.of(), "", 0, 0, 0, 0, 0, 0, "");
         }

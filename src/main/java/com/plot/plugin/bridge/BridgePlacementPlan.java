@@ -5,10 +5,21 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.*;
 import com.plot.plugin.bridge.BridgeProject.Diagnostic;
+import com.plot.plugin.bridge.BridgeProject.Role;
 
-/** Pure contract for a future shared preview/build snapshot. No world access. */
+/** Shared preview/build snapshot. No world access. */
 public record BridgePlacementPlan(Key key, UUID job, List<Write> writes, List<Diagnostic> diagnostics,
-                                  MaterialStatus materialStatus, BridgeSupports.Snapshot terrain) {
+                                  MaterialStatus materialStatus, BridgeSupports.Snapshot terrain,
+                                  Map<Write, Role> roles) {
+    public BridgePlacementPlan(Key key, UUID job, List<Write> writes, List<Diagnostic> diagnostics,
+                               MaterialStatus status, BridgeSupports.Snapshot terrain) {
+        this(key, job, writes, diagnostics, status, terrain, Map.of());
+    }
+
+    public int count(Role role) {
+        return (int) roles.values().stream().filter(role::equals).count();
+    }
+
     public BridgePlacementPlan(Key key, UUID job, List<Write> writes, List<Diagnostic> diagnostics,
                                MaterialStatus status) {
         this(key,job,writes,diagnostics,status,null);
@@ -46,10 +57,23 @@ public record BridgePlacementPlan(Key key, UUID job, List<Write> writes, List<Di
         Objects.requireNonNull(job);
         Objects.requireNonNull(materialStatus);
         diagnostics = List.copyOf(diagnostics);
+        roles = Map.copyOf(roles);
         if (writes.size() > BridgeProject.MAX_VOLUME) throw new IllegalArgumentException("budget");
         Comparator<Write> order = terrain == null ? POSITION
             : Comparator.comparingInt((Write w) -> terrain.rank(w)).thenComparing(POSITION);
         writes = List.copyOf(writes).stream().sorted(order).toList();
+        BridgeApproachPlanner.assertCutPlanConsistency(terrain == null ? null : terrain.approach(), writes);
+        if (terrain != null && terrain.approach() != null && !terrain.approach().cutKeys().isEmpty()) {
+            terrain.validateCutDependencies(key, writes);
+        }
+        if (!roles.isEmpty() || (terrain != null && terrain.approach() != null && !terrain.approach().cutKeys().isEmpty())) {
+            if (roles.size() != writes.size()) throw new IllegalArgumentException("role_coverage");
+            for (Write w : writes) {
+                Role role = roles.get(w);
+                if (role == null || (role == Role.APPROACH_CUT) != BridgeApproachPlanner.AIR.equals(w.state()))
+                    throw new IllegalArgumentException("role_coverage");
+            }
+        }
         for (int i = 1; i < writes.size(); i++) {
             if (POSITION.compare(writes.get(i - 1), writes.get(i)) == 0) {
                 throw new IllegalArgumentException("duplicate_position");

@@ -88,7 +88,11 @@ final class BridgeSite implements BridgeSupports.Land {
         }
     }
 
-    @Override public Sample probe(Cell c, int y) {
+    @Override public Sample probe(Cell c, int y) { return sample(c, y, false); }
+
+    @Override public Sample probeExcavation(Cell c, int y) { return sample(c, y, true); }
+
+    private Sample sample(Cell c, int y, boolean excavation) {
         World w = world();
         BlockPos p = new BlockPos(c.x(), y, c.z());
         if (!w.isChunkLoaded(c.x() >> 4, c.z() >> 4))
@@ -96,7 +100,7 @@ final class BridgeSite implements BridgeSupports.Land {
         if (y < w.getBottomY()) throw new BridgeSupports.Problem("no_ground", c);
         if (y >= w.getBottomY() + w.getHeight() || !w.getWorldBorder().contains(p))
             throw new BridgeSupports.Problem("bounds", c);
-        return classify(w.getBlockState(p), w, p);
+        return excavation ? sampleExcavation(w, p) : classify(w.getBlockState(p), w, p);
     }
 
     /** Loaded-chunk WORLD_SURFACE top; never autoloads. Failures throw — no silent fallback. */
@@ -174,7 +178,12 @@ final class BridgeSite implements BridgeSupports.Land {
         if (!state.getFluidState().isEmpty()) return false;
         if (state.hasBlockEntity() || state.getBlock() instanceof FallingBlock) return false;
         if (state.getHardness(w, pos) < 0) return false;
-        return restorable(state, w, pos) && stable(state, w, pos);
+        return approvedSoil(state) && restorable(state, w, pos) && stable(state, w, pos);
+    }
+
+    private static boolean approvedSoil(BlockState state) {
+        return state.isOf(Blocks.STONE) || state.isOf(Blocks.DIRT) || state.isOf(Blocks.SANDSTONE)
+            || state.isOf(Blocks.GRANITE) || state.isOf(Blocks.ANDESITE) || state.isOf(Blocks.DIORITE);
     }
 
     /**
@@ -184,29 +193,21 @@ final class BridgeSite implements BridgeSupports.Land {
         if (state == null || w == null || pos == null) return "chunk";
         if (!state.getFluidState().isEmpty()) return "excavation_fluid";
         if (state.getBlock() instanceof FallingBlock) return "excavation_gravity";
+        if (state.isOf(Blocks.AIR)) return null;
+        if (state.hasBlockEntity() || !stable(state, w, pos)) return "excavation_protected";
+        if (!approvedSoil(state) && !state.isOf(Blocks.STONE_BRICKS)
+            && !state.isOf(Blocks.SMOOTH_STONE) && !state.isOf(Blocks.COBBLESTONE))
+            return "excavation_protected";
         return null;
     }
 
-    /** Instance wrapper — bounds/chunk then {@link #excavationClearable(BlockState, World, BlockPos)}. */
-    boolean excavationClearableAt(int x, int y, int z) {
-        World w = world();
-        BlockPos pos = new BlockPos(x, y, z);
-        if (!w.getWorldBorder().contains(pos) || !w.isChunkLoaded(x >> 4, z >> 4)
-            || y < w.getBottomY() || y >= w.getBottomY() + w.getHeight())
-            return false;
-        return excavationClearable(w.getBlockState(pos), w, pos);
+    /** Classify and assess exactly the same state, including on the dedicated server. */
+    static Sample sampleExcavation(World world, BlockPos pos) {
+        BlockState state = world.getBlockState(pos);
+        Sample sample = classify(state, world, pos);
+        return new Sample(sample.kind(), sample.state(), new BridgeSupports.ExcavationAdmission(
+            excavationClearable(state, world, pos), excavationNeighborHazard(state, world, pos)));
     }
-
-    /** Instance wrapper — bounds/chunk then {@link #excavationNeighborHazard(BlockState, World, BlockPos)}. */
-    String excavationNeighborHazardAt(int x, int y, int z) {
-        World w = world();
-        BlockPos pos = new BlockPos(x, y, z);
-        if (!w.getWorldBorder().contains(pos) || !w.isChunkLoaded(x >> 4, z >> 4)
-            || y < w.getBottomY() || y >= w.getBottomY() + w.getHeight())
-            return "chunk";
-        return excavationNeighborHazard(w.getBlockState(pos), w, pos);
-    }
-
     /** Current world state for history / continuity. Null only when the cell is unreachable. */
     String observe(BlockPos pos) {
         World w = world();

@@ -426,11 +426,11 @@ public final class BridgePanel {
     private void showEndAnalysis(String label, BridgeApproachAnalysis.EndAnalysis end) {
         if (end == null || end.cells().isEmpty()) return;
         ImGui.textWrapped(String.format(Locale.ROOT,
-            "%s  Y %d   %s %.2f (%.0f%%)%s   %s %d–%d",
+            "%s  Y %d   %s %.2f (%.0f%%)%s   %s %s",
             tr(label), end.targetWalkY(),
             tr("approach_slope"), end.slope(), end.slope() * 100,
             end.steep() ? " (" + tr("approach_steep") + ")" : "",
-            tr("approach_ground"), end.groundMin(), end.groundMax()));
+            tr("approach_ground"), end.hasGround() ? end.groundMin() + "–" + end.groundMax() : "—"));
         if (end.structureOccupied() > 0 || end.terrainFillBlocks() != end.netFillBlocks())
             ImGui.textWrapped(String.format(Locale.ROOT, "  %s %d − %s %d → %s %d",
                 tr("approach_terrain_fill"), end.terrainFillBlocks(),
@@ -561,8 +561,6 @@ public final class BridgePanel {
                 if (end == null || end.cells().isEmpty()) continue;
                 yMin = Math.min(yMin, end.targetWalkY());
                 yMax = Math.max(yMax, end.targetWalkY());
-                yMin = Math.min(yMin, end.groundMin() + 1);
-                yMax = Math.max(yMax, end.groundMax() + 1);
                 for (var diff : end.diffs()) {
                     if (diff.hasGround()) {
                         yMin = Math.min(yMin, diff.groundBlockY() + 1);
@@ -1144,7 +1142,9 @@ public final class BridgePanel {
                 approachWrites = ap.fillKeys().size() + ap.surfaceKeys().size() + ap.cutKeys().size();
             boolean hasPiers = !terrain.layout().stations().isEmpty();
             upper -= terrain.caps() + terrain.piers() + abutBlocks + approachWrites;
-            ImGui.textWrapped(tr("plan_total") + " " + runtime.count());
+            int clears = ap == null ? 0 : ap.cutBlocks();
+            ImGui.textWrapped(tr("plan_total") + " " + runtime.count()
+                + "   " + tr("solid_targets") + " " + (runtime.count() - clears));
             if (hasPiers) {
                 ImGui.textWrapped(tr("sampled")+" "+terrain.ground().size()+"   "+tr("upper")+" "+upper);
                 ImGui.textWrapped(tr("PIER_CAP")+" "+terrain.caps()+"   "+tr("PIER")+" "+terrain.piers());

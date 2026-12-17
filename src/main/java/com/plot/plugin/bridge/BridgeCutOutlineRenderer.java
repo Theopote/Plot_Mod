@@ -34,10 +34,12 @@ public final class BridgeCutOutlineRenderer {
     }
 
     private static void render(WorldRenderContext context) {
-        List<BlockPos> cuts = BridgeCutOutlineStore.current();
-        if (cuts.isEmpty()) return;
+
         MinecraftClient client = MinecraftClient.getInstance();
         if (client == null || client.world == null || client.player == null) return;
+        List<BlockPos> cuts = BridgeCutOutlineStore.forWorld(client.world.getRegistryKey().getValue().toString(),
+            System.identityHashCode(client.world));
+        if (cuts.isEmpty()) return;
         MatrixStack matrices = context.matrices();
         if (matrices == null) return;
         Vec3d camera = cameraPos(context, client);

@@ -53,8 +53,7 @@ final class BridgeRuntime {
     }
 
     static int countGirders(BridgePlacementPlan plan, Design design) {
-        double boundary = design.elevation() - design.section().thickness();
-        return (int) plan.writes().stream().filter(w -> w.y() < boundary && w.y() >= boundary - design.section().girderHeight()).count();
+        return plan.count(BridgeProject.Role.MAIN_GIRDER);
     }
 
     int girderCount() { return count() == 0 ? 0 : girders; }

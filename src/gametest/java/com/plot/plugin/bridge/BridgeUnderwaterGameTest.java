@@ -64,6 +64,9 @@ public final class BridgeUnderwaterGameTest {
 
     private static Land serverLand(TestContext test) {
         return new Land() {
+            public Sample probeExcavation(Cell c, int y) {
+                return BridgeSite.sampleExcavation(test.getWorld(), new BlockPos(c.x(), y, c.z()));
+            }
             public Sample probe(Cell c, int y) {
                 return classifyAbsolute(test, new BlockPos(c.x(), y, c.z()));
             }
@@ -608,11 +611,12 @@ public final class BridgeUnderwaterGameTest {
      */
     @GameTest(structure = "plot_lamp_test:lamp_yard", maxTicks = 200)
     public void a507_excavationClassify(TestContext test) {
-        BlockPos dirt = new BlockPos(2, 1, 2);
-        BlockPos bricks = new BlockPos(3, 1, 2);
-        BlockPos sand = new BlockPos(4, 1, 2);
-        BlockPos cavity = new BlockPos(5, 1, 2);
-        BlockPos sandstone = new BlockPos(6, 1, 2);
+        // Keep W-2 and neighboring witnesses inside the fixture, above superflat grass.
+        BlockPos dirt = new BlockPos(2, 9, 2);
+        BlockPos bricks = new BlockPos(3, 9, 2);
+        BlockPos sand = new BlockPos(4, 9, 2);
+        BlockPos cavity = new BlockPos(5, 9, 2);
+        BlockPos sandstone = new BlockPos(6, 9, 2);
         test.setBlockState(dirt, Blocks.DIRT.getDefaultState());
         test.setBlockState(bricks, Blocks.STONE_BRICKS.getDefaultState());
         test.setBlockState(sand, Blocks.SAND.getDefaultState());
@@ -738,4 +742,126 @@ public final class BridgeUnderwaterGameTest {
 
         test.complete();
     }
+
+    @GameTest(structure = "plot_lamp_test:lamp_yard", maxTicks = 100)
+    public void e08_excavationSideEffects(TestContext test) {
+        var world = test.getWorld();
+        var p = test.getAbsolutePos(new BlockPos(8, 6, 8));
+        var cell = new Cell(p.getX(), p.getZ());
+        var land = serverLand(test);
+        for (int y = -2; y <= 1; y++) {
+            world.setBlockState(p.up(y), (y <= 0 ? Blocks.STONE : Blocks.AIR).getDefaultState(), 3);
+            for (var dir : net.minecraft.util.math.Direction.Type.HORIZONTAL)
+                world.setBlockState(p.up(y).offset(dir), Blocks.AIR.getDefaultState(), 3);
+        }
+        for (var block : List.of(Blocks.WALL_TORCH, Blocks.TORCH, Blocks.RAIL, Blocks.REDSTONE_WIRE,
+            Blocks.PISTON, Blocks.CHEST, Blocks.ICE, Blocks.SHORT_GRASS, Blocks.GRAVEL,
+            Blocks.WATER, Blocks.LAVA, Blocks.OAK_STAIRS, Blocks.GRASS_BLOCK)) {
+            var state = block.getDefaultState();
+            test.assertTrue(BridgeSite.excavationNeighborHazard(state, world, p.east()) != null,
+                Text.literal("Unsafe neighbor accepted " + block));
+        }
+        var logged = Blocks.OAK_STAIRS.getDefaultState().with(net.minecraft.state.property.Properties.WATERLOGGED, true);
+        test.assertTrue("excavation_fluid".equals(BridgeSite.excavationNeighborHazard(logged, world, p.east())),
+            Text.literal("Waterlogged neighbor accepted"));
+        for (var support : List.of(p, p.down())) {
+            var wall = Blocks.WALL_TORCH.getDefaultState().with(net.minecraft.state.property.Properties.HORIZONTAL_FACING,
+                net.minecraft.util.math.Direction.EAST);
+            world.setBlockState(support.east(), wall, 3);
+            var col = BridgeApproachExcavation.assessCut(cell, p.getY(), p.getY(), land, new ProbeBudget());
+            test.assertTrue(col.verdict() == BridgeApproachExcavation.Verdict.UNSAFE
+                && "excavation_protected".equals(col.reason()), Text.literal("Attached torch missed " + support));
+            test.assertTrue(world.getBlockState(support.east()).equals(wall), Text.literal("Read changed torch"));
+            world.setBlockState(support.east(), Blocks.AIR.getDefaultState(), 3);
+        }
+        var safe = BridgeApproachExcavation.assessCut(cell, p.getY(), p.getY(), land, new ProbeBudget());
+        test.assertTrue(safe.verdict() == BridgeApproachExcavation.Verdict.SAFE,
+            Text.literal("Isolated stone rejected " + safe.reason()));
+        test.complete();
+    }
+
+    @GameTest(structure = "plot_lamp_test:lamp_yard", maxTicks = 160)
+    public void e07_cutPaveAndReplay(TestContext test) {
+        cutReplay(test, true);
+    }
+
+    @GameTest(structure = "plot_lamp_test:lamp_yard", maxTicks = 160)
+    public void e07_cutRetainAndReplay(TestContext test) {
+        cutReplay(test, false);
+    }
+
+    private void cutReplay(TestContext test, boolean pave) {
+        var world = test.getWorld();
+        BlockPos origin = test.getAbsolutePos(new BlockPos(12, 9, 11));
+        int walk = origin.getY();
+        var preset = PRESETS.get(SLAB);
+        var spec = new BridgeProject.ApproachSpec(BridgeProject.ApproachPlacement.START, 6,
+            BridgeProject.ApproachWidthMode.INHERIT_DECK, null, BridgeProject.ApproachTargetMode.MANUAL,
+            (double) walk, null, null, pave, true);
+        var section = new Section(preset.structure(), 1, preset.width(), preset.thickness(),
+            preset.materials(), null, null, null, null, spec);
+        var d = Design.draft("E07").edit("E07", new Alignment(Space.WORLD_XZ, origin.getX(),
+            origin.getZ(), origin.getX() + 14, origin.getZ()), walk, section);
+        for (Cell c : BridgeApproach.prepare(d).start()) {
+            for (int y = walk - 2; y <= walk + 3; y++)
+                world.setBlockState(new BlockPos(c.x(), y, c.z()), Blocks.STONE.getDefaultState(), 3);
+        }
+        var key = new BridgePlacementPlan.Key("gt", d.id(), d.revision(), "world", "overworld",
+            "session", "projection", "flat", "palette", "approach", "checked");
+        var land = serverLand(test);
+        var plan = BridgePlanner.plan(d, key, UUID.randomUUID(), land);
+        plan.terrain().verify(land);
+        var ap = plan.terrain().approach();
+        test.assertTrue(plan.hasFormalCuts() && !plan.isEligibleForConstruction(plan.key(), plan.job()),
+            Text.literal("Cut policy must remain frozen"));
+        test.assertTrue(ap.cutBlocks() == 4 * ap.cutColumns().size() && (ap.paveBlocks() > 0) == pave,
+            Text.literal("Unexpected cut or pave count"));
+        var before = new HashMap<BlockPos, net.minecraft.block.BlockState>();
+        var after = new HashMap<BlockPos, net.minecraft.block.BlockState>();
+        var min = origin.add(-8, -3, -5);
+        var max = origin.add(15, 5, 5);
+        for (var pos : BlockPos.iterate(min, max)) before.put(pos.toImmutable(), world.getBlockState(pos));
+        after.putAll(before);
+        for (var w : plan.writes()) {
+            var pos = new BlockPos(w.x(), w.y(), w.z());
+            test.assertTrue(before.containsKey(pos), Text.literal("Write outside fixture " + pos));
+            after.put(pos, BridgeSite.parse(w.state()));
+        }
+        var queue = new SyncServerPlacement((pos, value) -> world.setBlockState(pos, BridgeSite.parse(value), 3));
+        var job = new BridgeBuild(queue, serverAccess(test, plan, land), plan.key(), "E07");
+        var history = new ArrayList<Command>();
+        CutLifecycleFixture.start(job, plan, plan.job(), history::add);
+        test.assertTrue(history.size() == 1 && job.result().isFullSuccess(), Text.literal("Cut failed " + job.result()));
+        var box = new net.minecraft.util.math.Box(min).union(new net.minecraft.util.math.Box(max));
+        test.runAtTick(12, () -> {
+            checkCutWorld(test, after, box);
+            BridgeApproachPlanner.approachVerify(ap, land, BridgeApproachPlanner.ApproachPhase.POST_BUILD, java.util.Set.of());
+            history.getFirst().undo();
+            test.assertTrue(job.result().isFullSuccess(), Text.literal("Undo failed"));
+        });
+        test.runAtTick(24, () -> {
+            checkCutWorld(test, before, box);
+            plan.terrain().verify(land);
+            history.getFirst().redo();
+            test.assertTrue(job.result().isFullSuccess(), Text.literal("Redo failed"));
+        });
+        test.runAtTick(36, () -> {
+            checkCutWorld(test, after, box);
+            test.complete();
+        });
+    }
+
+    private static void checkCutWorld(TestContext test, Map<BlockPos, net.minecraft.block.BlockState> expected,
+                                      net.minecraft.util.math.Box box) {
+        var world = test.getWorld();
+        expected.forEach((pos, state) -> {
+            if (!world.getBlockState(pos).equals(state))
+                test.assertTrue(false, Text.literal("Unexpected block " + pos + " expected " + state
+                    + " actual " + world.getBlockState(pos)));
+        });
+        test.assertTrue(world.getOtherEntities(null, box, entity ->
+            entity instanceof net.minecraft.entity.ItemEntity || entity instanceof net.minecraft.entity.FallingBlockEntity
+        ).isEmpty(), Text.literal("Drop or falling block after excavation"));
+    }
+
 }

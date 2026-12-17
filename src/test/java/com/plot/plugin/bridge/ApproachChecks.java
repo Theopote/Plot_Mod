@@ -25,7 +25,7 @@ import static com.plot.plugin.bridge.SlabChecks.*;
 final class ApproachChecks {
     private static final String ABUT = "minecraft:cobblestone";
 
-    private static class LandSite implements Land {
+    static class LandSite implements Land {
         ToIntFunction<Cell> height = c -> 48;
         /** Exclusive air starts above this; columnTopY returns this as top solid. */
         ToIntFunction<Cell> topSolid = null;
@@ -86,7 +86,7 @@ final class ApproachChecks {
      * Single world map for probe / Looking / Access.before — matches production BridgeSite
      * (pave replaces soil; settle must see the new material).
      */
-    private static final class WorldBackedApproachSite implements Land {
+    static final class WorldBackedApproachSite implements Land {
         final Map<BlockPos, String> blocks = new HashMap<>();
         ToIntFunction<Cell> height = c -> 48;
         ToIntFunction<Cell> topSolid = null;
@@ -201,7 +201,7 @@ final class ApproachChecks {
         }
     }
 
-    private static BridgeBuild.Access approachAccess(BridgePlacementPlan p, Land site,
+    static BridgeBuild.Access approachAccess(BridgePlacementPlan p, Land site,
                                                      Map<BlockPos, String> blocks) {
         var look = looking(blocks);
         return new BridgeBuild.Access() {
@@ -251,7 +251,7 @@ final class ApproachChecks {
         };
     }
 
-    private static void drain(BridgeBuild job, BlockPlacementScheduler queue) {
+    static void drain(BridgeBuild job, BlockPlacementScheduler queue) {
         for (int i = 0; i < 2500 && (queue.isBusy() || job.running()); i++) queue.tickForTest();
     }
 
@@ -265,6 +265,12 @@ final class ApproachChecks {
         var section = new Section(s.structure(), s.spanCount(), s.width(), s.thickness(),
             s.materials(), s.box(), s.twin(), s.support(), s.abutment(), ap);
         return base.edit(base.name(), base.alignment(), base.elevation(), section);
+    }
+
+    static Design cutDesign(boolean pave) {
+        return withApproach(deck(40), new ApproachSpec(ApproachPlacement.START, 8,
+            ApproachWidthMode.INHERIT_DECK, null, ApproachTargetMode.MANUAL, 64.0,
+            null, null, pave, true));
     }
 
     private static Design deck(double length) {
@@ -289,7 +295,7 @@ final class ApproachChecks {
         return BridgePlanner.plan(d, key(d), JOB, site);
     }
 
-    private static BridgeApproachAnalysis.Result analyze(Design d, LandSite site) {
+    static BridgeApproachAnalysis.Result analyze(Design d, LandSite site) {
         BridgeAbutments.Footprint abut = null;
         Set<Cell> deck = Set.of();
         try {
@@ -2530,7 +2536,7 @@ final class ApproachChecks {
             return true;
         });
         var job = new BridgeBuild(queue, approachAccess(plan, site, site.blocks), plan.key(), "h547");
-        job.executeLifecycleForTest(plan, JOB, c -> {});
+        CutLifecycleFixture.start(job, plan, JOB, c -> {});
         drain(job, queue);
         check(job.result() != null && job.result().isFullSuccess());
         var ap = plan.terrain().approach();
@@ -2541,7 +2547,7 @@ final class ApproachChecks {
                 "minecraft:air")));
         }
         check(BridgeApproachPlanner.approachStructureIntact(ap, site.looking()));
-        // Direct undo via applied/originals replay (no History ownership for executeLifecycleForTest)
+        // Direct undo via applied/originals replay (no History ownership for the isolated fixture)
         job.undo();
         drain(job, queue);
         for (var e : ap.cutBaselines().entrySet()) {

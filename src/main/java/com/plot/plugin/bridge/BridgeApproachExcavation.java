@@ -95,7 +95,8 @@ final class BridgeApproachExcavation {
 
     /** Local ground-scan refuse (protected / fluid / no engineering ground). */
     static ColumnEvidence localUnsafe(Cell c, int groundY, int walkY, String reason) {
-        int depth = cutDepth(groundY, walkY);
+        // The scan stopped at an obstacle. Its height is diagnostic, not verified ground.
+        int depth = 0;
         int surfaceY = walkY - 1;
         return new ColumnEvidence(c, groundY, walkY, surfaceY, surfaceY - 1, depth,
             List.of(), null, null, Verdict.UNSAFE, reason == null ? "excavation_protected" : reason);
@@ -135,7 +136,7 @@ final class BridgeApproachExcavation {
         Sample surface;
         try {
             site.checkReachable(c.x(), c.z(), surfaceY);
-            surface = site.probe(c, surfaceY);
+            surface = site.probeExcavation(c, surfaceY);
         } catch (RuntimeException e) {
             return new ColumnEvidence(c, groundY, walkY, surfaceY, foundationY, depth,
                 clears.voxels(), null, null, Verdict.UNSAFE, "excavation_reach");
@@ -152,7 +153,7 @@ final class BridgeApproachExcavation {
         Sample foundation;
         try {
             site.checkReachable(c.x(), c.z(), foundationY);
-            foundation = site.probe(c, foundationY);
+            foundation = site.probeExcavation(c, foundationY);
         } catch (RuntimeException e) {
             return new ColumnEvidence(c, groundY, walkY, surfaceY, foundationY, depth,
                 clears.voxels(), surface.state(), null, Verdict.UNSAFE, "excavation_reach");
@@ -186,7 +187,7 @@ final class BridgeApproachExcavation {
         String fail = null;
         for (int y : ys) {
             if (budget != null) budget.read(c);
-            Sample s = site.probe(c, y);
+            Sample s = site.probeExcavation(c, y);
             if (s.kind() == Kind.UNAVAILABLE) {
                 fail = "chunk";
                 break;
@@ -216,8 +217,7 @@ final class BridgeApproachExcavation {
      */
     static boolean excavationClearable(Land site, Cell c, int y, Sample s) {
         if (s == null || s.kind() == Kind.UNAVAILABLE) return false;
-        if (site instanceof BridgeSite bridge)
-            return bridge.excavationClearableAt(c.x(), y, c.z());
+        if (s.admission() != null) return s.admission().clearable();
         if (s.kind() != Kind.SUPPORT_GROUND) return false;
         return !exactGravityId(s.state()) && !fluidishId(s.state());
     }
@@ -236,7 +236,8 @@ final class BridgeApproachExcavation {
                                               ProbeBudget budget) {
         var baselines = new ArrayList<ClearVoxel>();
         int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
-        for (int y : ys) {
+        // Paving S can also dislodge attachments, so include all horizontal faces at S.
+        for (int y = ys.isEmpty() ? groundY : ys.getFirst() - 1; y <= groundY; y++) {
             for (int[] d : dirs) {
                 Cell n = new Cell(c.x() + d[0], c.z() + d[1]);
                 String reason = probeNeighborHazard(n, y, site, budget, baselines);
@@ -263,17 +264,14 @@ final class BridgeApproachExcavation {
     private static String probeNeighborHazard(Cell n, int y, Land site, ProbeBudget budget,
                                               List<ClearVoxel> baselines) {
         if (budget != null) budget.read(n);
-        Sample s = site.probe(n, y);
+        Sample s = site.probeExcavation(n, y);
         if (s.kind() == Kind.UNAVAILABLE) return "chunk";
         baselines.add(new ClearVoxel(n.x(), y, n.z(), s.state() == null ? "" : s.state()));
         return neighborHazardReason(site, n, y, s);
     }
 
     static String neighborHazardReason(Land site, Cell c, int y, Sample s) {
-        if (site instanceof BridgeSite bridge) {
-            String r = bridge.excavationNeighborHazardAt(c.x(), y, c.z());
-            if (r != null) return r;
-        }
+        if (s.admission() != null) return s.admission().neighborHazard();
         if (s.kind() == Kind.WATER_SOURCE || s.kind() == Kind.FLOWING_WATER) return "excavation_fluid";
         if (s.kind() == Kind.PROTECTED && (fluidishId(s.state()) || lavaId(s.state())))
             return "excavation_fluid";

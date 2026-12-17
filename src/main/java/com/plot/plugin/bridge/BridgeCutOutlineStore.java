@@ -22,26 +22,25 @@ public final class BridgeCutOutlineStore {
     private BridgeCutOutlineStore() {}
 
     /** Publish outlines owned by the active preview key/token. */
-    public static void publish(BridgePlacementPlan.Key key, UUID token, List<BlockPos> positions) {
-        if (key == null || token == null) {
-            clear();
-            return;
-        }
+    static void publish(BridgePlacementPlan.Key key, UUID token, List<BlockPos> positions) {
+        if (key == null || token == null) throw new IllegalArgumentException("expired");
         CURRENT.set(new Session(key, token, positions));
     }
 
-    /** @deprecated use {@link #publish}; retained for tests that only need coordinates. */
-    @Deprecated
-    public static void set(List<BlockPos> positions) {
-        CURRENT.set(new Session(
-            new BridgePlacementPlan.Key("test", UUID.randomUUID(), 1, "w", "d", "s", "p", "t", "m", "a", "pol"),
-            UUID.randomUUID(), positions));
+    static boolean release(UUID token) {
+        Session s = CURRENT.get();
+        return s != null && s.token().equals(token) && CURRENT.compareAndSet(s, null);
     }
 
-    public static void clear() {
-        CURRENT.set(null);
+    static List<BlockPos> forWorld(String dimension, int worldIdentity) {
+        Session s = CURRENT.get();
+        if (s == null) return List.of();
+        var key = s.key();
+        if (key.dimension().equals(dimension) && key.session().equals(key.world() + "/" + worldIdentity))
+            return s.positions();
+        CURRENT.compareAndSet(s, null);
+        return List.of();
     }
-
     public static List<BlockPos> current() {
         Session s = CURRENT.get();
         return s == null ? List.of() : s.positions();
@@ -57,6 +56,6 @@ public final class BridgeCutOutlineStore {
         Session s = CURRENT.get();
         if (s == null) return;
         if (key == null || token == null || !s.key().equals(key) || !s.token().equals(token))
-            clear();
+            CURRENT.compareAndSet(s, null);
     }
 }

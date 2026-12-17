@@ -94,7 +94,9 @@ public final class BridgePlanner {
         if (s.approach() != null && s.approach().enabled())
             base += "/approach-1.3a32a/" + s.approach().placement() + "/" + s.approach().length()
                 + (s.approach().shouldPave() ? "/pave" : "/nopave");
-        return base;
+        if (s.approach() != null && s.approach().enabled() && s.approach().allowsExcavationAnalysis())
+            base += "/cut-v3";
+        return base + "/roles-v1";
     }
 
     static boolean cardinal(Alignment a) {
@@ -192,13 +194,17 @@ public final class BridgePlanner {
                 throw new IllegalArgumentException("expired");
             var palette = materials(design, site);
             var writes = new ArrayList<Write>(size);
+            var roles = new HashMap<Write, Role>();
             int bearingTop = (int) (design.elevation() - design.section().thickness()
                 - design.section().girderHeight());
             for (Sweep sweep : sweeps) for (Span span : sweep.rows()) {
                 for (int x = span.start; x < span.end; x++) {
                     site.checkColumn(x, span.z, sweep.bottom(), sweep.top());
-                    for (int y = sweep.bottom(); y < sweep.top(); y++)
-                        writes.add(new Write(x, y, span.z, palette.get(sweep.role())));
+                    for (int y = sweep.bottom(); y < sweep.top(); y++) {
+                        var write = new Write(x, y, span.z, palette.get(sweep.role()));
+                        writes.add(write);
+                        roles.put(write, sweep.role());
+                    }
                 }
             }
             var budget = new ProbeBudget();
@@ -236,7 +242,22 @@ public final class BridgePlanner {
                 }
             }
             if (snapshot != null) key = snapshot.bind(key);
-            return new BridgePlacementPlan(key, job, writes, List.of(), MaterialStatus.VERIFIED, snapshot);
+            for (Write w : writes) {
+                if (roles.containsKey(w)) continue;
+                var ap = snapshot.approach();
+                var cell = new BridgeSupports.Cell(w.x(), w.z());
+                Role role;
+                if (ap != null && ap.isCut(w)) role = Role.APPROACH_CUT;
+                else if (ap != null && ap.isFill(w)) role = Role.APPROACH_FILL;
+                else if (ap != null && ap.isSurface(w)) role = Role.APPROACH_SURFACE;
+                else if (snapshot.abutments() != null && snapshot.abutments().containsBody(cell, w.y()))
+                    role = Role.ABUTMENT_BODY;
+                else if (snapshot.pierLayer(w) > 0) role = Role.PIER;
+                else if (snapshot.stationForCap(cell) != null) role = Role.PIER_CAP;
+                else throw new IllegalArgumentException("role_coverage");
+                roles.put(w, role);
+            }
+            return new BridgePlacementPlan(key, job, writes, List.of(), MaterialStatus.VERIFIED, snapshot, roles);
         }
     }
 

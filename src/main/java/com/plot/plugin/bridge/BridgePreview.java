@@ -10,6 +10,8 @@ import java.util.UUID;
 
 /** One publication token per explicit preview request. */
 final class BridgePreview {
+    private static final java.util.Map<IGhostBlockService, UUID> ACTIVE =
+        java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
     private final IGhostBlockService ghosts;
     private UUID token;
     private BridgePlacementPlan plan;
@@ -19,11 +21,16 @@ final class BridgePreview {
     UUID begin() {
         clear();
         token = UUID.randomUUID();
+        UUID old = ACTIVE.put(ghosts, token);
+        if (old != null) {
+            BridgeCutOutlineStore.release(old);
+            ghosts.clearGhostBlocks(GhostBlockOwners.BRIDGE);
+        }
         return token;
     }
 
     void publish(BridgePlacementPlan candidate, BridgePlacementPlan.Key current) {
-        if (!candidate.isUsableForPreview(current, token)) throw new IllegalArgumentException("expired");
+        if (token == null || !token.equals(ACTIVE.get(ghosts)) || !candidate.isUsableForPreview(current, token)) throw new IllegalArgumentException("expired");
         var ap = candidate.terrain() == null ? null : candidate.terrain().approach();
         BridgeApproachPlanner.assertCutPlanConsistency(ap, candidate.writes());
         var map = new LinkedHashMap<BlockPos, String>();
@@ -56,7 +63,7 @@ final class BridgePreview {
     }
 
     BridgePlacementPlan require(BridgePlacementPlan.Key current) {
-        if (plan == null || !plan.isUsableForPreview(current, token)) {
+        if (plan == null || !token.equals(ACTIVE.get(ghosts)) || !plan.isUsableForPreview(current, token)) {
             clear();
             throw new IllegalArgumentException("expired");
         }
@@ -72,8 +79,8 @@ final class BridgePreview {
     }
 
     void clear() {
-        if (token != null) ghosts.clearGhostBlocks(GhostBlockOwners.BRIDGE);
-        BridgeCutOutlineStore.clear();
+        if (token != null && ACTIVE.remove(ghosts, token)) ghosts.clearGhostBlocks(GhostBlockOwners.BRIDGE);
+        BridgeCutOutlineStore.release(token);
         token = null;
         plan = null;
     }

@@ -39,16 +39,27 @@ final class BridgeApproachPlanner {
                    Set<String> fillKeys, Set<String> surfaceKeys, Set<String> reusedKeys,
                    Set<String> cutKeys, Map<String, String> cutBaselines,
                    List<BridgeApproachExcavation.ColumnEvidence> cutColumns,
-                   Map<String, String> abutSupport,
+                   Map<String, String> abutSupport, Map<String, String> neighborTargets,
                    String fillMaterial, String surfaceMaterial,
                    int fillBlocks, int paveBlocks, int reusedBlocks, int cutBlocks, String digest) {
         Terrain {
+            ground = Map.copyOf(ground);
+            surfaceBlockY = Map.copyOf(surfaceBlockY);
+            walkY = Map.copyOf(walkY);
+            paveBaselines = Map.copyOf(paveBaselines);
+            fillKeys = Set.copyOf(fillKeys);
+            surfaceKeys = Set.copyOf(surfaceKeys);
+            reusedKeys = Set.copyOf(reusedKeys);
+            cutKeys = Set.copyOf(cutKeys);
+            cutBaselines = Map.copyOf(cutBaselines);
+            abutSupport = Map.copyOf(abutSupport);
+            neighborTargets = Map.copyOf(neighborTargets);
             cutColumns = cutColumns == null ? List.of() : List.copyOf(cutColumns);
         }
 
         static Terrain none() {
             return new Terrain(Map.of(), Map.of(), Map.of(), Map.of(), Set.of(), Set.of(), Set.of(),
-                Set.of(), Map.of(), List.of(), Map.of(), "", "", 0, 0, 0, 0, "");
+                Set.of(), Map.of(), List.of(), Map.of(), Map.of(), "", "", 0, 0, 0, 0, "");
         }
 
         boolean isEmpty() {
@@ -190,6 +201,21 @@ final class BridgeApproachPlanner {
         int fillBlocks = fillKeys.size();
         int cutBlocks = cutKeys.size();
 
+        var neighborTargets = neighborTargets(cutColumns, writes);
+        if (!cutColumns.isEmpty()) {
+            neighborTargets.forEach((k, state) -> evidence.append("target#").append(k).append('=').append(state).append(';'));
+            evidence.append("|cut-v3|").append(surfaceMat).append('|').append(fillMat).append('|');
+            cutColumns.stream().sorted(Comparator
+                .comparingInt((BridgeApproachExcavation.ColumnEvidence col) -> col.cell().x())
+                .thenComparingInt(col -> col.cell().z())).forEach(col -> {
+                    evidence.append(col.cell()).append('/').append(col.groundY()).append('/')
+                        .append(col.walkY()).append('/').append(col.surfaceY()).append('/')
+                        .append(col.foundationY()).append('|');
+                    col.neighborBaselines().stream()
+                        .sorted(Comparator.comparing(BridgeApproachExcavation.ClearVoxel::key))
+                        .forEach(n -> evidence.append(n.key()).append('=').append(n.state()).append(';'));
+                });
+        }
         String hash = UUID.nameUUIDFromBytes(evidence.append('|').append(fillBlocks).append('/')
             .append(paveBlocks).append('/').append(reused).append('/')
             .append(cutBlocks).append('/')
@@ -199,7 +225,7 @@ final class BridgeApproachPlanner {
         return new Terrain(Map.copyOf(ground), Map.copyOf(surfaceYs), Map.copyOf(walkYs),
             Map.copyOf(paveBaselines), Set.copyOf(fillKeys), Set.copyOf(surfaceKeys),
             Set.copyOf(reusedKeys), Set.copyOf(cutKeys), Map.copyOf(cutBaselines),
-            List.copyOf(cutColumns), Map.copyOf(abutSupport), fillMat, surfaceMat,
+            List.copyOf(cutColumns), Map.copyOf(abutSupport), neighborTargets, fillMat, surfaceMat,
             fillBlocks, paveBlocks, reused, cutBlocks, hash);
     }
 
@@ -269,11 +295,11 @@ final class BridgeApproachPlanner {
             if (kind == CellClass.CUT) {
                 if (!spec.allowsExcavationAnalysis())
                     throw new Problem("approach_cut", c);
-                emitFormalCut(c, groundBlockY, W, site, budget, occupancy, writeStates,
+                var cut = emitFormalCut(c, groundBlockY, W, site, budget, occupancy, writeStates,
                     cutKeys, cutBaselines, cutColumns, writes, evidence);
                 assertClearance(site, occupancy, cutKeys, c, W, budget);
                 // Surface S=W−1 after clears — pave or retain; never in cutKeys.
-                pave += planSurfaceAfterCut(c, surfaceY, site, budget, occupancy, writeStates,
+                pave += planSurfaceAfterCut(cut, site, occupancy, writeStates,
                     paveBaselines, surfaceKeys, reusedKeys, writes, surfaceMat, spec, evidence);
                 continue;
             }
@@ -392,7 +418,8 @@ final class BridgeApproachPlanner {
      * Emit formal AIR clears for a SAFE cut column. Any non-SAFE verdict refuses the whole plan.
      * Persists full {@link BridgeApproachExcavation.ColumnEvidence} into {@code cutColumns}.
      */
-    private static void emitFormalCut(Cell c, int groundBlockY, int walkY, Land site, ProbeBudget budget,
+    private static BridgeApproachExcavation.ColumnEvidence emitFormalCut(
+                                      Cell c, int groundBlockY, int walkY, Land site, ProbeBudget budget,
                                       Map<String, Role> occupancy, Map<String, String> writeStates,
                                       Set<String> cutKeys, Map<String, String> cutBaselines,
                                       List<BridgeApproachExcavation.ColumnEvidence> cutColumns,
@@ -422,6 +449,7 @@ final class BridgeApproachPlanner {
             evidence.append("S=").append(col.surfaceBaseline()).append(';');
         if (col.foundationBaseline() != null)
             evidence.append("F=").append(col.foundationBaseline()).append(';');
+        return col;
     }
 
     /**
@@ -433,7 +461,8 @@ final class BridgeApproachPlanner {
                                          List<BridgeApproachExcavation.ColumnEvidence> cutColumns) {
         var airKeys = new LinkedHashSet<String>();
         for (Write w : writes) {
-            if (!AIR.equals(w.state())) continue;
+            if (!airState(w.state())) continue;
+            if (!AIR.equals(w.state())) throw new IllegalArgumentException("cut_plan_inconsistent");
             String k = Terrain.key(w.x(), w.y(), w.z());
             if (!airKeys.add(k)) throw new Problem("approach", new Cell(w.x(), w.z()));
         }
@@ -443,56 +472,116 @@ final class BridgeApproachPlanner {
         if (!cutKeys.equals(cutBaselines.keySet()))
             throw new IllegalArgumentException("cut_plan_inconsistent");
         var colKeys = new LinkedHashSet<String>();
+        var cells = new LinkedHashSet<Cell>();
+        var observed = new HashMap<String, String>();
         for (var col : cutColumns) {
+            long walk = col.walkY();
+            if (!cells.add(col.cell()) || col.verdict() != BridgeApproachExcavation.Verdict.SAFE
+                || col.cutDepth() < 1 || col.cutDepth() > BridgeApproachExcavation.MAX_EXCAVATION_DEPTH
+                || col.cutDepth() != col.groundY() - walk + 1 || col.clears().size() != col.cutDepth()
+                || col.surfaceY() != walk - 1 || col.foundationY() != walk - 2)
+                throw new IllegalArgumentException("cut_plan_inconsistent");
+            recordSupport(observed, col.cell(), col.surfaceY(), col.surfaceBaseline());
+            recordSupport(observed, col.cell(), col.foundationY(), col.foundationBaseline());
+            for (var neighbor : col.neighborBaselines()) {
+                // Sample.air() uses null, stored as an empty neighbor baseline.
+                recordObservation(observed, neighbor.key(), neighbor.state());
+            }
             for (var v : col.clears()) {
+                BridgeProject.checkState(v.state());
+                if (airState(v.state()) || v.x() != col.cell().x() || v.z() != col.cell().z()
+                    || v.y() < walk || v.y() > col.groundY())
+                    throw new IllegalArgumentException("cut_plan_inconsistent");
                 String k = v.key();
+                recordObservation(observed, k, v.state());
                 if (!colKeys.add(k)) throw new Problem("approach", col.cell());
                 if (!cutKeys.contains(k)) throw new IllegalArgumentException("cut_plan_inconsistent");
                 String baseline = cutBaselines.get(k);
-                if (baseline == null || !baseline.equals(v.state() == null ? "" : v.state()))
+                if (!v.state().equals(baseline))
                     throw new IllegalArgumentException("cut_plan_inconsistent");
             }
         }
         if (!colKeys.equals(cutKeys))
             throw new IllegalArgumentException("cut_plan_inconsistent");
-        for (String k : cutKeys) {
-            String baseline = cutBaselines.get(k);
-            if (baseline == null) throw new IllegalArgumentException("cut_plan_inconsistent");
+    }
+
+    private static Map<String, String> neighborTargets(
+            List<BridgeApproachExcavation.ColumnEvidence> columns, List<Write> writes) {
+        if (columns.isEmpty()) return Map.of();
+        var neighbors = new HashSet<String>();
+        for (var col : columns) for (var n : col.neighborBaselines()) neighbors.add(n.key());
+        var targets = new TreeMap<String, String>();
+        for (var w : writes) {
+            String k = Terrain.key(w.x(), w.y(), w.z());
+            if (neighbors.contains(k)) targets.put(k, w.state());
         }
+        return targets;
+    }
+
+    static void assertNeighborCoverage(BridgeApproachExcavation.ColumnEvidence col) {
+        // Four sides at S and each clear height, four edges above G and the center above G.
+        if (col.neighborBaselines().size() != 4 * (col.cutDepth() + 2) + 1)
+            throw new IllegalArgumentException("cut_plan_inconsistent");
+        var seen = new HashSet<String>();
+        long top = (long) col.groundY() + 1;
+        for (var n : col.neighborBaselines()) {
+            long distance = Math.abs((long) n.x() - col.cell().x()) + Math.abs((long) n.z() - col.cell().z());
+            boolean centerAbove = distance == 0 && n.y() == top;
+            if ((!centerAbove && distance != 1) || n.y() < col.surfaceY() || n.y() > top || !seen.add(n.key()))
+                throw new IllegalArgumentException("cut_plan_inconsistent");
+            if (!n.state().isEmpty()) BridgeProject.checkState(n.state());
+        }
+    }
+
+    private static void recordSupport(Map<String, String> observed, Cell cell, int y, String state) {
+        BridgeProject.checkState(state);
+        if (airState(state)) throw new IllegalArgumentException("cut_plan_inconsistent");
+        recordObservation(observed, Terrain.key(cell.x(), y, cell.z()), state);
+    }
+
+    private static void recordObservation(Map<String, String> observed, String key, String state) {
+        if (state == null) throw new IllegalArgumentException("cut_plan_inconsistent");
+        String previous = observed.putIfAbsent(key, state);
+        if (previous != null && !previous.equals(state))
+            throw new IllegalArgumentException("cut_plan_inconsistent");
+    }
+
+    private static boolean airState(String state) {
+        int properties = state.indexOf('[');
+        String id = properties < 0 ? state : state.substring(0, properties);
+        return AIR.equals(id) || "minecraft:cave_air".equals(id) || "minecraft:void_air".equals(id);
     }
 
     /** Re-validate cut consistency on an immutable Terrain + writes (preview/publish). */
     static void assertCutPlanConsistency(Terrain ap, List<Write> writes) {
-        if (ap == null || ap.isEmpty()) return;
-        if (ap.cutKeys().isEmpty() && ap.cutBaselines().isEmpty() && ap.cutColumns().isEmpty()) {
-            for (Write w : writes) {
-                if (AIR.equals(w.state())) throw new IllegalArgumentException("cut_plan_inconsistent");
-            }
-            return;
-        }
+        if (ap == null) ap = Terrain.none();
+        if (ap.cutBlocks() != ap.cutKeys().size()) throw new IllegalArgumentException("cut_plan_inconsistent");
         assertCutPlanConsistency(writes, ap.cutKeys(), ap.cutBaselines(), ap.cutColumns());
+        if (!ap.neighborTargets().equals(neighborTargets(ap.cutColumns(), writes)))
+            throw new IllegalArgumentException("cut_plan_inconsistent");
+        for (var col : ap.cutColumns()) {
+            assertNeighborCoverage(col);
+            Cell cell = col.cell();
+            Ground ground = ap.ground().get(cell);
+            if (ground == null || ground.y() != col.groundY()
+                || !Objects.equals(ground.state(), ap.cutBaselines().get(Terrain.key(cell.x(), ground.y(), cell.z())))
+                || !Objects.equals(ap.walkY().get(cell), col.walkY())
+                || !Objects.equals(ap.surfaceBlockY().get(cell), col.surfaceY()))
+                throw new IllegalArgumentException("cut_plan_inconsistent");
+        }
     }
 
     /** Pave or retain S=W−1 after formal clears. Returns 1 if pave write added. */
-    private static int planSurfaceAfterCut(Cell c, int surfaceY, Land site, ProbeBudget budget,
+    private static int planSurfaceAfterCut(BridgeApproachExcavation.ColumnEvidence cut, Land site,
                                            Map<String, Role> occupancy, Map<String, String> writeStates,
                                            Map<String, String> paveBaselines, Set<String> surfaceKeys,
                                            Set<String> reusedKeys, List<Write> writes,
                                            String surfaceMat, ApproachSpec spec, StringBuilder evidence) {
+        Cell c = cut.cell();
+        int surfaceY = cut.surfaceY();
         String sk = Terrain.key(c.x(), surfaceY, c.z());
-        if (occupancy.containsKey(sk) && occupancy.get(sk) != Role.APPROACH_CUT) {
-            reusedKeys.add(sk);
-            evidence.append(c).append("@cut-reused;");
-            return 0;
-        }
-        if (budget != null) budget.read(c);
-        Sample surfaceSample = site.probe(c, surfaceY);
-        if (surfaceSample.kind() == Kind.UNAVAILABLE) throw new Problem("chunk", c);
-        if (surfaceSample.kind() == Kind.WATER_SOURCE || surfaceSample.kind() == Kind.FLOWING_WATER)
-            throw new Problem("pier_water", c);
-        if (surfaceSample.kind() == Kind.PROTECTED) throw new Problem("pier_blocked", c);
-        if (surfaceSample.kind() != Kind.SUPPORT_GROUND && surfaceSample.kind() != Kind.AIR)
-            throw new Problem("pier_blocked", c);
+        if (occupancy.containsKey(sk) || occupancy.containsKey(Terrain.key(c.x(), cut.foundationY(), c.z())))
+            throw new Problem("abut_conflict", c);
         if (!spec.shouldPave()) {
             reusedKeys.add(sk);
             evidence.append(c).append("@cut-retain;");
@@ -505,8 +594,7 @@ final class BridgeApproachPlanner {
             throw new Problem("pier_blocked", c);
         }
         if (writes.size() + 1 > MAX_WRITES) throw new Problem("budget", c);
-        String baseline = surfaceSample.state() == null ? "" : surfaceSample.state();
-        paveBaselines.put(sk, baseline);
+        paveBaselines.put(sk, cut.surfaceBaseline());
         writes.add(new Write(c.x(), surfaceY, c.z(), surfaceMat));
         occupancy.put(sk, Role.APPROACH_SURFACE);
         writeStates.put(sk, surfaceMat);
@@ -664,13 +752,12 @@ final class BridgeApproachPlanner {
         return approachGroundMatches(ap, site, c);
     }
 
-    /**
-     * IN_PROGRESS cut column: applied clears are AIR (or scheduled in need); pending match baselines;
-     * foundation always intact.
-     */
+    /** Local material check only. BridgeWriteLedger enforces ownership across scheduler batches. */
     static boolean cutColumnProgressOk(Terrain ap, Land site, Cell c, Set<String> need) {
         var col = ap.cutColumn(c);
         if (col == null) return false;
+        Sample surface = site.probe(c, col.surfaceY());
+        if (surface.kind() != Kind.SUPPORT_GROUND || !col.surfaceBaseline().equals(surface.state())) return false;
         Sample foundation = site.probe(c, col.foundationY());
         if (foundation.kind() == Kind.UNAVAILABLE) return false;
         if (!Objects.equals(col.foundationBaseline(),
@@ -679,8 +766,7 @@ final class BridgeApproachPlanner {
             String k = v.key();
             Sample s = site.probe(c, v.y());
             if (s.kind() == Kind.UNAVAILABLE) return false;
-            if (s.kind() == Kind.AIR) continue;
-            if (need != null && need.contains(k)) continue;
+            if (s.kind() == Kind.AIR && (need == null || !need.contains(k))) continue;
             String baseline = ap.cutBaselines().get(k);
             if (!Objects.equals(baseline, s.state() == null ? "" : s.state())) return false;
         }
@@ -691,21 +777,36 @@ final class BridgeApproachPlanner {
         return cutNeighborsMatch(col, site, null, null);
     }
 
-    /**
-     * Neighbor evidence: PRE requires exact baselines. Same-plan cutKeys may already be AIR
-     * mid-wave — treat AIR (or scheduled need) as valid progress without failing siblings.
-     */
+    /** Pending neighbors must retain their original state. The ledger checks confirmed targets. */
     static boolean cutNeighborsMatch(BridgeApproachExcavation.ColumnEvidence col, Land site,
                                      Terrain ap, Set<String> need) {
         for (var n : col.neighborBaselines()) {
             Sample s = site.probe(new Cell(n.x(), n.z()), n.y());
             if (s.kind() == Kind.UNAVAILABLE) return false;
             String k = n.key();
-            if (ap != null && ap.cutKeys().contains(k)) {
-                if (s.kind() == Kind.AIR) continue;
-                if (need != null && need.contains(k)) continue;
+            if (ap != null && (need == null || !need.contains(k))) {
+                if (ap.cutKeys().contains(k) && s.kind() == Kind.AIR) continue;
+                if (ap.surfaceKeys().contains(k) && ap.surfaceMaterial().equals(s.state())) continue;
+                if (ap.fillKeys().contains(k) && ap.fillMaterial().equals(s.state())) continue;
+                if (ap.abutSupport().containsKey(k) && ap.abutSupport().get(k).equals(s.state())) continue;
             }
             if (!Objects.equals(n.state(), s.state() == null ? "" : s.state())) return false;
+        }
+        return true;
+    }
+
+    private static boolean neighborsAtPhase(BridgeApproachExcavation.ColumnEvidence col, Land site,
+                                            Terrain ap, Set<String> applied, boolean post) {
+        for (var n : col.neighborBaselines()) {
+            var actual = site.probe(new Cell(n.x(), n.z()), n.y());
+            if (actual.kind() == Kind.UNAVAILABLE) return false;
+            String key = n.key();
+            String expected = n.state();
+            if (post || applied.contains(key)) {
+                expected = ap.neighborTargets().getOrDefault(key, expected);
+                if (AIR.equals(expected)) expected = "";
+            }
+            if (expected.isEmpty() ? actual.kind() != Kind.AIR : !expected.equals(actual.state())) return false;
         }
         return true;
     }
@@ -821,25 +922,29 @@ final class BridgeApproachPlanner {
         for (var e : ap.ground().entrySet()) {
             Cell c = e.getKey();
             Ground g = e.getValue();
-            String gk = Terrain.key(c.x(), g.y(), c.z());
-            if (ap.cutKeys().contains(gk)) {
-                if (phase == ApproachPhase.POST_BUILD) {
-                    Sample air = site.probe(c, g.y());
-                    if (air.kind() == Kind.UNAVAILABLE || air.kind() != Kind.AIR)
-                        throw new Problem("terrain_changed", c);
-                } else if (phase == ApproachPhase.IN_PROGRESS) {
-                    Sample s = site.probe(c, g.y());
-                    if (s.kind() == Kind.UNAVAILABLE) throw new Problem("chunk", c);
-                    if (s.kind() == Kind.AIR || applied.contains(gk)) continue;
-                    String baseline = ap.cutBaselines().get(gk);
-                    if (!Objects.equals(baseline, s.state() == null ? "" : s.state()))
+            var col = ap.cutColumn(c);
+            if (col != null) {
+                if (phase != ApproachPhase.PRE_BUILD && phase != ApproachPhase.REDO
+                    && !neighborsAtPhase(col, site, ap, applied, phase == ApproachPhase.POST_BUILD))
+                    throw new Problem("terrain_changed", c);
+                if (phase == ApproachPhase.POST_BUILD && !cutColumnPostOk(ap, site, c))
+                    throw new Problem("terrain_changed", c);
+                if (phase == ApproachPhase.IN_PROGRESS || phase == ApproachPhase.UNDO) {
+                    for (var v : col.clears()) {
+                        Sample actual = site.probe(c, v.y());
+                        boolean ok = applied.contains(v.key()) ? actual.kind() == Kind.AIR
+                            : actual.kind() == Kind.SUPPORT_GROUND && v.state().equals(actual.state());
+                        if (!ok) throw new Problem("terrain_changed", c);
+                    }
+                    Sample f = site.probe(c, col.foundationY());
+                    Sample s = site.probe(c, col.surfaceY());
+                    String sk = Terrain.key(c.x(), col.surfaceY(), c.z());
+                    String expected = ap.surfaceKeys().contains(sk) && applied.contains(sk)
+                        ? ap.surfaceMaterial() : col.surfaceBaseline();
+                    if (f.kind() != Kind.SUPPORT_GROUND || !col.foundationBaseline().equals(f.state())
+                        || s.kind() == Kind.UNAVAILABLE || !expected.equals(s.state()))
                         throw new Problem("terrain_changed", c);
                 }
-                // PRE/REDO already validated via cutBaselinesMatch
-                continue;
-            }
-            if (phase == ApproachPhase.POST_BUILD && ap.isCutColumn(c)) {
-                if (!cutColumnPostOk(ap, site, c)) throw new Problem("terrain_changed", c);
                 continue;
             }
             if (phase == ApproachPhase.PRE_BUILD || phase == ApproachPhase.REDO) {
@@ -848,22 +953,16 @@ final class BridgeApproachPlanner {
                     throw new Problem("terrain_changed", c);
             }
         }
-        if (phase == ApproachPhase.POST_BUILD) {
-            for (String ck : ap.cutKeys()) {
-                String[] p = ck.split(",");
-                Cell c = new Cell(Integer.parseInt(p[0]), Integer.parseInt(p[2]));
-                int y = Integer.parseInt(p[1]);
-                Sample s = site.probe(c, y);
-                if (s.kind() == Kind.UNAVAILABLE || s.kind() != Kind.AIR)
-                    throw new Problem("terrain_changed", c);
-            }
-        }
         for (String fk : ap.fillKeys()) {
             String[] p = fk.split(",");
             Cell c = new Cell(Integer.parseInt(p[0]), Integer.parseInt(p[2]));
             int y = Integer.parseInt(p[1]);
             Sample s = site.probe(c, y);
-            if (phase == ApproachPhase.POST_BUILD) continue; // structureIntact covers fills
+            if (phase == ApproachPhase.POST_BUILD || applied.contains(fk)) {
+                if (s.kind() == Kind.UNAVAILABLE || !ap.fillMaterial().equals(s.state()))
+                    throw new Problem("terrain_changed", c);
+                continue;
+            }
             if (s.kind() != Kind.AIR) throw new Problem(
                 s.kind() == Kind.WATER_SOURCE || s.kind() == Kind.FLOWING_WATER
                     ? "pier_water" : "pier_blocked", c);
@@ -874,7 +973,11 @@ final class BridgeApproachPlanner {
             int y = Integer.parseInt(p[1]);
             Sample s = site.probe(c, y);
             String baseline = ap.paveBaselines().get(sk);
-            if (phase == ApproachPhase.POST_BUILD) continue;
+            if (phase == ApproachPhase.POST_BUILD || applied.contains(sk)) {
+                if (s.kind() == Kind.UNAVAILABLE || !ap.surfaceMaterial().equals(s.state()))
+                    throw new Problem("terrain_changed", c);
+                continue;
+            }
             if (baseline != null) {
                 if (!Objects.equals(baseline, s.state()))
                     throw new Problem("terrain_changed", c);
@@ -898,7 +1001,10 @@ final class BridgeApproachPlanner {
                     } else if (phase == ApproachPhase.POST_BUILD) {
                         if (s.kind() != Kind.AIR) throw new Problem("clearance", c);
                     } else if (phase == ApproachPhase.IN_PROGRESS) {
-                        if (s.kind() == Kind.AIR || applied.contains(k)) continue;
+                        if (applied.contains(k)) {
+                            if (s.kind() != Kind.AIR) throw new Problem("terrain_changed", c);
+                            continue;
+                        }
                         String baseline = ap.cutBaselines().get(k);
                         if (!Objects.equals(baseline, s.state() == null ? "" : s.state()))
                             throw new Problem("terrain_changed", c);
@@ -967,10 +1073,10 @@ final class BridgeApproachPlanner {
 
     static boolean approachSupportsFor(Terrain ap, Land site, Looking world, Collection<Write> scope) {
         if (ap == null || ap.isEmpty() || scope == null || scope.isEmpty()) return true;
-        boolean anyApproach = false;
+
         for (Write w : scope) {
             if (!ap.isFill(w) && !ap.isSurface(w) && !ap.isCut(w)) continue;
-            anyApproach = true;
+
             Cell c = new Cell(w.x(), w.z());
             if (ap.isCut(w)) {
                 Sample s = site.probe(c, w.y());
@@ -993,7 +1099,7 @@ final class BridgeApproachPlanner {
                 if (!ap.surfaceMaterial().equals(world.block(c, w.y()))) return false;
             }
         }
-        return !anyApproach || true;
+        return true;
     }
 
     static boolean approachGroundIntact(Terrain ap, Land site) {

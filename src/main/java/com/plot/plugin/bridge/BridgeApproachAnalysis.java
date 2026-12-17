@@ -53,6 +53,8 @@ final class BridgeApproachAnalysis {
                        int noneColumns, int abutConflict, int unsafe, int ownedByDeck,
                        List<CellDiff> diffs, Set<Cell> cells) {
         /** Primary UI metric: net new approach blocks. */
+        boolean hasGround() { return diffs.stream().anyMatch(CellDiff::hasGround); }
+
         int fillBlocks() { return netFillBlocks; }
         int cutBlocks() { return netCutBlocks; }
 
@@ -193,9 +195,15 @@ final class BridgeApproachAnalysis {
             .append(spec.allowsExcavationAnalysis()).append('|')
             .append(BridgeApproachExcavation.digestFragment(excav)).toString()
             .getBytes(StandardCharsets.UTF_8)).toString();
+        var missing = !startEnd.cells().isEmpty() && !startEnd.hasGround() ? startEnd
+            : !endEnd.cells().isEmpty() && !endEnd.hasGround() ? endEnd : null;
+        Cell problem = missing == null ? null : missing.diffs().getFirst().cell();
+        String issue = problem == null ? null : excavCols.stream().filter(col -> col.cell().equals(problem))
+            .map(BridgeApproachExcavation.ColumnEvidence::reason).filter(Objects::nonNull)
+            .findFirst().orElse("no_ground");
         return new Result(stamp(d, worldKey, digest), foot, startEnd, endEnd,
             fillCols, cutCols, terrainFill, occupied, netFill, netCut, none, conflict, unsafe,
-            List.copyOf(diffs), Map.copyOf(ground), excav, null, null);
+            List.copyOf(diffs), Map.copyOf(ground), excav, issue, problem);
     }
 
     private static EndAnalysis analyzeEnd(Design d, Land site, Set<Cell> cells, boolean startSide,

@@ -123,6 +123,10 @@ fabricApi {
 	}
 }
 
+// Test-only access to the frozen bridge lifecycle must never ship in the main jar.
+sourceSets.test.java.srcDir("src/bridgeTestSupport/java")
+sourceSets.gametest.java.srcDir("src/bridgeTestSupport/java")
+
 loom.runConfigs.named("gameTest") {
 	property("fabric-api.gametest.report-file", "reports/road-lamp-gametest.xml")
 }

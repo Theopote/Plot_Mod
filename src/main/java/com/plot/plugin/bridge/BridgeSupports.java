@@ -15,7 +15,9 @@ final class BridgeSupports {
 
     record Cell(int x, int z) {}
     record Ground(int y, String state) {}
-    record Sample(Kind kind, String state) {
+    record ExcavationAdmission(boolean clearable, String neighborHazard) {}
+    record Sample(Kind kind, String state, ExcavationAdmission admission) {
+        Sample(Kind kind, String state) { this(kind, state, null); }
         static Sample air() { return new Sample(Kind.AIR, null); }
         static Sample of(Kind kind, String state) { return new Sample(kind, state); }
     }
@@ -29,6 +31,7 @@ final class BridgeSupports {
     /** Classifies one column cell. Never uses null to mean air, fluid, and unknown together. */
     interface Land extends SlabPlanner.Site {
         Sample probe(Cell c, int y);
+        default Sample probeExcavation(Cell c, int y) { return probe(c, y); }
         /** Bounds/chunk/reachability only — overlay type is separate. */
         default void checkReachable(int x, int z, int y) { checkColumn(x, z, y, y + 1); }
         /**
@@ -110,6 +113,45 @@ final class BridgeSupports {
                     String capMaterial, boolean allowWater, String digest, int caps, int piers,
                     int wetColumns, int waterBlocks, BridgeAbutments.Terrain abutments,
                     BridgeApproachPlanner.Terrain approach) {
+        Snapshot {
+            ground = Map.copyOf(ground);
+            water = Map.copyOf(water);
+        }
+
+        void validateCutDependencies(Key key, List<Write> writes) {
+            if (approach.digest().isBlank() || !key.terrain().endsWith("/" + digest)
+                || !(digest.equals(approach.digest()) || digest.endsWith("/" + approach.digest())))
+                throw new IllegalArgumentException("expired");
+            var targets = new HashMap<String, String>();
+            for (Write w : writes) {
+                String k = BridgeApproachPlanner.Terrain.key(w.x(), w.y(), w.z());
+                targets.put(k, w.state());
+            }
+            for (var col : approach.cutColumns()) {
+                Cell c = col.cell();
+                Ground pier = ground.get(c);
+                Ground abut = abutments == null ? null : abutments.ground().get(c);
+                if (atRisk(pier, col) || atRisk(abut, col))
+                    throw new Problem("abut_conflict", c);
+                String surface = BridgeApproachPlanner.Terrain.key(c.x(), col.surfaceY(), c.z());
+                String foundation = BridgeApproachPlanner.Terrain.key(c.x(), col.foundationY(), c.z());
+                boolean pave = approach.surfaceKeys().contains(surface);
+                if (targets.containsKey(foundation) || pave == approach.reusedKeys().contains(surface)
+                    || !Objects.equals(targets.get(surface), pave ? approach.surfaceMaterial() : null)
+                    || !Objects.equals(approach.paveBaselines().get(surface), pave ? col.surfaceBaseline() : null))
+                    throw new Problem("excavation_support", c);
+                for (int offset = 0; offset < BridgeApproachAnalysis.CLEARANCE; offset++) {
+                    String k = BridgeApproachPlanner.Terrain.key(c.x(), col.walkY() + offset, c.z());
+                    if (targets.containsKey(k) && !approach.cutKeys().contains(k))
+                        throw new Problem("clearance", c);
+                }
+            }
+        }
+
+        private static boolean atRisk(Ground support, BridgeApproachExcavation.ColumnEvidence col) {
+            return support != null && support.y() >= col.surfaceY() && support.y() <= col.groundY();
+        }
+
         Snapshot(Layout layout, Map<Cell,Ground> ground, Map<String,String> water, String pierMaterial,
                  String capMaterial, boolean allowWater, String digest, int caps, int piers,
                  int wetColumns, int waterBlocks) {
@@ -168,7 +210,7 @@ final class BridgeSupports {
         /** Pier layer height above ground for dependency waves; -1 if not a pier shaft cell. */
         int pierLayer(Write w) {
             if (approach != null && !approach.isEmpty()
-                && (approach.isFill(w) || approach.isSurface(w))) return -1;
+                && (approach.isFill(w) || approach.isSurface(w) || approach.isCut(w))) return -1;
             if (w.y() >= layout.bottom) return -1;
             if (abutments != null && !abutments.isEmpty()
                     && abutments.containsBody(new Cell(w.x(), w.z()), w.y())) return -1;
@@ -182,7 +224,7 @@ final class BridgeSupports {
         int abutmentLayer(Write w) {
             if (abutments == null || abutments.isEmpty()) return -1;
             if (approach != null && !approach.isEmpty()
-                && (approach.isFill(w) || approach.isSurface(w))) return -1;
+                && (approach.isFill(w) || approach.isSurface(w) || approach.isCut(w))) return -1;
             return abutments.abutmentLayer(w);
         }
 
@@ -299,7 +341,7 @@ final class BridgeSupports {
             for (Write w : scope) {
                 Cell c = new Cell(w.x(), w.z());
                 if (approach != null && !approach.isEmpty()
-                    && (approach.isFill(w) || approach.isSurface(w))) {
+                    && (approach.isFill(w) || approach.isSurface(w) || approach.isCut(w))) {
                     continue; // validated above
                 }
                 if (abutments != null && abutments.containsBody(c, w.y())) {
@@ -470,7 +512,7 @@ final class BridgeSupports {
 
         private boolean isApproachWrite(Write w) {
             return approach != null && !approach.isEmpty()
-                && (approach.isFill(w) || approach.isSurface(w));
+                && (approach.isFill(w) || approach.isSurface(w) || approach.isCut(w));
         }
 
         private Cell problemCell() {
@@ -492,7 +534,7 @@ final class BridgeSupports {
             return true;
         }
 
-        private Station stationForCap(Cell c) {
+        Station stationForCap(Cell c) {
             for (Station station : layout.stations) if (station.cap.contains(c)) return station;
             return null;
         }
