@@ -391,6 +391,8 @@ public final class RoadGraphEdits {
             secondEdge.setSourceRoadId(sourceRoadId);
             firstEdge.setSlopeOverrides(firstSlopes);
             secondEdge.setSlopeOverrides(secondSlopes);
+            remapStackArmIdsAfterSplit(startNodeId, endNodeId, oldEdgeId, firstEdge.getId(), secondEdge.getId());
+            remapDesignEntryEdgeAfterSplit(roadId, startNodeId, endNodeId, oldEdgeId, firstEdge.getId(), secondEdge.getId());
             return Optional.of(new SplitResult(
                 firstEdge.getId(), secondEdge.getId(), nodeId, oldEdgeId, splitDistance));
         } catch (RuntimeException e) {
@@ -398,6 +400,44 @@ public final class RoadGraphEdits {
             cleanupCreatedChild(firstEdge);
             restoreEdge(snapshot);
             return Optional.empty();
+        }
+    }
+
+    private void remapStackArmIdsAfterSplit(
+            String startNodeId,
+            String endNodeId,
+            String oldEdgeId,
+            String firstEdgeId,
+            String secondEdgeId) {
+        RoadNode startNode = network.getNode(startNodeId);
+        if (startNode != null && startNode.isStackGradeSeparated()) {
+            startNode.replaceStackEdgeId(oldEdgeId, firstEdgeId);
+        }
+        RoadNode endNode = network.getNode(endNodeId);
+        if (endNode != null && endNode.isStackGradeSeparated()) {
+            endNode.replaceStackEdgeId(oldEdgeId, secondEdgeId);
+        }
+    }
+
+    private void remapDesignEntryEdgeAfterSplit(
+            String roadId,
+            String startNodeId,
+            String endNodeId,
+            String oldEdgeId,
+            String firstEdgeId,
+            String secondEdgeId) {
+        if (roadId == null) {
+            return;
+        }
+        var road = network.getRoad(roadId);
+        if (road == null || !oldEdgeId.equals(road.getDesignEntryEdgeId())) {
+            return;
+        }
+        String entryNodeId = road.getDesignEntryNodeId();
+        if (startNodeId.equals(entryNodeId)) {
+            road.setDesignEntryEdgeId(firstEdgeId);
+        } else if (endNodeId.equals(entryNodeId)) {
+            road.setDesignEntryEdgeId(secondEdgeId);
         }
     }
 

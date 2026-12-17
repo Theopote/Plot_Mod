@@ -1089,11 +1089,12 @@ public final class RoadStationing {
             if (edge == null) {
                 break;
             }
+            String previousEdgeId = currentEdgeId;
             currentNodeId = edge.getStartNodeId().equals(currentNodeId)
                 ? edge.getEndNodeId()
                 : edge.getStartNodeId();
-            currentEdgeId = RoadDesignDirectionAuthority.firstEdgeAtNode(
-                adjacency, currentNodeId, null, visited);
+            currentEdgeId = RoadDesignDirectionAuthority.nextEdgeAtNode(
+                network, adjacency, currentNodeId, previousEdgeId, visited);
         }
         return bindings;
     }

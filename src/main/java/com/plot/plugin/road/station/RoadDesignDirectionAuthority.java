@@ -211,6 +211,45 @@ public final class RoadDesignDirectionAuthority {
         return null;
     }
 
+    /**
+     * 沿链穿过节点进入下一条未访问边：若节点为已物化自交立交（{@code isStackGradeSeparated}），
+     * 必须留在与 {@code incomingEdgeId} 相同的层（下穿对下穿、上跨对上跨），避免盘山螺旋线在自交点跳层串线。
+     */
+    public static String nextEdgeAtNode(
+            RoadNetwork network,
+            Map<String, List<String>> nodeToEdgeIds,
+            String nodeId,
+            String incomingEdgeId,
+            Set<String> visited) {
+        if (nodeId == null || nodeToEdgeIds == null) {
+            return null;
+        }
+        List<String> edges = nodeToEdgeIds.get(nodeId);
+        if (edges == null || edges.isEmpty()) {
+            return null;
+        }
+        if (network != null && incomingEdgeId != null) {
+            RoadNode node = network.getNode(nodeId);
+            if (node != null && node.isStackGradeSeparated()) {
+                Set<String> samePass = null;
+                if (node.getStackLowerEdgeIds().contains(incomingEdgeId)) {
+                    samePass = node.getStackLowerEdgeIds();
+                } else if (node.getStackUpperEdgeIds().contains(incomingEdgeId)) {
+                    samePass = node.getStackUpperEdgeIds();
+                }
+                if (samePass != null) {
+                    for (String edgeId : edges) {
+                        if (!visited.contains(edgeId) && samePass.contains(edgeId)) {
+                            return edgeId;
+                        }
+                    }
+                    return null;
+                }
+            }
+        }
+        return firstEdgeAtNode(nodeToEdgeIds, nodeId, null, visited);
+    }
+
     public record ResolvedStart(
             String entryNodeId,
             String preferredEntryEdgeId,
@@ -297,8 +336,9 @@ public final class RoadDesignDirectionAuthority {
             String nextNodeId = edge.getStartNodeId().equals(currentNodeId)
                 ? edge.getEndNodeId()
                 : edge.getStartNodeId();
+            String previousEdgeId = currentEdgeId;
             currentNodeId = nextNodeId;
-            currentEdgeId = preferredFirst(nodeToEdgeIds.get(nextNodeId), null, visited);
+            currentEdgeId = nextEdgeAtNode(network, nodeToEdgeIds, nextNodeId, previousEdgeId, visited);
         }
         return ordered;
     }
@@ -320,8 +360,9 @@ public final class RoadDesignDirectionAuthority {
             String nextNodeId = edge.getStartNodeId().equals(currentNodeId)
                 ? edge.getEndNodeId()
                 : edge.getStartNodeId();
+            String previousEdgeId = currentEdgeId;
             currentNodeId = nextNodeId;
-            currentEdgeId = preferredFirst(nodeToEdgeIds.get(nextNodeId), null, visited);
+            currentEdgeId = nextEdgeAtNode(network, nodeToEdgeIds, nextNodeId, previousEdgeId, visited);
         }
         return currentNodeId;
     }

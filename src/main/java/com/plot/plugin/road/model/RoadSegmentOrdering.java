@@ -69,9 +69,10 @@ public final class RoadSegmentOrdering {
             String nextNodeId = edge.getStartNodeId().equals(currentNodeId)
                 ? edge.getEndNodeId()
                 : edge.getStartNodeId();
+            String previousEdgeId = currentEdgeId;
             currentNodeId = nextNodeId;
-            currentEdgeId = RoadDesignDirectionAuthority.firstEdgeAtNode(
-                adjacency, currentNodeId, null, visited);
+            currentEdgeId = RoadDesignDirectionAuthority.nextEdgeAtNode(
+                network, adjacency, currentNodeId, previousEdgeId, visited);
         }
 
         for (String segmentId : segmentIds) {

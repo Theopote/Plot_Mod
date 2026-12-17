@@ -183,7 +183,9 @@ public final class RoadTopologyInvariantValidator {
             int componentCount = connectedComponentCount(nodeToEdgeIds, edgeIds, network);
             int endpoints = 0;
             boolean hasBranching = false;
-            for (List<String> incident : nodeToEdgeIds.values()) {
+            for (Map.Entry<String, List<String>> entry : nodeToEdgeIds.entrySet()) {
+                String nodeId = entry.getKey();
+                List<String> incident = entry.getValue();
                 int degree = 0;
                 for (String edgeId : incident) {
                     if (edgeIds.contains(edgeId)) {
@@ -191,7 +193,9 @@ public final class RoadTopologyInvariantValidator {
                     }
                 }
                 if (degree > 2) {
-                    hasBranching = true;
+                    if (!isValidMaterializedStackCrossingNode(network, nodeId, edgeIds, degree)) {
+                        hasBranching = true;
+                    }
                 } else if (degree == 1) {
                     endpoints++;
                 }
@@ -204,6 +208,40 @@ public final class RoadTopologyInvariantValidator {
                 endpoints,
                 hasBranching
             );
+        }
+
+        /**
+         * 已物化的自交立交节点（同路 2 条下穿臂 + 2 条上跨臂 = 4 度）属于成对双层穿越，
+         * 不构成道路分叉，允许继续沿下穿/上跨配对臂建桩与保留编辑纵断面。
+         */
+        private static boolean isValidMaterializedStackCrossingNode(
+                RoadNetwork network,
+                String nodeId,
+                Set<String> roadEdgeIds,
+                int degree) {
+            if (network == null || nodeId == null || degree != 4) {
+                return false;
+            }
+            RoadNode node = network.getNode(nodeId);
+            if (node == null || !node.isStackGradeSeparated()) {
+                return false;
+            }
+            Set<String> lower = node.getStackLowerEdgeIds();
+            Set<String> upper = node.getStackUpperEdgeIds();
+            if (lower.size() != 2 || upper.size() != 2) {
+                return false;
+            }
+            for (String edgeId : lower) {
+                if (!roadEdgeIds.contains(edgeId) || upper.contains(edgeId)) {
+                    return false;
+                }
+            }
+            for (String edgeId : upper) {
+                if (!roadEdgeIds.contains(edgeId)) {
+                    return false;
+                }
+            }
+            return true;
         }
 
         boolean isChainLike() {

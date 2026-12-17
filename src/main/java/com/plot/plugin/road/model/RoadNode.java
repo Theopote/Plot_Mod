@@ -193,6 +193,19 @@ public class RoadNode {
         return edgeId != null && stackUpperEdgeIds.contains(edgeId);
     }
 
+    /** 边在分裂后将旧边 ID 重映射到仍连接本节点的新子边 ID，保持已物化自交立交臂配对有效。 */
+    public void replaceStackEdgeId(String oldEdgeId, String newEdgeId) {
+        if (oldEdgeId == null || newEdgeId == null || oldEdgeId.equals(newEdgeId)) {
+            return;
+        }
+        if (stackLowerEdgeIds.remove(oldEdgeId)) {
+            stackLowerEdgeIds.add(newEdgeId);
+        }
+        if (stackUpperEdgeIds.remove(oldEdgeId)) {
+            stackUpperEdgeIds.add(newEdgeId);
+        }
+    }
+
     public Double getCornerRadius() {
         return cornerRadius;
     }
