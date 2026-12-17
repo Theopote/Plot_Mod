@@ -11,6 +11,15 @@ import static com.plot.plugin.bridge.SlabPlanner.*;
 public final class BridgePlanner {
     private BridgePlanner() {}
 
+    /** All interfaces are integer Y boundaries. The cap and standard abutment end just below bearingY. */
+    record BeamLevels(int walkY, int deckUnderside, int bearingY) {
+        static BeamLevels of(Design design) {
+            var s = design.section();
+            double underside = design.elevation() - s.thickness();
+            return new BeamLevels((int) design.elevation(), (int) underside, (int) (underside - s.girderHeight()));
+        }
+    }
+
     record Band(double start, double width, double depth, double height, Role role) {}
     record Span(int z, int start, int end) {}
     record Sweep(List<Span> rows, int bottom, int top, Role role) {}
@@ -96,6 +105,7 @@ public final class BridgePlanner {
                 + (s.approach().shouldPave() ? "/pave" : "/nopave");
         if (s.approach() != null && s.approach().enabled() && s.approach().allowsExcavationAnalysis())
             base += "/cut-v3";
+        if (s.crossSection() != null) base += "/cross-v1/" + s.crossSection();
         return base + "/roles-v1";
     }
 
@@ -106,6 +116,7 @@ public final class BridgePlanner {
     static Layout prepare(Design d) {
         Alignment a = d.alignment();
         if (a == null) throw new IllegalArgumentException("path_required");
+        if (a.shape() != null) throw new IllegalArgumentException("path_combination");
         Section s = d.section();
         if (s.support() == null && s.spanCount() != 1) throw new IllegalArgumentException("single");
         if (d.elevation() != Math.rint(d.elevation()) || s.thickness() != Math.rint(s.thickness())
@@ -157,7 +168,7 @@ public final class BridgePlanner {
             total += columns * height;
             sweeps.add(new Sweep(rows, top - height, top, band.role()));
         }
-        int bearingTop = (int) (d.elevation() - s.thickness() - s.girderHeight());
+        int bearingTop = BeamLevels.of(d).bearingY();
         var bearings = new ArrayList<Set<BridgeSupports.Cell>>();
         for (var sweep : sweeps) if (sweep.bottom == bearingTop) {
             var bearing = new HashSet<BridgeSupports.Cell>();
@@ -193,21 +204,27 @@ public final class BridgePlanner {
             if (!key.bridge().equals(design.id()) || key.revision() != design.revision())
                 throw new IllegalArgumentException("expired");
             var palette = materials(design, site);
+            var cross = design.section().crossSection();
+            var partition = cross == null ? null : new BridgeCrossSection.Partition(design);
+            var surfaces = cross == null ? List.<String>of() : cross.bands().stream()
+                .map(band -> site.verifyMaterial(band.material())).toList();
             var writes = new ArrayList<Write>(size);
             var roles = new HashMap<Write, Role>();
-            int bearingTop = (int) (design.elevation() - design.section().thickness()
-                - design.section().girderHeight());
+            int bearingTop = BeamLevels.of(design).bearingY();
             for (Sweep sweep : sweeps) for (Span span : sweep.rows()) {
                 for (int x = span.start; x < span.end; x++) {
                     site.checkColumn(x, span.z, sweep.bottom(), sweep.top());
                     for (int y = sweep.bottom(); y < sweep.top(); y++) {
-                        var write = new Write(x, y, span.z, palette.get(sweep.role()));
+                        String state = partition != null && sweep.role() == Role.DECK_SURFACE
+                            ? surfaces.get(partition.index(x, span.z)) : palette.get(sweep.role());
+                        var write = new Write(x, y, span.z, state);
                         writes.add(write);
                         roles.put(write, sweep.role());
                     }
                 }
             }
             var budget = new ProbeBudget();
+            BridgeRailings.append(design, partition, site, writes, roles, budget);
             BridgeSupports.Snapshot snapshot = null;
             Set<BridgeSupports.Cell> pierCells = new HashSet<>();
             if (supports != null) {

@@ -8,7 +8,7 @@
 - 实际 checkout HEAD：630b08ff0c71ec53e0b9b9b5d7818dafb8690e54
 - branch / 初始 dirty 状态：master，仅启动说明、总纲、跟踪模板未跟踪
 - 实际 Java / Minecraft / Fabric / Gradle：Temurin 25.0.4.1 / 1.21.10 / Loader 0.18.4 + API 0.138.4 / 9.9.4，Loom 1.15.5
-- 上次继续点：R1-04，见下方工作记录
+- 上次继续点：R3-01，见下方工作记录
 - 挖方生产状态：本基线冻结
 - 道路接管生产状态：本基线尚未实现
 - 上次自动化证据：[GitHub CI 49964436997](https://github.com/Theopote/Plot_Mod/actions/runs/49964436997) 五项通过；本地运行见下表。
@@ -24,12 +24,12 @@
 | R1 | R1-01 plan/evidence 不变量 | PARTIAL | IMPLEMENTED | BridgePlacementPlan、BridgeApproachPlanner、BridgeSupports、CutPlanBoundaryTest、CutEvidenceTest | 材料注册表与客户端未验收 |
 | R1 | R1-02 真实确认账本与施工生命周期 | PARTIAL | IMPLEMENTED | BridgeWriteLedger、BridgeBuild、CutLedgerTest | 仍需真实客户端、跨项目及延迟回调验收 |
 | R1 | R1-03 附着物、流体、材料准入 | PARTIAL | IMPLEMENTED | BridgeSite.sampleExcavation、E08 | 未加载第三方 mod |
-| R1 | R1-04 GameTest/生产准入/预览 | PARTIAL | IN PROGRESS | | |
-| R2 | R2-01 梁桥接口、角色 | PARTIAL | NOT STARTED | | |
-| R2 | R2-02 横断面与用途 | NOT STARTED | NOT STARTED | | |
-| R2 | R2-03 墩台/引道组合 | PARTIAL | NOT STARTED | | |
-| R2 | R2-04 护栏与六样式 | NOT STARTED | NOT STARTED | | |
-| R3 | R3-01 路径与 stationing | PARTIAL（直线已实现） | 待填 | | |
+| R1 | R1-04 GameTest/生产准入/预览 | PARTIAL | PENDING MANUAL | E07/E08、CutEvidenceTest、BridgePreview、BridgeCutOutlineRenderer | 埋藏轮廓、客户端会话、真实异步和最终发布门禁未通过 |
+| R2 | R2-01 梁桥接口、角色 | PARTIAL | IMPLEMENTED | BeamLevels、BeamSectionTest#originalPresetsHaveStableWrites、identicalMaterialsDoNotMergeRoles | B201/B202，359 项通过 |
+| R2 | R2-02 横断面与用途 | NOT STARTED | IMPLEMENTED | BridgeCrossSection、BridgeCrossSectionEditor、CrossSectionTest | 弹窗真机待测，铁路是视觉道床 |
+| R2 | R2-03 墩台/引道组合 | PARTIAL | IMPLEMENTED | ApproachTransitionTest 与既有墩台回归 | 保留 CUSTOM，TAPERED 显式启用居中渐变 |
+| R2 | R2-04 护栏与六样式 | NOT STARTED | IMPLEMENTED | RailingTest、BridgeRailings、BridgeBuild | 真机待测 |
+| R3 | R3-01 路径与 stationing | PARTIAL（直线已实现） | IN PROGRESS | | |
 | R3 | R3-02 曲线扫掠 | NOT STARTED | NOT STARTED | | |
 | R3 | R3-03 纵断面 | PARTIAL（水平已实现） | 待填 | | |
 | R3 | R3-04 主跨/手动/禁墩及净空 | PARTIAL（既有跨数/间距） | 待填 | | |
@@ -44,8 +44,8 @@
 | R9 | R9-02 独占归属和接缝 | NOT STARTED | NOT STARTED | | |
 | R10 | R10-01..05 性能、故障、回归、真机、交付 | NOT STARTED | NOT STARTED | | |
 
-阶段停止点：R1-04 预览和生产入口
-下一最先可执行任务：R1-04 生产入口隔离、Ghost 生命周期和角色统计
+阶段停止点：R3-01 路径
+下一最先可执行任务：R3-01 路径模型与编辑。R1 客户端与发布准入继续冻结。
 安全冻结是否变化：否（证据及确认人，不得提前解除）
 
 ### CUT 风险关闭记录
@@ -89,16 +89,24 @@
 | 2026-12-17 | 本地第二轮 | gradlew.bat -Dorg.gradle.java.home=JDK21 test --tests com.plot.plugin.bridge.* | 0 | 343/0/0 | bridge-evidence.log | PASS |
 | 2026-12-17 | 本地第三轮 | gradlew.bat -Dorg.gradle.java.home=JDK21 test --tests com.plot.plugin.bridge.* | 0 | 344/0/0 | bridge-neighbors.log，build/test-results/test | PASS |
 | 2026-12-17 | R1-01 | gradlew.bat -Dorg.gradle.java.home=JDK21 test --tests com.plot.plugin.bridge.* | 0 | 349/0/0 | bridge-support.log | PASS |
-
 | 2026-12-17 | R1-02 | gradlew.bat -Dorg.gradle.java.home=JDK21 test --tests com.plot.plugin.bridge.* | 0 | 349/0/0 | bridge-ledger.log | PASS |
 | 2026-12-17 | R1-02 | 同上 | 1 | 352/1/0 | bridge-replay.log | FAIL，部分重做把 CUT 误归为上部结构 |
 | 2026-12-17 | R1-02 | 同上 | 0 | 353/0/0 | bridge-replay-fixed.log | PASS，修复 isApproachWrite 与分层分类 |
 | 2026-12-17 | R1-02 | 同上 | 0 | 355/0/0 | bridge-phase.log | PASS |
-
 | 2026-12-17 | R1-03 | gradlew.bat -Dorg.gradle.java.home=JDK21 test --tests com.plot.plugin.bridge.* runGameTest --continue | 1 | 353/2/0，GT 19/1/0 | bridge-admission.log | FAIL，铺装相邻变化与 A507 |
 | 2026-12-17 | R1-03 | 同上 | 1 | 354/1/0，GT 19/1/0 | bridge-admission-recheck.log | FAIL，邻接桥面目标与 A507 超平坦草层 |
 | 2026-12-17 | R1-03 | 同上 | 0 | 355/0/0，GT 20/0/0 | bridge-admission-fixed.log | PASS |
 | 2026-12-17 | R1-04 | 同上 | 0 | 355/0/0，GT 22/0/0 | bridge-e07.log | PASS |
+| 2026-12-17 | R1-04 | gradlew.bat -Dorg.gradle.java.home=JDK21 test --tests com.plot.plugin.bridge.* runGameTest --continue | 0 | 355/0/0，GT 22/0/0 | bridge-policy.log | PASS |
+| 2026-12-17 | R1 修改后 | gradlew.bat -Dorg.gradle.java.home=JDK21 test build runGameTest runServerSmoke --continue | 日志成功，进程句柄已失效 | 7863/0/2，GT 22/0/0 | bridge-r1-regression.log，PLOT_SERVER_SMOKE_PASS | PASS |
+| 2026-12-17 | 3be4df535 | gradlew.bat -Dorg.gradle.java.home=JDK21 test --tests com.plot.plugin.bridge.BeamSectionTest | 0 | 1/0/0 | bridge-beam-golden.log | PASS，记录旧三种梁桥哈希 |
+| 2026-12-17 | R2-01 | gradlew.bat -Dorg.gradle.java.home=JDK21 test --tests com.plot.plugin.bridge.* | 0 | 359/0/0 | bridge-r2-beam.log | PASS |
+| 2026-12-17 | R2-02 | gradlew.bat -Dorg.gradle.java.home=JDK21 test --tests com.plot.plugin.bridge.* | 0 | 363/0/0 | bridge-r2-cross.log | PASS |
+| 2026-12-17 | R2-03 | gradlew.bat -Dorg.gradle.java.home=JDK21 test --tests com.plot.plugin.bridge.* | 1 | 365/1/0 | bridge-r2-transition.log | FAIL，最低一级台阶埋地 |
+| 2026-12-17 | R2-03 | 同上 | 0 | 366/0/0 | bridge-r2-transition-fixed.log | PASS，保留 G59 拒绝，G55 合法 |
+| 2026-12-17 | R2-04 | gradlew.bat -Dorg.gradle.java.home=JDK21 test --tests com.plot.plugin.bridge.* | 1 | 未执行 | bridge-r2-rails.log | FAIL，测试 Kind 导入歧义 |
+| 2026-12-17 | R2-04 | 同上 | 0 | 370/0/0 | bridge-r2-rails-fixed.log | PASS，显式导入 |
+| 2026-12-17 | R2-04 最终 | gradlew.bat -Dorg.gradle.java.home=JDK21 test build runServerSmoke runGameTest --continue | 0 | 7878/0/2，GT 22/0/0 | bridge-r2-regression.log | PASS，含冒烟 |
 
 JDK21 路径为 C:/Program Files/Eclipse Adoptium/jdk-21.0.4.7-hotspot。日志位于工作区根目录，未纳入 Git。git diff --check 返回 0（换行符提示）。基线全量结果不能替代修改后的全量验收。
 
@@ -119,6 +127,20 @@ BridgeBuild.executionWaves 保留逻辑波次，按 Y 拆分实际调度，反�
 共享 BridgeSite.sampleExcavation 对同一 BlockState 分类、判断可清除性和邻接风险。cut-v3 覆盖 S 水平邻居、完整计划内邻接目标。未知材料默认拒绝。A507 的原场景从相对 y=1 向下超出测试场地，S 邻接读到 y=-61 的草方块；整体抬高至 y=9，未改变原断言。BridgeUnderwaterGameTest#e08_excavationSideEffects 使用实际侧挂火把和注册状态，含液体、重力、植物、轨道、红石、方块实体、结冰类。未运行第三方 mod。
 
 BridgeUnderwaterGameTest#e07_cutPaveAndReplay、e07_cutRetainAndReplay 在 ServerWorld 以正常 flags 3、同步 checked 适配、BridgeBuild 命令验证施工、撤销、重做。第 12/24/36 tick 逐坐标对照见证区原态/目标，检查掉落和下落方块实体。非客户端异步网络及共享 History UI 证明，发布冻结。
+
+### R1-04 续作核验
+
+重入时 master HEAD 3be4df53502773e87e3e19961750f144d993ea02 已含前述实现。初始仅 bridge.png 有用户修改，保留不动。jar tf build/libs/plot-1.0.0.jar 查到 BridgeWriteLedger，未含 CutLifecycleFixture 或 CutLedgerTest。CutEvidenceTest#stalePreviewCannotPublishOrClearItsSuccessor 与 roleCoverageAndCutCountsAreExact 已纳入全量。生产挖方与道路接管仍不可用。客户端渲染仍使用 DebugRenderer，无法据此证明埋藏可见。E06 混合结构、迟到回调与全会话切换待补强，不将自动化结果当作 R1 发布批准。
+
+### R2-01 / R2-02
+
+BeamLevels 统一行走面、桥面底、承托面。旧三预设哈希取自 3be4df535，坐标 (-10,-5)→(10,-5)，W=64。CrossSectionTest#cardinalWidthAndDirection、partitionPreservesTheDeckAtEveryAngle、invalidBandsAndUnverifiedMaterialAreRejectedBeforeProbing、roundTripKeepsLegacySchemaAndExplicitBands 对应 B203/B204/B209/B210 的分带子集。显式分带以有向路径正法线一侧为第一带，单次划分桥面；旧单带不新增 JSON 字段。ImGui 用临时副本编辑，点击确认后仍需设计面板应用。B208 与客户端验收待补。
+
+### R2-03 / R2-04
+
+ApproachTransitionTest#centeredTransitionHasDeckAndOuterWidthsAndIsReversible、everyAbutmentSharesTheFormalWalkProfile、diagonalAutomaticTargetUsesTheSameSamples 验证渐变首尾、反向、三类桥台和斜向 AUTO 与正式标高。保持旧 CUSTOM 固定宽度以保护旧文件。新增 TAPERED 显式居中渐变，每站每侧最多一格。
+
+RailingTest#sixStylesWithRealRoleCoverageAndSeparateRailWaves、railingNeverStealsWalkwayOrReversesSides、guardedConstructionAndHistoryCoverTheExactPlan、blockedEdgeFailsBeforeSubmission 验证 B207/B208/B210 子集。首带在有向 XZ 正法线一侧，护栏只能占边缘带最外一格。实体栏杆在桥面确认后单独调度，回放反序。新增铁路道床、步行、薄壁墩样式。既有三样式参数未变。仅视觉道床，无轨道通车承诺。
 
 性能指标见主规范 R10；硬件、JDK、场景、p50/p95、内存峰值、probe/候选/写入数、取消时间、预算上限均要填写，未运行记录 NOT RUN。
 
@@ -154,13 +176,7 @@ BridgeUnderwaterGameTest#e07_cutPaveAndReplay、e07_cutRetainAndReplay 在 Serve
 - [ ] 预设目录、as-built、用户手册、测试报告、最终验收及 BRIDGE_FINAL_REVIEW_HANDOFF.md 完成。
 - [ ] git diff --check 与状态已记录；无无关修改、无未授权推送或发布。
 
-最终状态：IN PROGRESS，R1 未闭环，R2–R10 未执行  
+最终状态：IN PROGRESS，R1 未闭环，R2 本地自动化通过，R3–R10 未完成
 最终审查 HEAD：待填  
 未关闭风险（级别、文件/方法、实际证据、影响、保护及下一步）：待填  
-建议审查者优先阅读：待填  
-
-
-
-
-
-
+建议审查者优先阅读：待填

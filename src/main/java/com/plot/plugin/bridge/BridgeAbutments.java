@@ -142,7 +142,7 @@ final class BridgeAbutments {
         Alignment a = d.alignment();
         if (a == null) throw new IllegalArgumentException("path_required");
         boolean swap = a.x1() > a.x2() || (a.x1() == a.x2() && a.z1() > a.z2());
-        int bearingTop = (int) (d.elevation() - d.section().thickness() - d.section().girderHeight());
+        int bearingTop = BridgePlanner.BeamLevels.of(d).bearingY();
         var out = new ArrayList<Outline>();
         if (spec.placement() == AbutmentPlacement.START || spec.placement() == AbutmentPlacement.BOTH) {
             boolean atNorm = !swap;
@@ -182,7 +182,7 @@ final class BridgeAbutments {
         Alignment a = d.alignment();
         if (a == null) throw new IllegalArgumentException("path_required");
         if (a.length() < spec.depth() + 1) throw new IllegalArgumentException("abutment_overlap");
-        int bearingTop = (int) (d.elevation() - d.section().thickness() - d.section().girderHeight());
+        int bearingTop = BridgePlanner.BeamLevels.of(d).bearingY();
         boolean swap = a.x1() > a.x2() || (a.x1() == a.x2() && a.z1() > a.z2());
         boolean wantStart = spec.placement() == AbutmentPlacement.START
             || spec.placement() == AbutmentPlacement.BOTH;
@@ -296,7 +296,7 @@ final class BridgeAbutments {
      */
     static double wingLandwardReach(Design d, boolean atNormalizedStart, WingSpec wing) {
         if (wing == null) return 0;
-        int bearingTop = (int) (d.elevation() - d.section().thickness() - d.section().girderHeight());
+        int bearingTop = BridgePlanner.BeamLevels.of(d).bearingY();
         EndFrame frame = endFrame(d, atNormalizedStart, bearingTop);
         Point origin = frame.landCenter();
         double max = 0;

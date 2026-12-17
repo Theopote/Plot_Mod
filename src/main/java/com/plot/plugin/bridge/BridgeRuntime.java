@@ -56,6 +56,10 @@ final class BridgeRuntime {
         return plan.count(BridgeProject.Role.MAIN_GIRDER);
     }
 
+    int roleCount(BridgeProject.Role role) {
+        return preview == null || preview.current() == null ? 0 : preview.current().count(role);
+    }
+
     int girderCount() { return count() == 0 ? 0 : girders; }
 
     BridgeRuntime(PluginContext context, BridgeSession session) {
@@ -189,6 +193,24 @@ final class BridgeRuntime {
         if (d == null || d.alignment() == null || !ctx.hasWorldServices() || !sameProject()) return;
         var projection = ctx.coordinates().captureProjection();
         if (projection == null || !projection.isValid()) return;
+        if (d.alignment().shape() != null) {
+            try {
+                var path = BridgePath.resolve(d.alignment(), d.section().width());
+                for (double u : new double[]{0, d.section().width() / 2, -d.section().width() / 2}) {
+                    Vec2d previous = null;
+                    for (var frame : path.frames()) {
+                        var point = frame.offset(u);
+                        var screen = camera.worldToScreen(projection.toCanvas(new Vec2d(point.x(), point.z())));
+                        if (previous != null) draw.addLine((float) previous.x, (float) previous.y,
+                            (float) screen.x, (float) screen.y, u == 0 ? 0xffedd77b : 0xffb9d594, 2f);
+                        previous = screen;
+                    }
+                }
+            } catch (IllegalArgumentException invalid) {
+                // The panel reports invalid geometry. Never show the straight chord as a fallback.
+            }
+            return;
+        }
         var outline = SlabPlanner.outline(d);
         java.util.function.BiConsumer<SlabPlanner.Point[], Integer> contour = (polygon, color) -> {
             var points = new Vec2d[4];
@@ -313,7 +335,7 @@ final class BridgeRuntime {
 
     static String diagnostic(RuntimeException e) {
         return switch (String.valueOf(e.getMessage())) {
-            case "pier_overlap", "contact", "terrain_budget", "no_ground", "pier_water", "pier_blocked", "terrain_changed", "separation", "review_writes", "journal_error", "bounds", "world", "projection", "chunk", "busy", "permission", "material", "protected",
+            case "path_bend", "path_crossing", "path_combination", "railing_edge", "approach_taper", "approach_overlap", "pier_overlap", "contact", "terrain_budget", "no_ground", "pier_water", "pier_blocked", "terrain_changed", "separation", "review_writes", "journal_error", "bounds", "world", "projection", "chunk", "busy", "permission", "material", "protected",
                  "single", "path_required", "integer", "expired", "budget", "pick_line", "changed",
                  "abutment_overlap", "abutment_size", "abutment",
                  "approach_cut", "approach_step", "clearance", "abut_conflict", "approach",
@@ -322,6 +344,7 @@ final class BridgeRuntime {
                  "excavation_fluid", "excavation_gravity", "excavation_reach",
                  "excavation_material", "excavation_build_not_available",
                  "approach_target", "geometry_unavailable" -> e.getMessage();
+            case "alignment" -> "invalid_alignment";
             default -> "runtime_error";
         };
     }

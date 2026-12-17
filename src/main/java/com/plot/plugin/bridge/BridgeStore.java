@@ -75,6 +75,11 @@ public final class BridgeStore {
     private static JsonElement encode(BridgeProject project) {
         JsonElement tree = JSON.toJsonTree(project);
         for (JsonElement design : tree.getAsJsonObject().getAsJsonArray("bridges")) {
+            JsonElement alignment = design.getAsJsonObject().get("alignment");
+            if (alignment != null && alignment.isJsonObject()) {
+                var path = alignment.getAsJsonObject();
+                if (path.has("shape") && path.get("shape").isJsonNull()) path.remove("shape");
+            }
             JsonObject section = design.getAsJsonObject().getAsJsonObject("section");
             if (section.get("support").isJsonNull()) section.remove("support");
             else if (section.get("support").isJsonObject()) {
@@ -103,6 +108,12 @@ public final class BridgeStore {
                 // Default allowExcavation=false omitted for old-JSON round-trip.
                 if (ap.has("allowExcavation") && !ap.get("allowExcavation").getAsBoolean())
                     ap.remove("allowExcavation");
+            }
+            if (section.has("crossSection") && section.get("crossSection").isJsonNull()) section.remove("crossSection");
+            if (section.has("crossSection")) {
+                var cross = section.getAsJsonObject("crossSection");
+                for (String side : java.util.List.of("leftRailing", "rightRailing"))
+                    if (cross.has(side) && cross.get(side).isJsonNull()) cross.remove(side);
             }
             if (section.get("box").isJsonNull()) section.remove("box");
             if (section.get("twin").isJsonNull()) section.remove("twin");

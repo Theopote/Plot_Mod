@@ -30,6 +30,7 @@ import java.util.function.Supplier;
 /** One input buffer per selection. Only explicit commits change the project. */
 public final class BridgePanel {
     private final BridgeSession session;
+    private final BridgeCrossSectionEditor cross = new BridgeCrossSectionEditor();
     private Design selected;
     private final BridgeRuntime runtime;
     private boolean disposed;
@@ -37,6 +38,8 @@ public final class BridgePanel {
     private final EnumMap<Role, ImString> materials = new EnumMap<>(Role.class);
     private final ImString name = new ImString(BridgeProject.NAME_BYTES + 1);
     private final ImString[] coords = fields(4);
+    private final BridgePathEditor pathEditor = new BridgePathEditor();
+    private BridgePath.Shape pathShape;
     private final ImString[] dimensions = fields(4);
     private Structure structure;
     private final ImInt height = new ImInt(), boxWidth = new ImInt(), wall = new ImInt();
@@ -133,6 +136,8 @@ public final class BridgePanel {
         loadSection(d.section(), true);
         name.set(d.name());
         Alignment a = d.alignment();
+        pathEditor.reset();
+        pathShape = a == null ? null : a.shape();
         coords[0].set(a == null ? "" : Double.toString(a.x1()));
         coords[1].set(a == null ? "" : Double.toString(a.z1()));
         coords[2].set(a == null ? "" : Double.toString(a.x2()));
@@ -150,7 +155,7 @@ public final class BridgePanel {
 
     private void loadSection(Section s, boolean reset) {
         structure = s.structure();
-        if (reset) materials.clear();
+        if (reset) { materials.clear(); cross.load(s.crossSection()); }
         materials.keySet().retainAll(structure.roles());
         for (Role role : structure.roles()) {
             if (materials.containsKey(role)) continue;
@@ -276,6 +281,7 @@ public final class BridgePanel {
         if (ImGui.button(tr("pick"))) {
             try {
                 Alignment picked = runtime.pick();
+                pathShape = null;
                 coords[0].set(Double.toString(picked.x1()));
                 coords[1].set(Double.toString(picked.z1()));
                 coords[2].set(Double.toString(picked.x2()));
@@ -290,6 +296,30 @@ public final class BridgePanel {
         ImGui.textWrapped(tr("coordinates"));
         String[] labels = {"X1", "Z1", "X2", "Z2"};
         for (int i = 0; i < coords.length; i++) dirty |= ImGui.inputText(labels[i], coords[i]);
+        var pathEdit = pathEditor.render(this::draftAlignment, runtime::pick);
+        if (pathEdit != null) {
+            var next = pathEdit.alignment();
+            pathShape = next.shape();
+            coords[0].set(Double.toString(next.x1()));
+            coords[1].set(Double.toString(next.z1()));
+            coords[2].set(Double.toString(next.x2()));
+            coords[3].set(Double.toString(next.z2()));
+            if (pathEdit.reversed()) {
+                approachPlacement = switch (approachPlacement) {
+                    case START -> ApproachPlacement.END;
+                    case END -> ApproachPlacement.START;
+                    default -> approachPlacement;
+                };
+                abutPlacement = switch (abutPlacement) {
+                    case START -> AbutmentPlacement.END;
+                    case END -> AbutmentPlacement.START;
+                    default -> abutPlacement;
+                };
+                if (cross.value() != null) cross.load(cross.value().reversed());
+            }
+            dirty = true;
+            error = null;
+        }
         length();
         if (dirty) {
             deleting = false;
@@ -461,7 +491,7 @@ public final class BridgePanel {
             }
             ImGui.endCombo();
         }
-        if (approachWidthMode == ApproachWidthMode.CUSTOM) integer("approach_width", approachWidth);
+        if (approachWidthMode != ApproachWidthMode.INHERIT_DECK) integer("approach_width", approachWidth);
         if (ImGui.beginCombo(tr("approach_target_mode"), tr(approachTargetMode.name()))) {
             for (ApproachTargetMode m : ApproachTargetMode.values()) {
                 if (ImGui.selectable(tr(m.name()), m == approachTargetMode)) {
@@ -825,6 +855,12 @@ public final class BridgePanel {
 
     private void design() {
         if (!hasDesign()) return;
+        if (ImGui.beginCombo(tr("beam_preset"), tr("choose_beam_preset"))) {
+            for (String id : BridgeProject.BEAM_PRESETS) {
+                if (ImGui.selectable(tr(id), false)) choose(BridgeProject.PRESETS.get(id), true);
+            }
+            ImGui.endCombo();
+        }
         if (ImGui.beginCombo(tr("structure"), tr(structure.name()))) {
             for (String id : java.util.List.of(BridgeProject.SLAB, BridgeProject.BOX, BridgeProject.TWIN)) {
                 Section preset = BridgeProject.PRESETS.get(id);
@@ -835,13 +871,17 @@ public final class BridgePanel {
             ImGui.endCombo();
         }
         if (ImGui.button(tr("reset_section"))) {
-            for (Section preset : BridgeProject.PRESETS.values())
+            for (var id : List.of(BridgeProject.SLAB, BridgeProject.BOX, BridgeProject.TWIN)) {
+                Section preset = BridgeProject.PRESETS.get(id);
                 if (preset.structure() == structure) choose(preset, true);
+            }
         }
         ImGui.textWrapped(tr("slab_hint"));
         PluginSectionCard.render("bridge.deck", tr("deck_group"), null,
             PluginSectionCard.SectionTone.LEVEL_1, true, () -> {
-                dimension("width", 2);
+                if (cross.value() == null) dimension("width", 2);
+                else ImGui.textUnformatted(tr("width") + " " + cross.value().width());
+                dirty |= cross.render(dimensions[2], materials.get(Role.DECK_SURFACE).get());
                 dimension("thickness", 3);
                 dimension("elevation", 0);
             });
@@ -924,7 +964,7 @@ public final class BridgePanel {
                 case DECK_SURFACE, APPROACH_SURFACE -> 0xffa3b79b;
                 case DECK_BODY, APPROACH_FILL -> 0xffb5a290;
                 case APPROACH_CUT -> 0xff3e5a6b;
-                case MAIN_GIRDER, PIER, PIER_CAP, ABUTMENT_BODY -> 0xff987653;
+                case MAIN_GIRDER, PIER, PIER_CAP, ABUTMENT_BODY, RAILING -> 0xff987653;
             };
             float left = x + (float) band.start() * scale, top = y + (float) band.depth() * scale;
             float right = left + (float) band.width() * scale, bottom = top + (float) band.height() * scale;
@@ -1132,7 +1172,9 @@ public final class BridgePanel {
         if (runtime.count() == 0) return;
         ImGui.textUnformatted(tr("count") + " " + runtime.count());
         var terrain = runtime.terrain();
-        int upper = runtime.count();
+        int rails = runtime.roleCount(Role.RAILING);
+        if (rails > 0) ImGui.textUnformatted(tr("RAILING") + " " + rails);
+        int upper = runtime.count() - rails;
         int approachWrites = 0;
         if (terrain != null) {
             var abut = terrain.abutments();
@@ -1209,10 +1251,14 @@ public final class BridgePanel {
         } else if (ImGui.button(tr("prepare"))) runtime.confirm(true);
     }
 
-    Design edited() {
+    private Alignment draftAlignment() {
         boolean blank = java.util.Arrays.stream(coords).allMatch(v -> v.get().isBlank());
-        Alignment a = blank ? null : new Alignment(Space.WORLD_XZ,
-            number(coords[0]), number(coords[1]), number(coords[2]), number(coords[3]));
+        return blank ? null : new Alignment(Space.WORLD_XZ,
+            number(coords[0]), number(coords[1]), number(coords[2]), number(coords[3]), pathShape);
+    }
+
+    Design edited() {
+        Alignment a = draftAlignment();
         var palette = new EnumMap<Role, String>(Role.class);
         for (Role role : structure.roles()) palette.put(role, materials.get(role).get().strip());
         Box box = structure == Structure.BEAM_BOX
@@ -1234,7 +1280,7 @@ public final class BridgePanel {
         }
         ApproachSpec approach = null;
         if (approachOn.get()) {
-            Integer w = approachWidthMode == ApproachWidthMode.CUSTOM ? approachWidth.get() : null;
+            Integer w = approachWidthMode != ApproachWidthMode.INHERIT_DECK ? approachWidth.get() : null;
             Double ty = approachTargetMode == ApproachTargetMode.MANUAL
                 ? (double) approachTargetY.get() : null;
             String surf = approachSurfaceState.get().strip();
@@ -1246,7 +1292,7 @@ public final class BridgePanel {
         }
         int spans = spec == null ? Integer.parseInt(dimensions[1].get()) : automatic.get() ? 1 : manual.get();
         Section section = new Section(structure, spans, number(dimensions[2]), number(dimensions[3]),
-            palette, box, twin, spec, abut, approach);
+            palette, box, twin, spec, abut, approach, cross.value());
         return selected.edit(name.get().strip(), a, number(dimensions[0]), section);
     }
 

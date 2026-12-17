@@ -1,0 +1,130 @@
+package com.plot.plugin.bridge;
+
+import com.plot.infrastructure.event.block.BlockPlacementScheduler;
+import com.plot.plugin.bridge.BridgeCrossSection.*;
+import com.plot.plugin.bridge.BridgeProject.*;
+import com.plot.plugin.bridge.BridgeSupports.Cell;
+import com.plot.plugin.bridge.BridgeSupports.Problem;
+import com.plot.plugin.bridge.BridgeSupports.Sample;
+import java.util.*;
+import net.minecraft.util.math.BlockPos;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import static com.plot.plugin.bridge.BeamSectionTest.*;
+import static com.plot.plugin.bridge.BridgeProject.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+final class RailingTest {
+    private static final String STONE = "minecraft:stone";
+
+    @Test void sixStylesWithRealRoleCoverageAndSeparateRailWaves(@TempDir java.nio.file.Path dir) throws Exception {
+        var store = new BridgeStore(dir, "presets", "styles.plot");
+        var project = store.load();
+        assertEquals(6, BEAM_PRESETS.size());
+        for (String id : BEAM_PRESETS) {
+            var d = design(PRESETS.get(id), -16, 0, 16, 0);
+            project = project.add(d);
+            var p = plan(d);
+            assertTrue(p.isEligibleForConstruction(p.key(), p.job()), id);
+            assertEquals(p.writes().size(), p.roles().size());
+            var waves = BridgeSupports.waves(p);
+            BridgeSupports.assertWaveCover(p.writes().size(), waves);
+            if (id.equals(WALL) || id.equals(RAIL_BED)) assertTrue(p.count(Role.PIER) > 0);
+            if (d.section().crossSection() == null) continue;
+            assertEquals(64, p.count(Role.RAILING));
+            assertEquals(64, waves.getLast().size());
+            for (int i : waves.getLast()) {
+                var w = p.writes().get(i);
+                assertEquals(Role.RAILING, p.roles().get(w));
+                assertEquals(64, w.y());
+                assertEquals((int) d.section().width() / 2, Math.abs(w.z()));
+            }
+        }
+        store.save(project);
+        assertEquals(project, store.load());
+    }
+
+    @Test void railingNeverStealsWalkwayOrReversesSides() {
+        var edge = new Band(Kind.EDGE, 1, STONE);
+        var path = new Band(Kind.WALK, 5, "minecraft:smooth_stone");
+        assertThrows(IllegalArgumentException.class, () ->
+            new BridgeCrossSection(Use.FOOT, List.of(path, edge), STONE, null));
+        var cross = new BridgeCrossSection(Use.FOOT, List.of(edge, path, edge), STONE, null);
+        var s = CrossSectionTest.section(cross);
+        for (int sign : List.of(-1, 1)) for (int dz : List.of(0, 12, 20)) {
+            var d = design(s, 0, 0, sign * 20, sign * dz);
+            var p = plan(d);
+            assertTrue(p.count(Role.RAILING) > 0);
+            var surfaces = new HashSet<Cell>();
+            p.roles().forEach((w, role) -> {
+                if (role == Role.DECK_SURFACE) surfaces.add(new Cell(w.x(), w.z()));
+            });
+            p.roles().forEach((w, role) -> {
+                if (role != Role.RAILING) return;
+                assertTrue(surfaces.contains(new Cell(w.x(), w.z())));
+                double side = sign * (20 * (w.z() + .5) - dz * (w.x() + .5)) / Math.hypot(20, dz);
+                assertTrue(side > 2, w.toString());
+            });
+        }
+    }
+
+    @Test void guardedConstructionAndHistoryCoverTheExactPlan() {
+        var d = design(PRESETS.get(FOOT), 0, 0, 20, 0);
+        var site = new ApproachChecks.WorldBackedApproachSite();
+        var p = BridgePlanner.plan(d, SlabChecks.key(d), SlabChecks.JOB, site);
+        var queue = new BlockPlacementScheduler();
+        queue.setBlockWriterForTest((pos, state) -> {
+            if (pos.getY() == 64 && !state.equals("minecraft:air"))
+                assertTrue(site.blocks.containsKey(pos.down()));
+            site.blocks.put(pos, state);
+            return true;
+        });
+        var job = new BridgeBuild(queue, ApproachChecks.approachAccess(p, site, site.blocks), p.key(), "B208");
+        var expected = new HashMap<BlockPos, String>();
+        for (var w : p.writes()) expected.put(new BlockPos(w.x(), w.y(), w.z()), w.state());
+        job.start(p, p.job(), command -> {});
+        ApproachChecks.drain(job, queue);
+        assertTrue(job.result().isFullSuccess());
+        assertEquals(expected, site.blocks);
+        job.undo();
+        ApproachChecks.drain(job, queue);
+        assertTrue(job.result().isFullSuccess());
+        assertTrue(site.blocks.values().stream().allMatch("minecraft:air"::equals));
+        job.redo();
+        ApproachChecks.drain(job, queue);
+        assertTrue(job.result().isFullSuccess());
+        assertEquals(expected, site.blocks);
+    }
+
+    @Test void blockedEdgeFailsBeforeSubmission() {
+        var d = design(PRESETS.get(FOOT), 0, 0, 20, 0);
+        var site = new ApproachChecks.LandSite();
+        site.overlay = (c, y) -> y == 64 ? Sample.of(BridgeSupports.Kind.PROTECTED, "minecraft:chest") : null;
+        var error = assertThrows(Problem.class,
+            () -> BridgePlanner.plan(d, SlabChecks.key(d), SlabChecks.JOB, site));
+        assertEquals("clearance", error.getMessage());
+    }
+
+    @Test void staleRailingCellStopsTheWholeBuildBeforeTheDeck() {
+        var d = design(PRESETS.get(FOOT), 0, 0, 20, 0);
+        var site = new ApproachChecks.WorldBackedApproachSite();
+        var p = BridgePlanner.plan(d, SlabChecks.key(d), SlabChecks.JOB, site);
+        var pos = new BlockPos(0, 64, 2);
+        site.blocks.put(pos, "minecraft:stone");
+        var queue = new BlockPlacementScheduler();
+        var job = new BridgeBuild(queue, ApproachChecks.approachAccess(p, site, site.blocks), p.key(), "stale");
+        assertThrows(Problem.class, () -> job.start(p, p.job(), command -> fail("reserved history")));
+        assertFalse(queue.isBusy());
+        assertEquals(Map.of(pos, "minecraft:stone"), site.blocks);
+    }
+
+    @Test void passageRequiresTwoAirBlocks() {
+        var d = design(PRESETS.get(FOOT), 0, 0, 20, 0);
+        for (int y : List.of(64, 65)) {
+            var site = new ApproachChecks.LandSite();
+            site.overlay = (c, h) -> h == y && c.z() == 0
+                ? Sample.of(BridgeSupports.Kind.SUPPORT_GROUND, STONE) : null;
+            assertThrows(Problem.class, () -> BridgePlanner.plan(d, SlabChecks.key(d), SlabChecks.JOB, site));
+        }
+    }
+}

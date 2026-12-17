@@ -52,7 +52,8 @@ final class BridgeSite implements BridgeSupports.Land {
         return new Key(session.identity().toString(), d.id(), d.revision(), connection, dim,
             connection + "/" + System.identityHashCode(w), projection().toString(),
             "fixed-y/" + w.getBottomY() + "/" + w.getHeight(), BridgePlanner.materials(d, this).toString(),
-            BridgePlanner.algorithm(d.section()) + (BridgeSupports.active(d)
+            BridgePlanner.algorithm(d.section()) + (d.alignment() != null && d.alignment().shape() != null
+                ? "/curve-v1/" + d.alignment() : "") + (BridgeSupports.active(d)
                 ? (BridgeSupports.allowWater(d) ? "/water-1" : "/land-1.2b2") : ""), "checked-full-cubes-v1");
     }
 

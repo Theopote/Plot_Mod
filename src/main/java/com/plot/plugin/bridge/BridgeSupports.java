@@ -75,7 +75,7 @@ final class BridgeSupports {
         Section s = d.section();
         var spec = s.support();
         int n = s.spans(d.alignment());
-        int top = (int)(d.elevation() - s.thickness() - s.girderHeight());
+        int top = BridgePlanner.BeamLevels.of(d).bearingY();
         if (spec.capWidth() > s.width() || d.alignment().length()/n <= spec.capDepth())
             throw new IllegalArgumentException("pier_overlap");
         int columns = spec.type() == Pier.DOUBLE ? 2 : 1;
@@ -677,6 +677,24 @@ final class BridgeSupports {
      * Every write index appears in exactly one wave (hard invariant).
      */
     static List<List<Integer>> waves(BridgePlacementPlan plan) {
+        var base = structuralWaves(plan);
+        if (plan.count(Role.RAILING) == 0) return base;
+        var layers = new ArrayList<List<Integer>>();
+        var rails = new ArrayList<Integer>();
+        for (var wave : base) {
+            var structure = new ArrayList<Integer>();
+            for (int index : wave) {
+                if (plan.roles().get(plan.writes().get(index)) == Role.RAILING) rails.add(index);
+                else structure.add(index);
+            }
+            if (!structure.isEmpty()) layers.add(List.copyOf(structure));
+        }
+        layers.add(List.copyOf(rails));
+        assertWaveCover(plan.writes().size(), layers);
+        return List.copyOf(layers);
+    }
+
+    private static List<List<Integer>> structuralWaves(BridgePlacementPlan plan) {
         Snapshot snap = plan.terrain();
         List<Write> writes = plan.writes();
         if (snap == null) {

@@ -106,6 +106,7 @@ final class BridgeBuild implements CommandService.AsyncReplay {
     private List<List<Integer>> planWaves = List.of();
     private final Map<BlockPos, Integer> planIndexByPos = new HashMap<>();
     private BridgeWriteLedger ledger;
+    private final Map<BlockPos, String> railSupports = new HashMap<>();
     private long submission;
     private boolean stop;
     private boolean running;
@@ -180,6 +181,17 @@ final class BridgeBuild implements CommandService.AsyncReplay {
         if (plan.hasFormalCuts()) ledger = new BridgeWriteLedger(plan, full, access);
         planIndexByPos.clear();
         for (int i = 0; i < full.size(); i++) planIndexByPos.put(full.get(i).pos(), i);
+        for (var entry : plan.roles().entrySet()) {
+            if (entry.getValue() != BridgeProject.Role.RAILING) continue;
+            var w = entry.getKey();
+            var pos = new BlockPos(w.x(), w.y(), w.z());
+            Integer support = planIndexByPos.get(pos.down());
+            if (support == null || plan.roles().get(plan.writes().get(support)) != BridgeProject.Role.DECK_SURFACE)
+                throw new IllegalStateException("railing_edge");
+            if (!"minecraft:air".equals(access.before(pos)))
+                throw new BridgeSupports.Problem("clearance", new BridgeSupports.Cell(w.x(), w.z()));
+            railSupports.put(pos, full.get(support).blockId());
+        }
         operation = "construction";
         resetProgress(full.size());
         List<BlockWrite> after = new ArrayList<>();
@@ -333,6 +345,13 @@ final class BridgeBuild implements CommandService.AsyncReplay {
                         return null;
                     }
                     String value = access.before(write.pos());
+                    if (!"undo_action".equals(operation) && railSupports.containsKey(write.pos())) {
+                        if (!"minecraft:air".equals(value)
+                            || !railSupports.get(write.pos()).equals(access.before(write.pos().down()))) {
+                            stop = true;
+                            return null;
+                        }
+                    }
                     if (ledger != null && !ledger.dispatch(write, value, access)) {
                         stop = true;
                         return null;

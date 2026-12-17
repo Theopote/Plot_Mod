@@ -56,14 +56,14 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
     public enum Space { WORLD_XZ }
     public enum Role {
         DECK_SURFACE, DECK_BODY, MAIN_GIRDER, PIER_CAP, PIER, ABUTMENT_BODY,
-        APPROACH_SURFACE, APPROACH_FILL, APPROACH_CUT
+        APPROACH_SURFACE, APPROACH_FILL, APPROACH_CUT, RAILING
     }
     public enum AbutmentPlacement { NONE, START, END, BOTH }
     /** Phase 1.3A.2: straight wall, wing wall, and stepped abutments. */
     public enum AbutmentType { STRAIGHT_WALL, WING_WALL, STEPPED }
     /** Phase 1.3A.3.1: optional bridgehead approach (design + read-only analysis). */
     public enum ApproachPlacement { NONE, START, END, BOTH }
-    public enum ApproachWidthMode { INHERIT_DECK, CUSTOM }
+    public enum ApproachWidthMode { INHERIT_DECK, CUSTOM, TAPERED }
     public enum ApproachTargetMode { AUTO_TERRAIN, MANUAL }
 
     /** Wing arms outward from the landward face (length/angle/thickness in blocks / degrees). */
@@ -112,16 +112,25 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
         }
     }
 
-    public record Alignment(Space space, double x1, double z1, double x2, double z2) {
+    public record Alignment(Space space, double x1, double z1, double x2, double z2, BridgePath.Shape shape) {
+        public Alignment(Space space, double x1, double z1, double x2, double z2) {
+            this(space, x1, z1, x2, z2, null);
+        }
+
+        public Alignment reversed() {
+            return new Alignment(space, x2, z2, x1, z1, shape == null ? null : shape.reversed());
+        }
+
         public Alignment {
             double length = Math.hypot(x2 - x1, z2 - z1);
+            if (shape != null) new BridgePath(new BridgePath.Point(x1, z1), new BridgePath.Point(x2, z2), shape, 0);
             if (space == null || !Double.isFinite(length) || length <= 0 || length > MAX_LENGTH) {
                 throw new IllegalArgumentException("alignment");
             }
         }
 
         public double length() {
-            return Math.hypot(x2 - x1, z2 - z1);
+            return shape == null ? Math.hypot(x2 - x1, z2 - z1) : BridgePath.resolve(this, 0).length();
         }
     }
 
@@ -251,7 +260,7 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
                 // Disabled: ignore extras.
             } else {
                 if (length < 4 || length > 32) throw new IllegalArgumentException("approach_length");
-                if (widthMode == ApproachWidthMode.CUSTOM) {
+                if (widthMode != ApproachWidthMode.INHERIT_DECK) {
                     if (width == null || width < 1 || width > MAX_WIDTH)
                         throw new IllegalArgumentException("approach_width");
                 } else if (width != null) {
@@ -282,14 +291,21 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
 
         public int resolvedWidth(double deckWidth) {
             if (!enabled()) return 0;
-            if (widthMode == ApproachWidthMode.CUSTOM) return width;
+            if (widthMode != ApproachWidthMode.INHERIT_DECK) return width;
             return Math.max(1, (int) Math.round(deckWidth));
         }
     }
 
     public record Section(Structure structure, int spanCount, double bandWidth, double thickness,
                           Map<Role, String> materials, Box box, Twin twin, SupportSpec support,
-                          AbutmentSpec abutment, ApproachSpec approach) {
+                          AbutmentSpec abutment, ApproachSpec approach, BridgeCrossSection crossSection) {
+        public Section(Structure structure, int spanCount, double bandWidth, double thickness,
+                       Map<Role, String> materials, Box box, Twin twin, SupportSpec support,
+                       AbutmentSpec abutment, ApproachSpec approach) {
+            this(structure, spanCount, bandWidth, thickness, materials, box, twin, support,
+                abutment, approach, null);
+        }
+
         public Section(Structure structure, int spanCount, double bandWidth, double thickness,
                        Map<Role, String> materials, Box box, Twin twin, SupportSpec support,
                        AbutmentSpec abutment) {
@@ -316,6 +332,8 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
         }
 
         public Section {
+            if (crossSection != null && crossSection.width() != bandWidth)
+                throw new IllegalArgumentException("width");
             if (support != null && support.mode() == LayoutMode.AUTO && spanCount != 1)
                 throw new IllegalArgumentException("layout");
             if (structure == null) throw new IllegalArgumentException("structure");
@@ -333,7 +351,7 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
             for (Role role : structure.roles()) checkState(materials.get(role));
             if (abutment != null && abutment.enabled() && abutment.width() > bandWidth)
                 throw new IllegalArgumentException("abutment_size");
-            if (approach != null && approach.enabled() && approach.widthMode() == ApproachWidthMode.CUSTOM
+            if (approach != null && approach.enabled() && approach.widthMode() != ApproachWidthMode.INHERIT_DECK
                 && approach.width() > bandWidth)
                 throw new IllegalArgumentException("approach_width");
         }
@@ -364,6 +382,22 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
     public static final String SLAB = "bridge.beam.slab_v1";
     public static final String BOX = "bridge.beam.box_girder_v1";
     public static final String TWIN = "bridge.beam.twin_girder_v1";
+    public static final String RAIL_BED = "bridge.beam.rail_bed_v1";
+    public static final String FOOT = "bridge.beam.foot_v1";
+    public static final String WALL = "bridge.beam.wall_v1";
+    public static final List<String> BEAM_PRESETS = List.of(SLAB, BOX, TWIN, RAIL_BED, FOOT, WALL);
+
+    private static Section styledSlab(BridgeCrossSection.Use use, int width, String surface, SupportSpec supports) {
+        var edge = new BridgeCrossSection.Band(BridgeCrossSection.Kind.EDGE, 1, "minecraft:stone_bricks");
+        var passage = new BridgeCrossSection.Band(use == BridgeCrossSection.Use.FOOT
+            ? BridgeCrossSection.Kind.WALK : BridgeCrossSection.Kind.TRAVEL, width - 2, surface);
+        var cross = new BridgeCrossSection(use, List.of(edge, passage, edge),
+            "minecraft:stone_bricks", "minecraft:stone_bricks");
+        return new Section(Structure.BEAM_SLAB, 1, width, 2,
+            Map.of(Role.DECK_SURFACE, surface, Role.DECK_BODY, "minecraft:stone_bricks"),
+            null, null, supports, null, null, cross);
+    }
+
     private static final Map<Role, String> BEAM_MATERIALS = Map.of(
         Role.DECK_SURFACE, "minecraft:smooth_stone", Role.DECK_BODY, "minecraft:stone_bricks",
         Role.MAIN_GIRDER, "minecraft:gray_concrete");
@@ -371,7 +405,14 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
         new Preset(SLAB, new Section(Structure.BEAM_SLAB, 1, 7, 2, Map.of(
             Role.DECK_SURFACE, "minecraft:smooth_stone", Role.DECK_BODY, "minecraft:stone_bricks"))),
         new Preset(BOX, new Section(Structure.BEAM_BOX, 1, 11, 2, BEAM_MATERIALS, new Box(7, 4, true, 1), null)),
-        new Preset(TWIN, new Section(Structure.BEAM_TWIN_GIRDER, 1, 11, 2, BEAM_MATERIALS, null, new Twin(6, 1, 3, 4))));
+        new Preset(TWIN, new Section(Structure.BEAM_TWIN_GIRDER, 1, 11, 2, BEAM_MATERIALS, null, new Twin(6, 1, 3, 4))),
+        new Preset(RAIL_BED, styledSlab(BridgeCrossSection.Use.RAIL_BED, 7, "minecraft:andesite",
+            new SupportSpec(LayoutMode.AUTO, 16, Pier.SINGLE, 2, 2, 0, 7, 2, 1,
+                "minecraft:smooth_stone", "minecraft:stone_bricks"))),
+        new Preset(FOOT, styledSlab(BridgeCrossSection.Use.FOOT, 5, "minecraft:oak_planks", null)),
+        new Preset(WALL, styledSlab(BridgeCrossSection.Use.ROAD, 9, "minecraft:gray_concrete",
+            new SupportSpec(LayoutMode.AUTO, 16, Pier.WALL, 7, 2, 0, 9, 2, 1,
+                "minecraft:smooth_stone", "minecraft:stone_bricks"))));
 
     public enum Diagnostic {
         PATH_REQUIRED(true), MATERIAL_UNVERIFIED(false);

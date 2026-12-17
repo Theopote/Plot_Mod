@@ -35,6 +35,7 @@ final class BridgeApproach {
         ApproachSpec spec = d.section().approach();
         Alignment a = d.alignment();
         if (a == null) throw new IllegalArgumentException("path_required");
+        if (a.shape() != null) throw new IllegalArgumentException("path_combination");
         int width = spec.resolvedWidth(d.section().width());
         int length = spec.length();
         int ends = spec.placement() == ApproachPlacement.BOTH ? 2 : 1;
@@ -46,17 +47,41 @@ final class BridgeApproach {
         var outlines = new ArrayList<Outline>();
         if (spec.placement() == ApproachPlacement.START || spec.placement() == ApproachPlacement.BOTH) {
             boolean atNorm = !swap;
-            start.addAll(rasterBand(d, atNorm, width, length));
-            outlines.add(new Outline("APPROACH_START", bandOutline(d, atNorm, width, length)));
+            appendEnd(d, atNorm, width, length, start, outlines, "APPROACH_START");
         }
         if (spec.placement() == ApproachPlacement.END || spec.placement() == ApproachPlacement.BOTH) {
             boolean atNorm = swap;
-            end.addAll(rasterBand(d, atNorm, width, length));
-            outlines.add(new Outline("APPROACH_END", bandOutline(d, atNorm, width, length)));
+            appendEnd(d, atNorm, width, length, end, outlines, "APPROACH_END");
         }
+        if (!Collections.disjoint(start, end)) throw new IllegalArgumentException("approach_overlap");
         if ((long) start.size() + end.size() > ProbeBudget.MAX_COLUMNS)
             throw new IllegalArgumentException("terrain_budget");
-        return new Footprint(Set.copyOf(start), Set.copyOf(end), List.copyOf(outlines));
+        return new Footprint(Collections.unmodifiableSet(start), Collections.unmodifiableSet(end), List.copyOf(outlines));
+    }
+
+    private static void appendEnd(Design d, boolean atStart, int outerWidth, int length,
+                                  Set<Cell> cells, List<Outline> outlines, String label) {
+        if (d.section().approach().widthMode() != ApproachWidthMode.TAPERED) {
+            cells.addAll(rasterBand(d, atStart, outerWidth, length));
+            outlines.add(new Outline(label, bandOutline(d, atStart, outerWidth, length)));
+            return;
+        }
+        int deck = (int) Math.round(d.section().width());
+        // Limit each side to one block of narrowing per station.
+        if (deck - outerWidth > 2 * (length - 1)) throw new IllegalArgumentException("approach_taper");
+        for (int i = 0; i < length; i++) {
+            int width = deck - (int) Math.round((deck - outerWidth) * (double) i / (length - 1));
+            SlabPlanner.stepBand(d, atStart, width, 1, i + 1, (z, begin, end) -> {
+                for (int x = begin; x < end; x++) {
+                    if (Math.abs(x) > 30_000_000 || Math.abs(z) > 30_000_000)
+                        throw new IllegalArgumentException("bounds");
+                    cells.add(new Cell(x, z));
+                    if (cells.size() > ProbeBudget.MAX_COLUMNS) throw new IllegalArgumentException("terrain_budget");
+                }
+            });
+            outlines.add(new Outline(label, SlabPlanner.stepBandOutline(d, atStart, width, 1, i + 1)));
+        }
+        if (cells.isEmpty()) throw new IllegalArgumentException("approach");
     }
 
     static List<Outline> outlineRects(Design d) {
