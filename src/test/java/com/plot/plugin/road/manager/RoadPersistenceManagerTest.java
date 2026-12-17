@@ -120,4 +120,54 @@ class RoadPersistenceManagerTest {
         manager.loadForCurrentProject(loaded::set, () -> {});
         assertTrue(manager.saveNetworkFile(file, loaded.get()));
     }
+
+    @Test
+    void corruptSidecarAutoRecoversFromBakAndQuarantinesCorruptOriginal(@TempDir Path dir) throws Exception {
+        RoadProjectStatus status = new RoadProjectStatus();
+        var manager = new RoadPersistenceManager(dir.toFile(), status,
+            PluginContext.from(ApplicationContext.getInstance()));
+        Path file = manager.getCurrentNetworkPath();
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, "{corrupt-primary");
+        Path bak = file.resolveSibling(file.getFileName().toString() + ".bak");
+        Files.writeString(bak, sampleNetwork().toJson());
+
+        var loaded = new AtomicReference<RoadNetwork>();
+        manager.loadForCurrentProject(loaded::set, () -> {});
+
+        assertNotNull(loaded.get());
+        assertEquals(1, loaded.get().getEdges().size(), "should auto-recover edges from .bak");
+        assertTrue(!manager.isLoadBlocked(file), "recovery must unblock saving");
+        assertTrue(status.get() != null && status.get().contains(".bak"),
+            "status must inform user that recovery came from .bak");
+        try (var siblings = Files.list(file.getParent())) {
+            assertTrue(siblings.anyMatch(p -> p.getFileName().toString().contains(".corrupt-")),
+                "corrupt original must be quarantined rather than silently deleted");
+        }
+        assertTrue(manager.saveNetworkFile(file, loaded.get()), "subsequent save must succeed after .bak recovery");
+    }
+
+    @Test
+    void quarantineCorruptAndAllowSaveUnblocksSessionEdits(@TempDir Path dir) throws Exception {
+        RoadProjectStatus status = new RoadProjectStatus();
+        var manager = new RoadPersistenceManager(dir.toFile(), status,
+            PluginContext.from(ApplicationContext.getInstance()));
+        Path file = manager.getCurrentNetworkPath();
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, "{corrupt-no-bak");
+
+        var loaded = new AtomicReference<RoadNetwork>();
+        manager.loadForCurrentProject(loaded::set, () -> {});
+        assertTrue(manager.isLoadBlocked(file));
+        assertTrue(!manager.saveNetworkFile(file, sampleNetwork()));
+        assertTrue(status.get() != null && status.get().contains("已保护"),
+            "blocked save status must explain file is protected");
+
+        Path quarantined = manager.quarantineCorruptAndAllowSave(file);
+        assertNotNull(quarantined);
+        assertTrue(Files.exists(quarantined));
+        assertEquals("{corrupt-no-bak", Files.readString(quarantined));
+        assertTrue(!manager.isLoadBlocked(file));
+        assertTrue(manager.saveNetworkFile(file, sampleNetwork()), "save must succeed after quarantine");
+    }
 }

@@ -61,7 +61,7 @@ public final class CrossSectionDraft {
         draft.defaultLaneWidth = config.getDefaultLaneWidth();
         draft.laneWidths.clear();
         draft.laneWidths.addAll(config.getLaneWidths());
-        draft.material = config.getSelectedMaterial();
+        draft.material = copyMaterial(config.getSelectedMaterial());
         draft.includeShoulder = config.isIncludeShoulder();
         draft.shoulderWidth = config.getShoulderWidth();
         draft.shoulderMaterial = config.getFillSlopeMaterial();
@@ -104,7 +104,7 @@ public final class CrossSectionDraft {
         config.setLaneCount(laneCount);
         config.setDefaultLaneWidth(defaultLaneWidth);
         config.setLaneWidths(new ArrayList<>(laneWidths));
-        config.setSelectedMaterial(material);
+        config.setSelectedMaterial(copyMaterial(material));
         config.setIncludeShoulder(includeShoulder);
         config.setShoulderWidth(shoulderWidth);
         config.setIncludeSidewalk(includeSidewalk);
@@ -134,7 +134,7 @@ public final class CrossSectionDraft {
         draft.width = defaults.width();
         draft.laneCount = defaults.laneCount();
         draft.defaultLaneWidth = RoadParameterLimits.DEFAULT_LANE_WIDTH_BLOCKS;
-        draft.material = defaults.material();
+        draft.material = copyMaterial(defaults.material());
         draft.includeShoulder = defaults.includeShoulder();
         draft.shoulderWidth = defaults.shoulderWidth();
         draft.shoulderMaterial = defaults.fillSlopeMaterial();
@@ -224,7 +224,7 @@ public final class CrossSectionDraft {
         }
         section.getCarriageway().setLaneCount(laneCount);
         section.getCarriageway().setDefaultLaneWidth(defaultLaneWidth);
-        section.getCarriageway().setMaterial(material);
+        section.getCarriageway().setMaterial(copyMaterial(material));
         section.getCarriageway().syncLaneCount(laneCount);
         boolean anyExplicit = false;
         for (int i = 0; i < laneCount; i++) {
@@ -315,7 +315,7 @@ public final class CrossSectionDraft {
             section.getMedian().setMaterial(medianMaterial);
         }
         if (!materialsEqual(material, baseline.material)) {
-            section.getCarriageway().setMaterial(material);
+            section.getCarriageway().setMaterial(copyMaterial(material));
         }
         if (includeShoulder != baseline.includeShoulder) {
             section.getShoulder().setEnabled(includeShoulder);
@@ -389,7 +389,7 @@ public final class CrossSectionDraft {
         defaultLaneWidth = other.defaultLaneWidth;
         laneWidths.clear();
         laneWidths.addAll(other.laneWidths);
-        material = other.material;
+        material = copyMaterial(other.material);
         includeShoulder = other.includeShoulder;
         shoulderWidth = other.shoulderWidth;
         shoulderMaterial = other.shoulderMaterial;
@@ -452,7 +452,7 @@ public final class CrossSectionDraft {
             draft.width = road.getWidth();
         }
         if (road.getMaterial() != null) {
-            draft.material = road.getMaterial();
+            draft.material = copyMaterial(road.getMaterial());
         }
         if (road.getIncludeShoulder() != null) {
             draft.includeShoulder = road.getIncludeShoulder();
@@ -587,9 +587,9 @@ public final class CrossSectionDraft {
                 ? lane.getWidth()
                 : 0);
         }
-        draft.material = section.getCarriageway().getMaterial() != null
+        draft.material = copyMaterial(section.getCarriageway().getMaterial() != null
             ? section.getCarriageway().getMaterial()
-            : resolved.carriagewayMaterial;
+            : resolved.carriagewayMaterial);
         draft.includeShoulder = resolved.includeShoulder;
         draft.shoulderWidth = resolved.shoulderWidth;
         draft.shoulderMaterial = resolved.shoulderMaterial;
@@ -673,7 +673,11 @@ public final class CrossSectionDraft {
     }
 
     public void setMaterial(MaterialMix material) {
-        this.material = material;
+        this.material = copyMaterial(material);
+    }
+
+    private static MaterialMix copyMaterial(MaterialMix mix) {
+        return mix != null ? mix.copy() : null;
     }
 
     public boolean includeShoulder() {

@@ -164,10 +164,17 @@ public final class BridgeGuardrailGenerator {
                 int width = RoadCorridorWidth.bridgeDeckWidthBlocks(section);
                 Vec2d normal = leftNormal.lengthSquared() > 1e-12
                     ? leftNormal.normalize() : new Vec2d(0, 1);
-                left.accept(findEdge(host, center, normal, designY, scale, corridorPlan,
-                    RoadDimensionUtils.maxLateralOffset(width)));
-                right.accept(findEdge(host, center, normal.multiply(-1), designY, scale, corridorPlan,
-                    Math.abs(RoadDimensionUtils.minLateralOffset(width))));
+                Edge leftEdge = findEdge(host, center, normal, designY, scale, corridorPlan,
+                    RoadDimensionUtils.maxLateralOffset(width));
+                Edge rightEdge = findEdge(host, center, normal.multiply(-1), designY, scale, corridorPlan,
+                    Math.abs(RoadDimensionUtils.minLateralOffset(width)));
+                if (corridorPlan != null && leftEdge == null && rightEdge == null) {
+                    left.reset();
+                    right.reset();
+                    return;
+                }
+                left.accept(leftEdge);
+                right.accept(rightEdge);
             });
     }
 
@@ -213,7 +220,7 @@ public final class BridgeGuardrailGenerator {
         ColumnKey key = edge.column();
         int[][] cardinal = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
         for (int[] step : cardinal) {
-            if (step[0] * outward.x + step[1] * outward.y >= -1e-6
+            if (step[0] * outward.x + step[1] * outward.y > 1e-6
                     && plan.surfaceMask().get(new ColumnKey(key.worldX() + step[0], key.worldZ() + step[1])) == null) {
                 return true;
             }

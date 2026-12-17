@@ -80,4 +80,23 @@ class CrossSectionEditorApplierTest {
         assertEquals(2, com.plot.plugin.road.model.section.VariableCrossSectionResolver
             .resolve(live, live.getRoad(roadId), 5.0, config).laneCount);
     }
+
+    @Test
+    void materialMixCopyIsolationPreventsDraftAndSnapshotAliasing() {
+        Road road = live.getRoad(roadId);
+        var originalMix = new com.plot.core.material.MaterialMix("minecraft:stone", null, 0f);
+        road.setMaterial(originalMix);
+
+        // 1) Snapshot / RoadCrossSection.copy() must not alias MaterialMix
+        RoadNetwork snap = live.snapshot();
+        snap.getRoad(roadId).getMaterial().setPrimaryMaterial("minecraft:oak_planks");
+        assertEquals("minecraft:stone", road.getMaterial().getPrimaryMaterial(),
+            "mutating snapshot MaterialMix must not mutate live road");
+
+        // 2) CrossSectionDraft must not alias live road MaterialMix before apply
+        var draft = com.plot.plugin.road.model.section.CrossSectionDraft.fromRoad(road, config);
+        draft.material().setPrimaryMaterial("minecraft:cobblestone");
+        assertEquals("minecraft:stone", road.getMaterial().getPrimaryMaterial(),
+            "mutating unapplied draft MaterialMix must not mutate live road");
+    }
 }

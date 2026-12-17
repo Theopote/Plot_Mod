@@ -673,26 +673,42 @@ public final class BridgeStructureGenerator {
             : new Vec2d(0, 1);
         Vec2d forward = segmentForward(segment);
         int[][] disk = RoadDimensionUtils.pierCylinderDiskOffsets(diameter);
-        Set<Vec2d> footprint;
+        Set<Vec2d> footprint = null;
         if (style == BridgePierStyle.DOUBLE) {
             int[] centers = RoadDimensionUtils.doublePierCenters(offset, diameter);
+            double minLatBound = RoadDimensionUtils.minLateralOffset(deckWidthBlocks) - 0.5;
+            double maxLatBound = RoadDimensionUtils.maxLateralOffset(deckWidthBlocks) + 0.5;
+            double halfDisk = Math.max(0.0, (diameter - 1) * 0.5);
             // Check the rounded world columns, including the extra row on heavy piers.
-            // Half a block per side suffices even on a 45-degree diagonal.
+            // Half a block per side suffices even on a 45-degree diagonal, while staying inside the deck envelope.
             double spread = 0;
-            while (true) {
-                footprint = pierDisk(center, normal, forward, scale, centers[0] - spread, disk, heavyPier);
-                var right = pierDisk(center, normal, forward, scale, centers[1] + spread, disk, heavyPier);
-                if (!touching(solids, footprint, right, scale)) {
-                    footprint.addAll(right);
+            while (spread <= 0.5 + EPSILON) {
+                double leftCenter = centers[0] - spread;
+                double rightCenter = centers[1] + spread;
+                if (leftCenter - halfDisk < minLatBound - EPSILON
+                        || rightCenter + halfDisk > maxLatBound + EPSILON) {
                     break;
                 }
-                if (spread >= 0.5) return;
+                Set<Vec2d> leftDisk = pierDisk(center, normal, forward, scale, leftCenter, disk, heavyPier);
+                Set<Vec2d> rightDisk = pierDisk(center, normal, forward, scale, rightCenter, disk, heavyPier);
+                if (!touching(solids, leftDisk, rightDisk, scale)) {
+                    leftDisk.addAll(rightDisk);
+                    footprint = leftDisk;
+                    break;
+                }
                 spread += 0.25;
+            }
+            if (footprint == null) {
+                org.slf4j.LoggerFactory.getLogger("Plot/BridgeStructureGenerator").warn(
+                    "双柱桥墩在桥面宽 {}、直径 {}、偏移 {} 下斜向避碰无解，已跳过该站桥墩但保留桥面承重板 (center={}, deckY={})",
+                    deckWidthBlocks, diameter, offset, center, deckY);
             }
         } else {
             footprint = pierDisk(center, normal, forward, scale, 0, disk, heavyPier);
         }
-        fillPierFootprint(solids, footprint, deckY, terrain, pierBlockId, gradeSeparation);
+        if (footprint != null) {
+            fillPierFootprint(solids, footprint, deckY, terrain, pierBlockId, gradeSeparation);
+        }
         placeDeckSlab(
             solids, center, leftNormal, deckWidthBlocks, deckY - 1, deckSlabBlockId, unitsPerBlock, gradeSeparation);
     }

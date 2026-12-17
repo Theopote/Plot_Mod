@@ -29,7 +29,7 @@ public class LaneGroup {
     public LaneGroup(Integer laneCount, Integer width, MaterialMix material) {
         this.laneCount = laneCount;
         this.width = width;
-        this.material = material;
+        this.material = material != null ? material.copy() : null;
     }
 
     public Integer getLaneCount() {
@@ -80,7 +80,7 @@ public class LaneGroup {
     }
 
     public void setMaterial(MaterialMix material) {
-        this.material = material;
+        this.material = material != null ? material.copy() : null;
     }
 
     public void setMaterial(String material) {
@@ -349,7 +349,7 @@ public class LaneGroup {
     }
 
     LaneGroup copy() {
-        LaneGroup copy = new LaneGroup(laneCount, width, material);
+        LaneGroup copy = new LaneGroup(laneCount, width, material != null ? material.copy() : null);
         copy.defaultLaneWidth = defaultLaneWidth;
         if (lanes != null) {
             for (Lane lane : lanes) {

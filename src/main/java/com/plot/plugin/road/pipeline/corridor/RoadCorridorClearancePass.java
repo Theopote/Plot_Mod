@@ -110,9 +110,13 @@ public final class RoadCorridorClearancePass {
         // leftover terrain under the deck is exactly what users see at the crossing.
         Integer deckCap = gradeSeparation != null ? gradeSeparation.maxOpenClearTopY(cell.planPoint()) : null;
         if (deckCap != null) {
-            // 下穿立交正常清至桥底（deckCap），但盘山螺旋高架上下层相差数十格时，
-            // 不应把低层开敞清障拉升到数十格高空（超出 Level-2 快照捕获带）。
-            int maxReasonableUnderpassTop = Math.max(topY, designY + 12);
+            // 下穿立交正常清至桥底（deckCap），上限与 Level-2 快照捕获净空带对齐（支持显式大净空如 15~24 格），
+            // 同时避免盘山螺旋高架上下层相差数十格时把低层开敞清障拉升到未捕获高空。
+            int configClearance = host != null && host.config() != null
+                ? (int) Math.ceil(host.config().getDefaultCrossingClearance())
+                : 5;
+            int maxUnderpassHeadroom = Math.max(24, configClearance + 12);
+            int maxReasonableUnderpassTop = Math.max(topY, designY + maxUnderpassHeadroom);
             topY = Math.max(designY, Math.min(deckCap, maxReasonableUnderpassTop));
         }
         if (cell.mode() == RoadCorridorConstructionMode.PORTAL && host != null) {
