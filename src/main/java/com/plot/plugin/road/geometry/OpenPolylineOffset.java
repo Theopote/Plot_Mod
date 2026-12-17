@@ -75,7 +75,14 @@ final class OpenPolylineOffset {
         List<Vec2d> cleaned = PolygonNormalizer.removeDuplicateVertices(output);
         if (PolygonValidator.hasOpenPolylineSelfIntersection(cleaned)) {
             warnings.add("inner_self_intersection");
-            cleaned = removeOpenPolylineLoops(cleaned, warnings);
+            boolean centerlineSelfIntersects = PolygonValidator.hasOpenPolylineSelfIntersection(sanitizedPoints);
+            double maxAbsDist = 0.0;
+            for (double d : sanitizedDistances) {
+                maxAbsDist = Math.max(maxAbsDist, Math.abs(d));
+            }
+            cleaned = centerlineSelfIntersects
+                ? removeLocalOpenPolylineKinks(cleaned, maxAbsDist, warnings)
+                : removeOpenPolylineLoops(cleaned, warnings);
         }
         return new OffsetResult(cleaned, List.copyOf(warnings));
     }
@@ -202,6 +209,13 @@ final class OpenPolylineOffset {
         List<Vec2d> cleaned = PolygonNormalizer.removeDuplicateVertices(output);
         if (!PolygonValidator.hasOpenPolylineSelfIntersection(cleaned)) {
             return new OffsetResult(cleaned, List.copyOf(warnings));
+        }
+        // 盘山螺旋/8 字立交的中心线本身自交时，偏移线的宏观自交代表合法跨线环，
+        // 仅切除局部内弯小打结，严禁整段切掉宏观回环。
+        if (PolygonValidator.hasOpenPolylineSelfIntersection(sanitized)) {
+            warnings.add("inner_self_intersection");
+            List<Vec2d> localCleaned = removeLocalOpenPolylineKinks(cleaned, Math.abs(distance), warnings);
+            return new OffsetResult(localCleaned.size() >= 2 ? localCleaned : cleaned, List.copyOf(warnings));
         }
         // 内弯半宽大于局部曲率半径时，斜接结果会打结；先切环，再必要时 bevel。
         warnings.add("inner_self_intersection");
@@ -403,6 +417,73 @@ final class OpenPolylineOffset {
             warnings.add("loops_removed");
         }
         return current;
+    }
+
+    /**
+     * 仅切除局部内弯打结（段距 ≤ 4 且环长 ≤ 8 × 半宽），保留自交中心线的宏观螺旋/立交环路。
+     */
+    static List<Vec2d> removeLocalOpenPolylineKinks(
+            List<Vec2d> points,
+            double absDistance,
+            List<String> warnings) {
+        if (points == null || points.size() < 4) {
+            return points == null ? List.of() : List.copyOf(points);
+        }
+        double maxLoopLength = Math.max(absDistance * 8.0, PolygonUtils.DEFAULT_EPSILON);
+        List<Vec2d> current = new ArrayList<>(points);
+        int maxPasses = Math.max(4, current.size());
+        boolean removedAny = false;
+        for (int pass = 0; pass < maxPasses; pass++) {
+            LoopCut cut = findFirstLocalKinkCut(current, maxLoopLength);
+            if (cut == null) {
+                break;
+            }
+            List<Vec2d> next = new ArrayList<>(cut.segmentIndex() + 2 + (current.size() - cut.laterSegmentIndex() - 1));
+            for (int i = 0; i <= cut.segmentIndex(); i++) {
+                next.add(current.get(i));
+            }
+            next.add(cut.intersection());
+            for (int i = cut.laterSegmentIndex() + 1; i < current.size(); i++) {
+                next.add(current.get(i));
+            }
+            List<Vec2d> cleaned = PolygonNormalizer.removeDuplicateVertices(next);
+            if (cleaned.size() < 2 || cleaned.size() >= current.size()) {
+                break;
+            }
+            current = cleaned;
+            removedAny = true;
+        }
+        if (removedAny) {
+            warnings.add("loops_removed");
+        }
+        return current;
+    }
+
+    private static LoopCut findFirstLocalKinkCut(List<Vec2d> points, double maxLoopLength) {
+        int segmentCount = points.size() - 1;
+        for (int i = 0; i < segmentCount; i++) {
+            Vec2d a1 = points.get(i);
+            Vec2d a2 = points.get(i + 1);
+            int maxJ = Math.min(segmentCount - 1, i + 4);
+            for (int j = i + 2; j <= maxJ; j++) {
+                Vec2d b1 = points.get(j);
+                Vec2d b2 = points.get(j + 1);
+                Vec2d hit = properSegmentIntersection(a1, a2, b1, b2);
+                if (hit != null && loopArcLength(points, i, j, hit) <= maxLoopLength) {
+                    return new LoopCut(i, j, hit);
+                }
+            }
+        }
+        return null;
+    }
+
+    private static double loopArcLength(List<Vec2d> points, int i, int j, Vec2d hit) {
+        double length = hit.distance(points.get(i + 1));
+        for (int k = i + 1; k < j; k++) {
+            length += points.get(k).distance(points.get(k + 1));
+        }
+        length += points.get(j).distance(hit);
+        return length;
     }
 
     private static LoopCut findFirstOpenLoopCut(List<Vec2d> points) {

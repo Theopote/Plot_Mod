@@ -240,6 +240,25 @@ public final class RoadOverlayRenderer {
             }
         }
 
+        // 自交螺旋/立交走廊无法用单轮廓耳切法三角化，改用左右边界逐段四边形条带填充，完整显示整条路带。
+        if (fillTriangles.isEmpty()
+                && corridor.holes().isEmpty()
+                && corridor.leftBoundary().size() >= 2
+                && corridor.leftBoundary().size() == corridor.rightBoundary().size()
+                && corridor.leftBoundary().size() * 2 <= MAX_FILL_VERTICES) {
+            int n = corridor.leftBoundary().size();
+            List<Vec2d> stripVerts = new java.util.ArrayList<>(n * 2);
+            stripVerts.addAll(corridor.leftBoundary());
+            stripVerts.addAll(corridor.rightBoundary());
+            List<PolygonTriangulator.Triangle> stripTris = new java.util.ArrayList<>((n - 1) * 2);
+            for (int i = 0; i < n - 1; i++) {
+                stripTris.add(new PolygonTriangulator.Triangle(i, i + 1, n + i + 1));
+                stripTris.add(new PolygonTriangulator.Triangle(i, n + i + 1, n + i));
+            }
+            fillVertices = stripVerts;
+            fillTriangles = stripTris;
+        }
+
         return new CorridorRenderCache(
             hasBounds, minX, minZ, maxX, maxZ,
             fillVertices, fillTriangles, selfIntersects);
