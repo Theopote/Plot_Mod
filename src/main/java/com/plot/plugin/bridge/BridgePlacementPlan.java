@@ -58,8 +58,27 @@ public record BridgePlacementPlan(Key key, UUID job, List<Write> writes, List<Di
     }
 
     public boolean isUsableFor(Key current, UUID activeJob) {
+        return isUsableForPreview(current, activeJob);
+    }
+
+    /** Preview-valid plan (may still contain frozen formal cuts). */
+    public boolean isUsableForPreview(Key current, UUID activeJob) {
         return materialStatus == MaterialStatus.VERIFIED && key.equals(current) && job.equals(activeJob) && !writes.isEmpty()
             && diagnostics.stream().noneMatch(d -> d.blocking || d == Diagnostic.MATERIAL_UNVERIFIED);
+    }
+
+    /** Formal approach CUT AIR present — user construct remains frozen through 3.2B.3A. */
+    public boolean hasFormalCuts() {
+        var ap = terrain == null ? null : terrain.approach();
+        return ap != null && !ap.isEmpty() && !ap.cutKeys().isEmpty();
+    }
+
+    /**
+     * Construction eligibility for production paths. Preview-usable cut plans are not
+     * automatically constructible while excavation lifecycle stays frozen for users.
+     */
+    public boolean isEligibleForConstruction(Key current, UUID activeJob) {
+        return isUsableForPreview(current, activeJob) && !hasFormalCuts();
     }
 
     public String writeHash() {

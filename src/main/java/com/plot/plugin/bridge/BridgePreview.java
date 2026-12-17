@@ -23,29 +23,28 @@ final class BridgePreview {
     }
 
     void publish(BridgePlacementPlan candidate, BridgePlacementPlan.Key current) {
-        if (!candidate.isUsableFor(current, token)) throw new IllegalArgumentException("expired");
+        if (!candidate.isUsableForPreview(current, token)) throw new IllegalArgumentException("expired");
         var ap = candidate.terrain() == null ? null : candidate.terrain().approach();
+        BridgeApproachPlanner.assertCutPlanConsistency(ap, candidate.writes());
         var map = new LinkedHashMap<BlockPos, String>();
         var cuts = new ArrayList<BlockPos>();
         for (var write : BridgeBuild.writes(candidate)) {
             BlockPos pos = write.pos();
             boolean isCut = ap != null && !ap.isEmpty()
                 && ap.isCut(pos.getX(), pos.getY(), pos.getZ());
-            if (isCut || isAirState(write.blockId())) {
-                if (isCut) cuts.add(pos.toImmutable());
-                continue; // AIR has no solid ghost model — outline only
+            if (isCut) {
+                // Outlines come only from formal AIR cut writes — no cutKey compensation.
+                if (!isAirState(write.blockId()))
+                    throw new IllegalArgumentException("cut_plan_inconsistent");
+                cuts.add(pos.toImmutable());
+                continue;
             }
+            if (isAirState(write.blockId()))
+                throw new IllegalArgumentException("cut_plan_inconsistent");
             map.put(pos, write.blockId());
         }
-        // cutKeys is authoritative; include any key missing from writes loop (should not happen)
-        if (ap != null && !ap.isEmpty()) {
-            for (String k : ap.cutKeys()) {
-                BlockPos p = parseKey(k);
-                if (p != null && cuts.stream().noneMatch(p::equals)) cuts.add(p);
-            }
-        }
         ghosts.replaceGhostBlocks(GhostBlockOwners.BRIDGE, map);
-        BridgeCutOutlineStore.set(cuts);
+        BridgeCutOutlineStore.publish(current, token, cuts);
         plan = candidate;
     }
 
@@ -56,19 +55,8 @@ final class BridgePreview {
             || s.startsWith("minecraft:cave_air") || s.startsWith("minecraft:void_air");
     }
 
-    private static BlockPos parseKey(String key) {
-        if (key == null) return null;
-        String[] p = key.split(",");
-        if (p.length != 3) return null;
-        try {
-            return new BlockPos(Integer.parseInt(p[0]), Integer.parseInt(p[1]), Integer.parseInt(p[2]));
-        } catch (NumberFormatException e) {
-            return null;
-        }
-    }
-
     BridgePlacementPlan require(BridgePlacementPlan.Key current) {
-        if (plan == null || !plan.isUsableFor(current, token)) {
+        if (plan == null || !plan.isUsableForPreview(current, token)) {
             clear();
             throw new IllegalArgumentException("expired");
         }

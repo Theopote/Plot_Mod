@@ -62,6 +62,7 @@
   "plugin.bridge.approach_excav_conflict_cols": "列",
   "plugin.bridge.approach_excav_analysis_only": "只读挖方估算——正式计划挖方数见预览统计。",
   "plugin.bridge.approach_excav_formal_hint": "正式挖方仅为预览——施工仍拒绝开挖。",
+  "plugin.bridge.approach_excav_preview_only": "含挖方的方案目前仅支持预览。",
   "plugin.bridge.approach_excav_legend": "平面色：安全挖方 / 超深 / 不安全 / 结构冲突（方块数与冲突列分开统计）",
   "plugin.bridge.excavation_build_not_available": "本阶段尚未开放挖方施工，仅支持预览。",
   "plugin.bridge.APPROACH_CUT": "引道挖方（空气）",

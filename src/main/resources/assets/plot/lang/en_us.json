@@ -63,6 +63,7 @@
   "plugin.bridge.approach_excav_legend": "Plan colors: safe / over-depth / unsafe / structure conflict (blocks ≠ conflict columns).",
   "plugin.bridge.approach_excav_analysis_only": "Read-only excav estimates — formal plan cut counts shown under Preview.",
   "plugin.bridge.approach_excav_formal_hint": "Formal excav preview only — construct still refuses digs.",
+  "plugin.bridge.approach_excav_preview_only": "Plans with excavation currently support preview only.",
   "plugin.bridge.excavation_build_not_available": "Excavation construct is not available in this phase. Preview only.",
   "plugin.bridge.APPROACH_CUT": "Approach excav (AIR)",
   "plugin.bridge.excavation_depth": "Excavation deeper than 4 blocks",

@@ -148,20 +148,17 @@ final class ApproachChecks {
 
         Looking looking() { return ApproachChecks.looking(blocks); }
 
-        /** Seed natural ground / pave baselines only — never pre-place abutSupport (pre-build is AIR). */
+        /** Seed natural ground / pave / cut baselines — never pre-place abutSupport (pre-build is AIR). */
         void seedFromPlan(BridgePlacementPlan p) {
+            seedApproachBaselines(p, blocks);
+            // Ensure column solids down to foundation for cut columns (LandSite height probe).
             var ap = p.terrain() == null ? null : p.terrain().approach();
             if (ap == null || ap.isEmpty()) return;
-            for (var e : ap.ground().entrySet()) {
-                Cell c = e.getKey();
-                String st = e.getValue().state() == null ? soil : e.getValue().state();
-                blocks.put(new BlockPos(c.x(), e.getValue().y(), c.z()), st);
-            }
-            for (var e : ap.paveBaselines().entrySet()) {
-                String[] parts = e.getKey().split(",");
-                blocks.put(new BlockPos(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]),
-                    Integer.parseInt(parts[2])),
-                    e.getValue().isEmpty() ? soil : e.getValue());
+            for (var col : ap.cutColumns()) {
+                for (int y = col.foundationY(); y <= col.groundY(); y++) {
+                    BlockPos pos = new BlockPos(col.cell().x(), y, col.cell().z());
+                    blocks.putIfAbsent(pos, soil);
+                }
             }
         }
     }
@@ -178,6 +175,29 @@ final class ApproachChecks {
             String[] parts = e.getKey().split(",");
             blocks.put(new BlockPos(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]),
                 Integer.parseInt(parts[2])), e.getValue().isEmpty() ? "minecraft:dirt" : e.getValue());
+        }
+        for (var e : ap.cutBaselines().entrySet()) {
+            String[] parts = e.getKey().split(",");
+            blocks.put(new BlockPos(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]),
+                Integer.parseInt(parts[2])), e.getValue().isEmpty() ? "minecraft:dirt" : e.getValue());
+        }
+        for (var col : ap.cutColumns()) {
+            if (col.surfaceBaseline() != null) {
+                blocks.put(new BlockPos(col.cell().x(), col.surfaceY(), col.cell().z()),
+                    col.surfaceBaseline().isEmpty() ? "minecraft:dirt" : col.surfaceBaseline());
+            }
+            if (col.foundationBaseline() != null) {
+                blocks.put(new BlockPos(col.cell().x(), col.foundationY(), col.cell().z()),
+                    col.foundationBaseline().isEmpty() ? "minecraft:dirt" : col.foundationBaseline());
+            }
+            for (var n : col.neighborBaselines()) {
+                BlockPos np = new BlockPos(n.x(), n.y(), n.z());
+                // Empty state means AIR at admit — never coerce to dirt.
+                if (n.state() == null || n.state().isEmpty())
+                    blocks.put(np, "minecraft:air");
+                else
+                    blocks.putIfAbsent(np, n.state());
+            }
         }
     }
 
@@ -2221,7 +2241,7 @@ final class ApproachChecks {
             || "pier_blocked".equals(r.issue()));
     }
 
-    /** H534: G=67 W=64 formal plan emits exactly 4 AIR writes per SAFE column clear set. */
+    /** H534: Each SAFE cut column has exact clear Y set [W,G] — golden G=67 W=64 → {64,65,66,67}. */
     static void h534_formalFourAir() {
         var site = new LandSite();
         site.height = c -> 67;
@@ -2229,39 +2249,36 @@ final class ApproachChecks {
         var d = withApproach(deck(40), approachExcavate(ApproachPlacement.START, 8, 64, true));
         var plan = make(d, site);
         var ap = plan.terrain().approach();
-        check(ap.cutBlocks() > 0);
-        check(ap.cutKeys().size() == ap.cutBlocks());
-        int airWrites = 0;
-        for (var w : plan.writes()) {
-            if (ap.isCut(w)) {
-                check("minecraft:air".equals(w.state()));
-                airWrites++;
-            }
+        check(!ap.cutColumns().isEmpty());
+        BridgeApproachPlanner.assertCutPlanConsistency(ap, plan.writes());
+        for (var col : ap.cutColumns()) {
+            check(col.clears().size() == 4);
+            var ys = new HashSet<Integer>();
+            for (var v : col.clears()) ys.add(v.y());
+            check(ys.equals(Set.of(64, 65, 66, 67)));
+            check(col.surfaceY() == 63);
+            check(col.foundationY() == 62);
+            check(col.surfaceBaseline() != null);
+            check(col.foundationBaseline() != null);
         }
-        check(airWrites == ap.cutKeys().size());
-        // Golden column clear Ys
-        boolean saw = false;
-        for (String k : ap.cutKeys()) {
-            String[] p = k.split(",");
-            int y = Integer.parseInt(p[1]);
-            if (y >= 64 && y <= 67) saw = true;
-            check(y != 63 && y != 62); // pave/foundation never cut
-        }
-        check(saw);
     }
 
-    /** H535: Y=W−1 pave or retain — not in cutKeys. */
+    /** H535: No-pave retain — S not in cutKeys; surfaceKeys empty for cut columns. */
     static void h535_paveNotInCuts() {
         var site = new LandSite();
         site.height = c -> 67;
         site.topSolid = c -> 67;
-        var d = withApproach(deck(40), approachExcavate(ApproachPlacement.START, 8, 64, true));
+        var retain = new ApproachSpec(ApproachPlacement.START, 8, ApproachWidthMode.INHERIT_DECK, null,
+            ApproachTargetMode.MANUAL, 64.0, null, null, false, true);
+        var d = withApproach(deck(40), retain);
         var plan = make(d, site);
         var ap = plan.terrain().approach();
-        for (var e : ap.walkY().entrySet()) {
-            int s = e.getValue() - 1;
-            String sk = BridgeApproachPlanner.Terrain.key(e.getKey().x(), s, e.getKey().z());
+        check(ap.cutBlocks() > 0);
+        for (var col : ap.cutColumns()) {
+            String sk = BridgeApproachPlanner.Terrain.key(col.cell().x(), col.surfaceY(), col.cell().z());
             check(!ap.cutKeys().contains(sk));
+            check(!ap.surfaceKeys().contains(sk));
+            check(ap.reusedKeys().contains(sk));
         }
     }
 
@@ -2273,12 +2290,11 @@ final class ApproachChecks {
         var d = withApproach(deck(40), approachExcavate(ApproachPlacement.START, 8, 64, true));
         var plan = make(d, site);
         var ap = plan.terrain().approach();
-        for (var e : ap.walkY().entrySet()) {
-            int f = e.getValue() - 2;
-            String fk = BridgeApproachPlanner.Terrain.key(e.getKey().x(), f, e.getKey().z());
+        for (var col : ap.cutColumns()) {
+            String fk = BridgeApproachPlanner.Terrain.key(col.cell().x(), col.foundationY(), col.cell().z());
             check(!ap.cutKeys().contains(fk));
             check(plan.writes().stream().noneMatch(w ->
-                w.x() == e.getKey().x() && w.y() == f && w.z() == e.getKey().z()));
+                w.x() == col.cell().x() && w.y() == col.foundationY() && w.z() == col.cell().z()));
         }
     }
 
@@ -2296,7 +2312,7 @@ final class ApproachChecks {
         }
     }
 
-    /** H538: Analysis SAFE then world change → formal assessCut refuses. */
+    /** H538: Analysis SAFE then world change → formal assessCut refuses with excavation_*. */
     static void h538_staleWorldRefuse() {
         var site = new LandSite();
         site.height = c -> 67;
@@ -2308,36 +2324,31 @@ final class ApproachChecks {
             make(d, site);
             check(false);
         } catch (RuntimeException e) {
-            check(e.getMessage() != null && (e.getMessage().startsWith("excavation_")
-                || "approach_cut".equals(e.getMessage()) || "approach".equals(e.getMessage())));
+            check("excavation_cavity".equals(e.getMessage()));
         }
     }
 
-    /** H539: Structure XYZ occupancy refuses cut overlap. */
+    /** H539: Structure XYZ occupancy refuses cut — no cutKeys on deck cells. */
     static void h539_structureOverlapRefuse() {
-        // Deck-owned columns are skipped for cut emission — verify no cutKeys on deck cells.
         var site = new LandSite();
         site.height = c -> 67;
         site.topSolid = c -> 67;
-        var d = withApproach(deckDiag(), approachExcavate(ApproachPlacement.START, 6, 64, true));
+        var d = withApproach(deck(40), approachExcavate(ApproachPlacement.START, 8, 64, true));
         var deck = BridgeApproachAnalysis.deckColumns(d);
-        try {
-            var plan = make(d, site);
-            var ap = plan.terrain().approach();
-            for (Cell c : deck) {
-                check(ap.cutKeys().stream().noneMatch(k -> k.startsWith(c.x() + ",") && k.endsWith("," + c.z())
-                    || k.matches(c.x() + ",\\d+," + c.z())));
+        var plan = make(d, site);
+        var ap = plan.terrain().approach();
+        check(ap.cutBlocks() > 0);
+        for (Cell c : deck) {
+            for (String k : ap.cutKeys()) {
+                String[] p = k.split(",");
+                check(!(Integer.parseInt(p[0]) == c.x() && Integer.parseInt(p[2]) == c.z()));
             }
-        } catch (RuntimeException e) {
-            // Deck/clearance geometry may refuse — also acceptable
-            check(e.getMessage() != null);
         }
     }
 
-    /** H540: Fill + cut + abut joint plan — unique XYZ. */
+    /** H540: Fill + cut mix — unique XYZ; both fill and cut present. */
     static void h540_jointUniqueXyz() {
         var site = new LandSite();
-        // Mix cut and fill columns on START.
         var foot = BridgeApproach.prepare(
             withApproach(deck(40), approachExcavate(ApproachPlacement.START, 8, 64, true)));
         var cutHalf = new HashSet<Cell>();
@@ -2353,10 +2364,12 @@ final class ApproachChecks {
             check(seen.add(k));
         }
         var ap = plan.terrain().approach();
-        check(ap.fillBlocks() > 0 || ap.cutBlocks() > 0);
+        check(ap.fillBlocks() > 0);
+        check(ap.cutBlocks() > 0);
+        BridgeApproachPlanner.assertCutPlanConsistency(ap, plan.writes());
     }
 
-    /** H541: AIR cuts count toward shared MAX_WRITES. */
+    /** H541: AIR cuts count toward shared MAX_WRITES; plan under budget. */
     static void h541_airInSharedBudget() {
         check(BridgeApproachPlanner.MAX_WRITES == SlabPlanner.MAX_WRITES);
         var site = new LandSite();
@@ -2366,46 +2379,209 @@ final class ApproachChecks {
         var plan = make(d, site);
         check(plan.writes().size() <= BridgeApproachPlanner.MAX_WRITES);
         check(plan.writes().size() >= plan.terrain().approach().cutBlocks());
+        check(plan.hasFormalCuts());
+        check(!plan.isEligibleForConstruction(plan.key(), JOB));
     }
 
-    /** H542: Ghost cut outlines ≡ formal cutKeys (via publish mapping). */
+    /** H542: BridgePreview.publish outlines == formal AIR cut writes only. */
     static void h542_ghostMatchesCutKeys() {
+        var site = new LandSite();
+        site.height = c -> 67;
+        site.topSolid = c -> 67;
+        var d = withApproach(deck(40), approachExcavate(ApproachPlacement.START, 8, 64, true));
+        var ghosts = com.plot.infrastructure.event.block.GhostBlockManager.createIsolatedForTest();
+        var preview = new BridgePreview(ghosts);
+        var token = preview.begin();
+        var plan = BridgePlanner.plan(d, key(d), token, site);
+        var bound = plan.terrain().bind(key(d));
+        preview.publish(plan, bound);
+        var ap = plan.terrain().approach();
+        check(preview.cutOutlines().size() == ap.cutKeys().size());
+        check(BridgeCutOutlineStore.ownedBy(bound, token));
+        for (BlockPos pos : preview.cutOutlines())
+            check(ap.isCut(pos.getX(), pos.getY(), pos.getZ()));
+        preview.clear();
+        check(preview.cutOutlines().isEmpty());
+    }
+
+    /** H543: Clear outlines on cancel / ownership mismatch. */
+    static void h543_clearOutlinesOnCancel() {
+        var site = new LandSite();
+        site.height = c -> 67;
+        site.topSolid = c -> 67;
+        var d = withApproach(deck(40), approachExcavate(ApproachPlacement.START, 8, 64, true));
+        var ghosts = com.plot.infrastructure.event.block.GhostBlockManager.createIsolatedForTest();
+        var preview = new BridgePreview(ghosts);
+        var token = preview.begin();
+        var plan = BridgePlanner.plan(d, key(d), token, site);
+        var bound = plan.terrain().bind(key(d));
+        preview.publish(plan, bound);
+        check(!BridgeCutOutlineStore.current().isEmpty());
+        BridgeCutOutlineStore.clearIfNot(bound, UUID.randomUUID());
+        check(BridgeCutOutlineStore.current().isEmpty());
+        preview.clear();
+        check(BridgeCutOutlineStore.current().isEmpty());
+    }
+
+    /** H544: Production start/startOwned refuse cuts; world write count stays zero. */
+    static void h544_buildRefuseDiagnostic() {
+        check("excavation_build_not_available".equals(
+            BridgeRuntime.diagnostic(new IllegalArgumentException("excavation_build_not_available"))));
+        var site = new WorldBackedApproachSite();
+        site.height = c -> 67;
+        site.topSolid = c -> 67;
+        var d = withApproach(deck(40), approachExcavate(ApproachPlacement.START, 8, 64, true));
+        var plan = make(d, site);
+        check(plan.hasFormalCuts());
+        check(!plan.isEligibleForConstruction(plan.key(), JOB));
+        site.seedFromPlan(plan);
+        int before = site.blocks.size();
+        var queue = new BlockPlacementScheduler();
+        AtomicInteger writes = new AtomicInteger();
+        queue.setBlockWriterForTest((pos, value) -> {
+            writes.incrementAndGet();
+            site.blocks.put(pos.toImmutable(), value);
+            return true;
+        });
+        var job = new BridgeBuild(queue, approachAccess(plan, site, site.blocks), plan.key(), "h544");
+        try {
+            job.start(plan, JOB, c -> {});
+            check(false);
+        } catch (IllegalArgumentException e) {
+            check("excavation_build_not_available".equals(e.getMessage()));
+        }
+        check(writes.get() == 0);
+        check(site.blocks.size() == before);
+        try {
+            job.startOwned(plan, JOB, ApplicationContext.getInstance().getCommandService());
+            check(false);
+        } catch (IllegalArgumentException e) {
+            check("excavation_build_not_available".equals(e.getMessage()));
+        }
+        check(writes.get() == 0);
+    }
+
+    /** H545: CUT ops enter waves; exact cover; top-down before pave. */
+    static void h545_cutWavesCoverAndOrder() {
         var site = new LandSite();
         site.height = c -> 67;
         site.topSolid = c -> 67;
         var d = withApproach(deck(40), approachExcavate(ApproachPlacement.START, 8, 64, true));
         var plan = make(d, site);
         var ap = plan.terrain().approach();
-        var outlines = new ArrayList<BlockPos>();
-        for (String k : ap.cutKeys()) {
-            String[] p = k.split(",");
-            outlines.add(new BlockPos(Integer.parseInt(p[0]), Integer.parseInt(p[1]), Integer.parseInt(p[2])));
+        var waves = BridgeSupports.waves(plan);
+        var covered = new HashSet<Integer>();
+        int cutWave = -1, surfaceWave = -1;
+        for (int wi = 0; wi < waves.size(); wi++) {
+            Integer prevY = null;
+            for (int i : waves.get(wi)) {
+                check(covered.add(i));
+                Write w = plan.writes().get(i);
+                if (ap.isCut(w)) {
+                    if (cutWave < 0) cutWave = wi;
+                    check(cutWave == wi);
+                    if (prevY != null) check(w.y() <= prevY);
+                    prevY = w.y();
+                }
+                if (ap.isSurface(w) && surfaceWave < 0) surfaceWave = wi;
+            }
         }
-        BridgeCutOutlineStore.set(outlines);
-        check(BridgeCutOutlineStore.current().size() == ap.cutKeys().size());
-        BridgeCutOutlineStore.clear();
-        check(BridgeCutOutlineStore.current().isEmpty());
+        check(covered.size() == plan.writes().size());
+        check(cutWave >= 0);
+        check(surfaceWave < 0 || cutWave < surfaceWave);
     }
 
-    /** H543: Clear outlines on cancel. */
-    static void h543_clearOutlinesOnCancel() {
-        BridgeCutOutlineStore.set(List.of(new BlockPos(1, 2, 3)));
-        check(!BridgeCutOutlineStore.current().isEmpty());
-        BridgeCutOutlineStore.clear();
-        check(BridgeCutOutlineStore.current().isEmpty());
-    }
-
-    /** H544: Diagnostic for excav construct refuse. */
-    static void h544_buildRefuseDiagnostic() {
-        check("excavation_build_not_available".equals(
-            BridgeRuntime.diagnostic(new IllegalArgumentException("excavation_build_not_available"))));
+    /** H546: Inconsistent AIR/cutKeys refuse at consistency assert. */
+    static void h546_inconsistentCutPlanRefuse() {
         var site = new LandSite();
         site.height = c -> 67;
         site.topSolid = c -> 67;
         var d = withApproach(deck(40), approachExcavate(ApproachPlacement.START, 8, 64, true));
         var plan = make(d, site);
-        check(!plan.terrain().approach().cutKeys().isEmpty());
-        // World write count remains zero — plan-only.
-        check(true);
+        var ap = plan.terrain().approach();
+        var badKeys = new LinkedHashSet<>(ap.cutKeys());
+        badKeys.add("0,99,0");
+        try {
+            BridgeApproachPlanner.assertCutPlanConsistency(plan.writes(), badKeys, ap.cutBaselines(),
+                ap.cutColumns());
+            check(false);
+        } catch (IllegalArgumentException e) {
+            check("cut_plan_inconsistent".equals(e.getMessage()));
+        }
+    }
+
+    /** H547: Test-only lifecycle — full cut+pave construct, POST intact, undo restores baselines. */
+    static void h547_cutLifecycleUndoRedo() {
+        CommandService history = ApplicationContext.getInstance().getCommandService();
+        history.clear();
+        var site = new WorldBackedApproachSite();
+        site.height = c -> 67;
+        site.topSolid = c -> 67;
+        var d = withApproach(deck(40), approachExcavate(ApproachPlacement.START, 8, 64, true));
+        var plan = make(d, site);
+        check(plan.hasFormalCuts());
+        site.seedFromPlan(plan);
+        BridgeApproachPlanner.approachVerify(plan.terrain().approach(), site,
+            BridgeApproachPlanner.ApproachPhase.PRE_BUILD, Set.of());
+        Map<BlockPos, String> originals = new HashMap<>(site.blocks);
+        var queue = new BlockPlacementScheduler();
+        queue.setBlockWriterForTest((pos, value) -> {
+            site.blocks.put(pos.toImmutable(), value);
+            return true;
+        });
+        var job = new BridgeBuild(queue, approachAccess(plan, site, site.blocks), plan.key(), "h547");
+        job.executeLifecycleForTest(plan, JOB, c -> {});
+        drain(job, queue);
+        check(job.result() != null && job.result().isFullSuccess());
+        var ap = plan.terrain().approach();
+        for (String ck : ap.cutKeys()) {
+            String[] p = ck.split(",");
+            check("minecraft:air".equals(site.blocks.getOrDefault(
+                new BlockPos(Integer.parseInt(p[0]), Integer.parseInt(p[1]), Integer.parseInt(p[2])),
+                "minecraft:air")));
+        }
+        check(BridgeApproachPlanner.approachStructureIntact(ap, site.looking()));
+        // Direct undo via applied/originals replay (no History ownership for executeLifecycleForTest)
+        job.undo();
+        drain(job, queue);
+        for (var e : ap.cutBaselines().entrySet()) {
+            String[] p = e.getKey().split(",");
+            BlockPos pos = new BlockPos(Integer.parseInt(p[0]), Integer.parseInt(p[1]), Integer.parseInt(p[2]));
+            check(e.getValue().equals(site.blocks.getOrDefault(pos, "minecraft:air"))
+                || originals.getOrDefault(pos, "minecraft:dirt").equals(site.blocks.get(pos)));
+        }
+        job.redo();
+        drain(job, queue);
+        for (String ck : ap.cutKeys()) {
+            String[] p = ck.split(",");
+            check("minecraft:air".equals(site.blocks.getOrDefault(
+                new BlockPos(Integer.parseInt(p[0]), Integer.parseInt(p[1]), Integer.parseInt(p[2])),
+                "minecraft:air")));
+        }
+    }
+
+    /** H548: Post-preview terrain change refuses safeToPlace / admit on cut column. */
+    static void h548_postPreviewTerrainChange() {
+        var site = new WorldBackedApproachSite();
+        site.height = c -> 67;
+        site.topSolid = c -> 67;
+        var d = withApproach(deck(40), approachExcavate(ApproachPlacement.START, 8, 64, true));
+        var plan = make(d, site);
+        site.seedFromPlan(plan);
+        var ap = plan.terrain().approach();
+        String ck = ap.cutKeys().iterator().next();
+        String[] p = ck.split(",");
+        BlockPos pos = new BlockPos(Integer.parseInt(p[0]), Integer.parseInt(p[1]), Integer.parseInt(p[2]));
+        site.blocks.put(pos, "minecraft:gold_block");
+        Cell c = new Cell(pos.getX(), pos.getZ());
+        check(!BridgeApproachPlanner.cutBaselinesMatch(ap, site, c)
+            || !BridgeApproachPlanner.approachSafe(ap, site, c, pos.getY(), site.looking()));
+        try {
+            BridgeApproachPlanner.approachVerify(ap, site,
+                BridgeApproachPlanner.ApproachPhase.PRE_BUILD, Set.of());
+            check(false);
+        } catch (RuntimeException e) {
+            check("terrain_changed".equals(e.getMessage()) || "chunk".equals(e.getMessage()));
+        }
     }
 }

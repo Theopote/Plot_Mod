@@ -2,27 +2,61 @@ package com.plot.plugin.bridge;
 
 import net.minecraft.util.math.BlockPos;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Formal excavation clear outlines for world preview (Phase 1.3A.3.2B.2).
- * Positions come only from PlacementPlan approach cutKeys — never from analysis cache.
+ * Formal excavation clear outlines for world preview (Phase 1.3A.3.2B.3A).
+ * Positions come only from formal AIR cut writes in PlacementPlan — never from analysis
+ * cache or orphaned cutKeys. Bound to plan key + preview token like Ghost ownership.
  */
 public final class BridgeCutOutlineStore {
-    private static final AtomicReference<List<BlockPos>> CURRENT =
-        new AtomicReference<>(List.of());
+    private record Session(BridgePlacementPlan.Key key, UUID token, List<BlockPos> positions) {
+        Session {
+            positions = positions == null || positions.isEmpty() ? List.of() : List.copyOf(positions);
+        }
+    }
+
+    private static final AtomicReference<Session> CURRENT = new AtomicReference<>(null);
 
     private BridgeCutOutlineStore() {}
 
+    /** Publish outlines owned by the active preview key/token. */
+    public static void publish(BridgePlacementPlan.Key key, UUID token, List<BlockPos> positions) {
+        if (key == null || token == null) {
+            clear();
+            return;
+        }
+        CURRENT.set(new Session(key, token, positions));
+    }
+
+    /** @deprecated use {@link #publish}; retained for tests that only need coordinates. */
+    @Deprecated
     public static void set(List<BlockPos> positions) {
-        CURRENT.set(positions == null || positions.isEmpty() ? List.of() : List.copyOf(positions));
+        CURRENT.set(new Session(
+            new BridgePlacementPlan.Key("test", UUID.randomUUID(), 1, "w", "d", "s", "p", "t", "m", "a", "pol"),
+            UUID.randomUUID(), positions));
     }
 
     public static void clear() {
-        CURRENT.set(List.of());
+        CURRENT.set(null);
     }
 
     public static List<BlockPos> current() {
-        return CURRENT.get();
+        Session s = CURRENT.get();
+        return s == null ? List.of() : s.positions();
+    }
+
+    public static boolean ownedBy(BridgePlacementPlan.Key key, UUID token) {
+        Session s = CURRENT.get();
+        return s != null && s.key().equals(key) && s.token().equals(token);
+    }
+
+    /** Clear when key/token no longer matches active preview ownership. */
+    public static void clearIfNot(BridgePlacementPlan.Key key, UUID token) {
+        Session s = CURRENT.get();
+        if (s == null) return;
+        if (key == null || token == null || !s.key().equals(key) || !s.token().equals(token))
+            clear();
     }
 }

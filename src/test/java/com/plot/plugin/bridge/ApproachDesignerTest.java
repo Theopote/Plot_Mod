@@ -99,4 +99,8 @@ final class ApproachDesignerTest {
     @Test void h542_ghostMatchesCutKeys() { ApproachChecks.h542_ghostMatchesCutKeys(); }
     @Test void h543_clearOutlinesOnCancel() { ApproachChecks.h543_clearOutlinesOnCancel(); }
     @Test void h544_buildRefuseDiagnostic() { ApproachChecks.h544_buildRefuseDiagnostic(); }
+    @Test void h545_cutWavesCoverAndOrder() { ApproachChecks.h545_cutWavesCoverAndOrder(); }
+    @Test void h546_inconsistentCutPlanRefuse() { ApproachChecks.h546_inconsistentCutPlanRefuse(); }
+    @Test void h547_cutLifecycleUndoRedo() { ApproachChecks.h547_cutLifecycleUndoRedo(); }
+    @Test void h548_postPreviewTerrainChange() { ApproachChecks.h548_postPreviewTerrainChange(); }
 }

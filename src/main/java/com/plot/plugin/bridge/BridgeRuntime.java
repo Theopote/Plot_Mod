@@ -337,10 +337,10 @@ final class BridgeRuntime {
             var snapshot = terrain();
             var key = snapshot == null ? base : snapshot.bind(base);
             var plan = preview.require(key);
-            // 3.2B.2 hard stop: formal cutKeys may exist for Ghost preview but must not construct.
-            var ap = plan.terrain() == null ? null : plan.terrain().approach();
-            if (ap != null && !ap.isEmpty() && !ap.cutKeys().isEmpty())
-                throw new IllegalArgumentException("excavation_build_not_available");
+            // Unified freeze: preview-usable cut plans are not construction-eligible.
+            if (!plan.isEligibleForConstruction(key, preview.token()))
+                throw new IllegalArgumentException(
+                    plan.hasFormalCuts() ? "excavation_build_not_available" : "expired");
             if (snapshot != null) snapshot.verify(site);
             // Reachability for every cell; overlay type only relaxes restorable for planned water.
             for (var write : plan.writes()) {

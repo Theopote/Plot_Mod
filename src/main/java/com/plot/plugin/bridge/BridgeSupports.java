@@ -630,7 +630,9 @@ final class BridgeSupports {
     }
 
     /**
-     * Dependency waves over the immutable plan index space: pier layers by height, then caps, then upper.
+     * Dependency waves over the immutable plan index space:
+     * abutments → approach CUT (top-down) → approach fill → approach surface → pier → caps → upper.
+     * Every write index appears in exactly one wave (hard invariant).
      */
     static List<List<Integer>> waves(BridgePlacementPlan plan) {
         Snapshot snap = plan.terrain();
@@ -641,6 +643,7 @@ final class BridgeSupports {
             return List.of(all);
         }
         var layers = new ArrayList<List<Integer>>();
+        var ap = snap.approach();
         int maxAbut = 0;
         for (Write w : writes) maxAbut = Math.max(maxAbut, snap.abutmentLayer(w));
         for (int h = 1; h <= maxAbut; h++) {
@@ -648,6 +651,14 @@ final class BridgeSupports {
             for (int i = 0; i < writes.size(); i++)
                 if (snap.abutmentLayer(writes.get(i)) == h) wave.add(i);
             if (!wave.isEmpty()) layers.add(wave);
+        }
+        // Formal CUT AIR — top-down (high Y first); before fill/surface.
+        if (ap != null && !ap.isEmpty()) {
+            var cuts = new ArrayList<Integer>();
+            for (int i = 0; i < writes.size(); i++)
+                if (ap.isCut(writes.get(i))) cuts.add(i);
+            cuts.sort((a, b) -> Integer.compare(writes.get(b).y(), writes.get(a).y()));
+            if (!cuts.isEmpty()) layers.add(cuts);
         }
         int maxApproach = 0;
         for (Write w : writes) maxApproach = Math.max(maxApproach, snap.approachFillLayer(w));
@@ -660,7 +671,6 @@ final class BridgeSupports {
         // Approach surfaces after fill, before pier/cap/upper — sharing the deck upper wave
         // makes stageReady require structureIntact (surfaces not yet placed) and abort.
         var approachSurfaces = new ArrayList<Integer>();
-        var ap = snap.approach();
         if (ap != null && !ap.isEmpty()) {
             for (int i = 0; i < writes.size(); i++)
                 if (ap.isSurface(writes.get(i))) approachSurfaces.add(i);
@@ -679,6 +689,7 @@ final class BridgeSupports {
         for (int i = 0; i < writes.size(); i++) {
             if (snap.abutmentLayer(writes.get(i)) > 0) continue;
             if (snap.approachFillLayer(writes.get(i)) > 0) continue;
+            if (ap != null && !ap.isEmpty() && ap.isCut(writes.get(i))) continue;
             if (ap != null && !ap.isEmpty() && ap.isSurface(writes.get(i))) continue;
             int rank = snap.rank(writes.get(i));
             if (rank == 1) caps.add(i);
@@ -686,6 +697,22 @@ final class BridgeSupports {
         }
         if (!caps.isEmpty()) layers.add(caps);
         if (!upper.isEmpty()) layers.add(upper);
+        assertWaveCover(writes.size(), layers);
         return List.copyOf(layers);
+    }
+
+    /** Every plan index appears exactly once — no silent dump wave. */
+    static void assertWaveCover(int writeCount, List<List<Integer>> layers) {
+        boolean[] seen = new boolean[writeCount];
+        int covered = 0;
+        for (List<Integer> wave : layers) {
+            for (int i : wave) {
+                if (i < 0 || i >= writeCount || seen[i])
+                    throw new IllegalStateException("wave_cover");
+                seen[i] = true;
+                covered++;
+            }
+        }
+        if (covered != writeCount) throw new IllegalStateException("wave_cover");
     }
 }

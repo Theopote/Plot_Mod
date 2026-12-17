@@ -37,11 +37,13 @@ final class BridgeBuild implements CommandService.AsyncReplay {
 
     void startOwned(BridgePlacementPlan plan, UUID token, CommandService history) {
         if (total != 0) throw new IllegalStateException("expired");
+        // Freeze before History reserve — refused cut plans must not occupy ownership.
+        assertConstructionEligible(plan, token);
         history.reservePlacement(this);
         owner = history;
         generation = history.generation();
         try {
-            start(plan, token, ignored -> {
+            startUnchecked(plan, token, ignored -> {
                 orphaned = !ownedHere() || !history.recordIndependent(this, generation);
                 if (orphaned) {
                     for (int i = 0; i < applied.size(); i++)
@@ -51,6 +53,31 @@ final class BridgeBuild implements CommandService.AsyncReplay {
         } catch (RuntimeException error) {
             history.releasePlacement(this);
             throw error;
+        }
+    }
+
+    /** Production start — refuses formal cut plans before any History/world work. */
+    void start(BridgePlacementPlan plan, UUID token, Consumer<Command> history) {
+        assertConstructionEligible(plan, token);
+        startUnchecked(plan, token, history);
+    }
+
+    /**
+     * Test-only lifecycle entry: runs waves including formal CUT AIR under an isolated Access.
+     * Does not exist on user UI paths; production freeze remains via {@link #start}/{@link #startOwned}.
+     */
+    void executeLifecycleForTest(BridgePlacementPlan plan, UUID token, Consumer<Command> history) {
+        if (!plan.isUsableForPreview(key, token) || total != 0) throw new IllegalStateException("expired");
+        BridgeApproachPlanner.assertCutPlanConsistency(
+            plan.terrain() == null ? null : plan.terrain().approach(), plan.writes());
+        startUnchecked(plan, token, history);
+    }
+
+    private void assertConstructionEligible(BridgePlacementPlan plan, UUID token) {
+        if (!plan.isEligibleForConstruction(key, token)) {
+            if (plan.hasFormalCuts())
+                throw new IllegalArgumentException("excavation_build_not_available");
+            throw new IllegalStateException("expired");
         }
     }
 
@@ -121,8 +148,8 @@ final class BridgeBuild implements CommandService.AsyncReplay {
         stop = false;
     }
 
-    void start(BridgePlacementPlan plan, UUID token, Consumer<Command> history) {
-        if (!plan.isUsableFor(key, token) || total != 0) throw new IllegalStateException("expired");
+    private void startUnchecked(BridgePlacementPlan plan, UUID token, Consumer<Command> history) {
+        if (!plan.isUsableForPreview(key, token) || total != 0) throw new IllegalStateException("expired");
         planHash = plan.writeHash();
         List<BlockWrite> full = writes(plan);
         if (journal != null) journal.check(key, full);
@@ -405,6 +432,12 @@ final class BridgeBuild implements CommandService.AsyncReplay {
         for (List<Integer> wave : ordered) {
             var part = new ArrayList<Integer>();
             for (int pi : wave) if (need.contains(pi)) part.add(pi);
+            // Cut AIR undos restore low Y before high Y; leave non-cut wave order unchanged.
+            if (undo && part.stream().anyMatch(pi -> {
+                String id = full.get(pi).blockId();
+                return id != null && (id.equals("minecraft:air") || id.equals("air")
+                    || id.startsWith("minecraft:cave_air") || id.startsWith("minecraft:void_air"));
+            })) Collections.reverse(part);
             if (!part.isEmpty()) filtered.add(part);
         }
         // Any remaining plan indices not covered by waves (shouldn't happen) — append.

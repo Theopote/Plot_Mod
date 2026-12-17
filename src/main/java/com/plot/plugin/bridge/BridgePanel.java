@@ -1186,7 +1186,7 @@ public final class BridgePanel {
                 if (ap.cutBlocks() > 0) {
                     ImGui.textWrapped(tr("APPROACH_CUT") + " " + ap.cutBlocks()
                         + "   " + tr("approach_excav_formal_hint"));
-                    ImGui.textWrapped(tr("approach_excav_legend"));
+                    ImGui.textWrapped(tr("approach_excav_preview_only"));
                 } else {
                     ImGui.textWrapped(tr("approach_no_cut"));
                 }
@@ -1194,7 +1194,14 @@ public final class BridgePanel {
         }
         ImGui.textWrapped(tr("deck_group") + " " + (upper - runtime.girderCount())
             + "   " + tr("MAIN_GIRDER") + " " + runtime.girderCount());
-        if (runtime.confirming()) {
+        boolean cutFrozen = terrain != null && terrain.approach() != null
+            && !terrain.approach().isEmpty() && terrain.approach().cutBlocks() > 0;
+        if (cutFrozen) {
+            ImGui.beginDisabled();
+            ImGui.button(tr("construct"));
+            ImGui.endDisabled();
+            ImGui.textWrapped(tr("approach_excav_preview_only"));
+        } else if (runtime.confirming()) {
             ImGui.textWrapped(tr("warning"));
             if (ImGui.button(tr("construct"))) runtime.build(selected);
             ImGui.sameLine();

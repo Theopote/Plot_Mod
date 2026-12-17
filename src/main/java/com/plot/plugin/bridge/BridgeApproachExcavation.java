@@ -30,13 +30,24 @@ final class BridgeApproachExcavation {
      *
      * @param surfaceBaseline   pave cell W−1 original state
      * @param foundationBaseline support cell W−2 original state (null if world bottom)
+     * @param neighborBaselines adjacency samples used at admission (fluid/gravity risk)
      */
     record ColumnEvidence(Cell cell, int groundY, int walkY, int surfaceY, int foundationY, int cutDepth,
                           List<ClearVoxel> clears,
                           String surfaceBaseline, String foundationBaseline,
+                          List<ClearVoxel> neighborBaselines,
                           Verdict verdict, String reason) {
         ColumnEvidence {
             clears = List.copyOf(clears);
+            neighborBaselines = neighborBaselines == null ? List.of() : List.copyOf(neighborBaselines);
+        }
+
+        /** Failure / conflict path without neighbor snapshots. */
+        ColumnEvidence(Cell cell, int groundY, int walkY, int surfaceY, int foundationY, int cutDepth,
+                       List<ClearVoxel> clears, String surfaceBaseline, String foundationBaseline,
+                       Verdict verdict, String reason) {
+            this(cell, groundY, walkY, surfaceY, foundationY, cutDepth, clears,
+                surfaceBaseline, foundationBaseline, List.of(), verdict, reason);
         }
 
         List<String> clearKeys() {
@@ -157,14 +168,15 @@ final class BridgeApproachExcavation {
                 clears.voxels(), surface.state(), foundation.state(),
                 Verdict.UNSAFE, "excavation_foundation");
 
-        String neighborReason = neighborRisk(c, groundY, ys, site, budget);
-        if (neighborReason != null)
+        NeighborScan neighbors = scanNeighbors(c, groundY, ys, site, budget);
+        if (neighbors.reason() != null)
             return new ColumnEvidence(c, groundY, walkY, surfaceY, foundationY, depth,
-                clears.voxels(), surface.state(), foundation.state(),
-                Verdict.UNSAFE, neighborReason);
+                clears.voxels(), surface.state(), foundation.state(), neighbors.baselines(),
+                Verdict.UNSAFE, neighbors.reason());
 
         return new ColumnEvidence(c, groundY, walkY, surfaceY, foundationY, depth,
-            clears.voxels(), surface.state(), foundation.state(), Verdict.SAFE, null);
+            clears.voxels(), surface.state(), foundation.state(), neighbors.baselines(),
+            Verdict.SAFE, null);
     }
 
     private record Snap(List<ClearVoxel> voxels, String failReason) {}
@@ -214,37 +226,46 @@ final class BridgeApproachExcavation {
      * Neighbor / edge gravity-fluid risk. Returns reason code or null if clear.
      */
     static String neighborRisk(Cell c, int groundY, List<Integer> ys, Land site, ProbeBudget budget) {
+        return scanNeighbors(c, groundY, ys, site, budget).reason();
+    }
+
+    private record NeighborScan(String reason, List<ClearVoxel> baselines) {}
+
+    /** Probe adjacency used at admit; snapshots baselines for formal plan reuse. */
+    private static NeighborScan scanNeighbors(Cell c, int groundY, List<Integer> ys, Land site,
+                                              ProbeBudget budget) {
+        var baselines = new ArrayList<ClearVoxel>();
         int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
         for (int y : ys) {
             for (int[] d : dirs) {
                 Cell n = new Cell(c.x() + d[0], c.z() + d[1]);
-                String reason = probeNeighborHazard(n, y, site, budget);
-                if (reason != null) return reason;
+                String reason = probeNeighborHazard(n, y, site, budget, baselines);
+                if (reason != null) return new NeighborScan(reason, baselines);
             }
         }
-        // Above clear stack (G+1) — gravity / fluid that would enter the cut.
-        String above = probeNeighborHazard(c, groundY + 1, site, budget);
-        if (above != null) return above;
+        String above = probeNeighborHazard(c, groundY + 1, site, budget, baselines);
+        if (above != null) return new NeighborScan(above, baselines);
 
-        // Adjacent columns at G+1 / top of clear — skip duplicate when topClear == G.
         int topClear = ys.isEmpty() ? groundY : ys.get(ys.size() - 1);
         boolean sameAbove = topClear == groundY;
         for (int[] d : dirs) {
             Cell n = new Cell(c.x() + d[0], c.z() + d[1]);
-            String edge = probeNeighborHazard(n, groundY + 1, site, budget);
-            if (edge != null) return edge;
+            String edge = probeNeighborHazard(n, groundY + 1, site, budget, baselines);
+            if (edge != null) return new NeighborScan(edge, baselines);
             if (!sameAbove) {
-                edge = probeNeighborHazard(n, topClear + 1, site, budget);
-                if (edge != null) return edge;
+                edge = probeNeighborHazard(n, topClear + 1, site, budget, baselines);
+                if (edge != null) return new NeighborScan(edge, baselines);
             }
         }
-        return null;
+        return new NeighborScan(null, baselines);
     }
 
-    private static String probeNeighborHazard(Cell n, int y, Land site, ProbeBudget budget) {
+    private static String probeNeighborHazard(Cell n, int y, Land site, ProbeBudget budget,
+                                              List<ClearVoxel> baselines) {
         if (budget != null) budget.read(n);
         Sample s = site.probe(n, y);
         if (s.kind() == Kind.UNAVAILABLE) return "chunk";
+        baselines.add(new ClearVoxel(n.x(), y, n.z(), s.state() == null ? "" : s.state()));
         return neighborHazardReason(site, n, y, s);
     }
 
