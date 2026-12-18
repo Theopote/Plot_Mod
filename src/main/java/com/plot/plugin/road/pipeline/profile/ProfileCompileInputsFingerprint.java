@@ -67,12 +67,73 @@ public record ProfileCompileInputsFingerprint(
             terrainRevision,
             worldBoundsHash(elevationBounds),
             effective.algorithmVersion(),
-            Objects.hash(
-                road.getEffectiveProfileSource(),
-                road.getEditedGeometrySignature(),
-                effective.minEffectiveRunBlocks(),
-                effective.maxReversalSpanBlocks(),
-                effective.algorithmVersion()));
+            computeOptionsAndOverridesHash(network, road, flatIntent, config, effective));
+    }
+
+    /**
+     * D2-03: Covers all non-geometry compilation inputs so preview cache never goes silently stale:
+     * - profileSource, editedGeometrySignature, compile options
+     * - flatIntent.intersectionOverrides (key-sorted)
+     * - road width, terrainStyle, bridgeThreshold, tunnelStyle
+     * - network elevationMode & uniformElevationY
+     * - config bridgeThreshold, tunnelStyle
+     * - per-segment slopeOverrides
+     * - per-node manualElevation, origin, gradeSeparated, elevatedRoadId, crossingClearance
+     */
+    private static int computeOptionsAndOverridesHash(
+            RoadNetwork network,
+            Road road,
+            FlatVerticalIntent flatIntent,
+            RoadSystemConfig config,
+            ProfileCompileOptions effective) {
+        int hash = Objects.hash(
+            road.getEffectiveProfileSource(),
+            road.getEditedGeometrySignature(),
+            road.getWidth(),
+            road.getStoredTerrainStyle(),
+            road.getBridgeThreshold(),
+            com.plot.plugin.road.tunnel.TunnelStyle.resolve(road, config).clearHeight(),
+            network != null ? network.getElevationMode() : null,
+            network != null ? network.getUniformElevationY() : null,
+            config != null ? config.getBridgeThreshold() : null,
+            config != null && config.getTunnelStyle() != null ? config.getTunnelStyle().getClearHeight() : null,
+            effective.minEffectiveRunBlocks(),
+            effective.maxReversalSpanBlocks(),
+            effective.algorithmVersion());
+        if (flatIntent != null && flatIntent.hasIntersectionOverrides()) {
+            var overrides = flatIntent.getIntersectionOverrides();
+            List<String> keys = new ArrayList<>(overrides.keySet());
+            keys.sort(String::compareTo);
+            for (String key : keys) {
+                hash = 31 * hash + Objects.hash(key, overrides.get(key));
+            }
+        }
+        if (network != null && RoadStationing.isStationable(network, road)) {
+            for (OrientedRoadSegment segment : RoadStationing.orientedSegments(network, road)) {
+                RoadEdge edge = network.getEdge(segment.edgeId());
+                if (edge != null && edge.getSlopeOverrides() != null) {
+                    for (var ov : edge.getSlopeOverrides()) {
+                        hash = 31 * hash + Objects.hash(ov.startDistance, ov.endDistance, ov.maxSlope);
+                    }
+                }
+                hash = 31 * hash + nodeProfileStateHash(network.getNode(segment.entryNodeId()));
+                hash = 31 * hash + nodeProfileStateHash(network.getNode(segment.exitNodeId()));
+            }
+        }
+        return hash;
+    }
+
+    private static int nodeProfileStateHash(RoadNode node) {
+        if (node == null) {
+            return 0;
+        }
+        return Objects.hash(
+            node.getId(),
+            node.getManualElevation(),
+            node.getManualElevationOrigin(),
+            node.isGradeSeparated(),
+            node.getElevatedRoadId(),
+            node.getCrossingClearance());
     }
 
     /**

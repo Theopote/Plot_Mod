@@ -148,11 +148,19 @@ public final class RoadVoxelProfileCompiler {
         BuildHeightProfile buildProfile = BuildHeightProfile.fromSamples(samples);
         List<Double> buildElevations = summarizeBuildElevations(base, samples);
         RoadProfileChartData overlay = base.withBuildProfile(buildElevations, samples);
+        // D2-02: Enforce water clearance feasibility for AUTO-designed roads (keeping EDITED
+        // sub-bed tunnels / custom profiles unblocked) and report explicit water reason.
+        boolean enforceWater = road.getEffectiveProfileSource()
+            != com.plot.plugin.road.vertical.ProfileSource.EDITED;
+        boolean waterOk = !enforceWater || base.waterConstraintFeasible();
         boolean feasible = base.manualEndpointConstraintFeasible()
+            && waterOk
             && lockViolations == 0;
         String failure = null;
         if (!base.manualEndpointConstraintFeasible()) {
             failure = "endpoint constraints infeasible";
+        } else if (!waterOk) {
+            failure = "water clearance constraint violated";
         } else if (lockViolations > 0) {
             failure = "hard elevation locks violated after smoothing";
         }

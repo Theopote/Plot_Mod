@@ -39,6 +39,8 @@ public final class RoadProfileQualityAnalyzer {
                 Math.abs(sample.designElevation() - sample.buildY()));
         }
 
+        int totalTerrainSamples = 0;
+        int loadedTerrainSamples = 0;
         for (int i = 0; i < samples.size() - 1; i++) {
             BuildHeightSample current = samples.get(i);
             BuildHeightSample next = samples.get(i + 1);
@@ -46,7 +48,11 @@ public final class RoadProfileQualityAnalyzer {
             if (span <= EPSILON) {
                 continue;
             }
+            totalTerrainSamples++;
             EarthworkDelta earthwork = earthworkDelta(chart, current, span);
+            if (earthwork.loaded) {
+                loadedTerrainSamples++;
+            }
             cut += earthwork.cut;
             fill += earthwork.fill;
         }
@@ -61,7 +67,8 @@ public final class RoadProfileQualityAnalyzer {
                 maxDeviation,
                 stepAnalysis.abnormalStepCount(),
                 cumulativeGradeError(samples)),
-            new RoadProfileQualityMetrics.TerrainMetrics(cut, fill));
+            new RoadProfileQualityMetrics.TerrainMetrics(
+                cut, fill, loadedTerrainSamples, totalTerrainSamples));
     }
 
     private static RoadProfileQualityMetrics analyzeSegmentFallback(
@@ -77,6 +84,8 @@ public final class RoadProfileQualityAnalyzer {
         int steps = 0;
         double maxDeviation = 0.0;
 
+        int totalTerrainSamples = 0;
+        int loadedTerrainSamples = 0;
         for (int i = 1; i < stations.size(); i++) {
             double span = stations.get(i) - stations.get(i - 1);
             if (span <= EPSILON) {
@@ -93,9 +102,11 @@ public final class RoadProfileQualityAnalyzer {
             }
             maxDeviation = Math.max(maxDeviation, Math.abs(designElevations.get(i) - build.get(i)));
 
+            totalTerrainSamples++;
             double mid = stations.get(i - 1) + span * 0.5;
             double ground = chart.groundElevationAt(mid);
             if (!Double.isFinite(ground)) continue;
+            loadedTerrainSamples++;
             int groundY = (int) Math.round(ground);
             int diff = prevBuildY - groundY;
             if (diff > 1) {
@@ -128,7 +139,8 @@ public final class RoadProfileQualityAnalyzer {
                 maxDeviation,
                 abnormalSteps,
                 Math.abs(totalBuildDelta - totalDesignDelta)),
-            new RoadProfileQualityMetrics.TerrainMetrics(cut, fill));
+            new RoadProfileQualityMetrics.TerrainMetrics(
+                cut, fill, loadedTerrainSamples, totalTerrainSamples));
     }
 
     private static RoadProfileQualityMetrics.DesignMetrics analyzeDesign(RoadProfileChartData chart) {
@@ -142,20 +154,27 @@ public final class RoadProfileQualityAnalyzer {
         List<Double> runLengths = new ArrayList<>();
         double maxGrade = 0.0;
 
+        boolean hasNonFinite = false;
         for (int i = 1; i < stations.size(); i++) {
             double span = stations.get(i) - stations.get(i - 1);
             if (span <= EPSILON) {
                 continue;
             }
-            double signedGrade = (elevations.get(i) - elevations.get(i - 1)) / span * 100.0;
+            double y0 = elevations.get(i - 1);
+            double y1 = elevations.get(i);
+            if (!Double.isFinite(y0) || !Double.isFinite(y1)) {
+                hasNonFinite = true;
+                continue;
+            }
+            double signedGrade = (y1 - y0) / span * 100.0;
             signedGrades.add(signedGrade);
             runLengths.add(span);
             maxGrade = Math.max(maxGrade, Math.abs(signedGrade));
         }
 
         return new RoadProfileQualityMetrics.DesignMetrics(
-            maxGrade,
-            maxAdjacentGradeChange(signedGrades),
+            hasNonFinite ? Double.NaN : maxGrade,
+            hasNonFinite ? Double.NaN : maxAdjacentGradeChange(signedGrades),
             longestSameGradeRun(signedGrades, runLengths));
     }
 
@@ -215,19 +234,19 @@ public final class RoadProfileQualityAnalyzer {
             double span) {
         double mid = sample.station() + span * 0.5;
         double ground = chart.groundElevationAt(mid);
-        if (!Double.isFinite(ground)) return new EarthworkDelta(0.0, 0.0);
+        if (!Double.isFinite(ground)) return new EarthworkDelta(0.0, 0.0, false);
         int groundY = (int) Math.round(ground);
         int diff = sample.buildY() - groundY;
         if (diff > 1) {
-            return new EarthworkDelta(0.0, (diff - 1) * span);
+            return new EarthworkDelta(0.0, (diff - 1) * span, true);
         }
         if (diff < -1) {
-            return new EarthworkDelta((-diff - 1) * span, 0.0);
+            return new EarthworkDelta((-diff - 1) * span, 0.0, true);
         }
-        return new EarthworkDelta(0.0, 0.0);
+        return new EarthworkDelta(0.0, 0.0, true);
     }
 
-    private record EarthworkDelta(double cut, double fill) { }
+    private record EarthworkDelta(double cut, double fill, boolean loaded) { }
 
     private static double maxAdjacentGradeChange(List<Double> signedGrades) {
         if (signedGrades.size() < 2) {

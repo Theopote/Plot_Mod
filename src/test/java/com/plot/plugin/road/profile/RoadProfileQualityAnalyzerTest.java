@@ -116,6 +116,32 @@ class RoadProfileQualityAnalyzerTest {
         assertEquals(3, RoadProfileQualityAnalyzer.longestFlatRun(samples));
     }
 
+    @Test
+    void reportsUnloadedTerrainCoverageAndNonFiniteDesignGrade() {
+        List<BuildHeightSample> samples = List.of(
+            new BuildHeightSample(0.0, 64.0, 64),
+            new BuildHeightSample(10.0, 66.0, 66),
+            new BuildHeightSample(20.0, 66.0, 66));
+        RoadProfileChartData partialUnloaded = new RoadProfileChartData(
+            "unloaded",
+            20.0,
+            List.of(0.0, 10.0, 20.0),
+            List.of(64.0, Double.NaN, Double.NaN),
+            List.of(64.0, Double.NaN, 66.0),
+            List.of(64.0, 66.0, 66.0),
+            samples,
+            List.of(64.0, Double.NaN, Double.NaN),
+            List.of(),
+            List.of(),
+            true);
+
+        RoadProfileQualityMetrics metrics = RoadProfileQualityAnalyzer.analyze(partialUnloaded);
+        assertTrue(metrics.terrain().hasUnloadedTerrain());
+        assertTrue(metrics.terrain().terrainCoverageRatio() < 1.0);
+        assertTrue(metrics.design().hasInvalidData());
+        assertTrue(metrics.design().exceedsMaxGrade(8.0), "NaN design grade must not report within limit");
+    }
+
     private static List<Double> ground(double elevation, double length) {
         return List.of(elevation, elevation);
     }

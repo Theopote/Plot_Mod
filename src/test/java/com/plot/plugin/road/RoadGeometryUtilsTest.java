@@ -248,6 +248,33 @@ class RoadGeometryUtilsTest {
     }
 
     @Test
+    void collectWorldCellPlanPointsRejectsInvalidProjectionInsteadOfFallback() {
+        List<Vec2d> square = List.of(
+            new Vec2d(0, 0),
+            new Vec2d(4, 0),
+            new Vec2d(4, 4),
+            new Vec2d(0, 4)
+        );
+        com.plot.api.world.ICoordinateService invalidCoord = new com.plot.api.world.ICoordinateService() {
+            @Override
+            public com.plot.api.world.WorldProjectionSnapshot captureProjection() {
+                return null;
+            }
+            @Override
+            public Vec2d canvasToWorld(Vec2d canvasPos) { return null; }
+            @Override
+            public Vec2d worldToCanvas(Vec2d worldPos) { return null; }
+            @Override
+            public double getBlockSize() { return 1.0; }
+            @Override
+            public boolean isAvailable() { return false; }
+        };
+        org.junit.jupiter.api.Assertions.assertThrows(
+            IllegalArgumentException.class,
+            () -> RoadGeometryUtils.collectWorldCellPlanPoints(square, invalidCoord));
+    }
+
+    @Test
     void pointAlongPolylineFromRespectsMaxDistance() {
         List<Vec2d> path = List.of(
             new Vec2d(0, 0),

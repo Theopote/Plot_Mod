@@ -27,11 +27,17 @@ public record RoadProfileQualityMetrics(
         }
 
         public boolean exceedsMaxGrade(double limitPercent) {
-            return limitPercent > 0.0 && maxGradePercent > limitPercent + 1e-6;
+            return limitPercent > 0.0
+                && (!Double.isFinite(maxGradePercent) || maxGradePercent > limitPercent + 1e-6);
         }
 
         public boolean exceedsMaxGradeChange(double limitPercent) {
-            return limitPercent > 0.0 && maxGradeChangePercent > limitPercent + 1e-6;
+            return limitPercent > 0.0
+                && (!Double.isFinite(maxGradeChangePercent) || maxGradeChangePercent > limitPercent + 1e-6);
+        }
+
+        public boolean hasInvalidData() {
+            return !Double.isFinite(maxGradePercent) || !Double.isFinite(maxGradeChangePercent);
         }
     }
 
@@ -58,9 +64,17 @@ public record RoadProfileQualityMetrics(
         }
     }
 
-    public record TerrainMetrics(double cutBlockColumns, double fillBlockColumns) {
+    public record TerrainMetrics(
+            double cutBlockColumns,
+            double fillBlockColumns,
+            int loadedSampleCount,
+            int totalSampleCount) {
 
-        private static final TerrainMetrics EMPTY = new TerrainMetrics(0.0, 0.0);
+        public TerrainMetrics(double cutBlockColumns, double fillBlockColumns) {
+            this(cutBlockColumns, fillBlockColumns, 0, 0);
+        }
+
+        private static final TerrainMetrics EMPTY = new TerrainMetrics(0.0, 0.0, 0, 0);
 
         public static TerrainMetrics empty() {
             return EMPTY;
@@ -73,6 +87,15 @@ public record RoadProfileQualityMetrics(
         /** 填方减挖方；正数表示净填。 */
         public double balanceBlockColumns() {
             return fillBlockColumns - cutBlockColumns;
+        }
+
+        /** V-07: 已加载地形样本覆盖率 [0, 1]；无样本时返回 1.0。 */
+        public double terrainCoverageRatio() {
+            return totalSampleCount > 0 ? (double) loadedSampleCount / totalSampleCount : 1.0;
+        }
+
+        public boolean hasUnloadedTerrain() {
+            return totalSampleCount > 0 && loadedSampleCount < totalSampleCount;
         }
     }
 

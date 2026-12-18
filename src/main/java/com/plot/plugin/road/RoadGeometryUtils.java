@@ -780,9 +780,12 @@ public final class RoadGeometryUtils {
         if (canvasPolygon == null || canvasPolygon.size() < 3) {
             return List.of();
         }
-        WorldProjectionSnapshot snapshot = transformer != null ? transformer.captureProjection() : null;
-        if (snapshot == null || !snapshot.isValid()) {
+        if (transformer == null) {
             return collectIntegerCanvasCells(canvasPolygon);
+        }
+        WorldProjectionSnapshot snapshot = transformer.captureProjection();
+        if (snapshot == null || !snapshot.isValid()) {
+            throw new CellScanException("World projection snapshot unavailable or invalid", null);
         }
         try {
             List<Vec2d> worldPolygon = new ArrayList<>(canvasPolygon.size());
@@ -802,7 +805,7 @@ public final class RoadGeometryUtils {
                 maxZ = Math.max(maxZ, world.y);
             }
             if (worldPolygon.size() < 3) {
-                return collectIntegerCanvasCells(canvasPolygon);
+                throw new CellScanException("Projected world polygon has fewer than 3 vertices", null);
             }
             int minWx = (int) Math.floor(minX);
             int maxWx = (int) Math.ceil(maxX);
