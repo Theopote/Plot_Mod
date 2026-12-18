@@ -21,11 +21,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class RoadNetworkMutationTransactionTest {
 
     private RoadNetworkManager manager;
+    private RoadProjectStatus status;
     private final AtomicInteger changeNotifications = new AtomicInteger();
 
     @BeforeEach
     void setUp() {
-        manager = new RoadNetworkManager(new RoadSystemConfig("test"), new RoadProjectStatus());
+        status = new RoadProjectStatus();
+        manager = new RoadNetworkManager(new RoadSystemConfig("test"), status);
         manager.setOnNetworkChanged(kind -> changeNotifications.incrementAndGet());
     }
 
@@ -299,5 +301,58 @@ class RoadNetworkMutationTransactionTest {
         assertTrue(manager.getNetwork().getRoad("draft") != null);
         manager.cancelPendingNetworkEdit();
         assertTrue(manager.getNetwork().getRoad("draft") == null);
+    }
+
+    @Test
+    void nestedUserActionsRejectWithWarningAndPreservePendingEdit() {
+        RoadNetwork network = manager.getNetwork();
+        Road road = network.createRoad("main");
+        RoadNode a = network.createNode(new Vec2d(0, 0));
+        RoadNode b = network.createNode(new Vec2d(10, 0));
+        var edge = network.createEdge(
+            a.getId(), b.getId(), List.of(new Vec2d(0, 0), new Vec2d(10, 0)), road.getId());
+
+        manager.beginNetworkEdit();
+        road.setName("editing-in-progress");
+
+        manager.undo();
+        assertTrue(status.get().contains("已拒绝嵌套操作"));
+        assertTrue(manager.hasPendingNetworkEdit());
+
+        manager.redo();
+        assertTrue(status.get().contains("已拒绝嵌套操作"));
+        assertTrue(manager.hasPendingNetworkEdit());
+
+        manager.pushHistory();
+        assertTrue(status.get().contains("已拒绝嵌套操作"));
+        assertTrue(manager.hasPendingNetworkEdit());
+
+        CenterlineEditResult split = manager.splitEdgeAtLocalDistance(edge.getId(), 5.0);
+        assertFalse(split.isSuccess());
+        assertEquals(CenterlineEditStatus.EDIT_IN_PROGRESS, split.status());
+        assertTrue(manager.hasPendingNetworkEdit());
+
+        CenterlineEditResult merge = manager.mergeSegmentsAtNode(b.getId());
+        assertFalse(merge.isSuccess());
+        assertEquals(CenterlineEditStatus.EDIT_IN_PROGRESS, merge.status());
+        assertTrue(manager.hasPendingNetworkEdit());
+
+        // Pending edit remains intact and can still be committed cleanly.
+        manager.finishNetworkEdit();
+        assertFalse(manager.hasPendingNetworkEdit());
+        assertEquals("editing-in-progress", manager.getNetwork().getRoad(road.getId()).getName());
+    }
+
+    @Test
+    void commitWithoutStagedEditPreservesRedoStack() {
+        RoadNetwork network = manager.getNetwork();
+        Road road = network.createRoad("main");
+        manager.mutateNetwork(() -> network.getRoad(road.getId()).setName("v1"));
+        manager.undo();
+        assertTrue(manager.canRedo());
+
+        // Committing when no staged snapshot exists must not wipe redo stack (M-18).
+        manager.commitNetworkChange();
+        assertTrue(manager.canRedo(), "commit without staged snapshot must preserve redo stack");
     }
 }

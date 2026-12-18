@@ -1123,19 +1123,27 @@ public final class RoadStationDataTransforms {
             return null;
         }
         List<PointOfVerticalIntersection> remapped = new ArrayList<>();
+        double rangeEnd = rangeStart + oldSegmentLength;
+        double scale = oldSegmentLength > EPSILON ? newSegmentLength / oldSegmentLength : 1.0;
         for (PointOfVerticalIntersection pvi : source.sortedPvis()) {
+            double oldStation = pvi.getStation();
             double station = remapStationAfterSegmentEdit(
-                pvi.getStation(), rangeStart, oldSegmentLength, newSegmentLength);
+                oldStation, rangeStart, oldSegmentLength, newSegmentLength);
             if (!remapped.isEmpty()) {
                 PointOfVerticalIntersection last = remapped.getLast();
                 if (Math.abs(last.getStation() - station) <= EPSILON) {
                     throw new StationMigrationRefuseException("PVI station collision");
                 }
             }
+            Double curveLength = pvi.getCurveLength();
+            if (curveLength != null && oldStation >= rangeStart - EPSILON && oldStation <= rangeEnd + EPSILON) {
+                double scaled = curveLength * scale;
+                curveLength = scaled > EPSILON ? scaled : null;
+            }
             remapped.add(new PointOfVerticalIntersection(
                 station,
                 pvi.getElevation(),
-                pvi.getCurveLength(),
+                curveLength,
                 pvi.getConstraint()));
         }
         return remapped.isEmpty() ? null : new RoadVerticalAlignment(remapped);
@@ -1261,6 +1269,7 @@ public final class RoadStationDataTransforms {
             return null;
         }
         List<StationFacilityRun> remapped = new ArrayList<>();
+        int collapsedCount = 0;
         for (StationFacilityRun run : source.getRuns()) {
             double start = remapStationAfterSegmentEdit(
                 run.getStartStation(), rangeStart, oldSegmentLength, newSegmentLength);
@@ -1269,6 +1278,7 @@ public final class RoadStationDataTransforms {
                 : remapStationAfterSegmentEdit(
                     run.getEndStation(), rangeStart, oldSegmentLength, newSegmentLength);
             if (endStation != null && endStation <= start + EPSILON) {
+                collapsedCount++;
                 continue;
             }
             remapped.add(new StationFacilityRun(
@@ -1278,6 +1288,14 @@ public final class RoadStationDataTransforms {
                 run.getSide(),
                 run.getMaterial(),
                 run.getHeight()));
+        }
+        if (collapsedCount > 0) {
+            org.slf4j.LoggerFactory.getLogger(RoadStationDataTransforms.class).warn(
+                "rescaleStationFacilities: {} facility run(s) collapsed to zero length during segment rescale [{}, +{}] -> +{}",
+                collapsedCount,
+                rangeStart,
+                oldSegmentLength,
+                newSegmentLength);
         }
         remapped.sort(Comparator
             .comparingDouble(StationFacilityRun::getStartStation)

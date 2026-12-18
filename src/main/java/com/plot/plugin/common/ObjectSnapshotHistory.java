@@ -38,7 +38,7 @@ public final class ObjectSnapshotHistory<T> {
         stagedUndoSnapshot = current != null ? copy.apply(current) : null;
     }
 
-    /** 将暂存快照写入 undo 栈并清空 redo。 */
+    /** 将暂存快照写入 undo 栈并清空 redo；无暂存快照时为 no-op，不误清 redo。 */
     public void commitStagedPush() {
         if (stagedUndoSnapshot != null) {
             undoStack.push(stagedUndoSnapshot);
@@ -46,8 +46,8 @@ public final class ObjectSnapshotHistory<T> {
                 undoStack.removeLast();
             }
             stagedUndoSnapshot = null;
+            redoStack.clear();
         }
-        redoStack.clear();
     }
 
     /** 放弃暂存快照并恢复到 mutation 前状态；redo 栈不变。 */

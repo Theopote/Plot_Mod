@@ -1185,16 +1185,26 @@ final class VerticalProfileEditor {
         RoadSystemConfig config = ctx.networkManager().getConfig();
         var result = profileEditSession.isActive() ? profileEditSession.constraintResult()
             : com.plot.plugin.road.vertical.RoadProfileConstraintSynchronizer.synchronize(
-                network, road, windowSession != null && windowSession.openSnapshot().getRoad(road.getId()) != null
-                    ? windowSession.openSnapshot().getRoad(road.getId()).getVerticalAlignment() : null, config);
+                network,
+                road,
+                windowSession != null && windowSession.openSnapshot().getRoad(road.getId()) != null
+                    ? windowSession.openSnapshot().getRoad(road.getId()).getVerticalAlignment() : null,
+                config,
+                resolveElevationBounds(ctx));
         if (windowSession != null) {
             windowSession.markTouched(road);
             windowSession.markPropagationAdjustedRoads(network);
         }
         if (!result.unresolvedConstraints().isEmpty()) {
-            editorState.profileAutoFixMessage = PlotI18n.tr(
+            String base = PlotI18n.tr(
                 "plugin.road.vertical_alignment_network_unresolved",
                 result.unresolvedConstraints().size());
+            String summary = com.plot.plugin.road.vertical.RoadProfileConstraintSynchronizer
+                .formatUnresolvedSummary(result.unresolvedConstraints(), 3);
+            String fullMessage = summary.isBlank() ? base : base + " [" + summary + "]";
+            editorState.profileAutoFixMessage = fullMessage;
+            ctx.networkManager().setVerticalUiFeedback(
+                com.plot.plugin.road.manager.RoadStatus.Severity.WARNING, fullMessage);
         } else if (!result.changedRoadIds().isEmpty()) {
             editorState.profileAutoFixMessage = PlotI18n.tr(
                 "plugin.road.vertical_alignment_network_adjusted",

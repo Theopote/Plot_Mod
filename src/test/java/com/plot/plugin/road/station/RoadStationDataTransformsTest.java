@@ -303,6 +303,47 @@ class RoadStationDataTransformsTest {
         assertEquals(3, RoadSegmentOrdering.orderedSegmentIds(network, merged).size());
     }
 
+    @Test
+    void rescaleVerticalAlignmentScalesCurveLengthInsideEditedSegmentAndPreservesOutside() {
+        var source = new RoadVerticalAlignment(List.of(
+            PointOfVerticalIntersection.of(0.0, 64.0),
+            new PointOfVerticalIntersection(25.0, 70.0, 10.0),
+            PointOfVerticalIntersection.of(50.0, 64.0),
+            new PointOfVerticalIntersection(75.0, 68.0, 12.0),
+            PointOfVerticalIntersection.of(100.0, 64.0)
+        ));
+        var rescaled = RoadStationDataTransforms.rescaleVerticalAlignment(source, 0.0, 50.0, 100.0);
+        assertNotNull(rescaled);
+        assertEquals(50.0, rescaled.sortedPvis().get(1).getStation(), 1e-6);
+        assertEquals(20.0, rescaled.sortedPvis().get(1).getCurveLength(), 1e-6);
+        assertEquals(125.0, rescaled.sortedPvis().get(3).getStation(), 1e-6);
+        assertEquals(12.0, rescaled.sortedPvis().get(3).getCurveLength(), 1e-6);
+    }
+
+    @Test
+    void rescaleAfterGeometryEditIsAtomicWhenPviCollisionRefuses() {
+        Road road = new Road("r_atomic");
+        var initialVa = new RoadVerticalAlignment(List.of(
+            PointOfVerticalIntersection.of(0.0, 64.0),
+            PointOfVerticalIntersection.of(10.0, 68.0),
+            PointOfVerticalIntersection.of(20.0, 64.0)
+        ));
+        var initialFacilities = new RoadStationFacilities(List.of(
+            StationFacilityRun.of(2.0, 8.0, RoadFacilityKind.GUARDRAIL, RoadFacilitySide.LEFT)
+        ));
+        road.setVerticalAlignment(initialVa);
+        road.setStationFacilities(initialFacilities);
+
+        // Collapsing [0, 20] to 0 causes PVI station collision and must leave road untouched.
+        org.junit.jupiter.api.Assertions.assertThrows(StationMigrationRefuseException.class,
+            () -> RoadStationDataTransforms.rescaleAfterGeometryEdit(road, 0.0, 20.0, 0.0, 20.0));
+
+        assertEquals(3, road.getVerticalAlignment().pviCount());
+        assertEquals(10.0, road.getVerticalAlignment().sortedPvis().get(1).getStation(), 1e-6);
+        assertEquals(1, road.getStationFacilities().runCount());
+        assertEquals(2.0, road.getStationFacilities().sortedRuns().getFirst().getStartStation(), 1e-6);
+    }
+
     private static RoadCrossSection sectionWithWidth(int width) {
         RoadCrossSection section = new RoadCrossSection();
         section.getCarriageway().setWidth(width);

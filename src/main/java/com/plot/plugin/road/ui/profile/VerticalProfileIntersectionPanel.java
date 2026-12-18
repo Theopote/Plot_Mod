@@ -179,9 +179,15 @@ public final class VerticalProfileIntersectionPanel {
                 windowSession.markPropagationAdjustedRoads(network);
             }
             if (!result.unresolvedConstraints().isEmpty()) {
-                host.setProfileAutoFixMessage(PlotI18n.tr(
+                String base = PlotI18n.tr(
                     "plugin.road.vertical_alignment_network_unresolved",
-                    result.unresolvedConstraints().size()));
+                    result.unresolvedConstraints().size());
+                String summary = com.plot.plugin.road.vertical.RoadProfileConstraintSynchronizer
+                    .formatUnresolvedSummary(result.unresolvedConstraints(), 3);
+                String fullMessage = summary.isBlank() ? base : base + " [" + summary + "]";
+                host.setProfileAutoFixMessage(fullMessage);
+                ctx.networkManager().setVerticalUiFeedback(
+                    com.plot.plugin.road.manager.RoadStatus.Severity.WARNING, fullMessage);
             }
             host.notifyWorkingProfileChanged();
             profileDesignSyncedNotice = true;
@@ -307,8 +313,19 @@ public final class VerticalProfileIntersectionPanel {
                     : "plugin.road.vertical_alignment_auto_smooth_no_space"));
                 road.setVerticalAlignment(fitted.alignment());
                 com.plot.plugin.road.vertical.ProfileSourceEdits.markWorkingCopyEdited(road);
-                com.plot.plugin.road.vertical.RoadProfileConstraintSynchronizer.synchronize(
+                var syncResult = com.plot.plugin.road.vertical.RoadProfileConstraintSynchronizer.synchronize(
                     network, road, before, config, host.resolveElevationBounds(ctx));
+                if (!syncResult.unresolvedConstraints().isEmpty()) {
+                    String base = PlotI18n.tr(
+                        "plugin.road.vertical_alignment_network_unresolved",
+                        syncResult.unresolvedConstraints().size());
+                    String summary = com.plot.plugin.road.vertical.RoadProfileConstraintSynchronizer
+                        .formatUnresolvedSummary(syncResult.unresolvedConstraints(), 3);
+                    String fullMessage = summary.isBlank() ? base : base + " [" + summary + "]";
+                    host.setProfileAutoFixMessage(fullMessage);
+                    ctx.networkManager().setVerticalUiFeedback(
+                        com.plot.plugin.road.manager.RoadStatus.Severity.WARNING, fullMessage);
+                }
                 editorState.selectedProfilePvi = pvi;
                 if (windowSession != null) windowSession.markPropagationAdjustedRoads(network);
                 host.notifyWorkingProfileChanged();

@@ -365,6 +365,28 @@ class RoadProfileConstraintSynchronizerTest {
         assertEquals(64, at(locked, 50));
     }
 
+    @Test
+    void synchronizeRespectsDimensionBoundsWithoutPartialMutation() {
+        // Nether-like bounds [0, 127]: pushing lower road to 124 with 6-block clearance would force upper to 131 (> 127).
+        Road lower = road("lower", 110);
+        Road upper = road("upper", 120);
+        separated("nether_sep", lower, upper);
+        var before = lower.getVerticalAlignment();
+        raise(lower, 50, 124);
+
+        var netherBounds = RoadWorldElevationBounds.fromInclusiveRange(0, 127);
+        var result = RoadProfileConstraintSynchronizer.synchronize(
+            network, lower, before, config, netherBounds);
+
+        assertFalse(result.unresolvedConstraints().isEmpty());
+        assertTrue(result.changedRoadIds().isEmpty());
+        assertEquals(120, at(upper, 50), 1e-6);
+        String summary = RoadProfileConstraintSynchronizer.formatUnresolvedSummary(
+            result.unresolvedConstraints(), 3);
+        assertFalse(summary.isBlank());
+        assertTrue(summary.contains("nether_sep"));
+    }
+
     private Road road(String id, double elevation) {
         Road road = network.createRoad(id);
         var a = network.createNode(new Vec2d(0, 0));

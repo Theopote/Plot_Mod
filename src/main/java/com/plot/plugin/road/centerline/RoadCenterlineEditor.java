@@ -708,25 +708,29 @@ public final class RoadCenterlineEditor {
         if (workingRoad.getHorizontalAlignment() != null) {
             workingRoad.setHorizontalAlignment(reverseHorizontalAlignment(workingRoad.getHorizontalAlignment()));
         }
-        if (workingRoad.getVerticalAlignment() != null) {
-            RoadVerticalAlignment reversedVertical = RoadStationMirroring.mirrorVerticalAlignment(
-                workingRoad.getVerticalAlignment(),
-                totalLength
-            );
-            if (reversedVertical == null) {
-                return CenterlineEditResult.failure(CenterlineEditStatus.ALIGNMENT_STATIONS_INVALID);
+        try {
+            if (workingRoad.getVerticalAlignment() != null) {
+                RoadVerticalAlignment reversedVertical = RoadStationMirroring.mirrorVerticalAlignment(
+                    workingRoad.getVerticalAlignment(),
+                    totalLength
+                );
+                if (reversedVertical == null) {
+                    return CenterlineEditResult.failure(CenterlineEditStatus.ALIGNMENT_STATIONS_INVALID);
+                }
+                workingRoad.setVerticalAlignment(reversedVertical);
             }
-            workingRoad.setVerticalAlignment(reversedVertical);
-        }
 
-        // D02: mirror VCS from pre-mirror default, then set mirrored default once.
-        if (oldVcs != null && !oldVcs.isEmpty()) {
-            workingRoad.setVariableCrossSections(
-                RoadStationMirroring.mirrorVariableCrossSections(oldVcs, oldDefault, totalLength));
-        }
-        if (workingRoad.getStationFacilities() != null && !workingRoad.getStationFacilities().isEmpty()) {
-            workingRoad.setStationFacilities(
-                RoadStationMirroring.mirrorStationFacilities(workingRoad.getStationFacilities(), totalLength));
+            // D02: mirror VCS from pre-mirror default, then set mirrored default once.
+            if (oldVcs != null && !oldVcs.isEmpty()) {
+                workingRoad.setVariableCrossSections(
+                    RoadStationMirroring.mirrorVariableCrossSections(oldVcs, oldDefault, totalLength));
+            }
+            if (workingRoad.getStationFacilities() != null && !workingRoad.getStationFacilities().isEmpty()) {
+                workingRoad.setStationFacilities(
+                    RoadStationMirroring.mirrorStationFacilities(workingRoad.getStationFacilities(), totalLength));
+            }
+        } catch (com.plot.plugin.road.station.StationMigrationRefuseException refused) {
+            return CenterlineEditResult.failure(CenterlineEditStatus.ALIGNMENT_STATIONS_INVALID);
         }
         workingRoad.setCrossSection(oldDefault.mirroredForReverseDirection());
 

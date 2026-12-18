@@ -37,6 +37,20 @@ public final class RoadProfileConstraintSynchronizer {
 
     private RoadProfileConstraintSynchronizer() { }
 
+    /**
+     * Format a concise user-facing summary of unresolved constraint identifiers for UI status/panel display.
+     */
+    public static String formatUnresolvedSummary(Set<String> unresolved, int maxItems) {
+        if (unresolved == null || unresolved.isEmpty()) {
+            return "";
+        }
+        int limit = Math.max(1, maxItems);
+        List<String> shown = unresolved.stream().limit(limit).toList();
+        String joined = String.join(", ", shown);
+        int extra = unresolved.size() - shown.size();
+        return extra > 0 ? joined + " (+" + extra + ")" : joined;
+    }
+
     public static Result synchronize(
             RoadNetwork network, Road source, RoadVerticalAlignment before, RoadSystemConfig config) {
         return synchronize(network, source, before, config, RoadWorldElevationBounds.fallback());
@@ -155,7 +169,6 @@ public final class RoadProfileConstraintSynchronizer {
         }
         // An infeasible cycle or missing sampled profile must not partially rewrite its neighbours.
         if (!unresolved.isEmpty()) return new Result(Set.of(), unresolved);
-        Set<String> changedRoads = new LinkedHashSet<>();
         // Do not silently replace local overrides or a self-overpass with a single plane.
         for (Point point : parents.keySet()) {
             Road road = network.getRoad(point.roadId);
@@ -167,14 +180,35 @@ public final class RoadProfileConstraintSynchronizer {
             }
         }
         if (!unresolved.isEmpty()) return new Result(Set.of(), unresolved);
+        // Atomic dry-run: apply to a snapshot and validate before touching the live network,
+        // so post-write validation failures never leave partial elevations written (R2-04).
+        RoadNetwork working = network.snapshot();
+        applySolvedElevations(working, flatPlanes, parents, groups, links, config);
+        Set<String> postUnresolved = validate(working, connected, config);
+        if (!postUnresolved.isEmpty()) {
+            return new Result(Set.of(), postUnresolved);
+        }
+        Set<String> changedRoads = applySolvedElevations(network, flatPlanes, parents, groups, links, config);
+        return new Result(changedRoads, Set.of());
+    }
+
+    private static Set<String> applySolvedElevations(
+            RoadNetwork targetNetwork,
+            Map<String, Point> flatPlanes,
+            Map<Point, Point> parents,
+            Map<Point, Group> groups,
+            List<Link> links,
+            RoadSystemConfig config) {
+        Set<String> changedRoads = new LinkedHashSet<>();
         for (var entry : flatPlanes.entrySet()) {
-            Road road = network.getRoad(entry.getKey());
+            Road road = targetNetwork.getRoad(entry.getKey());
+            if (road == null) continue;
             double elevation = groups.get(root(parents, entry.getValue())).elevation;
             var intent = road.getFlatVerticalIntent();
             if (intent != null && Math.abs(intent.getBaseElevation() - elevation) <= EPSILON
                     && road.getVerticalAlignment().getPvis().stream()
                         .allMatch(p -> Math.abs(p.getElevation() - elevation) <= EPSILON)) continue;
-            FlatVerticalIntentSupport.setWholeRoadElevation(network, road, elevation, effectiveMaxGrade(road, config));
+            FlatVerticalIntentSupport.setWholeRoadElevation(targetNetwork, road, elevation, effectiveMaxGrade(road, config));
             changedRoads.add(entry.getKey());
         }
         Map<String, Map<Double, Double>> targets = new LinkedHashMap<>();
@@ -184,7 +218,7 @@ public final class RoadProfileConstraintSynchronizer {
                 .put(point.station, group.elevation);
         }
         targets.forEach((roadId, elevations) -> {
-            Road targetRoad = network.getRoad(roadId);
+            Road targetRoad = targetNetwork.getRoad(roadId);
             if (targetRoad == null || targetRoad.getVerticalMode() == RoadVerticalMode.FLAT) {
                 return;
             }
@@ -196,16 +230,18 @@ public final class RoadProfileConstraintSynchronizer {
             if (link.separated) continue;
             double value = groups.get(root(parents, link.a)).elevation;
             if (link.id.startsWith("node:")) {
-                network.getNode(link.id.substring(5)).setManualElevation(
-                    value, com.plot.plugin.road.model.ManualElevationOrigin.PROFILE_PROPAGATED);
+                var node = targetNetwork.getNode(link.id.substring(5));
+                if (node != null) {
+                    node.setManualElevation(
+                        value, com.plot.plugin.road.model.ManualElevationOrigin.PROFILE_PROPAGATED);
+                }
             } else if (link.id.startsWith("crossing:")) {
-                network.setCrossingSharedElevation(link.id.substring(9), value);
+                targetNetwork.setCrossingSharedElevation(link.id.substring(9), value);
             } else if (link.id.startsWith("stack:")) {
-                network.setStackCrossingSharedElevation(link.id.substring(6), value);
+                targetNetwork.setStackCrossingSharedElevation(link.id.substring(6), value);
             }
         }
-        unresolved.addAll(validate(network, connected, config));
-        return new Result(changedRoads, unresolved);
+        return changedRoads;
     }
 
     private static double effectiveMaxGrade(Road road, RoadSystemConfig config) {

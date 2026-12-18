@@ -296,7 +296,15 @@ public final class RoadAutoRepair {
         if (newLength <= VERTICAL_ALIGNMENT_LENGTH_TOLERANCE) {
             return false;
         }
-        RoadStationDataTransforms.rescaleAfterGeometryEdit(road, start, oldLength, newLength, oldLength);
-        return true;
+        try {
+            RoadStationDataTransforms.rescaleAfterGeometryEdit(road, start, oldLength, newLength, oldLength);
+            return true;
+        } catch (com.plot.plugin.road.station.StationMigrationRefuseException refused) {
+            org.slf4j.LoggerFactory.getLogger(RoadAutoRepair.class).warn(
+                "fixVerticalProfileLength refused for road {}: {}",
+                road.getId(),
+                refused.getMessage());
+            return false;
+        }
     }
 }

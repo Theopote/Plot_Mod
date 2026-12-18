@@ -19,9 +19,7 @@ import java.util.List;
 
 import java.util.concurrent.atomic.AtomicReference;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
 
 class RoadPersistenceManagerTest {
 
@@ -113,7 +111,7 @@ class RoadPersistenceManagerTest {
         Files.writeString(file, "{broken");
         var loaded = new AtomicReference<RoadNetwork>();
         manager.loadForCurrentProject(loaded::set, () -> {});
-        assertTrue(!manager.saveNetworkFile(file, loaded.get()));
+        assertFalse(manager.saveNetworkFile(file, loaded.get()));
         manager.saveOnDisable(loaded.get());
         assertEquals("{broken", Files.readString(file));
         Files.writeString(file, sampleNetwork().toJson());
@@ -137,7 +135,7 @@ class RoadPersistenceManagerTest {
 
         assertNotNull(loaded.get());
         assertEquals(1, loaded.get().getEdges().size(), "should auto-recover edges from .bak");
-        assertTrue(!manager.isLoadBlocked(file), "recovery must unblock saving");
+        assertFalse(manager.isLoadBlocked(file), "recovery must unblock saving");
         assertTrue(status.get() != null && status.get().contains(".bak"),
             "status must inform user that recovery came from .bak");
         try (var siblings = Files.list(file.getParent())) {
@@ -159,7 +157,7 @@ class RoadPersistenceManagerTest {
         var loaded = new AtomicReference<RoadNetwork>();
         manager.loadForCurrentProject(loaded::set, () -> {});
         assertTrue(manager.isLoadBlocked(file));
-        assertTrue(!manager.saveNetworkFile(file, sampleNetwork()));
+        assertFalse(manager.saveNetworkFile(file, sampleNetwork()));
         assertTrue(status.get() != null && status.get().contains("已保护"),
             "blocked save status must explain file is protected");
 

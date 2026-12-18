@@ -39,20 +39,30 @@ public final class RoadStationMirroring {
         if (road == null || totalLength <= EPSILON || rangeEnd <= rangeStart + EPSILON) {
             return;
         }
-        if (road.getVariableCrossSections() != null && !road.getVariableCrossSections().isEmpty()) {
-            road.setVariableCrossSections(mirrorVariableCrossSectionsInRange(
-                road.getVariableCrossSections(),
+        RoadVariableCrossSections nextVcs = road.getVariableCrossSections();
+        boolean updateVcs = nextVcs != null && !nextVcs.isEmpty();
+        if (updateVcs) {
+            nextVcs = mirrorVariableCrossSectionsInRange(
+                nextVcs,
                 road.getCrossSection(),
                 totalLength,
                 rangeStart,
-                rangeEnd));
+                rangeEnd);
         }
-        if (road.getStationFacilities() != null && !road.getStationFacilities().isEmpty()) {
-            road.setStationFacilities(mirrorStationFacilitiesInRange(
-                road.getStationFacilities(),
+        RoadStationFacilities nextFacilities = road.getStationFacilities();
+        boolean updateFacilities = nextFacilities != null && !nextFacilities.isEmpty();
+        if (updateFacilities) {
+            nextFacilities = mirrorStationFacilitiesInRange(
+                nextFacilities,
                 totalLength,
                 rangeStart,
-                rangeEnd));
+                rangeEnd);
+        }
+        if (updateVcs) {
+            road.setVariableCrossSections(nextVcs);
+        }
+        if (updateFacilities) {
+            road.setStationFacilities(nextFacilities);
         }
     }
 
@@ -167,7 +177,21 @@ public final class RoadStationMirroring {
             }
         }
         mirrored.sort(Comparator.comparingDouble(PointOfVerticalIntersection::getStation));
-        return new RoadVerticalAlignment(mirrored);
+        List<PointOfVerticalIntersection> deduped = new ArrayList<>(mirrored.size());
+        for (PointOfVerticalIntersection pvi : mirrored) {
+            if (!deduped.isEmpty()) {
+                PointOfVerticalIntersection prev = deduped.getLast();
+                if (Math.abs(prev.getStation() - pvi.getStation()) <= EPSILON) {
+                    if (Math.abs(prev.getElevation() - pvi.getElevation()) > EPSILON) {
+                        throw new StationMigrationRefuseException(
+                            "Mirrored PVI station collision at " + pvi.getStation());
+                    }
+                    continue;
+                }
+            }
+            deduped.add(pvi);
+        }
+        return new RoadVerticalAlignment(deduped);
     }
 
     public static RoadVariableCrossSections mirrorVariableCrossSectionsInRange(

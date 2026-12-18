@@ -422,6 +422,19 @@ public final class RoadNetworkManager {
     }
 
     /**
+     * 当存在未提交的分步编辑事务时拒绝嵌套用户操作，并向状态栏输出明确警告；
+     * 既有 staged 编辑状态保持完好，可继续完成或取消。
+     */
+    private boolean rejectIfPendingEdit(String actionLabel) {
+        if (!history.hasStagedPush()) {
+            return false;
+        }
+        String label = actionLabel != null && !actionLabel.isBlank() ? actionLabel : "操作";
+        status.warning("当前正在进行道路编辑，已拒绝嵌套操作（" + label + "），请先完成或取消当前编辑");
+        return true;
+    }
+
+    /**
      * 单次可撤销编辑：快照 → 修改 → 提交。
      * Manager 内原子操作应优先使用此方法。
      */
@@ -431,7 +444,7 @@ public final class RoadNetworkManager {
         try {
             mutation.run();
             commitNetworkChange();
-        } catch (RuntimeException ex) {
+        } catch (RuntimeException | Error ex) {
             abortPendingNetworkEdit();
             throw ex;
         }
@@ -452,7 +465,7 @@ public final class RoadNetworkManager {
                 abortPendingNetworkEdit();
             }
             return result;
-        } catch (RuntimeException ex) {
+        } catch (RuntimeException | Error ex) {
             abortPendingNetworkEdit();
             throw ex;
         }
@@ -476,12 +489,17 @@ public final class RoadNetworkManager {
     }
 
     public void pushHistory(RoadChangeKind kind) {
+        if (rejectIfPendingEdit("历史记录")) {
+            return;
+        }
         pushUndoSnapshot();
         commitNetworkChange(kind);
     }
 
     public void undo() {
-        if (history.hasStagedPush()) return;
+        if (rejectIfPendingEdit("撤销")) {
+            return;
+        }
         network = history.undo(network);
         network.assertInvariants();
         ensureSelectionValid();
@@ -491,7 +509,9 @@ public final class RoadNetworkManager {
     }
 
     public void redo() {
-        if (history.hasStagedPush()) return;
+        if (rejectIfPendingEdit("重做")) {
+            return;
+        }
         network = history.redo(network);
         network.assertInvariants();
         ensureSelectionValid();
@@ -574,6 +594,9 @@ public final class RoadNetworkManager {
             int sampleCount,
             double average) {
         int clamped = (int) RoadParameterLimits.clampElevation(elevation);
+        if (rejectIfPendingEdit("统一标高")) {
+            return;
+        }
         mutateNetwork(() -> {
             network.setElevationMode(NetworkElevationMode.UNIFORM_FLAT);
             network.setUniformElevationY(clamped);
@@ -608,6 +631,9 @@ public final class RoadNetworkManager {
             return;
         }
         cancelUniformElevationYDrag();
+        if (rejectIfPendingEdit("切换高程模式")) {
+            return;
+        }
         mutateNetwork(() -> network.setElevationMode(next));
         if (next != NetworkElevationMode.UNIFORM_FLAT) {
             lastUniformElevationPreview = null;
@@ -623,6 +649,9 @@ public final class RoadNetworkManager {
             return;
         }
         cancelUniformElevationYDrag();
+        if (rejectIfPendingEdit("设置统一标高")) {
+            return;
+        }
         mutateNetwork(() -> network.setUniformElevationY(clamped));
     }
 
@@ -898,6 +927,9 @@ public final class RoadNetworkManager {
         if (edgeId == null || edgeId.isEmpty()) {
             return;
         }
+        if (rejectIfPendingEdit("删除分段")) {
+            return;
+        }
         RoadEdge preview = network.getEdge(edgeId);
         if (preview == null) {
             return;
@@ -1118,12 +1150,16 @@ public final class RoadNetworkManager {
             if (stationSnapshot.hadHorizontalAlignment()) {
                 return false;
             }
-            RoadStationDataTransforms.rescaleAfterGeometryEdit(
-                road,
-                before.rangeStart(),
-                before.oldSegmentLength(),
-                0.0,
-                before.totalLengthBefore());
+            try {
+                RoadStationDataTransforms.rescaleAfterGeometryEdit(
+                    road,
+                    before.rangeStart(),
+                    before.oldSegmentLength(),
+                    0.0,
+                    before.totalLengthBefore());
+            } catch (com.plot.plugin.road.station.StationMigrationRefuseException refused) {
+                return false;
+            }
         }
         RoadTopologyInvariantValidator.syncStorageOrderIfMaintainable(network, road);
         if (stationSnapshot.hadHorizontalAlignment()) {
@@ -1556,6 +1592,9 @@ public final class RoadNetworkManager {
         if (roadId == null || roadId.isBlank()) {
             return;
         }
+        if (rejectIfPendingEdit("删除道路")) {
+            return;
+        }
         mutateNetwork(() -> {
             Road road = network.getRoad(roadId);
             List<String> edgeIds = road != null ? new ArrayList<>(road.getOrderedSegmentIds()) : List.of();
@@ -1595,6 +1634,9 @@ public final class RoadNetworkManager {
         if (index <= 0) {
             return null;
         }
+        if (rejectIfPendingEdit("拆分道路")) {
+            return null;
+        }
         pushUndoSnapshot();
         try {
             String newRoadId = network.splitRoadBeforeSegment(roadId, segmentEdgeId, config);
@@ -1614,7 +1656,7 @@ public final class RoadNetworkManager {
             // Crossing ownership already reapplied on the working copy before adopt.
             commitNetworkChange();
             return newRoadId;
-        } catch (RuntimeException ex) {
+        } catch (RuntimeException | Error ex) {
             if (hasPendingNetworkEdit()) abortPendingNetworkEdit();
             throw ex;
         }
@@ -1634,6 +1676,9 @@ public final class RoadNetworkManager {
         }
         boolean alongProtected = network.hasProtectedAlongTrackData(headBefore)
             || network.hasProtectedAlongTrackData(tailBefore);
+        if (rejectIfPendingEdit("合并道路")) {
+            return null;
+        }
         pushUndoSnapshot();
         try {
             String mergedId = network.mergeRoadTailIntoHead(headRoadId, tailRoadId, config);
@@ -1649,7 +1694,7 @@ public final class RoadNetworkManager {
             }
             commitNetworkChange();
             return mergedId;
-        } catch (RuntimeException ex) {
+        } catch (RuntimeException | Error ex) {
             if (hasPendingNetworkEdit()) abortPendingNetworkEdit();
             throw ex;
         }
@@ -1666,6 +1711,9 @@ public final class RoadNetworkManager {
     public CenterlineEditResult splitEdgeAtLocalDistance(String edgeId, double localDistance) {
         if (edgeId == null || edgeId.isBlank()) {
             return CenterlineEditResult.failure(CenterlineEditStatus.EDGE_NOT_FOUND);
+        }
+        if (rejectIfPendingEdit("拆分分段")) {
+            return CenterlineEditResult.failure(CenterlineEditStatus.EDIT_IN_PROGRESS);
         }
         // Crossing lineage applied inside splitAtLocalDistance — no observeReconcileInPlace.
         return mutateNetworkWithKind(
@@ -1695,6 +1743,9 @@ public final class RoadNetworkManager {
     }
 
     public CenterlineEditResult mergeSegmentsAtNode(String nodeId) {
+        if (rejectIfPendingEdit("合并分段")) {
+            return CenterlineEditResult.failure(CenterlineEditStatus.EDIT_IN_PROGRESS);
+        }
         // GENERAL (not GEOMETRY): length-preserving merge must not invalidate EDITED via
         // edge-id geometry hash churn; Crossing lineage is applied inside mergeThroughNode.
         return mutateNetwork(
@@ -1723,6 +1774,9 @@ public final class RoadNetworkManager {
 
     private CenterlineEditResult mutateCenterlineGeometry(
             java.util.function.Supplier<CenterlineEditResult> mutation) {
+        if (rejectIfPendingEdit("编辑中心线")) {
+            return CenterlineEditResult.failure(CenterlineEditStatus.EDIT_IN_PROGRESS);
+        }
         return mutateNetworkWithKind(
             () -> {
                 CenterlineEditResult result = mutation.get();
@@ -1751,7 +1805,7 @@ public final class RoadNetworkManager {
                 cancelPendingNetworkEdit();
             }
             return result;
-        } catch (RuntimeException ex) {
+        } catch (RuntimeException | Error ex) {
             abortPendingNetworkEdit();
             throw ex;
         }
@@ -1839,7 +1893,7 @@ public final class RoadNetworkManager {
 
     /** 校验一键修复：同步可维护道路的分段存储顺序。 */
     public boolean syncRoadSegmentOrder(Road road) {
-        if (road == null) {
+        if (road == null || rejectIfPendingEdit("同步分段顺序")) {
             return false;
         }
         return mutateNetwork(
@@ -1849,7 +1903,7 @@ public final class RoadNetworkManager {
 
     /** 校验一键修复：平缓单条道路纵坡。 */
     public boolean smoothRoadGrade(Road road) {
-        if (road == null) {
+        if (road == null || rejectIfPendingEdit("平缓纵坡")) {
             return false;
         }
         return mutateNetwork(
@@ -1859,6 +1913,9 @@ public final class RoadNetworkManager {
 
     /** 校验一键修复：平缓全网超限纵坡。 */
     public int smoothAllExceedingGrades() {
+        if (rejectIfPendingEdit("平缓全网纵坡")) {
+            return 0;
+        }
         Integer count = mutateNetwork(
             () -> VerticalAlignmentGradeSmoother.smoothAllExceeding(network, config),
             changed -> changed > 0);
@@ -1867,6 +1924,9 @@ public final class RoadNetworkManager {
 
     /** 校验一键修复：将过短非平路改为平路纵断面。 */
     public int makeShortRoadsFlat() {
+        if (rejectIfPendingEdit("过短道路改平路")) {
+            return 0;
+        }
         Integer changed = mutateNetwork(
             () -> {
                 int count = 0;
@@ -1896,7 +1956,8 @@ public final class RoadNetworkManager {
 
     /** 校验一键修复：平路在路口采用路口标高。 */
     public int makeRoadsFlatAtJunctionElevation() {
-        if (FlatRoadJunctionConflictResolver.find(network).isEmpty()) {
+        if (FlatRoadJunctionConflictResolver.find(network).isEmpty()
+                || rejectIfPendingEdit("统一平路路口标高")) {
             return 0;
         }
         Integer changed = mutateNetwork(
@@ -1907,7 +1968,8 @@ public final class RoadNetworkManager {
 
     /** 校验一键修复：允许冲突平路改为有坡度。 */
     public int allowConflictingRoadsToSlope() {
-        if (FlatRoadJunctionConflictResolver.find(network).isEmpty()) {
+        if (FlatRoadJunctionConflictResolver.find(network).isEmpty()
+                || rejectIfPendingEdit("允许冲突平路设坡")) {
             return 0;
         }
         Integer changed = mutateNetwork(
@@ -1921,10 +1983,12 @@ public final class RoadNetworkManager {
             return;
         }
 
-        if (hasPendingNetworkEdit()) return;
+        if (rejectIfPendingEdit("认领路径")) {
+            return;
+        }
         try {
             adoptPathsInTransaction(selectedPaths);
-        } catch (RuntimeException ex) {
+        } catch (RuntimeException | Error ex) {
             if (hasPendingNetworkEdit()) abortPendingNetworkEdit();
             throw ex;
         }
@@ -2055,6 +2119,9 @@ public final class RoadNetworkManager {
      * 检测并注册平面交叉关系，不修改拓扑节点/边。
      */
     public IntersectionResult reconcileCrossings() {
+        if (rejectIfPendingEdit("交叉口重算")) {
+            return IntersectionResult.INCOMPLETE;
+        }
         pushUndoSnapshot();
         try {
             com.plot.plugin.road.crossing.CrossingReconcileResult twoRoad =
@@ -2084,7 +2151,7 @@ public final class RoadNetworkManager {
             }
             status.success(PlotI18n.tr("plugin.road.reconcile_intersections_success"));
             return IntersectionResult.COMPLETE;
-        } catch (RuntimeException ex) {
+        } catch (RuntimeException | Error ex) {
             if (hasPendingNetworkEdit()) abortPendingNetworkEdit();
             throw ex;
         }
@@ -2169,6 +2236,9 @@ public final class RoadNetworkManager {
             status.warning(PlotI18n.tr("plugin.road.loop_seam_pick_failed"));
             return;
         }
+        if (rejectIfPendingEdit("调整闭环开口点")) {
+            return;
+        }
         pushUndoSnapshot();
         try {
             com.plot.plugin.road.ui.editor.CenterlineEditorApplier.applyToLive(network, working, roadId);
@@ -2179,7 +2249,7 @@ public final class RoadNetworkManager {
             loopSeamPickSession.cancel();
             commitNetworkChange();
             status.success(PlotI18n.tr("plugin.road.loop_seam_updated"));
-        } catch (RuntimeException ex) {
+        } catch (RuntimeException | Error ex) {
             if (hasPendingNetworkEdit()) abortPendingNetworkEdit();
             throw ex;
         }
@@ -2307,6 +2377,9 @@ public final class RoadNetworkManager {
             || !network.crossingsForRoad(road.getId()).isEmpty()
             || !network.stackCrossingsForRoad(road.getId()).isEmpty();
         if (!hasStationData) {
+            if (rejectIfPendingEdit("设置闭环开口点")) {
+                return true;
+            }
             pushUndoSnapshot();
             try {
                 road.setLoopSeam(replacement);
@@ -2315,7 +2388,7 @@ public final class RoadNetworkManager {
                 commitNetworkChange();
                 status.success(PlotI18n.tr("plugin.road.loop_seam_updated"));
                 return true;
-            } catch (RuntimeException ex) {
+            } catch (RuntimeException | Error ex) {
                 if (hasPendingNetworkEdit()) abortPendingNetworkEdit();
                 throw ex;
             }
@@ -2615,6 +2688,9 @@ public final class RoadNetworkManager {
      * 与认领末尾的 {@link RoadTopologyRoadSplitter#repairAfterAdopt} 相同。
      */
     public RoadTopologyRoadSplitter.RepairResult repairTopology(Road road) {
+        if (rejectIfPendingEdit("拓扑修复")) {
+            return new RoadTopologyRoadSplitter.RepairResult(0, 0, 0, false);
+        }
         pushUndoSnapshot();
         try {
             RoadTopologyRoadSplitter.RepairResult result = road != null
@@ -2627,7 +2703,7 @@ public final class RoadNetworkManager {
             }
             commitNetworkChange();
             return result;
-        } catch (RuntimeException ex) {
+        } catch (RuntimeException | Error ex) {
             if (hasPendingNetworkEdit()) abortPendingNetworkEdit();
             throw ex;
         }
@@ -2637,7 +2713,7 @@ public final class RoadNetworkManager {
      * 单条道路一键自动修复（单次撤销步；无改动时不入撤销栈）。
      */
     public com.plot.plugin.road.repair.RoadAutoRepair.Result fixRoad(Road road) {
-        if (road == null) {
+        if (road == null || rejectIfPendingEdit("自动修复道路")) {
             return new com.plot.plugin.road.repair.RoadAutoRepair.Result("", List.of(), List.of(), 0);
         }
         pushUndoSnapshot();
@@ -2655,7 +2731,7 @@ public final class RoadNetworkManager {
                 abortPendingNetworkEdit();
             }
             return result;
-        } catch (RuntimeException ex) {
+        } catch (RuntimeException | Error ex) {
             if (hasPendingNetworkEdit()) abortPendingNetworkEdit();
             throw ex;
         }
@@ -2847,6 +2923,9 @@ public final class RoadNetworkManager {
         prepareBatchEditFields(draft);
         if (batchEditDirtyFields.isEmpty()) {
             status.warning(PlotI18n.tr("plugin.road.batch_no_pending_changes"));
+            return;
+        }
+        if (rejectIfPendingEdit("批量编辑")) {
             return;
         }
         mutateNetwork(() -> applyBatchEditToSelectedRoads(draft, true));
@@ -3131,13 +3210,16 @@ public final class RoadNetworkManager {
         if (slopeOverridesEqual(normalized, edge.getSlopeOverrides())) {
             return false;
         }
+        if (rejectIfPendingEdit("更新局部坡度覆盖")) {
+            return false;
+        }
         pushUndoSnapshot();
         try {
             pendingChangeKind = RoadChangeKind.GENERATION_SETTINGS;
             applyNormalizedSlopeOverrides(edge, normalized);
             commitNetworkChange(RoadChangeKind.GENERATION_SETTINGS);
             return true;
-        } catch (RuntimeException ex) {
+        } catch (RuntimeException | Error ex) {
             if (hasPendingNetworkEdit()) abortPendingNetworkEdit();
             throw ex;
         }

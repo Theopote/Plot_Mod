@@ -26,15 +26,31 @@ public final class ProfileEditorNetworkApplier {
             RoadNetwork workingNetwork,
             Set<String> touchedRoadIds,
             RoadSystemConfig config) {
+        propagateTouchedRoads(
+            workingNetwork,
+            touchedRoadIds,
+            config,
+            com.plot.plugin.road.vertical.RoadWorldElevationBounds.fallback());
+    }
+
+    public static void propagateTouchedRoads(
+            RoadNetwork workingNetwork,
+            Set<String> touchedRoadIds,
+            RoadSystemConfig config,
+            com.plot.plugin.road.vertical.RoadElevationBounds bounds) {
         if (workingNetwork == null || touchedRoadIds == null || touchedRoadIds.isEmpty()) {
             return;
         }
+        var effectiveBounds = bounds != null
+            ? bounds
+            : com.plot.plugin.road.vertical.RoadWorldElevationBounds.fallback();
         for (String roadId : touchedRoadIds) {
             Road road = workingNetwork.getRoad(roadId);
             if (road == null) {
                 continue;
             }
-            RoadProfileConstraintSynchronizer.synchronize(workingNetwork, road, null, config);
+            RoadProfileConstraintSynchronizer.synchronize(
+                workingNetwork, road, null, config, effectiveBounds);
         }
     }
 

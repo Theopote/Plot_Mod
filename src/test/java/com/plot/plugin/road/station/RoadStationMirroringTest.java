@@ -187,4 +187,44 @@ class RoadStationMirroringTest {
             () -> RoadStationMirroring.mirrorVariableCrossSectionsInRange(source, base, 100, 30, 60));
         assertEquals(2, source.stationCount());
     }
+
+    @Test
+    void mirrorRoadStationDataInRangeIsAtomicWhenSmoothPartialReverseRefuses() {
+        var mode = com.plot.plugin.road.model.section.VariableCrossSectionTransitionMode.SMOOTH;
+        var base = sectionWithWidth(7);
+        var sourceVcs = new RoadVariableCrossSections(List.of(
+            StationCrossSection.at(20, sectionWithWidth(9)),
+            StationCrossSection.at(80, sectionWithWidth(13))), mode);
+        var sourceFacilities = new RoadStationFacilities(List.of(
+            StationFacilityRun.of(10.0, 40.0, RoadFacilityKind.GUARDRAIL, RoadFacilitySide.LEFT)));
+        Road road = roadWithSections(sourceVcs, base);
+        road.setStationFacilities(sourceFacilities);
+
+        org.junit.jupiter.api.Assertions.assertThrows(StationMigrationRefuseException.class,
+            () -> RoadStationMirroring.mirrorRoadStationDataInRange(road, 30, 60, 100));
+
+        // Neither VCS nor facilities may be mutated when partial SMOOTH mirror refuses.
+        assertEquals(2, road.getVariableCrossSections().stationCount());
+        assertEquals(1, road.getStationFacilities().runCount());
+        assertEquals(RoadFacilitySide.LEFT, road.getStationFacilities().sortedRuns().getFirst().getSide());
+    }
+
+    @Test
+    void mirrorVerticalAlignmentInRangeDeduplicatesMatchingBoundaryPviAndRefusesConflict() {
+        var sameElev = new com.plot.plugin.road.vertical.RoadVerticalAlignment(List.of(
+            com.plot.plugin.road.vertical.PointOfVerticalIntersection.of(0.0, 64.0),
+            com.plot.plugin.road.vertical.PointOfVerticalIntersection.of(50.0, 70.0),
+            com.plot.plugin.road.vertical.PointOfVerticalIntersection.of(50.0 + 5e-7, 70.0),
+            com.plot.plugin.road.vertical.PointOfVerticalIntersection.of(100.0, 64.0)));
+        var mirrored = RoadStationMirroring.mirrorVerticalAlignmentInRange(sameElev, 0.0, 50.0);
+        assertEquals(3, mirrored.pviCount());
+
+        var conflicting = new com.plot.plugin.road.vertical.RoadVerticalAlignment(List.of(
+            com.plot.plugin.road.vertical.PointOfVerticalIntersection.of(0.0, 64.0),
+            com.plot.plugin.road.vertical.PointOfVerticalIntersection.of(50.0, 70.0),
+            com.plot.plugin.road.vertical.PointOfVerticalIntersection.of(50.0 + 5e-7, 75.0),
+            com.plot.plugin.road.vertical.PointOfVerticalIntersection.of(100.0, 64.0)));
+        org.junit.jupiter.api.Assertions.assertThrows(StationMigrationRefuseException.class,
+            () -> RoadStationMirroring.mirrorVerticalAlignmentInRange(conflicting, 0.0, 50.0));
+    }
 }

@@ -441,7 +441,9 @@ public final class ProfileEditorWindowSession {
         // that directly edited one road, synchronize once. Never choose an arbitrary
         // winner between several conflicting edited profiles at confirmation time.
         if (!unresolvedConstraints.isEmpty() && changedRoadIds.size() == 1) {
-            ProfileEditorNetworkApplier.propagateTouchedRoads(candidate, changedRoadIds, config);
+            var bounds = com.plot.plugin.road.vertical.RoadWorldElevationBounds.resolve(
+                com.plot.plugin.road.ui.FlatElevationRecommendationUi.terrainSupplier(ctx).get());
+            ProfileEditorNetworkApplier.propagateTouchedRoads(candidate, changedRoadIds, config, bounds);
             unresolvedConstraints = com.plot.plugin.road.vertical.RoadProfileConstraintSynchronizer.validate(
                 candidate, propagateSeeds, config);
         }
