@@ -63,7 +63,7 @@ final class BridgeApproachAnalysis {
         }
     }
 
-    record Stamp(UUID bridgeId, long revision, Alignment alignment, ApproachSpec approach,
+    record Stamp(UUID bridgeId, long revision, Alignment alignment, ApproachSpec approach, double startY, BridgeProfile profile,
                  String worldKey, String digest) {}
 
     record Result(Stamp stamp, BridgeApproach.Footprint footprint,
@@ -166,7 +166,7 @@ final class BridgeApproachAnalysis {
         try {
             startEnd = analyzeEnd(d, site, foot.start(), true, deckWalkY, spec, abutFoot, deck,
                 ground, budget, evidence, bounds, excavCols);
-            endEnd = analyzeEnd(d, site, foot.end(), false, deckWalkY, spec, abutFoot, deck,
+            endEnd = analyzeEnd(d, site, foot.end(), false, d.endWalkY(), spec, abutFoot, deck,
                 ground, budget, evidence, bounds, excavCols);
         } catch (Problem p) {
             return fail(d, worldKey, foot, p.getMessage(), p.cell);
@@ -544,7 +544,7 @@ final class BridgeApproachAnalysis {
     }
 
     static Stamp stamp(Design d, String worldKey, String digest) {
-        return new Stamp(d.id(), d.revision(), d.alignment(), d.section().approach(),
+        return new Stamp(d.id(), d.revision(), d.alignment(), d.section().approach(), d.elevation(), d.profile(),
             worldKey == null ? "" : worldKey, digest == null ? "" : digest);
     }
 
@@ -555,6 +555,7 @@ final class BridgeApproachAnalysis {
             && s.revision() == d.revision()
             && Objects.equals(s.alignment(), d.alignment())
             && Objects.equals(s.approach(), d.section().approach())
+            && s.startY() == d.elevation() && Objects.equals(s.profile(), d.profile())
             && Objects.equals(s.worldKey(), worldKey == null ? "" : worldKey);
     }
 

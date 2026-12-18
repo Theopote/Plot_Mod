@@ -16,6 +16,7 @@ final class BridgeProfileEditor {
     private final ArrayList<Integer> stations = new ArrayList<>(), levels = new ArrayList<>();
     private final ImInt field = new ImInt();
     private int selected, spans;
+    private Design design;
     private double length, low, high;
     private double[] ground;
     private String error;
@@ -43,7 +44,8 @@ final class BridgeProfileEditor {
             throw new IllegalArgumentException("integer");
         var path = BridgePath.construction(d.alignment(), d.section().width());
         length = path.length();
-        spans = d.section().spans(d.alignment());
+        design = d;
+        spans = BridgeSpans.count(d);
         ground = runtime.profileGround(path);
         stations.add(0);
         levels.add((int) d.elevation());
@@ -98,7 +100,7 @@ final class BridgeProfileEditor {
             draw.addText(ox + 3, v - (i == 4 ? 16 : 0), 0xffbdb1a2, Long.toString(Math.round(high - (high - low) * i / 4)));
         }
         if (spans <= 128) for (int i = 1; i < spans; i++) {
-            float u = ox + WIDTH * i / spans;
+            float u = ox + WIDTH * (float) BridgeSpans.ratio(design, i, spans);
             draw.addLine(u, oy, u, oy + HEIGHT, 0xff756043);
         }
         for (int i = 1; i < ground.length; i++) {

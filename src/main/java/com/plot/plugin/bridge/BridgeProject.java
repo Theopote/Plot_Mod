@@ -56,7 +56,7 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
     public enum Space { WORLD_XZ }
     public enum Role {
         DECK_SURFACE, DECK_BODY, MAIN_GIRDER, PIER_CAP, PIER, ABUTMENT_BODY,
-        APPROACH_SURFACE, APPROACH_FILL, APPROACH_CUT, RAILING
+        APPROACH_SURFACE, APPROACH_FILL, APPROACH_CUT, RAILING, ARCH_RING, ARCH_LINK, FRAME_LEG, TRUSS_CHORD, TRUSS_WEB, TRUSS_CROSS
     }
     public enum AbutmentPlacement { NONE, START, END, BOTH }
     /** Phase 1.3A.2: straight wall, wing wall, and stepped abutments. */
@@ -86,9 +86,14 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
     }
 
     public enum Structure {
-        BEAM_SLAB, BEAM_BOX, BEAM_TWIN_GIRDER;
+        BEAM_SLAB, BEAM_BOX, BEAM_TWIN_GIRDER, ARCH, FRAME, TRUSS;
+
+        public boolean straightLevelOnly() { return this == ARCH || this == FRAME || this == TRUSS; }
 
         public List<Role> roles() {
+            if (this == TRUSS) return List.of(Role.DECK_SURFACE, Role.DECK_BODY, Role.TRUSS_CHORD, Role.TRUSS_WEB, Role.TRUSS_CROSS);
+            if (this == FRAME) return List.of(Role.DECK_SURFACE, Role.DECK_BODY, Role.MAIN_GIRDER, Role.FRAME_LEG);
+            if (this == ARCH) return List.of(Role.DECK_SURFACE, Role.DECK_BODY, Role.ARCH_RING, Role.ARCH_LINK);
             return this == BEAM_SLAB ? List.of(Role.DECK_SURFACE, Role.DECK_BODY)
                 : List.of(Role.DECK_SURFACE, Role.DECK_BODY, Role.MAIN_GIRDER);
         }
@@ -298,7 +303,30 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
 
     public record Section(Structure structure, int spanCount, double bandWidth, double thickness,
                           Map<Role, String> materials, Box box, Twin twin, SupportSpec support,
-                          AbutmentSpec abutment, ApproachSpec approach, BridgeCrossSection crossSection) {
+                          AbutmentSpec abutment, ApproachSpec approach, BridgeCrossSection crossSection,
+                          BridgeArch arch, BridgeFrame frame, BridgeTruss truss) {
+        public Section(Structure structure, int spanCount, double bandWidth, double thickness,
+                       Map<Role, String> materials, Box box, Twin twin, SupportSpec support,
+                       AbutmentSpec abutment, ApproachSpec approach, BridgeCrossSection crossSection,
+                       BridgeArch arch, BridgeFrame frame) {
+            this(structure, spanCount, bandWidth, thickness, materials, box, twin, support,
+                abutment, approach, crossSection, arch, frame, null);
+        }
+
+        public Section(Structure structure, int spanCount, double bandWidth, double thickness,
+                       Map<Role, String> materials, Box box, Twin twin, SupportSpec support,
+                       AbutmentSpec abutment, ApproachSpec approach, BridgeCrossSection crossSection, BridgeArch arch) {
+            this(structure, spanCount, bandWidth, thickness, materials, box, twin, support,
+                abutment, approach, crossSection, arch, null);
+        }
+
+        public Section(Structure structure, int spanCount, double bandWidth, double thickness,
+                       Map<Role, String> materials, Box box, Twin twin, SupportSpec support,
+                       AbutmentSpec abutment, ApproachSpec approach, BridgeCrossSection crossSection) {
+            this(structure, spanCount, bandWidth, thickness, materials, box, twin, support,
+                abutment, approach, crossSection, null);
+        }
+
         public Section(Structure structure, int spanCount, double bandWidth, double thickness,
                        Map<Role, String> materials, Box box, Twin twin, SupportSpec support,
                        AbutmentSpec abutment, ApproachSpec approach) {
@@ -349,6 +377,9 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
             if (!Double.isFinite(bandWidth) || bandWidth <= 0 || bandWidth > MAX_WIDTH) throw new IllegalArgumentException("width");
             if (!Double.isFinite(thickness) || thickness <= 0 || thickness > MAX_THICKNESS) throw new IllegalArgumentException("thickness");
             materials = Map.copyOf(materials);
+            if ((structure == Structure.TRUSS) != (truss != null)) throw new IllegalArgumentException("structure");
+            if ((structure == Structure.FRAME) != (frame != null)) throw new IllegalArgumentException("structure");
+            if ((structure == Structure.ARCH) != (arch != null)) throw new IllegalArgumentException("structure");
             if ((structure == Structure.BEAM_BOX) != (box != null)
                     || (structure == Structure.BEAM_TWIN_GIRDER) != (twin != null))
                 throw new IllegalArgumentException("structure");
@@ -365,6 +396,9 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
         }
 
         public int girderHeight() {
+            if (truss != null) return truss.belowDeck();
+            if (frame != null) return frame.belowDeck();
+            if (arch != null) return arch.belowDeck();
             return box != null ? box.height() : twin != null ? twin.height() : 0;
         }
 
@@ -395,6 +429,56 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
     public static final String WALL = "bridge.beam.wall_v1";
     public static final List<String> BEAM_PRESETS = List.of(SLAB, BOX, TWIN, RAIL_BED, FOOT, WALL);
 
+    public static final String STONE_ARCH = "bridge.arch.stone_v1";
+    public static final String OPEN_ARCH = "bridge.arch.open_v1";
+    public static final String RIB_ARCH = "bridge.arch.rib_v1";
+    public static final String THROUGH_ARCH = "bridge.arch.through_v1";
+    public static final List<String> ARCH_PRESETS = List.of(STONE_ARCH, OPEN_ARCH, RIB_ARCH, THROUGH_ARCH);
+
+    private static Section arch(BridgeArch.Shape shape, BridgeArch.Web web, int ribWidth, boolean paired) {
+        var arch = new BridgeArch(shape, web, 7, 2, ribWidth, paired, 5);
+        String ring = web == BridgeArch.Web.SOLID ? "minecraft:stone_bricks" : "minecraft:light_gray_concrete";
+        return new Section(Structure.ARCH, 1, 9, 2,
+            Map.of(Role.DECK_SURFACE, "minecraft:smooth_stone", Role.DECK_BODY, "minecraft:stone_bricks",
+                Role.ARCH_RING, ring, Role.ARCH_LINK, "minecraft:gray_concrete"),
+            null, null, null, new AbutmentSpec(AbutmentPlacement.BOTH, AbutmentType.STRAIGHT_WALL,
+                9, 2, "minecraft:cobblestone"), null, null, arch);
+    }
+
+    public static final String STRAIGHT_FRAME = "bridge.frame.straight_v1";
+    public static final String V_FRAME = "bridge.frame.v_v1";
+    public static final String PORTAL_FRAME = "bridge.frame.portal_v1";
+    public static final List<String> FRAME_PRESETS = List.of(STRAIGHT_FRAME, V_FRAME, PORTAL_FRAME);
+
+    private static Section frame(BridgeFrame.Kind kind) {
+        boolean portal = kind == BridgeFrame.Kind.PORTAL;
+        var frame = new BridgeFrame(kind, 1, 3, 6, 6, 2, 2, kind == BridgeFrame.Kind.STRAIGHT ? 0 : 6);
+        var supports = new SupportSpec(LayoutMode.MANUAL, 0, portal ? Pier.DOUBLE : Pier.SINGLE,
+            2, 2, portal ? 6 : 0, portal ? 9 : 4, 2, 1,
+            "minecraft:stone_bricks", "minecraft:gray_concrete", false);
+        return new Section(Structure.FRAME, 2, 11, 2,
+            Map.of(Role.DECK_SURFACE, "minecraft:smooth_stone", Role.DECK_BODY, "minecraft:stone_bricks",
+                Role.MAIN_GIRDER, "minecraft:light_gray_concrete", Role.FRAME_LEG, "minecraft:gray_concrete"),
+            null, null, supports, new AbutmentSpec(AbutmentPlacement.BOTH, AbutmentType.STRAIGHT_WALL,
+                11, 2, "minecraft:stone_bricks"), null, null, null, frame);
+    }
+
+    public static final String WARREN = "bridge.truss.warren_v1";
+    public static final String DECK_WARREN = "bridge.truss.deck_warren_v1";
+    public static final String PRATT = "bridge.truss.pratt_v1";
+    public static final String HOWE = "bridge.truss.howe_v1";
+    public static final List<String> TRUSS_PRESETS = List.of(WARREN, DECK_WARREN, PRATT, HOWE);
+
+    private static Section truss(BridgeTruss.Pattern pattern, BridgeTruss.Placement placement) {
+        var truss = new BridgeTruss(pattern, placement, 6, 6, 1, 1, true);
+        return new Section(Structure.TRUSS, 1, 11, 2,
+            Map.of(Role.DECK_SURFACE, "minecraft:smooth_stone", Role.DECK_BODY, "minecraft:stone_bricks",
+                Role.TRUSS_CHORD, "minecraft:red_concrete", Role.TRUSS_WEB, "minecraft:orange_concrete",
+                Role.TRUSS_CROSS, "minecraft:gray_concrete"),
+            null, null, null, new AbutmentSpec(AbutmentPlacement.BOTH, AbutmentType.STRAIGHT_WALL,
+                11, 2, "minecraft:stone_bricks"), null, null, null, null, truss);
+    }
+
     private static Section styledSlab(BridgeCrossSection.Use use, int width, String surface, SupportSpec supports) {
         var edge = new BridgeCrossSection.Band(BridgeCrossSection.Kind.EDGE, 1, "minecraft:stone_bricks");
         var passage = new BridgeCrossSection.Band(use == BridgeCrossSection.Use.FOOT
@@ -410,6 +494,17 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
         Role.DECK_SURFACE, "minecraft:smooth_stone", Role.DECK_BODY, "minecraft:stone_bricks",
         Role.MAIN_GIRDER, "minecraft:gray_concrete");
     public static final Map<String, Section> PRESETS = registry(
+        new Preset(WARREN, truss(BridgeTruss.Pattern.WARREN, BridgeTruss.Placement.THROUGH)),
+        new Preset(DECK_WARREN, truss(BridgeTruss.Pattern.WARREN, BridgeTruss.Placement.DECK)),
+        new Preset(PRATT, truss(BridgeTruss.Pattern.PRATT, BridgeTruss.Placement.THROUGH)),
+        new Preset(HOWE, truss(BridgeTruss.Pattern.HOWE, BridgeTruss.Placement.THROUGH)),
+        new Preset(STRAIGHT_FRAME, frame(BridgeFrame.Kind.STRAIGHT)),
+        new Preset(V_FRAME, frame(BridgeFrame.Kind.V)),
+        new Preset(PORTAL_FRAME, frame(BridgeFrame.Kind.PORTAL)),
+        new Preset(STONE_ARCH, arch(BridgeArch.Shape.CIRCULAR, BridgeArch.Web.SOLID, 9, false)),
+        new Preset(OPEN_ARCH, arch(BridgeArch.Shape.PARABOLA, BridgeArch.Web.POSTS, 7, false)),
+        new Preset(RIB_ARCH, arch(BridgeArch.Shape.SEMI_ELLIPSE, BridgeArch.Web.POSTS, 2, true)),
+        new Preset(THROUGH_ARCH, arch(BridgeArch.Shape.PARABOLA, BridgeArch.Web.HANGERS, 1, true)),
         new Preset(SLAB, new Section(Structure.BEAM_SLAB, 1, 7, 2, Map.of(
             Role.DECK_SURFACE, "minecraft:smooth_stone", Role.DECK_BODY, "minecraft:stone_bricks"))),
         new Preset(BOX, new Section(Structure.BEAM_BOX, 1, 11, 2, BEAM_MATERIALS, new Box(7, 4, true, 1), null)),
@@ -434,13 +529,23 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
 
     /** Null alignment is the only unset-path representation. */
     public record Design(UUID id, long revision, String name, Alignment alignment, double elevation, Section section,
-                         BridgeProfile profile) {
+                         BridgeProfile profile, BridgeSpans spans) {
+        public Design(UUID id, long revision, String name, Alignment alignment, double elevation, Section section,
+                      BridgeProfile profile) {
+            this(id, revision, name, alignment, elevation, section, profile, null);
+        }
+
         public Design(UUID id, long revision, String name, Alignment alignment, double elevation, Section section) {
             this(id, revision, name, alignment, elevation, section, null);
         }
 
         public Design edit(String title, Alignment path, double y, Section parameters, BridgeProfile nextProfile) {
-            return new Design(id, Math.incrementExact(revision), title, path, y, parameters, nextProfile);
+            return edit(title, path, y, parameters, nextProfile, spans);
+        }
+
+        public Design edit(String title, Alignment path, double y, Section parameters,
+                           BridgeProfile nextProfile, BridgeSpans nextSpans) {
+            return new Design(id, Math.incrementExact(revision), title, path, y, parameters, nextProfile, nextSpans);
         }
 
         public Design {
@@ -449,7 +554,7 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
             }
             Objects.requireNonNull(id);
             Objects.requireNonNull(section);
-            if (alignment != null && section.support() != null && section.spans(alignment) > 1) {
+            if (alignment != null && section.support() != null && (section.spans(alignment) > 1 || spans != null && spans.marks().size() > 2)) {
                 checkState(section.support().pierMaterial());
                 checkState(section.support().capMaterial());
             }
@@ -466,8 +571,12 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
             return new Design(UUID.randomUUID(), 1, name, null, 64, PRESETS.get(SLAB));
         }
 
+        int endWalkY() {
+            return profile == null ? (int) Math.floor(elevation) : profile.endY();
+        }
+
         public Design copy(String newName) {
-            return new Design(UUID.randomUUID(), 1, newName, alignment, elevation, section, profile);
+            return new Design(UUID.randomUUID(), 1, newName, alignment, elevation, section, profile, spans);
         }
 
         public Design edit(String title, Alignment path, double y, Section parameters) {

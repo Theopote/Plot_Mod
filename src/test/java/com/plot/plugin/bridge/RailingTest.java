@@ -78,6 +78,22 @@ final class RailingTest {
         verifyHistory(d, "P312");
     }
 
+    @Test void trussHistory() {
+        for (String id : TRUSS_PRESETS) verifyHistory(design(PRESETS.get(id), -19, 0, 19, 0), "T508 " + id);
+    }
+
+    @Test void frameHistory() {
+        for (String id : FRAME_PRESETS) verifyHistory(design(PRESETS.get(id), -18, 0, 18, 0), "A409 " + id);
+    }
+
+    @Test void archHistory() {
+        for (String id : ARCH_PRESETS) verifyHistory(design(PRESETS.get(id), -18, 0, 18, 0), "A409 " + id);
+    }
+
+    @Test void gradedEndsHistory() {
+        verifyHistory(BridgeProfileTest.withEnds(), "P307 ends");
+    }
+
     @Test void gradedPierHistory() {
         var d = Design.draft("grade").edit("grade", new Alignment(Space.WORLD_XZ, -24, 0, 24, 0),
             64, PRESETS.get(WALL), new BridgeProfile(70, List.of()));

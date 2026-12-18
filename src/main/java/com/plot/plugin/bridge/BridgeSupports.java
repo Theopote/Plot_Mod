@@ -85,26 +85,36 @@ final class BridgeSupports {
     }
 
     static boolean active(Design d) {
-        return d.section().support() != null && d.section().spans(d.alignment()) > 1;
+        return d.section().support() != null && BridgeSpans.count(d) > 1;
     }
 
     static boolean allowWater(Design d) {
         return active(d) && d.section().support().allowWater();
     }
 
-    private static Set<Cell> rectangle(Design d, BridgePath path, int n, int i, double offset, int width, int depth) {
+    static Set<Cell> rectangle(Design d, BridgePath path, int n, int i, double offset, int width, int depth) {
+        int numerator = BridgeSpans.custom(d) ? d.spans().marks().get(i).fraction() : i;
+        int denominator = BridgeSpans.custom(d) ? BridgeSpans.SCALE : n;
+        return stationRect(d, path, numerator, denominator, offset, width, depth);
+    }
+
+    static Set<Cell> stationRect(Design d, BridgePath path, int numerator, int denominator,
+                                 double offset, int width, int depth) {
         var cells = new LinkedHashSet<Cell>();
         if (path != null) {
-            var frame = path.at(path.length() * i / n);
+            var frame = path.at(path.length() * ((double) numerator / denominator));
             var left = frame.point().shift(-frame.tz() * (offset + width / 2.0), frame.tx() * (offset + width / 2.0));
             var right = left.shift(frame.tz() * width, -frame.tx() * width);
             double dx = frame.tx() * depth / 2, dz = frame.tz() * depth / 2;
             BridgeCurvedLayout.cover(cells, left.shift(-dx, -dz), left.shift(dx, dz),
                 right.shift(dx, dz), right.shift(-dx, -dz));
-        } else SlabPlanner.support(d, i, n, offset, width, depth,
+        } else {
+            if (BridgeSpans.custom(d) && BridgeSpans.swapped(d)) numerator = denominator - numerator;
+            SlabPlanner.support(d, numerator, denominator, offset, width, depth,
             (z, start, end) -> {
                 for (int x = start; x < end; x++) cells.add(new Cell(x,z));
             });
+        }
         if (cells.isEmpty()) throw new IllegalArgumentException("contact");
         return cells;
     }
@@ -118,11 +128,19 @@ final class BridgeSupports {
     static Layout prepare(Design d, int upper, List<Set<Cell>> bearings) {
         Section s = d.section();
         var spec = s.support();
-        int n = s.spans(d.alignment());
+        int n = BridgeSpans.count(d);
         var path = d.alignment().shape() == null ? null : BridgePath.construction(d.alignment(), s.width());
         int top = BridgePlanner.BeamLevels.of(d).bearingY();
         if (spec.capWidth() > s.width() || (path == null ? d.alignment().length() : path.length()) / n <= spec.capDepth())
             throw new IllegalArgumentException("pier_overlap");
+        if (BridgeSpans.custom(d)) {
+            double length = path == null ? d.alignment().length() : path.length();
+            for (int i = 1; i <= n; i++) {
+                int delta = d.spans().marks().get(i).fraction() - d.spans().marks().get(i - 1).fraction();
+                if (length * delta <= (double) spec.capDepth() * BridgeSpans.SCALE)
+                    throw new IllegalArgumentException("pier_overlap");
+            }
+        }
         int columns = spec.type() == Pier.DOUBLE ? 2 : 1;
         if ((long)(n-1)*columns*spec.width()*spec.depth() > MAX_COLUMNS)
             throw new IllegalArgumentException("terrain_budget");
@@ -131,6 +149,10 @@ final class BridgeSupports {
         int samples = 0;
         for (int i=1; i<n; i++) {
             var cap = rectangle(d, path, n, i, 0,spec.capWidth(),spec.capDepth());
+            if (d.spans() != null && d.spans().blocked(cap)) {
+                boolean locked = BridgeSpans.custom(d) && d.spans().marks().get(i).locked();
+                throw new Problem(locked ? "span_locked" : "span_zone", cap.iterator().next());
+            }
             separate(allCaps,cap);
             allCaps.addAll(cap);
             for (var bearing : bearings)
@@ -512,10 +534,10 @@ final class BridgeSupports {
             BridgeApproachPlanner.approachAdmit(approach, site, world, remaining, need);
             boolean anyApproach = remaining.stream().anyMatch(this::isApproachWrite);
             boolean anyUpper = remaining.stream().anyMatch(w ->
-                !isApproachWrite(w) && w.y() >= layout.top(w));
+                !isApproachWrite(w) && rank(w) == 2);
             for (Write w : remaining) {
                 if (isApproachWrite(w)) continue;
-                if (w.y() >= layout.top(w)) continue;
+                if (rank(w) == 2) continue;
                 Cell c = new Cell(w.x(), w.z());
                 if (abutments != null && abutments.containsBody(c, w.y())) {
                     if (!abutmentGroundMatches(site, c)) throw new Problem("terrain_changed", c);
@@ -543,7 +565,7 @@ final class BridgeSupports {
             // are part of this redo (slab-only top==bottom would otherwise false-trigger).
             boolean onlyUpper = anyUpper && !anyApproach && remaining.stream()
                 .filter(w -> !isApproachWrite(w))
-                .allMatch(w -> w.y() >= layout.top(w));
+                .allMatch(w -> rank(w) == 2);
             if (onlyUpper && !structureIntact(site, world)) throw new Problem("terrain_changed",
                 problemCell());
             boolean needsShafts = remaining.stream().noneMatch(w ->
@@ -596,13 +618,13 @@ final class BridgeSupports {
                 if (approach.isFill(c.x(), y, c.z()) && !clearance(site, c, y)) return false;
                 return BridgeApproachPlanner.approachSafe(approach, site, c, y, world);
             }
-            // Upper occupancy matches first-build checkColumn/restorable (not air-only clearance).
-            if (y >= layout.top(c)) return true;
+
             if (abutments != null && abutments.containsBody(c, y)) {
                 if (!clearance(site, c, y)) return false;
                 if (!abutmentGroundMatches(site, c)) return false;
                 return abutmentContinuous(world, c, abutments.ground().get(c).y() + 1, y);
             }
+            if (y >= layout.top(c)) return true;
             if (!clearance(site, c, y)) return false;
             Ground g = ground.get(c);
             if (y < layout.bottom(c)) {

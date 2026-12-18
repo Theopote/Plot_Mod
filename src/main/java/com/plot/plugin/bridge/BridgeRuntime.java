@@ -241,10 +241,10 @@ final class BridgeRuntime {
                     }
                 }
                 if (BridgeSupports.active(d)) {
-                    int n = d.section().spans(d.alignment());
+                    int n = BridgeSpans.count(d);
                     var spec = d.section().support();
                     if (n <= BridgeSupports.MAX_COLUMNS + 1) for (int i = 1; i < n; i++) {
-                        var f = path.at(path.length() * i / n);
+                        var f = path.at(path.length() * BridgeSpans.ratio(d, i, n));
                         double dx = f.tx() * spec.capDepth(), dz = f.tz() * spec.capDepth();
                         contour.accept(SlabPlanner.orientedOutline(f.point().x() - dx / 2, f.point().z() - dz / 2,
                             dx, dz, spec.capWidth() / 2.0), 0xff74b9e6);
@@ -266,13 +266,15 @@ final class BridgeRuntime {
                         0xffd59e74);
             }
             if (BridgeSupports.active(d)) {
-                int n = section.spans(d.alignment());
+                int n = BridgeSpans.count(d);
                 var spec = section.support();
                 double x = (outline[0].x()+outline[3].x())/2, z = (outline[0].z()+outline[3].z())/2;
                 double dx = outline[1].x()-outline[0].x(), dz = outline[1].z()-outline[0].z();
                 double length = d.alignment().length();
                 if (n <= BridgeSupports.MAX_COLUMNS+1) for (int i=1;i<n;i++) {
-                    double cx = x+dx*i/n, cz = z+dz*i/n;
+                    double ratio = BridgeSpans.ratio(d, i, n);
+                    if (BridgeSpans.custom(d) && BridgeSpans.swapped(d)) ratio = 1 - ratio;
+                    double cx = x + dx * ratio, cz = z + dz * ratio;
                     var cap = new SlabPlanner.Point[4];
                     for (int j=0;j<4;j++) {
                         double s = (j==0 || j==3 ? -.5 : .5)*spec.capDepth()/length;
@@ -373,7 +375,8 @@ final class BridgeRuntime {
 
     static String diagnostic(RuntimeException e) {
         return switch (String.valueOf(e.getMessage())) {
-            case "profile_grade", "profile_station", "profile_combination", "path_bend", "path_crossing", "path_combination", "railing_edge", "approach_taper", "approach_overlap", "pier_overlap", "contact", "terrain_budget", "no_ground", "pier_water", "pier_blocked", "terrain_changed", "separation", "review_writes", "journal_error", "bounds", "world", "projection", "chunk", "busy", "permission", "material", "protected",
+            case "truss_size", "truss_support", "frame_size", "arch_size", "arch_support", "arch_clearance", "member_alignment", "span_order", "span_zone", "span_main", "span_locked", "span_no_solution", "span_clearance",
+                 "profile_grade", "profile_station", "profile_combination", "path_bend", "path_crossing", "path_combination", "railing_edge", "approach_taper", "approach_overlap", "pier_overlap", "contact", "terrain_budget", "no_ground", "pier_water", "pier_blocked", "terrain_changed", "separation", "review_writes", "journal_error", "bounds", "world", "projection", "chunk", "busy", "permission", "material", "protected",
                  "single", "path_required", "integer", "expired", "budget", "pick_line", "changed",
                  "abutment_overlap", "abutment_size", "abutment",
                  "approach_cut", "approach_step", "clearance", "abut_conflict", "approach",

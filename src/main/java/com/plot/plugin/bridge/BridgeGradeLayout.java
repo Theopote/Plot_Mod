@@ -78,15 +78,10 @@ final class BridgeGradeLayout {
         return total;
     }
 
-    private static BridgeSupports.Layout supports(Design d, List<Sweep> flat, List<Sweep> graded, int total) {
+    private static BridgeSupports.Layout supports(Design d, List<Set<Cell>> bearings,
+                                                   Map<Cell, Integer> underside, int total) {
         if (!BridgeSupports.active(d)) return null;
-        int bearing = BeamLevels.of(d).bearingY();
-        var bearings = new ArrayList<Set<Cell>>();
-        for (var sweep : flat) if (sweep.bottom() == bearing) bearings.add(footprint(sweep));
         var layout = BridgeSupports.prepare(d, total, bearings);
-        var underside = new HashMap<Cell, Integer>();
-        for (var sweep : graded) for (var c : footprint(sweep))
-            underside.merge(c, sweep.bottom(), Math::min);
         var levels = new LinkedHashMap<Cell, BridgeSupports.CapLevel>();
         int height = d.section().support().capHeight();
         for (var station : layout.stations()) {
@@ -110,10 +105,34 @@ final class BridgeGradeLayout {
         return new BridgeSupports.Layout(layout.top(), layout.bottom(), layout.stations(), levels);
     }
 
+    private static BridgeAbutments.Footprint abutments(Design d, List<Set<Cell>> bearings,
+            Map<Cell, Integer> underside, BridgeSupports.Layout supports) {
+        if (!BridgeAbutments.active(d)) return null;
+        var exclusive = new HashSet<Cell>();
+        if (supports != null) for (var station : supports.stations()) {
+            exclusive.addAll(station.cap());
+            exclusive.addAll(station.feet());
+        }
+        var foot = BridgeAbutments.prepare(d, exclusive, bearings);
+        var tops = new LinkedHashMap<Cell, Integer>();
+        for (var entry : foot.targetTop().entrySet()) {
+            var c = entry.getKey();
+            int shift = foot.end().contains(c) ? d.endWalkY() - (int) d.elevation() : 0;
+            int top = entry.getValue() + shift;
+            boolean body = foot.bodyStart().contains(c) || foot.bodyEnd().contains(c);
+            // Use the actual stepped bottom plate at contact. Keep extensions at their
+            // own end elevation; a wing intersecting another leg must never cut it.
+            if (body && bearings.stream().anyMatch(b -> b.contains(c))) top = underside.get(c);
+            if (top > underside.getOrDefault(c, Integer.MAX_VALUE))
+                throw new BridgeSupports.Problem("abutment_overlap", c);
+            tops.put(c, top);
+        }
+        return new BridgeAbutments.Footprint(foot.start(), foot.end(), foot.bodyStart(), foot.bodyEnd(),
+            Map.copyOf(tops), foot.bearingTop());
+    }
+
     static Layout prepare(Design d, List<Sweep> sweeps, int total) {
-        // Reject structures whose bearing or connection layers require additional step geometry.
-        if (BridgeAbutments.active(d) || BridgeApproach.active(d)
-                || d.section().thickness() < 2)
+        if (d.section().thickness() < 2)
             throw new IllegalArgumentException("profile_combination");
         var grade = new BridgeGradeLayout(d);
         var heights = new HashMap<Cell, Integer>();
@@ -141,6 +160,13 @@ final class BridgeGradeLayout {
                 sweep.bottom() + shift, sweep.top() + shift, sweep.role())));
         }
         total = connectFlanges(d, sweeps, heights, result, total);
-        return new Layout(d, List.copyOf(result), total, supports(d, sweeps, result, total), null);
+        int bearing = BeamLevels.of(d).bearingY();
+        var bearings = new ArrayList<Set<Cell>>();
+        for (var sweep : sweeps) if (sweep.bottom() == bearing) bearings.add(footprint(sweep));
+        var underside = new HashMap<Cell, Integer>();
+        for (var sweep : result) for (var c : footprint(sweep))
+            underside.merge(c, sweep.bottom(), Math::min);
+        var supports = supports(d, bearings, underside, total);
+        return new Layout(d, List.copyOf(result), total, supports, abutments(d, bearings, underside, supports));
     }
 }

@@ -96,6 +96,9 @@ public final class BridgePlanner {
 
     static String algorithm(Section s) {
         String base = switch (s.structure()) {
+            case TRUSS -> "truss-v1/" + s.truss();
+            case FRAME -> "frame-v1/" + s.frame();
+            case ARCH -> "arch-v1/" + s.arch();
             case BEAM_SLAB -> "slab-1.2a-grid2";
             case BEAM_BOX -> "box-1.2a-grid2/" + s.box();
             case BEAM_TWIN_GIRDER -> "twin-1.2a-grid2/" + s.twin();
@@ -117,7 +120,7 @@ public final class BridgePlanner {
         Alignment a = d.alignment();
         if (a == null) throw new IllegalArgumentException("path_required");
         Section s = d.section();
-        if (s.support() == null && s.spanCount() != 1) throw new IllegalArgumentException("single");
+        if (s.support() == null && (s.spanCount() != 1 || BridgeSpans.count(d) != 1)) throw new IllegalArgumentException("single");
         if (d.elevation() != Math.rint(d.elevation()) || s.thickness() != Math.rint(s.thickness())
             || s.width() != Math.rint(s.width())) throw new IllegalArgumentException("integer");
         if (Math.abs(d.elevation()) > 30_000_000) throw new IllegalArgumentException("bounds");
@@ -126,6 +129,8 @@ public final class BridgePlanner {
         if (area > MAX_COLUMNS || area * s.thickness() > MAX_WRITES || length > MAX_ROWS)
             throw new IllegalArgumentException("budget");
 
+        if (s.structure().straightLevelOnly() && (a.shape() != null || d.profile() != null))
+            throw new IllegalArgumentException("member_alignment");
         if (d.profile() != null) d.profile().validate((int) d.elevation(), length);
         if (a.shape() != null) return BridgeCurvedLayout.prepare(d);
 
@@ -175,6 +180,9 @@ public final class BridgePlanner {
     }
 
     static Layout assemble(Design d, List<Sweep> sweeps, int total) {
+        if (d.section().truss() != null) return BridgeTrussPlanner.prepare(d, sweeps, total);
+        if (d.section().frame() != null) return BridgeFramePlanner.prepare(d, sweeps, total);
+        if (d.section().arch() != null) return BridgeArchPlanner.prepare(d, sweeps, total);
         if (d.profile() != null) return BridgeGradeLayout.prepare(d, sweeps, total);
         int bearingTop = BeamLevels.of(d).bearingY();
         var bearings = new ArrayList<Set<BridgeSupports.Cell>>();
@@ -218,7 +226,7 @@ public final class BridgePlanner {
                 .map(band -> site.verifyMaterial(band.material())).toList();
             var writes = new ArrayList<Write>(size);
             var roles = new HashMap<Write, Role>();
-            int bearingTop = BeamLevels.of(design).bearingY();
+            int bearingTop = design.profile() == null ? BeamLevels.of(design).bearingY() : Integer.MIN_VALUE;
             for (Sweep sweep : sweeps) for (Span span : sweep.rows()) {
                 for (int x = span.start; x < span.end; x++) {
                     site.checkColumn(x, span.z, sweep.bottom(), sweep.top());
@@ -232,6 +240,8 @@ public final class BridgePlanner {
                 }
             }
             var budget = new ProbeBudget();
+            BridgeTrussPlanner.checkPassage(design, sweeps, site, budget);
+            BridgeArchPlanner.checkPassage(design, sweeps, site, budget);
             BridgeRailings.append(design, partition, site, writes, roles, budget);
             BridgeSupports.Snapshot snapshot = null;
             Set<BridgeSupports.Cell> pierCells = new HashSet<>();
@@ -282,6 +292,7 @@ public final class BridgePlanner {
                 else throw new IllegalArgumentException("role_coverage");
                 roles.put(w, role);
             }
+            if (design.spans() != null) design.spans().checkVolumes(writes);
             return new BridgePlacementPlan(key, job, writes, List.of(), MaterialStatus.VERIFIED, snapshot, roles);
         }
     }

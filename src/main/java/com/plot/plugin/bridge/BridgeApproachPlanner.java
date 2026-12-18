@@ -188,12 +188,22 @@ final class BridgeApproachPlanner {
             deckCells, occupancy, writeStates, ground, surfaceYs, walkYs, paveBaselines, fillKeys,
             surfaceKeys, reusedKeys, cutKeys, cutBaselines, cutColumns, abutSupport, writes, budget, bounds,
             surfaceMat, fillMat, evidence);
-        EndStats end = planEnd(d, site, foot.end(), false, deckWalkY, spec, abutTops, abutCells,
+        EndStats end = planEnd(d, site, foot.end(), false, d.endWalkY(), spec, abutTops, abutCells,
             deckCells, occupancy, writeStates, ground, surfaceYs, walkYs, paveBaselines, fillKeys,
             surfaceKeys, reusedKeys, cutKeys, cutBaselines, cutColumns, abutSupport, writes, budget, bounds,
             surfaceMat, fillMat, evidence);
 
-        assertAdjacentSurfaceSteps(surfaceYs);
+        if (d.profile() != null) {
+            var connected = new HashMap<>(surfaceYs);
+            for (var sweep : layout.sweeps()) if (sweep.role() == Role.DECK_SURFACE)
+                for (var row : sweep.rows()) for (int x = row.start(); x < row.end(); x++) {
+                    var c = new Cell(x, row.z());
+                    int y = sweep.top() - 1;
+                    Integer shared = connected.put(c, y);
+                    if (shared != null && shared != y) throw new Problem("approach_step", c);
+                }
+            assertAdjacentSurfaceSteps(connected);
+        } else assertAdjacentSurfaceSteps(surfaceYs);
         assertCutPlanConsistency(writes, cutKeys, cutBaselines, cutColumns);
 
         int paveBlocks = start.pave() + end.pave();

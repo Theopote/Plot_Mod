@@ -8,7 +8,7 @@
 - 实际 checkout HEAD：630b08ff0c71ec53e0b9b9b5d7818dafb8690e54
 - branch / 初始 dirty 状态：master，仅启动说明、总纲、跟踪模板未跟踪
 - 实际 Java / Minecraft / Fabric / Gradle：Temurin 25.0.4.1 / 1.21.10 / Loader 0.18.4 + API 0.138.4 / 9.9.4，Loom 1.15.5
-- 上次继续点：R3-02，见下方工作记录
+- 上次继续点：R4-02，见下方工作记录
 - 挖方生产状态：本基线冻结
 - 道路接管生产状态：本基线尚未实现
 - 上次自动化证据：[GitHub CI 49964436997](https://github.com/Theopote/Plot_Mod/actions/runs/49964436997) 五项通过；本地运行见下表。
@@ -30,10 +30,10 @@
 | R2 | R2-03 墩台/引道组合 | PARTIAL | IMPLEMENTED | ApproachTransitionTest 与既有墩台回归 | 保留 CUSTOM，TAPERED 显式启用居中渐变 |
 | R2 | R2-04 护栏与六样式 | NOT STARTED | IMPLEMENTED | RailingTest、BridgeRailings、BridgeBuild | 真机待测 |
 | R3 | R3-01 路径与 stationing | PARTIAL（直线已实现） | IMPLEMENTED | BridgePathTest、BridgeCurveTest | 客户端待测 |
-| R3 | R3-02 曲线扫掠 | NOT STARTED | IN PROGRESS | BridgeCurvedLayout、BridgeCurveTest | 见工作记录 |
-| R3 | R3-03 纵断面 | PARTIAL（水平已实现） | 待填 | | |
-| R3 | R3-04 主跨/手动/禁墩及净空 | PARTIAL（既有跨数/间距） | 待填 | | |
-| R4 | R4-01 拱桥、R4-02 刚构 | NOT STARTED | NOT STARTED | | |
+| R3 | R3-02 曲线扫掠 | NOT STARTED | IMPLEMENTED | BridgeCurvedLayout、BridgeCurveTest | 见工作记录 |
+| R3 | R3-03 纵断面 | PARTIAL（水平已实现） | IMPLEMENTED | BridgeProfileTest、RailingTest | 真机待验 |
+| R3 | R3-04 主跨/手动/禁墩及净空 | PARTIAL（既有跨数/间距） | IMPLEMENTED | BridgeSpansTest | 真机待验 |
+| R4 | R4-01 拱桥、R4-02 刚构 | NOT STARTED | IMPLEMENTED | BridgeArchTest、BridgeFrameTest、RailingTest | 真机待验 |
 | R5 | R5-01 桁架图与真实体素 | NOT STARTED | NOT STARTED | | |
 | R6 | R6-01 斜拉塔/索/桥面 | NOT STARTED | NOT STARTED | | |
 | R7 | R7-01 悬索主缆/吊索/锚 | NOT STARTED | NOT STARTED | | |
@@ -44,8 +44,8 @@
 | R9 | R9-02 独占归属和接缝 | NOT STARTED | NOT STARTED | | |
 | R10 | R10-01..05 性能、故障、回归、真机、交付 | NOT STARTED | NOT STARTED | | |
 
-阶段停止点：R3-02 曲线扫掠
-下一最先可执行任务：R3-03 纵断面，保留 R3-02 扩展验收项。R1 客户端与发布准入继续冻结。
+阶段停止点：R4-02 刚构
+下一最先可执行任务：R5-01 桁架图模型，保留 R3-02 扩展验收项。R1 客户端与发布准入继续冻结。
 安全冻结是否变化：否（证据及确认人，不得提前解除）
 
 ### CUT 风险关闭记录
@@ -72,7 +72,7 @@
 | E01–E12 | R1 | | 待填 |
 | B201–B210 | R2 | | 待填 |
 | P301–P312 | R3 | BeamSectionTest、BridgePathTest、BridgeCurveTest、RailingTest | PARTIAL |
-| A401–A409 | R4 | | 待填 |
+| A401–A409 | R4 | BridgeArchTest、RailingTest | PARTIAL |
 | T501–T509 | R5 | | 待填 |
 | C601–C609 | R6 | | 待填 |
 | S701–S708 | R7 | | 待填 |
@@ -126,6 +126,23 @@
 | 2026-12-18 | R3-02 隔离项目缓存 | 同上加 --project-cache-dir .gradle/bridge-r3/cache | 1 | 383/1/0 | bridge-r3-snap-cache.log | 奇宽桥面接偶宽引道占 28 格，应为 24 格 |
 | 2026-12-18 | R3-02 修正引道奇偶 | 同上 | 0 | 384/0/0 | bridge-r3-parity.log | PASS |
 
+| 2026-12-18 | R3-02 全量 | JDK21 --project-cache-dir .gradle/bridge-r3/full-cache -I .gradle/bridge-r3/all.gradle test --continue | 1 | 7906/2/2 | bridge-r3-sweep-all.log | 道路 Phase2531 曲线护栏两个配置均仅连通 9/11 列 |
+| 2026-12-18 | R3-03 模型、编辑器 | R3 隔离桥梁测试 | 0 | 387/0/0 | bridge-r3-profile.log、bridge-r3-profile-editor.log | PASS |
+| 2026-12-18 | R3-03 道路复验 | 全量参数加 --tests com.plot.plugin.road.pipeline.e2e.Phase2531BridgeFacilityJointAcceptanceTest | 0 | 14/0/0 | bridge-r3-road-recheck.log | 道路工作区更新后 PASS，未改道路源码 |
+| 2026-12-18 | R3-03 梁带 | R3 隔离桥梁测试 | 0 | 388/0/0 | bridge-r3-grade-beams.log | PASS |
+| 2026-12-18 | R3-03 桥墩 | R3 隔离桥梁测试 | 0 | 390/0/0 | bridge-r3-grade-piers.log | PASS |
+| 2026-12-18 | R3-03 桥台引道 | R3 隔离桥梁测试 | 0 | 392/0/0 | bridge-r3-grade-ends.log | PASS |
+
+| 2026-12-18 | R3-03 全量 | JDK21 --project-cache-dir .gradle/bridge-r3/full-cache -I .gradle/bridge-r3/all.gradle test --continue | 0 | 7918/0/2 | bridge-r3-profile-full.log | PASS |
+| 2026-12-18 | R3-04 跨径模型 | R3 隔离桥梁测试 | 0 | 395/0/0 | bridge-r3-spans.log | PASS |
+| 2026-12-18 | R3-04 编辑器 | R3 隔离桥梁测试 | 0 | 395/0/0 | bridge-r3-spans-ui.log | PASS |
+
+| 2026-12-18 | R3 回归 | JDK21 --project-cache-dir .gradle/bridge-r3/full-cache -I .gradle/bridge-r3/all.gradle test build runServerSmoke runGameTest --continue | 0 | 7921/0/2，GT 22/0/0 | bridge-r3-acceptance.log | PASS，含冒烟 |
+| 2026-12-18 | R4-01 首编 | R3 隔离桥梁测试 | 1 | 未运行 | bridge-r4-compile.log | BridgePanel 角色配色缺少分支，已补齐 |
+| 2026-12-18 | R4-01 四种拱桥 | R3 隔离桥梁测试 | 0 | 399/0/0 | bridge-r4-arches.log | PASS |
+
+| 2026-12-18 | R4-02 变高度实腹刚构 | R3 隔离桥梁测试 | 0 | 403/0/0 | bridge-r4-frame.log | PASS |
+
 JDK21 路径为 C:/Program Files/Eclipse Adoptium/jdk-21.0.4.7-hotspot。日志位于工作区根目录，未纳入 Git。git diff --check 返回 0（换行符提示）。基线全量结果不能替代修改后的全量验收。
 
 ### R1-01 本地修改记录
@@ -170,6 +187,24 @@ RailingTest#sixStylesWithRealRoleCoverageAndSeparateRailWaves、railingNeverStea
 
 续接 311d81edb。BridgePath.construction 在计算圆角之前仅吸附正交边的横向坐标，保留原控制点，若吸附导致退化或反向则拒绝生成。曲线算法键升级为 curve-v2。自动跨数、盖梁、端部、横断面、画布、长度显示使用施工路径，奇偶宽度不同的正交桥台及引道沿用 abutLateral。BridgeCurveTest 新增四种宽度、近正交大坐标、短边退化与反向检查。复杂桥台组合、宽度统计和客户端联调仍需验收。
 
+### R3-03 · 纵断面与支承
+
+复核 ea544cba8，续接 1130e04b2。旧水平设计省略 profile。起点使用原 elevation，终点与控制点按全长百万分比保存，反向为 1000000−s。打开编辑器按已加载地形采样至多 129 点，未知断开，拖动仅改私有缓冲。正式计划按每列中心投影、线性插值、整数离散、四邻接校验。箱梁和双梁在高侧补连接，保留空腔。盖梁按实际支承面分列定高，底部水平。施工、复验和历史沿用同一 Layout。桥台柱顶与实际梁底接触，端部引道使用各自设计高程。修正高端桥台在变标高布局中的检查顺序，加入分析缓存纵断面身份校验与桥面引道接缝检查。
+
+R3 隔离桥梁测试使用 JDK21 gradlew.bat --project-cache-dir .gradle/bridge-r3/cache -I .gradle/bridge-r3/init.gradle test --tests com.plot.plugin.bridge.*。BridgeProfileTest、RailingTest 覆盖不同墩高、桥台引道、反向、施工和 History。厚度小于 2 格、无足够梁腔过渡空间、盖梁内高差超过 1 格时拒绝。真机编辑、跨世界重入与超限操作待验。
+
+### R3-04 · 跨径与支撑避让
+
+BridgeSpans 保留旧 AUTO/MANUAL 跨数，独立保存可反向的比例站点、UUID、锁定及世界坐标区域。主跨采用奇数跨对称方案。编辑器拖动仅改缓冲，点击试算按半格步长逐墩从近到远搜索，严格锁定，不超过 2048 次候选，定稿前再过正式几何验证。当前为局部确定性避让，不能保证全局最佳。禁墩区按盖梁完整足迹检查，墩脚必须被盖梁包含。三维净空盒按正式写入坐标拒绝交叠，不清除已有地形。BridgeSpansTest 覆盖 P309/P310，客户端交互待验。
+
+### R4-01 · 公共构件与拱桥
+
+BridgeMembers 以既有直线精确轮廓为局部坐标原点，按原扫描器生成带状构件。BridgeArchPlanner 对单跨拱圈采用逐覆盖格解析求高、相邻高差补面，拱脚使用两端全宽桥台。开放式立柱、实腹墙、双肋、穿越式吊杆同属正式计划。穿越式禁止引道及自定义横断面，检查中部通行净空。形状、材料与设计参数可存档。BridgeArchTest 覆盖曲线参照、正交及斜交、反向、面连通、空腔、基础与阻挡。RailingTest 验证四种样式完整施工和撤销重做。仅自动化验证，未做客户端视觉验收。
+
+### R4-02 · 实腹刚构
+
+BridgeFramePlanner 通过支点距离和 smoothstep 加厚主梁，按局部高度连接直柱、V 形或门式支腿。底层必须被盖梁完整包含，邻层面接触，顶层接实际梁底。桥台顶标高取各列梁底，沿用正式地形、保护与历史。拒绝弯坡、无中间支承、过短跨径或无法表达的支腿。BridgeFrameTest、RailingTest 验证三种预设、反向、斜交、接触、存档及完整施工历史。仅支持实腹主梁及全宽直墙桥台。客户端显示和取消中途扰动仍待验。
+
 性能指标见主规范 R10；硬件、JDK、场景、p50/p95、内存峰值、probe/候选/写入数、取消时间、预算上限均要填写，未运行记录 NOT RUN。
 
 ## 4. 最终验收摘要（验收标准见主规范 §15）
@@ -204,7 +239,7 @@ RailingTest#sixStylesWithRealRoleCoverageAndSeparateRailWaves、railingNeverStea
 - [ ] 预设目录、as-built、用户手册、测试报告、最终验收及 BRIDGE_FINAL_REVIEW_HANDOFF.md 完成。
 - [ ] git diff --check 与状态已记录；无无关修改、无未授权推送或发布。
 
-最终状态：IN PROGRESS，R1 未闭环，R2 本地自动化通过，R3-02 进行中，R3–R10 未完成
+最终状态：IN PROGRESS，R1 未闭环，R2 本地自动化通过，R4-02 已实现，客户端待验，R5–R10 未完成
 最终审查 HEAD：待填  
 未关闭风险（级别、文件/方法、实际证据、影响、保护及下一步）：待填  
 建议审查者优先阅读：待填

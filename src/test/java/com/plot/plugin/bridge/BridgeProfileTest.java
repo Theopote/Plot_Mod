@@ -82,6 +82,38 @@ final class BridgeProfileTest {
         assertEquals("profile_combination", error.getMessage());
     }
 
+    static Design withEnds() {
+        var s = PRESETS.get(SLAB);
+        var abut = new AbutmentSpec(AbutmentPlacement.BOTH, AbutmentType.STRAIGHT_WALL, 5, 2,
+            "minecraft:cobblestone");
+        var approach = new ApproachSpec(ApproachPlacement.BOTH, 12, ApproachWidthMode.INHERIT_DECK,
+            null, ApproachTargetMode.MANUAL, 62.0);
+        var section = new Section(s.structure(), 1, s.width(), s.thickness(), s.materials(),
+            null, null, null, abut, approach);
+        return Design.draft("ends").edit("ends", new Alignment(Space.WORLD_XZ, 0, 0, 32, 0), 60,
+            section, new BridgeProfile(64, List.of()));
+    }
+
+    @Test void gradedEndsShareApproachAnalysisAndBearingHeights() {
+        var d = withEnds();
+        var site = new ApproachChecks.LandSite();
+        var analysis = ApproachChecks.analyze(d, site);
+        assertTrue(analysis.ok(), analysis.toString());
+        var plan = BeamSectionTest.plan(d);
+        var terrain = plan.terrain();
+        assertEquals(58, terrain.abutments().tops().get(new Cell(0, 0)));
+        assertEquals(62, terrain.abutments().tops().get(new Cell(31, 0)));
+        assertEquals(60, terrain.approach().walkY().get(new Cell(-1, 0)));
+        assertEquals(64, terrain.approach().walkY().get(new Cell(32, 0)));
+        for (var diff : analysis.diffs())
+            assertEquals(diff.targetWalkY(), terrain.approach().walkY().get(diff.cell()));
+        var reversed = d.edit("reverse", d.alignment().reversed(), 64, d.section(), d.profile().reversed(60));
+        assertEquals(plan.writes(), BeamSectionTest.plan(reversed).writes());
+        var changed = new Design(d.id(), d.revision(), d.name(), d.alignment(), 60, d.section(),
+            new BridgeProfile(63, List.of()));
+        assertFalse(BridgeApproachAnalysis.matches(analysis, changed, "world-a"));
+        BridgeSupports.assertWaveCover(plan.writes().size(), BridgeSupports.waves(plan));
+    }
     @Test void differentPierHeightsUseTheirOwnShaftAndCapGates() {
         var a = new Alignment(Space.WORLD_XZ, -24, 0, 24, 0);
         var d = Design.draft("grade").edit("grade", a, 64, PRESETS.get(WALL),
