@@ -78,12 +78,22 @@ final class RailingTest {
         verifyHistory(d, "P312");
     }
 
+    @Test void gradedPierHistory() {
+        var d = Design.draft("grade").edit("grade", new Alignment(Space.WORLD_XZ, -24, 0, 24, 0),
+            64, PRESETS.get(WALL), new BridgeProfile(70, List.of()));
+        verifyHistory(d, "P307");
+    }
+
     private static void verifyHistory(Design d, String label) {
         var site = new ApproachChecks.WorldBackedApproachSite();
         var p = BridgePlanner.plan(d, SlabChecks.key(d), SlabChecks.JOB, site);
         var queue = new BlockPlacementScheduler();
+        var rails = new HashSet<BlockPos>();
+        p.roles().forEach((w, role) -> {
+            if (role == Role.RAILING) rails.add(new BlockPos(w.x(), w.y(), w.z()));
+        });
         queue.setBlockWriterForTest((pos, state) -> {
-            if (pos.getY() == 64 && !state.equals("minecraft:air"))
+            if (rails.contains(pos) && !state.equals("minecraft:air"))
                 assertTrue(site.blocks.containsKey(pos.down()));
             site.blocks.put(pos, state);
             return true;

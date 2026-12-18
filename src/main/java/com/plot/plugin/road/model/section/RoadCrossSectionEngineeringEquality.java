@@ -39,6 +39,7 @@ public final class RoadCrossSectionEngineeringEquality {
         }
         if (!Objects.equals(left.getLaneCount(), right.getLaneCount())
                 || !Objects.equals(left.getWidth(), right.getWidth())
+                || !Objects.equals(left.getDefaultLaneWidth(), right.getDefaultLaneWidth())
                 || !equalsMaterial(left.getMaterial(), right.getMaterial())) {
             return false;
         }
@@ -68,6 +69,7 @@ public final class RoadCrossSectionEngineeringEquality {
         return Objects.equals(left.getLaneDividers(), right.getLaneDividers())
             && Objects.equals(left.getCenterLine(), right.getCenterLine())
             && left.getCenterLineStyle() == right.getCenterLineStyle()
+            && Objects.equals(left.getCenterLineSolid(), right.getCenterLineSolid())
             && Objects.equals(left.getMaterial(), right.getMaterial());
     }
 
@@ -112,6 +114,7 @@ public final class RoadCrossSectionEngineeringEquality {
         if (leftComponent instanceof Median left && rightComponent instanceof Median right) {
             return Objects.equals(left.getEnabled(), right.getEnabled())
                 && Objects.equals(left.getWidth(), right.getWidth())
+                && Objects.equals(left.getHeight(), right.getHeight())
                 && Objects.equals(left.getMaterial(), right.getMaterial());
         }
         if (leftComponent instanceof Shoulder left && rightComponent instanceof Shoulder right) {

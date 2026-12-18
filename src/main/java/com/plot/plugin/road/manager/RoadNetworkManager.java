@@ -3125,6 +3125,35 @@ public final class RoadNetworkManager {
         }
         if (fields.contains(RoadBatchEditField.STREETLIGHT_SPACING)) {
             road.setStreetlightSpacing(draft.streetlightSpacing());
+            var existingLamp = road.getCrossSection().getStreetFurniture().getRoadLampPlacement();
+            if (existingLamp != null) {
+                int spacing = draft.streetlightSpacing();
+                if (spacing <= 0) {
+                    road.getCrossSection().getStreetFurniture().setRoadLampPlacement(
+                        new com.plot.plugin.road.lamp.RoadLampPlacement(
+                            existingLamp.style(),
+                            existingLamp.sides(),
+                            existingLamp.spacing(),
+                            existingLamp.inset(),
+                            existingLamp.junctionSetback(),
+                            false,
+                            existingLamp.bridgeAllowed()));
+                } else {
+                    int clampedSpacing = Math.clamp(
+                        spacing,
+                        RoadParameterLimits.MIN_STREETLIGHT_SPACING,
+                        RoadParameterLimits.MAX_STREETLIGHT_SPACING);
+                    road.getCrossSection().getStreetFurniture().setRoadLampPlacement(
+                        new com.plot.plugin.road.lamp.RoadLampPlacement(
+                            existingLamp.style(),
+                            existingLamp.sides(),
+                            clampedSpacing,
+                            existingLamp.inset(),
+                            existingLamp.junctionSetback(),
+                            true,
+                            existingLamp.bridgeAllowed()));
+                }
+            }
         }
         if (fields.contains(RoadBatchEditField.LANE_DIVIDERS)) {
             road.setLaneDividers(draft.laneDividers());

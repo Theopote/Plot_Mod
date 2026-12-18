@@ -240,28 +240,66 @@ public final class RoadOverlayRenderer {
             }
         }
 
-        // 自交螺旋/立交走廊无法用单轮廓耳切法三角化，改用左右边界逐段四边形条带填充，完整显示整条路带。
+        // R2-08: 自交螺旋/立交走廊无法用单轮廓耳切法三角化，改用左右边界比例推进条带填充（O(n)，支持非等点数与长螺旋）。
         if (fillTriangles.isEmpty()
                 && corridor.holes().isEmpty()
                 && corridor.leftBoundary().size() >= 2
-                && corridor.leftBoundary().size() == corridor.rightBoundary().size()
-                && corridor.leftBoundary().size() * 2 <= MAX_FILL_VERTICES) {
-            int n = corridor.leftBoundary().size();
-            List<Vec2d> stripVerts = new java.util.ArrayList<>(n * 2);
-            stripVerts.addAll(corridor.leftBoundary());
-            stripVerts.addAll(corridor.rightBoundary());
-            List<PolygonTriangulator.Triangle> stripTris = new java.util.ArrayList<>((n - 1) * 2);
-            for (int i = 0; i < n - 1; i++) {
-                stripTris.add(new PolygonTriangulator.Triangle(i, i + 1, n + i + 1));
-                stripTris.add(new PolygonTriangulator.Triangle(i, n + i + 1, n + i));
+                && corridor.rightBoundary().size() >= 2) {
+            int totalVerts = corridor.leftBoundary().size() + corridor.rightBoundary().size();
+            if (totalVerts <= MAX_STRIP_VERTICES) {
+                List<Vec2d> stripVerts = new java.util.ArrayList<>(totalVerts);
+                stripVerts.addAll(corridor.leftBoundary());
+                stripVerts.addAll(corridor.rightBoundary());
+                fillVertices = stripVerts;
+                fillTriangles = buildBoundaryStripTriangles(
+                    corridor.leftBoundary().size(), corridor.rightBoundary().size());
+            } else {
+                org.slf4j.LoggerFactory.getLogger(RoadOverlayRenderer.class).warn(
+                    "道路走廊条带顶点数 {} 超过上限 {}，跳过 2D 填充仅绘制边界线",
+                    totalVerts, MAX_STRIP_VERTICES);
             }
-            fillVertices = stripVerts;
-            fillTriangles = stripTris;
         }
 
         return new CorridorRenderCache(
             hasBounds, minX, minZ, maxX, maxZ,
             fillVertices, fillTriangles, selfIntersects);
+    }
+
+    static final int MAX_STRIP_VERTICES = 4096;
+
+    /**
+     * O(nL + nR) proportional triangle strip connecting left boundary [0..nL-1] and
+     * right boundary [nL..nL+nR-1], handling both equal and unequal vertex counts.
+     */
+    static List<PolygonTriangulator.Triangle> buildBoundaryStripTriangles(int leftCount, int rightCount) {
+        if (leftCount < 2 || rightCount < 2) {
+            return List.of();
+        }
+        List<PolygonTriangulator.Triangle> tris = new java.util.ArrayList<>(leftCount + rightCount - 2);
+        int i = 0;
+        int j = 0;
+        int maxI = leftCount - 1;
+        int maxJ = rightCount - 1;
+        while (i < maxI || j < maxJ) {
+            boolean advanceLeft;
+            if (i == maxI) {
+                advanceLeft = false;
+            } else if (j == maxJ) {
+                advanceLeft = true;
+            } else {
+                double nextLeftProgress = (double) (i + 1) / maxI;
+                double nextRightProgress = (double) (j + 1) / maxJ;
+                advanceLeft = nextLeftProgress <= nextRightProgress;
+            }
+            if (advanceLeft) {
+                tris.add(new PolygonTriangulator.Triangle(i, i + 1, leftCount + j));
+                i++;
+            } else {
+                tris.add(new PolygonTriangulator.Triangle(i, leftCount + j + 1, leftCount + j));
+                j++;
+            }
+        }
+        return tris;
     }
 
     private static void renderEntry(

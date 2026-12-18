@@ -225,8 +225,8 @@ final class ApproachChecks {
                 if (p.terrain().abutments() != null && !p.terrain().abutments().isEmpty()
                     && p.terrain().abutments().containsBody(cell, y))
                     return true;
-                if (y < p.terrain().layout().bottom()) return true;
-                return y >= p.terrain().layout().top()
+                if (y < p.terrain().layout().bottom(cell)) return true;
+                return y >= p.terrain().layout().top(cell)
                     ? p.terrain().structureIntact(site, look)
                     : p.terrain().supportsIntact(site, look);
             }
