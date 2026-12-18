@@ -65,14 +65,14 @@ class ProfileCompileInputsFingerprintSimplifyTest {
         road.setFlatVerticalIntent(intent);
         var withIntent = ProfileCompileInputsFingerprint.of(
             network, road, null, List.of(), null, bounds, 1L, config, null);
-        intent.setIntersectionOverride("n1", 70.0);
+        road.getFlatVerticalIntent().setIntersectionOverride("n1", 70.0);
         var withOverride = ProfileCompileInputsFingerprint.of(
             network, road, null, List.of(), null, bounds, 1L, config, null);
         org.junit.jupiter.api.Assertions.assertNotEquals(withIntent, withOverride);
 
         // 2) Node manual elevation
         RoadNode startNode = network.getNodes().values().iterator().next();
-        startNode.setManualElevation(72.0, com.plot.plugin.road.model.ManualElevationOrigin.USER_LOCKED);
+        startNode.setManualElevation(72.0);
         var withNodeLock = ProfileCompileInputsFingerprint.of(
             network, road, null, List.of(), null, bounds, 1L, config, null);
         org.junit.jupiter.api.Assertions.assertNotEquals(withOverride, withNodeLock);

@@ -255,20 +255,11 @@ class RoadGeometryUtilsTest {
             new Vec2d(4, 4),
             new Vec2d(0, 4)
         );
-        com.plot.api.world.ICoordinateService invalidCoord = new com.plot.api.world.ICoordinateService() {
-            @Override
-            public com.plot.api.world.WorldProjectionSnapshot captureProjection() {
-                return null;
-            }
-            @Override
-            public Vec2d canvasToWorld(Vec2d canvasPos) { return null; }
-            @Override
-            public Vec2d worldToCanvas(Vec2d worldPos) { return null; }
-            @Override
-            public double getBlockSize() { return 1.0; }
-            @Override
-            public boolean isAvailable() { return false; }
-        };
+        com.plot.api.world.ICoordinateService invalidCoord =
+            (com.plot.api.world.ICoordinateService) java.lang.reflect.Proxy.newProxyInstance(
+                com.plot.api.world.ICoordinateService.class.getClassLoader(),
+                new Class<?>[] { com.plot.api.world.ICoordinateService.class },
+                (proxy, method, args) -> null);
         org.junit.jupiter.api.Assertions.assertThrows(
             IllegalArgumentException.class,
             () -> RoadGeometryUtils.collectWorldCellPlanPoints(square, invalidCoord));

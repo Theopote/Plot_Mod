@@ -120,17 +120,18 @@ class RoadProfileQualityAnalyzerTest {
     void reportsUnloadedTerrainCoverageAndNonFiniteDesignGrade() {
         List<BuildHeightSample> samples = List.of(
             new BuildHeightSample(0.0, 64.0, 64),
-            new BuildHeightSample(10.0, 66.0, 66),
-            new BuildHeightSample(20.0, 66.0, 66));
+            new BuildHeightSample(10.0, 64.0, 64),
+            new BuildHeightSample(20.0, 66.0, 66),
+            new BuildHeightSample(30.0, 66.0, 66));
         RoadProfileChartData partialUnloaded = new RoadProfileChartData(
             "unloaded",
-            20.0,
-            List.of(0.0, 10.0, 20.0),
-            List.of(64.0, Double.NaN, Double.NaN),
-            List.of(64.0, Double.NaN, 66.0),
-            List.of(64.0, 66.0, 66.0),
+            30.0,
+            List.of(0.0, 10.0, 20.0, 30.0),
+            List.of(64.0, 64.0, Double.NaN, Double.NaN),
+            List.of(64.0, 64.0, Double.NaN, 66.0),
+            List.of(64.0, 64.0, 66.0, 66.0),
             samples,
-            List.of(64.0, Double.NaN, Double.NaN),
+            List.of(64.0, 64.0, Double.NaN, Double.NaN),
             List.of(),
             List.of(),
             true);
