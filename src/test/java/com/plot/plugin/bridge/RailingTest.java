@@ -70,6 +70,15 @@ final class RailingTest {
 
     @Test void guardedConstructionAndHistoryCoverTheExactPlan() {
         var d = design(PRESETS.get(FOOT), 0, 0, 20, 0);
+        verifyHistory(d, "B208");
+    }
+
+    @Test void curvedFootbridgeUsesExactPlanForConstructionUndoAndRedo() {
+        var d = Design.draft("curve").edit("curve", BridgeCurveTest.bend(12), 64, PRESETS.get(FOOT));
+        verifyHistory(d, "P312");
+    }
+
+    private static void verifyHistory(Design d, String label) {
         var site = new ApproachChecks.WorldBackedApproachSite();
         var p = BridgePlanner.plan(d, SlabChecks.key(d), SlabChecks.JOB, site);
         var queue = new BlockPlacementScheduler();
@@ -79,7 +88,7 @@ final class RailingTest {
             site.blocks.put(pos, state);
             return true;
         });
-        var job = new BridgeBuild(queue, ApproachChecks.approachAccess(p, site, site.blocks), p.key(), "B208");
+        var job = new BridgeBuild(queue, ApproachChecks.approachAccess(p, site, site.blocks), p.key(), label);
         var expected = new HashMap<BlockPos, String>();
         for (var w : p.writes()) expected.put(new BlockPos(w.x(), w.y(), w.z()), w.state());
         job.start(p, p.job(), command -> {});

@@ -94,12 +94,23 @@ class RoadNetworkLoadDefaultsTest {
     }
 
     @Test
-    void olderSchemaVersionsAreRejected() {
+    void olderSchemaVersionsMigrateWithWarningAndFutureVersionsAreRejected() throws Exception {
+        RoadNetwork migrated = RoadNetwork.fromJson("""
+            {
+              "schemaVersion": 1,
+              "nodes": [],
+              "edges": [],
+              "roads": []
+            }
+            """);
+        assertTrue(!migrated.getLoadMigrationWarnings().isEmpty());
+        assertTrue(migrated.toJson().contains("\"schemaVersion\": " + RoadNetwork.CURRENT_SCHEMA_VERSION));
+
         RoadNetworkFormatException error = assertThrows(
             RoadNetworkFormatException.class,
             () -> RoadNetwork.fromJson("""
                 {
-                  "schemaVersion": 1,
+                  "schemaVersion": 99,
                   "nodes": [],
                   "edges": [],
                   "roads": []

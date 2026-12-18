@@ -35,7 +35,6 @@ final class BridgeApproach {
         ApproachSpec spec = d.section().approach();
         Alignment a = d.alignment();
         if (a == null) throw new IllegalArgumentException("path_required");
-        if (a.shape() != null) throw new IllegalArgumentException("path_combination");
         int width = spec.resolvedWidth(d.section().width());
         int length = spec.length();
         int ends = spec.placement() == ApproachPlacement.BOTH ? 2 : 1;

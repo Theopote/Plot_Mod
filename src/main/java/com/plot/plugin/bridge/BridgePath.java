@@ -116,6 +116,9 @@ public final class BridgePath {
     Frame at(double station) {
         if (!Double.isFinite(station) || station < 0 || station > length)
             throw new IllegalArgumentException("station");
+        // A pier on a sharp join uses the same bisector in either traversal direction.
+        for (var frame : samples)
+            if (frame.miter() > 1 && Math.abs(frame.station() - station) <= EPS) return frame;
         for (var piece : pieces) if (station <= piece.start + piece.length)
             return piece.at(station - piece.start);
         return pieces.getLast().at(pieces.getLast().length());

@@ -200,8 +200,37 @@ public final class SlabPlanner {
      * Continuous abutment end rectangle (normalized START or END), for canvas / tests.
      * Same endpoint±depth definition as {@link #endRect} — no length-ratio interpolation.
      */
+    record Endpoint(double x, double z, double ox, double oz) {
+        double project(int cx, int cz) { return (cx + 0.5 - x) * ox + (cz + 0.5 - z) * oz; }
+    }
+
+    /** The first and last tangent of a fillet lie on the original endpoint legs. */
+    static Endpoint endpoint(Alignment a, boolean normalizedStart) {
+        boolean swap = a.x1() > a.x2() || (a.x1() == a.x2() && a.z1() > a.z2());
+        boolean start = normalizedStart != swap;
+        double x = start ? a.x1() : a.x2(), z = start ? a.z1() : a.z2();
+        var neighbor = start ? a.shape().via().getFirst() : a.shape().via().getLast();
+        double dx = x - neighbor.x(), dz = z - neighbor.z();
+        double length = Math.hypot(dx, dz);
+        if (length < 1e-8) throw new IllegalArgumentException("path_bend");
+        return new Endpoint(x, z, dx / length, dz / length);
+    }
+
+    private static void curvedRows(Point[] outline, Row row) {
+        var cells = new java.util.LinkedHashSet<BridgeSupports.Cell>();
+        BridgeCurvedLayout.cover(cells, java.util.Arrays.stream(outline)
+            .map(p -> new BridgePath.Point(p.x, p.z)).toArray(BridgePath.Point[]::new));
+        for (var c : cells) row.visit(c.z(), c.x(), c.x() + 1);
+    }
     static Point[] endOutline(Design design, boolean atNormalizedStart, int width, int depth) {
         if (depth < 1 || width < 1) throw new IllegalArgumentException("abutment");
+        if (design.alignment().shape() != null) {
+            var e = endpoint(design.alignment(), atNormalizedStart);
+            double dx = -e.ox * depth, dz = -e.oz * depth;
+            var p = atNormalizedStart ? orientedOutline(e.x, e.z, dx, dz, width / 2.0)
+                : orientedOutline(e.x + dx, e.z + dz, -dx, -dz, width / 2.0);
+            return new Point[]{p[3], p[2], p[1], p[0]};
+        }
         Point[] deck = outline(design);
         double dw = design.section().width();
         if (BridgePlanner.cardinal(design.alignment())) {
@@ -271,6 +300,10 @@ public final class SlabPlanner {
     static void endRect(Design design, boolean atNormalizedStart, int width, int depth, Row row) {
         if (depth < 1 || width < 1) throw new IllegalArgumentException("abutment");
         Alignment a = design.alignment();
+        if (a.shape() != null) {
+            curvedRows(endOutline(design, atNormalizedStart, width, depth), row);
+            return;
+        }
         Point[] deck = outline(design);
         double dw = design.section().width();
         double[] lat = abutLateral(dw, width);
@@ -431,6 +464,10 @@ public final class SlabPlanner {
                          Row row) {
         if (run < 1 || width < 1 || stepIndex < 1) throw new IllegalArgumentException("abutment");
         Alignment a = design.alignment();
+        if (a.shape() != null) {
+            curvedRows(stepBandOutline(design, atNormalizedStart, width, run, stepIndex), row);
+            return;
+        }
         if (BridgePlanner.cardinal(a)) {
             // Exact axis unit from Alignment; lateral from snapped endOutline landward edge.
             Point[] poly = endOutline(design, atNormalizedStart, width, 1);
@@ -534,6 +571,12 @@ public final class SlabPlanner {
                                    int stepIndex) {
         if (run < 1 || width < 1 || stepIndex < 1) throw new IllegalArgumentException("abutment");
         Alignment a = design.alignment();
+        if (a.shape() != null) {
+            var e = endpoint(a, atNormalizedStart);
+            double distance = (stepIndex - 1.0) * run;
+            return orientedOutline(e.x + distance * e.ox, e.z + distance * e.oz,
+                run * e.ox, run * e.oz, width / 2.0);
+        }
         boolean swap = a.x1() > a.x2() || (a.x1() == a.x2() && a.z1() > a.z2());
         double x0 = swap ? a.x2() : a.x1(), z0 = swap ? a.z2() : a.z1();
         double x1 = swap ? a.x1() : a.x2(), z1 = swap ? a.z1() : a.z2();

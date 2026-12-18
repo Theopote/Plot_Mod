@@ -71,6 +71,42 @@ class CrossingGradeClassifierTest {
         assertEquals(25.0, stack.resolvedUpperStation(), 1e-9);
     }
 
+    @Test
+    void skewSlopedCrossingEdgeClearanceDetectsCornerCollision() {
+        // Two 10-block wide roads crossing at a shallow skew angle (~15 deg, sin ~ 0.259):
+        // Center separation at (50, 50) is 7.0 (>= 6.0), but opposing 15% grades drop edge separation below 6.0.
+        RoadNetwork network = new RoadNetwork();
+        Road a = network.createRoad("a");
+        Road b = network.createRoad("b");
+        a.setWidth(10);
+        b.setWidth(10);
+        var a1 = network.createNode(new Vec2d(0, 0));
+        var a2 = network.createNode(new Vec2d(100, 0));
+        network.createEdge(a1.getId(), a2.getId(), java.util.List.of(a1.getPosition(), a2.getPosition()), "a");
+        double cos = Math.cos(Math.toRadians(15.0));
+        double sin = Math.sin(Math.toRadians(15.0));
+        var b1 = network.createNode(new Vec2d(50 - 50 * cos, -50 * sin));
+        var b2 = network.createNode(new Vec2d(50 + 50 * cos, 50 * sin));
+        network.createEdge(b1.getId(), b2.getId(), java.util.List.of(b1.getPosition(), b2.getPosition()), "b");
+
+        // Road A rises from 56.5 -> 71.5 (+15% grade, 64.0 at station 50)
+        a.setVerticalAlignment(new RoadVerticalAlignment(java.util.List.of(
+            PointOfVerticalIntersection.of(0.0, 56.5),
+            PointOfVerticalIntersection.of(100.0, 71.5))));
+        // Road B drops from 78.5 -> 63.5 (-15% grade, 71.0 at station 50 => center diff = 7.0)
+        b.setVerticalAlignment(new RoadVerticalAlignment(java.util.List.of(
+            PointOfVerticalIntersection.of(0.0, 78.5),
+            PointOfVerticalIntersection.of(100.0, 63.5))));
+
+        var config = new com.plot.plugin.config.RoadSystemConfig("test");
+        double edgeSep = CrossingGradeClassifier.minimumOverlapSeparation(network, "a", 50.0, "b", 50.0, false);
+        assertTrue(edgeSep < 6.0, "Expected skew overlap edge separation < 6.0, got " + edgeSep);
+        assertFalse(CrossingGradeClassifier.profileSuggestsGradeSeparation(network, "a", 50.0, "b", 50.0, config));
+        RoadCrossing crossing = CrossingGradeClassifier.classifyTwoRoad(
+            network, "a", 50.0, "b", 50.0, new Vec2d(50, 0), config);
+        assertEquals(CrossingType.AT_GRADE, crossing.type());
+    }
+
     private static RoadNetwork twoRoads() {
         RoadNetwork network = new RoadNetwork();
         network.createRoad("a");

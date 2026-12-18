@@ -18,10 +18,14 @@ import java.util.OptionalDouble;
 public final class CrossingGradeClassifier {
     private static final double EPSILON = 1e-9;
     private static final double NODE_MATCH_TOLERANCE = 0.5;
+    private static final double MIN_SKEW_SIN_THETA = 0.15;
+    private static final double MAX_OVERLAP_HALF_SPAN = 20.0;
 
     private CrossingGradeClassifier() {
     }
 
+    /** @deprecated Pass {@link com.plot.plugin.config.RoadSystemConfig} explicitly. */
+    @Deprecated
     public static RoadCrossing classifyTwoRoad(
             RoadNetwork network,
             String roadAId,
@@ -44,16 +48,21 @@ public final class CrossingGradeClassifier {
         OptionalDouble elevationB = designedElevation(network, roadBId, stationB);
         if (elevationA.isPresent() && elevationB.isPresent()) {
             double delta = elevationA.getAsDouble() - elevationB.getAsDouble();
-            double separation = Math.abs(delta);
+            double centerSeparation = Math.abs(delta);
             String elevatedRoadId = delta > 0.0 ? roadAId : roadBId;
             String underpassRoadId = delta > 0.0 ? roadBId : roadAId;
             double required = GradeSeparationClearance.fromUnderpassRoad(
                 network.getRoad(underpassRoadId), config);
-            if (separation + EPSILON >= required) {
+            double edgeSeparation = minimumOverlapSeparation(
+                network, roadAId, stationA, roadBId, stationB, delta >= 0.0);
+            double effectiveSeparation = Double.isFinite(edgeSeparation)
+                ? Math.min(centerSeparation, edgeSeparation)
+                : centerSeparation;
+            if (effectiveSeparation + EPSILON >= required) {
                 // Use the designed vertical separation as underpass clearance so auto-detect
                 // does not shrink a taller edited profile back to the tunnel clear-height default.
                 return RoadCrossing.gradeSeparated(
-                    roadAId, stationA, roadBId, stationB, position, elevatedRoadId, separation);
+                    roadAId, stationA, roadBId, stationB, position, elevatedRoadId, effectiveSeparation);
             }
         }
         RoadCrossing fromNode = classifyFromExistingGradeSeparatedNode(
@@ -106,6 +115,8 @@ public final class CrossingGradeClassifier {
         return null;
     }
 
+    /** @deprecated Pass {@link com.plot.plugin.config.RoadSystemConfig} explicitly. */
+    @Deprecated
     public static RoadStackCrossing classifyStack(
             RoadNetwork network,
             String roadId,
@@ -128,19 +139,28 @@ public final class CrossingGradeClassifier {
             return RoadStackCrossing.atGrade(roadId, stationA, stationB, position);
         }
         double delta = elevationA.getAsDouble() - elevationB.getAsDouble();
-        double separation = Math.abs(delta);
+        double centerSeparation = Math.abs(delta);
+        double edgeSeparation = minimumOverlapSeparation(
+            network, roadId, stationA, roadId, stationB, delta >= 0.0);
+        double effectiveSeparation = Double.isFinite(edgeSeparation)
+            ? Math.min(centerSeparation, edgeSeparation)
+            : centerSeparation;
         double required = GradeSeparationClearance.fromUnderpassRoad(
             network.getRoad(roadId), config);
-        if (separation + EPSILON < required) {
+        if (effectiveSeparation + EPSILON < required) {
             return RoadStackCrossing.atGrade(roadId, stationA, stationB, position);
         }
         double lowerStation = delta < 0.0 ? stationA : stationB;
         double upperStation = delta < 0.0 ? stationB : stationA;
         return RoadStackCrossing.gradeSeparated(
-            roadId, lowerStation, upperStation, position, separation);
+            roadId, lowerStation, upperStation, position, effectiveSeparation);
     }
 
-    /** 两路在交点处设计高差是否达到下穿道路隧道净高。 */
+    /**
+     * 两路在交点处设计高差是否达到下穿道路隧道净高。
+     * @deprecated Pass {@link com.plot.plugin.config.RoadSystemConfig} explicitly.
+     */
+    @Deprecated
     public static boolean profileSuggestsGradeSeparation(
             RoadNetwork network,
             String roadAId,
@@ -166,7 +186,99 @@ public final class CrossingGradeClassifier {
         String underpassRoadId = delta > 0.0 ? roadBId : roadAId;
         double required = GradeSeparationClearance.fromUnderpassRoad(
             network.getRoad(underpassRoadId), config);
-        return Math.abs(delta) + EPSILON >= required;
+        double centerSeparation = Math.abs(delta);
+        double edgeSeparation = minimumOverlapSeparation(
+            network, roadAId, stationA, roadBId, stationB, delta >= 0.0);
+        double effectiveSeparation = Double.isFinite(edgeSeparation)
+            ? Math.min(centerSeparation, edgeSeparation)
+            : centerSeparation;
+        return effectiveSeparation + EPSILON >= required;
+    }
+
+    /**
+     * V-03: Computes the minimum vertical separation across the crossing overlap corners
+     * accounting for both corridor widths and skew crossing angle.
+     */
+    public static double minimumOverlapSeparation(
+            RoadNetwork network,
+            String roadAId,
+            double stationA,
+            String roadBId,
+            double stationB,
+            boolean aIsUpper) {
+        if (network == null || roadAId == null || roadBId == null) {
+            return Double.NaN;
+        }
+        Road roadA = network.getRoad(roadAId);
+        Road roadB = network.getRoad(roadBId);
+        if (roadA == null || roadB == null
+                || !VerticalAlignmentGeometry.isEvaluable(roadA.getVerticalAlignment())
+                || !VerticalAlignmentGeometry.isEvaluable(roadB.getVerticalAlignment())) {
+            return Double.NaN;
+        }
+        double halfWidthA = Math.max(0.5, (roadA.getWidth() != null ? roadA.getWidth() : 7) * 0.5);
+        double halfWidthB = Math.max(0.5, (roadB.getWidth() != null ? roadB.getWidth() : 7) * 0.5);
+        double sinTheta = crossingSinTheta(network, roadA, stationA, roadB, stationB);
+        double spanA = Math.min(MAX_OVERLAP_HALF_SPAN, halfWidthB / sinTheta);
+        double spanB = Math.min(MAX_OVERLAP_HALF_SPAN, halfWidthA / sinTheta);
+
+        double startA = roadA.getVerticalAlignment().startStation();
+        double endA = roadA.getVerticalAlignment().endStation();
+        double startB = roadB.getVerticalAlignment().startStation();
+        double endB = roadB.getVerticalAlignment().endStation();
+
+        double minSep = Double.POSITIVE_INFINITY;
+        double[] signs = {-1.0, 0.0, 1.0};
+        for (double sa : signs) {
+            double sA = Math.clamp(stationA + sa * spanA, startA, endA);
+            var yA = VerticalAlignmentGeometry.elevationAt(roadA.getVerticalAlignment(), sA);
+            if (yA.isEmpty()) continue;
+            for (double sb : signs) {
+                double sB = Math.clamp(stationB + sb * spanB, startB, endB);
+                var yB = VerticalAlignmentGeometry.elevationAt(roadB.getVerticalAlignment(), sB);
+                if (yB.isEmpty()) continue;
+                double sep = aIsUpper ? (yA.getAsDouble() - yB.getAsDouble()) : (yB.getAsDouble() - yA.getAsDouble());
+                if (sep < minSep) {
+                    minSep = sep;
+                }
+            }
+        }
+        return Double.isFinite(minSep) ? minSep : Double.NaN;
+    }
+
+    private static double crossingSinTheta(
+            RoadNetwork network,
+            Road roadA,
+            double stationA,
+            Road roadB,
+            double stationB) {
+        Vec2d tanA = tangentAtStation(network, roadA, stationA);
+        Vec2d tanB = tangentAtStation(network, roadB, stationB);
+        if (tanA == null || tanB == null) {
+            return 1.0;
+        }
+        double cross = Math.abs(tanA.x * tanB.y - tanA.y * tanB.x);
+        return Math.clamp(cross, MIN_SKEW_SIN_THETA, 1.0);
+    }
+
+    private static Vec2d tangentAtStation(RoadNetwork network, Road road, double station) {
+        var samples = com.plot.plugin.road.alignment.RoadPlanGeometry.resolveRoadCenterlineSamples(network, road);
+        if (samples == null || samples.size() < 2) {
+            return null;
+        }
+        for (int i = 1; i < samples.size(); i++) {
+            var prev = samples.get(i - 1);
+            var curr = samples.get(i);
+            if (station <= curr.canonicalStation() + EPSILON || i == samples.size() - 1) {
+                double dx = curr.position().x - prev.position().x;
+                double dy = curr.position().y - prev.position().y;
+                double len = Math.hypot(dx, dy);
+                if (len > EPSILON) {
+                    return new Vec2d(dx / len, dy / len);
+                }
+            }
+        }
+        return null;
     }
 
     static OptionalDouble designedElevation(RoadNetwork network, String roadId, double station) {

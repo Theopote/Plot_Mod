@@ -22,7 +22,8 @@ public final class VerticalAlignmentGradeSmoother {
     }
 
     public static boolean exceedsGradeLimit(RoadVerticalAlignment alignment, float maxGradePercent) {
-        return maxAbsTangentGrade(alignment) > maxGradePercent + GRADE_TOLERANCE_PERCENT;
+        double maxGrade = maxAbsTangentGrade(alignment);
+        return !Double.isFinite(maxGrade) || maxGrade > maxGradePercent + GRADE_TOLERANCE_PERCENT;
     }
 
     /**
@@ -156,16 +157,28 @@ public final class VerticalAlignmentGradeSmoother {
             pvi.getStation(), elevation, pvi.getCurveLength(), pvi.getConstraint());
     }
 
-    private static double maxAbsTangentGrade(RoadVerticalAlignment alignment) {
+    /**
+     * Exact maximum absolute tangent grade (%) across all consecutive PVI segments.
+     * Parabolic vertical curves interpolate adjacent tangent grades linearly, so the
+     * maximum absolute grade of the alignment equals the maximum absolute tangent grade.
+     * Returns {@link Double#NaN} if any segment has a non-finite grade so callers never
+     * treat invalid/NaN alignments as within slope limits (V-04).
+     */
+    public static double maxAbsTangentGrade(RoadVerticalAlignment alignment) {
         if (!VerticalAlignmentGeometry.isEvaluable(alignment)) {
             return 0.0;
         }
         double maxAbsGrade = 0.0;
-        // Parabolic curves interpolate adjacent tangent grades linearly.
         var points = alignment.getPvis();
         for (int i = 1; i < points.size(); i++) {
-            maxAbsGrade = Math.max(maxAbsGrade, Math.abs(
-                VerticalAlignmentGeometry.tangentGradePercent(points.get(i - 1), points.get(i))));
+            double grade = Math.abs(
+                VerticalAlignmentGeometry.tangentGradePercent(points.get(i - 1), points.get(i)));
+            if (!Double.isFinite(grade)) {
+                return Double.NaN;
+            }
+            if (grade > maxAbsGrade) {
+                maxAbsGrade = grade;
+            }
         }
         return maxAbsGrade;
     }

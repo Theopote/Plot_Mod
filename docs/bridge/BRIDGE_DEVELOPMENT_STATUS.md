@@ -8,7 +8,7 @@
 - 实际 checkout HEAD：630b08ff0c71ec53e0b9b9b5d7818dafb8690e54
 - branch / 初始 dirty 状态：master，仅启动说明、总纲、跟踪模板未跟踪
 - 实际 Java / Minecraft / Fabric / Gradle：Temurin 25.0.4.1 / 1.21.10 / Loader 0.18.4 + API 0.138.4 / 9.9.4，Loom 1.15.5
-- 上次继续点：R3-01，见下方工作记录
+- 上次继续点：R3-02，见下方工作记录
 - 挖方生产状态：本基线冻结
 - 道路接管生产状态：本基线尚未实现
 - 上次自动化证据：[GitHub CI 49964436997](https://github.com/Theopote/Plot_Mod/actions/runs/49964436997) 五项通过；本地运行见下表。
@@ -29,8 +29,8 @@
 | R2 | R2-02 横断面与用途 | NOT STARTED | IMPLEMENTED | BridgeCrossSection、BridgeCrossSectionEditor、CrossSectionTest | 弹窗真机待测，铁路是视觉道床 |
 | R2 | R2-03 墩台/引道组合 | PARTIAL | IMPLEMENTED | ApproachTransitionTest 与既有墩台回归 | 保留 CUSTOM，TAPERED 显式启用居中渐变 |
 | R2 | R2-04 护栏与六样式 | NOT STARTED | IMPLEMENTED | RailingTest、BridgeRailings、BridgeBuild | 真机待测 |
-| R3 | R3-01 路径与 stationing | PARTIAL（直线已实现） | IN PROGRESS | | |
-| R3 | R3-02 曲线扫掠 | NOT STARTED | NOT STARTED | | |
+| R3 | R3-01 路径与 stationing | PARTIAL（直线已实现） | IMPLEMENTED | BridgePathTest、BridgeCurveTest | 客户端待测 |
+| R3 | R3-02 曲线扫掠 | NOT STARTED | IN PROGRESS | BridgeCurvedLayout、BridgeCurveTest | 见工作记录 |
 | R3 | R3-03 纵断面 | PARTIAL（水平已实现） | 待填 | | |
 | R3 | R3-04 主跨/手动/禁墩及净空 | PARTIAL（既有跨数/间距） | 待填 | | |
 | R4 | R4-01 拱桥、R4-02 刚构 | NOT STARTED | NOT STARTED | | |
@@ -44,8 +44,8 @@
 | R9 | R9-02 独占归属和接缝 | NOT STARTED | NOT STARTED | | |
 | R10 | R10-01..05 性能、故障、回归、真机、交付 | NOT STARTED | NOT STARTED | | |
 
-阶段停止点：R3-01 路径
-下一最先可执行任务：R3-01 路径模型与编辑。R1 客户端与发布准入继续冻结。
+阶段停止点：R3-02 曲线扫掠
+下一最先可执行任务：R3-02 曲线吸附与反向验收，随后 R3-03 纵断面。R1 客户端与发布准入继续冻结。
 安全冻结是否变化：否（证据及确认人，不得提前解除）
 
 ### CUT 风险关闭记录
@@ -71,7 +71,7 @@
 |---|---|---|---|
 | E01–E12 | R1 | | 待填 |
 | B201–B210 | R2 | | 待填 |
-| P301–P312 | R3 | | 待填 |
+| P301–P312 | R3 | BeamSectionTest、BridgePathTest、BridgeCurveTest、RailingTest | PARTIAL |
 | A401–A409 | R4 | | 待填 |
 | T501–T509 | R5 | | 待填 |
 | C601–C609 | R6 | | 待填 |
@@ -108,6 +108,20 @@
 | 2026-12-17 | R2-04 | 同上 | 0 | 370/0/0 | bridge-r2-rails-fixed.log | PASS，显式导入 |
 | 2026-12-17 | R2-04 最终 | gradlew.bat -Dorg.gradle.java.home=JDK21 test build runServerSmoke runGameTest --continue | 0 | 7878/0/2，GT 22/0/0 | bridge-r2-regression.log | PASS，含冒烟 |
 
+| 2026-12-17 | R3-01 里程 | JDK21 test --tests com.plot.plugin.bridge.BridgePathTest | 0 | 3/0/0 | bridge-r3-stations.log | PASS |
+| 2026-12-18 | R3-01 编辑器 | JDK21 test --tests com.plot.plugin.bridge.* | 0 | 未单独留存计数 | bridge-r3-editor.log | PASS |
+| 2026-12-18 | R3-02 梁带 | JDK21 test --tests com.plot.plugin.bridge.* | 0 | 377/0/0 | bridge-r3-curve.log | PASS |
+| 2026-12-18 | R3-02 端部 | JDK21 test --tests com.plot.plugin.bridge.* | 0 | 379/0/0 | bridge-r3-ends.log | PASS |
+| 2026-12-18 | R3-02 画布与折点 | JDK21 test --tests com.plot.plugin.bridge.* | 1 | 未运行 | bridge-r3-overlay.log | 道路模块 CrossingGradeClassifier:272 调用不存在的 station() |
+| 2026-12-18 | R3-02 隔离诊断 | JDK21 -I build/bridge-check/isolated.gradle test --tests com.plot.plugin.bridge.* | 1 | 未运行 | bridge-r3-isolated.log | 试用 HEAD 道路分类器，测试编译缺 Vec2d 等类型 |
+| 2026-12-18 | R3-02 独立输出 | 同上，独立 buildDirectory | 1 | 未运行 | bridge-r3-private.log | HEAD 分类器与本地新增道路测试不匹配，停止使用替换源 |
+| 2026-12-18 | R3-02 当前源码 | JDK21 test --tests com.plot.plugin.bridge.* | 1 | 未运行 | bridge-r3-current.log | FlatProfileCompilerTest:207 缺 setTunnelClearHeight |
+| 2026-12-18 | R3-02 桥梁测试源码 | JDK21 -I build/bridge-check/bridge.gradle test --tests com.plot.plugin.bridge.* | 1 | 380/1/0 | bridge-r3-scope.log | 全生产源码、仅编译桥梁测试，S 弯反向分带差异 |
+
+| 2026-12-18 | R3-02 修复反向 | JDK21 test --tests com.plot.plugin.bridge.* | 1 | 无可靠计数 | bridge-r3-reverse.log | test 任务 EOFException |
+| 2026-12-18 | R3-02 独立输出 | JDK21 -I build/bridge-check/full.gradle test --tests com.plot.plugin.bridge.* | 1 | 未运行 | bridge-r3-verified.log | 编译道路测试期间 build 下多个 class 消失 |
+| 2026-12-18 | R3-02 反向复验 | JDK21 -I .gradle/bridge-r3/init.gradle test --tests com.plot.plugin.bridge.* | 0 | 381/0/0 | bridge-r3-check.log | PASS，当前全部生产源码，独立输出，仅编译桥梁测试 |
+
 JDK21 路径为 C:/Program Files/Eclipse Adoptium/jdk-21.0.4.7-hotspot。日志位于工作区根目录，未纳入 Git。git diff --check 返回 0（换行符提示）。基线全量结果不能替代修改后的全量验收。
 
 ### R1-01 本地修改记录
@@ -141,6 +155,12 @@ BeamLevels 统一行走面、桥面底、承托面。旧三预设哈希取自 3b
 ApproachTransitionTest#centeredTransitionHasDeckAndOuterWidthsAndIsReversible、everyAbutmentSharesTheFormalWalkProfile、diagonalAutomaticTargetUsesTheSameSamples 验证渐变首尾、反向、三类桥台和斜向 AUTO 与正式标高。保持旧 CUSTOM 固定宽度以保护旧文件。新增 TAPERED 显式居中渐变，每站每侧最多一格。
 
 RailingTest#sixStylesWithRealRoleCoverageAndSeparateRailWaves、railingNeverStealsWalkwayOrReversesSides、guardedConstructionAndHistoryCoverTheExactPlan、blockedEdgeFailsBeforeSubmission 验证 B207/B208/B210 子集。首带在有向 XZ 正法线一侧，护栏只能占边缘带最外一格。实体栏杆在桥面确认后单独调度，回放反序。新增铁路道床、步行、薄壁墩样式。既有三样式参数未变。仅视觉道床，无轨道通车承诺。
+
+### 2026-12-18 · R3-01 / R3-02
+
+- 续接 e69e5aa27。复核已有 BridgePath、BridgePathEditor、BridgePanel、BridgeStore 及旧直线构造器。保留直线扫描和旧存档格式。路径可保存、反向，圆弧按外缘弦误差 0.15 采样，正法向为 (-tz, tx)。客户端拖动、拾取、取消和投影异常待实机。
+- BridgeCurvedLayout 按共享 frame 的相邻四边形求逐行覆盖，按层检验梁带间隔和写入上限，复用 BridgePlanner.assemble、正式计划及既有安全检查。桥墩按里程切向，折点取角平分线。桥台、引道阶带、站号投影改用端部局部方向。曲线画布显示梁带、盖梁与端部。未改道路源码或解冻生产挖方。
+- BridgeCurveTest 对照独立 Path2D 相交、四邻接、三类梁反向、存档、桥墩与端部。RailingTest 以受守卫调度队列比对曲线正式计划、施工、撤销和重做的最终方块。新增 S 弯单侧护栏用例发现等距弦段反向后归属不同，改为按固定端点顺序投影再镜像横向坐标。复验 381 项桥梁测试全部通过，包含 S 弯反向和 P312 模拟世界施工、撤销及重做。临时 init.gradle 仅设置 layout.buildDirectory 为 .gradle/bridge-r3/output 并将 compileTestJava 限定为 com/plot/plugin/bridge/**，不替换任何生产源码。尚未通过 R3 全插件回归。还需核对奇数宽正交段吸附、近正交及大坐标边界、更多非对称分带反向、空腔与宽度统计、复杂桥台引道和真实客户端。未完成 R3 验收。
 
 性能指标见主规范 R10；硬件、JDK、场景、p50/p95、内存峰值、probe/候选/写入数、取消时间、预算上限均要填写，未运行记录 NOT RUN。
 
@@ -176,7 +196,7 @@ RailingTest#sixStylesWithRealRoleCoverageAndSeparateRailWaves、railingNeverStea
 - [ ] 预设目录、as-built、用户手册、测试报告、最终验收及 BRIDGE_FINAL_REVIEW_HANDOFF.md 完成。
 - [ ] git diff --check 与状态已记录；无无关修改、无未授权推送或发布。
 
-最终状态：IN PROGRESS，R1 未闭环，R2 本地自动化通过，R3–R10 未完成
+最终状态：IN PROGRESS，R1 未闭环，R2 本地自动化通过，R3-02 进行中，R3–R10 未完成
 最终审查 HEAD：待填  
 未关闭风险（级别、文件/方法、实际证据、影响、保护及下一步）：待填  
 建议审查者优先阅读：待填

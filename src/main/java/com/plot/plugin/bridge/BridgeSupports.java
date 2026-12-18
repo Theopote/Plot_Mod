@@ -55,9 +55,16 @@ final class BridgeSupports {
         return active(d) && d.section().support().allowWater();
     }
 
-    private static Set<Cell> rectangle(Design d, int i, double offset, int width, int depth) {
+    private static Set<Cell> rectangle(Design d, BridgePath path, int i, double offset, int width, int depth) {
         var cells = new LinkedHashSet<Cell>();
-        SlabPlanner.support(d, i, d.section().spans(d.alignment()), offset, width, depth,
+        if (path != null) {
+            var frame = path.at(path.length() * i / d.section().spans(d.alignment()));
+            var left = frame.point().shift(-frame.tz() * (offset + width / 2.0), frame.tx() * (offset + width / 2.0));
+            var right = left.shift(frame.tz() * width, -frame.tx() * width);
+            double dx = frame.tx() * depth / 2, dz = frame.tz() * depth / 2;
+            BridgeCurvedLayout.cover(cells, left.shift(-dx, -dz), left.shift(dx, dz),
+                right.shift(dx, dz), right.shift(-dx, -dz));
+        } else SlabPlanner.support(d, i, d.section().spans(d.alignment()), offset, width, depth,
             (z, start, end) -> {
                 for (int x = start; x < end; x++) cells.add(new Cell(x,z));
             });
@@ -75,6 +82,7 @@ final class BridgeSupports {
         Section s = d.section();
         var spec = s.support();
         int n = s.spans(d.alignment());
+        var path = d.alignment().shape() == null ? null : BridgePath.resolve(d.alignment(), s.width());
         int top = BridgePlanner.BeamLevels.of(d).bearingY();
         if (spec.capWidth() > s.width() || d.alignment().length()/n <= spec.capDepth())
             throw new IllegalArgumentException("pier_overlap");
@@ -85,7 +93,7 @@ final class BridgeSupports {
         var stations = new ArrayList<Station>();
         int samples = 0;
         for (int i=1; i<n; i++) {
-            var cap = rectangle(d,i,0,spec.capWidth(),spec.capDepth());
+            var cap = rectangle(d,path,i,0,spec.capWidth(),spec.capDepth());
             separate(allCaps,cap);
             allCaps.addAll(cap);
             for (var bearing : bearings)
@@ -93,7 +101,7 @@ final class BridgeSupports {
             var feet = new LinkedHashSet<Cell>();
             for (int j=0;j<columns;j++) {
                 double u = (j-.5)*spec.spacing();
-                var foot = rectangle(d,i,u,spec.width(),spec.depth());
+                var foot = rectangle(d,path,i,u,spec.width(),spec.depth());
                 separate(feet,foot);
                 for (Cell c : foot) for (int dx : new int[]{-1,1}) for (int dz : new int[]{-1,1})
                     if (feet.contains(new Cell(c.x+dx,c.z+dz))) throw new Problem("pier_overlap",c);

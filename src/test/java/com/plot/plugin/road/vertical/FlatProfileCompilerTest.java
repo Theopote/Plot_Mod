@@ -195,4 +195,41 @@ class FlatProfileCompilerTest {
         assertEquals(72, VerticalAlignmentGeometry.elevationAt(profile, 400).orElseThrow(), 1e-6);
         assertEquals(60, VerticalAlignmentGeometry.elevationAt(profile, 590).orElseThrow(), 1e-6);
     }
+
+    @Test
+    void stackWithoutExplicitClearanceFollowsGlobalConfigClearance() {
+        RoadNetwork network = roadWithJunction(600, 300);
+        Road road = network.getRoad("main");
+        network.registerStackCrossing(new com.plot.plugin.road.crossing.RoadStackCrossing(
+            "stack_cfg", road.getId(), new Vec2d(100, 0), 100.0, 400.0,
+            com.plot.plugin.road.crossing.CrossingType.GRADE_SEPARATED, 100.0, 400.0, null, null));
+        var config = new com.plot.plugin.config.RoadSystemConfig("test");
+        config.getTunnelStyle().setClearHeight(11);
+        var result = FlatProfileCompiler.compileDetailed(network, road, new FlatVerticalIntent(60), 8, config);
+        assertTrue(result.feasible());
+        double upper = VerticalAlignmentGeometry.elevationAt(result.alignment(), 400).orElseThrow();
+        assertTrue(upper >= 71.0 - 1e-6, "Expected stack upper station to follow config clearance, got " + upper);
+    }
+
+    @Test
+    void clampedShortTransitionReportsInfeasibleAndZeroLengthReturnsNoAlignment() {
+        // Short 20m road with 10m junction step at station 10: even full run gives 100% grade > 8%.
+        RoadNetwork network = roadWithJunction(20, 10);
+        Road road = network.getRoad("main");
+        FlatVerticalIntent intent = new FlatVerticalIntent(60);
+        RoadNode junction = network.getNodes().values().stream()
+            .filter(n -> Math.abs(n.getPosition().x - 10.0) < 1e-6).findFirst().orElseThrow();
+        intent.setIntersectionOverride(junction.getId(), 70.0);
+
+        var result = FlatProfileCompiler.compileDetailed(network, road, intent, 8.0, null);
+        assertTrue(result.hasAlignment());
+        assertFalse(result.feasible(), "Clamped transition exceeding maxGrade must report feasible=false");
+        assertTrue(result.maxAbsGradePercent() > 8.0);
+
+        RoadNetwork empty = new RoadNetwork();
+        Road zeroRoad = empty.createRoad("zero");
+        var zeroResult = FlatProfileCompiler.compileDetailed(empty, zeroRoad, new FlatVerticalIntent(60), 8.0, null);
+        assertFalse(zeroResult.hasAlignment());
+        assertFalse(zeroResult.feasible());
+    }
 }

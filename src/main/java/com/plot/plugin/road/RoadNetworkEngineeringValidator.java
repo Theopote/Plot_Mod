@@ -41,11 +41,11 @@ import java.util.Set;
  * 生成前工程检查：连通性、断头路、坡度 override、路口纵坡与拓扑。
  */
 public final class RoadNetworkEngineeringValidator {
+    /** 0.05% 纵坡校验容差：吸收浮点舍入与 PVI 标高两位小数输入误差，与平滑器保持一致。 */
     private static final float GRADE_TOLERANCE_PERCENT = 0.05f;
     private static final double VERTICAL_ALIGNMENT_LENGTH_TOLERANCE = 1.0;
     private static final double HORIZONTAL_ALIGNMENT_LENGTH_TOLERANCE = 1.0;
     private static final double HORIZONTAL_ALIGNMENT_POINT_TOLERANCE = 1.0;
-    private static final double VERTICAL_ALIGNMENT_GRADE_SAMPLE_SPACING = 5.0;
 
     private RoadNetworkEngineeringValidator() {
     }
@@ -722,19 +722,8 @@ public final class RoadNetworkEngineeringValidator {
                 continue;
             }
             float limit = road.getEffectiveMaxSlope(config);
-            double maxAbsGrade = 0.0;
-            double end = alignment.endStation();
-            for (double station = alignment.startStation();
-                 station <= end + VERTICAL_ALIGNMENT_LENGTH_TOLERANCE;
-                 station += VERTICAL_ALIGNMENT_GRADE_SAMPLE_SPACING) {
-                maxAbsGrade = Math.max(
-                    maxAbsGrade,
-                    Math.abs(VerticalAlignmentGeometry.gradeAt(alignment, station).orElse(0.0)));
-            }
-            maxAbsGrade = Math.max(
-                maxAbsGrade,
-                Math.abs(VerticalAlignmentGeometry.gradeAt(alignment, end).orElse(0.0)));
-            if (maxAbsGrade > limit + GRADE_TOLERANCE_PERCENT) {
+            if (com.plot.plugin.road.vertical.VerticalAlignmentGradeSmoother
+                    .exceedsGradeLimit(alignment, limit)) {
                 count++;
             }
         }

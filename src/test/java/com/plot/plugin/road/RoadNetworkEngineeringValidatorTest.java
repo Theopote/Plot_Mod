@@ -442,6 +442,37 @@ class RoadNetworkEngineeringValidatorTest {
             findWarningCount(report, "plugin.road.validation.vertical_alignment_grade_exceeds"));
     }
 
+    @Test
+    void reportsShortSteepSegmentBetweenFiveBlockSamplePoints() {
+        // V-04: A 2-block steep step between stations 11 and 13 (missed by 5-block sampling)
+        // must be flagged identically to VerticalAlignmentGradeSmoother.
+        RoadSystemConfig config = new RoadSystemConfig("test");
+        config.setMaxSlope(5.0f);
+
+        RoadNetwork network = new RoadNetwork();
+        Road road = network.createRoad("short_steep");
+        road.setMaxSlope(5.0f);
+        road.setVerticalAlignment(new com.plot.plugin.road.vertical.RoadVerticalAlignment(java.util.List.of(
+            com.plot.plugin.road.vertical.PointOfVerticalIntersection.of(0.0, 64.0),
+            com.plot.plugin.road.vertical.PointOfVerticalIntersection.of(11.0, 64.0),
+            com.plot.plugin.road.vertical.PointOfVerticalIntersection.of(13.0, 65.0),
+            com.plot.plugin.road.vertical.PointOfVerticalIntersection.of(50.0, 65.0)
+        )));
+        RoadNode a = network.createNode(new Vec2d(0, 0));
+        RoadNode b = network.createNode(new Vec2d(50, 0));
+        network.createEdge(
+            a.getId(), b.getId(), java.util.List.of(new Vec2d(0, 0), new Vec2d(50, 0)), road.getId());
+
+        RoadNetworkValidationReport report = RoadNetworkEngineeringValidator.analyze(
+            network,
+            Map.of(),
+            config);
+
+        assertEquals(
+            1,
+            findWarningCount(report, "plugin.road.validation.vertical_alignment_grade_exceeds"));
+    }
+
     private static RoadGenerationResult profileResult(double pathLength, List<Double> distances, List<Integer> heights) {
         RoadGenerationResult result = new RoadGenerationResult(pathLength);
         result.profileDistances = distances;

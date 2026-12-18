@@ -193,25 +193,6 @@ final class BridgeRuntime {
         if (d == null || d.alignment() == null || !ctx.hasWorldServices() || !sameProject()) return;
         var projection = ctx.coordinates().captureProjection();
         if (projection == null || !projection.isValid()) return;
-        if (d.alignment().shape() != null) {
-            try {
-                var path = BridgePath.resolve(d.alignment(), d.section().width());
-                for (double u : new double[]{0, d.section().width() / 2, -d.section().width() / 2}) {
-                    Vec2d previous = null;
-                    for (var frame : path.frames()) {
-                        var point = frame.offset(u);
-                        var screen = camera.worldToScreen(projection.toCanvas(new Vec2d(point.x(), point.z())));
-                        if (previous != null) draw.addLine((float) previous.x, (float) previous.y,
-                            (float) screen.x, (float) screen.y, u == 0 ? 0xffedd77b : 0xffb9d594, 2f);
-                        previous = screen;
-                    }
-                }
-            } catch (IllegalArgumentException invalid) {
-                // The panel reports invalid geometry. Never show the straight chord as a fallback.
-            }
-            return;
-        }
-        var outline = SlabPlanner.outline(d);
         java.util.function.BiConsumer<SlabPlanner.Point[], Integer> contour = (polygon, color) -> {
             var points = new Vec2d[4];
             for (int i = 0; i < 4; i++)
@@ -221,31 +202,70 @@ final class BridgeRuntime {
                 draw.addLine((float) a.x, (float) a.y, (float) b.x, (float) b.y, color, 2f);
             }
         };
-        contour.accept(outline, 0xffb9d594);
-        var section = d.section();
-        for (var band : BridgePlanner.bands(section, BridgePlanner.cardinal(d.alignment()))) {
-            if (band.role() == Role.MAIN_GIRDER && band.depth() == section.thickness())
-                contour.accept(SlabPlanner.strip(outline, section.width(), band.start(), band.start() + band.width()),
-                    0xffd59e74);
-        }
-        if (BridgeSupports.active(d)) {
-            int n = section.spans(d.alignment());
-            var spec = section.support();
-            double x = (outline[0].x()+outline[3].x())/2, z = (outline[0].z()+outline[3].z())/2;
-            double dx = outline[1].x()-outline[0].x(), dz = outline[1].z()-outline[0].z();
-            double length = d.alignment().length();
-            if (n <= BridgeSupports.MAX_COLUMNS+1) for (int i=1;i<n;i++) {
-                double cx = x+dx*i/n, cz = z+dz*i/n;
-                var cap = new SlabPlanner.Point[4];
-                for (int j=0;j<4;j++) {
-                    double s = (j==0 || j==3 ? -.5 : .5)*spec.capDepth()/length;
-                    double u = (j<2 ? .5 : -.5)*spec.capWidth()/length;
-                    cap[j] = new SlabPlanner.Point(cx+dx*s-dz*u,cz+dz*s+dx*u);
+        if (d.alignment().shape() != null) {
+            try {
+                var path = BridgePath.resolve(d.alignment(), d.section().width());
+                double half = d.section().width() / 2;
+                var offsets = new java.util.LinkedHashSet<Double>(java.util.List.of(0.0, half, -half));
+                for (var band : BridgePlanner.bands(d.section(), false)) {
+                    if (band.role() != Role.MAIN_GIRDER || band.depth() != d.section().thickness()) continue;
+                    offsets.add(half - band.start());
+                    offsets.add(half - band.start() - band.width());
                 }
-                contour.accept(cap,0xff74b9e6);
-                var p = camera.worldToScreen(projection.toCanvas(new Vec2d(cx,cz)));
-                draw.addCircleFilled((float)p.x,(float)p.y,4,0xff74b9e6);
-                draw.addText((float)p.x+4,(float)p.y+4,0xff74b9e6,"P"+i);
+                for (double u : offsets) {
+                    Vec2d previous = null;
+                    for (var frame : path.frames()) {
+                        var point = frame.offset(u);
+                        var screen = camera.worldToScreen(projection.toCanvas(new Vec2d(point.x(), point.z())));
+                        if (previous != null) draw.addLine((float) previous.x, (float) previous.y,
+                            (float) screen.x, (float) screen.y, u == 0 ? 0xffedd77b : Math.abs(u) == half ? 0xffb9d594 : 0xffd59e74, 2f);
+                        previous = screen;
+                    }
+                }
+                if (BridgeSupports.active(d)) {
+                    int n = d.section().spans(d.alignment());
+                    var spec = d.section().support();
+                    if (n <= BridgeSupports.MAX_COLUMNS + 1) for (int i = 1; i < n; i++) {
+                        var f = path.at(path.length() * i / n);
+                        double dx = f.tx() * spec.capDepth(), dz = f.tz() * spec.capDepth();
+                        contour.accept(SlabPlanner.orientedOutline(f.point().x() - dx / 2, f.point().z() - dz / 2,
+                            dx, dz, spec.capWidth() / 2.0), 0xff74b9e6);
+                        var p = camera.worldToScreen(projection.toCanvas(new Vec2d(f.point().x(), f.point().z())));
+                        draw.addText((float) p.x + 4, (float) p.y + 4, 0xff74b9e6, "P" + i);
+                    }
+                }
+            } catch (IllegalArgumentException invalid) {
+                // The panel reports invalid geometry. Never show the straight chord as a fallback.
+                return;
+            }
+        } else {
+            var outline = SlabPlanner.outline(d);
+            contour.accept(outline, 0xffb9d594);
+            var section = d.section();
+            for (var band : BridgePlanner.bands(section, BridgePlanner.cardinal(d.alignment()))) {
+                if (band.role() == Role.MAIN_GIRDER && band.depth() == section.thickness())
+                    contour.accept(SlabPlanner.strip(outline, section.width(), band.start(), band.start() + band.width()),
+                        0xffd59e74);
+            }
+            if (BridgeSupports.active(d)) {
+                int n = section.spans(d.alignment());
+                var spec = section.support();
+                double x = (outline[0].x()+outline[3].x())/2, z = (outline[0].z()+outline[3].z())/2;
+                double dx = outline[1].x()-outline[0].x(), dz = outline[1].z()-outline[0].z();
+                double length = d.alignment().length();
+                if (n <= BridgeSupports.MAX_COLUMNS+1) for (int i=1;i<n;i++) {
+                    double cx = x+dx*i/n, cz = z+dz*i/n;
+                    var cap = new SlabPlanner.Point[4];
+                    for (int j=0;j<4;j++) {
+                        double s = (j==0 || j==3 ? -.5 : .5)*spec.capDepth()/length;
+                        double u = (j<2 ? .5 : -.5)*spec.capWidth()/length;
+                        cap[j] = new SlabPlanner.Point(cx+dx*s-dz*u,cz+dz*s+dx*u);
+                    }
+                    contour.accept(cap,0xff74b9e6);
+                    var p = camera.worldToScreen(projection.toCanvas(new Vec2d(cx,cz)));
+                    draw.addCircleFilled((float)p.x,(float)p.y,4,0xff74b9e6);
+                    draw.addText((float)p.x+4,(float)p.y+4,0xff74b9e6,"P"+i);
+                }
             }
         }
         if (BridgeAbutments.active(d)) {

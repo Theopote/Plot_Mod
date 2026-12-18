@@ -18,6 +18,17 @@ public final class FlatProfileCompiler {
 
     private static final double EPSILON = 1e-6;
 
+    /** V-08: Structured compile output carrying grade feasibility and clamped constraint count. */
+    public record CompileResult(
+            RoadVerticalAlignment alignment,
+            boolean feasible,
+            double maxAbsGradePercent,
+            int clampedConstraintCount) {
+        public boolean hasAlignment() {
+            return alignment != null;
+        }
+    }
+
     private record JunctionConstraint(String nodeId, double station, double elevation) { }
 
     private record InfluenceInterval(double start, double end) { }
@@ -30,12 +41,30 @@ public final class FlatProfileCompiler {
             Road road,
             FlatVerticalIntent intent,
             double maxGradePercent) {
+        return compile(network, road, intent, maxGradePercent, null);
+    }
+
+    public static RoadVerticalAlignment compile(
+            RoadNetwork network,
+            Road road,
+            FlatVerticalIntent intent,
+            double maxGradePercent,
+            com.plot.plugin.config.RoadSystemConfig config) {
+        return compileDetailed(network, road, intent, maxGradePercent, config).alignment();
+    }
+
+    public static CompileResult compileDetailed(
+            RoadNetwork network,
+            Road road,
+            FlatVerticalIntent intent,
+            double maxGradePercent,
+            com.plot.plugin.config.RoadSystemConfig config) {
         if (network == null || road == null || intent == null) {
-            return null;
+            return new CompileResult(null, false, Double.NaN, 0);
         }
         double roadLength = RoadStationing.canonicalLength(network, road);
         if (!Double.isFinite(roadLength) || roadLength <= EPSILON) {
-            return VerticalProfileDesignRules.flatAlignment(1.0, intent.getBaseElevation());
+            return new CompileResult(null, false, Double.NaN, 0);
         }
 
         double base = intent.getBaseElevation();
@@ -43,16 +72,27 @@ public final class FlatProfileCompiler {
         boolean hasStack = network.stackCrossingsForRoad(road.getId()).stream()
             .anyMatch(stack -> stack.type() == com.plot.plugin.road.crossing.CrossingType.GRADE_SEPARATED);
         if (!intent.hasIntersectionOverrides() && !hasStack) {
-            return VerticalProfileDesignRules.flatAlignment(roadLength, base);
+            return new CompileResult(VerticalProfileDesignRules.flatAlignment(roadLength, base), true, 0.0, 0);
         }
         Map<String, Double> junctionStations = collectJunctionStations(network, road, intent);
         List<JunctionConstraint> constraints = new ArrayList<>();
+        int clampedCount = 0;
         for (Map.Entry<String, Double> entry : junctionStations.entrySet()) {
             if (!intent.hasIntersectionOverrides() && !entry.getKey().startsWith("stack:")) continue;
-            double elevation = resolveJunctionElevation(entry.getKey(), base, intent, network);
+            double rawStation = entry.getValue();
+            if (!Double.isFinite(rawStation)) {
+                clampedCount++;
+                continue;
+            }
+            double clampedStation = Math.clamp(rawStation, 0.0, roadLength);
+            if (Math.abs(clampedStation - rawStation) > EPSILON) {
+                clampedCount++;
+            }
+            double elevation = resolveJunctionElevation(
+                entry.getKey(), rawStation, base, intent, network, config);
             if (Math.abs(elevation - base) > EPSILON || intent.hasOverride(entry.getKey())
                     || (hasStack && entry.getKey().startsWith("stack:"))) {
-                constraints.add(new JunctionConstraint(entry.getKey(), entry.getValue(), elevation));
+                constraints.add(new JunctionConstraint(entry.getKey(), clampedStation, elevation));
             }
         }
         constraints.sort(Comparator.comparingDouble(JunctionConstraint::station));
@@ -71,7 +111,11 @@ public final class FlatProfileCompiler {
             mergeOrReplace(pvis, roadLength, base, false);
         }
 
-        return new RoadVerticalAlignment(simplify(pvis));
+        RoadVerticalAlignment compiled = new RoadVerticalAlignment(simplify(pvis));
+        double maxAbsGrade = VerticalAlignmentGradeSmoother.maxAbsTangentGrade(compiled);
+        boolean feasible = Double.isFinite(maxAbsGrade)
+            && !VerticalAlignmentGradeSmoother.exceedsGradeLimit(compiled, (float) maxGradePercent);
+        return new CompileResult(compiled, feasible, maxAbsGrade, clampedCount);
     }
 
     private static List<List<JunctionConstraint>> clusterConstraints(
@@ -228,6 +272,16 @@ public final class FlatProfileCompiler {
             double base,
             FlatVerticalIntent intent,
             RoadNetwork network) {
+        return resolveJunctionElevation(nodeId, Double.NaN, base, intent, network, null);
+    }
+
+    static double resolveJunctionElevation(
+            String nodeId,
+            double station,
+            double base,
+            FlatVerticalIntent intent,
+            RoadNetwork network,
+            com.plot.plugin.config.RoadSystemConfig config) {
         Double override = intent.getIntersectionOverride(nodeId);
         if (override != null) {
             return override;
@@ -242,18 +296,33 @@ public final class FlatProfileCompiler {
             int split = nodeId.lastIndexOf(':');
             if (split <= 6) return base;
             var stack = network.getStackCrossing(nodeId.substring(6, split));
-            if (stack == null || stack.type() != com.plot.plugin.road.crossing.CrossingType.GRADE_SEPARATED
-                    || !nodeId.substring(split + 1).equals(Double.toString(stack.resolvedUpperStation()))) {
+            if (stack == null || stack.type() != com.plot.plugin.road.crossing.CrossingType.GRADE_SEPARATED) {
+                return base;
+            }
+            double parsedStation = Double.isFinite(station) ? station : parseStationOrNaN(nodeId.substring(split + 1));
+            if (!Double.isFinite(parsedStation)
+                    || Math.abs(parsedStation - stack.resolvedUpperStation()) > EPSILON) {
                 return base;
             }
             return base + com.plot.plugin.road.crossing.GradeSeparationClearance.resolve(
-                stack.crossingClearance(), network.getRoad(stack.roadId()), null);
+                stack.crossingClearance(), network.getRoad(stack.roadId()), config);
         }
         RoadNode node = network.getNode(nodeId);
         if (node != null && node.getManualElevation() != null) {
             return node.getManualElevation();
         }
         return base;
+    }
+
+    private static double parseStationOrNaN(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return Double.NaN;
+        }
+        try {
+            return Double.parseDouble(raw);
+        } catch (NumberFormatException ignored) {
+            return Double.NaN;
+        }
     }
 
     private static double cappedTransitionLength(

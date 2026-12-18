@@ -110,13 +110,12 @@ public final class BridgePlanner {
     }
 
     static boolean cardinal(Alignment a) {
-        return a == null || a.x1() == a.x2() || a.z1() == a.z2();
+        return a == null || a.shape() == null && (a.x1() == a.x2() || a.z1() == a.z2());
     }
 
     static Layout prepare(Design d) {
         Alignment a = d.alignment();
         if (a == null) throw new IllegalArgumentException("path_required");
-        if (a.shape() != null) throw new IllegalArgumentException("path_combination");
         Section s = d.section();
         if (s.support() == null && s.spanCount() != 1) throw new IllegalArgumentException("single");
         if (d.elevation() != Math.rint(d.elevation()) || s.thickness() != Math.rint(s.thickness())
@@ -125,6 +124,8 @@ public final class BridgePlanner {
         double area = a.length() * s.width();
         if (area > MAX_COLUMNS || area * s.thickness() > MAX_WRITES || a.length() > MAX_ROWS)
             throw new IllegalArgumentException("budget");
+
+        if (a.shape() != null) return BridgeCurvedLayout.prepare(d);
 
         // Two unit cells sharing a face span at most |nx|+|nz|+max(|nx|,|nz|) across u.
         // Require more clearance than that for an oblique pair of supercover strips.
@@ -168,6 +169,10 @@ public final class BridgePlanner {
             total += columns * height;
             sweeps.add(new Sweep(rows, top - height, top, band.role()));
         }
+        return assemble(d, sweeps, total);
+    }
+
+    static Layout assemble(Design d, List<Sweep> sweeps, int total) {
         int bearingTop = BeamLevels.of(d).bearingY();
         var bearings = new ArrayList<Set<BridgeSupports.Cell>>();
         for (var sweep : sweeps) if (sweep.bottom == bearingTop) {

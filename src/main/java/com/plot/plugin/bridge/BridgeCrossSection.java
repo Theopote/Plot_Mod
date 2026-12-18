@@ -52,16 +52,25 @@ public record BridgeCrossSection(Use use, List<Band> bands, String leftRailing, 
     static final class Partition {
         private final double x0, z0, ux, uz;
         private final int[] ends;
+        private final BridgePath path;
+        private final boolean reverse;
 
         Partition(BridgeProject.Design design) {
             var a = design.alignment();
-            var deck = SlabPlanner.outline(design);
-            boolean reverse = a.x1() > a.x2() || (a.x1() == a.x2() && a.z1() > a.z2());
-            var edge = deck[reverse ? 3 : 0];
-            x0 = edge.x();
-            z0 = edge.z();
-            ux = (a.z2() - a.z1()) / a.length();
-            uz = (a.x1() - a.x2()) / a.length();
+            reverse = a.x1() > a.x2() || (a.x1() == a.x2() && a.z1() > a.z2());
+            // Equal-distance chord ties must use the same physical segment after reversal.
+            path = a.shape() == null ? null : BridgePath.resolve(reverse ? a.reversed() : a, design.section().width());
+            if (path != null) {
+                x0 = z0 = ux = uz = 0;
+            } else {
+                var deck = SlabPlanner.outline(design);
+
+                var edge = deck[reverse ? 3 : 0];
+                x0 = edge.x();
+                z0 = edge.z();
+                ux = (a.z2() - a.z1()) / a.length();
+                uz = (a.x1() - a.x2()) / a.length();
+            }
             var bands = design.section().crossSection().bands();
             ends = new int[bands.size()];
             int end = 0;
@@ -72,6 +81,28 @@ public record BridgeCrossSection(Use use, List<Band> bands, String leftRailing, 
         }
 
         double offset(int x, int z) {
+            if (path != null) {
+                double closest = Double.POSITIVE_INFINITY, lateral = 0;
+                var frames = path.frames();
+                for (int i = 1; i < frames.size(); i++) {
+                    var a = frames.get(i - 1).point();
+                    var b = frames.get(i).point();
+                    double dx = b.x() - a.x(), dz = b.z() - a.z();
+                    double vx = x + 0.5 - a.x(), vz = z + 0.5 - a.z();
+                    double squared = dx * dx + dz * dz;
+                    double t = Math.clamp((vx * dx + vz * dz) / squared, 0, 1);
+                    double distance = Math.hypot(vx - t * dx, vz - t * dz);
+                    if (distance < closest) {
+                        closest = distance;
+                        lateral = (dx * vz - dz * vx) / Math.sqrt(squared);
+                    }
+                }
+                int width = ends[ends.length - 1];
+                double u = width / 2.0 - lateral;
+                // Own exact band boundaries in canonical order, including one-sided rails.
+                if (reverse && u == Math.rint(u)) return Math.nextDown(width - u);
+                return reverse ? width - u : u;
+            }
             return (x + 0.5 - x0) * ux + (z + 0.5 - z0) * uz;
         }
 

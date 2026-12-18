@@ -122,6 +122,11 @@ final class BridgeAbutments {
         // Outward from raw Alignment D — never renormalize outline corner deltas (P1-01).
         Alignment a = d.alignment();
         boolean swap = a.x1() > a.x2() || (a.x1() == a.x2() && a.z1() > a.z2());
+        if (a.shape() != null) {
+            var e = SlabPlanner.endpoint(a, atNormalizedStart);
+            double sign = atNormalizedStart ? -1 : 1;
+            return new EndFrame(landLeft, landRight, e.ox(), e.oz(), sign * e.oz(), -sign * e.ox(), bearingTop);
+        }
         double x0 = swap ? a.x2() : a.x1(), z0 = swap ? a.z2() : a.z1();
         double x1 = swap ? a.x1() : a.x2(), z1 = swap ? a.z1() : a.z2();
         double dx = x1 - x0, dz = z1 - z0;
