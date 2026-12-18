@@ -197,12 +197,6 @@ public final class RoadParameterLimits {
         return Math.clamp(medianWidth, 1, 2);
     }
 
-    /** @deprecated 隔离带宽度已改为自动派生，UI 不再提供可选宽度列表。 */
-    @Deprecated
-    public static int[] validMedianWidths(int ignoredCarriagewayWidth) {
-        return new int[] {1, 2};
-    }
-
     public static int clampMedianHeightBlocks(int height) {
         return Math.clamp(height, MIN_MEDIAN_HEIGHT_BLOCKS, MAX_MEDIAN_HEIGHT_BLOCKS);
     }

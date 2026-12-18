@@ -131,7 +131,6 @@ public final class RoadPersistenceManager {
         try {
             RoadNetwork loaded = RoadNetworkPersistence.load(file);
             failedLoads.remove(canonicalPathKey(file));
-            reportLoadMigrationWarnings(file, loaded);
             history.clear();
             onSelectionReset.run();
             return loaded;
@@ -154,7 +153,6 @@ public final class RoadPersistenceManager {
         try {
             RoadNetwork loaded = RoadNetworkPersistence.load(file);
             failedLoads.remove(canonicalPathKey(file));
-            reportLoadMigrationWarnings(file, loaded);
             onLoaded.accept(loaded);
             onSelectionReset.run();
             return true;
@@ -168,15 +166,6 @@ public final class RoadPersistenceManager {
             reportLoadFailure(file, e);
             return false;
         }
-    }
-
-    private void reportLoadMigrationWarnings(Path file, RoadNetwork loaded) {
-        if (loaded == null || loaded.getLoadMigrationWarnings().isEmpty()) {
-            return;
-        }
-        String joined = String.join("；", loaded.getLoadMigrationWarnings());
-        LOGGER.warn("加载路网 {} 时触发旧版兼容迁移: {}", file != null ? file.getFileName() : "", joined);
-        status.warning(joined);
     }
 
     private static final DateTimeFormatter CORRUPT_TIMESTAMP =

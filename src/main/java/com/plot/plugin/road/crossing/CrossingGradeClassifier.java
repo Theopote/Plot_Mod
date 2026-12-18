@@ -24,18 +24,6 @@ public final class CrossingGradeClassifier {
     private CrossingGradeClassifier() {
     }
 
-    /** @deprecated Pass {@link com.plot.plugin.config.RoadSystemConfig} explicitly. */
-    @Deprecated
-    public static RoadCrossing classifyTwoRoad(
-            RoadNetwork network,
-            String roadAId,
-            double stationA,
-            String roadBId,
-            double stationB,
-            Vec2d position) {
-        return classifyTwoRoad(network, roadAId, stationA, roadBId, stationB, position, null);
-    }
-
     public static RoadCrossing classifyTwoRoad(
             RoadNetwork network,
             String roadAId,
@@ -115,17 +103,6 @@ public final class CrossingGradeClassifier {
         return null;
     }
 
-    /** @deprecated Pass {@link com.plot.plugin.config.RoadSystemConfig} explicitly. */
-    @Deprecated
-    public static RoadStackCrossing classifyStack(
-            RoadNetwork network,
-            String roadId,
-            double stationA,
-            double stationB,
-            Vec2d position) {
-        return classifyStack(network, roadId, stationA, stationB, position, null);
-    }
-
     public static RoadStackCrossing classifyStack(
             RoadNetwork network,
             String roadId,
@@ -156,20 +133,7 @@ public final class CrossingGradeClassifier {
             roadId, lowerStation, upperStation, position, effectiveSeparation);
     }
 
-    /**
-     * 两路在交点处设计高差是否达到下穿道路隧道净高。
-     * @deprecated Pass {@link com.plot.plugin.config.RoadSystemConfig} explicitly.
-     */
-    @Deprecated
-    public static boolean profileSuggestsGradeSeparation(
-            RoadNetwork network,
-            String roadAId,
-            double stationA,
-            String roadBId,
-            double stationB) {
-        return profileSuggestsGradeSeparation(network, roadAId, stationA, roadBId, stationB, null);
-    }
-
+    /** 两路在交点处设计高差是否达到下穿道路隧道净高。 */
     public static boolean profileSuggestsGradeSeparation(
             RoadNetwork network,
             String roadAId,

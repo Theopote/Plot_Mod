@@ -382,9 +382,9 @@ class Phase21CrossingGeometryTest {
     @Test
     void haSampleStationsInterpolateWithoutChordFallback() {
         List<com.plot.plugin.road.alignment.PlanCenterlineSample> samples = List.of(
-            new com.plot.plugin.road.alignment.PlanCenterlineSample(new Vec2d(0, 0), 0.0),
-            new com.plot.plugin.road.alignment.PlanCenterlineSample(new Vec2d(10, 0), 12.5),
-            new com.plot.plugin.road.alignment.PlanCenterlineSample(new Vec2d(20, 0), 25.0));
+            com.plot.plugin.road.alignment.PlanCenterlineSample.canonical(new Vec2d(0, 0), 0.0),
+            com.plot.plugin.road.alignment.PlanCenterlineSample.canonical(new Vec2d(10, 0), 12.5),
+            com.plot.plugin.road.alignment.PlanCenterlineSample.canonical(new Vec2d(20, 0), 25.0));
         var mid = RoadCrossingDetectionSupport.interpolateHaStation(samples, 0, new Vec2d(5, 0));
         assertTrue(mid.isPresent());
         assertEquals(6.25, mid.getAsDouble(), 1e-6);

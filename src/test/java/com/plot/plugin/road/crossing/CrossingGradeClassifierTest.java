@@ -14,11 +14,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CrossingGradeClassifierTest {
 
+    private static final com.plot.plugin.config.RoadSystemConfig CONFIG =
+        new com.plot.plugin.config.RoadSystemConfig("test");
+
     @Test
     void missingProfilesStayAtGrade() {
         RoadNetwork network = twoRoads();
         RoadCrossing crossing = CrossingGradeClassifier.classifyTwoRoad(
-            network, "a", 5.0, "b", 5.0, new Vec2d(5, 5));
+            network, "a", 5.0, "b", 5.0, new Vec2d(5, 5), CONFIG);
         assertEquals(CrossingType.AT_GRADE, crossing.type());
         assertNull(crossing.elevatedRoadId());
     }
@@ -29,7 +32,7 @@ class CrossingGradeClassifierTest {
         setFlatProfile(network, "a", 64.0);
         setFlatProfile(network, "b", 65.0);
         RoadCrossing crossing = CrossingGradeClassifier.classifyTwoRoad(
-            network, "a", 5.0, "b", 5.0, new Vec2d(5, 5));
+            network, "a", 5.0, "b", 5.0, new Vec2d(5, 5), CONFIG);
         assertEquals(CrossingType.AT_GRADE, crossing.type());
     }
 
@@ -38,9 +41,9 @@ class CrossingGradeClassifierTest {
         RoadNetwork network = twoRoads();
         setFlatProfile(network, "a", 64.0);
         setFlatProfile(network, "b", 72.0);
-        assertTrue(CrossingGradeClassifier.profileSuggestsGradeSeparation(network, "a", 5.0, "b", 5.0));
+        assertTrue(CrossingGradeClassifier.profileSuggestsGradeSeparation(network, "a", 5.0, "b", 5.0, CONFIG));
         setFlatProfile(network, "b", 65.0);
-        assertFalse(CrossingGradeClassifier.profileSuggestsGradeSeparation(network, "a", 5.0, "b", 5.0));
+        assertFalse(CrossingGradeClassifier.profileSuggestsGradeSeparation(network, "a", 5.0, "b", 5.0, CONFIG));
     }
 
     @Test
@@ -49,7 +52,7 @@ class CrossingGradeClassifierTest {
         setFlatProfile(network, "a", 64.0);
         setFlatProfile(network, "b", 72.0);
         RoadCrossing crossing = CrossingGradeClassifier.classifyTwoRoad(
-            network, "a", 5.0, "b", 5.0, new Vec2d(5, 5));
+            network, "a", 5.0, "b", 5.0, new Vec2d(5, 5), CONFIG);
         assertEquals(CrossingType.GRADE_SEPARATED, crossing.type());
         assertEquals("b", crossing.elevatedRoadId());
         assertEquals(8.0, crossing.crossingClearance(), 1e-9);
@@ -65,7 +68,7 @@ class CrossingGradeClassifierTest {
             PointOfVerticalIntersection.of(20.0, 72.0),
             PointOfVerticalIntersection.of(30.0, 72.0))));
         RoadStackCrossing stack = CrossingGradeClassifier.classifyStack(
-            network, road.getId(), 5.0, 25.0, new Vec2d(5, 5));
+            network, road.getId(), 5.0, 25.0, new Vec2d(5, 5), CONFIG);
         assertEquals(CrossingType.GRADE_SEPARATED, stack.type());
         assertEquals(5.0, stack.resolvedLowerStation(), 1e-9);
         assertEquals(25.0, stack.resolvedUpperStation(), 1e-9);

@@ -62,21 +62,6 @@ public final class RoadNetworkEditorSession {
             w -> dirtyCheck.test(openSnapshot, w));
     }
 
-    /**
-     * @deprecated 使用 {@link #open(RoadNetwork, long, BiPredicate)}，避免调用方再预 snapshot。
-     */
-    @Deprecated
-    public static RoadNetworkEditorSession open(
-            RoadNetwork live,
-            long openRevision,
-            Predicate<RoadNetwork> dirtyPredicate) {
-        Objects.requireNonNull(live, "live");
-        Objects.requireNonNull(dirtyPredicate, "dirtyPredicate");
-        RoadNetwork openSnapshot = live.snapshot();
-        RoadNetwork working = openSnapshot.snapshot();
-        return new RoadNetworkEditorSession(openSnapshot, working, openRevision, dirtyPredicate);
-    }
-
     public RoadNetwork openSnapshot() {
         return openSnapshot;
     }

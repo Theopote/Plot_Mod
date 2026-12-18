@@ -13,12 +13,6 @@ public record PlanCenterlineSample(Vec2d position, double canonicalStation, Stat
         }
     }
 
-    /** @deprecated prefer {@link #canonical(Vec2d, double)} */
-    @Deprecated
-    public PlanCenterlineSample(Vec2d position, double canonicalStation) {
-        this(position, canonicalStation, StationDomain.CANONICAL);
-    }
-
     public static PlanCenterlineSample canonical(Vec2d position, double canonicalStation) {
         return new PlanCenterlineSample(position, canonicalStation, StationDomain.CANONICAL);
     }

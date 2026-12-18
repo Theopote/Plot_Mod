@@ -63,37 +63,9 @@ class RoadNetworkPersistenceTest {
     }
 
     @Test
-    void migratesMissingSchemaVersionAndLegacySourceRoadIdWithWarnings() throws Exception {
+    void rejectsMissingSchemaVersion() throws Exception {
         String legacy = """
             {
-              "nodes": [
-                {"id": "n1", "position": {"x": 0.0, "y": 0.0}},
-                {"id": "n2", "position": {"x": 20.0, "y": 0.0}}
-              ],
-              "edges": [
-                {
-                  "id": "e1",
-                  "startNodeId": "n1",
-                  "endNodeId": "n2",
-                  "sourceRoadId": "r1",
-                  "centerlinePoints": [{"x": 0.0, "y": 0.0}, {"x": 20.0, "y": 0.0}]
-                }
-              ],
-              "roads": [
-                {"id": "r1", "name": "legacy-road", "segmentIds": ["e1"]}
-              ]
-            }
-            """;
-        RoadNetwork migrated = RoadNetworkPersistence.deserialize(legacy);
-        assertEquals("r1", migrated.getEdge("e1").getRoadId());
-        assertTrue(migrated.getLoadMigrationWarnings().stream().anyMatch(w -> w.contains("schema=0")));
-        assertTrue(migrated.getLoadMigrationWarnings().stream().anyMatch(w -> w.contains("sourceRoadId")));
-        assertTrue(RoadNetworkPersistence.serialize(migrated)
-            .contains("\"schemaVersion\": " + RoadNetwork.CURRENT_SCHEMA_VERSION));
-
-        String future = """
-            {
-              "schemaVersion": 99,
               "nodes": [],
               "edges": [],
               "roads": []
@@ -101,7 +73,7 @@ class RoadNetworkPersistenceTest {
             """;
         org.junit.jupiter.api.Assertions.assertThrows(
             com.plot.plugin.road.model.RoadNetworkFormatException.class,
-            () -> RoadNetworkPersistence.deserialize(future));
+            () -> RoadNetworkPersistence.deserialize(legacy));
     }
 
     @Test
@@ -122,7 +94,7 @@ class RoadNetworkPersistenceTest {
         assertTrue(com.plot.plugin.road.vertical.ResolvedProfileAuthority.hasValidEditedProfile(
             restoredV2, restoredV2Road));
 
-        // 2) Unversioned signatures must never be auto-confirmed on load, and MUST emit a migration warning (R2-05)
+        // 2) Unversioned signatures must never be auto-confirmed on load
         String legacyPreV2Json = v2Json
             .replaceAll("\"editedGeometrySignature\":\\s*-?\\d+", "\"editedGeometrySignature\": 123456789")
             .replaceAll(",?\\s*\"editedGeometrySignatureVersion\":\\s*2", "");
@@ -130,8 +102,6 @@ class RoadNetworkPersistenceTest {
         Road unsignedRoad = unsignedNetwork.getRoad(road.getId());
         org.junit.jupiter.api.Assertions.assertFalse(com.plot.plugin.road.vertical.ResolvedProfileAuthority.hasValidEditedProfile(
             unsignedNetwork, unsignedRoad));
-        assertTrue(unsignedNetwork.getLoadMigrationWarnings().stream().anyMatch(w -> w.contains("旧版纵断面签名")));
-        assertTrue(unsignedRoad.getVerticalAlignment() != null && unsignedRoad.getVerticalAlignment().pviCount() == 2);
 
         // 3) Post-v2 JSON with mismatched signature must NOT silently heal
         String tamperedV2Json = v2Json

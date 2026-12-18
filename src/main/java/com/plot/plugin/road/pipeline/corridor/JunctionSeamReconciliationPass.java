@@ -83,14 +83,6 @@ public final class JunctionSeamReconciliationPass {
         }
     }
 
-    /** @deprecated 保留测试兼容；新代码请用 {@link ColumnDesignElevationPlanner#plan}. */
-    @Deprecated
-    static ColumnElevationPlan resolveColumnElevationPlan(
-            Map<String, JunctionBlocks> junctionResults,
-            RoadNetwork network) {
-        return ColumnDesignElevationPlanner.plan(junctionResults, network);
-    }
-
     /**
      * 合并结果中非空气放置按世界列归桶；接缝修整只遍历相关列。
      */

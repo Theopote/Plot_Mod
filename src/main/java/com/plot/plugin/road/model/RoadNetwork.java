@@ -124,23 +124,6 @@ public class RoadNetwork {
      */
     private boolean crossingMigrationFailure;
 
-    /**
-     * Transient migration notices collected while loading legacy saves (schema < CURRENT,
-     * sourceRoadId fallback, pre-v2 editedGeometrySignature, missing legacy crossSection).
-     * Surfaced by {@link com.plot.plugin.road.manager.RoadPersistenceManager} to status/log.
-     */
-    private final List<String> loadMigrationWarnings = new ArrayList<>();
-
-    public List<String> getLoadMigrationWarnings() {
-        return Collections.unmodifiableList(loadMigrationWarnings);
-    }
-
-    void addLoadMigrationWarning(String warning) {
-        if (warning != null && !warning.isBlank()) {
-            loadMigrationWarnings.add(warning);
-        }
-    }
-
     public NetworkElevationMode getElevationMode() {
         return elevationMode != null ? elevationMode : NetworkElevationMode.PER_ROAD;
     }
@@ -1597,13 +1580,12 @@ public class RoadNetwork {
     }
 
     private static void validateNetworkData(NetworkData data) throws RoadNetworkFormatException {
-        if (data.schemaVersion < 0 || data.schemaVersion > CURRENT_SCHEMA_VERSION) {
+        if (data.schemaVersion != CURRENT_SCHEMA_VERSION) {
             throw new RoadNetworkFormatException(
                 RoadNetworkFormatException.Reason.UNSUPPORTED_FORMAT_VERSION,
                 PlotI18n.error("error.plot.road.network.unsupported_format_version",
                     data.schemaVersion, CURRENT_SCHEMA_VERSION));
         }
-        boolean legacySchema = data.schemaVersion < CURRENT_SCHEMA_VERSION;
         if (data.nodes == null || data.edges == null || data.roads == null) {
             throw new RoadNetworkFormatException(
                 RoadNetworkFormatException.Reason.VALIDATION_FAILED,
@@ -1637,12 +1619,7 @@ public class RoadNetwork {
             }
         }
         for (EdgeData edge : data.edges) {
-            String effectiveRoadId = (edge.roadId != null && !edge.roadId.isBlank())
-                ? edge.roadId
-                : (legacySchema && edge.sourceRoadId != null && !edge.sourceRoadId.isBlank()
-                    ? edge.sourceRoadId
-                    : null);
-            if (effectiveRoadId != null && !roads.contains(effectiveRoadId)) {
+            if (edge.roadId != null && !edge.roadId.isBlank() && !roads.contains(edge.roadId)) {
                 throw new IllegalArgumentException("Unknown road for edge " + edge.id);
             }
             if (edge.centerlinePoints == null || edge.centerlinePoints.size() < 2) {
@@ -1654,7 +1631,7 @@ public class RoadNetwork {
             }
         }
         for (RoadData roadData : data.roads) {
-            if (!legacySchema && roadData.crossSection == null) {
+            if (roadData.crossSection == null) {
                 throw new RoadNetworkFormatException(
                     RoadNetworkFormatException.Reason.VALIDATION_FAILED,
                     "Road missing crossSection: " + roadData.id);
@@ -2353,25 +2330,14 @@ public class RoadNetwork {
                 network.nodes.put(node.getId(), node);
             }
 
-            boolean legacySchema = schemaVersion < CURRENT_SCHEMA_VERSION;
-            if (legacySchema) {
-                network.addLoadMigrationWarning(
-                    "已从旧版格式(schema=" + schemaVersion + ")只读迁移到 v" + CURRENT_SCHEMA_VERSION + "，下次保存将写入新版格式");
-            }
             boolean hasRoadData = roads != null && !roads.isEmpty();
-            int preV2SignatureCount = 0;
             if (hasRoadData) {
                 for (RoadData roadData : roads) {
-                    RoadCrossSection crossSection;
+                    // crossSection 缺失已在 validateNetworkData 拒绝；此处防御。
                     if (roadData.crossSection == null) {
-                        if (!legacySchema) {
-                            continue;
-                        }
-                        crossSection = new RoadCrossSection();
-                        network.addLoadMigrationWarning("旧存档道路 " + roadData.id + " 缺少横断面配置，已回退默认横断面");
-                    } else {
-                        crossSection = roadData.crossSection.toCrossSection();
+                        continue;
                     }
+                    RoadCrossSection crossSection = roadData.crossSection.toCrossSection();
                     Road road = new Road(
                         roadData.id,
                         roadData.name,
@@ -2400,9 +2366,6 @@ public class RoadNetwork {
                     if (roadData.editedGeometrySignature != null
                             && Integer.valueOf(2).equals(roadData.editedGeometrySignatureVersion)) {
                         road.setEditedGeometrySignature(roadData.editedGeometrySignature);
-                    } else if (roadData.editedGeometrySignature != null
-                            && road.getStoredProfileSource() == com.plot.plugin.road.vertical.ProfileSource.EDITED) {
-                        preV2SignatureCount++;
                     }
                     if (roadData.terrainStyle != null && !roadData.terrainStyle.isBlank()) {
                         road.setTerrainStyle(com.plot.plugin.road.terrain.RoadTerrainStyle
@@ -2427,12 +2390,6 @@ public class RoadNetwork {
                 }
             }
 
-            if (preV2SignatureCount > 0) {
-                network.addLoadMigrationWarning(
-                    preV2SignatureCount + " 条道路使用旧版纵断面签名：已保留编辑曲线，请在纵断面编辑器确认绑定");
-            }
-
-            int legacySourceRoadFallbacks = 0;
             for (EdgeData edgeData : edges) {
                 List<Vec2d> points = new ArrayList<>();
                 if (edgeData.centerlinePoints != null) {
@@ -2454,11 +2411,6 @@ public class RoadNetwork {
 
                 String roadId = edgeData.roadId;
                 String adoptGroupId = edgeData.sourceRoadId;
-                if ((roadId == null || roadId.isBlank()) && adoptGroupId != null && !adoptGroupId.isBlank()
-                        && network.roads.containsKey(adoptGroupId)) {
-                    roadId = adoptGroupId;
-                    legacySourceRoadFallbacks++;
-                }
                 RoadEdge edge = new RoadEdge(
                     edgeData.id,
                     edgeData.startNodeId,
@@ -2471,10 +2423,6 @@ public class RoadNetwork {
                 network.edges.put(edge.getId(), edge);
                 // Do not assignEdgeToRoad here: syncStorageOrder→ensureBound on a partial edge
                 // set rewrites persisted segment order (ConcurrentHashMap-sensitive on Linux CI).
-            }
-            if (legacySourceRoadFallbacks > 0) {
-                network.addLoadMigrationWarning(
-                    legacySourceRoadFallbacks + " 条旧边缺少 roadId，已从 sourceRoadId 迁移归属");
             }
 
             if (crossings != null) {

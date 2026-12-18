@@ -57,14 +57,6 @@ public final class TunnelMountainProtection {
         return protectedColumns.isEmpty() ? none() : new TunnelMountainProtection(protectedColumns);
     }
 
-    /**
-     * @deprecated Use {@link #from(RoadCorridorPlan)} — global section radius is no longer authoritative.
-     */
-    @Deprecated
-    public static TunnelMountainProtection from(RoadCorridorPlan plan, ResolvedCrossSection crossSection) {
-        return from(plan);
-    }
-
     private static int localBodyRadius(ClearanceCell cell) {
         Integer envelope = cell.envelopeWidthBlocks();
         if (envelope == null || envelope <= 0) {

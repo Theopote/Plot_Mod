@@ -59,12 +59,6 @@ public final class StationDomainMap {
         return nativeAnchors.length == 0 ? 0.0 : nativeAnchors[nativeAnchors.length - 1];
     }
 
-    /** @deprecated use {@link #nativeTotal()} — kept for callers that expected design/canonical span */
-    @Deprecated
-    public double canonicalTotal() {
-        return nativeTotal();
-    }
-
     public static StationDomainMap identity(double length) {
         double L = Math.max(0.0, length);
         return new StationDomainMap(new double[] {0.0, L}, new double[] {0.0, L}, true);
@@ -235,21 +229,6 @@ public final class StationDomainMap {
     @Deprecated
     public double toCanonical(double physicalInstance) {
         return toNative(physicalInstance, true);
-    }
-
-    @Deprecated
-    public double toCanonicalStrict(double physicalInstance) {
-        return toNative(physicalInstance, false);
-    }
-
-    @Deprecated
-    public double toInstance(double nativeStation) {
-        return toPhysical(nativeStation, true);
-    }
-
-    @Deprecated
-    public double toInstanceStrict(double nativeStation) {
-        return toPhysical(nativeStation, false);
     }
 
     private static double physicalInstanceLength(RoadNetwork network, Road road) {

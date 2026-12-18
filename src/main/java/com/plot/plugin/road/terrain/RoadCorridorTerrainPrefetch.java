@@ -886,12 +886,6 @@ public final class RoadCorridorTerrainPrefetch {
         }
     }
 
-    /** @deprecated 使用 {@link #clear()} */
-    @Deprecated
-    public static void clearForTests() {
-        clear();
-    }
-
     /** 测试：当前预取足迹所属世界键 ID。 */
     static String activeWorldKeyIdForTest() {
         synchronized (LOCK) {

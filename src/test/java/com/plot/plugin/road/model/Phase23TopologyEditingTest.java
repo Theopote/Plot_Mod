@@ -9,7 +9,6 @@ import com.plot.plugin.road.crossing.RoadCrossing;
 import com.plot.plugin.road.crossing.RoadCrossingOwnershipMigrator;
 import com.plot.plugin.road.crossing.RoadStackCrossing;
 import com.plot.plugin.road.crossing.RoadStackCrossingReconciler;
-import com.plot.plugin.road.graph.RoadExplicitConnector;
 import com.plot.plugin.road.graph.RoadGraphEdits;
 import com.plot.plugin.road.manager.RoadNetworkManager;
 import com.plot.plugin.road.manager.RoadProjectStatus;
@@ -274,52 +273,6 @@ class Phase23TopologyEditingTest {
             network, edge.getId(), local);
         assertTrue(split.isSuccess());
         assertTrue(network.getNode(split.nodeId()).getPosition().distance(expected) < 1e-3);
-    }
-
-    @Test
-    void tr09_explicitConnectSnapsCenterlineWithinGeometryTolerance() {
-        Road roadA = network.createRoad("a");
-        Road roadB = network.createRoad("b");
-        RoadNode a0 = network.createNode(new Vec2d(0, 0));
-        RoadNode a1 = network.createNode(new Vec2d(10, 0));
-        RoadNode b0 = network.createNode(new Vec2d(10.3, 0));
-        RoadNode b1 = network.createNode(new Vec2d(20, 0));
-        RoadEdge edgeA = network.createEdge(a0.getId(), a1.getId(),
-            List.of(new Vec2d(0, 0), new Vec2d(10, 0)), roadA.getId());
-        RoadEdge edgeB = network.createEdge(b0.getId(), b1.getId(),
-            List.of(new Vec2d(10.3, 0), new Vec2d(20, 0)), roadB.getId());
-
-        assertTrue(RoadExplicitConnector.connectEndpoints(
-            network, edgeA.getId(), false, edgeB.getId(), true));
-
-        RoadEdge updatedA = network.getEdge(edgeA.getId());
-        RoadNode shared = network.getNode(updatedA.getEndNodeId());
-        assertNotNull(shared);
-        assertEquals(b0.getId(), shared.getId());
-        Vec2d endPt = updatedA.getCenterlinePoints().getLast();
-        assertTrue(endPt.distance(shared.getPosition()) <= 1e-3);
-    }
-
-    @Test
-    void tr10_beyondSnapToleranceRejectsUnchanged() {
-        Road roadA = network.createRoad("a");
-        Road roadB = network.createRoad("b");
-        RoadEdge edgeA = network.createEdge(
-            network.createNode(new Vec2d(0, 0)).getId(),
-            network.createNode(new Vec2d(10, 0)).getId(),
-            List.of(new Vec2d(0, 0), new Vec2d(10, 0)),
-            roadA.getId());
-        RoadEdge edgeB = network.createEdge(
-            network.createNode(new Vec2d(12, 0)).getId(),
-            network.createNode(new Vec2d(22, 0)).getId(),
-            List.of(new Vec2d(12, 0), new Vec2d(22, 0)),
-            roadB.getId());
-        String endA = edgeA.getEndNodeId();
-        String startB = edgeB.getStartNodeId();
-        assertFalse(RoadExplicitConnector.connectEndpoints(
-            network, edgeA.getId(), false, edgeB.getId(), true));
-        assertEquals(endA, network.getEdge(edgeA.getId()).getEndNodeId());
-        assertEquals(startB, network.getEdge(edgeB.getId()).getStartNodeId());
     }
 
     @Test

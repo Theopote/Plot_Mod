@@ -177,12 +177,11 @@ class CenterlineEditorApplierTest {
             roadId);
         edgeId = edge.getId();
 
-        RoadNetwork openSnapshot = live.snapshot();
         long revision = manager.getNetworkRevision();
         RoadNetworkEditorSession session = RoadNetworkEditorSession.open(
             live,
             revision,
-            working -> CenterlineEditorApplier.hasChanges(openSnapshot, working, roadId));
+            (open, working) -> CenterlineEditorApplier.hasChanges(open, working, roadId));
 
         assertTrue(RoadCenterlineEditor.insertPiAtLocalDistance(
             session.workingNetwork(), edgeId, 30.0).isSuccess());
@@ -287,12 +286,11 @@ class CenterlineEditorApplierTest {
             List.of(new Vec2d(0, 0), new Vec2d(50, 0)),
             roadId);
 
-        RoadNetwork openSnapshot = live.snapshot();
         long revision = manager.getNetworkRevision();
         RoadNetworkEditorSession session = RoadNetworkEditorSession.open(
             live,
             revision,
-            working -> CenterlineEditorApplier.hasChanges(openSnapshot, working, roadId));
+            (open, working) -> CenterlineEditorApplier.hasChanges(open, working, roadId));
 
         assertTrue(RoadCenterlineEditor.insertPiAtLocalDistance(
             session.workingNetwork(), edge.getId(), 20.0).isSuccess());
