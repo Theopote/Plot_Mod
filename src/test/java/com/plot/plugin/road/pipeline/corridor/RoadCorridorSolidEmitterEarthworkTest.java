@@ -641,4 +641,61 @@ class RoadCorridorSolidEmitterEarthworkTest {
             }
         };
     }
+
+    @Test
+    void retainingWallFinishNeverOverwritesSidewalkAtSurfaceY() {
+        RoadCorridorPlan plan = new RoadCorridorPlan();
+        ColumnKey fillCol = new ColumnKey(10, 0);
+        ColumnKey cutCol = new ColumnKey(12, 0);
+        plan.surfaceMask().put(fillCol, new SurfaceCell(
+            new Vec2d(10, 0), 66, RoadSolidLayer.SIDEWALK, "minecraft:stone_bricks"));
+        plan.surfaceMask().put(cutCol, new SurfaceCell(
+            new Vec2d(12, 0), 66, RoadSolidLayer.SIDEWALK, "minecraft:stone_bricks"));
+
+        SlopeColumnCell fillSlope = plan.slopeCellOrCreate(fillCol, new Vec2d(10, 0));
+        fillSlope.mergeFill(66, "minecraft:cobblestone");
+        fillSlope.markRetainingFinish();
+        SlopeColumnCell cutSlope = plan.slopeCellOrCreate(cutCol, new Vec2d(12, 0));
+        cutSlope.mergeCut(66, "minecraft:cobblestone");
+        cutSlope.markRetainingFinish();
+
+        TerrainSampler terrain = new TerrainSampler() {
+            @Override
+            public int sampleSurfaceY(Vec2d p) {
+                return Math.round(p.x) == 10 ? 60 : 70;
+            }
+
+            @Override
+            public boolean isSolidBlock(int x, int y, int z) {
+                return y <= sampleSurfaceY(new Vec2d(x, z));
+            }
+        };
+
+        RoadSolidModel solids = new RoadSolidModel();
+        RoadSystemConfig config = CorridorTestFixtures.baseConfig();
+        RoadCorridorSolidEmitter.emit(
+            solids,
+            plan,
+            terrain,
+            CorridorTestFixtures.planHost(config),
+            null,
+            "minecraft:dirt");
+
+        boolean retainingAtFillSurface = solids.primitives().stream().anyMatch(p ->
+            Math.round(p.planPoint().x) == 10 && p.elevation() >= 66
+                && p.layer() == RoadSolidLayer.RETAINING_WALL);
+        boolean retainingBelowFillSurface = solids.primitives().stream().anyMatch(p ->
+            Math.round(p.planPoint().x) == 10 && p.elevation() == 65
+                && p.layer() == RoadSolidLayer.RETAINING_WALL);
+        boolean retainingOnCutSurface = solids.primitives().stream().anyMatch(p ->
+            Math.round(p.planPoint().x) == 12 && p.elevation() >= 66
+                && p.layer() == RoadSolidLayer.RETAINING_WALL);
+
+        assertEquals(false, retainingAtFillSurface,
+            "fill retaining wall must not overwrite SIDEWALK at surfaceY=66");
+        assertTrue(retainingBelowFillSurface,
+            "fill retaining wall support must still exist below SIDEWALK at Y=65");
+        assertEquals(false, retainingOnCutSurface,
+            "cut retaining wall must not overwrite SIDEWALK or intrude above surfaceY=66");
+    }
 }

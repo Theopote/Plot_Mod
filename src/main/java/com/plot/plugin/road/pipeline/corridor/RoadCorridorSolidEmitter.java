@@ -222,7 +222,7 @@ public final class RoadCorridorSolidEmitter {
 
         if (!elevatedEdge && slope != null && slope.needsRetainingFinish() && !waterBlocksSlopeFill) {
             emitRetainingFinish(
-                solids, slope, planPoint, groundY, defaultFillMaterialId, gradeSeparation);
+                solids, slope, planPoint, groundY, surfaceY, defaultFillMaterialId, gradeSeparation);
         }
 
         // Longitudinal 1-block step: clad the exposed riser under the upper pavement with
@@ -284,10 +284,27 @@ public final class RoadCorridorSolidEmitter {
             int groundY,
             String defaultFillMaterialId,
             GradeSeparationBuildContext gradeSeparation) {
+        emitRetainingFinish(
+            solids, slope, planPoint, groundY, null, defaultFillMaterialId, gradeSeparation);
+    }
+
+    public static void emitRetainingFinish(
+            RoadSolidModel solids,
+            SlopeColumnCell slope,
+            Vec2d planPoint,
+            int groundY,
+            Integer surfaceY,
+            String defaultFillMaterialId,
+            GradeSeparationBuildContext gradeSeparation) {
         if (solids == null || slope == null || planPoint == null) {
             return;
         }
         if (slope.hasCut()) {
+            // 路面柱（如曲线上与挡墙外缘重合的 SIDEWALK）不得在 surfaceY 及以上落挡墙，
+            // 否则高优先级 RETAINING_WALL(7) 会覆盖低优先级 SIDEWALK(2) 或侵入路面净空。
+            if (surfaceY != null) {
+                return;
+            }
             int faceY = slope.cutSurfaceY();
             String material = slope.cutMaterialId() != null && !slope.cutMaterialId().isBlank()
                 ? slope.cutMaterialId()
@@ -305,13 +322,14 @@ public final class RoadCorridorSolidEmitter {
         }
         if (slope.hasFill()) {
             int faceY = slope.fillSurfaceY();
+            int topY = surfaceY != null ? Math.min(faceY, surfaceY - 1) : faceY;
             String material = slope.fillMaterialId() != null && !slope.fillMaterialId().isBlank()
                 ? slope.fillMaterialId()
                 : defaultFillMaterialId;
-            if (material == null || material.isBlank() || faceY <= groundY) {
+            if (material == null || material.isBlank() || topY <= groundY) {
                 return;
             }
-            for (int y = groundY + 1; y <= faceY; y++) {
+            for (int y = groundY + 1; y <= topY; y++) {
                 if (gradeSeparation != null && gradeSeparation.protects(planPoint, y)) {
                     continue;
                 }
