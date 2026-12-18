@@ -78,6 +78,57 @@ final class RailingTest {
         verifyHistory(d, "P312");
     }
 
+    @Test void failedTowerNeverDispatchesStaysAndPartialUndoRestoresWorld() {
+        checkFailedWave(STAY_PRESETS.getFirst(), Role.TOWER, Role.STAY);
+    }
+
+    @Test void failedMainCableNeverDispatchesHangersAndPartialUndoRestoresWorld() {
+        checkFailedWave(SUSPENSION_PRESETS.getFirst(), Role.MAIN_CABLE, Role.HANGER);
+    }
+
+    private static void checkFailedWave(String preset, Role failRole, Role dependent) {
+        var d = design(PRESETS.get(preset), -36, 0, 36, 0);
+        var site = new ApproachChecks.WorldBackedApproachSite();
+        var p = BridgePlanner.plan(d, SlabChecks.key(d), SlabChecks.JOB, site);
+        var queue = new BlockPlacementScheduler();
+        var seen = EnumSet.noneOf(Role.class);
+        var roles = new HashMap<BlockPos, Role>();
+        p.roles().forEach((w, role) -> roles.put(new BlockPos(w.x(), w.y(), w.z()), role));
+        queue.setBlockWriterForTest((pos, state) -> {
+            var role = roles.get(pos);
+            seen.add(role);
+            if (role == failRole && !state.equals("minecraft:air")) return false;
+            site.blocks.put(pos, state);
+            return true;
+        });
+        var job = new BridgeBuild(queue, ApproachChecks.approachAccess(p, site, site.blocks), p.key(), "C607");
+        job.start(p, p.job(), command -> {});
+        ApproachChecks.drain(job, queue);
+        assertFalse(job.result().isFullSuccess());
+        assertTrue(seen.contains(failRole));
+        assertFalse(seen.contains(dependent));
+        job.undo();
+        ApproachChecks.drain(job, queue);
+        assertTrue(job.result().isFullSuccess());
+        assertTrue(site.blocks.values().stream().allMatch("minecraft:air"::equals));
+    }
+
+    @Test void coveredHistory() {
+        for (String id : COVER_PRESETS) verifyHistory(design(PRESETS.get(id), -16, 0, 16, 0), "R8 cover");
+    }
+
+    @Test void trestleHistory() {
+        for (String id : TRESTLE_PRESETS) verifyHistory(design(PRESETS.get(id), -20, 0, 20, 0), "R8 " + id);
+    }
+
+    @Test void suspensionHistory() {
+        for (String id : SUSPENSION_PRESETS) verifyHistory(design(PRESETS.get(id), -36, 0, 36, 0), "S707 " + id);
+    }
+
+    @Test void stayHistory() {
+        for (String id : STAY_PRESETS) verifyHistory(design(PRESETS.get(id), -36, 0, 36, 0), "C607 " + id);
+    }
+
     @Test void trussHistory() {
         for (String id : TRUSS_PRESETS) verifyHistory(design(PRESETS.get(id), -19, 0, 19, 0), "T508 " + id);
     }

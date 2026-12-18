@@ -91,11 +91,18 @@ public final class BridgePlanner {
             palette.put(Role.APPROACH_SURFACE, site.verifyMaterial(surface));
             palette.put(Role.APPROACH_FILL, site.verifyMaterial(fill));
         }
+        if (d.section().cover() != null) {
+            palette.put(Role.COVER_POST, site.verifyMaterial(d.section().cover().post()));
+            palette.put(Role.ROOF, site.verifyMaterial(d.section().cover().roof()));
+        }
         return palette;
     }
 
     static String algorithm(Section s) {
         String base = switch (s.structure()) {
+            case TRESTLE -> "trestle-v1/" + s.trestle();
+            case SUSPENSION -> "suspension-v1/" + s.stay();
+            case STAYED -> "stay-v1/" + s.stay();
             case TRUSS -> "truss-v1/" + s.truss();
             case FRAME -> "frame-v1/" + s.frame();
             case ARCH -> "arch-v1/" + s.arch();
@@ -109,6 +116,7 @@ public final class BridgePlanner {
         if (s.approach() != null && s.approach().enabled() && s.approach().allowsExcavationAnalysis())
             base += "/cut-v3";
         if (s.crossSection() != null) base += "/cross-v1/" + s.crossSection();
+        if (s.cover() != null) base += "/cover-v1/" + s.cover();
         return base + "/roles-v1";
     }
 
@@ -129,6 +137,7 @@ public final class BridgePlanner {
         if (area > MAX_COLUMNS || area * s.thickness() > MAX_WRITES || length > MAX_ROWS)
             throw new IllegalArgumentException("budget");
 
+        if (s.cover() != null) s.cover().validate(d);
         if (s.structure().straightLevelOnly() && (a.shape() != null || d.profile() != null))
             throw new IllegalArgumentException("member_alignment");
         if (d.profile() != null) d.profile().validate((int) d.elevation(), length);
@@ -180,6 +189,7 @@ public final class BridgePlanner {
     }
 
     static Layout assemble(Design d, List<Sweep> sweeps, int total) {
+        if (d.section().trestle() != null) return d.section().trestle().build(d, sweeps, total);
         if (d.section().truss() != null) return BridgeTrussPlanner.prepare(d, sweeps, total);
         if (d.section().frame() != null) return BridgeFramePlanner.prepare(d, sweeps, total);
         if (d.section().arch() != null) return BridgeArchPlanner.prepare(d, sweeps, total);
@@ -206,7 +216,8 @@ public final class BridgePlanner {
             }
             abutments = BridgeAbutments.prepare(d, pierCells, bearings);
         }
-        return new Layout(d, List.copyOf(sweeps), total, supports, abutments);
+        var layout = new Layout(d, List.copyOf(sweeps), total, supports, abutments);
+        return d.section().stay() == null ? layout : d.section().stay().build(layout);
 
     }
 
@@ -242,6 +253,8 @@ public final class BridgePlanner {
             var budget = new ProbeBudget();
             BridgeTrussPlanner.checkPassage(design, sweeps, site, budget);
             BridgeArchPlanner.checkPassage(design, sweeps, site, budget);
+            if (design.section().cover() != null)
+                design.section().cover().append(design, site, writes, roles, palette, budget);
             BridgeRailings.append(design, partition, site, writes, roles, budget);
             BridgeSupports.Snapshot snapshot = null;
             Set<BridgeSupports.Cell> pierCells = new HashSet<>();

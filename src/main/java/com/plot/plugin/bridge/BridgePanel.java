@@ -42,6 +42,16 @@ public final class BridgePanel {
     private BridgePath.Shape pathShape;
     private BridgeSpans spans;
     private final BridgeSpanEditor spanEditor = new BridgeSpanEditor();
+    private final ImInt anchorWidth = new ImInt(1), anchorDepth = new ImInt(1);
+    private final ImBoolean covered = new ImBoolean(), gabled = new ImBoolean(), walls = new ImBoolean();
+    private final ImInt coverHeight = new ImInt(4), coverPitch = new ImInt(2), coverSpacing = new ImInt(5);
+    private final ImString roofState = new ImString(512), postState = new ImString(512);
+    private final ImInt bentHeight = new ImInt(5), transomDepth = new ImInt(1);
+    private BridgeTrestle.Brace brace = BridgeTrestle.Brace.CROSS;
+    private final ImInt sag = new ImInt(4), hangerSpacing = new ImInt(4), anchorHeight = new ImInt(3);
+    private BridgeStay.Tower stayTower = BridgeStay.Tower.H;
+    private BridgeStay.Pattern stayPattern = BridgeStay.Pattern.FAN;
+    private final ImInt towerHeight = new ImInt(16), stayCount = new ImInt(3);
     private BridgeTruss.Pattern trussPattern = BridgeTruss.Pattern.WARREN;
     private BridgeTruss.Placement trussPosition = BridgeTruss.Placement.THROUGH;
     private final ImInt trussHeight = new ImInt(), panels = new ImInt(), chordWidth = new ImInt(), webWidth = new ImInt();
@@ -240,6 +250,36 @@ public final class BridgePanel {
             dimensions[3].set(Double.toString(s.thickness()));
         }
         height.set(s.girderHeight());
+        if (reset) {
+            var cover = s.cover();
+            covered.set(cover != null);
+            gabled.set(cover != null && cover.gabled());
+            walls.set(cover != null && cover.walls());
+            coverHeight.set(cover == null ? 4 : cover.height());
+            coverPitch.set(cover == null || !cover.gabled() ? 2 : cover.rise());
+            coverSpacing.set(cover == null ? 5 : cover.spacing());
+            roofState.set(cover == null ? "minecraft:spruce_planks" : cover.roof());
+            postState.set(cover == null ? "minecraft:oak_planks" : cover.post());
+        }
+        if (s.trestle() != null) {
+            brace = s.trestle().brace();
+            bentHeight.set(s.trestle().height());
+            transomDepth.set(s.trestle().beamDepth());
+        }
+        if (s.stay() != null) {
+            stayTower = s.stay().tower();
+            stayPattern = s.stay().pattern();
+            towerHeight.set(s.stay().height());
+            stayCount.set(s.stay().count());
+            if (s.stay().suspension() != null) {
+                var cable = s.stay().suspension();
+                sag.set(cable.sag());
+                hangerSpacing.set(cable.spacing());
+                anchorHeight.set(cable.anchorHeight());
+                anchorWidth.set(cable.anchorWidth());
+                anchorDepth.set(cable.anchorDepth());
+            }
+        }
         if (s.truss() != null) {
             var t = s.truss();
             trussPattern = t.pattern();
@@ -967,17 +1007,37 @@ public final class BridgePanel {
             }
             ImGui.endCombo();
         }
+        if (ImGui.beginCombo(tr("STAYED"), tr("stay_choose"))) {
+            for (String id : BridgeProject.STAY_PRESETS)
+                if (ImGui.selectable(tr(id), false)) choose(BridgeProject.PRESETS.get(id), true);
+            ImGui.endCombo();
+        }
+        if (ImGui.beginCombo(tr("SUSPENSION"), tr("suspension_choose"))) {
+            for (String id : BridgeProject.SUSPENSION_PRESETS)
+                if (ImGui.selectable(tr(id), false)) choose(BridgeProject.PRESETS.get(id), true);
+            ImGui.endCombo();
+        }
+        if (ImGui.beginCombo(tr("TRESTLE"), tr("trestle_choose"))) {
+            for (String id : BridgeProject.TRESTLE_PRESETS)
+                if (ImGui.selectable(tr(id), false)) choose(BridgeProject.PRESETS.get(id), true);
+            ImGui.endCombo();
+        }
+        if (ImGui.beginCombo(tr("cover"), tr("cover_choose"))) {
+            for (String id : BridgeProject.COVER_PRESETS)
+                if (ImGui.selectable(tr(id), false)) choose(BridgeProject.PRESETS.get(id), true);
+            ImGui.endCombo();
+        }
         if (ImGui.beginCombo(tr("structure"), tr(structure.name()))) {
-            for (String id : java.util.List.of(BridgeProject.SLAB, BridgeProject.BOX, BridgeProject.TWIN, BridgeProject.STONE_ARCH, BridgeProject.STRAIGHT_FRAME, BridgeProject.WARREN)) {
+            for (String id : java.util.List.of(BridgeProject.SLAB, BridgeProject.BOX, BridgeProject.TWIN, BridgeProject.STONE_ARCH, BridgeProject.STRAIGHT_FRAME, BridgeProject.WARREN, BridgeProject.STAY_PRESETS.getFirst(), BridgeProject.SUSPENSION_PRESETS.getFirst(), BridgeProject.TRESTLE_PRESETS.getFirst())) {
                 Section preset = BridgeProject.PRESETS.get(id);
                 if (ImGui.selectable(tr(preset.structure().name()), structure == preset.structure())) {
-                    choose(preset, preset.structure().straightLevelOnly());
+                    choose(preset, preset.structure().straightLevelOnly() || preset.trestle() != null);
                 }
             }
             ImGui.endCombo();
         }
         if (ImGui.button(tr("reset_section"))) {
-            for (var id : List.of(BridgeProject.SLAB, BridgeProject.BOX, BridgeProject.TWIN, BridgeProject.STONE_ARCH, BridgeProject.STRAIGHT_FRAME, BridgeProject.WARREN)) {
+            for (var id : List.of(BridgeProject.SLAB, BridgeProject.BOX, BridgeProject.TWIN, BridgeProject.STONE_ARCH, BridgeProject.STRAIGHT_FRAME, BridgeProject.WARREN, BridgeProject.STAY_PRESETS.getFirst(), BridgeProject.SUSPENSION_PRESETS.getFirst(), BridgeProject.TRESTLE_PRESETS.getFirst())) {
                 Section preset = BridgeProject.PRESETS.get(id);
                 if (preset.structure() == structure) choose(preset, true);
             }
@@ -1003,7 +1063,48 @@ public final class BridgePanel {
                     dirty = true;
                 }
             });
-        if (structure == Structure.TRUSS) {
+        if (!structure.straightLevelOnly()) {
+            dirty |= ImGui.checkbox(tr("cover"), covered);
+            if (covered.get()) {
+                dirty |= ImGui.checkbox(tr("gabled"), gabled);
+                dirty |= ImGui.checkbox(tr("cover_walls"), walls);
+                integer("cover_height", coverHeight);
+                integer("cover_spacing", coverSpacing);
+                if (gabled.get()) integer("cover_pitch", coverPitch);
+                dirty |= ImGui.inputText(tr("COVER_POST"), postState);
+                dirty |= ImGui.inputText(tr("ROOF"), roofState);
+            }
+        }
+        if (structure == Structure.TRESTLE) {
+            integer("bent_height", bentHeight);
+            integer("transom_depth", transomDepth);
+            if (ImGui.beginCombo(tr("BRACE"), tr("brace_" + brace.name()))) {
+                for (var mode : BridgeTrestle.Brace.values())
+                    if (ImGui.selectable(tr("brace_" + mode.name()), mode == brace)) {
+                        brace = mode;
+                        dirty = true;
+                    }
+                ImGui.endCombo();
+            }
+        } else if (structure == Structure.SUSPENSION) {
+            integer("tower_height", towerHeight);
+            integer("sag", sag);
+            integer("hanger_spacing", hangerSpacing);
+            integer("anchor_height", anchorHeight);
+            integer("anchor_width", anchorWidth);
+            integer("anchor_depth", anchorDepth);
+        } else if (structure == Structure.STAYED) {
+            integer("tower_height", towerHeight);
+            integer("stay_count", stayCount);
+            if (ImGui.beginCombo(tr("stay_pattern"), tr("stay_" + stayPattern.name()))) {
+                for (var style : BridgeStay.Pattern.values())
+                    if (ImGui.selectable(tr("stay_" + style.name()), style == stayPattern)) {
+                        stayPattern = style;
+                        dirty = true;
+                    }
+                ImGui.endCombo();
+            }
+        } else if (structure == Structure.TRUSS) {
             if (ImGui.beginCombo(tr("web_type"), tr(trussPattern.name()))) {
                 for (var kind : BridgeTruss.Pattern.values()) if (ImGui.selectable(tr(kind.name()), trussPattern == kind)) {
                     trussPattern = kind;
@@ -1140,7 +1241,7 @@ public final class BridgePanel {
                 case DECK_SURFACE, APPROACH_SURFACE -> 0xffa3b79b;
                 case DECK_BODY, APPROACH_FILL -> 0xffb5a290;
                 case APPROACH_CUT -> 0xff3e5a6b;
-                case MAIN_GIRDER, PIER, PIER_CAP, ABUTMENT_BODY, RAILING, ARCH_RING, ARCH_LINK, FRAME_LEG, TRUSS_CHORD, TRUSS_WEB, TRUSS_CROSS -> 0xff987653;
+                case MAIN_GIRDER, PIER, PIER_CAP, ABUTMENT_BODY, RAILING, ARCH_RING, ARCH_LINK, FRAME_LEG, TRUSS_CHORD, TRUSS_WEB, TRUSS_CROSS, TOWER, STAY, MAIN_CABLE, HANGER, ANCHORAGE, TRANSOM, BENT_POST, BRACE, COVER_POST, ROOF -> 0xff987653;
             };
             float left = x + (float) band.start() * scale, top = y + (float) band.depth() * scale;
             float right = left + (float) band.width() * scale, bottom = top + (float) band.height() * scale;
@@ -1483,7 +1584,13 @@ public final class BridgePanel {
             structure == Structure.FRAME ? new BridgeFrame(frameKind, frameMin.get(), frameMax.get(), transition.get(),
                 legHeight.get(), legWidth.get(), legDepth.get(), frameKind == BridgeFrame.Kind.STRAIGHT ? 0 : spread.get()) : null,
             structure == Structure.TRUSS ? new BridgeTruss(trussPattern, trussPosition, trussHeight.get(),
-                panels.get(), chordWidth.get(), webWidth.get(), overhead.get()) : null);
+                panels.get(), chordWidth.get(), webWidth.get(), overhead.get()) : null,
+            structure == Structure.STAYED ? new BridgeStay(stayTower, stayPattern, towerHeight.get(), stayCount.get())
+                : structure == Structure.SUSPENSION ? new BridgeStay(BridgeStay.Tower.H, BridgeStay.Pattern.FAN,
+                    towerHeight.get(), 0, new BridgeSuspension(sag.get(), hangerSpacing.get(), anchorHeight.get(), anchorWidth.get(), anchorDepth.get())) : null,
+            structure == Structure.TRESTLE ? new BridgeTrestle(brace, bentHeight.get(), transomDepth.get()) : null,
+            covered.get() ? new BridgeCover(gabled.get(), coverHeight.get(), coverSpacing.get(),
+                gabled.get() ? coverPitch.get() : 0, walls.get(), postState.get().strip(), roofState.get().strip()) : null);
         return selected.edit(name.get().strip(), a, number(dimensions[0]), section, profile, this.spans);
     }
 

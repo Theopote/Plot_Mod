@@ -1,0 +1,68 @@
+package com.plot.plugin.bridge;
+
+import com.plot.plugin.bridge.BridgePlacementPlan.Write;
+import com.plot.plugin.bridge.BridgeProject.*;
+import com.plot.plugin.bridge.BridgeSupports.Cell;
+import java.util.*;
+
+/** A continuous full-block roof over a straight, level deck. No world clearing. */
+public record BridgeCover(boolean gabled, int height, int spacing, int rise, boolean walls,
+                          String post, String roof) {
+    public BridgeCover {
+        if (height < 3 || height > 12 || spacing < 3 || spacing > 20 || rise < 0 || rise > 8
+                || gabled != (rise > 0)) throw new IllegalArgumentException("cover_size");
+        post = BridgeProject.canonicalState(post);
+        roof = BridgeProject.canonicalState(roof);
+    }
+
+    void validate(Design d) {
+        var s = d.section();
+        if (d.profile() != null || d.alignment().shape() != null || s.structure().straightLevelOnly()
+                || s.crossSection() != null || s.width() < 7 || d.alignment().length() < 6
+                || rise > (s.width() - 1) / 2) throw new IllegalArgumentException("cover_size");
+    }
+
+    void append(Design d, SlabPlanner.Site site, List<Write> writes, Map<Write, Role> roles,
+                Map<Role, String> palette, ProbeBudget budget) {
+        if (!(site instanceof BridgeSupports.Land land)) throw new IllegalArgumentException("no_ground");
+        var frame = new BridgeMembers(d, List.of(), 0);
+        int divisions = Math.max(1, (int) Math.round((frame.length - 1) / spacing));
+        int walk = (int) d.elevation();
+        var tops = new LinkedHashMap<Cell, Integer>();
+        var posts = new HashSet<Cell>();
+        for (var entry : roles.entrySet()) if (entry.getValue() == Role.DECK_SURFACE) {
+            var w = entry.getKey();
+            var c = new Cell(w.x(), w.z());
+            double u = Math.abs(frame.lateral(c));
+            double fromEdge = Math.max(0, frame.width / 2 - .5 - u);
+            int up = (int) Math.round(rise * fromEdge / (frame.width / 2 - .5));
+            tops.put(c, walk + height + up);
+            double s = frame.station(c);
+            double t = (s - .5) * divisions / (frame.length - 1);
+            boolean atPost = Math.abs(t - Math.rint(t)) * (frame.length - 1) / divisions <= .55;
+            if (u >= frame.width / 2 - 1 && (walls || atPost)) posts.add(c);
+        }
+        if (posts.size() < 4) throw new IllegalArgumentException("cover_size");
+        for (var entry : tops.entrySet()) {
+            Cell c = entry.getKey();
+            int x = c.x(), z = c.z(), top = entry.getValue(), bottom = top;
+            for (var adjacent : List.of(new Cell(x - 1, z), new Cell(x + 1, z),
+                    new Cell(x, z - 1), new Cell(x, z + 1)))
+                bottom = Math.min(bottom, tops.getOrDefault(adjacent, top));
+            int first = posts.contains(c) ? walk : bottom;
+            if (writes.size() + top - first + 1 > SlabPlanner.MAX_WRITES)
+                throw new IllegalArgumentException("budget");
+            site.checkColumn(x, z, first, top + 1);
+            for (int y = walk; y <= top; y++) {
+                budget.read(c);
+                if (land.probe(c, y).kind() != BridgeSupports.Kind.AIR)
+                    throw new BridgeSupports.Problem("clearance", c);
+                if (y < first) continue;
+                Role role = y < bottom ? Role.COVER_POST : Role.ROOF;
+                var w = new Write(x, y, z, palette.get(role));
+                writes.add(w);
+                roles.put(w, role);
+            }
+        }
+    }
+}

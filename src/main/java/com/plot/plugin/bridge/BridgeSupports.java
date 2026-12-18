@@ -746,18 +746,34 @@ final class BridgeSupports {
      */
     static List<List<Integer>> waves(BridgePlacementPlan plan) {
         var base = structuralWaves(plan);
-        if (plan.count(Role.RAILING) == 0) return base;
+        if (plan.count(Role.RAILING) == 0 && plan.count(Role.TOWER) == 0 && plan.count(Role.STAY) == 0 && plan.count(Role.ROOF) == 0) return base;
+        var posts = new ArrayList<Integer>();
+        var roof = new ArrayList<Integer>();
+        var towers = new ArrayList<Integer>();
+        var stays = new ArrayList<Integer>();
+        var hangers = new ArrayList<Integer>();
         var layers = new ArrayList<List<Integer>>();
         var rails = new ArrayList<Integer>();
         for (var wave : base) {
             var structure = new ArrayList<Integer>();
             for (int index : wave) {
-                if (plan.roles().get(plan.writes().get(index)) == Role.RAILING) rails.add(index);
+                var role = plan.roles().get(plan.writes().get(index));
+                if (role == Role.TOWER || role == Role.ANCHORAGE) towers.add(index);
+                else if (role == Role.STAY || role == Role.MAIN_CABLE) stays.add(index);
+                else if (role == Role.HANGER) hangers.add(index);
+                else if (role == Role.COVER_POST) posts.add(index);
+                else if (role == Role.ROOF) roof.add(index);
+                else if (role == Role.RAILING) rails.add(index);
                 else structure.add(index);
             }
             if (!structure.isEmpty()) layers.add(List.copyOf(structure));
         }
-        layers.add(List.copyOf(rails));
+        if (!towers.isEmpty()) layers.add(List.copyOf(towers));
+        if (!stays.isEmpty()) layers.add(List.copyOf(stays));
+        if (!hangers.isEmpty()) layers.add(List.copyOf(hangers));
+        if (!posts.isEmpty()) layers.add(List.copyOf(posts));
+        if (!roof.isEmpty()) layers.add(List.copyOf(roof));
+        if (!rails.isEmpty()) layers.add(List.copyOf(rails));
         assertWaveCover(plan.writes().size(), layers);
         return List.copyOf(layers);
     }

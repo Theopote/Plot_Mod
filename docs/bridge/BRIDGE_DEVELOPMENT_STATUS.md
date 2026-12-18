@@ -8,7 +8,7 @@
 - 实际 checkout HEAD：630b08ff0c71ec53e0b9b9b5d7818dafb8690e54
 - branch / 初始 dirty 状态：master，仅启动说明、总纲、跟踪模板未跟踪
 - 实际 Java / Minecraft / Fabric / Gradle：Temurin 25.0.4.1 / 1.21.10 / Loader 0.18.4 + API 0.138.4 / 9.9.4，Loom 1.15.5
-- 上次继续点：R4-02，见下方工作记录
+- 上次继续点：R8-01，见下方工作记录
 - 挖方生产状态：本基线冻结
 - 道路接管生产状态：本基线尚未实现
 - 上次自动化证据：[GitHub CI 49964436997](https://github.com/Theopote/Plot_Mod/actions/runs/49964436997) 五项通过；本地运行见下表。
@@ -34,18 +34,18 @@
 | R3 | R3-03 纵断面 | PARTIAL（水平已实现） | IMPLEMENTED | BridgeProfileTest、RailingTest | 真机待验 |
 | R3 | R3-04 主跨/手动/禁墩及净空 | PARTIAL（既有跨数/间距） | IMPLEMENTED | BridgeSpansTest | 真机待验 |
 | R4 | R4-01 拱桥、R4-02 刚构 | NOT STARTED | IMPLEMENTED | BridgeArchTest、BridgeFrameTest、RailingTest | 真机待验 |
-| R5 | R5-01 桁架图与真实体素 | NOT STARTED | NOT STARTED | | |
-| R6 | R6-01 斜拉塔/索/桥面 | NOT STARTED | NOT STARTED | | |
-| R7 | R7-01 悬索主缆/吊索/锚 | NOT STARTED | NOT STARTED | | |
-| R8 | R8-01 栈桥、R8-02 廊桥 | NOT STARTED | NOT STARTED | | |
+| R5 | R5-01 桁架图与真实体素 | NOT STARTED | IMPLEMENTED | BridgeTrussTest、RailingTest | 真机待验 |
+| R6 | R6-01 斜拉塔/索/桥面 | NOT STARTED | IMPLEMENTED | BridgeStayTest、RailingTest | 见工作记录 |
+| R7 | R7-01 悬索主缆/吊索/锚 | NOT STARTED | IMPLEMENTED | BridgeSuspensionTest、RailingTest | 见工作记录 |
+| R8 | R8-01 栈桥、R8-02 廊桥 | NOT STARTED | IN PROGRESS | BridgeTrestleTest、RailingTest | 廊桥待实现 |
 | R8 | R8-03 附属、R8-04 预设 | NOT STARTED | NOT STARTED | | |
 | R8 | R8-05 四标签最终 UI | PARTIAL | NOT STARTED | | |
 | R9 | R9-01 只读道路导入 | NOT STARTED | NOT STARTED | | |
 | R9 | R9-02 独占归属和接缝 | NOT STARTED | NOT STARTED | | |
 | R10 | R10-01..05 性能、故障、回归、真机、交付 | NOT STARTED | NOT STARTED | | |
 
-阶段停止点：R4-02 刚构
-下一最先可执行任务：R5-01 桁架图模型，保留 R3-02 扩展验收项。R1 客户端与发布准入继续冻结。
+阶段停止点：R8-01 栈桥
+下一最先可执行任务：R8-02 廊桥，保留 R3-02 扩展验收项。R1 客户端与发布准入继续冻结。
 安全冻结是否变化：否（证据及确认人，不得提前解除）
 
 ### CUT 风险关闭记录
@@ -73,9 +73,9 @@
 | B201–B210 | R2 | | 待填 |
 | P301–P312 | R3 | BeamSectionTest、BridgePathTest、BridgeCurveTest、RailingTest | PARTIAL |
 | A401–A409 | R4 | BridgeArchTest、RailingTest | PARTIAL |
-| T501–T509 | R5 | | 待填 |
-| C601–C609 | R6 | | 待填 |
-| S701–S708 | R7 | | 待填 |
+| T501–T509 | R5 | BridgeTrussTest、RailingTest | PARTIAL |
+| C601–C609 | R6 | BridgeStayTest、RailingTest | PARTIAL |
+| S701–S708 | R7 | BridgeSuspensionTest、RailingTest | PARTIAL |
 | X801–X809 | R8 | | 待填 |
 | D901–D910 | R9 | | 待填 |
 
@@ -143,6 +143,21 @@
 
 | 2026-12-18 | R4-02 变高度实腹刚构 | R3 隔离桥梁测试 | 0 | 403/0/0 | bridge-r4-frame.log | PASS |
 
+| 2026-12-18 | R4 全量 | JDK21 R3 回归同命令 | 0 | 7929/0/2，GT 22/0/0 | bridge-r4-full.log | PASS，含冒烟 |
+| 2026-12-18 | R5 图与正式计划 | R3 隔离桥梁测试 | 0 | 408/0/0 | bridge-r5-graph.log | PASS |
+| 2026-12-18 | R5 全量 | JDK21 R3 回归同命令 | 0 | 7935/0/2，GT 22/0/0 | bridge-r5-full.log | PASS，含冒烟 |
+| 2026-12-18 | R6 四预设 | R3 隔离桥梁测试 | 0 | 411/0/0 | bridge-r6-stays.log | PASS |
+
+| 2026-12-18 | R6 施工批次 | R3 隔离桥梁测试 | 0 | 411/0/0 | bridge-r6-waves.log | PASS |
+| 2026-12-18 | R6 塔失败 | R3 隔离桥梁测试 | 0 | 412/0/0 | bridge-r6-interrupt.log | PASS |
+| 2026-12-18 | R6 全量 | JDK21 R3 回归同命令 | 0 | 7938/0/2，GT 22/0/0 | bridge-r6-full.log | PASS，含冒烟 |
+| 2026-12-18 | R7 三预设 | R3 隔离桥梁测试 | 0 | 415/0/0 | bridge-r7-cables.log | PASS |
+| 2026-12-18 | R7 主缆失败 | R3 隔离桥梁测试 | 0 | 416/0/0 | bridge-r7-interrupt.log | PASS |
+
+| 2026-12-18 | R7 全量（扩展锚碇前） | JDK21 R3 回归同命令 | 0 | 7942/0/2，GT 22/0/0 | bridge-r7-full.log | PASS，含冒烟 |
+| 2026-12-18 | R7 锚碇宽深 | R3 隔离桥梁测试 | 0 | 416/0/0 | bridge-r7-anchor.log | PASS |
+| 2026-12-18 | R8-01 栈桥 | R3 隔离桥梁测试 | 0 | 418/0/0 | bridge-r8-trestle.log | PASS |
+
 JDK21 路径为 C:/Program Files/Eclipse Adoptium/jdk-21.0.4.7-hotspot。日志位于工作区根目录，未纳入 Git。git diff --check 返回 0（换行符提示）。基线全量结果不能替代修改后的全量验收。
 
 ### R1-01 本地修改记录
@@ -205,6 +220,22 @@ BridgeMembers 以既有直线精确轮廓为局部坐标原点，按原扫描器
 
 BridgeFramePlanner 通过支点距离和 smoothstep 加厚主梁，按局部高度连接直柱、V 形或门式支腿。底层必须被盖梁完整包含，邻层面接触，顶层接实际梁底。桥台顶标高取各列梁底，沿用正式地形、保护与历史。拒绝弯坡、无中间支承、过短跨径或无法表达的支腿。BridgeFrameTest、RailingTest 验证三种预设、反向、斜交、接触、存档及完整施工历史。仅支持实腹主梁及全宽直墙桥台。客户端显示和取消中途扰动仍待验。
 
+### R5-01 · 桁架
+
+复核 31f8061cb 包含 BridgeTruss、BridgeRod、BridgeTrussPlanner 及编辑器。节点按面板序号、左右、上下标识，共用端柱。按规范方向排序后 Warren 交替、Pratt 前半下降后半上升、Howe 相反。杆件采用面连通最短格线，弦杆优先占有公共节点。BridgeTrussTest、RailingTest 覆盖反向、同材质角色、存档、多跨接口及四样式施工历史。客户端可视效果、取消扰动待验。
+
+### R6-01 · 斜拉桥
+
+BridgeStay 由已验证的支撑布局确定塔站，H/A 双侧使用边带，独柱使用中央分隔带。扇形、半扇和竖琴锚点直接取自塔身，索端取实际桥面列。生成前校验盖梁承托、端部、索间距和通行带。四预设的塔高、索数、索型可编辑。BridgeStayTest、RailingTest 验证斜交与反向、净空、过短跨度拒绝、存档和施工历史。尚需验证中途失败、索面复杂交叠、真机外观及全插件回归。
+
+### R6 补验与 R7-01 悬索桥
+
+桥塔写入失败后不下发斜拉索，已写入部分可撤销。BridgeSuspension 使用双塔三跨与两端桥台，主跨按抛物线和吊索站点共同细分，端部直线缆接桥台上方锚碇。主缆和吊索共用离散节点。施工按原基础、桥面、塔和锚碇、主缆、吊索顺序，失败时停止后续批次。BridgeSuspensionTest、RailingTest 验证三种样式、斜交与反向、存档、主缆中点、吊索接触、施工撤销重做及主缆失败后的部分撤销。当前锚碇为单列，高度可调，塔形限定 H，宽深参数和样式外观待完善。
+
+### R7 锚碇补验与 R8-01 栈桥
+
+锚碇宽深可调，沿端部桥台实际覆盖格选列，检查边带及桥台承托。BridgeTrestle 使用双柱、下盖梁、排架柱和上横梁，在实际两柱中心间生成横向单斜撑或交叉斜撑。木栈桥、工业高架、湖畔步道复用原地形和水源准入。BridgeTrestleTest、RailingTest 验证正交与弯道、反向、存档、正式批次、施工撤销重做。首版固定一格斜撑，仅水平且不带桥台引道，低墩拒绝而不自动简化。锚碇扩展和栈桥之后需再跑全量。
+
 性能指标见主规范 R10；硬件、JDK、场景、p50/p95、内存峰值、probe/候选/写入数、取消时间、预算上限均要填写，未运行记录 NOT RUN。
 
 ## 4. 最终验收摘要（验收标准见主规范 §15）
@@ -239,7 +270,7 @@ BridgeFramePlanner 通过支点距离和 smoothstep 加厚主梁，按局部高�
 - [ ] 预设目录、as-built、用户手册、测试报告、最终验收及 BRIDGE_FINAL_REVIEW_HANDOFF.md 完成。
 - [ ] git diff --check 与状态已记录；无无关修改、无未授权推送或发布。
 
-最终状态：IN PROGRESS，R1 未闭环，R2 本地自动化通过，R4-02 已实现，客户端待验，R5–R10 未完成
+最终状态：IN PROGRESS，R1 未闭环，R2 本地自动化通过，R8-01 专项通过，客户端待验，R8–R10 未完成
 最终审查 HEAD：待填  
 未关闭风险（级别、文件/方法、实际证据、影响、保护及下一步）：待填  
 建议审查者优先阅读：待填
