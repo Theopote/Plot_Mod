@@ -40,6 +40,8 @@ public final class BridgePanel {
     private final ImString[] coords = fields(4);
     private final BridgePathEditor pathEditor = new BridgePathEditor();
     private BridgePath.Shape pathShape;
+    private BridgeProfile profile;
+    private final BridgeProfileEditor profileEditor = new BridgeProfileEditor();
     private final ImString[] dimensions = fields(4);
     private Structure structure;
     private final ImInt height = new ImInt(), boxWidth = new ImInt(), wall = new ImInt();
@@ -69,7 +71,7 @@ public final class BridgePanel {
     private boolean deleting;
     private boolean dirty;
     private String error;
-    private record GeometryInput(Alignment path, double y, Section section) {}
+    private record GeometryInput(Alignment path, double y, Section section, BridgeProfile profile) {}
     private GeometryInput checked;
     private String geometryIssue;
     private BridgePlanner.Layout cachedLayout;
@@ -137,6 +139,8 @@ public final class BridgePanel {
         name.set(d.name());
         Alignment a = d.alignment();
         pathEditor.reset();
+        profileEditor.reset();
+        profile = d.profile();
         pathShape = a == null ? null : a.shape();
         coords[0].set(a == null ? "" : Double.toString(a.x1()));
         coords[1].set(a == null ? "" : Double.toString(a.z1()));
@@ -298,6 +302,17 @@ public final class BridgePanel {
         for (int i = 0; i < coords.length; i++) dirty |= ImGui.inputText(labels[i], coords[i]);
         var pathEdit = pathEditor.render(this::draftAlignment, runtime::pick);
         if (pathEdit != null) {
+            if (pathEdit.reversed() && profile != null) {
+                try {
+                    int start = new java.math.BigDecimal(dimensions[0].get()).intValueExact();
+                    var flipped = profile.reversed(start);
+                    dimensions[0].set(Integer.toString(profile.endY()));
+                    profile = flipped;
+                } catch (IllegalArgumentException | ArithmeticException invalid) {
+                    error = "number_error";
+                    return;
+                }
+            }
             var next = pathEdit.alignment();
             pathShape = next.shape();
             coords[0].set(Double.toString(next.x1()));
@@ -372,7 +387,7 @@ public final class BridgePanel {
     }
 
     private void diagnose(Design view) {
-        var input = new GeometryInput(view.alignment(), view.elevation(), view.section());
+        var input = new GeometryInput(view.alignment(), view.elevation(), view.section(), view.profile());
         if (!input.equals(checked)) {
             checked = input;
             geometryIssue = null;
@@ -527,7 +542,7 @@ public final class BridgePanel {
         boolean abutOn = BridgeAbutments.active(d);
         boolean approachOn = BridgeApproach.active(d);
         if (!piersOn && !abutOn && !approachOn) return;
-        double length = d.alignment().length();
+        double length = BridgePath.constructionLength(d.alignment(), d.section().width());
         int n = s.spans(d.alignment());
         if (piersOn) {
             ImGui.textWrapped(String.format(Locale.ROOT,"%s %.2f   %s %d   %s %d   %s %.2f",
@@ -625,7 +640,7 @@ public final class BridgePanel {
                            float approachStart, float approachEnd) {}
 
     static ElevationLayout elevationLayout(Design d, float panelW) {
-        double length = d.alignment().length();
+        double length = BridgePath.constructionLength(d.alignment(), d.section().width());
         AbutmentSpec abut = d.section().abutment();
         float eStart = 0, eEnd = 0, bodyStart = 0, bodyEnd = 0;
         if (abut != null && abut.enabled()) {
@@ -884,6 +899,12 @@ public final class BridgePanel {
                 dirty |= cross.render(dimensions[2], materials.get(Role.DECK_SURFACE).get());
                 dimension("thickness", 3);
                 dimension("elevation", 0);
+                var grade = profileEditor.render(this::draftView, runtime);
+                if (grade != null) {
+                    dimensions[0].set(Integer.toString(grade.start()));
+                    profile = grade.profile();
+                    dirty = true;
+                }
             });
         if (structure != Structure.BEAM_SLAB) {
             PluginSectionCard.render("bridge.girder", tr("MAIN_GIRDER"), null,
@@ -918,7 +939,7 @@ public final class BridgePanel {
         }
         Section s = view.section();
         diagnose(view);
-        elevation(view);
+        if (geometryIssue == null || view.alignment() == null || view.alignment().shape() == null) elevation(view);
         String label = tr("width") + " " + s.width();
         if (s.girderHeight() > 0) label += "   " + tr("girder_height") + " " + s.girderHeight();
         if (s.twin() != null) label += "   " + tr("clear_gap") + " " + (s.twin().spacing() - s.twin().flange());
@@ -1067,6 +1088,15 @@ public final class BridgePanel {
             return;
         }
         Alignment a = view.alignment();
+        if (a.shape() != null) {
+            try {
+                var path = BridgePath.construction(a, view.section().width());
+                ImGui.textUnformatted(String.format(Locale.ROOT, "%s %.2f", tr("length"), path.length()));
+            } catch (IllegalArgumentException invalid) {
+                ImGui.textWrapped(tr(BridgeRuntime.diagnostic(invalid)));
+            }
+            return;
+        }
         ImGui.textUnformatted(String.format(Locale.ROOT, "%s %.2f   %.1f°", tr("length"), a.length(),
             Math.toDegrees(Math.atan2(a.z2() - a.z1(), a.x2() - a.x1()))));
         ImGui.textUnformatted(String.format(Locale.ROOT, "(%.2f, %.2f) → (%.2f, %.2f)", a.x1(), a.z1(), a.x2(), a.z2()));
@@ -1199,7 +1229,7 @@ public final class BridgePanel {
                     int min = Integer.MAX_VALUE, max = 0;
                     for (var foot : station.feet()) {
                         var g = terrain.ground().get(foot);
-                        int h = terrain.layout().bottom() - g.y() - 1;
+                        int h = terrain.layout().bottom(foot) - g.y() - 1;
                         min = Math.min(min, h);
                         max = Math.max(max, h);
                     }
@@ -1293,7 +1323,7 @@ public final class BridgePanel {
         int spans = spec == null ? Integer.parseInt(dimensions[1].get()) : automatic.get() ? 1 : manual.get();
         Section section = new Section(structure, spans, number(dimensions[2]), number(dimensions[3]),
             palette, box, twin, spec, abut, approach, cross.value());
-        return selected.edit(name.get().strip(), a, number(dimensions[0]), section);
+        return selected.edit(name.get().strip(), a, number(dimensions[0]), section, profile);
     }
 
     private static double number(ImString field) {

@@ -49,6 +49,48 @@ public final class BridgePath {
         return new BridgePath(new Point(a.x1(), a.z1()), new Point(a.x2(), a.z2()), a.shape(), width);
     }
 
+    private static Point vertex(Alignment a, int i) {
+        if (i == 0) return new Point(a.x1(), a.z1());
+        if (i > a.shape().via().size()) return new Point(a.x2(), a.z2());
+        return a.shape().via().get(i - 1);
+    }
+
+    /** Snap only transverse coordinates of exactly cardinal legs, before fitting fillets.
+     * Each join has a single shared point. Keep the editable alignment untouched. */
+    static Point constructionVertex(Alignment a, int i, double width) {
+        var p = vertex(a, i);
+        var prev = i > 0 ? vertex(a, i - 1) : null;
+        var next = i <= a.shape().via().size() ? vertex(a, i + 1) : null;
+        double x = p.x, z = p.z, half = width / 2;
+        if ((prev != null && prev.x == x) || (next != null && next.x == x))
+            x = Math.floor(x - half + .5) + half;
+        if ((prev != null && prev.z == z) || (next != null && next.z == z))
+            z = Math.floor(z - half + .5) + half;
+        return new Point(x, z);
+    }
+
+    static BridgePath construction(Alignment a, double width) {
+        if (a.shape() == null) return resolve(a, width);
+        int last = a.shape().via().size() + 1;
+        var via = new ArrayList<Point>();
+        var start = constructionVertex(a, 0, width);
+        var prev = start;
+        for (int i = 1; i <= last; i++) {
+            var p = constructionVertex(a, i, width);
+            var raw = vertex(a, i);
+            var before = vertex(a, i - 1);
+            if ((p.x - prev.x) * (raw.x - before.x) + (p.z - prev.z) * (raw.z - before.z) <= 0)
+                throw new IllegalArgumentException("path_bend");
+            if (i < last) via.add(p);
+            prev = p;
+        }
+        return new BridgePath(start, prev, new Shape(via, a.shape().radius()), width);
+    }
+
+    static double constructionLength(Alignment a, double width) {
+        return a.shape() == null ? a.length() : construction(a, width).length();
+    }
+
     BridgePath(Point start, Point end, Shape shape, double width) {
         var points = new ArrayList<Point>();
         points.add(start);

@@ -14,7 +14,7 @@ final class BridgeCurvedLayout {
 
     static Layout prepare(Design d) {
         var section = d.section();
-        var path = BridgePath.resolve(d.alignment(), section.width());
+        var path = BridgePath.construction(d.alignment(), section.width());
         var cache = new HashMap<Strip, Set<Cell>>();
         var occupied = new HashMap<Integer, Set<Cell>>();
         var sweeps = new ArrayList<Sweep>();

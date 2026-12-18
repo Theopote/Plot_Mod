@@ -123,7 +123,7 @@ final class BridgeAbutments {
         Alignment a = d.alignment();
         boolean swap = a.x1() > a.x2() || (a.x1() == a.x2() && a.z1() > a.z2());
         if (a.shape() != null) {
-            var e = SlabPlanner.endpoint(a, atNormalizedStart);
+            var e = SlabPlanner.endpoint(d, atNormalizedStart);
             double sign = atNormalizedStart ? -1 : 1;
             return new EndFrame(landLeft, landRight, e.ox(), e.oz(), sign * e.oz(), -sign * e.ox(), bearingTop);
         }
@@ -186,7 +186,7 @@ final class BridgeAbutments {
             return new Footprint(Set.of(), Set.of(), Set.of(), Set.of(), Map.of(), 0);
         Alignment a = d.alignment();
         if (a == null) throw new IllegalArgumentException("path_required");
-        if (a.length() < spec.depth() + 1) throw new IllegalArgumentException("abutment_overlap");
+        if (BridgePath.constructionLength(a, d.section().width()) < spec.depth() + 1) throw new IllegalArgumentException("abutment_overlap");
         int bearingTop = BridgePlanner.BeamLevels.of(d).bearingY();
         boolean swap = a.x1() > a.x2() || (a.x1() == a.x2() && a.z1() > a.z2());
         boolean wantStart = spec.placement() == AbutmentPlacement.START

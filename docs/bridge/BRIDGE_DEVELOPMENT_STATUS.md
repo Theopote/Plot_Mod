@@ -45,7 +45,7 @@
 | R10 | R10-01..05 性能、故障、回归、真机、交付 | NOT STARTED | NOT STARTED | | |
 
 阶段停止点：R3-02 曲线扫掠
-下一最先可执行任务：R3-02 曲线吸附与反向验收，随后 R3-03 纵断面。R1 客户端与发布准入继续冻结。
+下一最先可执行任务：R3-03 纵断面，保留 R3-02 扩展验收项。R1 客户端与发布准入继续冻结。
 安全冻结是否变化：否（证据及确认人，不得提前解除）
 
 ### CUT 风险关闭记录
@@ -122,6 +122,10 @@
 | 2026-12-18 | R3-02 独立输出 | JDK21 -I build/bridge-check/full.gradle test --tests com.plot.plugin.bridge.* | 1 | 未运行 | bridge-r3-verified.log | 编译道路测试期间 build 下多个 class 消失 |
 | 2026-12-18 | R3-02 反向复验 | JDK21 -I .gradle/bridge-r3/init.gradle test --tests com.plot.plugin.bridge.* | 0 | 381/0/0 | bridge-r3-check.log | PASS，当前全部生产源码，独立输出，仅编译桥梁测试 |
 
+| 2026-12-18 | R3-02 正交吸附 | JDK21 -I .gradle/bridge-r3/init.gradle test --tests com.plot.plugin.bridge.* | 1 | 发现阶段失败 | bridge-r3-snap.log | 运行时主类文件缺失 |
+| 2026-12-18 | R3-02 隔离项目缓存 | 同上加 --project-cache-dir .gradle/bridge-r3/cache | 1 | 383/1/0 | bridge-r3-snap-cache.log | 奇宽桥面接偶宽引道占 28 格，应为 24 格 |
+| 2026-12-18 | R3-02 修正引道奇偶 | 同上 | 0 | 384/0/0 | bridge-r3-parity.log | PASS |
+
 JDK21 路径为 C:/Program Files/Eclipse Adoptium/jdk-21.0.4.7-hotspot。日志位于工作区根目录，未纳入 Git。git diff --check 返回 0（换行符提示）。基线全量结果不能替代修改后的全量验收。
 
 ### R1-01 本地修改记录
@@ -161,6 +165,10 @@ RailingTest#sixStylesWithRealRoleCoverageAndSeparateRailWaves、railingNeverStea
 - 续接 e69e5aa27。复核已有 BridgePath、BridgePathEditor、BridgePanel、BridgeStore 及旧直线构造器。保留直线扫描和旧存档格式。路径可保存、反向，圆弧按外缘弦误差 0.15 采样，正法向为 (-tz, tx)。客户端拖动、拾取、取消和投影异常待实机。
 - BridgeCurvedLayout 按共享 frame 的相邻四边形求逐行覆盖，按层检验梁带间隔和写入上限，复用 BridgePlanner.assemble、正式计划及既有安全检查。桥墩按里程切向，折点取角平分线。桥台、引道阶带、站号投影改用端部局部方向。曲线画布显示梁带、盖梁与端部。未改道路源码或解冻生产挖方。
 - BridgeCurveTest 对照独立 Path2D 相交、四邻接、三类梁反向、存档、桥墩与端部。RailingTest 以受守卫调度队列比对曲线正式计划、施工、撤销和重做的最终方块。新增 S 弯单侧护栏用例发现等距弦段反向后归属不同，改为按固定端点顺序投影再镜像横向坐标。复验 381 项桥梁测试全部通过，包含 S 弯反向和 P312 模拟世界施工、撤销及重做。临时 init.gradle 仅设置 layout.buildDirectory 为 .gradle/bridge-r3/output 并将 compileTestJava 限定为 com/plot/plugin/bridge/**，不替换任何生产源码。尚未通过 R3 全插件回归。还需核对奇数宽正交段吸附、近正交及大坐标边界、更多非对称分带反向、空腔与宽度统计、复杂桥台引道和真实客户端。未完成 R3 验收。
+
+### 2026-12-18 · R3-02 施工路径吸附
+
+续接 311d81edb。BridgePath.construction 在计算圆角之前仅吸附正交边的横向坐标，保留原控制点，若吸附导致退化或反向则拒绝生成。曲线算法键升级为 curve-v2。自动跨数、盖梁、端部、横断面、画布、长度显示使用施工路径，奇偶宽度不同的正交桥台及引道沿用 abutLateral。BridgeCurveTest 新增四种宽度、近正交大坐标、短边退化与反向检查。复杂桥台组合、宽度统计和客户端联调仍需验收。
 
 性能指标见主规范 R10；硬件、JDK、场景、p50/p95、内存峰值、probe/候选/写入数、取消时间、预算上限均要填写，未运行记录 NOT RUN。
 

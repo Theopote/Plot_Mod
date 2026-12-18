@@ -168,7 +168,8 @@ public final class BridgeGuardrailGenerator {
                     RoadDimensionUtils.maxLateralOffset(width));
                 Edge rightEdge = findEdge(host, center, normal.multiply(-1), designY, scale, corridorPlan,
                     Math.abs(RoadDimensionUtils.minLateralOffset(width)));
-                if (corridorPlan != null && leftEdge == null && rightEdge == null) {
+                if (corridorPlan != null && leftEdge == null && rightEdge == null
+                        && !corridorPlan.isBridgeDeckColumn(column(host.canvasToBlockPos(center)))) {
                     left.reset();
                     right.reset();
                     return;
@@ -220,7 +221,7 @@ public final class BridgeGuardrailGenerator {
         ColumnKey key = edge.column();
         int[][] cardinal = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
         for (int[] step : cardinal) {
-            if (step[0] * outward.x + step[1] * outward.y > 1e-6
+            if (step[0] * outward.x + step[1] * outward.y >= -1e-6
                     && plan.surfaceMask().get(new ColumnKey(key.worldX() + step[0], key.worldZ() + step[1])) == null) {
                 return true;
             }

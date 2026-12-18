@@ -50,7 +50,14 @@ public final class FlatProfileCompiler {
             FlatVerticalIntent intent,
             double maxGradePercent,
             com.plot.plugin.config.RoadSystemConfig config) {
-        return compileDetailed(network, road, intent, maxGradePercent, config).alignment();
+        if (network == null || road == null || intent == null) {
+            return null;
+        }
+        CompileResult result = compileDetailed(network, road, intent, maxGradePercent, config);
+        if (result.hasAlignment()) {
+            return result.alignment();
+        }
+        return VerticalProfileDesignRules.flatAlignment(1.0, intent.getBaseElevation());
     }
 
     public static CompileResult compileDetailed(

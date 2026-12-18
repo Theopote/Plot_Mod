@@ -324,7 +324,15 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
 
         public int spans(Alignment a) {
             if (support == null || support.mode() == LayoutMode.MANUAL) return spanCount;
-            return a == null ? 1 : Math.max(1, (int) Math.round(a.length() / support.preferredSpan()));
+            if (a == null) return 1;
+            double length;
+            try {
+                length = BridgePath.constructionLength(a, width());
+            } catch (IllegalArgumentException invalid) {
+                // Keep invalid drafts loadable. BridgePlanner validates before creating any sweeps.
+                length = a.length();
+            }
+            return Math.max(1, (int) Math.round(length / support.preferredSpan()));
         }
 
         public Section(Structure structure, int spanCount, double bandWidth, double thickness, Map<Role, String> materials) {
@@ -425,7 +433,16 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
     }
 
     /** Null alignment is the only unset-path representation. */
-    public record Design(UUID id, long revision, String name, Alignment alignment, double elevation, Section section) {
+    public record Design(UUID id, long revision, String name, Alignment alignment, double elevation, Section section,
+                         BridgeProfile profile) {
+        public Design(UUID id, long revision, String name, Alignment alignment, double elevation, Section section) {
+            this(id, revision, name, alignment, elevation, section, null);
+        }
+
+        public Design edit(String title, Alignment path, double y, Section parameters, BridgeProfile nextProfile) {
+            return new Design(id, Math.incrementExact(revision), title, path, y, parameters, nextProfile);
+        }
+
         public Design {
             if (name != null && name.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > NAME_BYTES) {
                 throw new IllegalArgumentException("name");
@@ -450,11 +467,11 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
         }
 
         public Design copy(String newName) {
-            return new Design(UUID.randomUUID(), 1, newName, alignment, elevation, section);
+            return new Design(UUID.randomUUID(), 1, newName, alignment, elevation, section, profile);
         }
 
         public Design edit(String title, Alignment path, double y, Section parameters) {
-            return new Design(id, Math.incrementExact(revision), title, path, y, parameters);
+            return edit(title, path, y, parameters, profile);
         }
 
         public Design applyPreset(String preset) {

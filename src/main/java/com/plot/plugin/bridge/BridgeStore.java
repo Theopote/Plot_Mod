@@ -75,6 +75,7 @@ public final class BridgeStore {
     private static JsonElement encode(BridgeProject project) {
         JsonElement tree = JSON.toJsonTree(project);
         for (JsonElement design : tree.getAsJsonObject().getAsJsonArray("bridges")) {
+            if (design.getAsJsonObject().get("profile").isJsonNull()) design.getAsJsonObject().remove("profile");
             JsonElement alignment = design.getAsJsonObject().get("alignment");
             if (alignment != null && alignment.isJsonObject()) {
                 var path = alignment.getAsJsonObject();

@@ -205,15 +205,28 @@ public final class SlabPlanner {
     }
 
     /** The first and last tangent of a fillet lie on the original endpoint legs. */
-    static Endpoint endpoint(Alignment a, boolean normalizedStart) {
+    static Endpoint endpoint(Design design, boolean normalizedStart) {
+        Alignment a = design.alignment();
         boolean swap = a.x1() > a.x2() || (a.x1() == a.x2() && a.z1() > a.z2());
         boolean start = normalizedStart != swap;
-        double x = start ? a.x1() : a.x2(), z = start ? a.z1() : a.z2();
-        var neighbor = start ? a.shape().via().getFirst() : a.shape().via().getLast();
+        int last = a.shape().via().size() + 1;
+        double width = design.section().width();
+        var point = BridgePath.constructionVertex(a, start ? 0 : last, width);
+        var neighbor = BridgePath.constructionVertex(a, start ? 1 : last - 1, width);
+        double x = point.x(), z = point.z();
         double dx = x - neighbor.x(), dz = z - neighbor.z();
         double length = Math.hypot(dx, dz);
         if (length < 1e-8) throw new IllegalArgumentException("path_bend");
         return new Endpoint(x, z, dx / length, dz / length);
+    }
+
+    private static Endpoint bandEndpoint(Design design, boolean normalizedStart, int width) {
+        var e = endpoint(design, normalizedStart);
+        if (e.ox != 0 && e.oz != 0) return e;
+        double deck = design.section().width();
+        double shift = (deck - width) / 2.0 - abutLateral(deck, width)[0];
+        if (normalizedStart) shift = -shift;
+        return new Endpoint(e.x - e.oz * shift, e.z + e.ox * shift, e.ox, e.oz);
     }
 
     private static void curvedRows(Point[] outline, Row row) {
@@ -225,7 +238,7 @@ public final class SlabPlanner {
     static Point[] endOutline(Design design, boolean atNormalizedStart, int width, int depth) {
         if (depth < 1 || width < 1) throw new IllegalArgumentException("abutment");
         if (design.alignment().shape() != null) {
-            var e = endpoint(design.alignment(), atNormalizedStart);
+            var e = bandEndpoint(design, atNormalizedStart, width);
             double dx = -e.ox * depth, dz = -e.oz * depth;
             var p = atNormalizedStart ? orientedOutline(e.x, e.z, dx, dz, width / 2.0)
                 : orientedOutline(e.x + dx, e.z + dz, -dx, -dz, width / 2.0);
@@ -572,7 +585,7 @@ public final class SlabPlanner {
         if (run < 1 || width < 1 || stepIndex < 1) throw new IllegalArgumentException("abutment");
         Alignment a = design.alignment();
         if (a.shape() != null) {
-            var e = endpoint(a, atNormalizedStart);
+            var e = bandEndpoint(design, atNormalizedStart, width);
             double distance = (stepIndex - 1.0) * run;
             return orientedOutline(e.x + distance * e.ox, e.z + distance * e.oz,
                 run * e.ox, run * e.oz, width / 2.0);

@@ -13,6 +13,34 @@ final class BridgeCurveTest {
         return new Alignment(Space.WORLD_XZ, -30, 0, 0, 30, new Shape(List.of(new Point(0, 0)), radius));
     }
 
+    @Test void cardinalLegsKeepExactWidthAndDoNotMoveEditablePoints() {
+        for (int width : new int[]{5, 6, 7, 8}) {
+            var a = bend(12);
+            var path = BridgePath.construction(a, width);
+            var cells = BridgeCurvedLayout.raster(path, width / 2.0, -width / 2.0);
+            assertEquals(width, cells.stream().filter(c -> c.x() == -26).count());
+            assertEquals(width, cells.stream().filter(c -> c.z() == 26).count());
+            assertEquals(cells, BridgeCurvedLayout.raster(BridgePath.construction(a.reversed(), width),
+                width / 2.0, -width / 2.0));
+            assertEquals(new Point(0, 0), a.shape().via().getFirst());
+        }
+    }
+
+    @Test void obliqueLegsAtLargeCoordinatesKeepTheirEndpoints() {
+        double x = 28_000_000;
+        var a = new Alignment(Space.WORLD_XZ, x, -x, x + 44, -x + 11,
+            new Shape(List.of(new Point(x + 20, -x + .0001)), 6));
+        var path = BridgePath.construction(a, 7);
+        assertEquals(new Point(x, -x), path.frames().getFirst().point());
+        assertEquals(BridgeCurvedLayout.raster(path, 3.5, -3.5),
+            BridgeCurvedLayout.raster(BridgePath.construction(a.reversed(), 7), 3.5, -3.5));
+    }
+
+    @Test void snappedShortLegCannotReverse() {
+        var a = new Alignment(Space.WORLD_XZ, 0, 0, .1, 20,
+            new Shape(List.of(new Point(.1, 0)), 0));
+        assertThrows(IllegalArgumentException.class, () -> BridgePath.construction(a, 6));
+    }
     @Test void asymmetricRailStaysOnPhysicalSideAroundBothTurns() {
         var a = new Alignment(Space.WORLD_XZ, -20.5, -20.5, 20.5, 20.5,
             new Shape(List.of(new Point(0.5, -20.5), new Point(0.5, 20.5)), 10));

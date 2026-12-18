@@ -22,7 +22,44 @@ final class BridgeSupports {
         static Sample of(Kind kind, String state) { return new Sample(kind, state); }
     }
     record Station(Set<Cell> cap, Set<Cell> feet) {}
-    record Layout(int top, int bottom, List<Station> stations) {}
+    record CapLevel(int bottom, int top) {
+        CapLevel {
+            if (bottom >= top) throw new IllegalArgumentException("contact");
+        }
+    }
+
+    record Layout(int top, int bottom, List<Station> stations, Map<Cell, CapLevel> levels) {
+        Layout {
+            stations = List.copyOf(stations);
+            levels = Map.copyOf(levels);
+            if (!levels.isEmpty()) {
+                int count = 0;
+                for (var station : stations) {
+                    if (!levels.keySet().containsAll(station.cap)) throw new IllegalArgumentException("contact");
+                    count += station.cap.size();
+                }
+                if (levels.size() != count) throw new IllegalArgumentException("contact");
+            }
+        }
+
+        Layout(int top, int bottom, List<Station> stations) {
+            this(top, bottom, stations, Map.of());
+        }
+
+        // Graded superstructure outside cap columns always belongs to the upper wave.
+        int top(Cell c) {
+            if (levels.isEmpty()) return top;
+            CapLevel level = levels.get(c);
+            return level == null ? Integer.MIN_VALUE : level.top;
+        }
+        int bottom(Cell c) {
+            if (levels.isEmpty()) return bottom;
+            CapLevel level = levels.get(c);
+            return level == null ? Integer.MIN_VALUE : level.bottom;
+        }
+        int top(Write w) { return top(new Cell(w.x(), w.z())); }
+        int bottom(Write w) { return bottom(new Cell(w.x(), w.z())); }
+    }
     static final class Problem extends IllegalArgumentException {
         final Cell cell;
         Problem(String code, Cell cell) { super(code); this.cell = cell; }
@@ -55,16 +92,16 @@ final class BridgeSupports {
         return active(d) && d.section().support().allowWater();
     }
 
-    private static Set<Cell> rectangle(Design d, BridgePath path, int i, double offset, int width, int depth) {
+    private static Set<Cell> rectangle(Design d, BridgePath path, int n, int i, double offset, int width, int depth) {
         var cells = new LinkedHashSet<Cell>();
         if (path != null) {
-            var frame = path.at(path.length() * i / d.section().spans(d.alignment()));
+            var frame = path.at(path.length() * i / n);
             var left = frame.point().shift(-frame.tz() * (offset + width / 2.0), frame.tx() * (offset + width / 2.0));
             var right = left.shift(frame.tz() * width, -frame.tx() * width);
             double dx = frame.tx() * depth / 2, dz = frame.tz() * depth / 2;
             BridgeCurvedLayout.cover(cells, left.shift(-dx, -dz), left.shift(dx, dz),
                 right.shift(dx, dz), right.shift(-dx, -dz));
-        } else SlabPlanner.support(d, i, d.section().spans(d.alignment()), offset, width, depth,
+        } else SlabPlanner.support(d, i, n, offset, width, depth,
             (z, start, end) -> {
                 for (int x = start; x < end; x++) cells.add(new Cell(x,z));
             });
@@ -82,9 +119,9 @@ final class BridgeSupports {
         Section s = d.section();
         var spec = s.support();
         int n = s.spans(d.alignment());
-        var path = d.alignment().shape() == null ? null : BridgePath.resolve(d.alignment(), s.width());
+        var path = d.alignment().shape() == null ? null : BridgePath.construction(d.alignment(), s.width());
         int top = BridgePlanner.BeamLevels.of(d).bearingY();
-        if (spec.capWidth() > s.width() || d.alignment().length()/n <= spec.capDepth())
+        if (spec.capWidth() > s.width() || (path == null ? d.alignment().length() : path.length()) / n <= spec.capDepth())
             throw new IllegalArgumentException("pier_overlap");
         int columns = spec.type() == Pier.DOUBLE ? 2 : 1;
         if ((long)(n-1)*columns*spec.width()*spec.depth() > MAX_COLUMNS)
@@ -93,7 +130,7 @@ final class BridgeSupports {
         var stations = new ArrayList<Station>();
         int samples = 0;
         for (int i=1; i<n; i++) {
-            var cap = rectangle(d,path,i,0,spec.capWidth(),spec.capDepth());
+            var cap = rectangle(d, path, n, i, 0,spec.capWidth(),spec.capDepth());
             separate(allCaps,cap);
             allCaps.addAll(cap);
             for (var bearing : bearings)
@@ -101,7 +138,7 @@ final class BridgeSupports {
             var feet = new LinkedHashSet<Cell>();
             for (int j=0;j<columns;j++) {
                 double u = (j-.5)*spec.spacing();
-                var foot = rectangle(d,path,i,u,spec.width(),spec.depth());
+                var foot = rectangle(d, path, n, i, u,spec.width(),spec.depth());
                 separate(feet,foot);
                 for (Cell c : foot) for (int dx : new int[]{-1,1}) for (int dz : new int[]{-1,1})
                     if (feet.contains(new Cell(c.x+dx,c.z+dz))) throw new Problem("pier_overlap",c);
@@ -210,8 +247,8 @@ final class BridgeSupports {
                     && abutments.containsBody(new Cell(w.x(), w.z()), w.y())) {
                 return 0;
             }
-            if (w.y() < layout.bottom) return 0;
-            if (w.y() < layout.top) return 1;
+            if (w.y() < layout.bottom(w)) return 0;
+            if (w.y() < layout.top(w)) return 1;
             return 2;
         }
 
@@ -219,7 +256,7 @@ final class BridgeSupports {
         int pierLayer(Write w) {
             if (approach != null && !approach.isEmpty()
                 && (approach.isFill(w) || approach.isSurface(w) || approach.isCut(w))) return -1;
-            if (w.y() >= layout.bottom) return -1;
+            if (w.y() >= layout.bottom(w)) return -1;
             if (abutments != null && !abutments.isEmpty()
                     && abutments.containsBody(new Cell(w.x(), w.z()), w.y())) return -1;
             // Abutment column XZ still holds upper structure above bearing top — those are not piers.
@@ -309,7 +346,7 @@ final class BridgeSupports {
             for (Station station : layout.stations) {
                 for (Cell foot : station.feet) {
                     Ground base = ground.get(foot);
-                    if (base == null || !pierContinuous(world, foot, base.y + 1, layout.bottom)) return false;
+                    if (base == null || !pierContinuous(world, foot, base.y + 1, layout.bottom(foot))) return false;
                 }
             }
             return true;
@@ -318,7 +355,7 @@ final class BridgeSupports {
         boolean capsIntact(Looking world) {
             if (capMaterial == null || capMaterial.isEmpty()) return true;
             for (Station station : layout.stations) for (Cell c : station.cap)
-                for (int y = layout.bottom; y < layout.top; y++)
+                for (int y = layout.bottom(c); y < layout.top(c); y++)
                     if (!capMaterial.equals(world.block(c, y))) return false;
             return true;
         }
@@ -360,10 +397,10 @@ final class BridgeSupports {
                     if (!abutmentContinuous(world, c, g.y() + 1, w.y() + 1)) return false;
                     continue;
                 }
-                if (w.y() >= layout.top) {
+                if (w.y() >= layout.top(w)) {
                     anyUpper = true;
                     for (Station s : layout.stations) stationsNeeded.add(s);
-                } else if (w.y() >= layout.bottom) {
+                } else if (w.y() >= layout.bottom(w)) {
                     anyCap = true;
                     Station s = stationForCap(c);
                     if (s != null) stationsNeeded.add(s);
@@ -380,7 +417,7 @@ final class BridgeSupports {
                     if (!feetGroundOk(site, s)) return false;
                     for (Cell foot : s.feet) {
                         Ground base = ground.get(foot);
-                        if (base == null || !pierContinuous(world, foot, base.y + 1, layout.bottom)) return false;
+                        if (base == null || !pierContinuous(world, foot, base.y + 1, layout.bottom(foot))) return false;
                     }
                 }
             }
@@ -390,7 +427,7 @@ final class BridgeSupports {
                 for (Write w : scope) {
                     Cell c = new Cell(w.x(), w.z());
                     if (abutments != null && abutments.containsBody(c, w.y())) continue;
-                    if (w.y() < layout.bottom || w.y() >= layout.top) continue;
+                    if (w.y() < layout.bottom(w) || w.y() >= layout.top(w)) continue;
                     if (!capMaterial.equals(world.block(c, w.y()))) return false;
                 }
             }
@@ -398,7 +435,7 @@ final class BridgeSupports {
                 for (Station s : stationsNeeded.isEmpty() ? layout.stations : stationsNeeded) {
                     if (capMaterial == null || capMaterial.isEmpty()) continue;
                     for (Cell c : s.cap)
-                        for (int y = layout.bottom; y < layout.top; y++)
+                        for (int y = layout.bottom(c); y < layout.top(c); y++)
                             if (!capMaterial.equals(world.block(c, y))) return false;
                 }
             }
@@ -424,7 +461,7 @@ final class BridgeSupports {
                 Sample soil = site.probe(c, g.y);
                 if (soil.kind() != Kind.SUPPORT_GROUND || !g.state.equals(soil.state))
                     throw new Problem("terrain_changed", c);
-                for (int y = g.y + 1; y < layout.bottom; y++) {
+                for (int y = g.y + 1; y < layout.bottom(c); y++) {
                     Sample open = site.probe(c, y);
                     if (open.kind() == Kind.AIR) continue;
                     if (allowWater && open.kind() == Kind.WATER_SOURCE) {
@@ -460,7 +497,7 @@ final class BridgeSupports {
                     throw new Problem("terrain_changed", c);
             }
             for (var station : layout.stations) for (Cell c : station.cap)
-                for (int y = layout.bottom; y < layout.top; y++) {
+                for (int y = layout.bottom(c); y < layout.top(c); y++) {
                     if (site.probe(c, y).kind() != Kind.AIR) throw new Problem("pier_blocked", c);
                 }
             BridgeApproachPlanner.approachVerify(approach, site);
@@ -475,10 +512,10 @@ final class BridgeSupports {
             BridgeApproachPlanner.approachAdmit(approach, site, world, remaining, need);
             boolean anyApproach = remaining.stream().anyMatch(this::isApproachWrite);
             boolean anyUpper = remaining.stream().anyMatch(w ->
-                !isApproachWrite(w) && w.y() >= layout.top);
+                !isApproachWrite(w) && w.y() >= layout.top(w));
             for (Write w : remaining) {
                 if (isApproachWrite(w)) continue;
-                if (w.y() >= layout.top) continue;
+                if (w.y() >= layout.top(w)) continue;
                 Cell c = new Cell(w.x(), w.z());
                 if (abutments != null && abutments.containsBody(c, w.y())) {
                     if (!abutmentGroundMatches(site, c)) throw new Problem("terrain_changed", c);
@@ -487,7 +524,7 @@ final class BridgeSupports {
                         throw new Problem("terrain_changed", c);
                     continue;
                 }
-                if (w.y() < layout.bottom) {
+                if (w.y() < layout.bottom(w)) {
                     if (!groundMatches(site, c)) throw new Problem("terrain_changed", c);
                     if (!supportedOrScheduled(world, need, pierMaterial, c, ground.get(c).y + 1, w.y()))
                         throw new Problem("terrain_changed", c);
@@ -497,7 +534,7 @@ final class BridgeSupports {
                     for (Cell foot : station.feet) {
                         if (!groundMatches(site, foot)) throw new Problem("terrain_changed", foot);
                         int start = ground.get(foot).y + 1;
-                        if (!supportedOrScheduled(world, need, pierMaterial, foot, start, layout.bottom))
+                        if (!supportedOrScheduled(world, need, pierMaterial, foot, start, layout.bottom(foot)))
                             throw new Problem("terrain_changed", foot);
                     }
                 }
@@ -506,14 +543,14 @@ final class BridgeSupports {
             // are part of this redo (slab-only top==bottom would otherwise false-trigger).
             boolean onlyUpper = anyUpper && !anyApproach && remaining.stream()
                 .filter(w -> !isApproachWrite(w))
-                .allMatch(w -> w.y() >= layout.top);
+                .allMatch(w -> w.y() >= layout.top(w));
             if (onlyUpper && !structureIntact(site, world)) throw new Problem("terrain_changed",
                 problemCell());
             boolean needsShafts = remaining.stream().noneMatch(w ->
                     isApproachWrite(w)
                         || (abutments != null && abutments.containsBody(new Cell(w.x(), w.z()), w.y()))
-                        || w.y() < layout.bottom)
-                && remaining.stream().anyMatch(w -> !isApproachWrite(w) && w.y() < layout.top);
+                        || w.y() < layout.bottom(w))
+                && remaining.stream().anyMatch(w -> !isApproachWrite(w) && w.y() < layout.top(w));
             if (needsShafts && !supportsIntact(site, world)) throw new Problem("terrain_changed",
                 problemCell());
         }
@@ -560,7 +597,7 @@ final class BridgeSupports {
                 return BridgeApproachPlanner.approachSafe(approach, site, c, y, world);
             }
             // Upper occupancy matches first-build checkColumn/restorable (not air-only clearance).
-            if (y >= layout.top) return true;
+            if (y >= layout.top(c)) return true;
             if (abutments != null && abutments.containsBody(c, y)) {
                 if (!clearance(site, c, y)) return false;
                 if (!abutmentGroundMatches(site, c)) return false;
@@ -568,7 +605,7 @@ final class BridgeSupports {
             }
             if (!clearance(site, c, y)) return false;
             Ground g = ground.get(c);
-            if (y < layout.bottom) {
+            if (y < layout.bottom(c)) {
                 if (g == null || !groundMatches(site, c)) return false;
                 return pierContinuous(world, c, g.y + 1, y);
             }
@@ -576,7 +613,7 @@ final class BridgeSupports {
                 if (!feetGroundOk(site, station)) return false;
                 for (Cell foot : station.feet) {
                     Ground base = ground.get(foot);
-                    if (!pierContinuous(world, foot, base.y + 1, layout.bottom)) return false;
+                    if (!pierContinuous(world, foot, base.y + 1, layout.bottom(foot))) return false;
                 }
                 return true;
             }
@@ -596,9 +633,10 @@ final class BridgeSupports {
         evidence.append(allowWater ? "water-1|" : "land-1.2b2|");
         for (Station station : layout.stations) {
             evidence.append(station.cap);
+            if (!layout.levels.isEmpty()) for (Cell c : station.cap) evidence.append(layout.levels.get(c));
             for (Cell c : station.cap) {
-                if (writes.size()+layout.top-layout.bottom > MAX_WRITES) throw new Problem("budget",c);
-                for (int y=layout.bottom;y<layout.top;y++) {
+                if (writes.size()+layout.top(c)-layout.bottom(c) > MAX_WRITES) throw new Problem("budget",c);
+                for (int y=layout.bottom(c);y<layout.top(c);y++) {
                     budget.read(c);
                     Sample s = site.probe(c, y);
                     if (s.kind() != Kind.AIR) {
@@ -610,11 +648,11 @@ final class BridgeSupports {
                     writes.add(new Write(c.x,y,c.z,capMaterial));
                     caps++;
                 }
-                site.checkColumn(c.x,c.z,layout.bottom,layout.top);
+                site.checkColumn(c.x,c.z,layout.bottom(c),layout.top(c));
             }
             for (Cell c : station.feet) {
                 budget.column(c);
-                int bottom = layout.bottom;
+                int bottom = layout.bottom(c);
                 int[] wetFlag = {0};
                 var found = EngineeringTerrainService.findEngineeringGroundY(bottom-1,bottom-1-MAX_DEPTH,y -> {
                     budget.read(c);

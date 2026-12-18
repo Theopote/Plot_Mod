@@ -42,7 +42,13 @@ public final class RoadStackCrossingMaterializer {
         int succeeded = 0;
         List<CrossingMaterializationFailure> failures = new ArrayList<>();
         Set<String> claimedGradeSepNodeIds = new HashSet<>();
-        for (RoadStackCrossing stackCrossing : stackCrossings) {
+        List<RoadStackCrossing> ordered = new ArrayList<>(stackCrossings);
+        ordered.sort(java.util.Comparator
+            .comparing((RoadStackCrossing s) -> s.roadId() != null ? s.roadId() : "")
+            .thenComparingDouble(s -> Math.min(s.stationA(), s.stationB()))
+            .thenComparingDouble(s -> Math.max(s.stationA(), s.stationB()))
+            .thenComparing(s -> s.id() != null ? s.id() : ""));
+        for (RoadStackCrossing stackCrossing : ordered) {
             attempted++;
             Optional<CrossingMaterializationFailure> failure =
                 materializeStackCrossing(network, stackCrossing, claimedGradeSepNodeIds);

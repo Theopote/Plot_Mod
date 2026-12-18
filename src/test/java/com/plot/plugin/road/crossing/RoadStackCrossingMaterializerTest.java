@@ -60,7 +60,7 @@ class RoadStackCrossingMaterializerTest {
         var road = network.createRoad("spiral");
         var n1 = network.createNode(new Vec2d(0, 0));
         var n2 = network.createNode(new Vec2d(20, 0));
-        // 螺旋双自交折线：在 (5,5) 与 (15,5) 处形成 2 处自交
+        // 螺旋双自交折线：形成 2 处独立自交（不共用顶点）
         network.createEdge(
             n1.getId(),
             n2.getId(),
@@ -70,7 +70,7 @@ class RoadStackCrossingMaterializerTest {
                 new Vec2d(0, 10),
                 new Vec2d(10, 0),
                 new Vec2d(20, 10),
-                new Vec2d(10, 10),
+                new Vec2d(12, 10),
                 new Vec2d(20, 0)),
             road.getId());
         RoadStackCrossingReconciler.reconcileStackCrossings(network);

@@ -218,7 +218,8 @@ class FlatProfileCompilerTest {
         Road road = network.getRoad("main");
         FlatVerticalIntent intent = new FlatVerticalIntent(60);
         RoadNode junction = network.getNodes().values().stream()
-            .filter(n -> Math.abs(n.getPosition().x - 10.0) < 1e-6).findFirst().orElseThrow();
+            .filter(n -> Math.abs(n.getPosition().x - 10.0) < 1e-6 && Math.abs(n.getPosition().y) < 1e-6)
+            .findFirst().orElseThrow();
         intent.setIntersectionOverride(junction.getId(), 70.0);
 
         var result = FlatProfileCompiler.compileDetailed(network, road, intent, 8.0, null);

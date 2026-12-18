@@ -436,7 +436,7 @@ final class BridgeApproachAnalysis {
         boolean swap = a.x1() > a.x2() || (a.x1() == a.x2() && a.z1() > a.z2());
         boolean atNorm = startSide ? !swap : swap;
         if (a.shape() != null) {
-            double p = SlabPlanner.endpoint(a, atNorm).project(c.x(), c.z());
+            double p = SlabPlanner.endpoint(d, atNorm).project(c.x(), c.z());
             return Math.clamp((int) Math.floor(p), 0, length - 1);
         }
         double x0 = swap ? a.x2() : a.x1(), z0 = swap ? a.z2() : a.z1();
@@ -494,7 +494,7 @@ final class BridgeApproachAnalysis {
         boolean swap = a.x1() > a.x2() || (a.x1() == a.x2() && a.z1() > a.z2());
         boolean atNorm = startSide ? !swap : swap;
         if (a.shape() != null) {
-            var e = SlabPlanner.endpoint(a, atNorm);
+            var e = SlabPlanner.endpoint(d, atNorm);
             var cells = new LinkedHashSet<Cell>();
             for (var cell : side) if (e.project(cell.x(), cell.z()) >= length - 1.0) cells.add(cell);
             return cells;

@@ -59,7 +59,7 @@ public record BridgeCrossSection(Use use, List<Band> bands, String leftRailing, 
             var a = design.alignment();
             reverse = a.x1() > a.x2() || (a.x1() == a.x2() && a.z1() > a.z2());
             // Equal-distance chord ties must use the same physical segment after reversal.
-            path = a.shape() == null ? null : BridgePath.resolve(reverse ? a.reversed() : a, design.section().width());
+            path = a.shape() == null ? null : BridgePath.construction(reverse ? a.reversed() : a, design.section().width());
             if (path != null) {
                 x0 = z0 = ux = uz = 0;
             } else {

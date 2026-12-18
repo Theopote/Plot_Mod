@@ -676,8 +676,8 @@ public final class BridgeStructureGenerator {
         Set<Vec2d> footprint = null;
         if (style == BridgePierStyle.DOUBLE) {
             int[] centers = RoadDimensionUtils.doublePierCenters(offset, diameter);
-            double minLatBound = RoadDimensionUtils.minLateralOffset(deckWidthBlocks) - 0.5;
-            double maxLatBound = RoadDimensionUtils.maxLateralOffset(deckWidthBlocks) + 0.5;
+            double minLatBound = RoadDimensionUtils.minLateralOffset(deckWidthBlocks) - 1.0;
+            double maxLatBound = RoadDimensionUtils.maxLateralOffset(deckWidthBlocks) + 1.0;
             double halfDisk = Math.max(0.0, (diameter - 1) * 0.5);
             // Check the rounded world columns, including the extra row on heavy piers.
             // Half a block per side suffices even on a 45-degree diagonal, while staying inside the deck envelope.

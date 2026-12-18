@@ -121,10 +121,12 @@ public final class BridgePlanner {
         if (d.elevation() != Math.rint(d.elevation()) || s.thickness() != Math.rint(s.thickness())
             || s.width() != Math.rint(s.width())) throw new IllegalArgumentException("integer");
         if (Math.abs(d.elevation()) > 30_000_000) throw new IllegalArgumentException("bounds");
-        double area = a.length() * s.width();
-        if (area > MAX_COLUMNS || area * s.thickness() > MAX_WRITES || a.length() > MAX_ROWS)
+        double length = BridgePath.constructionLength(a, s.width());
+        double area = length * s.width();
+        if (area > MAX_COLUMNS || area * s.thickness() > MAX_WRITES || length > MAX_ROWS)
             throw new IllegalArgumentException("budget");
 
+        if (d.profile() != null) d.profile().validate((int) d.elevation(), length);
         if (a.shape() != null) return BridgeCurvedLayout.prepare(d);
 
         // Two unit cells sharing a face span at most |nx|+|nz|+max(|nx|,|nz|) across u.
@@ -173,6 +175,7 @@ public final class BridgePlanner {
     }
 
     static Layout assemble(Design d, List<Sweep> sweeps, int total) {
+        if (d.profile() != null) return BridgeGradeLayout.prepare(d, sweeps, total);
         int bearingTop = BeamLevels.of(d).bearingY();
         var bearings = new ArrayList<Set<BridgeSupports.Cell>>();
         for (var sweep : sweeps) if (sweep.bottom == bearingTop) {

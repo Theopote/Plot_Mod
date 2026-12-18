@@ -150,6 +150,24 @@ final class BridgeRuntime {
         if (build != null && !build.running()) build = null;
     }
 
+    /** A bounded, read-only graph sample. Unknown chunks leave a gap in the graph. */
+    double[] profileGround(BridgePath path) {
+        int n = Math.min(128, Math.max(1, (int) Math.ceil(path.length())));
+        double[] values = new double[n + 1];
+        java.util.Arrays.fill(values, Double.NaN);
+        if (!ctx.hasWorldServices() || !sameProject()) return values;
+        for (int i = 0; i <= n; i++) {
+            var p = path.at(path.length() * ((double) i / n)).point();
+            var cell = new BridgeSupports.Cell((int) Math.floor(p.x()), (int) Math.floor(p.z()));
+            try {
+                values[i] = site.columnTopY(cell, 0) + 1;
+            } catch (IllegalArgumentException unavailable) {
+                // No synthetic elevation for missing terrain.
+            }
+        }
+        return values;
+    }
+
     private boolean sameProject() {
         var project = ctx.appState().getCurrentProject();
         return project != null && session.matches(project.getId(), project.getFilePath());
@@ -204,7 +222,7 @@ final class BridgeRuntime {
         };
         if (d.alignment().shape() != null) {
             try {
-                var path = BridgePath.resolve(d.alignment(), d.section().width());
+                var path = BridgePath.construction(d.alignment(), d.section().width());
                 double half = d.section().width() / 2;
                 var offsets = new java.util.LinkedHashSet<Double>(java.util.List.of(0.0, half, -half));
                 for (var band : BridgePlanner.bands(d.section(), false)) {
@@ -355,7 +373,7 @@ final class BridgeRuntime {
 
     static String diagnostic(RuntimeException e) {
         return switch (String.valueOf(e.getMessage())) {
-            case "path_bend", "path_crossing", "path_combination", "railing_edge", "approach_taper", "approach_overlap", "pier_overlap", "contact", "terrain_budget", "no_ground", "pier_water", "pier_blocked", "terrain_changed", "separation", "review_writes", "journal_error", "bounds", "world", "projection", "chunk", "busy", "permission", "material", "protected",
+            case "profile_grade", "profile_station", "profile_combination", "path_bend", "path_crossing", "path_combination", "railing_edge", "approach_taper", "approach_overlap", "pier_overlap", "contact", "terrain_budget", "no_ground", "pier_water", "pier_blocked", "terrain_changed", "separation", "review_writes", "journal_error", "bounds", "world", "projection", "chunk", "busy", "permission", "material", "protected",
                  "single", "path_required", "integer", "expired", "budget", "pick_line", "changed",
                  "abutment_overlap", "abutment_size", "abutment",
                  "approach_cut", "approach_step", "clearance", "abut_conflict", "approach",
@@ -446,9 +464,9 @@ final class BridgeRuntime {
                     // Abutment body cells build before pier/cap gates (Y-bounded, not full column).
                     if (snapshot.abutments() != null && snapshot.abutments().containsBody(cell, y))
                         return true;
-                    if (y < snapshot.layout().bottom()) return true;
+                    if (y < snapshot.layout().bottom(cell)) return true;
                     try {
-                        boolean ok = y >= snapshot.layout().top()
+                        boolean ok = y >= snapshot.layout().top(cell)
                             ? snapshot.structureIntact(site, looking())
                             : snapshot.supportsIntact(site, looking());
                         if (ok) return true;
