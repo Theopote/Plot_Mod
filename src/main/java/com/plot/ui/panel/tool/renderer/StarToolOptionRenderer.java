@@ -26,8 +26,8 @@ public class StarToolOptionRenderer extends AbstractToolOptionRenderer {
         ImGui.pushID("star_options");
         
         try {
-            // 在渲染前，从当前工具同步状态（如果可能）
-            syncWithCurrentTool();
+            // 在渲染前，从当前工具同步状态（ImGui 帧内安全检查激活状态）
+            syncWithCurrentTool(true);
             
             // 顶点数量滑动条
             ImGui.tableNextRow();
@@ -84,12 +84,9 @@ public class StarToolOptionRenderer extends AbstractToolOptionRenderer {
      * 从当前工具同步状态
      * 注意：这是一个示例实现，实际需要根据项目架构来获取当前工具
      */
-    private void syncWithCurrentTool() {
-        try {
-            if (ImGui.isAnyItemActive()) {
-                return;
-            }
-        } catch (Exception ignored) {
+    private void syncWithCurrentTool(boolean checkImGuiState) {
+        if (checkImGuiState && ImGui.isAnyItemActive()) {
+            return;
         }
         try {
             var tool = com.plot.core.context.ApplicationContext.getInstance().getToolManager().getTool("star");
@@ -104,7 +101,8 @@ public class StarToolOptionRenderer extends AbstractToolOptionRenderer {
 
     @Override
     public void initialize() {
-        syncWithCurrentTool();
+        // initialize() 可能在 ImGui 帧外调用，严禁访问 ImGui 原生状态
+        syncWithCurrentTool(false);
     }
 
     @Override

@@ -59,23 +59,25 @@ public class ControlSlidersGroup extends AbstractToolbarGroup {
      * 初始化滑动条的本地值
      */
     private void initializeValues() {
-        syncValuesFromManagers();
+        // 构造阶段 ImGui 尚未进入帧（甚至上下文未创建），严禁调用 ImGui.isPopupOpen
+        syncValuesFromManagers(false);
     }
     
     /**
      * 从管理器同步当前值到本地状态
+     * @param checkImGuiState 是否在 ImGui 渲染帧内检查弹窗打开状态
      */
-    private void syncValuesFromManagers() {
-        String viewPopup = getViewPopupId();
-        String opacityPopup = getOpacityPopupId();
-        String dayTimePopup = getDayTimePopupId();
-        if (!viewSliderActive && !ImGui.isPopupOpen(viewPopup)) {
+    private void syncValuesFromManagers(boolean checkImGuiState) {
+        boolean viewPopupOpen = checkImGuiState && ImGui.isPopupOpen(getViewPopupId());
+        boolean opacityPopupOpen = checkImGuiState && ImGui.isPopupOpen(getOpacityPopupId());
+        boolean dayTimePopupOpen = checkImGuiState && ImGui.isPopupOpen(getDayTimePopupId());
+        if (!viewSliderActive && !viewPopupOpen) {
             viewDistanceValue[0] = CameraManager.getInstance().getViewDistance();
         }
-        if (!opacitySliderActive && !ImGui.isPopupOpen(opacityPopup)) {
+        if (!opacitySliderActive && !opacityPopupOpen) {
             opacityValue[0] = appState != null ? appState.getOpacity() * 100.0f : 0.0f;
         }
-        if (!dayTimeSliderActive && !ImGui.isPopupOpen(dayTimePopup)) {
+        if (!dayTimeSliderActive && !dayTimePopupOpen) {
             dayTimeValue[0] = WorldTimeManager.getInstance().getCurrentDayTime();
         }
         lastSyncTime = System.currentTimeMillis();
@@ -127,7 +129,7 @@ public class ControlSlidersGroup extends AbstractToolbarGroup {
         // 定期同步值，但不要在拖拽过程中同步以避免冲突
         long currentTime = System.currentTimeMillis();
         if (currentTime - lastSyncTime > SYNC_INTERVAL_MS && !isAnySliderActive()) {
-            syncValuesFromManagers();
+            syncValuesFromManagers(true);
         }
         
         // 计算所有标签文本的宽度（用于布局计算，但标题和滑动条现在是分两行的）
@@ -172,7 +174,7 @@ public class ControlSlidersGroup extends AbstractToolbarGroup {
     public void renderCompactSingleRow(float targetHeight, float sliderWidth) {
         long currentTime = System.currentTimeMillis();
         if (currentTime - lastSyncTime > SYNC_INTERVAL_MS) {
-            syncValuesFromManagers();
+            syncValuesFromManagers(true);
         }
 
         float textHeight = ImGui.getTextLineHeight();

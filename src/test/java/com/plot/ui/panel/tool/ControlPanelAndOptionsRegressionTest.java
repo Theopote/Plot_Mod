@@ -102,4 +102,16 @@ class ControlPanelAndOptionsRegressionTest {
             EventBus.getInstance().unsubscribeOwner(owner);
         }
     }
+
+    @Test
+    void controlSlidersGroupAndStarRendererInitializeSafelyOutsideImGuiContext() {
+        // 在无 ImGui 原生上下文的普通单元测试环境中构造/初始化，验证绝不会误调 ImGui.* 导致崩溃
+        com.plot.ui.toolbar.group.ControlSlidersGroup slidersGroup =
+            new com.plot.ui.toolbar.group.ControlSlidersGroup(appState, EventBus.getInstance());
+        assertTrue(slidersGroup.isEnabled());
+
+        com.plot.ui.panel.tool.renderer.StarToolOptionRenderer starRenderer =
+            new com.plot.ui.panel.tool.renderer.StarToolOptionRenderer();
+        starRenderer.initialize();
+    }
 }

@@ -66,7 +66,8 @@ public final class WorldTimeManager {
      * 获取当前一天内的时间刻度（0~23999），用于同步滑动条显示。
      */
     public float getCurrentDayTime() {
-        World world = MinecraftClient.getInstance().world;
+        MinecraftClient client = MinecraftClient.getInstance();
+        World world = client != null ? client.world : null;
         if (world == null) {
             return 0.0f;
         }
@@ -77,7 +78,8 @@ public final class WorldTimeManager {
      * 设置一天内的时间刻度（0~23999），保持当前的天数不变。
      */
     public void setDayTime(float dayTimeTicks) {
-        World world = MinecraftClient.getInstance().world;
+        MinecraftClient client = MinecraftClient.getInstance();
+        World world = client != null ? client.world : null;
         if (world == null) {
             return;
         }
