@@ -103,17 +103,27 @@ public class StarTool extends DrawingTool {
     }
 
 
+    private final com.plot.infrastructure.event.EventListener configEventListener = event -> {
+        if (event instanceof ToolConfigEvent toolConfigEvent &&
+                getId().equals(toolConfigEvent.getToolId())) {
+            updateConfig(toolConfigEvent.getOptionName(), String.valueOf(toolConfigEvent.getValue()));
+        }
+    };
+
     /**
      * 封装通用的初始化逻辑，如事件订阅
      */
     private void init() {
-        eventBus.subscribe(ToolConfigEvent.class, event -> {
-            if (event instanceof ToolConfigEvent toolConfigEvent &&
-                    getId().equals(toolConfigEvent.getToolId())) {
-                updateConfig(toolConfigEvent.getOptionName(), String.valueOf(toolConfigEvent.getValue()));
-            }
-        });
+        eventBus.subscribe(ToolConfigEvent.class, configEventListener);
         LOGGER.debug("StarTool 初始化完成（三点绘制模式）");
+    }
+
+    @Override
+    public void dispose() {
+        if (eventBus != null) {
+            eventBus.unsubscribe(ToolConfigEvent.class, configEventListener);
+        }
+        super.dispose();
     }
 
     /**
@@ -143,30 +153,32 @@ public class StarTool extends DrawingTool {
 
     @Override
     protected com.plot.ui.tools.impl.drawing.strategy.IInteractionStrategy createStrategy(InteractionType type) {
-        // 修改为三步交互：1.中心, 2.外顶点, 3.内顶点
+        // 三步交互：1.中心, 2.外顶点, 3.内顶点
         return new MultiStepInteractionStrategy(3, false, "星形工具") {
             @Override
-            public InteractionResult onMouseDown(Vec2d pos, int button, DrawingToolContext context) {
-                // 增强吸附：点击前更新吸附状态，并使用吸附点
+            protected Vec2d resolvePoint(Vec2d pos, DrawingToolContext context) {
                 SnapEnhancer.SnapResult snap = snapEnhancer.performEnhancedSnap(pos, context);
                 Vec2d worldPoint = snap.point;
                 if (getControlPoints().size() == 1) {
                     worldPoint = constrainSecondPointToAxis(getControlPoints().getFirst(), worldPoint);
                 }
-                return super.onMouseDown(worldPoint, button, context);
+                return worldPoint;
+            }
+
+            @Override
+            protected Vec2d getNumericAnchor() {
+                List<Vec2d> pts = getControlPoints();
+                // 步骤 1（外半径）和步骤 2（内半径）均以圆心作为数值距离输入的锚点
+                return pts.isEmpty() ? null : pts.getFirst();
             }
 
             @Override
             public InteractionResult onMouseMove(Vec2d pos, DrawingToolContext context) {
-                // 始终增强吸附：即使未开始也更新指示器
-                SnapEnhancer.SnapResult snap = snapEnhancer.performEnhancedSnap(pos, context);
-                Vec2d worldPoint = snap.point;
-                if (getControlPoints().size() == 1) {
-                    worldPoint = constrainSecondPointToAxis(getControlPoints().getFirst(), worldPoint);
+                if (!isActive()) {
+                    snapEnhancer.performEnhancedSnap(pos, context);
+                    return InteractionResult.CONTINUE;
                 }
-                InteractionResult result = super.onMouseMove(worldPoint, context);
-                // 如果未进入绘制，返回 CONTINUE 以触发重绘显示指示器
-                return result == InteractionResult.IGNORED ? InteractionResult.CONTINUE : result;
+                return super.onMouseMove(pos, context);
             }
         };
     }
@@ -262,6 +274,15 @@ public class StarTool extends DrawingTool {
         }
 
         getStyleHandler().applyFinalStyle(star);
+        if (star.getStyle() instanceof ShapeStyle style && style.getFillStyle() != null) {
+            style.getFillStyle().setVisible(filled);
+            if (filled && style.getLineColor() != null) {
+                style.setFillColor(style.getLineColor());
+                style.getFillStyle().setOpacity(1.0f);
+            } else if (!filled) {
+                style.getFillStyle().setOpacity(0.0f);
+            }
+        }
         return star;
     }
 

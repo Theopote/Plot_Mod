@@ -55,6 +55,7 @@ public class MultiStepInteractionStrategy implements IInteractionStrategy {
     // 策略内部状态
     private final List<Vec2d> controlPoints = new ArrayList<>();
     private Vec2d currentMousePoint;
+    private Vec2d rawMousePoint;
     private boolean isActive = false;
     private int currentStep = 0;
     private Shape finalShape; // 缓存最终图形
@@ -92,8 +93,13 @@ public class MultiStepInteractionStrategy implements IInteractionStrategy {
         try {
             if (button == 0) { // 左键点击
                 return handleLeftClick(pos, context);
-            } else if (button == 1 && allowEarlyCompletion && controlPoints.size() >= 2) { // 右键提前完成
-                return handleEarlyCompletion(context);
+            } else if (button == 1) {
+                if (allowEarlyCompletion && controlPoints.size() >= 2) { // 右键提前完成
+                    return handleEarlyCompletion(context);
+                }
+                if (isActive) { // 非提前完成模式下，右键取消当前绘制
+                    return InteractionResult.CANCEL;
+                }
             }
             return InteractionResult.IGNORED;
             
@@ -103,36 +109,41 @@ public class MultiStepInteractionStrategy implements IInteractionStrategy {
             return InteractionResult.CANCEL;
         }
     }
+
+    /**
+     * 解析屏幕坐标为世界坐标（含吸附/约束），允许子类重写以避免双重吸附。
+     */
+    protected Vec2d resolvePoint(Vec2d pos, DrawingToolContext context) {
+        if (context.getSnapHandler() != null && context.getCamera() != null) {
+            Vec2d snapped = context.getSnapHandler().getSnappedWorldPoint(pos, context.getCamera());
+            LOGGER.trace("{} 坐标吸附: 原始({}, {}) -> 吸附({}, {})",
+                    toolName, pos.x, pos.y, snapped.x, snapped.y);
+            return snapped;
+        }
+        return pos;
+    }
+
+    /**
+     * 获取当前数值距离输入的锚点，默认取最近一个控制点；子类（如星形工具）可重写为圆心。
+     */
+    protected Vec2d getNumericAnchor() {
+        return controlPoints.isEmpty() ? null : controlPoints.getLast();
+    }
     
     /**
      * 处理左键点击逻辑
      * 修复：避免每次点击都提交图形
      */
     private InteractionResult handleLeftClick(Vec2d pos, DrawingToolContext context) {
-        // 修复：确保正确的吸附处理
-        Vec2d snappedPoint;
-        
-        // 检查是否有有效的吸附处理器和相机
-        if (context.getSnapHandler() != null && context.getCamera() != null) {
-            snappedPoint = context.getSnapHandler().getSnappedWorldPoint(pos, context.getCamera());
-            LOGGER.trace("{} 左键点击吸附: 原始({}, {}) -> 吸附({}, {})", 
-                        toolName, pos.x, pos.y, snappedPoint.x, snappedPoint.y);
-        } else {
-            // 备用：如果吸附不可用，使用原始位置
-            snappedPoint = pos;
-            LOGGER.warn("{} 左键点击无吸附功能可用: SnapHandler={}, Camera={}", 
-                       toolName, 
-                       context.getSnapHandler() != null ? "有效" : "null",
-                       context.getCamera() != null ? "有效" : "null");
-        }
+        Vec2d snappedPoint = resolvePoint(pos, context);
+        numericInput.clear();
         
         if (!isActive) {
             // 开始新的交互
             return startInteraction(snappedPoint, context);
         } else {
-            // 修复：检查控制点数量，而不是当前步数
-            // 对于直线工具：第一次点击添加控制点，第二次点击完成交互
-            if (controlPoints.size() >= maxSteps - 1) {
+            // 仅在有限步数（maxSteps > 0）时检查是否达到最大步数
+            if (maxSteps > 0 && controlPoints.size() >= maxSteps - 1) {
                 // 已有足够控制点：添加最后一个控制点并完成交互
                 controlPoints.add(snappedPoint);
                 return finishInteraction(context);
@@ -182,7 +193,7 @@ public class MultiStepInteractionStrategy implements IInteractionStrategy {
      * 处理提前完成（如双击）
      */
     private InteractionResult handleEarlyCompletion(DrawingToolContext context) {
-        if (allowEarlyCompletion && controlPoints.size() >= maxSteps) {
+        if (allowEarlyCompletion && controlPoints.size() >= 2) {
             LOGGER.debug("{} 提前完成交互 - 控制点数量: {}", toolName, controlPoints.size());
             return finishInteraction(context);
         }
@@ -230,26 +241,15 @@ public class MultiStepInteractionStrategy implements IInteractionStrategy {
         }
         
         try {
-            // 修复：确保正确的吸附处理
-            Vec2d snappedPoint;
-            
-            // 检查是否有有效的吸附处理器和相机
-            if (context.getSnapHandler() != null && context.getCamera() != null) {
-                snappedPoint = context.getSnapHandler().getSnappedWorldPoint(pos, context.getCamera());
-                LOGGER.trace("{} 鼠标移动吸附: 原始({}, {}) -> 吸附({}, {})", 
-                            toolName, pos.x, pos.y, snappedPoint.x, snappedPoint.y);
-            } else {
-                // 备用：如果吸附不可用，使用原始位置
-                snappedPoint = pos;
-                LOGGER.trace("{} 鼠标移动无吸附: ({}, {})", 
-                            toolName, pos.x, pos.y);
-            }
-            
-            // 更新当前鼠标位置（用于预览）
+            Vec2d snappedPoint = resolvePoint(pos, context);
+            rawMousePoint = snappedPoint;
             currentMousePoint = snappedPoint;
             
-            // 更新预览图形
-            updatePreview(context);
+            if (!numericInput.isEmpty()) {
+                applyNumericDistanceIfPossible(context);
+            } else {
+                updatePreview(context);
+            }
             
             LOGGER.trace("{} 鼠标移动: ({}, {}), 当前步数: {}", 
                         toolName, currentMousePoint.x, currentMousePoint.y, currentStep);
@@ -279,6 +279,9 @@ public class MultiStepInteractionStrategy implements IInteractionStrategy {
                 return InteractionResult.IGNORED;
             }
             numericInput.clear();
+            if (rawMousePoint != null) {
+                currentMousePoint = rawMousePoint;
+            }
             updatePreview(context);
             ToolPreviewRefresh.request();
             return InteractionResult.CONTINUE;
@@ -287,18 +290,22 @@ public class MultiStepInteractionStrategy implements IInteractionStrategy {
             if (!numericInput.backspace()) {
                 return InteractionResult.IGNORED;
             }
+            if (numericInput.isEmpty() && rawMousePoint != null) {
+                currentMousePoint = rawMousePoint;
+            }
             applyNumericDistanceIfPossible(context);
             return InteractionResult.CONTINUE;
         }
         if (NumericInputKeys.isEnter(keyCode) && !numericInput.isEmpty()) {
             Double blocks = numericInput.tryParse();
-            if (blocks == null || blocks <= 0.0 || currentMousePoint == null) {
+            Vec2d toward = rawMousePoint != null ? rawMousePoint : currentMousePoint;
+            Vec2d anchor = getNumericAnchor();
+            if (blocks == null || blocks <= 0.0 || toward == null || anchor == null) {
                 return InteractionResult.CONTINUE;
             }
-            Vec2d anchor = controlPoints.getLast();
-            Vec2d end = DrawMeasureHelper.pointAtBlockDistance(anchor, currentMousePoint, blocks);
+            Vec2d end = DrawMeasureHelper.pointAtBlockDistance(anchor, toward, blocks);
             numericInput.clear();
-            if (controlPoints.size() >= maxSteps - 1 && maxSteps > 0) {
+            if (maxSteps > 0 && controlPoints.size() >= maxSteps - 1) {
                 controlPoints.add(end);
                 return finishInteraction(context);
             }
@@ -324,9 +331,12 @@ public class MultiStepInteractionStrategy implements IInteractionStrategy {
 
     private void applyNumericDistanceIfPossible(DrawingToolContext context) {
         Double blocks = numericInput.tryParse();
-        if (blocks != null && blocks > 0.0) {
-            Vec2d anchor = controlPoints.getLast();
-            currentMousePoint = DrawMeasureHelper.pointAtBlockDistance(anchor, currentMousePoint, blocks);
+        Vec2d toward = rawMousePoint != null ? rawMousePoint : currentMousePoint;
+        Vec2d anchor = getNumericAnchor();
+        if (blocks != null && blocks > 0.0 && anchor != null && toward != null) {
+            currentMousePoint = DrawMeasureHelper.pointAtBlockDistance(anchor, toward, blocks);
+        } else if (numericInput.isEmpty() && rawMousePoint != null) {
+            currentMousePoint = rawMousePoint;
         }
         updatePreview(context);
         ToolPreviewRefresh.request();
@@ -364,6 +374,8 @@ public class MultiStepInteractionStrategy implements IInteractionStrategy {
             if (previewShape != null) {
                 context.getStyleHandler().applyPreviewStyle(previewShape);
                 context.setPreviewShape(previewShape);
+            } else {
+                context.setPreviewShape(null);
             }
         } catch (Exception e) {
             LOGGER.error("{} 更新预览失败: {}", toolName, e.getMessage(), e);
@@ -428,6 +440,7 @@ public class MultiStepInteractionStrategy implements IInteractionStrategy {
         
         controlPoints.clear();
         currentMousePoint = null;
+        rawMousePoint = null;
         isActive = false;
         currentStep = 0;
         finalShape = null;

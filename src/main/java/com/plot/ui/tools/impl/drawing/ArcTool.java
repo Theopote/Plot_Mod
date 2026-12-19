@@ -106,6 +106,13 @@ public class ArcTool extends DrawingTool {
     }
 
     
+    private final com.plot.infrastructure.event.EventListener configEventListener = event -> {
+        if (event instanceof ToolConfigEvent toolConfigEvent &&
+            getId().equals(toolConfigEvent.getToolId())) {
+            updateConfig(toolConfigEvent.getOptionName(), String.valueOf(toolConfigEvent.getValue()));
+        }
+    };
+
     /**
      * 通用初始化逻辑
      */
@@ -113,28 +120,21 @@ public class ArcTool extends DrawingTool {
         config.setValue(CONFIG_KEY_MODE, CONFIG_MODE_START_END_DIRECTION);
         config.setValue(CONFIG_KEY_SEGMENTS, String.valueOf(segments));
         
-        // 使用反射设置自定义交互策略
-        try {
-            java.lang.reflect.Field strategyField = DrawingTool.class.getDeclaredField("interactionStrategy");
-            strategyField.setAccessible(true);
-            strategyField.set(this, new ArcInteractionStrategy());
-            LOGGER.debug("ArcTool: 自定义交互策略设置成功");
-        } catch (Exception e) {
-            LOGGER.error("ArcTool: 无法设置自定义交互策略", e);
-        }
-        
         // 订阅工具配置事件
-        eventBus.subscribe(ToolConfigEvent.class, event -> {
-            if (event instanceof ToolConfigEvent toolConfigEvent && 
-                getId().equals(toolConfigEvent.getToolId())) {
-                updateConfig(toolConfigEvent.getOptionName(), String.valueOf(toolConfigEvent.getValue()));
-            }
-        });
+        eventBus.subscribe(ToolConfigEvent.class, configEventListener);
         
         // 更新状态消息
         updateStatusMessageForCurrentMode();
         
         LOGGER.debug("ArcTool 初始化完成，当前模式: {}", currentMode.getDisplayName());
+    }
+
+    @Override
+    public void dispose() {
+        if (eventBus != null) {
+            eventBus.unsubscribe(ToolConfigEvent.class, configEventListener);
+        }
+        super.dispose();
     }
 
     // ====== 状态管理方法 ======
@@ -262,8 +262,9 @@ public class ArcTool extends DrawingTool {
         double tempThroughAngle = (throughAngle % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
 
         boolean isBetween = isAngleBetween(tempThroughAngle, tempStartAngle, tempEndAngle);
-        
-        if ((!isBetween && clockwise) || (isBetween && !clockwise)) {
+
+        // 三点唯一确定经过 throughPoint 的圆弧：若 throughPoint 不在 [startAngle, endAngle] 递增弧上，则交换起止角
+        if (!isBetween) {
             double temp = startAngle;
             startAngle = endAngle;
             endAngle = temp;
@@ -289,32 +290,18 @@ public class ArcTool extends DrawingTool {
         double startRad = Math.atan2(startPoint.y - center.y, startPoint.x - center.x);
         double endRad = Math.atan2(endPoint.y - center.y, endPoint.x - center.x);
         
-        // --- 核心逻辑 ---
-        // 1. 计算叉积以确定几何方向
-        // V1 = 向量(起点 -> 终点)
-        Vec2d vec_start_to_end = endPoint.subtract(startPoint);
-        // V2 = 向量(起点 -> 圆心)
-        Vec2d vec_start_to_center = center.subtract(startPoint);
-        double crossProduct = vec_start_to_end.x * vec_start_to_center.y - vec_start_to_end.y * vec_start_to_center.x;
+        // 计算 (start - center) × (end - center)：
+        // crossProduct > 0 表示从 startRad 到 endRad 按角度递增方向为短弧（< π）；
+        // crossProduct < 0 表示按角度递减方向为短弧，交换起止角使 ArcShape（始终按角度递增绘制）画出短弧。
+        Vec2d vStart = startPoint.subtract(center);
+        Vec2d vEnd = endPoint.subtract(center);
+        double crossProduct = vStart.x * vEnd.y - vStart.y * vEnd.x;
 
-        // 2. 根据叉积符号判断用户意图
-        //    - crossProduct > 0: 圆心在弦的左侧，短弧是逆时针 (CCW)
-        //    - crossProduct < 0: 圆心在弦的右侧，短弧是顺时针 (CW)
-        boolean wantsCounterClockwise = crossProduct > 0;
-
-        // 3. 操纵角度以匹配ArcShape的行为
-        //    ArcShape总是逆时针绘制。要让它画顺时针的短弧，就等同于让它画逆时针的长弧。
-        //    通过交换起点和终点角度，可以使其绘制长弧。
-        if (wantsCounterClockwise) {
-            // 意图是CCW（短弧），直接传递角度，ArcShape会正确处理。
-        } else {
-            // 意图是CW（短弧），等同于CCW（长弧）。
-            // 交换角度，让ArcShape绘制长弧。
+        if (crossProduct < 0) {
             double temp = startRad;
             startRad = endRad;
             endRad = temp;
         }
-        // --- 逻辑结束 ---
 
         if (angleSnap) {
             endRad = applyAngleSnap(startRad, endRad);
@@ -605,6 +592,9 @@ public class ArcTool extends DrawingTool {
             LOGGER.debug("ArcTool.updatePreview: 中心={}, 半径={:.2f}, 起始角度={:.2f}, 结束角度={:.2f}", 
                         arc.getCenter(), arc.getRadius(), 
                         Math.toDegrees(arc.getStartAngle()), Math.toDegrees(arc.getEndAngle()));
+        } else {
+            previewArc = null;
+            previewShape = null;
         }
     }
     
@@ -685,6 +675,9 @@ public class ArcTool extends DrawingTool {
         
         if (snappedSweepDegrees < 1e-6) {
             snappedSweepDegrees = snapAngle;
+        } else if (snappedSweepDegrees >= 360.0 - 1e-6) {
+            // 避免 360° 经 ArcShape.normalizeAngles() 归一化为 0° 导致圆弧消失
+            snappedSweepDegrees = Math.max(snapAngle, 360.0 - snapAngle);
         }
         
         double snappedSweepRadians = Math.toRadians(snappedSweepDegrees);
@@ -847,8 +840,6 @@ public class ArcTool extends DrawingTool {
         public InteractionResult onMouseDown(Vec2d pos, int button, DrawingToolContext context) {
             if (button != 0) { // 非左键
                 if (button == 1) { // 右键取消
-                    resetDrawingState();
-                    context.resetDrawing("右键取消");
                     return InteractionResult.CANCEL;
                 }
                 return InteractionResult.IGNORED;
@@ -861,6 +852,7 @@ public class ArcTool extends DrawingTool {
             }
             LOGGER.debug("ArcTool.onMouseDown: 点击位置={}, 转换后={}", pos, worldPoint);
             
+            segmentInput.clear();
             // 添加控制点
             controlPoints.add(worldPoint);
             currentMousePoint = worldPoint;

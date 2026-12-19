@@ -123,7 +123,11 @@ public class LineTool extends DrawingTool {
 
     @Override
     public boolean onKeyDown(int key) {
-        if (key == ESC_KEY) {
+        // 先让策略处理（例如 ESC 优先清空数值输入缓冲，并更新修饰键状态）
+        if (super.onKeyDown(key)) {
+            return true;
+        }
+        if (com.plot.ui.tools.helper.NumericInputKeys.isEscape(key)) {
             if (isInState()) {
                 resetDrawing("ESC键取消绘制");
                 LOGGER.info("LineTool: ESC键取消绘制");
@@ -132,8 +136,7 @@ public class LineTool extends DrawingTool {
             }
             return true;
         }
-
-        return super.onKeyDown(key);
+        return false;
     }
     
     @Override
@@ -218,6 +221,11 @@ public class LineTool extends DrawingTool {
                     for (LineShape line : multiLine.getLines()) {
                         context.drawLine(line.getStart(), line.getEnd(), lineColor);
                     }
+                    if (!multiLine.getLines().isEmpty()) {
+                        LineShape ref = multiLine.getLines().getFirst();
+                        drawLineSegmentMeasure(context, ref.getStart(), ref.getEnd());
+                    }
+                    snapEnhancer.renderSnapIndicator(context);
                     return; // 早期返回，避免重复渲染
                 }
                 
@@ -290,6 +298,7 @@ public class LineTool extends DrawingTool {
                             imguiColor, lineWidth
                         );
                     }
+                    snapEnhancer.renderSnapIndicator(drawList, camera);
                     return; // 早期返回，避免重复渲染
                 }
                 
@@ -465,7 +474,7 @@ public class LineTool extends DrawingTool {
         if (Math.abs(spacingMultiple) < 1e-9f) {
             return new Vec2d(0, 0);
         }
-        if (canvasAdjacentSpacing > 0) {
+        if (canvasAdjacentSpacing > 0 && lineSpacing > 1e-6f) {
             Vec2d direction = end.subtract(start);
             if (direction.length() < 1e-9) {
                 return new Vec2d(0, 0);
@@ -533,22 +542,23 @@ public class LineTool extends DrawingTool {
                     List<Vec2d> controlPoints = interactionStrategy.getControlPoints();
                     Vec2d currentMousePoint = interactionStrategy.getCurrentMousePoint();
                     
-                    if (controlPoints.size() >= 2) {
-                        Vec2d start = controlPoints.get(0);
-                        Vec2d end = currentMousePoint != null ? currentMousePoint : controlPoints.get(1);
-                        
-                        // 重新创建预览图形
-                        previewShape = createShape(start, end);
-                        
-                        // 应用预览样式
-                        if (previewShape != null && getStyleHandler() != null) {
-                            ShapeStyle previewStyle = getStyleHandler().getPreviewStyle();
-                            if (previewStyle != null) {
-                                previewShape.setStyle(previewStyle);
+                    if (!controlPoints.isEmpty()) {
+                        Vec2d start = controlPoints.getFirst();
+                        Vec2d end = controlPoints.size() >= 2 ? controlPoints.get(1) : currentMousePoint;
+                        if (end != null) {
+                            // 重新创建预览图形
+                            previewShape = createShape(start, end);
+                            
+                            // 应用预览样式
+                            if (previewShape != null && getStyleHandler() != null) {
+                                ShapeStyle previewStyle = getStyleHandler().getPreviewStyle();
+                                if (previewStyle != null) {
+                                    previewShape.setStyle(previewStyle);
+                                }
                             }
+                            
+                            LOGGER.debug("LineTool: 立即更新预览，模式={}, 线条数量={}", currentDrawingType, lineCount);
                         }
-                        
-                        LOGGER.debug("LineTool: 立即更新预览，模式={}, 线条数量={}", currentDrawingType, lineCount);
                     }
                 }
             }

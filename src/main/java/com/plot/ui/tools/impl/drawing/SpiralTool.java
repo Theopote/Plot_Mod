@@ -120,6 +120,13 @@ public class SpiralTool extends DrawingTool {
     
     // ====== 初始化方法 ======
     
+    private final com.plot.infrastructure.event.EventListener configEventListener = event -> {
+        if (event instanceof ToolConfigEvent toolConfigEvent &&
+            getId().equals(toolConfigEvent.getToolId())) {
+            updateConfig(toolConfigEvent.getOptionName(), String.valueOf(toolConfigEvent.getValue()));
+        }
+    };
+
     /**
      * 初始化螺旋线工具
      */
@@ -127,19 +134,22 @@ public class SpiralTool extends DrawingTool {
         // 初始化预览螺旋对象
         initializePreviewSpiral();
         
-        // 订阅配置事件
-        eventBus.subscribe(ToolConfigEvent.class, event -> {
-            if (event instanceof ToolConfigEvent toolConfigEvent && 
-                getId().equals(toolConfigEvent.getToolId())) {
-                configManager.handleToolConfig(toolConfigEvent);
-            }
-        });
+        // 订阅配置事件（走 updateConfig 以触发预览刷新与类型切换重置）
+        eventBus.subscribe(ToolConfigEvent.class, configEventListener);
         
         // 更新状态消息
         updateStatusMessage();
         
         LOGGER.debug("SpiralTool 初始化完成，类型: {}, 螺距: {}, 起始半径: {}", 
                     configManager.getCurrentType(), configManager.getSpacing(), configManager.getStartRadius());
+    }
+
+    @Override
+    public void dispose() {
+        if (eventBus != null) {
+            eventBus.unsubscribe(ToolConfigEvent.class, configEventListener);
+        }
+        super.dispose();
     }
     
     /**
@@ -205,11 +215,36 @@ public class SpiralTool extends DrawingTool {
         });
     }
 
+    /**
+     * 重置绘制状态（供策略 reset() 回调）
+     */
+    public void resetSpiralState() {
+        resetDrawingState();
+    }
+
+    /**
+     * 创建最终螺旋图形（供策略 getFinalShape() 回调）
+     */
+    public Shape createFinalSpiralShape() {
+        return shapeFactory.createSpiralShape(controlPoints, getStyleHandler().getFinalStyle());
+    }
+
+    private Vec2d spiralSegmentAnchor() {
+        if (controlPoints.isEmpty()) {
+            return null;
+        }
+        // 线性螺旋第 3 步（已有中心+起点）确定螺距，锚点为起点；其余所有半径步骤（起始半径/最外圈半径）锚点均为圆心
+        if (configManager.getCurrentType() == SpiralType.LINEAR && controlPoints.size() == 2) {
+            return controlPoints.get(1);
+        }
+        return controlPoints.getFirst();
+    }
+
     private void applySegmentDistance() {
         Double blocks = segmentInput.parsePositive();
-        if (blocks != null && !controlPoints.isEmpty() && currentMousePoint != null) {
-            currentMousePoint = segmentInput.pointAtDistance(
-                controlPoints.getLast(), currentMousePoint, blocks);
+        Vec2d anchor = spiralSegmentAnchor();
+        if (blocks != null && anchor != null && currentMousePoint != null) {
+            currentMousePoint = segmentInput.pointAtDistance(anchor, currentMousePoint, blocks);
             updatePreview();
         }
         if (blocks == null && segmentInput.hasInput()) {
@@ -228,9 +263,7 @@ public class SpiralTool extends DrawingTool {
         segmentInput.clear();
         controlPoints.add(currentMousePoint);
         if (isDrawingComplete()) {
-            completeDrawing();
-            // completeDrawing 已提交并重置，勿再返回 COMPLETE 以免重复提交
-            return IInteractionStrategy.InteractionResult.CONTINUE;
+            return IInteractionStrategy.InteractionResult.COMPLETE;
         }
         updateStatusMessage();
         updatePreview();
@@ -258,16 +291,12 @@ public class SpiralTool extends DrawingTool {
         Vec2d snappedPoint = getSnapHandler().getSnappedWorldPoint(pos, getCamera());
         LOGGER.debug("SpiralTool.handleMouseClick: 吸附后坐标={}", snappedPoint);
         
+        segmentInput.clear();
         // 添加控制点
         controlPoints.add(snappedPoint);
         LOGGER.debug("SpiralTool.handleMouseClick: 添加控制点，当前数量={}", controlPoints.size());
         
-        // 检查是否完成绘制
-        if (isDrawingComplete()) {
-            LOGGER.debug("SpiralTool.handleMouseClick: 绘制完成，提交图形");
-            completeDrawing();
-        } else {
-            // 继续绘制
+        if (!isDrawingComplete()) {
             updateStatusMessage();
             updatePreview();
         }
@@ -280,8 +309,11 @@ public class SpiralTool extends DrawingTool {
         // 更新鼠标位置
         currentMousePoint = getSnapHandler().getSnappedWorldPoint(pos, getCamera());
         
-        // 更新预览
-        updatePreview();
+        if (segmentInput.hasInput()) {
+            applySegmentDistance();
+        } else {
+            updatePreview();
+        }
         
         LOGGER.debug("SpiralTool.handleMouseMove: 鼠标移动到 {}", currentMousePoint);
     }
@@ -348,8 +380,7 @@ public class SpiralTool extends DrawingTool {
     
     @Override
     protected IInteractionStrategy createStrategy(InteractionType type) {
-        // 返回无状态策略，实际交互由SpiralTool直接处理
-        return new SpiralInteractionStrategy();
+        return new SpiralInteractionStrategy(this);
     }
     
     // ====== 配置管理 ======
@@ -360,14 +391,17 @@ public class SpiralTool extends DrawingTool {
     @Override
     public boolean onKeyDown(int keyCode) {
         try {
-            // 按ESC键取消绘制
-            if (keyCode == java.awt.event.KeyEvent.VK_ESCAPE && !controlPoints.isEmpty()) {
-                resetDrawingState();
+            // 先让策略处理数值输入（如 ESC 优先清空输入缓冲）
+            if (super.onKeyDown(keyCode)) {
+                return true;
+            }
+            // 按ESC键取消绘制（兼容 AWT 27 与 GLFW 256）
+            if (com.plot.ui.tools.helper.NumericInputKeys.isEscape(keyCode) && !controlPoints.isEmpty()) {
+                resetDrawing("ESC键取消绘制");
                 LOGGER.debug("SpiralTool: ESC键按下，取消绘制");
                 return true;
             }
-            
-            return super.onKeyDown(keyCode);
+            return false;
         } catch (Exception e) {
             LOGGER.error("SpiralTool 处理键盘事件失败: {}", e.getMessage(), e);
             return false;
@@ -510,11 +544,15 @@ public class SpiralTool extends DrawingTool {
     public void updateConfig(String key, String value) {
         LOGGER.debug("SpiralTool.updateConfig: 收到配置更新，key={}, value={}", key, value);
         try {
+            SpiralType prevType = configManager.getCurrentType();
             boolean needsPreviewUpdate = configManager.updateConfig(key, value);
             
             LOGGER.debug("SpiralTool.updateConfig: 配置处理完成，needsPreviewUpdate={}", needsPreviewUpdate);
             
-            if (needsPreviewUpdate && previewSpiral != null) {
+            if (prevType != configManager.getCurrentType()) {
+                resetDrawing("螺旋类型切换");
+                updateStatusMessage();
+            } else if (needsPreviewUpdate && !controlPoints.isEmpty()) {
                 updatePreview();
                 LOGGER.debug("SpiralTool.updateConfig: 已更新预览");
             }

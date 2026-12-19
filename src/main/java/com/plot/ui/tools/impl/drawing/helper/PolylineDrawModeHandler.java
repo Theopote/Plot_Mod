@@ -62,10 +62,9 @@ public class PolylineDrawModeHandler extends AbstractModeHandler {
                     LOGGER.debug("折线模式右键完成绘制，当前点数：{}，闭合={}", points.size(), closeOnCommit);
                     return IInteractionStrategy.InteractionResult.COMPLETE;
                 } else {
-                    // 点数不足，取消绘制
+                    // 点数不足，取消绘制并重置当前模式状态
                     LOGGER.debug("折线模式右键取消绘制，点数不足");
                     reset();
-                    context.resetDrawing("右键取消");
                     return IInteractionStrategy.InteractionResult.CANCEL;
                 }
             }
@@ -87,6 +86,7 @@ public class PolylineDrawModeHandler extends AbstractModeHandler {
             // 开始新的折线
             points.clear();
             closeOnCommit = false;
+            segmentInput.clear();
             points.add(worldPoint);
             isDrawing = true;
             context.updateStatusMessage("status.plot.draw.polyline_add_vertex");
@@ -119,6 +119,7 @@ public class PolylineDrawModeHandler extends AbstractModeHandler {
                     worldPoint = OrthogonalConstraint.apply45Degree(points.getLast(), worldPoint);
                 }
             }
+            segmentInput.clear();
             points.add(worldPoint);
             LOGGER.debug("折线模式：添加新顶点，当前点数：{}", points.size());
             context.updateStatusMessage("status.plot.draw.polyline_add_vertex");
@@ -155,7 +156,11 @@ public class PolylineDrawModeHandler extends AbstractModeHandler {
         }
 
         if (isDrawing) {
-            notifyPreviewUpdate(context);
+            if (segmentInput.hasInput()) {
+                applySegmentDistance(context);
+            } else {
+                notifyPreviewUpdate(context);
+            }
             return IInteractionStrategy.InteractionResult.CONTINUE;
         }
         return IInteractionStrategy.InteractionResult.IGNORED;

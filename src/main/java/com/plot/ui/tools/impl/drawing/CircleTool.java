@@ -100,6 +100,13 @@ public class CircleTool extends DrawingTool {
     }
 
     
+    private final com.plot.infrastructure.event.EventListener configEventListener = event -> {
+        if (event instanceof ToolConfigEvent toolConfigEvent &&
+            getId().equals(toolConfigEvent.getToolId())) {
+            updateConfig(toolConfigEvent.getOptionName(), String.valueOf(toolConfigEvent.getValue()));
+        }
+    };
+
     /**
      * 通用初始化逻辑
      */
@@ -107,28 +114,21 @@ public class CircleTool extends DrawingTool {
         config.setValue(CONFIG_KEY_TYPE, CONFIG_TYPE_RADIUS); // 默认中心-半径模式
         config.setValue(CONFIG_KEY_SEGMENTS, String.valueOf(segments));
         
-        // 使用反射设置自定义交互策略
-        try {
-            java.lang.reflect.Field strategyField = DrawingTool.class.getDeclaredField("interactionStrategy");
-            strategyField.setAccessible(true);
-            strategyField.set(this, new CircleInteractionStrategy());
-            LOGGER.debug("CircleTool: 自定义交互策略设置成功");
-        } catch (Exception e) {
-            LOGGER.error("CircleTool: 无法设置自定义交互策略", e);
-        }
-        
         // 订阅配置事件
-        eventBus.subscribe(ToolConfigEvent.class, event -> {
-            if (event instanceof ToolConfigEvent toolConfigEvent && 
-                getId().equals(toolConfigEvent.getToolId())) {
-                updateConfig(toolConfigEvent.getOptionName(), String.valueOf(toolConfigEvent.getValue()));
-            }
-        });
+        eventBus.subscribe(ToolConfigEvent.class, configEventListener);
         
         // 更新状态消息
         updateStatusMessageForCurrentMode();
         
         LOGGER.debug("CircleTool 初始化完成，模式: {}, 分段数: {}", currentMode, segments);
+    }
+
+    @Override
+    public void dispose() {
+        if (eventBus != null) {
+            eventBus.unsubscribe(ToolConfigEvent.class, configEventListener);
+        }
+        super.dispose();
     }
 
     // ====== 状态管理方法 ======
@@ -908,8 +908,6 @@ public class CircleTool extends DrawingTool {
         public InteractionResult onMouseDown(Vec2d pos, int button, DrawingToolContext context) {
             if (button != 0) { // 非左键
                 if (button == 1) { // 右键取消
-                    resetDrawingState();
-                    context.resetDrawing("右键取消");
                     return InteractionResult.CANCEL;
                 }
                 return InteractionResult.IGNORED;
@@ -930,6 +928,7 @@ public class CircleTool extends DrawingTool {
             LOGGER.debug("CircleTool.onMouseDown: 点击位置={}, 转换后={}, 捕捉={}, 类型={}", 
                         pos, worldPoint, snapResult.snapped, snapResult.snapType);
             
+            radiusInput.clear();
             currentMousePoint = worldPoint;
 
             // 根据当前模式处理点击
@@ -986,13 +985,12 @@ public class CircleTool extends DrawingTool {
                                 double radius = center.distance(controlPoints.getFirst());
                                 updatePreview(center, radius);
                                 return InteractionResult.COMPLETE;
-                                                         } else {
-                                 // 三点共线，重置
-                                 setStatusMessage("status.plot.draw.circle_collinear");
-                                 resetDrawingState();
-                                 context.resetDrawing("三点共线");
-                                 return InteractionResult.CANCEL;
-                             }
+                            } else {
+                                // 三点共线：重置并保留错误提示
+                                context.resetDrawing("三点共线");
+                                setStatusMessage("status.plot.draw.circle_collinear");
+                                return InteractionResult.IGNORED;
+                            }
                         }
                         return InteractionResult.CONTINUE;
                     }
@@ -1073,8 +1071,11 @@ public class CircleTool extends DrawingTool {
                         if (center != null) {
                             double radius = center.distance(controlPoints.getFirst());
                             updatePreview(center, radius);
-                            return InteractionResult.CONTINUE;
+                        } else {
+                            previewCircle = null;
+                            previewShape = null;
                         }
+                        return InteractionResult.CONTINUE;
                     }
                 }
             }

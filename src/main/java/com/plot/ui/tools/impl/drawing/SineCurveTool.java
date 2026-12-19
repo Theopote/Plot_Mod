@@ -105,22 +105,32 @@ public class SineCurveTool extends DrawingTool {
     
     // ====== 初始化方法 ======
     
+    private final com.plot.infrastructure.event.EventListener configEventListener = event -> {
+        if (event instanceof ToolConfigEvent toolConfigEvent &&
+            getId().equals(toolConfigEvent.getToolId())) {
+            updateConfig(toolConfigEvent.getOptionName(), String.valueOf(toolConfigEvent.getValue()));
+        }
+    };
+
     /**
      * 初始化正弦曲线工具
      */
     private void initializeSineCurveTool() {
         // 订阅配置事件
-        eventBus.subscribe(ToolConfigEvent.class, event -> {
-            if (event instanceof ToolConfigEvent toolConfigEvent && 
-                getId().equals(toolConfigEvent.getToolId())) {
-                updateConfig(toolConfigEvent.getOptionName(), String.valueOf(toolConfigEvent.getValue()));
-            }
-        });
+        eventBus.subscribe(ToolConfigEvent.class, configEventListener);
         
         // 更新状态消息
         updateStatusMessage();
 
         LOGGER.debug("SineCurveTool 初始化完成，波长: {}, 振幅: {}, 分段数: {}", DEFAULT_WAVELENGTH, amplitude, DEFAULT_SEGMENTS);
+    }
+
+    @Override
+    public void dispose() {
+        if (eventBus != null) {
+            eventBus.unsubscribe(ToolConfigEvent.class, configEventListener);
+        }
+        super.dispose();
     }
     
     // ====== 状态管理方法 ======
@@ -164,9 +174,15 @@ public class SineCurveTool extends DrawingTool {
         Double blocks = segmentInput.parsePositive();
         Vec2d anchor = sineSegmentAnchor();
         if (blocks != null && anchor != null && currentMousePoint != null) {
-            currentMousePoint = segmentInput.pointAtDistance(anchor, currentMousePoint, blocks);
-            if (controlPoints.size() == 1) {
-                currentMousePoint = constrainSecondPointToAxis(controlPoints.getFirst(), currentMousePoint);
+            if (controlPoints.size() == 3) {
+                // 第 4 步振幅按垂直基线的投影距离计算，使用垂距定位
+                currentMousePoint = com.plot.ui.tools.helper.NumericInputSupport.pointAtPerpendicularBlockDistance(
+                    anchor, controlPoints.get(2), currentMousePoint, blocks);
+            } else {
+                currentMousePoint = segmentInput.pointAtDistance(anchor, currentMousePoint, blocks);
+                if (controlPoints.size() == 1) {
+                    currentMousePoint = constrainSecondPointToAxis(controlPoints.getFirst(), currentMousePoint);
+                }
             }
             updatePreview();
         }
@@ -206,6 +222,10 @@ public class SineCurveTool extends DrawingTool {
             
             // 计算波长（第一点到第二点的距离）
             double wavelength = curveStartPoint.distance(wavelengthPoint);
+            if (wavelength < 1e-6 || curveStartPoint.distance(lengthPoint) < 1e-6) {
+                LOGGER.warn("SineCurveTool: 波长或总长度为零，无法创建正弦曲线");
+                return null;
+            }
             
             // 计算整体长度（从起点到第三点的总长度）
             /* double totalLength = curveStartPoint.distance(lengthPoint); */
@@ -260,9 +280,17 @@ public class SineCurveTool extends DrawingTool {
 
             Vec2d wavelengthPoint = controlPoints.get(1);
             double wavelength = startPoint.distance(wavelengthPoint);
+            if (wavelength < 1e-6) {
+                previewCurve = null;
+                return;
+            }
 
             if (controlPoints.size() >= 3) {
                 Vec2d lengthPoint = controlPoints.get(2);
+                if (startPoint.distance(lengthPoint) < 1e-6) {
+                    previewCurve = null;
+                    return;
+                }
                 Vec2d amplitudePoint = controlPoints.size() >= 4 ? controlPoints.get(3) : currentMousePoint;
 
                 double actualAmplitude = calculateActualAmplitude(startPoint, lengthPoint, amplitudePoint);
@@ -271,6 +299,10 @@ public class SineCurveTool extends DrawingTool {
             } else {
                 // 只有两个点时，使用鼠标位置作为长度点
                 Vec2d lengthPoint = currentMousePoint;
+                if (startPoint.distance(lengthPoint) < 1e-6) {
+                    previewCurve = null;
+                    return;
+                }
                 Vec2d amplitudePoint = currentMousePoint;
 
                 double actualAmplitude = calculateActualAmplitude(startPoint, lengthPoint, amplitudePoint);
@@ -319,7 +351,11 @@ public class SineCurveTool extends DrawingTool {
         
         // 计算基线方向的法向量
         Vec2d direction = endPoint.subtract(startPoint);
-        Vec2d normal = new Vec2d(-direction.y, direction.x).normalize();
+        double length = direction.length();
+        if (length < 1e-6) {
+            return 0.0;
+        }
+        Vec2d normal = new Vec2d(-direction.y / length, direction.x / length);
         
         // 计算基线中点
         Vec2d midPoint = startPoint.add(endPoint).divide(2);
@@ -631,11 +667,12 @@ public class SineCurveTool extends DrawingTool {
                     com.plot.core.graphics.style.ShapeStyle previewStyle = getStyleHandler().getPreviewStyle();
                     if (previewStyle != null && previewStyle.getLineColor() != null) {
                         java.awt.Color layerColor = previewStyle.getLineColor();
-                        // 转换为ImGui颜色格式 (ARGB)
-                        previewColor = (layerColor.getAlpha() << 24) |
-                                     (layerColor.getRed() << 16) |
-                                     (layerColor.getGreen() << 8) |
-                                     layerColor.getBlue();
+                        // 转换为ImGui颜色格式 (ABGR)
+                        previewColor = imgui.ImColor.rgba(
+                                layerColor.getRed(),
+                                layerColor.getGreen(),
+                                layerColor.getBlue(),
+                                layerColor.getAlpha());
                         LOGGER.trace("SineCurveTool: ImGui预览使用图层颜色: {} -> 0x{}", 
                                    layerColor, Integer.toHexString(previewColor));
                     }
@@ -676,7 +713,7 @@ public class SineCurveTool extends DrawingTool {
             }
             
             if (controlPoints.size() >= 3) {
-                Vec2d lengthPoint = controlPoints.size() >= 4 ? controlPoints.get(2) : currentMousePoint;
+                Vec2d lengthPoint = controlPoints.get(2);
                 double actualAmplitude = calculateActualAmplitude(
                     controlPoints.get(0), lengthPoint, displayPoint);
                 info += PlotI18n.status("status.plot.draw.sine.amplitude", actualAmplitude);
@@ -711,8 +748,6 @@ public class SineCurveTool extends DrawingTool {
         public InteractionResult onMouseDown(Vec2d pos, int button, DrawingToolContext context) {
             if (button != 0) { // 非左键
                 if (button == 1) { // 右键取消
-                    resetDrawingState();
-                    context.resetDrawing("右键取消");
                     return InteractionResult.CANCEL;
                 }
                 return InteractionResult.IGNORED;
@@ -725,6 +760,7 @@ public class SineCurveTool extends DrawingTool {
             }
             LOGGER.debug("SineCurveTool.onMouseDown: 点击位置={}, 转换后={}", pos, worldPoint);
             
+            segmentInput.clear();
             // 添加控制点
             controlPoints.add(worldPoint);
             currentStep++;
@@ -752,7 +788,11 @@ public class SineCurveTool extends DrawingTool {
                 return InteractionResult.CONTINUE; // 触发重绘以显示吸附指示器
             }
 
-            updatePreview();
+            if (segmentInput.hasInput()) {
+                applySineSegmentDistance();
+            } else {
+                updatePreview();
+            }
             return InteractionResult.CONTINUE;
         }
         
@@ -809,6 +849,10 @@ public class SineCurveTool extends DrawingTool {
                 
                 // 计算波长（第一点到第二点的距离）
                 double wavelength = startPoint.distance(wavelengthPoint);
+                if (wavelength < 1e-6 || startPoint.distance(lengthPoint) < 1e-6) {
+                    LOGGER.warn("SineCurveTool: 波长或长度为零，无法创建最终正弦曲线");
+                    return null;
+                }
                 
                 // 计算振幅
                 double actualAmplitude = calculateActualAmplitude(startPoint, lengthPoint, amplitudePoint);

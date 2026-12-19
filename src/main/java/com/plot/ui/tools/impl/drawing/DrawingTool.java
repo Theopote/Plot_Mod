@@ -288,6 +288,7 @@ public abstract class DrawingTool extends BaseTool implements IDirty, IInteracti
 
     @Override
     public boolean onKeyDown(int keyCode) {
+        updateModifierKeys(keyCode, true);
         if (interactionStrategy == null) {
             return super.onKeyDown(keyCode);
         }
@@ -504,7 +505,16 @@ public abstract class DrawingTool extends BaseTool implements IDirty, IInteracti
 
     /** 工具是否处于绘制中（用于数值键盘优先于 ImGui 捕获）。 */
     public boolean isActivelyDrawing() {
-        return currentState == ToolState.DRAWING;
+        if (currentState != ToolState.DRAWING) {
+            return false;
+        }
+        if (interactionStrategy != null) {
+            List<Vec2d> controlPoints = interactionStrategy.getControlPoints();
+            if (controlPoints != null && !controlPoints.isEmpty()) {
+                return true;
+            }
+        }
+        return previewShape != null;
     }
     
     protected boolean isInState() {

@@ -118,6 +118,8 @@ public class SplineTool extends DrawingTool {
     
     // ====== 构造函数 ======
     
+    private final com.plot.infrastructure.event.EventListener configEventListener = this::handleConfigEvent;
+
     /**
      * 依赖注入构造函数（推荐）
      */
@@ -128,12 +130,20 @@ public class SplineTool extends DrawingTool {
         updateGenerationStrategy();
         
         // 订阅配置事件
-        eventBus.subscribe(ToolConfigEvent.class, this::handleConfigEvent);
+        eventBus.subscribe(ToolConfigEvent.class, configEventListener);
         
         // 其他初始化
         updateStatusMessage();
         
         LOGGER.debug("SplineTool 初始化完成。配置: {}", config);
+    }
+
+    @Override
+    public void dispose() {
+        if (eventBus != null) {
+            eventBus.unsubscribe(ToolConfigEvent.class, configEventListener);
+        }
+        super.dispose();
     }
 
     
@@ -233,8 +243,8 @@ public class SplineTool extends DrawingTool {
                 closeSpline();
                 return true;
             }
-            if (keyCode == KeyEvent.VK_ESCAPE && !controlPoints.isEmpty() && !segmentInput.hasInput()) {
-                resetDrawingState();
+            if (com.plot.ui.tools.helper.NumericInputKeys.isEscape(keyCode) && !controlPoints.isEmpty() && !segmentInput.hasInput()) {
+                resetDrawing("ESC键取消绘制");
                 return true;
             }
             return false;
@@ -273,7 +283,6 @@ public class SplineTool extends DrawingTool {
                     getStyleHandler().applyFinalStyle(closedSpline);
                 }
                 commitShape(closedSpline);
-                resetDrawingState();
                 LOGGER.debug("已通过策略模式封闭样条曲线");
             } else {
                 LOGGER.warn("当前策略无法创建封闭样条曲线");
@@ -524,7 +533,7 @@ public class SplineTool extends DrawingTool {
      */
     private void renderHelperLines(DrawContext context) {
         java.awt.Color helperLineColor = toColor(ThemeManager.getInstance().getCurrentTheme().mutedText, 180);
-        if (controlPoints.size() < 2) return;
+        if (controlPoints.isEmpty()) return;
         
         // 绘制控制点之间的虚线连线
         for (int i = 0; i < controlPoints.size() - 1; i++) {
@@ -532,7 +541,7 @@ public class SplineTool extends DrawingTool {
         }
         
         // 当前鼠标到最后一个点的虚线连线
-        if (currentMousePoint != null && !controlPoints.isEmpty()) {
+        if (currentMousePoint != null) {
             Vec2d lastPoint = controlPoints.getLast();
             context.drawDashedLine(lastPoint, currentMousePoint, helperLineColor);
             if (segmentInput.hasInput()) {
@@ -795,13 +804,14 @@ public class SplineTool extends DrawingTool {
                     updatePreview();
                     return InteractionResult.COMPLETE;
                 } else {
-                    context.resetDrawing("右键取消");
                     return InteractionResult.CANCEL;
                 }
             }
             if (button != 0) return InteractionResult.IGNORED;
             // --- 左键添加点逻辑 ---
-            Vec2d worldPoint = context.getSnapHandler().getSnappedWorldPoint(pos, context.getCamera());
+            var snap = snapEnhancer.performEnhancedSnap(pos, context);
+            Vec2d worldPoint = snap.point;
+            segmentInput.clear();
             controlPoints.add(worldPoint);
             if (controlPoints.size() == 1) {
                 context.setToolState(ToolState.DRAWING);
@@ -812,12 +822,17 @@ public class SplineTool extends DrawingTool {
         }
         @Override
         public InteractionResult onMouseMove(Vec2d pos, DrawingToolContext context) {
-            // 仅在“正在绘制”状态下才响应鼠标移动
-            if (SplineTool.this.getCurrentState() != ToolState.DRAWING) {
+            var snap = snapEnhancer.performEnhancedSnap(pos, context);
+            // 仅在“正在绘制”状态下才更新曲线预览
+            if (SplineTool.this.getCurrentState() != ToolState.DRAWING || controlPoints.isEmpty()) {
                 return InteractionResult.IGNORED;
             }
-            currentMousePoint = context.getSnapHandler().getSnappedWorldPoint(pos, context.getCamera());
-            updatePreview();
+            currentMousePoint = snap.point;
+            if (segmentInput.hasInput()) {
+                applySplineSegmentDistance();
+            } else {
+                updatePreview();
+            }
             return InteractionResult.CONTINUE;
         }
         @Override

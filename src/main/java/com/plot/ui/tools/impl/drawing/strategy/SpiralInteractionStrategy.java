@@ -32,11 +32,24 @@ import java.util.List;
 public class SpiralInteractionStrategy implements IInteractionStrategy {
     private static final Logger LOGGER = LoggerFactory.getLogger(SpiralInteractionStrategy.class);
     
-    // ====== 无状态设计 - 移除所有状态字段 ======
-    
+    private SpiralTool ownerTool;
+
     // 构造函数
     public SpiralInteractionStrategy() {
+        this(null);
+    }
+
+    public SpiralInteractionStrategy(SpiralTool ownerTool) {
+        this.ownerTool = ownerTool;
         LOGGER.debug("SpiralInteractionStrategy: 创建协作式螺旋线交互策略");
+    }
+
+    private SpiralTool resolveTool(DrawingToolContext context) {
+        if (context instanceof SpiralTool spiralTool) {
+            this.ownerTool = spiralTool;
+            return spiralTool;
+        }
+        return ownerTool;
     }
     
     // ====== 交互方法实现 ======
@@ -46,7 +59,6 @@ public class SpiralInteractionStrategy implements IInteractionStrategy {
         if (button != 0) { // 非左键
             if (button == 1) { // 右键取消
                 LOGGER.debug("SpiralInteractionStrategy.onMouseDown: 右键取消");
-                context.resetDrawing("右键取消");
                 return InteractionResult.CANCEL;
             }
             return InteractionResult.IGNORED;
@@ -55,8 +67,9 @@ public class SpiralInteractionStrategy implements IInteractionStrategy {
         LOGGER.debug("SpiralInteractionStrategy.onMouseDown: 左键点击位置={}", pos);
         
         // 通过上下文获取SpiralTool并调用其方法
-        if (context instanceof SpiralTool spiralTool) {
-            // 直接调用SpiralTool的处理方法
+        SpiralTool spiralTool = resolveTool(context);
+        if (spiralTool != null) {
+            // 直接调用SpiralTool的处理方法（不在此处直接提交，交由 DrawingTool 统一处理 COMPLETE）
             spiralTool.handleMouseClick(pos, button);
             
             // 检查是否完成绘制
@@ -78,7 +91,8 @@ public class SpiralInteractionStrategy implements IInteractionStrategy {
         LOGGER.debug("SpiralInteractionStrategy.onMouseMove: 鼠标移动到 {}", pos);
         
         // 通过上下文获取SpiralTool并调用其方法
-        if (context instanceof SpiralTool spiralTool) {
+        SpiralTool spiralTool = resolveTool(context);
+        if (spiralTool != null) {
             spiralTool.handleMouseMove(pos);
             return InteractionResult.CONTINUE;
         } else {
@@ -95,7 +109,8 @@ public class SpiralInteractionStrategy implements IInteractionStrategy {
 
     @Override
     public InteractionResult onKeyDown(int keyCode, DrawingToolContext context) {
-        if (context instanceof SpiralTool spiralTool) {
+        SpiralTool spiralTool = resolveTool(context);
+        if (spiralTool != null) {
             return spiralTool.handleSegmentKeyDown(keyCode);
         }
         return InteractionResult.IGNORED;
@@ -103,7 +118,8 @@ public class SpiralInteractionStrategy implements IInteractionStrategy {
 
     @Override
     public InteractionResult onKeyTyped(char character, DrawingToolContext context) {
-        if (context instanceof SpiralTool spiralTool) {
+        SpiralTool spiralTool = resolveTool(context);
+        if (spiralTool != null) {
             return spiralTool.handleSegmentKeyTyped(character);
         }
         return InteractionResult.IGNORED;
@@ -111,15 +127,14 @@ public class SpiralInteractionStrategy implements IInteractionStrategy {
     
     @Override
     public Shape getFinalShape() {
-        // 图形创建职责已转移到SpiralTool和SpiralShapeFactory
-        LOGGER.debug("SpiralInteractionStrategy.getFinalShape: 图形创建职责已转移");
-        return null;
+        return ownerTool != null ? ownerTool.createFinalSpiralShape() : null;
     }
     
     @Override
     public void reset() {
-        // 无状态设计，reset方法体为空
-        LOGGER.debug("SpiralInteractionStrategy.reset: 无状态重置");
+        if (ownerTool != null) {
+            ownerTool.resetSpiralState();
+        }
     }
     
     @Override
@@ -134,13 +149,11 @@ public class SpiralInteractionStrategy implements IInteractionStrategy {
     
     @Override
     public List<Vec2d> getControlPoints() {
-        // 无状态设计，不持有控制点
-        return List.of();
+        return ownerTool != null ? ownerTool.getControlPoints() : List.of();
     }
     
     @Override
     public Vec2d getCurrentMousePoint() {
-        // 无状态设计，不持有鼠标位置
-        return null;
+        return ownerTool != null ? ownerTool.getCurrentMousePoint() : null;
     }
 } 

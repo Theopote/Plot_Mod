@@ -60,6 +60,13 @@ public class FreeDrawTool extends DrawingTool {
     // 统一捕捉可视化
     private final SnapEnhancer snapEnhancer = new SnapEnhancer("FreeDrawTool");
 
+    private final com.plot.infrastructure.event.EventListener configEventListener = event -> {
+        ToolConfigEvent configEvent = (ToolConfigEvent) event;
+        if (TOOL_ID.equals(configEvent.getToolId())) {
+            handleToolConfig(configEvent);
+        }
+    };
+
     /**
      * 依赖注入构造函数（推荐）
      */
@@ -68,32 +75,15 @@ public class FreeDrawTool extends DrawingTool {
               appState, snapManager, InteractionType.DRAG_AND_DROP);
         
         // 订阅工具配置事件
-        eventBus.subscribe(ToolConfigEvent.class, event -> {
-            ToolConfigEvent configEvent = (ToolConfigEvent) event;
-            if (TOOL_ID.equals(configEvent.getToolId())) {
-                handleToolConfig(configEvent);
-            }
-        });
-        
-        initializeFreeDrawStrategy();
+        eventBus.subscribe(ToolConfigEvent.class, configEventListener);
     }
 
-
-
-    /**
-     * 初始化自由绘制专用策略
-     */
-    private void initializeFreeDrawStrategy() {
-        // 创建自定义的自由绘制策略来替换默认的拖放策略
-        FreeDrawInteractionStrategy customStrategy = new FreeDrawInteractionStrategy();
-        // 直接替换内部策略（hack方式，但为了保持架构一致性）
-        try {
-            java.lang.reflect.Field strategyField = DrawingTool.class.getDeclaredField("interactionStrategy");
-            strategyField.setAccessible(true);
-            strategyField.set(this, customStrategy);
-        } catch (Exception e) {
-            LOGGER.warn("无法替换交互策略，将使用默认行为: {}", e.getMessage());
+    @Override
+    public void dispose() {
+        if (eventBus != null) {
+            eventBus.unsubscribe(ToolConfigEvent.class, configEventListener);
         }
+        super.dispose();
     }
 
     // ====== 实现抽象方法 ======
@@ -257,10 +247,12 @@ public class FreeDrawTool extends DrawingTool {
         List<Vec2d> simplified = new ArrayList<>();
         simplified.add(input.getFirst()); // 添加第一个点
         
+        double zoom = getCamera() != null ? Math.max(0.1, getCamera().getZoom()) : 1.0;
+        double adjustedDistanceTolerance = simplifyTolerance / zoom;
         Vec2d prevPoint = input.getFirst();
         for (int i = 1; i < input.size() - 1; i++) {
             Vec2d currentPoint = input.get(i);
-            if (prevPoint.distance(currentPoint) >= simplifyTolerance) {
+            if (prevPoint.distance(currentPoint) >= adjustedDistanceTolerance) {
                 simplified.add(currentPoint);
                 prevPoint = currentPoint;
             }
@@ -343,11 +335,11 @@ public class FreeDrawTool extends DrawingTool {
         try {
             switch (key) {
                 case "smoothing" -> {
-                    smoothing = Float.parseFloat(value);
+                    smoothing = Math.max(0.0f, Math.min(1.0f, Float.parseFloat(value)));
                     LOGGER.debug("更新平滑度: {}", smoothing);
                 }
                 case "simplify" -> {
-                    simplifyTolerance = Float.parseFloat(value);
+                    simplifyTolerance = Math.max(0.0f, Float.parseFloat(value));
                     LOGGER.debug("更新简化阈值: {}", simplifyTolerance);
                 }
             }
@@ -375,7 +367,10 @@ public class FreeDrawTool extends DrawingTool {
 
         @Override
         public InteractionResult onMouseDown(Vec2d pos, int button, DrawingToolContext context) {
-            if (button != 0) { // 只响应左键
+            if (button != 0) {
+                if (button == 1 && isDrawing) {
+                    return InteractionResult.CANCEL;
+                }
                 return InteractionResult.IGNORED;
             }
             
@@ -408,16 +403,20 @@ public class FreeDrawTool extends DrawingTool {
         @Override
         public InteractionResult onMouseMove(Vec2d pos, DrawingToolContext context) {
             // 始终更新增强吸附状态，未开始绘制时也显示指示器
-            try { snapEnhancer.performEnhancedSnap(pos, context); } catch (Exception e) { ExceptionDebug.log("FreeDrawTool: update snap on mouse move", e); }
+            SnapEnhancer.SnapResult snap = null;
+            try { snap = snapEnhancer.performEnhancedSnap(pos, context); } catch (Exception e) { ExceptionDebug.log("FreeDrawTool: update snap on mouse move", e); }
             if (!isDrawing) {
                 return InteractionResult.CONTINUE; // 触发重绘以显示吸附指示器
             }
             
             try {
-                Vec2d snappedPoint = context.getSnapHandler().getSnappedWorldPoint(pos, context.getCamera());
+                Vec2d snappedPoint = snap != null && snap.point != null
+                        ? snap.point
+                        : context.getSnapHandler().getSnappedWorldPoint(pos, context.getCamera());
                 
-                // 避免重复添加相同位置的点（动态最小距离）
-                double minDistance = MIN_DISTANCE_BASE + smoothing * MIN_DISTANCE_FACTOR;
+                // 动态最小距离按当前相机缩放比例换算到世界坐标，避免放大时采样过疏
+                double zoom = context.getCamera() != null ? Math.max(0.1, context.getCamera().getZoom()) : 1.0;
+                double minDistance = (MIN_DISTANCE_BASE + smoothing * MIN_DISTANCE_FACTOR) / zoom;
                 if (lastPoint == null || lastPoint.distance(snappedPoint) > minDistance) {
                     currentPath.add(snappedPoint);
                     lastPoint = snappedPoint;
@@ -443,7 +442,8 @@ public class FreeDrawTool extends DrawingTool {
             try {
                 // 添加最后一个点
                 Vec2d snappedPoint = context.getSnapHandler().getSnappedWorldPoint(pos, context.getCamera());
-                double minDistance = MIN_DISTANCE_BASE + smoothing * MIN_DISTANCE_FACTOR;
+                double zoom = context.getCamera() != null ? Math.max(0.1, context.getCamera().getZoom()) : 1.0;
+                double minDistance = (MIN_DISTANCE_BASE + smoothing * MIN_DISTANCE_FACTOR) / zoom;
                 if (lastPoint == null || lastPoint.distance(snappedPoint) > minDistance) {
                     currentPath.add(snappedPoint);
                 }

@@ -68,28 +68,35 @@ public class CatenaryLineTool extends DrawingTool {
     private final double sagParameter = 1.0; // 固定为1
     private final int segments = DEFAULT_SEGMENTS; // 固定为默认分段数
 
+    private final com.plot.infrastructure.event.EventListener configEventListener = event -> {
+        if (event instanceof ToolConfigEvent configEvent) {
+            if (this.getId().equals(configEvent.getToolId())) {
+                updateConfig(configEvent.getOptionName(), String.valueOf(configEvent.getValue()));
+            }
+        }
+    };
+
     public CatenaryLineTool(IAppState appState, ISnapManager snapManager) {
         super("catenary", Icons.CATENARY_IDENTIFIER,
                 appState, snapManager, InteractionType.CLICK_AND_CLICK);
 
         // 订阅配置事件
         subscribeToConfigEvents();
-
-        // 设置自定义策略
-        this.interactionStrategy = createCatenaryStrategy();
     }
 
     /**
      * 订阅配置事件
      */
     private void subscribeToConfigEvents() {
-        eventBus.subscribe(ToolConfigEvent.class, event -> {
-            if (event instanceof ToolConfigEvent configEvent) {
-                if (this.getId().equals(configEvent.getToolId())) {
-                    updateConfig(configEvent.getOptionName(), String.valueOf(configEvent.getValue()));
-                }
-            }
-        });
+        eventBus.subscribe(ToolConfigEvent.class, configEventListener);
+    }
+
+    @Override
+    public void dispose() {
+        if (eventBus != null) {
+            eventBus.unsubscribe(ToolConfigEvent.class, configEventListener);
+        }
+        super.dispose();
     }
 
     @Override
@@ -247,7 +254,12 @@ public class CatenaryLineTool extends DrawingTool {
 
         @Override
         public InteractionResult onMouseDown(Vec2d pos, int button, DrawingToolContext context) {
-            if (button != 0) return InteractionResult.IGNORED; // 只处理左键
+            if (button != 0) {
+                if (button == 1 && isActive) {
+                    return InteractionResult.CANCEL;
+                }
+                return InteractionResult.IGNORED;
+            }
 
             try {
                 // 使用增强吸附，确保吸附指示器与类型信息完整
@@ -274,10 +286,14 @@ public class CatenaryLineTool extends DrawingTool {
                     return InteractionResult.IGNORED;
                 }
 
+                segmentInput.clear();
                 if (!isActive) {
                     startInteraction(snappedPoint, context);
                     return InteractionResult.CONTINUE;
                 } else if (controlPoints.size() == 1) {
+                    if (controlPoints.getFirst().distance(snappedPoint) < 1e-6) {
+                        return InteractionResult.CONTINUE;
+                    }
                     addSecondPoint(snappedPoint, context);
                     return InteractionResult.CONTINUE;
                 } else if (controlPoints.size() == 2) {
@@ -335,7 +351,11 @@ public class CatenaryLineTool extends DrawingTool {
                     return InteractionResult.CONTINUE;
                 }
 
-                updatePreview(context);
+                if (segmentInput.hasInput() && controlPoints.size() == 1) {
+                    applySegmentDistance(context);
+                } else {
+                    updatePreview(context);
+                }
                 return InteractionResult.CONTINUE;
             } catch (Exception e) {
                 LOGGER.error("CatenaryLineTool 鼠标移动处理失败: {}", e.getMessage(), e);
@@ -593,8 +613,11 @@ public class CatenaryLineTool extends DrawingTool {
         }
 
         public void onModeChanged() {
-            // 模式或参数改变时，如果正在交互，只需让 updatePreview 在下次鼠标移动时重新计算即可
-            LOGGER.debug("CatenaryLineTool 模式或参数已更改，预览将自动更新");
+            if (isActive && controlPoints.size() == 2 && currentMousePoint != null) {
+                updatePreview(CatenaryLineTool.this);
+                ToolPreviewRefresh.request();
+            }
+            LOGGER.debug("CatenaryLineTool 模式或参数已更改，预览已更新");
         }
 
         @Override

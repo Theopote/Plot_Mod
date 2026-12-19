@@ -111,6 +111,7 @@ public class EllipseTool extends DrawingTool implements com.plot.infrastructure.
     
     // ====== 工具状态 ======
     private EllipseMode currentMode = EllipseMode.THREE_POINTS_AXIS;
+    private int segments = PREVIEW_SEGMENTS;
     private boolean showFoci = true;
     private boolean showAxes = true;
     
@@ -135,21 +136,15 @@ public class EllipseTool extends DrawingTool implements com.plot.infrastructure.
         // 注册类型安全的配置事件监听
         eventBus.subscribe(ToolConfigEvent.class, this);
         
-        // 设置自定义交互策略
-        setupInteractionStrategy();
-        
         LOGGER.debug("EllipseTool 初始化完成，当前模式: {}", currentMode.getDisplayName());
     }
 
-    
-    // ====== 策略模式集成 ======
-    
-    /**
-     * 设置交互策略为自定义椭圆策略
-     */
-    private void setupInteractionStrategy() {
-        setInteractionStrategy(new EllipseInteractionStrategy());
-        LOGGER.debug("成功设置椭圆工具交互策略");
+    @Override
+    public void dispose() {
+        if (eventBus != null) {
+            eventBus.unsubscribe(ToolConfigEvent.class, this);
+        }
+        super.dispose();
     }
     
     // ====== 基类实现 ======
@@ -259,6 +254,13 @@ public class EllipseTool extends DrawingTool implements com.plot.infrastructure.
     }
 
     private void renderEllipseMeasureLabels(DrawContext context, Color axisColor) {
+        if (hasActiveNumericInput() && !controlPoints.isEmpty() && currentMousePoint != null) {
+            Vec2d anchor = getEllipseNumericAnchor();
+            DrawMeasureHelper.drawNumericInputOverlay(
+                context, DrawMeasureHelper.midpoint(anchor, currentMousePoint),
+                getActiveNumericInputText(), "");
+            return;
+        }
         if (previewEllipse != null) {
             Vec2d center = previewEllipse.getCenter();
             double radiusX = previewEllipse.getRadiusX();
@@ -466,8 +468,8 @@ public class EllipseTool extends DrawingTool implements com.plot.infrastructure.
             renderAxes(drawList, camera, center, majorRadius, minorRadius, ellipseRotation);
         }
 
-        // 显示焦点
-        if (showFoci && majorRadius > minorRadius) {
+        // 显示焦点（支持水平与垂直长轴）
+        if (showFoci && Math.abs(majorRadius - minorRadius) > 1e-6) {
             renderFoci(drawList, camera, center, majorRadius, minorRadius, ellipseRotation);
         }
 
@@ -545,12 +547,15 @@ public class EllipseTool extends DrawingTool implements com.plot.infrastructure.
      */
     private void renderFoci(ImDrawList drawList, CanvasCamera camera, Vec2d center, 
                           double majorRadius, double minorRadius, double rotation) {
-        // 计算焦距
-        double c = Math.sqrt(majorRadius * majorRadius - minorRadius * minorRadius);
+        // 计算焦距与焦点轴方向（支持 radiusY > radiusX 的竖椭圆）
+        double a = Math.max(majorRadius, minorRadius);
+        double b = Math.min(majorRadius, minorRadius);
+        double c = Math.sqrt(Math.max(0.0, a * a - b * b));
+        double fociAngle = majorRadius >= minorRadius ? rotation : rotation + Math.PI / 2.0;
         
         // 计算焦点位置
-        double focusX = c * Math.cos(rotation);
-        double focusY = c * Math.sin(rotation);
+        double focusX = c * Math.cos(fociAngle);
+        double focusY = c * Math.sin(fociAngle);
         
         // 创建焦点
         Vec2d focus1 = new Vec2d(center.x + focusX, center.y + focusY);
@@ -732,8 +737,8 @@ public class EllipseTool extends DrawingTool implements com.plot.infrastructure.
             case CONFIG_SEGMENTS:
                 try {
                     int newSegments = Integer.parseInt(value);
-                    int segments = Math.max(MIN_SEGMENTS, Math.min(MAX_SEGMENTS, newSegments));
-                    LOGGER.debug("椭圆段数更新为: {}", segments);
+                    this.segments = Math.max(MIN_SEGMENTS, Math.min(MAX_SEGMENTS, newSegments));
+                    LOGGER.debug("椭圆段数更新为: {}", this.segments);
                 } catch (NumberFormatException e) {
                     LOGGER.warn("无效的段数值: {}", value);
                 }
@@ -989,8 +994,6 @@ public class EllipseTool extends DrawingTool implements com.plot.infrastructure.
         public InteractionResult onMouseDown(Vec2d pos, int button, DrawingToolContext context) {
             if (button != 0) { // 非左键
                 if (button == 1) { // 右键取消
-                    resetDrawingState();
-                    context.resetDrawing("右键取消");
                     return InteractionResult.CANCEL;
                 }
                 return InteractionResult.IGNORED;
@@ -1004,30 +1007,19 @@ public class EllipseTool extends DrawingTool implements com.plot.infrastructure.
             }
             LOGGER.debug("EllipseTool.onMouseDown: 点击位置={}, 捕捉后={}, 类型={}", pos, worldPoint, snapResult.snapType);
             
+            segmentInput.clear();
+            pairInput.clear();
             // 根据当前模式处理点击
             controlPoints.add(worldPoint);
             currentMousePoint = worldPoint;
             currentStep++;
             
             // 检查是否完成绘制
-            boolean isComplete = false;
-            
-            switch (currentMode) {
-                case TWO_POINTS:
-                    if (currentStep >= 2) {
-                        isComplete = true;
-                    }
-                    break;
-                case THREE_POINTS_AXIS:
-                case THREE_POINTS_CENTER:
-                    if (currentStep >= 3) {
-                        isComplete = true;
-                    }
-                    break;
-            }
+            boolean isComplete = isEllipseDrawingComplete();
             
             if (isComplete) {
-                return InteractionResult.COMPLETE;
+                refreshEllipsePreviewForMode();
+                return previewEllipse != null ? InteractionResult.COMPLETE : InteractionResult.CANCEL;
             } else {
                 updateStatusMessageForCurrentMode();
                 return InteractionResult.CONTINUE;
@@ -1195,10 +1187,17 @@ public class EllipseTool extends DrawingTool implements com.plot.infrastructure.
         // 当 controlPoints.size() >= 2 时，才开始预览椭圆
         Vec2d p1 = controlPoints.get(0);
         Vec2d p2 = controlPoints.get(1);
+        Vec2d axisVec = p2.subtract(p1);
+        double axisLen = axisVec.length();
+        if (axisLen < 1e-6) {
+            previewEllipse = null;
+            return;
+        }
         Vec2d center = p1.add(p2).multiply(0.5);
-        double majorRadius = p1.distance(p2) / 2.0;
-        Vec2d toThirdPoint = currentMousePoint.subtract(center);
-        Vec2d axisDirection = p2.subtract(p1).normalize();
+        double majorRadius = axisLen / 2.0;
+        Vec2d thirdPoint = controlPoints.size() >= 3 ? controlPoints.get(2) : currentMousePoint;
+        Vec2d toThirdPoint = thirdPoint.subtract(center);
+        Vec2d axisDirection = axisVec.multiply(1.0 / axisLen);
         Vec2d perpDirection = new Vec2d(-axisDirection.y, axisDirection.x);
         double minorRadius = Math.abs(toThirdPoint.dot(perpDirection));
         double rotation = Math.atan2(axisDirection.y, axisDirection.x);
@@ -1225,15 +1224,26 @@ public class EllipseTool extends DrawingTool implements com.plot.infrastructure.
             secondPoint = currentMousePoint;
             minorRadius = center.distance(secondPoint); // 短半轴 = 长半轴
         } else { // controlPoints.size() >= 2
-            // 有中心点和主轴点：根据鼠标位置确定短轴
+            // 有中心点和主轴点：根据第三点/鼠标位置确定短轴
             secondPoint = controlPoints.get(1);
-            Vec2d toThirdPoint = currentMousePoint.subtract(center);
-            Vec2d axisDirection = secondPoint.subtract(center).normalize();
+            Vec2d axisVec = secondPoint.subtract(center);
+            double axisLen = axisVec.length();
+            if (axisLen < 1e-6) {
+                previewEllipse = null;
+                return;
+            }
+            Vec2d thirdPoint = controlPoints.size() >= 3 ? controlPoints.get(2) : currentMousePoint;
+            Vec2d toThirdPoint = thirdPoint.subtract(center);
+            Vec2d axisDirection = axisVec.multiply(1.0 / axisLen);
             Vec2d perpDirection = new Vec2d(-axisDirection.y, axisDirection.x);
             minorRadius = Math.abs(toThirdPoint.dot(perpDirection));
         }
         
         double majorRadius = center.distance(secondPoint);
+        if (majorRadius < 1e-6) {
+            previewEllipse = null;
+            return;
+        }
         double rotation = Math.atan2(secondPoint.y - center.y, secondPoint.x - center.x);
         previewEllipse = new EllipseShape(center, majorRadius, minorRadius, rotation);
         previewEllipse.setStyle(getStyleHandler().getPreviewStyle());

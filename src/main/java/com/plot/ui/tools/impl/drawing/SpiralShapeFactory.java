@@ -119,6 +119,7 @@ public class SpiralShapeFactory {
         try {
             SpiralShape spiral = new SpiralShape(center, startRadiusVal, turnsVal, pitchVal, SpiralType.LINEAR, configManager.isSharpEdged());
             spiral.setStartRadius(startRadiusVal);
+            configureSpiral(spiral);
             if (style != null) {
                 spiral.setStyle(style);
             }

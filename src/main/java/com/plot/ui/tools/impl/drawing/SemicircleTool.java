@@ -128,32 +128,32 @@ public class SemicircleTool extends DrawingTool {
 
     // ====== 初始化方法 ======
 
+    private final com.plot.infrastructure.event.EventListener configEventListener = event -> {
+        if (event instanceof ToolConfigEvent toolConfigEvent &&
+            getId().equals(toolConfigEvent.getToolId())) {
+            updateConfig(toolConfigEvent.getOptionName(), String.valueOf(toolConfigEvent.getValue()));
+        }
+    };
+
     /**
      * 初始化半圆工具
      */
     private void initializeSemicircleTool() {
-        // 使用反射设置自定义交互策略
-        try {
-            Field strategyField = DrawingTool.class.getDeclaredField("interactionStrategy");
-            strategyField.setAccessible(true);
-            strategyField.set(this, new SemicircleInteractionStrategy());
-            LOGGER.debug("SemicircleTool: 自定义交互策略设置成功");
-        } catch (Exception e) {
-            LOGGER.error("SemicircleTool: 无法设置自定义交互策略", e);
-        }
-
         // 订阅配置事件
-        eventBus.subscribe(ToolConfigEvent.class, event -> {
-            if (event instanceof ToolConfigEvent toolConfigEvent &&
-                getId().equals(toolConfigEvent.getToolId())) {
-                updateConfig(toolConfigEvent.getOptionName(), String.valueOf(toolConfigEvent.getValue()));
-            }
-        });
+        eventBus.subscribe(ToolConfigEvent.class, configEventListener);
 
         // 更新状态消息
         updateStatusMessageForCurrentMode();
 
         LOGGER.debug("SemicircleTool 初始化完成，模式: {}, 分段数: {}", currentMode, segments);
+    }
+
+    @Override
+    public void dispose() {
+        if (eventBus != null) {
+            eventBus.unsubscribe(ToolConfigEvent.class, configEventListener);
+        }
+        super.dispose();
     }
 
     // ====== 状态管理方法 ======
@@ -292,15 +292,9 @@ public class SemicircleTool extends DrawingTool {
     }
 
     private @NotNull ArcShape getArcShape(Vec2d startPoint, double midAngle, double radius) {
+        // ArcShape 始终按角度递增绘制 [startAngle, endAngle]，两点模式半圆应始终包含 midAngle（鼠标指向侧）
         double startAngle = midAngle - Math.PI / 2;
         double endAngle = midAngle + Math.PI / 2;
-
-        // 如果是逆时针，交换角度
-        if (!clockwise) {
-            double temp = startAngle;
-            startAngle = endAngle;
-            endAngle = temp;
-        }
 
         ArcShape semicircle = new ArcShape(startPoint, radius, startAngle, endAngle);
 
@@ -660,7 +654,7 @@ public class SemicircleTool extends DrawingTool {
                         context, DrawMeasureHelper.midpoint(center, currentMousePoint),
                         segmentInput.getText(), "");
                 } else {
-                    DrawMeasureHelper.drawRadiusLabel(context, center, currentMousePoint);
+                    DrawMeasureHelper.drawRadiusLabel(context, center, p1);
                 }
 
                 // 绘制预览半圆
@@ -948,8 +942,6 @@ public class SemicircleTool extends DrawingTool {
         public InteractionResult onMouseDown(Vec2d pos, int button, DrawingToolContext context) {
             if (button != 0) { // 非左键
                 if (button == 1) { // 右键取消
-                    resetDrawingState();
-                    context.resetDrawing("右键取消");
                     return InteractionResult.CANCEL;
                 }
                 return InteractionResult.IGNORED;
@@ -962,28 +954,17 @@ public class SemicircleTool extends DrawingTool {
             }
             LOGGER.debug("SemicircleTool.onMouseDown: 点击位置={}, 转换后={}", pos, worldPoint);
 
+            segmentInput.clear();
             // 根据当前模式处理点击
             controlPoints.add(worldPoint);
             currentMousePoint = worldPoint;
             currentStep++;
 
             // 检查是否完成绘制
-            boolean isComplete = false;
-
-            switch (currentMode) {
-                case TWO_POINTS:
-                    if (currentStep >= 2) {
-                        isComplete = true;
-                    }
-                    break;
-                case THREE_POINTS:
-                    if (currentStep >= 3) {
-                        isComplete = true;
-                    }
-                    break;
-            }
+            boolean isComplete = isSemicircleDrawingComplete();
 
             if (isComplete) {
+                updatePreview();
                 return InteractionResult.COMPLETE;
             } else {
                 updateStatusMessageForCurrentMode();
@@ -1059,96 +1040,85 @@ public class SemicircleTool extends DrawingTool {
 
         @Override
         public com.plot.core.model.Shape getFinalShape() {
-            if (previewSemicircle != null && !previewSemicircle.getPoints().isEmpty()) {
-                // 从半圆点计算圆弧参数
+            // 根据模式和控制点直接计算圆弧参数，不强依赖 previewSemicircle
+            Vec2d center;
+            double radius;
+            double startAngle;
+            double endAngle;
+
+            if (currentMode == SemicircleMode.TWO_POINTS && controlPoints.size() >= 2) {
+                // 两点模式：第一个点是圆心，第二个点是半径点
+                center = controlPoints.get(0);
+                Vec2d radiusPoint = controlPoints.get(1);
+                radius = center.distance(radiusPoint);
+                if (radius < 1e-6) {
+                    LOGGER.warn("SemicircleTool: 半径过小，取消创建半圆");
+                    return null;
+                }
+                double midAngle = Math.atan2(radiusPoint.y - center.y, radiusPoint.x - center.x);
+
+                // ArcShape 始终按角度递增绘制，保持半圆位于 midAngle（鼠标指向）一侧，与预览一致
+                startAngle = midAngle - Math.PI / 2;
+                endAngle = midAngle + Math.PI / 2;
+            } else if (currentMode == SemicircleMode.THREE_POINTS && controlPoints.size() >= 3) {
+                // 三点模式：前两个点确定半圆的两个端点（直径），第三个点确定半圆方向
+                Vec2d p1 = controlPoints.get(0);
+                Vec2d p2 = controlPoints.get(1);
+                Vec2d directionPoint = controlPoints.get(2);
+
+                center = new Vec2d((p1.x + p2.x) / 2.0, (p1.y + p2.y) / 2.0);
+                radius = center.distance(p1);
+                if (radius < 1e-6) {
+                    LOGGER.warn("SemicircleTool: 直径为零，取消创建半圆");
+                    return null;
+                }
+
+                double angle1 = Math.atan2(p1.y - center.y, p1.x - center.x);
+                double angle2 = Math.atan2(p2.y - center.y, p2.x - center.x);
+                double crossProduct = getCrossProduct(p1, p2, directionPoint);
+
+                if (crossProduct > 0) {
+                    startAngle = angle2;
+                    endAngle = angle1;
+                } else {
+                    startAngle = angle1;
+                    endAngle = angle2;
+                }
+
+                if (endAngle < startAngle) {
+                    endAngle += 2 * Math.PI;
+                }
+            } else if (previewSemicircle != null && !previewSemicircle.getPoints().isEmpty()) {
                 List<Vec2d> points = previewSemicircle.getPoints();
                 Vec2d firstPoint = points.getFirst();
                 Vec2d lastPoint = points.getLast();
-
-                // 根据模式计算圆弧参数
-                Vec2d center;
-                double radius;
-                double startAngle;
-                double endAngle;
-
-                if (currentMode == SemicircleMode.TWO_POINTS && controlPoints.size() >= 2) {
-                    // 两点模式：第一个点是圆心，第二个点是半径点
-                    center = controlPoints.get(0);
-                    Vec2d radiusPoint = controlPoints.get(1);
-                    radius = center.distance(radiusPoint);
-                    double midAngle = Math.atan2(radiusPoint.y - center.y, radiusPoint.x - center.x);
-
-                    // 计算半圆的起始角度和结束角度（中点角度 ± 90度）
-                    startAngle = midAngle - Math.PI / 2;
-                    endAngle = midAngle + Math.PI / 2;
-
-                    // 如果是逆时针，交换角度
-                    if (!clockwise) {
-                        double temp = startAngle;
-                        startAngle = endAngle;
-                        endAngle = temp;
-                    }
-                } else if (currentMode == SemicircleMode.THREE_POINTS && controlPoints.size() >= 3) {
-                    // 三点模式：前两个点确定半圆的两个端点（直径），第三个点确定半圆方向
-                    Vec2d p1 = controlPoints.get(0);
-                    Vec2d p2 = controlPoints.get(1);
-                    Vec2d directionPoint = controlPoints.get(2);
-
-                    // 计算直径的中点作为圆心
-                    center = new Vec2d((p1.x + p2.x) / 2.0, (p1.y + p2.y) / 2.0);
-                    radius = center.distance(p1);
-
-                    // 计算 p1 和 p2 的角度
-                    double angle1 = Math.atan2(p1.y - center.y, p1.x - center.x);
-                    double angle2 = Math.atan2(p2.y - center.y, p2.x - center.x);
-
-                    // 使用叉乘判断第三个点相对于直径的位置
-                    double crossProduct = getCrossProduct(p1, p2, directionPoint);
-
-                    // 根据方向确定起始和结束角度
-                    // 鼠标在哪一侧，半圆就应该出现在哪一侧
-                    if (crossProduct > 0) {
-                        // directionPoint 在直径的左侧，半圆应该出现在左侧
-                        // 从 p1 到 p2 的顺时针弧（通过交换角度实现）
-                        startAngle = angle2;
-                        endAngle = angle1;
-                    } else {
-                        // directionPoint 在直径的右侧，半圆应该出现在右侧
-                        // 从 p1 到 p2 的逆时针弧
-                        startAngle = angle1;
-                        endAngle = angle2;
-                    }
-                    
-                    // 确保 endAngle > startAngle 以便绘制
-                    if (endAngle < startAngle) {
-                        endAngle += 2 * Math.PI;
-                    }
-                } else {
-                    // 回退到从点计算（用于预览）
-                    center = new Vec2d(
-                        (firstPoint.x + lastPoint.x) / 2.0,
-                        (firstPoint.y + lastPoint.y) / 2.0
-                    );
-                    radius = center.distance(firstPoint);
-                    startAngle = Math.atan2(firstPoint.y - center.y, firstPoint.x - center.x);
-                    endAngle = startAngle + Math.PI;
+                center = new Vec2d(
+                    (firstPoint.x + lastPoint.x) / 2.0,
+                    (firstPoint.y + lastPoint.y) / 2.0
+                );
+                radius = center.distance(firstPoint);
+                if (radius < 1e-6) {
+                    return null;
                 }
-
-                ArcShape semicircle = new ArcShape(center, radius, startAngle, endAngle);
-
-                ShapeStyle style = getStyleHandler().getFinalStyle();
-                if (style != null) {
-                    semicircle.setStyle(style);
-                }
-
-                LOGGER.debug("SemicircleTool 创建半圆: 模式={}, 中心=({:.2f}, {:.2f}), 半径={:.2f}, 角度={:.2f}-{:.2f}",
-                            currentMode.getDisplayName(), center.x, center.y, radius,
-                            Math.toDegrees(startAngle), Math.toDegrees(endAngle));
-                return semicircle;
+                startAngle = Math.atan2(firstPoint.y - center.y, firstPoint.x - center.x);
+                endAngle = startAngle + Math.PI;
+            } else {
+                return null;
             }
 
-            return null;
-    }
+            ArcShape semicircle = new ArcShape(center, radius, startAngle, endAngle);
+            semicircle.setSegments(segments);
+
+            ShapeStyle style = getStyleHandler().getFinalStyle();
+            if (style != null) {
+                semicircle.setStyle(style);
+            }
+
+            LOGGER.debug("SemicircleTool 创建半圆: 模式={}, 中心=({:.2f}, {:.2f}), 半径={:.2f}, 角度={:.2f}-{:.2f}",
+                        currentMode.getDisplayName(), center.x, center.y, radius,
+                        Math.toDegrees(startAngle), Math.toDegrees(endAngle));
+            return semicircle;
+        }
 
         @Override
         public void reset() {

@@ -87,8 +87,6 @@ public class RectangleTool extends DrawingTool {
     // 当前配置
     private RectangleMode currentMode = RectangleMode.TWO_POINTS;
     private boolean forceSquare = false;
-    private static final int SHIFT_KEY = 16;
-    private volatile boolean shiftPressed = false;
 
     // 绘制状态
     private List<Vec2d> controlPoints = new ArrayList<>();
@@ -100,6 +98,8 @@ public class RectangleTool extends DrawingTool {
     private final SegmentNumericInputHandler segmentInput = new SegmentNumericInputHandler();
     private final PairNumericInputHandler pairInput = new PairNumericInputHandler();
 
+    private final com.plot.infrastructure.event.EventListener configEventListener = this::handleConfigEvent;
+
     /**
      * 推荐构造函数（依赖注入）
      */
@@ -108,10 +108,18 @@ public class RectangleTool extends DrawingTool {
                 appState, snapManager, InteractionType.CLICK_AND_CLICK);
 
         // 监听配置事件
-        eventBus.subscribe(ToolConfigEvent.class, this::handleConfigEvent);
+        eventBus.subscribe(ToolConfigEvent.class, configEventListener);
 
         initializeRectangleTool();
         LOGGER.debug("矩形工具已初始化，当前模式: {}", currentMode.getDisplayName());
+    }
+
+    @Override
+    public void dispose() {
+        if (eventBus != null) {
+            eventBus.unsubscribe(ToolConfigEvent.class, configEventListener);
+        }
+        super.dispose();
     }
 
 
@@ -124,7 +132,7 @@ public class RectangleTool extends DrawingTool {
     }
 
     private boolean isSquareConstraintActive() {
-        return forceSquare || shiftPressed;
+        return forceSquare || isShiftDown;
     }
 
     // ====== 配置事件处理 ======
@@ -170,22 +178,22 @@ public class RectangleTool extends DrawingTool {
 
     @Override
     public boolean onKeyDown(int keyCode) {
-        if (keyCode == SHIFT_KEY) {
-            shiftPressed = true;
+        boolean handled = super.onKeyDown(keyCode);
+        if (keyCode == 16 || keyCode == 340 || keyCode == 344) {
             updatePreview();
             return true;
         }
-        return super.onKeyDown(keyCode);
+        return handled;
     }
 
     @Override
     public boolean onKeyUp(int keyCode) {
-        if (keyCode == SHIFT_KEY) {
-            shiftPressed = false;
+        boolean handled = super.onKeyUp(keyCode);
+        if (keyCode == 16 || keyCode == 340 || keyCode == 344) {
             updatePreview();
             return true;
         }
-        return super.onKeyUp(keyCode);
+        return handled;
     }
 
     private void updateStatusMessage() {
@@ -528,34 +536,36 @@ public class RectangleTool extends DrawingTool {
 
     @Override
     public void renderPreview(ImDrawList drawList, CanvasCamera camera) {
-        if (previewRectangle == null || camera == null) return;
+        if (camera == null) return;
         var theme = ThemeManager.getInstance().getCurrentTheme();
 
-        // 获取矩形顶点并转换为屏幕坐标
-        Vec2d[] vertices = getRectangleVertices();
-        if (vertices.length >= 4) {
-            Vec2d[] screenVertices = new Vec2d[4];
-            for (int i = 0; i < 4; i++) {
-                screenVertices[i] = camera.worldToScreen(vertices[i]);
-            }
+        if (previewShape != null) {
+            // 获取矩形顶点并转换为屏幕坐标
+            Vec2d[] vertices = getRectangleVertices();
+            if (vertices.length >= 4) {
+                Vec2d[] screenVertices = new Vec2d[4];
+                for (int i = 0; i < 4; i++) {
+                    screenVertices[i] = camera.worldToScreen(vertices[i]);
+                }
 
-            // 绘制矩形轮廓
+                // 绘制矩形轮廓
                 int color = withAlpha(theme.accent, 0xAA);
-            drawList.addQuad(
-                    (float) screenVertices[0].x, (float) screenVertices[0].y,
-                    (float) screenVertices[1].x, (float) screenVertices[1].y,
-                    (float) screenVertices[2].x, (float) screenVertices[2].y,
-                    (float) screenVertices[3].x, (float) screenVertices[3].y,
-                    color, 2.0f
-            );
-
-            // 绘制控制点
-            for (Vec2d point : controlPoints) {
-                Vec2d screenPoint = camera.worldToScreen(point);
-                drawList.addCircleFilled(
-                        (float) screenPoint.x, (float) screenPoint.y, 4.0f,
-                    withAlpha(theme.errorText, 0xCC)
+                drawList.addQuad(
+                        (float) screenVertices[0].x, (float) screenVertices[0].y,
+                        (float) screenVertices[1].x, (float) screenVertices[1].y,
+                        (float) screenVertices[2].x, (float) screenVertices[2].y,
+                        (float) screenVertices[3].x, (float) screenVertices[3].y,
+                        color, 2.0f
                 );
+
+                // 绘制控制点
+                for (Vec2d point : controlPoints) {
+                    Vec2d screenPoint = camera.worldToScreen(point);
+                    drawList.addCircleFilled(
+                            (float) screenPoint.x, (float) screenPoint.y, 4.0f,
+                            withAlpha(theme.errorText, 0xCC)
+                    );
+                }
             }
         }
 
@@ -677,24 +687,17 @@ public class RectangleTool extends DrawingTool {
     private Vec2d[] calculateRoundedRectangleBounds() {
         if (controlPoints.size() < 2 || currentMousePoint == null) return null;
 
-        // 前两点确定矩形大小
+        // 前两点确定矩形大小（与 TWO_POINTS 一致，以 p1 为固定锚点应用正方形约束）
         Vec2d p1 = controlPoints.get(0);
-        Vec2d p2 = controlPoints.get(1);
+        Vec2d p2 = applySquareAnchor(p1, controlPoints.get(1));
 
         double x1 = Math.min(p1.x, p2.x);
         double y1 = Math.min(p1.y, p2.y);
         double x2 = Math.max(p1.x, p2.x);
         double y2 = Math.max(p1.y, p2.y);
 
-        // 应用正方形约束（支持Shift临时启用）
-        if (isSquareConstraintActive()) {
-            double size = Math.max(x2 - x1, y2 - y1);
-            x2 = x1 + size;
-            y2 = y1 + size;
-        }
-
         // 第三点决定圆角大小
-        double radius = calculateCornerRadiusFromThirdPoint(p1, p2, currentMousePoint);
+        double radius = calculateCornerRadiusFromThirdPoint(new Vec2d(x1, y1), new Vec2d(x2, y2), currentMousePoint);
 
         return new Vec2d[]{
                 new Vec2d(x1, y1),  // 左下角
@@ -703,43 +706,49 @@ public class RectangleTool extends DrawingTool {
         };
     }
 
+    private Vec2d applySquareAnchor(Vec2d anchor, Vec2d corner) {
+        if (!isSquareConstraintActive() || anchor == null || corner == null) {
+            return corner;
+        }
+        double dx = corner.x - anchor.x;
+        double dy = corner.y - anchor.y;
+        double size = Math.min(Math.abs(dx), Math.abs(dy));
+        double sx = dx >= 0 ? 1.0 : -1.0;
+        double sy = dy >= 0 ? 1.0 : -1.0;
+        return new Vec2d(anchor.x + sx * size, anchor.y + sy * size);
+    }
+
     private double calculateCornerRadiusFromThirdPoint(Vec2d p1, Vec2d p2, Vec2d thirdPoint) {
         // 计算矩形的宽度和高度
         double width = Math.abs(p2.x - p1.x);
         double height = Math.abs(p2.y - p1.y);
+        double maxHalfSide = Math.max(width, height) / 2.0;
+        if (maxHalfSide < 1e-9) {
+            return 0.0;
+        }
 
         // 计算第三点到矩形中心的距离
         Vec2d center = new Vec2d((p1.x + p2.x) / 2, (p1.y + p2.y) / 2);
         double distance = thirdPoint.distance(center);
 
         // 根据距离计算圆角半径
-        // 距离越大，圆角半径越大
-        double maxRadius = Math.min(width, height) / 2; // 最大圆角半径为短边的一半
-        double minRadius = 0; // 最小圆角半径
+        double maxRadius = Math.min(width, height) / 2.0;
+        double normalizedDistance = Math.min(distance / maxHalfSide, 1.0);
+        double radius = normalizedDistance * maxRadius;
 
-        // 将距离映射到圆角半径范围
-        double normalizedDistance = Math.min(distance / (Math.max(width, height) / 2), 1.0);
-        double radius = minRadius + normalizedDistance * maxRadius;
-
-        return Math.max(0, radius);
+        return Math.max(0.0, radius);
     }
 
     private Vec2d[] calculateTwoPointBounds() {
         if (controlPoints.isEmpty()) return null;
 
         Vec2d p1 = controlPoints.getFirst();
-        Vec2d p2 = currentMousePoint;
+        Vec2d p2 = applySquareAnchor(p1, currentMousePoint);
 
         double x1 = Math.min(p1.x, p2.x);
         double y1 = Math.min(p1.y, p2.y);
         double x2 = Math.max(p1.x, p2.x);
         double y2 = Math.max(p1.y, p2.y);
-
-        if (isSquareConstraintActive()) {
-            double size = Math.min(x2 - x1, y2 - y1);
-            x2 = x1 + size;
-            y2 = y1 + size;
-        }
 
         return new Vec2d[]{new Vec2d(x1, y1), new Vec2d(x2, y2)};
     }
@@ -790,7 +799,7 @@ public class RectangleTool extends DrawingTool {
         double dx = Math.abs(corner.x - center.x);
         double dy = Math.abs(corner.y - center.y);
 
-        if (forceSquare) {
+        if (isSquareConstraintActive()) {
             double size = Math.max(dx, dy);
             dx = size;
             dy = size;
@@ -803,7 +812,11 @@ public class RectangleTool extends DrawingTool {
     }
 
     private Vec2d[] getRectangleVertices() {
-        if (previewRectangle == null) return new Vec2d[0];
+        if (previewShape == null) return new Vec2d[0];
+        if (currentMode == RectangleMode.THREE_POINTS) {
+            Vec2d[] verts = calculateThreePointVertices();
+            return verts != null ? verts : new Vec2d[0];
+        }
 
         Vec2d[] bounds = calculateRectangleBounds();
         if (bounds == null || bounds.length < 2) return new Vec2d[0];
@@ -870,11 +883,18 @@ public class RectangleTool extends DrawingTool {
 
         @Override
         public InteractionResult onMouseDown(Vec2d pos, int button, DrawingToolContext context) {
-            if (button != MOUSE_LEFT) return InteractionResult.IGNORED;
+            if (button != MOUSE_LEFT) {
+                if (button == MOUSE_RIGHT) {
+                    return InteractionResult.CANCEL;
+                }
+                return InteractionResult.IGNORED;
+            }
 
             // 使用增强的捕捉检测
             SnapEnhancer.SnapResult snapResult = snapEnhancer.performEnhancedSnap(pos, context);
             Vec2d snappedPoint = snapResult.point;
+            segmentInput.clear();
+            pairInput.clear();
             controlPoints.add(snappedPoint);
             currentMousePoint = snappedPoint;
 
@@ -885,15 +905,13 @@ public class RectangleTool extends DrawingTool {
                 context.setToolState(ToolState.DRAWING); // 关键：进入绘制状态
             }
 
-            int requiredPoints = switch (currentMode) {
-                case TWO_POINTS, CENTER_POINT -> 2;
-                case THREE_POINTS, ROUNDED -> 3;
-            };
+            int requiredPoints = requiredPointsForMode();
 
             if (controlPoints.size() >= requiredPoints) {
+                // 完成前先用当前控制点刷新预览，确保即使未触发 onMouseMove 也能生成正确的最终图形
+                updatePreview();
                 // 创建最终图形
                 if (currentMode == RectangleMode.ROUNDED) {
-                    // 圆角模式：创建带圆角的矩形
                     Vec2d[] bounds = calculateRoundedRectangleBounds();
                     if (bounds != null) {
                         Vec2d corner = bounds[0];
@@ -902,16 +920,16 @@ public class RectangleTool extends DrawingTool {
                         double radius = bounds[2].x;
 
                         this.finalShape = new RectangleShape(corner, width, height, radius);
+                        forceApplyNoFillStyle(this.finalShape, false);
                         LOGGER.debug("RectangleInteractionStrategy: 创建圆角矩形 - 圆角半径: {}", radius);
                     }
                 } else if (previewShape != null) {
-                    // 其他模式：使用预览图形
                     this.finalShape = previewShape;
                 }
 
                 LOGGER.debug("RectangleInteractionStrategy: 完成绘制 - 模式: {}, 控制点数: {}",
                         currentMode.getDisplayName(), controlPoints.size());
-                return InteractionResult.COMPLETE;
+                return this.finalShape != null ? InteractionResult.COMPLETE : InteractionResult.CANCEL;
             } else {
                 updateStatusMessage();
                 return InteractionResult.CONTINUE;

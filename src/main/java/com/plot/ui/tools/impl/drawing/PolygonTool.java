@@ -179,37 +179,23 @@ public class PolygonTool extends DrawingTool {
     
     // ====== 构造函数 ======
     
+    private final com.plot.infrastructure.event.EventListener configEventListener = this::onToolConfigEvent;
+
     public PolygonTool(IAppState appState, ISnapManager snapManager) {
         super("polygon", Icons.POLYGON_IDENTIFIER, appState, snapManager, InteractionType.CLICK_AND_CLICK);
         
         // 注册配置事件监听
-        eventBus.subscribe(ToolConfigEvent.class, this::onToolConfigEvent);
-        
-        // 使用反射设置正确的交互类型
-        setInteractionTypeUsingReflection();
+        eventBus.subscribe(ToolConfigEvent.class, configEventListener);
         
         LOGGER.debug("PolygonTool 初始化完成，当前模式: {}，边数: {}", currentMode.getDisplayName(), sides);
     }
 
-    
-    // ====== 策略模式集成 ======
-    
-    /**
-     * 通过反射设置交互类型为 CLICK_AND_CLICK
-     * 这确保了多边形工具使用自定义策略而不是默认的拖放策略
-     * <p>
-     * 注意：由于基类 DrawingTool 的 interactionStrategy 字段是 final 且无法通过构造函数注入，
-     * 因此采用反射进行设置。如果基类提供 setInteractionStrategy 方法，应优先使用该方法。
-     */
-    private void setInteractionTypeUsingReflection() {
-        try {
-            Field strategyField = DrawingTool.class.getDeclaredField("interactionStrategy");
-            strategyField.setAccessible(true);
-            strategyField.set(this, new PolygonInteractionStrategy());
-            LOGGER.debug("成功设置多边形工具交互策略");
-        } catch (Exception e) {
-            LOGGER.error("设置交互策略失败: {}", e.getMessage(), e);
+    @Override
+    public void dispose() {
+        if (eventBus != null) {
+            eventBus.unsubscribe(ToolConfigEvent.class, configEventListener);
         }
+        super.dispose();
     }
     
     // ====== 基类实现 ======
@@ -234,8 +220,7 @@ public class PolygonTool extends DrawingTool {
 
     @Override
     protected IInteractionStrategy createStrategy(InteractionType type) {
-        // 标准多边形工具采用多步策略
-        return MultiStepInteractionStrategy.forPolygonTool();
+        return new PolygonInteractionStrategy();
     }
 
     @Override
@@ -425,21 +410,26 @@ public class PolygonTool extends DrawingTool {
             context.drawCircleFilled(previewGeometry.center, CENTER_POINT_SIZE, CENTER_COLOR);
         }
         
-        // 绘制辅助线
+        // 绘制辅助线（不逐条绘制重复标签，统一在下方显示单个半径标签/数值输入框）
         if (previewGeometry.guideLines != null) {
             for (Line line : previewGeometry.guideLines) {
                 context.drawLine(line.start, line.end, GUIDE_LINE_COLOR);
-                DrawMeasureHelper.drawSegmentLabel(context, line.start, line.end);
             }
         }
         
-        // 绘制外接圆
+        // 绘制外接圆及半径测量/数值输入浮层
         if (previewGeometry.center != null && previewGeometry.radius > 0) {
             context.drawCircle(previewGeometry.center, previewGeometry.radius, GUIDE_LINE_COLOR);
-            Vec2d radiusPoint = new Vec2d(
-                    previewGeometry.center.x + previewGeometry.radius,
-                    previewGeometry.center.y);
-            DrawMeasureHelper.drawRadiusLabel(context, previewGeometry.center, radiusPoint);
+            if (segmentInput.hasInput() && currentMousePoint != null) {
+                DrawMeasureHelper.drawNumericInputOverlay(
+                    context, DrawMeasureHelper.midpoint(previewGeometry.center, currentMousePoint),
+                    segmentInput.getText(), "");
+            } else {
+                Vec2d radiusPoint = new Vec2d(
+                        previewGeometry.center.x + previewGeometry.radius,
+                        previewGeometry.center.y);
+                DrawMeasureHelper.drawRadiusLabel(context, previewGeometry.center, radiusPoint);
+            }
         }
     }
     
@@ -710,8 +700,6 @@ public class PolygonTool extends DrawingTool {
         public InteractionResult onMouseDown(Vec2d pos, int button, DrawingToolContext context) {
             if (button != 0) { // 非左键
                 if (button == 1) { // 右键取消
-                    resetDrawingState();
-                    context.resetDrawing("右键取消");
                     return InteractionResult.CANCEL;
                 }
                 return InteractionResult.IGNORED;
@@ -725,13 +713,15 @@ public class PolygonTool extends DrawingTool {
             }
             LOGGER.debug("PolygonTool.onMouseDown: 点击位置={}, 转换后={}", pos, worldPoint);
             
+            segmentInput.clear();
             controlPoints.add(worldPoint);
             currentMousePoint = worldPoint;
             currentStep++;
             
             // 所有模式都是两步完成
             if (currentStep >= 2) {
-                return InteractionResult.COMPLETE;
+                updatePreviewGeometry();
+                return previewGeometry.polygon != null ? InteractionResult.COMPLETE : InteractionResult.CANCEL;
             } else {
                 updateStatusMessageForCurrentMode();
                 return InteractionResult.CONTINUE;

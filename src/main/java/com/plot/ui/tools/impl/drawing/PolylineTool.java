@@ -103,6 +103,8 @@ public class PolylineTool extends DrawingTool implements PolylineDrawingSession.
 
     // ====== 构造函数 ======
 
+    private final com.plot.infrastructure.event.EventListener configEventListener = this::onToolConfigEvent;
+
     /**
      * 构造函数（推荐方式 - 依赖注入）
      * @param appState 应用状态管理器
@@ -124,12 +126,20 @@ public class PolylineTool extends DrawingTool implements PolylineDrawingSession.
         this.currentModeHandler = modeHandlers.get(Constants.Modes.POLYLINE);
         
         // 注册配置事件监听
-        eventBus.subscribe(ToolConfigEvent.class, this::onToolConfigEvent);
+        eventBus.subscribe(ToolConfigEvent.class, configEventListener);
         
         // 修复：在模式处理器初始化后重新创建策略
         this.interactionStrategy = new PolylineInteractionStrategy();
         
         LOGGER.debug("PolylineTool 初始化完成，当前模式: {}", drawMode);
+    }
+
+    @Override
+    public void dispose() {
+        if (eventBus != null) {
+            eventBus.unsubscribe(ToolConfigEvent.class, configEventListener);
+        }
+        super.dispose();
     }
 
 
@@ -685,7 +695,11 @@ public class PolylineTool extends DrawingTool implements PolylineDrawingSession.
         @Override
         public void drawCircle(Vec2d center, double radius, Color color, boolean filled) {
             if (context != null) {
-            context.drawCircle(center, radius, color);
+                if (filled) {
+                    context.drawCircleFilled(center, (float) radius, color);
+                } else {
+                    context.drawCircle(center, radius, color);
+                }
             }
         }
         
@@ -747,7 +761,6 @@ public class PolylineTool extends DrawingTool implements PolylineDrawingSession.
                     (float)screenP2.x, (float)screenP2.y,
                     imColor, thickness
             );
-                snapEnhancer.renderSnapIndicator(drawList, camera);
             }
         }
         
@@ -769,7 +782,6 @@ public class PolylineTool extends DrawingTool implements PolylineDrawingSession.
                             (float)radius, imColor
                 );
                 }
-                snapEnhancer.renderSnapIndicator(drawList, camera);
             }
         }
         
@@ -812,6 +824,7 @@ public class PolylineTool extends DrawingTool implements PolylineDrawingSession.
 
     @Override
     public boolean onKeyDown(int key) {
+        updateModifierKeys(key, true);
         if (currentModeHandler != null) {
             IInteractionStrategy.InteractionResult result =
                 currentModeHandler.onKeyDown(key, drawingToolContextAdapter);
@@ -819,7 +832,7 @@ public class PolylineTool extends DrawingTool implements PolylineDrawingSession.
                 return true;
             }
         }
-        if (key == Constants.Keys.ESC) {
+        if (com.plot.ui.tools.helper.NumericInputKeys.isEscape(key)) {
             resetDrawingState();
             return true;
         }

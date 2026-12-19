@@ -70,10 +70,9 @@ public class PenDrawModeHandler extends AbstractModeHandler {
                     LOGGER.debug("钢笔模式右键完成绘制，当前节点数：{}，闭合={}", pathNodes.size(), closeOnCommit);
                     return IInteractionStrategy.InteractionResult.COMPLETE;
                 } else {
-                    // 节点数不足，取消绘制
+                    // 节点数不足，取消绘制并重置当前模式状态
                     LOGGER.debug("钢笔模式右键取消绘制，节点数不足");
                     reset();
-                    context.resetDrawing(PenConstants.ERROR_INSUFFICIENT_POINTS);
                     return IInteractionStrategy.InteractionResult.CANCEL;
                 }
             }
@@ -128,6 +127,7 @@ public class PenDrawModeHandler extends AbstractModeHandler {
                                 pathNodes.getLast().getAnchor(), worldPoint);
                     }
                 }
+                segmentInput.clear();
                 PathNode newNode = new PathNode(worldPoint);
                 pathNodes.add(newNode);
                 currentNode = newNode;
@@ -218,8 +218,9 @@ public class PenDrawModeHandler extends AbstractModeHandler {
                 context.updateStatusMessage(PenConstants.MSG_DRAG_FOR_CURVE);
                 return IInteractionStrategy.InteractionResult.CONTINUE;
             }
+            return IInteractionStrategy.InteractionResult.CONTINUE;
         }
-        return IInteractionStrategy.InteractionResult.CONTINUE;
+        return IInteractionStrategy.InteractionResult.IGNORED;
     }
     
     /**
