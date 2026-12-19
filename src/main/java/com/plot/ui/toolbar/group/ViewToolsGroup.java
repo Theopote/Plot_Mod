@@ -27,12 +27,12 @@ public class ViewToolsGroup extends AbstractToolbarGroup {
         pushButtonStyles();
         
         try {
-            // 相机切换按钮
+            // 相机切换按钮（传 null 避免与下方动态 Tooltip 双重叠加）
             boolean isOrtho = CameraManager.getInstance().isOrthographic();
             if (ToolbarUIUtils.renderToolbarButton(
                     ControlPanelIcons.getIdentifier(
                         isOrtho ? ControlPanelIcons.CAMERA_ORTHO : ControlPanelIcons.CAMERA),
-                    PlotI18n.tr("toolbar.plot.camera_toggle"))) {
+                    null)) {
                 CameraManager.getInstance().toggleCamera();
             }
             
@@ -54,10 +54,12 @@ public class ViewToolsGroup extends AbstractToolbarGroup {
             if (ToolbarUIUtils.renderToolbarButton(
                     ControlPanelIcons.getIdentifier(
                         isLocked ? ControlPanelIcons.LOCK_CLOSED : ControlPanelIcons.LOCK_OPEN),
-                    PlotI18n.tr("toolbar.plot.lock_view"), false, isLocked)) {
+                    null, false, isLocked)) {
                 boolean newLockState = !isLocked;
                 CameraManager.getInstance().getOrthographicCamera().setLocked(newLockState);
-                eventBus.publish(new ViewLockEvent(newLockState));
+                if (eventBus != null) {
+                    eventBus.publish(new ViewLockEvent(newLockState));
+                }
             }
             
             if (ImGui.isItemHovered()) {
@@ -71,9 +73,13 @@ public class ViewToolsGroup extends AbstractToolbarGroup {
         } finally {
             popButtonStyles();
         }
-        
-        // 让CameraSettingsManager处理设置窗口的渲染
-        cameraSettingsManager.renderSettingsWindow();
+    }
+
+    @Override
+    public void renderDeferredWindows() {
+        if (cameraSettingsManager != null) {
+            cameraSettingsManager.renderSettingsWindow();
+        }
     }
     
     @Override

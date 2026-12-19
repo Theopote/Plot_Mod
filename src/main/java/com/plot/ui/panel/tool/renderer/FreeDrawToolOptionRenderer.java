@@ -9,7 +9,8 @@ import imgui.ImGui;
 public class FreeDrawToolOptionRenderer extends AbstractToolOptionRenderer {
     private static final String CONFIG_KEY_SMOOTHING = "smoothing";
 
-    private final float[] smoothing = {0.5f};     // 平滑度，默认值0.5
+    private static final float DEFAULT_SMOOTHING = 0.3f;
+    private final float[] smoothing = {DEFAULT_SMOOTHING};     // 与 FreeDrawTool.DEFAULT_SMOOTHING = 0.3f 保持一致
 
     public FreeDrawToolOptionRenderer() {
         super("freedraw");
@@ -18,6 +19,9 @@ public class FreeDrawToolOptionRenderer extends AbstractToolOptionRenderer {
     @Override
     public float render() {
         float height = 0;
+        if (!ImGui.isAnyItemActive()) {
+            syncFromTool();
+        }
         ImGui.pushID("free_draw_options");
         
         try {
@@ -32,6 +36,10 @@ public class FreeDrawToolOptionRenderer extends AbstractToolOptionRenderer {
             if (ImGui.sliderFloat("##smoothing", smoothing, 0.0f, 1.0f, "%.2f")) {
                 updateToolConfig(CONFIG_KEY_SMOOTHING, String.valueOf(smoothing[0]));
             }
+            if (ImGui.isItemHovered() && ImGui.isMouseDoubleClicked(0)) {
+                smoothing[0] = DEFAULT_SMOOTHING;
+                updateToolConfig(CONFIG_KEY_SMOOTHING, String.valueOf(DEFAULT_SMOOTHING));
+            }
             ImGui.popItemWidth();
             height += ImGui.getFrameHeightWithSpacing();
             
@@ -42,9 +50,19 @@ public class FreeDrawToolOptionRenderer extends AbstractToolOptionRenderer {
         return height;
     }
 
+    private void syncFromTool() {
+        try {
+            var tool = com.plot.core.context.ApplicationContext.getInstance().getToolManager().getTool("freedraw");
+            if (tool instanceof com.plot.ui.tools.impl.drawing.FreeDrawTool freeDrawTool) {
+                smoothing[0] = (float) freeDrawTool.getSmoothing();
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
     @Override
     public void initialize() {
-        smoothing[0] = 0.5f;
+        syncFromTool();
     }
 
     @Override

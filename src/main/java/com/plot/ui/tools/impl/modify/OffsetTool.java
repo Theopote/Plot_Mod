@@ -33,6 +33,7 @@ public class OffsetTool extends ModifyTool {
     private static final String CONFIG_KEY_DISTANCE = "distance";
     private static final String CONFIG_KEY_MODE = "mode";
     private static final String CONFIG_KEY_MULTIPLE_MODE = "multipleMode";
+    private boolean multipleMode = false;
     
     /**
      * 构造函数（推荐方式 - 依赖注入）
@@ -42,7 +43,23 @@ public class OffsetTool extends ModifyTool {
     public OffsetTool(IAppState appState, ISnapManager snapManager) {
         super("offset", Icons.OFFSET_IDENTIFIER,
               appState, snapManager);
+        com.plot.infrastructure.event.EventBus.getInstance().subscribe(
+            this,
+            com.plot.infrastructure.event.tool.ToolConfigEvent.class,
+            event -> {
+                if (event instanceof com.plot.infrastructure.event.tool.ToolConfigEvent cfg
+                        && "offset".equals(cfg.getToolId())) {
+                    updateConfig(cfg.getConfigKey(), cfg.getValue() != null ? String.valueOf(cfg.getValue()) : null);
+                }
+            }
+        );
         LOGGER.info("OffsetTool 已创建");
+    }
+
+    @Override
+    public void dispose() {
+        com.plot.infrastructure.event.EventBus.getInstance().unsubscribeOwner(this);
+        super.dispose();
     }
 
 
@@ -77,8 +94,9 @@ public class OffsetTool extends ModifyTool {
                         offsetStrategy.setDistance(newDistance);
                     }
                     case CONFIG_KEY_MULTIPLE_MODE -> {
-                        boolean multipleMode = Boolean.parseBoolean(value);
-                        offsetStrategy.setMultipleMode(multipleMode);
+                        boolean modeVal = Boolean.parseBoolean(value);
+                        this.multipleMode = modeVal;
+                        offsetStrategy.setMultipleMode(modeVal);
                     }
                     case CONFIG_KEY_MODE -> {
                         if ("DISTANCE".equals(value)) {
@@ -94,8 +112,9 @@ public class OffsetTool extends ModifyTool {
 
             if (strategy instanceof SimpleOffsetStrategy simpleOffsetStrategy) {
                 if (CONFIG_KEY_MULTIPLE_MODE.equals(key)) {
-                    boolean multipleMode = Boolean.parseBoolean(value);
-                    simpleOffsetStrategy.setMultipleMode(multipleMode);
+                    boolean modeVal = Boolean.parseBoolean(value);
+                    this.multipleMode = modeVal;
+                    simpleOffsetStrategy.setMultipleMode(modeVal);
                 } else {
                     LOGGER.debug("SimpleOffsetStrategy 暂不支持配置项: {} = {}", key, value);
                 }
@@ -108,6 +127,10 @@ public class OffsetTool extends ModifyTool {
         } catch (Exception e) {
             LOGGER.error("更新配置失败: {} = {}", key, value, e);
         }
+    }
+
+    public boolean isMultipleMode() {
+        return multipleMode;
     }
 
     /**

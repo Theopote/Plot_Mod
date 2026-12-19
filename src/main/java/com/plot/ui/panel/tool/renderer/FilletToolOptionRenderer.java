@@ -75,7 +75,12 @@ public class FilletToolOptionRenderer extends AbstractToolOptionRenderer {
         ImGui.text(PlotI18n.tr("option.plot.radius"));
         
         ImGui.tableNextColumn();
-        ImGui.pushItemWidth(120.0f);
+        ImGui.pushItemWidth(-1);
+        
+        // 非编辑态下从 FilletTool 回读最新半径（同步滚轮/+/-/键盘输入改出的值）
+        if (!ImGui.isAnyItemActive()) {
+            syncFromTool();
+        }
         
         // 获取动态步长
         float step = getDynamicStep();
@@ -130,17 +135,20 @@ public class FilletToolOptionRenderer extends AbstractToolOptionRenderer {
         return height;
     }
     
+    private void syncFromTool() {
+        try {
+            var tool = com.plot.core.context.ApplicationContext.getInstance().getToolManager().getTool("fillet");
+            if (tool instanceof com.plot.ui.tools.impl.modify.FilletTool filletTool) {
+                radiusValue.set((float) filletTool.getRadius());
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
     @Override
     public void initialize() {
-        try {
-            // 发送默认配置值
-            updateToolConfig(FilletConstants.CONFIG_KEY_RADIUS, String.valueOf(radiusValue.get()));
-            
-            LOGGER.debug("圆角工具选项渲染器初始化完成");
-            
-        } catch (Exception e) {
-            LOGGER.error("初始化圆角工具选项渲染器失败", e);
-        }
+        syncFromTool();
+        LOGGER.debug("圆角工具选项渲染器初始化完成（已从工具同步半径）");
     }
     
     @Override

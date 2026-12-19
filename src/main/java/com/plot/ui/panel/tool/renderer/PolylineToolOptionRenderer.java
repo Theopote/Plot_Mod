@@ -161,8 +161,7 @@ public class PolylineToolOptionRenderer extends AbstractToolOptionRenderer {
 
     @Override
     public void initialize() {
-        drawMode = MODE_POLYLINE;
-        closePath.set(false);
+        // 保留用户已选模式与闭合状态，避免切回工具时 UI 假重置导致与工具状态脱节
     }
 
     @Override

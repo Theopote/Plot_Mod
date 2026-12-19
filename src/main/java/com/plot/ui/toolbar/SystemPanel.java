@@ -39,8 +39,8 @@ public class SystemPanel implements UIComponent {
         float padding = UILayout.Toolbar.BUTTON_PADDING;
         float spacing = UILayout.Toolbar.ITEM_SPACING;
         
-        // 宽度 = 主题选择器宽度 + 间距 + 关闭按钮宽度 + 右侧内边距
-        return themeWidth + spacing + closeButtonWidth + padding;
+        // 宽度 = 左侧内边距 + 主题选择器宽度 + 间距 + 关闭按钮宽度 + 右侧内边距
+        return padding + themeWidth + spacing + closeButtonWidth + padding;
     }
     
     /**
@@ -50,13 +50,13 @@ public class SystemPanel implements UIComponent {
      */
     public void render() {
         try {
-            // 获取内容区域的起始位置（WindowPadding已经设置了BUTTON_PADDING，所以contentMinX/Y已经包含了padding）
+            // 与 ControlPanel 保持一致的垂直居中对齐
             float contentMinX = ImGui.getWindowContentRegionMinX();
             float contentMinY = ImGui.getWindowContentRegionMinY();
-            
-            // 设置起始位置，与控制面板一致
-            // WindowPadding已经设置了BUTTON_PADDING，所以直接使用contentMinX和contentMinY即可
-            ImGui.setCursorPos(contentMinX, contentMinY);
+            float contentMaxY = ImGui.getWindowContentRegionMaxY();
+            float availHeight = Math.max(0.0f, contentMaxY - contentMinY);
+            float cursorY = contentMinY + Math.max(0.0f, (availHeight - UILayout.Toolbar.BUTTON_SIZE) * 0.5f);
+            ImGui.setCursorPos(contentMinX, cursorY);
             
             // 渲染主题选择器
             renderThemeSelector();
@@ -97,7 +97,11 @@ public class SystemPanel implements UIComponent {
         ImGui.pushStyleColor(ImGuiCol.HeaderActive, currentTheme.buttonActive);
         
         try {
-            ImGui.setNextItemWidth(120);
+            // 按可用宽度动态收缩主题下拉框，避免窄屏裁切右侧关闭按钮
+            float availX = ImGui.getContentRegionAvailX();
+            float comboWidth = Math.min(120.0f,
+                Math.max(64.0f, availX - UILayout.Toolbar.BUTTON_SIZE - UILayout.Toolbar.ITEM_SPACING));
+            ImGui.setNextItemWidth(comboWidth);
             String[] themes = {PlotI18n.tr("toolbar.plot.theme_dark"), PlotI18n.tr("toolbar.plot.theme_light")};
             int currentThemeIndex = getCurrentThemeIndex();
             
@@ -130,7 +134,7 @@ public class SystemPanel implements UIComponent {
      */
     private void renderCloseButton() {
         if (ToolbarUIUtils.renderToolbarButton(
-                ControlPanelIcons.getIdentifier(ControlPanelIcons.CLOSE), PlotI18n.tr("toolbar.plot.close_plot"))) {
+                ControlPanelIcons.getIdentifier(ControlPanelIcons.CLOSE), null)) {
             MinecraftClient client = MinecraftClient.getInstance();
             if (client.currentScreen instanceof PlotScreen mps) {
                 // 必须等本帧 ImGui.endFrame() 完成后再关屏；仅用 client.execute 时任务仍可能在

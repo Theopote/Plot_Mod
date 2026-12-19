@@ -251,6 +251,9 @@ public class ArrayToolOptionRenderer extends AbstractToolOptionRenderer {
     private float renderRectangularArrayOptions(ArrayTool currentTool) {
         float height = 0;
         
+        ImGui.tableNextRow();
+        ImGui.tableNextColumn();
+        ImGui.tableNextColumn();
         if (ImGui.treeNodeEx(PlotI18n.tr("array.plot.rectangular_params"), ImGuiTreeNodeFlags.DefaultOpen)) {
             height += 20;
             

@@ -209,8 +209,8 @@ public class TextToolOptionRenderer extends AbstractToolOptionRenderer {
         
         ImGui.tableNextColumn();
         
-        // 使用通用浮点数步进器
-        renderFloatStepper("font_size", tempFontSize[0], 2.0f, 
+        // 使用通用浮点数步进器（传入独立的 tempFontSize 数组）
+        renderFloatStepper("font_size", tempFontSize, 2.0f, 
                           TextStyle.MIN_FONT_SIZE, TextStyle.MAX_FONT_SIZE,
                 CONFIG_KEY_FONT_SIZE, theme);
         
@@ -301,8 +301,8 @@ public class TextToolOptionRenderer extends AbstractToolOptionRenderer {
         
         ImGui.tableNextColumn();
         
-        // 使用通用浮点数步进器
-        renderFloatStepper("line_height", tempLineHeight[0], 0.1f, 
+        // 使用通用浮点数步进器（传入独立的 tempLineHeight 数组，避免覆写 tempFontSize）
+        renderFloatStepper("line_height", tempLineHeight, 0.1f, 
                           0.5f, 3.0f, CONFIG_KEY_LINE_HEIGHT, theme);
         
         height += ImGui.getTextLineHeight() + ImGui.getStyle().getItemSpacing().y;
@@ -397,33 +397,29 @@ public class TextToolOptionRenderer extends AbstractToolOptionRenderer {
     /**
      * 通用浮点数步进器 - 带滑块和+/-按钮
      */
-    private void renderFloatStepper(String label, float currentValue, float step,
+    private void renderFloatStepper(String label, float[] valueHolder, float step,
                                     float min, float max, String configKey,
                                     UITheme.ThemeColors theme) {
-        tempFontSize[0] = currentValue;
-        
         // 设置滑块样式
         ImGui.pushStyleColor(ImGuiCol.SliderGrab, theme.sliderGrab);
         ImGui.pushStyleColor(ImGuiCol.SliderGrabActive, theme.sliderGrabActive);
         ImGui.pushStyleColor(ImGuiCol.FrameBg, theme.inputBackground);
         ImGui.pushStyleColor(ImGuiCol.FrameBgHovered, theme.inputBackgroundHovered);
         ImGui.pushStyleColor(ImGuiCol.FrameBgActive, theme.inputBackgroundActive);
-        
-        // 滑块
-        if (ImGui.sliderFloat("##" + label, tempFontSize, min, max, "%.1f")) {
-            // 实时更新（仅在编辑完成后）
-            if (ImGui.isItemDeactivatedAfterEdit()) {
-                updateToolConfig(configKey, String.valueOf(tempFontSize[0]));
+        try {
+            // 拖动滑块时直接实时派发配置，不再将 isItemDeactivatedAfterEdit 嵌套在 sliderFloat 内部
+            if (ImGui.sliderFloat("##" + label, valueHolder, min, max, "%.1f")) {
+                updateToolConfig(configKey, String.valueOf(valueHolder[0]));
             }
+        } finally {
+            ImGui.popStyleColor(5);
         }
-        
-        // 恢复样式
-        ImGui.popStyleColor(5);
         
         // 快速调整按钮
         ImGui.sameLine();
         if (ImGui.button("-##" + label, 20, 20)) {
-            float newValue = Math.max(tempFontSize[0] - step, min);
+            float newValue = Math.max(valueHolder[0] - step, min);
+            valueHolder[0] = newValue;
             updateToolConfig(configKey, String.valueOf(newValue));
         }
         if (ImGui.isItemHovered()) {
@@ -432,7 +428,8 @@ public class TextToolOptionRenderer extends AbstractToolOptionRenderer {
         
         ImGui.sameLine();
         if (ImGui.button("+##" + label, 20, 20)) {
-            float newValue = Math.min(tempFontSize[0] + step, max);
+            float newValue = Math.min(valueHolder[0] + step, max);
+            valueHolder[0] = newValue;
             updateToolConfig(configKey, String.valueOf(newValue));
         }
         if (ImGui.isItemHovered()) {
@@ -509,30 +506,8 @@ public class TextToolOptionRenderer extends AbstractToolOptionRenderer {
     
     @Override
     public void initialize() {
-        PlotMod.LOGGER.debug("初始化增强文字工具选项渲染器");
-        
-        // 重置所有控件值为默认值
-        tempFontSize[0] = TextStyle.DEFAULT_FONT_SIZE;
-        tempBold.set(false);
-        tempItalic.set(false);
-        tempUseDialog.set(true);
-        tempLineHeight[0] = TextStyle.DEFAULT_LINE_HEIGHT;
-        tempHorizontalAlign = TextAlignment.Horizontal.LEFT;
-        tempVerticalAlign = TextAlignment.Vertical.TOP;
-        
-        // 颜色默认值已不需要，跟随图层
-        
-        // 状态同步现在每帧都会进行，无需特殊标记
+        PlotMod.LOGGER.debug("初始化增强文字工具选项渲染器（仅回读状态，不覆盖用户文字参数）");
         needsSync = true;
-        
-        // 发送默认配置（颜色不下发，跟随图层样式）
-        updateToolConfig(CONFIG_KEY_FONT_SIZE, String.valueOf(tempFontSize[0]));
-        updateToolConfig(CONFIG_KEY_BOLD, String.valueOf(tempBold.get()));
-        updateToolConfig(CONFIG_KEY_ITALIC, String.valueOf(tempItalic.get()));
-        updateToolConfig(CONFIG_KEY_USE_DIALOG, String.valueOf(tempUseDialog.get()));
-        updateToolConfig(CONFIG_KEY_LINE_HEIGHT, String.valueOf(tempLineHeight[0]));
-        updateToolConfig(CONFIG_KEY_H_ALIGN, tempHorizontalAlign.name());
-        updateToolConfig(CONFIG_KEY_V_ALIGN, tempVerticalAlign.name());
     }
     
     @Override

@@ -246,8 +246,13 @@ public class AnnotationToolOptionRenderer extends AbstractToolOptionRenderer {
     
     @Override
     public void initialize() {
-        currentMode = AnnotationTool.AnnotationMode.DISTANCE;
-        updateToolConfig(CONFIG_KEY_MODE, "distance");
+        try {
+            var tool = com.plot.core.context.ApplicationContext.getInstance().getToolManager().getTool("annotation");
+            if (tool instanceof AnnotationTool annotationTool && annotationTool.getCurrentMode() != null) {
+                currentMode = annotationTool.getCurrentMode();
+            }
+        } catch (Exception ignored) {
+        }
     }
     
     @Override

@@ -42,28 +42,35 @@ public final class SliderRenderHelper {
      * @param sliderAction 滑块操作
      * @param onChanged 值变更回调（可为null）
      */
+    public static void renderSlider(String label,
+                                  String widgetId,
+                                  UITheme.ThemeColors theme,
+                                  SliderAction sliderAction,
+                                  Consumer<String> onChanged) {
+        beginSliderRow(label, theme);
+        try {
+            ImGui.pushItemWidth(-1);
+            boolean changed;
+            try {
+                // 使用稳定的英文 configKey/widgetId 作为 ImGui ID，避免本地化文案冲突或切语言断拖
+                String stableId = (widgetId != null && !widgetId.isEmpty()) ? ("##" + widgetId) : ("##" + label);
+                changed = sliderAction.execute(stableId);
+            } finally {
+                ImGui.popItemWidth();
+            }
+            if (changed && onChanged != null) {
+                onChanged.accept(widgetId != null ? widgetId : label);
+            }
+        } finally {
+            endSliderRow();
+        }
+    }
+
     public static void renderSlider(String label, 
                                   UITheme.ThemeColors theme, 
                                   SliderAction sliderAction,
                                   Consumer<String> onChanged) {
-        
-        // 开始滑块行
-        beginSliderRow(label, theme);
-        
-        try {
-            // 执行滑块操作
-            ImGui.pushItemWidth(-1);
-            boolean changed = sliderAction.execute("##" + label);
-            ImGui.popItemWidth();
-            
-            // 如果值发生变更且有回调，则调用回调
-            if (changed && onChanged != null) {
-                onChanged.accept(label);
-            }
-        } finally {
-            // 结束滑块行
-            endSliderRow();
-        }
+        renderSlider(label, label, theme, sliderAction, onChanged);
     }
     
     /**
@@ -86,9 +93,9 @@ public final class SliderRenderHelper {
                                        String format,
                                        UITheme.ThemeColors theme,
                                        Consumer<String> onChanged) {
-        renderSlider(label, theme, 
-            (l) -> ImGui.sliderFloat(l, value, min, max, format),
-            (l) -> {
+        renderSlider(label, configKey, theme, 
+            (id) -> ImGui.sliderFloat(id, value, min, max, format),
+            (k) -> {
                 if (onChanged != null) {
                     onChanged.accept(configKey);
                 }
@@ -115,9 +122,9 @@ public final class SliderRenderHelper {
                                      String format,
                                      UITheme.ThemeColors theme,
                                      Consumer<String> onChanged) {
-        renderSlider(label, theme,
-            (l) -> ImGui.sliderInt(l, value, min, max, format),
-            (l) -> {
+        renderSlider(label, configKey, theme,
+            (id) -> ImGui.sliderInt(id, value, min, max, format),
+            (k) -> {
                 if (onChanged != null) {
                     onChanged.accept(configKey);
                 }

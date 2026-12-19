@@ -108,7 +108,12 @@ public class ChamferToolOptionRenderer extends AbstractToolOptionRenderer {
         ImGui.text(PlotI18n.tr("option.plot.chamfer_distance"));
         
         ImGui.tableNextColumn();
-        ImGui.pushItemWidth(120.0f);
+        ImGui.pushItemWidth(-1);
+        
+        // 非编辑态下从 ChamferTool 回读最新倒角距离（同步滚轮/+/-/键盘输入改出的值）
+        if (!ImGui.isAnyItemActive()) {
+            syncFromTool();
+        }
         
         // 距离滑块
         float[] distanceArray = {distanceValue.get()};
@@ -147,17 +152,20 @@ public class ChamferToolOptionRenderer extends AbstractToolOptionRenderer {
         return height;
     }
     
+    private void syncFromTool() {
+        try {
+            var tool = com.plot.core.context.ApplicationContext.getInstance().getToolManager().getTool("chamfer");
+            if (tool instanceof com.plot.ui.tools.impl.modify.ChamferTool chamferTool) {
+                distanceValue.set((float) chamferTool.getDistance());
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
     @Override
     public void initialize() {
-        try {
-            // 发送默认配置值
-            updateToolConfig(CONFIG_KEY_DISTANCE, String.valueOf(distanceValue.get()));
-            
-            LOGGER.debug("倒角工具选项渲染器初始化完成");
-            
-        } catch (Exception e) {
-            LOGGER.error("初始化倒角工具选项渲染器失败", e);
-        }
+        syncFromTool();
+        LOGGER.debug("倒角工具选项渲染器初始化完成（已从工具同步倒角距离）");
     }
     
     @Override

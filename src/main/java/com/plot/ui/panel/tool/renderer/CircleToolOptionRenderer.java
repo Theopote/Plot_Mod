@@ -56,10 +56,10 @@ public class CircleToolOptionRenderer extends AbstractToolOptionRenderer {
             ImGui.tableNextColumn();
             float firstButtonX = ImGui.getCursorPosX();
             
-            // 使用固定的BUTTON_SIZE作为按钮大小，确保按钮是正方形
+            // 窄面板下限制偏移非负，防止按钮组向左溢出覆盖左侧标签列
             float availWidth = ImGui.getContentRegionAvail().x;
             float totalButtonsWidth = BUTTON_SIZE * 3 + BUTTON_SPACING * 2;
-            float startX = firstButtonX + (availWidth - totalButtonsWidth) / 2;  // 居中对齐按钮组
+            float startX = firstButtonX + Math.max(0.0f, (availWidth - totalButtonsWidth) / 2.0f);
             
             // 一次性设置所有按钮的默认样式
             // 不使用pushStyleColor，每个按钮会使用默认的Button样式

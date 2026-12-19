@@ -80,9 +80,9 @@ public class RotateToolOptionRenderer extends AbstractToolOptionRenderer {
             if (ImGui.sliderFloat("##angle_step", angleStep, MIN_ANGLE_STEP, MAX_ANGLE_STEP, "%.2f°")) {
                 applyAngleStepValue(angleStep[0], "滑动条");
             }
-            // 双击滑动条仍可打开弹窗输入
+            // 双击滑动条标记延迟打开弹窗（在 renderDeferredModals 同一 ID 作用域打开，修复弹窗永远打不开的 Bug）
             if (ImGui.isItemHovered() && ImGui.isMouseDoubleClicked(0)) {
-                ImGui.openPopup("angle_step_input");
+                pendingOpenAngleStepPopup = true;
             }
             if (ImGui.isItemHovered()) {
                 UIUtils.setTooltip(PlotI18n.tr("hint.plot.rotate.angle_step"));
@@ -91,12 +91,14 @@ public class RotateToolOptionRenderer extends AbstractToolOptionRenderer {
 
             ImGui.sameLine();
             ImGui.pushItemWidth(inputWidth);
-            ImFloat angleStepInput = new ImFloat(angleStep[0]);
-            if (ImGui.inputFloat("##angle_step_input", angleStepInput, 0.0f, 0.0f, "%.2f")) {
-                applyAngleStepValue(angleStepInput.get(), "输入框");
+            if (!inlineAngleStepEditing) {
+                inlineAngleStepDraft.set(angleStep[0]);
             }
+            ImGui.inputFloat("##angle_step_input", inlineAngleStepDraft, 0.0f, 0.0f, "%.2f");
+            inlineAngleStepEditing = ImGui.isItemActive();
             if (ImGui.isItemDeactivatedAfterEdit()) {
-                applyAngleStepValue(angleStepInput.get(), "输入框确认");
+                applyAngleStepValue(inlineAngleStepDraft.get(), "输入框确认");
+                inlineAngleStepDraft.set(angleStep[0]);
             }
             if (ImGui.isItemHovered()) {
                 UIUtils.setTooltip(PlotI18n.tr("hint.plot.rotate.angle_step_input"));
@@ -181,11 +183,7 @@ public class RotateToolOptionRenderer extends AbstractToolOptionRenderer {
             }
 
             angleStep[0] = clampAndRoundAngleStep((float) tool.getAngleStep());
-
-            RotateStrategy strategy = tool.getRotateStrategy();
-            if (strategy != null) {
-                snapToAngle.set(strategy.isSnapToAngleEnabledByUI());
-            }
+            snapToAngle.set(tool.isSnapToAngleEnabled());
 
             PlotMod.LOGGER.debug("RotateToolOptionRenderer: 同步状态完成，角度步长={}°，角度吸附={}",
                 angleStep[0], snapToAngle.get());
@@ -312,10 +310,23 @@ public class RotateToolOptionRenderer extends AbstractToolOptionRenderer {
         return String.format("%.2f", clampAndRoundAngleStep(value));
     }
 
+    private boolean pendingOpenAngleStepPopup = false;
+    private boolean inlineAngleStepEditing = false;
+    private final ImFloat inlineAngleStepDraft = new ImFloat(15.0f);
+    private final ImFloat popupAngleStepDraft = new ImFloat(15.0f);
+
     /**
      * 渲染角度步长输入弹窗
      */
     private void renderAngleStepInputPopup() {
+        if (pendingOpenAngleStepPopup) {
+            popupAngleStepDraft.set(angleStep[0]);
+            ImGui.openPopup("angle_step_input");
+            pendingOpenAngleStepPopup = false;
+        }
+        if (!ImGui.isPopupOpen("angle_step_input")) {
+            return;
+        }
         DialogStyleManager.DialogStyleScope styleScope = DialogStyleManager.applyDialogStyle();
         try {
             ImGui.setNextWindowSize(DialogStyleManager.DialogWidth.COMPACT.value, 0, ImGuiCond.Appearing);
@@ -335,15 +346,14 @@ public class RotateToolOptionRenderer extends AbstractToolOptionRenderer {
                     DialogLayoutHelper.helpText(PlotI18n.tr("dialog.plot.angle_step_help"));
                     DialogLayoutHelper.endSection();
 
-                    ImFloat tempInput = new ImFloat(angleStep[0]);
                     ImGui.pushItemWidth(-1);
-                    boolean inputChanged = ImGui.inputFloat("##angle_input", tempInput, 0.1f, 1.0f, "%.2f");
+                    ImGui.inputFloat("##angle_input", popupAngleStepDraft, 0.1f, 1.0f, "%.2f");
                     ImGui.popItemWidth();
 
-                    if (inputChanged) {
-                        float newValue = clampAndRoundAngleStep(tempInput.get());
-                        tempInput.set(newValue);
-                        applyAngleStepValue(newValue, "输入");
+                    if (ImGui.isItemDeactivatedAfterEdit()) {
+                        float newValue = clampAndRoundAngleStep(popupAngleStepDraft.get());
+                        popupAngleStepDraft.set(newValue);
+                        applyAngleStepValue(newValue, "弹窗输入");
                     }
 
                     boolean confirmWithEnter = DialogLayoutHelper.isConfirmShortcutPressed();
@@ -358,7 +368,7 @@ public class RotateToolOptionRenderer extends AbstractToolOptionRenderer {
                             DialogLayoutHelper.footerConfirmCancelCentered(PlotI18n.tr("button.plot.cancel"), PlotI18n.tr("button.plot.confirm"), DialogStyleManager.getContentWidth());
 
                     if (action.confirmClicked() || confirmWithEnter) {
-                        applyAngleStepValue(tempInput.get(), action.confirmClicked() ? "确定按钮" : "回车键");
+                        applyAngleStepValue(popupAngleStepDraft.get(), action.confirmClicked() ? "确定按钮" : "回车键");
                         ImGui.closeCurrentPopup();
                     }
                     if (action.cancelClicked()) {

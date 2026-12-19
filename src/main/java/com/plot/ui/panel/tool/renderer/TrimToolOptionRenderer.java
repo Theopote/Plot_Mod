@@ -378,6 +378,9 @@ public class TrimToolOptionRenderer extends AbstractToolOptionRenderer {
     private float renderTrimParameters(TrimTool currentTool, UITheme.ThemeColors currentTheme) {
         float height = 0;
         
+        ImGui.tableNextRow();
+        ImGui.tableNextColumn();
+        ImGui.tableNextColumn();
         if (ImGui.treeNodeEx(PlotI18n.tr("trim.plot.params"), ImGuiTreeNodeFlags.DefaultOpen)) {
             height += 20;
             

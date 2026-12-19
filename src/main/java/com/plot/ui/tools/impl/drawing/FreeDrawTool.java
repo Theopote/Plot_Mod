@@ -54,6 +54,10 @@ public class FreeDrawTool extends DrawingTool {
     // ====== 配置状态 ======
     private float smoothing = DEFAULT_SMOOTHING;
     private float simplifyTolerance = DEFAULT_SIMPLIFY_TOLERANCE;
+
+    public float getSmoothing() {
+        return smoothing;
+    }
     
     // ====== 核心状态 ======
     private final List<Vec2d> currentPath = new ArrayList<>();

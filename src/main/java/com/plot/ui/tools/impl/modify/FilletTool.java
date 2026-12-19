@@ -247,7 +247,9 @@ public class FilletTool extends ModifyTool implements EventListener {
      * 
      * @param enabled 是否启用预览
      */
+    @Override
     public void setPreviewEnabled(boolean enabled) {
+        super.setPreviewEnabled(enabled);
         updateConfig(FilletConstants.CONFIG_KEY_PREVIEW, String.valueOf(enabled));
     }
 

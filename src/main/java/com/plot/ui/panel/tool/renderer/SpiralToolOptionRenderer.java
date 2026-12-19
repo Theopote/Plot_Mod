@@ -253,37 +253,45 @@ public class SpiralToolOptionRenderer extends AbstractToolOptionRenderer {
     
     @Override
     public float render() {
-        // 获取当前螺旋线工具实例
-        SpiralTool spiralTool = getCurrentSpiralTool();
-        if (spiralTool == null) {
-            // 如果当前工具不是SpiralTool，显示提示信息
-            ImGui.text(PlotI18n.tr("option.plot.select_spiral_tool"));
-            return ImGui.getFrameHeightWithSpacing();
+        ImGui.pushID("spiral_options");
+        try {
+            // 获取当前螺旋线工具实例
+            SpiralTool spiralTool = getCurrentSpiralTool();
+            if (spiralTool == null) {
+                // 在表格行/列内渲染提示信息，避免破坏外层两列表格布局
+                ImGui.tableNextRow();
+                ImGui.tableNextColumn();
+                ImGui.tableNextColumn();
+                ImGui.text(PlotI18n.tr("option.plot.select_spiral_tool"));
+                return ImGui.getFrameHeightWithSpacing();
+            }
+            
+            // 同步临时数组状态
+            syncTempArraysFromTool(spiralTool);
+            
+            float[] height = {0};
+            
+            // 渲染螺旋类型选择
+            renderSpiralTypeSelector(spiralTool, height);
+            
+            // 根据当前类型渲染特定选项
+            SpiralType currentType = spiralTool.getCurrentType();
+            switch (currentType) {
+                case LINEAR -> renderLinearSpiralOptions(height);
+                case LOGARITHMIC -> renderLogarithmicSpiralOptions(spiralTool, height);
+                case SEMICIRCLE -> renderSemicircleSpiralOptions(spiralTool, height);
+                case FERMAT -> renderFermatSpiralOptions(spiralTool, height);
+                case FIBONACCI -> renderFibonacciSpiralOptions(spiralTool, height);
+                case POLYGON -> renderPolygonSpiralOptions(spiralTool, height);
+            }
+            
+            // 渲染通用选项
+            renderCommonOptions(spiralTool, height);
+            
+            return height[0];
+        } finally {
+            ImGui.popID();
         }
-        
-        // 同步临时数组状态
-        syncTempArraysFromTool(spiralTool);
-        
-        float[] height = {0};
-        
-        // 渲染螺旋类型选择
-        renderSpiralTypeSelector(spiralTool, height);
-        
-        // 根据当前类型渲染特定选项
-        SpiralType currentType = spiralTool.getCurrentType();
-        switch (currentType) {
-            case LINEAR -> renderLinearSpiralOptions(height);
-            case LOGARITHMIC -> renderLogarithmicSpiralOptions(spiralTool, height);
-            case SEMICIRCLE -> renderSemicircleSpiralOptions(spiralTool, height);
-            case FERMAT -> renderFermatSpiralOptions(spiralTool, height);
-            case FIBONACCI -> renderFibonacciSpiralOptions(spiralTool, height);
-            case POLYGON -> renderPolygonSpiralOptions(spiralTool, height);
-        }
-        
-        // 渲染通用选项
-        renderCommonOptions(spiralTool, height);
-        
-        return height[0];
     }
     
     /**

@@ -25,6 +25,7 @@ public class OffsetToolOptionRenderer extends AbstractToolOptionRenderer {
     @Override
     public float render() {
         float height = 0;
+        syncFromTool();
         ImGui.pushID("offset_options");
         try {
             // 多重偏移
@@ -47,8 +48,19 @@ public class OffsetToolOptionRenderer extends AbstractToolOptionRenderer {
         return height;
     }
 
+    private void syncFromTool() {
+        try {
+            var tool = com.plot.core.context.ApplicationContext.getInstance().getToolManager().getTool("offset");
+            if (tool instanceof com.plot.ui.tools.impl.modify.OffsetTool offsetTool) {
+                multipleMode.set(offsetTool.isMultipleMode());
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
     @Override
     public void initialize() {
+        syncFromTool();
         LOGGER.debug("OffsetToolOptionRenderer(简化) 初始化完成");
     }
 

@@ -14,10 +14,10 @@ import imgui.ImGui;
 public class EraserToolOptionRenderer extends AbstractToolOptionRenderer {
     private static final String CONFIG_KEY_ERASER_RADIUS = "eraser_radius";
     
-    // 橡皮擦半径范围
-    private static final float MIN_ERASER_RADIUS = 1.0f;
-    private static final float MAX_ERASER_RADIUS = 20.0f;
-    private static final float DEFAULT_ERASER_RADIUS = 5.0f;
+    // 橡皮擦半径范围（与 EraserStrategy [5.0, 50.0] 严格一致，消除死区与上限截断）
+    private static final float MIN_ERASER_RADIUS = 5.0f;
+    private static final float MAX_ERASER_RADIUS = 50.0f;
+    private static final float DEFAULT_ERASER_RADIUS = 15.0f;
 
     private final float[] eraserRadius = {DEFAULT_ERASER_RADIUS};  // 橡皮擦半径
 
@@ -48,13 +48,17 @@ public class EraserToolOptionRenderer extends AbstractToolOptionRenderer {
             ImGui.tableNextColumn();
             ImGui.pushItemWidth(-1);
             if (ImGui.sliderFloat("##eraser_radius", eraserRadius, MIN_ERASER_RADIUS, MAX_ERASER_RADIUS, "%.1f")) {
-                // 更新工具配置
                 updateToolConfig(CONFIG_KEY_ERASER_RADIUS, String.valueOf(eraserRadius[0]));
-                
-                // 直接更新工具实例
                 if (eraserTool != null) {
                     eraserTool.setEraserRadius(eraserRadius[0]);
-                    PlotMod.LOGGER.info("橡皮擦半径已更新为: {}", eraserRadius[0]);
+                    PlotMod.LOGGER.debug("橡皮擦半径已更新为: {}", eraserRadius[0]);
+                }
+            }
+            if (ImGui.isItemHovered() && ImGui.isMouseDoubleClicked(0)) {
+                eraserRadius[0] = DEFAULT_ERASER_RADIUS;
+                updateToolConfig(CONFIG_KEY_ERASER_RADIUS, String.valueOf(DEFAULT_ERASER_RADIUS));
+                if (eraserTool != null) {
+                    eraserTool.setEraserRadius(DEFAULT_ERASER_RADIUS);
                 }
             }
             ImGui.popItemWidth();

@@ -581,17 +581,28 @@ public class RotateWithSelectionStrategy extends BaseSelectionStrategy implement
         return angleInput.tryParse();
     }
 
+    // UI 角度吸附开关（默认关闭，开启后无需按 Shift 也会按设定步长吸附；Ctrl/Alt 仍可临时关闭）
+    private boolean snapToAngleEnabledByUI = false;
+
+    public boolean isSnapToAngleEnabledByUI() {
+        return snapToAngleEnabledByUI;
+    }
+
+    public void setSnapToAngleEnabledByUI(boolean enabled) {
+        this.snapToAngleEnabledByUI = enabled;
+        updateConstraints();
+    }
+
     /**
      * 更新约束状态
      */
     private void updateConstraints() {
-        // 优先级：Ctrl/Alt > Shift > UI设置
-        // Shift：启用角度约束
-        // 使用UI设置
+        // 优先级：Ctrl/Alt（精确无吸附） > Shift / UI 角度吸附开关
         if (isCtrlPressed || isAltPressed) {
-            // Ctrl/Alt：精确旋转模式（禁用角度吸附）
             rotateConstraints.setAngleConstraintEnabled(false);
-        } else rotateConstraints.setAngleConstraintEnabled(isShiftPressed);
+        } else {
+            rotateConstraints.setAngleConstraintEnabled(isShiftPressed || snapToAngleEnabledByUI);
+        }
     }
 
     /**

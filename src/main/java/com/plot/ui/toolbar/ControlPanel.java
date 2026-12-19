@@ -111,15 +111,14 @@ public class ControlPanel implements UIComponent {
      * 注册事件监听器
      */
     private void registerEventListeners() {
-        // 订阅工具事件
-        eventBus.subscribe(ToolEvent.class, event -> {
+        // 传入 owner = this，确保 close() 时能通过 unsubscribeOwner(this) 彻底注销，防止内存泄漏与撤销翻倍
+        eventBus.subscribe(this, ToolEvent.class, event -> {
             if (event instanceof ToolEvent toolEvent) {
                 handleToolEvent(toolEvent);
             }
         });
         
-        // 订阅警告事件
-        eventBus.subscribe(Events.WarningEvent.class, event -> {
+        eventBus.subscribe(this, Events.WarningEvent.class, event -> {
             if (event instanceof Events.WarningEvent warningEvent) {
                 showWarningDialog(warningEvent.getMessage());
             }
@@ -290,20 +289,22 @@ public class ControlPanel implements UIComponent {
         }
 
         float spacingWidth = Math.max(0, enabledGroups.size() - 1) * UILayout.Toolbar.ITEM_SPACING;
-        float maximumSliderGroupWidth = slidersGroup == null ? 0.0f
-            : slidersGroup.getCompactWidth(ControlSlidersGroup.MAX_COMPACT_SLIDER_WIDTH);
-        float totalMaximumWidth = fixedWidth + spacingWidth + maximumSliderGroupWidth;
-        if (totalMaximumWidth > availableWidth + 0.5f) {
+        // 先按最小滑块宽度判断是否需要横向滚动，使滑块在 [MIN, MAX] 区间真正自适应缩放
+        float minimumSliderGroupWidth = slidersGroup == null ? 0.0f
+            : slidersGroup.getCompactWidth(ControlSlidersGroup.MIN_COMPACT_SLIDER_WIDTH);
+        float totalMinimumWidth = fixedWidth + spacingWidth + minimumSliderGroupWidth;
+        if (totalMinimumWidth > availableWidth + 0.5f) {
             renderScrollableToolGroups(enabledGroups, slidersGroup, availableWidth, availableHeight);
             return;
         }
 
         float sliderWidth = 0.0f;
         if (slidersGroup != null) {
-            float sliderLabelAndSpacingWidth = maximumSliderGroupWidth - ControlSlidersGroup.MAX_COMPACT_SLIDER_WIDTH;
+            // 3 个滑块的标签与固定间距宽度 = getCompactWidth(0.0f)，剩余空间均分给 3 个滑块
+            float fixedSlidersChrome = slidersGroup.getCompactWidth(0.0f);
+            float perSliderAvail = (availableWidth - fixedWidth - spacingWidth - fixedSlidersChrome) / 3.0f;
             sliderWidth = Math.max(ControlSlidersGroup.MIN_COMPACT_SLIDER_WIDTH,
-                Math.min(ControlSlidersGroup.MAX_COMPACT_SLIDER_WIDTH,
-                    availableWidth - fixedWidth - spacingWidth - sliderLabelAndSpacingWidth));
+                Math.min(ControlSlidersGroup.MAX_COMPACT_SLIDER_WIDTH, perSliderAvail));
         }
 
         float cursorY = contentMinY + Math.max(0.0f, (availableHeight - UILayout.Toolbar.BUTTON_SIZE) * 0.5f);
@@ -406,6 +407,11 @@ public class ControlPanel implements UIComponent {
      * 在所有 Dock 窗口渲染完成后再显示模态弹窗。
      */
     public void renderDeferredModals() {
+        for (ToolbarGroup group : toolGroups) {
+            if (group != null && group.isEnabled()) {
+                group.renderDeferredWindows();
+            }
+        }
         if (projectionSettingsDialog != null) {
             projectionSettingsDialog.render();
         }
@@ -436,7 +442,7 @@ public class ControlPanel implements UIComponent {
      * 处理工具事件
      */
     public void handleToolEvent(ToolEvent event) {
-        if (!event.getSource().equals(SOURCE)) {
+        if (event == null || !SOURCE.equals(event.getSource())) {
             return;
         }
 
@@ -558,6 +564,7 @@ public class ControlPanel implements UIComponent {
     @Override
     public void close() throws Exception {
         LOGGER.debug("Disposing ControlPanel resources...");
+        eventBus.unsubscribeOwner(this);
         for (ToolbarGroup group : toolGroups) {
             try {
                 group.close();

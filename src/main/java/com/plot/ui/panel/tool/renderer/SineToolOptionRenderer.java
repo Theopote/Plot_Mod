@@ -60,8 +60,8 @@ public class SineToolOptionRenderer extends AbstractToolOptionRenderer {
                 updateToolConfig(CONFIG_KEY_PHASE, String.valueOf(phaseArray[0]));
             }
             ImGui.sameLine();
-            if (ImGui.button("360°")) {
-                phaseArray[0] = 360.0f;
+            if (ImGui.button("270°")) {
+                phaseArray[0] = 270.0f;
                 updateToolConfig(CONFIG_KEY_PHASE, String.valueOf(phaseArray[0]));
             }
             ImGui.popID();
@@ -77,7 +77,14 @@ public class SineToolOptionRenderer extends AbstractToolOptionRenderer {
 
     @Override
     public void initialize() {
-        phaseArray[0] = 0.0f;
+        // 保留用户已设置的正弦相位并同步到工具，避免切回工具时 UI 假重置导致图文脱节
+        try {
+            var tool = com.plot.core.context.ApplicationContext.getInstance().getToolManager().getTool("sine");
+            if (tool instanceof com.plot.ui.tools.impl.drawing.SineCurveTool sineTool) {
+                phaseArray[0] = (float) Math.toDegrees(sineTool.getPhase());
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     @Override

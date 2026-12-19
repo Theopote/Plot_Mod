@@ -85,21 +85,26 @@ public class StarToolOptionRenderer extends AbstractToolOptionRenderer {
      * 注意：这是一个示例实现，实际需要根据项目架构来获取当前工具
      */
     private void syncWithCurrentTool() {
-        // TODO: 实现从工具管理器获取当前工具的逻辑
-        // 示例代码：
-        // ITool currentTool = toolManager.getActiveTool();
-        // if (currentTool instanceof StarTool starTool) {
-        //     starPointsArray[0] = starTool.getStarPoints();
-        //     innerTwistArray[0] = (float) starTool.getInnerTwist();
-        //     outerTwistArray[0] = (float) starTool.getOuterTwist();
-        // }
+        try {
+            if (ImGui.isAnyItemActive()) {
+                return;
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            var tool = com.plot.core.context.ApplicationContext.getInstance().getToolManager().getTool("star");
+            if (tool instanceof StarTool starTool) {
+                starPointsArray[0] = starTool.getStarPoints();
+                innerTwistArray[0] = (float) starTool.getInnerTwist();
+                outerTwistArray[0] = (float) starTool.getOuterTwist();
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     @Override
     public void initialize() {
-        starPointsArray[0] = 5;
-        innerTwistArray[0] = 0.0f;
-        outerTwistArray[0] = 0.0f;
+        syncWithCurrentTool();
     }
 
     @Override

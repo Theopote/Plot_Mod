@@ -68,7 +68,7 @@ public class BlockOperationGroup extends AbstractToolbarGroup {
     private void renderBlockConfigButton() {
         if (ToolbarUIUtils.renderToolbarButton(
                 ControlPanelIcons.getIdentifier(ControlPanelIcons.BLOCK_CONFIG),
-                PlotI18n.tr("toolbar.plot.block_config"))) {
+                null)) {
             try {
                 LOGGER.debug("方块配置按钮被点击，准备打开对话框...");
                 MinecraftClient client = MinecraftClient.getInstance();
@@ -108,19 +108,21 @@ public class BlockOperationGroup extends AbstractToolbarGroup {
             ImGui.pushStyleColor(ImGuiCol.ButtonHovered, disabledColor);
             ImGui.pushStyleColor(ImGuiCol.ButtonActive, disabledColor);
         }
-        
-        if (ToolbarUIUtils.renderToolbarButton(
-                ControlPanelIcons.getIdentifier(ControlPanelIcons.LINE_TO_BLOCK),
-                PlotI18n.tr("toolbar.plot.line_to_block"), !lineToBlockEnabled, false)) {
-            // 执行线转方块逻辑
-            executeLineToBlock(shapes);
+        try {
+            if (ToolbarUIUtils.renderToolbarButton(
+                    ControlPanelIcons.getIdentifier(ControlPanelIcons.LINE_TO_BLOCK),
+                    null, !lineToBlockEnabled, false)) {
+                // 执行线转方块逻辑
+                executeLineToBlock(shapes);
+            }
+        } finally {
+            if (!lineToBlockEnabled) {
+                ImGui.popStyleColor(3);
+            }
         }
         
-        if (!lineToBlockEnabled) {
-            ImGui.popStyleColor(3);
-        }
-        
-        if (ImGui.isItemHovered()) {
+        // 允许在禁用状态下悬停显示提示并右键打开线转方块设置窗口
+        if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
             if (ImGui.isMouseClicked(1)) {
                 LOGGER.debug("线转方块按钮被右键点击，打开设置窗口");
                 if (lineToBlockSettingsDialog != null) {
@@ -139,7 +141,7 @@ public class BlockOperationGroup extends AbstractToolbarGroup {
     private void renderProjectionButton() {
         if (ToolbarUIUtils.renderToolbarButton(
                 ControlPanelIcons.getIdentifier(ControlPanelIcons.PROJECTION),
-                PlotI18n.tr("toolbar.plot.projection"))) {
+                null)) {
             executeProjection();
         }
         

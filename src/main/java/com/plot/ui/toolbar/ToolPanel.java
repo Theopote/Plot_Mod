@@ -314,16 +314,13 @@ public class ToolPanel implements UIComponent {
             return 1;
         }
         
-        // 验证计算：确保4个按钮能放下
-        // 4个按钮需要：4 * 40 + 3 * 4 = 160 + 12 = 172
-        // 面板宽度182，减去边框和内边距后，可用宽度应该 >= 172
-        // 使用稍微宽松的阈值（171.5）来避免浮点精度问题
+        // 仅在未配置更严格 MAX_COLUMNS 限制时，处理 4 列浮点精度临界值
         float requiredWidthFor4 = 4 * buttonSize + 3 * buttonSpacing;
-        if (contentWidth >= (requiredWidthFor4 - 0.5f) && maxPossible < 4) {
-            return 4; // 强制返回4，因为面板宽度设计为能容纳4个按钮
+        if (contentWidth >= (requiredWidthFor4 - 0.5f) && maxPossible < 4
+                && (ToolPanelConfig.MAX_COLUMNS <= 0 || ToolPanelConfig.MAX_COLUMNS >= 4)) {
+            return 4;
         }
         
-        // 其他情况：根据实际可用宽度计算，不限制最大列数
         return maxPossible;
     }
     
@@ -334,12 +331,8 @@ public class ToolPanel implements UIComponent {
         }
 
         try {
-            boolean isSelected = appState.getCurrentTool() != null && 
-                appState.getCurrentTool().getId().equals(tool.id);
-            
-            // 添加调试日志
-            LOGGER.debug("Rendering tool button: {} (id: {}), selected: {}", 
-                tool.label, tool.id, isSelected);
+            ITool activeTool = toolManager != null ? toolManager.getActiveTool() : appState.getCurrentTool();
+            boolean isSelected = activeTool != null && activeTool.getId().equals(tool.id);
 
             // 设置按钮边框样式
             ImGui.pushStyleVar(ImGuiStyleVar.FrameBorderSize, 1.0f);
@@ -395,22 +388,14 @@ public class ToolPanel implements UIComponent {
             if (selectedTool instanceof BaseTool baseTool) {
                 LOGGER.debug("准备设置当前工具: toolId={}", toolId);
                 
-                // 记录工具状态变化
                 ITool oldTool = toolManager.getActiveTool();
-                LOGGER.debug("当前工具: {}", oldTool != null ? oldTool.getId() : "null");
+                if (oldTool == selectedTool) {
+                    return;
+                }
                 
-                // 修复：使用ToolManager.setActiveTool而不是AppState.setCurrentTool
-                // 这样可以确保setupToolCanvasAndCamera被正确调用
+                // 使用 ToolManager.setActiveTool（内部已同步 AppState 并发布 ToolChangedEvent）
                 toolManager.setActiveTool(selectedTool);
-                LOGGER.debug("新工具已通过ToolManager设置: {}", selectedTool.getId());
-                
-                // 同时更新AppState以保持兼容性
-                appState.setCurrentTool(baseTool);
-                LOGGER.debug("AppState也已更新: {}", baseTool.getId());
-                
-                // 发布工具选择事件
                 eventBus.publish(new ToolSelectedEvent(toolId));
-                LOGGER.debug("工具选择事件已发布: toolId={}", toolId);
             } else {
                 LOGGER.error("工具类型错误: toolId={}, expectedType=BaseTool, actualType={}", 
                     toolId, selectedTool.getClass().getName());

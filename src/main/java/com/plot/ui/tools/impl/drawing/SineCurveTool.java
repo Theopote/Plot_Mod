@@ -76,6 +76,10 @@ public class SineCurveTool extends DrawingTool {
     private float amplitude = DEFAULT_AMPLITUDE;
     private float phase = DEFAULT_PHASE;
 
+    public float getPhase() {
+        return phase;
+    }
+
     // 绘制状态
     private final List<Vec2d> controlPoints = new ArrayList<>();
     private Vec2d currentMousePoint;

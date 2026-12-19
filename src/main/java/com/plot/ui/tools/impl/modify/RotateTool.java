@@ -338,7 +338,11 @@ public class RotateTool extends ModifyTool {
             case "snapAngle" -> {
                 try {
                     boolean snapToAngle = Boolean.parseBoolean(value);
-                    if (modifyStrategy instanceof RotateStrategy rotateStrategy) {
+                    IModifyStrategy strategy = getStrategy();
+                    if (strategy instanceof RotateWithSelectionStrategy rws) {
+                        rws.setSnapToAngleEnabledByUI(snapToAngle);
+                        LOGGER.debug("角度吸附已设置为: {}", snapToAngle);
+                    } else if (strategy instanceof RotateStrategy rotateStrategy) {
                         rotateStrategy.setSnapToAngleEnabledByUI(snapToAngle);
                         LOGGER.debug("角度吸附已设置为: {}", snapToAngle);
                     }
@@ -383,10 +387,22 @@ public class RotateTool extends ModifyTool {
      * @return 旋转策略实例
      */
     public RotateStrategy getRotateStrategy() {
-        if (modifyStrategy instanceof RotateStrategy) {
-            return (RotateStrategy) modifyStrategy;
+        IModifyStrategy strategy = getStrategy();
+        if (strategy instanceof RotateStrategy) {
+            return (RotateStrategy) strategy;
         }
         return null;
+    }
+
+    public boolean isSnapToAngleEnabled() {
+        IModifyStrategy strategy = getStrategy();
+        if (strategy instanceof RotateWithSelectionStrategy rws) {
+            return rws.isSnapToAngleEnabledByUI();
+        }
+        if (strategy instanceof RotateStrategy rs) {
+            return rs.isSnapToAngleEnabledByUI();
+        }
+        return false;
     }
 
     /**

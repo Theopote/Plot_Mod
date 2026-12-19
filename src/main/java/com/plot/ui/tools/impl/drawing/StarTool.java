@@ -96,6 +96,18 @@ public class StarTool extends DrawingTool {
     private double rotation = DEFAULT_ROTATION; // 旋转角度（度）
     private boolean filled = false;
 
+    public int getStarPoints() {
+        return starPoints;
+    }
+
+    public double getInnerTwist() {
+        return innerTwist;
+    }
+
+    public double getOuterTwist() {
+        return outerTwist;
+    }
+
     // ====== 构造函数 ======
     public StarTool(IAppState appState, ISnapManager snapManager) {
         super("star", Icons.STAR_IDENTIFIER, appState, snapManager, InteractionType.CLICK_AND_CLICK);

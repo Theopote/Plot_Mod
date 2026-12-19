@@ -36,4 +36,10 @@ public interface ToolbarGroup extends UIComponent {
     default boolean isEnabled() {
         return true;
     }
+
+    /**
+     * 渲染独立浮动设置窗口或模态弹窗（在所有 Dock 窗口 end() 之后由 ControlPanel 统一调度，避免嵌套 begin）。
+     */
+    default void renderDeferredWindows() {
+    }
 }

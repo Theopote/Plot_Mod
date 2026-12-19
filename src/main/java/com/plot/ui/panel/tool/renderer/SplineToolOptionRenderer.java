@@ -208,10 +208,8 @@ public class SplineToolOptionRenderer extends AbstractToolOptionRenderer impleme
                 SliderRenderHelper.renderFloatSlider(PlotI18n.tr("option.plot.tension"), SplineTool.CONFIG_KEY_TENSION,
                     tensionArray, 0.0f, 1.0f, "%.2f", currentTheme, 
                     key -> updateToolConfig(key, String.valueOf(tensionArray[0])));
-            } else {
-
+                height += ImGui.getFrameHeightWithSpacing();
             }
-            height += ImGui.getFrameHeightWithSpacing();
             // "采样段数"始终显示
             SliderRenderHelper.renderIntSlider(PlotI18n.tr("option.plot.sample_segments"), SplineTool.CONFIG_KEY_SEGMENTS,
                 segmentsArray, 10, 200, "%d", currentTheme, 

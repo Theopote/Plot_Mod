@@ -273,31 +273,42 @@ public class ToolbarUIUtils {
         return changed;
     }
     
+    private static final java.util.Map<String, ImFloat> POPUP_DRAFTS = new java.util.HashMap<>();
+
     /**
-     * 渲染数值输入弹窗
+     * 渲染数值输入弹窗（持久化编辑草稿，避免每帧重置覆盖用户输入；仅弹窗打开时压栈样式）
      */
     public static void renderInputPopup(String popupName, String label, float currentValue, 
                                       float minValue, float maxValue, FloatConsumer onValueChanged) {
+        if (!ImGui.isPopupOpen(popupName)) {
+            return;
+        }
         DialogStyleManager.DialogStyleScope styleScope = DialogStyleManager.applyDialogStyle();
         try {
             if (ImGui.beginPopup(popupName)) {
                 try {
+                    ImFloat draft = POPUP_DRAFTS.computeIfAbsent(popupName, k -> new ImFloat(currentValue));
+                    if (ImGui.isWindowAppearing()) {
+                        draft.set(currentValue);
+                    }
+
                     DialogLayoutHelper.beginSection(label);
                     DialogLayoutHelper.helpText(PlotI18n.tr("dialog.plot.value_range", minValue, maxValue));
                     DialogLayoutHelper.endSection();
 
-                    ImFloat value = new ImFloat(currentValue);
                     ImGui.setNextItemWidth(-1.0f);
-                    if (ImGui.inputFloat("##value", value)) {
-                        value.set(Math.max(minValue, Math.min(maxValue, value.get())));
-                    }
+                    ImGui.inputFloat("##value", draft);
 
                     DialogLayoutHelper.beginFooter();
                     DialogLayoutHelper.FooterResult action =
                             DialogLayoutHelper.footerConfirmCancelCentered(PlotI18n.tr("button.plot.cancel"), PlotI18n.tr("button.plot.confirm"), DialogStyleManager.getContentWidth());
 
                     if (action.confirmClicked() || DialogLayoutHelper.isConfirmShortcutPressed()) {
-                        onValueChanged.accept(value.get());
+                        float clamped = Math.max(minValue, Math.min(maxValue, draft.get()));
+                        draft.set(clamped);
+                        if (onValueChanged != null) {
+                            onValueChanged.accept(clamped);
+                        }
                         ImGui.closeCurrentPopup();
                     }
                     if (action.cancelClicked() || DialogLayoutHelper.isCancelShortcutPressed()) {
@@ -349,18 +360,13 @@ public class ToolbarUIUtils {
     }
 
     /**
-     * 渲染工具栏统一主题提示
+     * 渲染工具栏统一主题提示（直接委托 UIUtils.setTooltip，避免重复压栈颜色）
      */
     public static void renderThemedTooltip(String tooltip) {
         if (tooltip == null || tooltip.isEmpty()) {
             return;
         }
-        var theme = ThemeManager.getInstance().getCurrentTheme();
-        ImGui.pushStyleColor(ImGuiCol.PopupBg, theme.tooltipBackground);
-        ImGui.pushStyleColor(ImGuiCol.Border, theme.buttonBorder);
-        ImGui.pushStyleColor(ImGuiCol.Text, theme.tooltipText);
         UIUtils.setTooltip(tooltip);
-        ImGui.popStyleColor(3);
     }
     
     /**

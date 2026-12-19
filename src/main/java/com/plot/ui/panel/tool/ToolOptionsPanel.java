@@ -72,6 +72,9 @@ public class ToolOptionsPanel implements UIComponent, AutoCloseable, EventListen
         TRIM,
         EXTEND,
         BREAK,
+        COPY,
+        EXPLODE,
+        JOIN,
         TEXT,
         ANNOTATION;
 
@@ -120,6 +123,9 @@ public class ToolOptionsPanel implements UIComponent, AutoCloseable, EventListen
                 case "trim", "修剪", "trimtool" -> TRIM;
                 case "extend", "延伸", "extendtool" -> EXTEND;
                 case "break", "打断", "breaktool" -> BREAK;
+                case "copy", "复制", "copytool" -> COPY;
+                case "explode", "炸开", "explodetool" -> EXPLODE;
+                case "join", "合并", "jointool" -> JOIN;
                 case "text", "文本", "texttool" -> TEXT;
                 case "annotation", "标注", "annotationtool" -> ANNOTATION;
     
@@ -168,81 +174,58 @@ public class ToolOptionsPanel implements UIComponent, AutoCloseable, EventListen
         PlotMod.LOGGER.debug("当前选中工具: {} (ID: {})", 
             currentTool.getName(), currentTool.getId());
 
-        // 设置面板样式
-        // 注意：beginChild 的边框应紧贴窗口边缘，内容边距由窗口级 WindowPadding 控制
-        ImGui.pushStyleVar(ImGuiStyleVar.WindowPadding, 0, 0);  // 边框无内边距，与标题边距一致
+        // 设置面板样式（使用 try/finally 确保任何渲染器异常都不会泄漏 ImGui 样式栈或 beginChild）
+        ImGui.pushStyleVar(ImGuiStyleVar.WindowPadding, 0, 0);
         ImGui.pushStyleVar(ImGuiStyleVar.FramePadding, 4, 4);
         ImGui.pushStyleColor(ImGuiCol.PopupBg, theme.tooltipBackground);
         ImGui.pushStyleColor(ImGuiCol.Text, theme.tooltipText);
         ImGui.pushStyleColor(ImGuiCol.Border, theme.buttonBorder);
-
-        // 允许滚动：当内容高度超过可用高度时可使用滚轮浏览
-        int flags = ImGuiWindowFlags.None;
-
-        // 获取可用区域
-        float availableWidth = ImGui.getContentRegionAvailX();
-        float availableHeight = ImGui.getContentRegionAvailY();
-        
-        // 预先计算内容高度（首次渲染使用估算值，后续使用实际测量值）
-        float infoHeight = HeightCalculator.getToolInfoHeight();
-        float separatorHeight = HeightCalculator.getSeparatorHeight();
-        float optionsHeight = calculateOptionsHeight(currentTool);
-        
-        // 为修改工具添加额外的高度缓冲
-        ToolType toolType = ToolType.fromString(currentTool.getId());
-        float extraHeight = getExtraHeightForTool(toolType);
-        // 使用固定的边距值计算目标高度，因为边框无内边距
-        float estimatedHeight = infoHeight + separatorHeight + optionsHeight + extraHeight + PANEL_PADDING * 2;
-        float desiredHeight = toolPanelHeightCache.getOrDefault(toolType, estimatedHeight);
-        float totalHeight = Math.max(MIN_PANEL_HEIGHT, Math.min(desiredHeight, availableHeight));
-        
-        PlotMod.LOGGER.debug("工具面板高度计算 - 信息: {}, 分隔线: {}, 选项: {}, 额外: {}, 目标: {}, 实际: {}", 
-            infoHeight, separatorHeight, optionsHeight, extraHeight, desiredHeight, totalHeight);
-        
-        // 使用计算出的精确高度
-        // 在 beginChild 内部设置内容边距，保持与标题边距一致
-        ImGui.pushStyleVar(ImGuiStyleVar.WindowPadding, PANEL_PADDING, PANEL_PADDING);
-        if (ImGui.beginChild("##tool_panel", availableWidth, totalHeight, true, flags)) {
-            float contentStartY = ImGui.getCursorPosY();
-
-            // 工具信息部分
-            ImGui.pushStyleVar(ImGuiStyleVar.FramePadding, 4, 4);
-            renderToolInfo(currentTool);
-            ImGui.popStyleVar();
-
-            // 分隔线
-            ImGui.separator();
-
-            // 工具选项部分
-            ImGui.pushStyleVar(ImGuiStyleVar.FramePadding, 4, 4);
-            float actualOptionsHeight = renderToolOptions();
-            ImGui.popStyleVar();
-
-            // 将“使用方法”统一放在控件区域下方
-            ImGui.separator();
-            ImGui.pushStyleVar(ImGuiStyleVar.FramePadding, 4, 4);
-            renderToolUsage(currentTool);
-            ImGui.popStyleVar();
+        try {
+            int flags = ImGuiWindowFlags.None;
+            float availableWidth = ImGui.getContentRegionAvailX();
+            float availableHeight = ImGui.getContentRegionAvailY();
             
-            // 记录实际渲染高度与预计算高度的差异，用于调试
-            if (Math.abs(actualOptionsHeight - optionsHeight) > 1.0f) {
-                PlotMod.LOGGER.debug("工具选项高度差异 - 预计算: {}, 实际: {}, 差异: {}", 
-                    optionsHeight, actualOptionsHeight, actualOptionsHeight - optionsHeight);
+            float infoHeight = HeightCalculator.getToolInfoHeight();
+            float separatorHeight = HeightCalculator.getSeparatorHeight();
+            float optionsHeight = calculateOptionsHeight(currentTool);
+            
+            ToolType toolType = ToolType.fromString(currentTool.getId());
+            float extraHeight = getExtraHeightForTool(toolType);
+            float estimatedHeight = infoHeight + separatorHeight + optionsHeight + extraHeight + PANEL_PADDING * 2;
+            float desiredHeight = toolPanelHeightCache.getOrDefault(toolType, estimatedHeight);
+            float totalHeight = Math.max(MIN_PANEL_HEIGHT, Math.min(desiredHeight, availableHeight));
+            
+            ImGui.pushStyleVar(ImGuiStyleVar.WindowPadding, PANEL_PADDING, PANEL_PADDING);
+            try {
+                if (ImGui.beginChild("##tool_panel", availableWidth, totalHeight, true, flags)) {
+                    float contentStartY = ImGui.getCursorPosY();
+
+                    renderToolInfo(currentTool);
+                    ImGui.separator();
+                    float actualOptionsHeight = renderToolOptions();
+                    ImGui.separator();
+                    renderToolUsage(currentTool);
+                    
+                    if (Math.abs(actualOptionsHeight - optionsHeight) > 1.0f) {
+                        PlotMod.LOGGER.debug("工具选项高度差异 - 预计算: {}, 实际: {}, 差异: {}", 
+                            optionsHeight, actualOptionsHeight, actualOptionsHeight - optionsHeight);
+                    }
+
+                    float contentEndY = ImGui.getCursorPosY();
+                    float measuredContentHeight = Math.max(
+                        MIN_PANEL_HEIGHT,
+                        (contentEndY - contentStartY) + PANEL_PADDING * 2
+                    );
+                    toolPanelHeightCache.put(toolType, measuredContentHeight);
+                }
+            } finally {
+                ImGui.endChild();
+                ImGui.popStyleVar(1);
             }
-
-            float contentEndY = ImGui.getCursorPosY();
-            float measuredContentHeight = Math.max(
-                MIN_PANEL_HEIGHT,
-                (contentEndY - contentStartY) + PANEL_PADDING * 2
-            );
-            // 每帧按真实内容高度回写，确保所有工具都严格自适应
-            toolPanelHeightCache.put(toolType, measuredContentHeight);
+        } finally {
+            ImGui.popStyleColor(3);
+            ImGui.popStyleVar(2);
         }
-        ImGui.endChild();
-        ImGui.popStyleVar(1);  // 弹出 beginChild 内部的 WindowPadding(4,4)
-
-        ImGui.popStyleColor(3);
-        ImGui.popStyleVar(2);  // 弹出外部的 WindowPadding(0,0) 和 FramePadding(4,4)
     }
 
     public void renderDeferredModals() {
@@ -497,6 +480,7 @@ public class ToolOptionsPanel implements UIComponent, AutoCloseable, EventListen
             case TRIM -> baseHeight;  // 修剪工具
             case EXTEND -> baseHeight * 1.1f;  // 延伸工具
             case BREAK -> baseHeight * 1.2f;  // 打断工具
+            case COPY, EXPLODE, JOIN -> baseHeight * 0.6f;  // 复制/炸开/合并工具
             case TEXT -> baseHeight;  // 文本工具
             case ANNOTATION -> baseHeight * 0.8f;  // 标注工具
 
@@ -534,6 +518,7 @@ public class ToolOptionsPanel implements UIComponent, AutoCloseable, EventListen
             case TRIM -> lineHeight * 10 + framePadding * 4 + itemSpacing * 3;  // 修剪工具
             case EXTEND -> lineHeight * 10 + framePadding * 5 + itemSpacing * 4;  // 延伸工具
             case BREAK -> lineHeight * 8 + framePadding * 6 + itemSpacing * 5;  // 打断工具
+            case COPY, EXPLODE, JOIN -> lineHeight * 6 + framePadding * 2 + itemSpacing;
             case TEXT -> lineHeight * 20 + framePadding * 3 + itemSpacing * 2;  // 文本工具
             case ANNOTATION -> lineHeight * 8 + framePadding * 4 + itemSpacing * 3;  // 标注工具
             case UNKNOWN -> lineHeight * 5 + framePadding * 2 + itemSpacing;  // 未知工具

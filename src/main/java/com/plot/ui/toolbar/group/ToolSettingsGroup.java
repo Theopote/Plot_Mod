@@ -45,10 +45,16 @@ public class ToolSettingsGroup extends AbstractToolbarGroup {
         } finally {
             popButtonStyles();
         }
-        
-        // 渲染设置窗口
-        snapManager.renderSettingsWindow();
-        gridManager.renderSettingsWindow();
+    }
+
+    @Override
+    public void renderDeferredWindows() {
+        if (snapManager != null) {
+            snapManager.renderSettingsWindow();
+        }
+        if (gridManager != null) {
+            gridManager.renderSettingsWindow();
+        }
     }
     
     /**
@@ -57,7 +63,7 @@ public class ToolSettingsGroup extends AbstractToolbarGroup {
     private void renderSnapButton() {
         if (ToolbarUIUtils.renderToolbarButton(
                 ControlPanelIcons.getIdentifier(ControlPanelIcons.MAGNET),
-                PlotI18n.tr("toolbar.plot.snap"), false, snapManager.isEnabled())) {
+                null, false, snapManager.isEnabled())) {
             snapManager.setEnabled(!snapManager.isEnabled());
         }
         
@@ -76,7 +82,7 @@ public class ToolSettingsGroup extends AbstractToolbarGroup {
         boolean isGridEnabled = gridManager.isEnabled();
         if (ToolbarUIUtils.renderToolbarButton(
                 ControlPanelIcons.getIdentifier(ControlPanelIcons.GRID),
-                PlotI18n.tr("toolbar.plot.grid"), false, isGridEnabled)) {
+                null, false, isGridEnabled)) {
             boolean newState = !isGridEnabled;
             
             LOGGER.debug("======= 网格按钮被点击 =======");
@@ -106,10 +112,11 @@ public class ToolSettingsGroup extends AbstractToolbarGroup {
     private void renderClearButton() {
         if (ToolbarUIUtils.renderToolbarButton(
                 ControlPanelIcons.getIdentifier(ControlPanelIcons.CLEAR),
-                PlotI18n.tr("toolbar.plot.clear_canvas"))) {
-            // 使用命令系统，支持撤销和重做
-            ClearCanvasCommand command = new ClearCanvasCommand(appState);
-            ApplicationContext.getInstance().getCommandService().execute(command);
+                null)) {
+            if (appState != null) {
+                ClearCanvasCommand command = new ClearCanvasCommand(appState);
+                ApplicationContext.getInstance().getCommandService().execute(command);
+            }
         }
 
         if (ImGui.isItemHovered()) {

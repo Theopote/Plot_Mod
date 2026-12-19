@@ -28,6 +28,19 @@ public class ControlSlidersGroup extends AbstractToolbarGroup {
     private float[] opacityValue = new float[1];
     private float[] dayTimeValue = new float[1];
     
+    // 单滑块维度激活状态（替代全局 isMouseDown(0)，避免键盘/弹窗输入被 16ms 同步覆盖）
+    private boolean viewSliderActive = false;
+    private boolean opacitySliderActive = false;
+    private boolean dayTimeSliderActive = false;
+
+    // 时间命令节流：拖动时最多每 150ms 发送一次，松手立即提交，防止 /time set 刷屏
+    private long lastDayTimeCommitMs = 0L;
+    private static final long DAY_TIME_THROTTLE_MS = 150L;
+    private static final float MAX_DAY_TIME = 23999.0f;
+    private static final float DEFAULT_VIEW_DISTANCE = 50.0f;
+    private static final float DEFAULT_OPACITY_PERCENT = 100.0f;
+    private static final float DEFAULT_DAY_TIME = 6000.0f;
+
     // 上次同步的时间戳，用于避免频繁同步
     private long lastSyncTime = 0;
     private static final long SYNC_INTERVAL_MS = 16; // 约60fps的同步频率
@@ -53,10 +66,60 @@ public class ControlSlidersGroup extends AbstractToolbarGroup {
      * 从管理器同步当前值到本地状态
      */
     private void syncValuesFromManagers() {
-        viewDistanceValue[0] = CameraManager.getInstance().getViewDistance();
-        opacityValue[0] = appState != null ? appState.getOpacity() * 100.0f : 0.0f;
-        dayTimeValue[0] = WorldTimeManager.getInstance().getCurrentDayTime();
+        String viewPopup = getViewPopupId();
+        String opacityPopup = getOpacityPopupId();
+        String dayTimePopup = getDayTimePopupId();
+        if (!viewSliderActive && !ImGui.isPopupOpen(viewPopup)) {
+            viewDistanceValue[0] = CameraManager.getInstance().getViewDistance();
+        }
+        if (!opacitySliderActive && !ImGui.isPopupOpen(opacityPopup)) {
+            opacityValue[0] = appState != null ? appState.getOpacity() * 100.0f : 0.0f;
+        }
+        if (!dayTimeSliderActive && !ImGui.isPopupOpen(dayTimePopup)) {
+            dayTimeValue[0] = WorldTimeManager.getInstance().getCurrentDayTime();
+        }
         lastSyncTime = System.currentTimeMillis();
+    }
+
+    private String getViewPopupId() {
+        return "##popup_view_distance_" + System.identityHashCode(viewDistanceValue);
+    }
+
+    private String getOpacityPopupId() {
+        return "##popup_opacity_" + System.identityHashCode(opacityValue);
+    }
+
+    private String getDayTimePopupId() {
+        return "##popup_day_time_" + System.identityHashCode(dayTimeValue);
+    }
+
+    private void applyOpacity(float percent) {
+        float clamped = Math.max(0.0f, Math.min(100.0f, percent));
+        opacityValue[0] = clamped;
+        float normalizedOpacity = clamped / 100.0f;
+        if (appState != null) {
+            appState.setOpacity(normalizedOpacity);
+        }
+        if (eventBus != null) {
+            eventBus.publish(new OpacityChangeEvent(normalizedOpacity));
+        }
+    }
+
+    private void commitDayTime(float ticks, boolean force) {
+        float clamped = Math.max(0.0f, Math.min(MAX_DAY_TIME, ticks));
+        dayTimeValue[0] = clamped;
+        long now = System.currentTimeMillis();
+        if (force || now - lastDayTimeCommitMs >= DAY_TIME_THROTTLE_MS) {
+            WorldTimeManager.getInstance().setDayTime(clamped);
+            lastDayTimeCommitMs = now;
+        }
+    }
+
+    private static String formatGameClock(float ticks) {
+        int totalMinutes = Math.round(((ticks + 6000.0f) % 24000.0f) / 1000.0f * 60.0f);
+        int hour = (totalMinutes / 60) % 24;
+        int minute = totalMinutes % 60;
+        return String.format("%02d:%02d", hour, minute);
     }
     
     @Override
@@ -108,7 +171,7 @@ public class ControlSlidersGroup extends AbstractToolbarGroup {
      */
     public void renderCompactSingleRow(float targetHeight, float sliderWidth) {
         long currentTime = System.currentTimeMillis();
-        if (currentTime - lastSyncTime > SYNC_INTERVAL_MS && !isAnySliderActive()) {
+        if (currentTime - lastSyncTime > SYNC_INTERVAL_MS) {
             syncValuesFromManagers();
         }
 
@@ -117,8 +180,12 @@ public class ControlSlidersGroup extends AbstractToolbarGroup {
         setupCompactSliderStyles(framePaddingY);
         try {
             boolean isLocked = CameraManager.getInstance().getOrthographicCamera().isLocked();
+            String viewPopupId = getViewPopupId();
+            String opacityPopupId = getOpacityPopupId();
+            String dayTimePopupId = getDayTimePopupId();
 
             // 视距
+            ImGui.alignTextToFramePadding();
             ImGui.text(PlotI18n.tr("panel.plot.view_range"));
             ImGui.sameLine(0, UILayout.Toolbar.ITEM_SPACING);
             ImGui.pushItemWidth(sliderWidth);
@@ -135,22 +202,32 @@ public class ControlSlidersGroup extends AbstractToolbarGroup {
                         "%.0f")) {
                     CameraManager.getInstance().setViewDistance(viewDistanceValue[0]);
                 }
-                // 松手后立即刷新区块，避免仅依赖 500ms 节流导致新视野空白
+                viewSliderActive = ImGui.isItemActive();
                 if (ImGui.isItemDeactivatedAfterEdit()) {
+                    CameraManager.getInstance().refreshChunksForViewDistanceNow();
+                }
+                if (!isLocked && ImGui.isItemHovered() && ImGui.isMouseDoubleClicked(0)) {
+                    float def = Math.max(ViewRangeSettings.getSliderMin(),
+                        Math.min(ViewRangeSettings.getSliderMax(), DEFAULT_VIEW_DISTANCE));
+                    viewDistanceValue[0] = def;
+                    CameraManager.getInstance().setViewDistance(def);
                     CameraManager.getInstance().refreshChunksForViewDistanceNow();
                 }
                 if (isLocked) {
                     ImGui.endDisabled();
                 }
-                if (ImGui.isItemHovered() && ImGui.isMouseClicked(1)) {
-                    String uniquePopupTitle = "视图范围输入_" + System.identityHashCode(viewDistanceValue);
-                    ImGui.openPopup(uniquePopupTitle);
+                if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+                    ToolbarUIUtils.renderThemedTooltip(
+                        String.format("%s: %.0f", PlotI18n.tr("panel.plot.view_range"), viewDistanceValue[0]));
+                    if (!isLocked && ImGui.isMouseClicked(1)) {
+                        ImGui.openPopup(viewPopupId);
+                    }
                 }
             } finally {
                 ImGui.popItemWidth();
             }
             ToolbarUIUtils.renderInputPopup(
-                "视图范围输入_" + System.identityHashCode(viewDistanceValue),
+                viewPopupId,
                 PlotI18n.tr("toolbar.plot.input_view_range"),
                 viewDistanceValue[0],
                 ViewRangeSettings.getSliderMin(),
@@ -165,59 +242,67 @@ public class ControlSlidersGroup extends AbstractToolbarGroup {
             ImGui.sameLine(0, UILayout.Toolbar.ITEM_SPACING * 2.0f);
 
             // 透明
+            ImGui.alignTextToFramePadding();
             ImGui.text(PlotI18n.tr("panel.plot.canvas_opacity"));
             ImGui.sameLine(0, UILayout.Toolbar.ITEM_SPACING);
             ImGui.pushItemWidth(sliderWidth);
             try {
                 String sliderID2 = "##slider_opacity_compact_" + System.identityHashCode(opacityValue);
                 if (ImGui.sliderFloat(sliderID2, opacityValue, 0.0f, 100.0f, "%.0f%%")) {
-                    float normalizedOpacity = opacityValue[0] / 100.0f;
-                    eventBus.publish(new OpacityChangeEvent(normalizedOpacity));
-                    appState.setOpacity(normalizedOpacity);
+                    applyOpacity(opacityValue[0]);
                 }
-                if (ImGui.isItemHovered() && ImGui.isMouseClicked(1)) {
-                    String uniquePopupTitle2 = "画布透明度输入_" + System.identityHashCode(opacityValue);
-                    ImGui.openPopup(uniquePopupTitle2);
+                opacitySliderActive = ImGui.isItemActive();
+                if (ImGui.isItemHovered()) {
+                    ToolbarUIUtils.renderThemedTooltip(
+                        String.format("%s: %.0f%%", PlotI18n.tr("panel.plot.canvas_opacity"), opacityValue[0]));
+                    if (ImGui.isMouseDoubleClicked(0)) {
+                        applyOpacity(DEFAULT_OPACITY_PERCENT);
+                    } else if (ImGui.isMouseClicked(1)) {
+                        ImGui.openPopup(opacityPopupId);
+                    }
                 }
             } finally {
                 ImGui.popItemWidth();
             }
             ToolbarUIUtils.renderInputPopup(
-                "画布透明度输入_" + System.identityHashCode(opacityValue),
+                opacityPopupId,
                 PlotI18n.tr("toolbar.plot.input_opacity"), opacityValue[0], 0.0f, 100.0f,
-                newValue -> {
-                    opacityValue[0] = newValue;
-                    float normalizedOpacity = newValue / 100.0f;
-                    eventBus.publish(new OpacityChangeEvent(normalizedOpacity));
-                    appState.setOpacity(normalizedOpacity);
-                }
+                this::applyOpacity
             );
 
             ImGui.sameLine(0, UILayout.Toolbar.ITEM_SPACING * 2.0f);
 
-            // 时间
+            // 时间（0..23999，拖动节流 + 松手提交避免 /time set 刷屏）
+            ImGui.alignTextToFramePadding();
             ImGui.text(PlotI18n.tr("panel.plot.day_time"));
             ImGui.sameLine(0, UILayout.Toolbar.ITEM_SPACING);
             ImGui.pushItemWidth(sliderWidth);
             try {
                 String sliderID3 = "##slider_dayTime_compact_" + System.identityHashCode(dayTimeValue);
-                if (ImGui.sliderFloat(sliderID3, dayTimeValue, 0.0f, 24000.0f, "%.0f")) {
-                    WorldTimeManager.getInstance().setDayTime(dayTimeValue[0]);
+                if (ImGui.sliderFloat(sliderID3, dayTimeValue, 0.0f, MAX_DAY_TIME, "%.0f")) {
+                    commitDayTime(dayTimeValue[0], false);
                 }
-                if (ImGui.isItemHovered() && ImGui.isMouseClicked(1)) {
-                    String uniquePopupTitle3 = "时间输入_" + System.identityHashCode(dayTimeValue);
-                    ImGui.openPopup(uniquePopupTitle3);
+                dayTimeSliderActive = ImGui.isItemActive();
+                if (ImGui.isItemDeactivatedAfterEdit()) {
+                    commitDayTime(dayTimeValue[0], true);
+                }
+                if (ImGui.isItemHovered()) {
+                    ToolbarUIUtils.renderThemedTooltip(
+                        String.format("%s: %.0f (%s)", PlotI18n.tr("panel.plot.day_time"),
+                            dayTimeValue[0], formatGameClock(dayTimeValue[0])));
+                    if (ImGui.isMouseDoubleClicked(0)) {
+                        commitDayTime(DEFAULT_DAY_TIME, true);
+                    } else if (ImGui.isMouseClicked(1)) {
+                        ImGui.openPopup(dayTimePopupId);
+                    }
                 }
             } finally {
                 ImGui.popItemWidth();
             }
             ToolbarUIUtils.renderInputPopup(
-                "时间输入_" + System.identityHashCode(dayTimeValue),
-                PlotI18n.tr("toolbar.plot.input_day_time"), dayTimeValue[0], 0.0f, 24000.0f,
-                newValue -> {
-                    dayTimeValue[0] = newValue;
-                    WorldTimeManager.getInstance().setDayTime(newValue);
-                }
+                dayTimePopupId,
+                PlotI18n.tr("toolbar.plot.input_day_time"), dayTimeValue[0], 0.0f, MAX_DAY_TIME,
+                newValue -> commitDayTime(newValue, true)
             );
         } finally {
             cleanupCompactSliderStyles();
@@ -259,8 +344,7 @@ public class ControlSlidersGroup extends AbstractToolbarGroup {
      * 这个方法需要在渲染滑动条之后调用才有效，这里作为简单的实现
      */
     private boolean isAnySliderActive() {
-        // 简单实现：如果鼠标正在拖拽，认为可能有滑动条激活
-        return ImGui.isMouseDown(0);
+        return viewSliderActive || opacitySliderActive || dayTimeSliderActive;
     }
     
     /**
