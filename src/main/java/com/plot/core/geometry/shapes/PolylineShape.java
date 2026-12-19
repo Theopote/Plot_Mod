@@ -44,7 +44,12 @@ public class PolylineShape extends Shape implements IExtendableShape {
     public List<Vec2d> getPoints() { return new ArrayList<>(points); }
     public void setPoints(List<Vec2d> points) { this.points = new ArrayList<>(points); markSegmentsDirty(); }
     public boolean isClosed() { return closed; }
-    public void setClosed(boolean closed) { this.closed = closed; }
+    public void setClosed(boolean closed) {
+        if (this.closed != closed) {
+            this.closed = closed;
+            markSegmentsDirty();
+        }
+    }
     
     private List<LineShape> getSegments() {
         if (!segmentsDirty && cachedSegments != null) return cachedSegments;
@@ -58,7 +63,7 @@ public class PolylineShape extends Shape implements IExtendableShape {
             segments.add(new LineShape(points.get(i), points.get(i + 1)));
         }
         if (closed && points.size() > 2) {
-            segments.add(new LineShape(points.getFirst(), points.getLast()));
+            segments.add(new LineShape(points.getLast(), points.getFirst()));
         }
         cachedSegments = segments;
         segmentsDirty = false;
@@ -247,16 +252,19 @@ public class PolylineShape extends Shape implements IExtendableShape {
     
     @Override
     public double getSignedDistance(Vec2d point) {
-        double minDistance = Double.POSITIVE_INFINITY;
+        double minDist = Double.POSITIVE_INFINITY;
+        double signedDist = Double.POSITIVE_INFINITY;
         
         for (LineShape segment : getSegments()) {
-            double distance = segment.getSignedDistance(point);
-            if (Math.abs(distance) < Math.abs(minDistance)) {
-                minDistance = distance;
+            double segDist = GeometryUtils.pointToSegmentDistance(point, segment.getStart(), segment.getEnd());
+            if (segDist < minDist) {
+                minDist = segDist;
+                double s = segment.getSignedDistance(point);
+                signedDist = (Double.isFinite(s) && s < 0) ? -segDist : segDist;
             }
         }
         
-        return minDistance;
+        return signedDist;
     }
     
     @Override
@@ -288,8 +296,8 @@ public class PolylineShape extends Shape implements IExtendableShape {
         for (SplitPoint sp : allPoints) {
             currentPoints.add(sp.point);
             
-            // 如果遇到原始顶点且当前点列表不为空，创建一个新的多段线
-            if (sp.isOriginalVertex) {
+            // 遇到分割点时切分并生成子多段线
+            if (!sp.isOriginalVertex) {
                 if (currentPoints.size() >= 2) {
                     PolylineShape newPolyline = new PolylineShape(new ArrayList<>(currentPoints), false);
                     if (getStyle() != null) {
@@ -977,7 +985,15 @@ public class PolylineShape extends Shape implements IExtendableShape {
     
     @Override
     public double getDistanceToPoint(Vec2d point) {
-        return GeometryUtils.getDistanceToPolyline(points, point);
+        if (points.size() < 2) {
+            return points.isEmpty() ? Double.MAX_VALUE : point.distance(points.getFirst());
+        }
+        double minDist = GeometryUtils.getDistanceToPolyline(points, point);
+        if (closed && points.size() > 2) {
+            double closingDist = GeometryUtils.pointToSegmentDistance(point, points.getLast(), points.getFirst());
+            minDist = Math.min(minDist, closingDist);
+        }
+        return minDist;
     }
     
     @Override

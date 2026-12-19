@@ -249,24 +249,38 @@ public class GeometryUtils {
         Vec2d v2 = end2.subtract(start2);
         
         double cross = v1.cross(v2);
-        if (equals(cross, 0)) {
-            // 平行或共线
-            if (isPointOnSegment(start2, start1, end1)) result.add(start2);
-            if (isPointOnSegment(end2, start1, end1)) result.add(end2);
-            if (isPointOnSegment(start1, start2, end2)) result.add(start1);
-            if (isPointOnSegment(end1, start2, end2)) result.add(end1);
+        double scale = Math.max(1.0, v1.length() * v2.length());
+        if (Math.abs(cross) <= EPSILON * scale) {
+            // 平行或共线（去重）
+            addUniquePoint(result, start2, start1, end1);
+            addUniquePoint(result, end2, start1, end1);
+            addUniquePoint(result, start1, start2, end2);
+            addUniquePoint(result, end1, start2, end2);
         } else {
-            // 相交
+            // 相交（允许端点微小容差）
             Vec2d w = start2.subtract(start1);
             double t1 = w.cross(v2) / cross;
             double t2 = w.cross(v1) / cross;
             
-            if (t1 >= 0 && t1 <= 1 && t2 >= 0 && t2 <= 1) {
-                result.add(start1.add(v1.multiply(t1)));
+            if (t1 >= -EPSILON && t1 <= 1.0 + EPSILON && t2 >= -EPSILON && t2 <= 1.0 + EPSILON) {
+                double clampedT1 = Math.max(0.0, Math.min(1.0, t1));
+                result.add(start1.add(v1.multiply(clampedT1)));
             }
         }
         
         return result;
+    }
+
+    private static void addUniquePoint(List<Vec2d> result, Vec2d candidate, Vec2d segStart, Vec2d segEnd) {
+        if (!isPointOnSegment(candidate, segStart, segEnd)) {
+            return;
+        }
+        for (Vec2d existing : result) {
+            if (existing.distance(candidate) <= EPSILON) {
+                return;
+            }
+        }
+        result.add(candidate);
     }
     
     /**
@@ -329,6 +343,9 @@ public class GeometryUtils {
         
         double c1 = w.dot(v);
         double c2 = v.dot(v);
+        if (c2 < EPSILON * EPSILON) {
+            return lineStart.multiply(2).subtract(point);
+        }
         double b = c1 / c2;
         
         Vec2d pb = lineStart.add(v.multiply(b));
@@ -354,7 +371,9 @@ public class GeometryUtils {
      * 计算点到椭圆的距离（简化实现）
      */
     public static double getDistanceToEllipse(Vec2d center, double radiusX, double radiusY, Vec2d point) {
-        // 修复：改进椭圆距离计算，使用椭圆上最近点的精确计算
+        if (radiusX <= EPSILON || radiusY <= EPSILON) {
+            return point.distance(center);
+        }
         Vec2d relative = point.subtract(center);
         
         // 如果点在椭圆内部，返回0
@@ -364,19 +383,36 @@ public class GeometryUtils {
             return 0.0;
         }
         
-        // 使用迭代法找到椭圆上最近的点
+        // 先粗采样寻找最优初始角，再用局部黄金分割/牛顿细化收敛到精确最近点
+        double bestAngle = Math.atan2(relative.y / radiusY, relative.x / radiusX);
         double bestDistance = Double.MAX_VALUE;
-        int samples = 64; // 增加采样点数以提高精度
-        
+        int samples = 64;
         for (int i = 0; i < samples; i++) {
             double angle = 2.0 * Math.PI * i / samples;
             double x = center.x + radiusX * Math.cos(angle);
             double y = center.y + radiusY * Math.sin(angle);
-            Vec2d ellipsePoint = new Vec2d(x, y);
-            double distance = point.distance(ellipsePoint);
-            bestDistance = Math.min(bestDistance, distance);
+            double distance = point.distance(new Vec2d(x, y));
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                bestAngle = angle;
+            }
         }
-        
+        double step = 2.0 * Math.PI / samples;
+        for (int iter = 0; iter < 24; iter++) {
+            double leftAngle = bestAngle - step;
+            double rightAngle = bestAngle + step;
+            double dLeft = point.distance(new Vec2d(center.x + radiusX * Math.cos(leftAngle), center.y + radiusY * Math.sin(leftAngle)));
+            double dRight = point.distance(new Vec2d(center.x + radiusX * Math.cos(rightAngle), center.y + radiusY * Math.sin(rightAngle)));
+            if (dLeft < bestDistance) {
+                bestDistance = dLeft;
+                bestAngle = leftAngle;
+            } else if (dRight < bestDistance) {
+                bestDistance = dRight;
+                bestAngle = rightAngle;
+            } else {
+                step *= 0.5;
+            }
+        }
         return bestDistance;
     }
     
@@ -384,6 +420,9 @@ public class GeometryUtils {
      * 判断点是否在椭圆内（简化实现）
      */
     public static boolean isPointInEllipse(Vec2d center, double radiusX, double radiusY, Vec2d point) {
+        if (radiusX <= EPSILON || radiusY <= EPSILON) {
+            return point.distance(center) <= EPSILON;
+        }
         Vec2d relative = point.subtract(center);
         double normalizedX = relative.x / radiusX;
         double normalizedY = relative.y / radiusY;

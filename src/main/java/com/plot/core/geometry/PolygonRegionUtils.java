@@ -65,13 +65,17 @@ public final class PolygonRegionUtils {
     }
 
     public static double computeSignedArea(List<Vec2d> outerRing, List<List<Vec2d>> holes) {
-        double area = signedAreaOfRing(outerRing);
-        if (holes != null) {
-            for (List<Vec2d> hole : holes) {
-                area -= Math.abs(signedAreaOfRing(hole));
-            }
+        double outer = signedAreaOfRing(outerRing);
+        if (outer == 0.0 || holes == null || holes.isEmpty()) {
+            return outer;
         }
-        return area;
+        double holeArea = 0.0;
+        for (List<Vec2d> hole : holes) {
+            holeArea += Math.abs(signedAreaOfRing(hole));
+        }
+        return outer >= 0.0
+                ? Math.max(0.0, outer - holeArea)
+                : Math.min(0.0, outer + holeArea);
     }
 
     public static double computeSignedArea(RegionGeometry geometry) {
@@ -139,15 +143,20 @@ public final class PolygonRegionUtils {
         double maxX = -Double.MAX_VALUE;
         double minZ = Double.MAX_VALUE;
         double maxZ = -Double.MAX_VALUE;
+        boolean hasPoint = false;
         if (points != null) {
             for (Vec2d point : points) {
+                if (point == null) {
+                    continue;
+                }
                 minX = Math.min(minX, point.x);
                 maxX = Math.max(maxX, point.x);
                 minZ = Math.min(minZ, point.y);
                 maxZ = Math.max(maxZ, point.y);
+                hasPoint = true;
             }
         }
-        return new RectBounds(minX, maxX, minZ, maxZ);
+        return hasPoint ? new RectBounds(minX, maxX, minZ, maxZ) : new RectBounds(0, 0, 0, 0);
     }
 
     public static RectBounds normalizedRectBounds(List<Vec2d> points) {

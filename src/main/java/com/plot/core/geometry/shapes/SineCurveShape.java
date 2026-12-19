@@ -182,16 +182,11 @@ public class SineCurveShape extends Shape implements IExtendableShape {
         Vec2d unitDirection = direction.multiply(1.0 / length);
         Vec2d normalDirection = new Vec2d(-unitDirection.y, unitDirection.x);
         
-        // 自适应计算点数
-        int numWaves = (int) Math.ceil(length / wavelength);
+        // 自适应计算点数（使用 long 防溢出，并保证 totalPoints >= 1）
+        long numWaves = Math.max(1L, (long) Math.ceil(length / Math.max(1e-9, wavelength)));
         int pointsPerWave = calculateAdaptivePointsPerWave(length, screenScale);
-        int totalPoints = numWaves * pointsPerWave;
-        
-        // 限制总点数
-        if (totalPoints > MAX_TOTAL_POINTS) {
-            pointsPerWave = MAX_TOTAL_POINTS / numWaves;
-            totalPoints = numWaves * pointsPerWave;
-        }
+        long desiredPoints = numWaves * pointsPerWave;
+        int totalPoints = (int) Math.max(1L, Math.min((long) MAX_TOTAL_POINTS, desiredPoints));
         
         // 生成点
         for (int i = 0; i <= totalPoints; i++) {
@@ -435,9 +430,9 @@ public class SineCurveShape extends Shape implements IExtendableShape {
         startPoint = center.add(startPoint.subtract(center).multiply(scale));
         endPoint = center.add(endPoint.subtract(center).multiply(scale));
 
-        // 缩放参数（长度量）
-        amplitude *= kPerp;
-        wavelength *= kAlong;
+        // 缩放参数（长度量；镜像负行列式时翻转振幅方向，波长保持正下限）
+        amplitude *= (scale.x * scale.y < 0 ? -kPerp : kPerp);
+        wavelength = Math.max(1e-6, wavelength * kAlong);
 
         // 标记缓存失效
         dirty = true;
@@ -450,14 +445,17 @@ public class SineCurveShape extends Shape implements IExtendableShape {
         this.startPoint = transformMatrix.transform(this.startPoint);
         this.endPoint = transformMatrix.transform(this.endPoint);
         
-        // 从矩阵行列式获取平均缩放因子
-        double avgScale = Math.sqrt(Math.abs(transformMatrix.getDeterminant()));
+        // 从矩阵行列式获取平均缩放因子（镜像时翻转振幅方向，波长保持正下限）
+        double det = transformMatrix.getDeterminant();
+        double avgScale = Math.sqrt(Math.abs(det));
         
-        // 缩放尺寸参数
-        this.amplitude *= avgScale;
-        this.wavelength *= avgScale;
+        this.amplitude *= (det < 0 ? -avgScale : avgScale);
+        this.wavelength = Math.max(1e-6, this.wavelength * avgScale);
         
-        this.markDirty(); // 标记需要重新计算
+        // 同时置本类 dirty 与父类 markDirty，避免纯平移/旋转命中过期缓存
+        this.dirty = true;
+        this.cachedPoints = null;
+        this.markDirty();
         return this;
     }
     
@@ -578,17 +576,13 @@ public class SineCurveShape extends Shape implements IExtendableShape {
             }
             
             Vec2d direction = baseline.normalize();
-            if (fromStart) {
-                direction = direction.multiply(-1); // 从起点向前延伸
-            }
-            
-            // 创建延伸后的正弦曲线
+            // 创建延伸后的正弦曲线（从起点向外延伸是 -direction，从终点向外延伸是 +direction）
             Vec2d extendedStart = fromStart ? startPoint.subtract(direction.multiply(maxDistance)) : startPoint;
             Vec2d extendedEnd = fromStart ? endPoint : endPoint.add(direction.multiply(maxDistance));
             
-            // 计算延伸后的相位
+            // 计算延伸后的相位：起点前移 d 后，原起点位于 t = d，需满足 2π*d/λ + newPhase ≡ phase => newPhase = phase - 2π*d/λ
             double phaseOffset = fromStart ? 2 * Math.PI * maxDistance / wavelength : 0;
-            double extendedPhase = fromStart ? phase + phaseOffset : phase;
+            double extendedPhase = fromStart ? normalizePhase(phase - phaseOffset) : phase;
             
             // 创建临时的延伸正弦曲线
             SineCurveShape extendedSine = new SineCurveShape(extendedStart, extendedEnd, amplitude, wavelength, extendedPhase);
@@ -705,10 +699,9 @@ public class SineCurveShape extends Shape implements IExtendableShape {
             // 从起点延伸：保持终点不变，向前延伸起点
             newStartPoint = startPoint.subtract(direction.multiply(distance));
             
-            // 调整相位以保持波形连续性
-            // 延伸距离对应的相位变化 = 2π * 延伸距离 / 波长
+            // 调整相位以保持波形连续性：2π*d/λ + newPhase ≡ phase => newPhase = phase - 2π*d/λ
             double phaseShift = 2 * Math.PI * distance / wavelength;
-            newPhase = phase + phaseShift;
+            newPhase = phase - phaseShift;
             
             // 规范化相位到 [0, 2π) 范围，避免数值误差累积
             newPhase = normalizePhase(newPhase);
@@ -768,10 +761,10 @@ public class SineCurveShape extends Shape implements IExtendableShape {
             // 从起点延伸到目标点：保持终点不变，将起点移动到目标点
             newStartPoint = toPoint;
             
-            // 计算延伸距离并调整相位
+            // 计算延伸距离并调整相位：newPhase = phase - 2π*d/λ
             double distance = startPoint.distance(toPoint);
             double phaseShift = 2 * Math.PI * distance / wavelength;
-            newPhase = phase + phaseShift;
+            newPhase = phase - phaseShift;
             
             // 规范化相位到 [0, 2π) 范围，避免数值误差累积
             newPhase = normalizePhase(newPhase);
@@ -824,8 +817,16 @@ public class SineCurveShape extends Shape implements IExtendableShape {
             Vec2d p1 = points.get(i);
             Vec2d p2 = points.get(i + 1);
 
-            // 使用更精确的点到线段距离计算
-            Vec2d segmentClosest = GeometryUtils.projectPointOnLine(point, p1, p2);
+            // 投影到有限线段 [p1, p2]（而非无限直线）
+            Vec2d seg = p2.subtract(p1);
+            double segLenSq = seg.lengthSquared();
+            Vec2d segmentClosest;
+            if (segLenSq <= 1e-12) {
+                segmentClosest = p1;
+            } else {
+                double t = Math.max(0.0, Math.min(1.0, point.subtract(p1).dot(seg) / segLenSq));
+                segmentClosest = p1.add(seg.multiply(t));
+            }
             double distance = point.distance(segmentClosest);
             
             if (distance < minDistance) {

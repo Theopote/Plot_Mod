@@ -358,9 +358,12 @@ public class AffineTransform {
      * 检查是否为纯旋转
      */
     public boolean isRotation() {
-        double scaleX = getScaleX();
-        double scaleY = getScaleY();
+        double[] components = decompose();
+        double scaleX = components[1];
+        double scaleY = components[2];
+        double shearX = components[3];
         return Math.abs(scaleX - 1.0) < 1e-10 && Math.abs(scaleY - 1.0) < 1e-10 &&
+               Math.abs(shearX) < 1e-10 &&
                Math.abs(m02) < 1e-10 && Math.abs(m12) < 1e-10;
     }
     

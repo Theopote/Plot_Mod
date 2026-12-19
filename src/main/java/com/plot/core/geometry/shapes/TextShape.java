@@ -409,10 +409,10 @@ public class TextShape extends Shape {
         }
         
         // 计算旋转后边界框的最小和最大坐标
-        double minX = Double.MAX_VALUE;
-        double minY = Double.MAX_VALUE;
-        double maxX = Double.MIN_VALUE;
-        double maxY = Double.MIN_VALUE;
+        double minX = Double.POSITIVE_INFINITY;
+        double minY = Double.POSITIVE_INFINITY;
+        double maxX = Double.NEGATIVE_INFINITY;
+        double maxY = Double.NEGATIVE_INFINITY;
         
         for (Vec2d corner : rotatedCorners) {
             minX = Math.min(minX, corner.x);
@@ -899,10 +899,11 @@ public class TextShape extends Shape {
         // 缩放位置
         position = center.add(position.subtract(center).multiply(scale));
         
-        // 缩放字体大小
+        // 缩放字体大小（单轴负缩放时取绝对值防止 sqrt(负数) 产生 NaN）
         if (textStyle != null) {
             float currentFontSize = textStyle.getFontSize();
-            float newFontSize = currentFontSize * (float) Math.sqrt(scale.x * scale.y); // 使用几何平均值
+            float scaleFactor = (float) Math.sqrt(Math.abs(scale.x * scale.y));
+            float newFontSize = Math.max(1.0f, currentFontSize * scaleFactor);
             textStyle = textStyle.withFontSize(newFontSize);
         }
         
@@ -1042,7 +1043,8 @@ public class TextShape extends Shape {
             
             for (int i = 0; i < glyphCount; i++) {
                 try {
-                    java.awt.Shape glyphShape = glyphVector.getGlyphOutline(i, (float) currentX, (float) currentY);
+                    // getGlyphOutline 内部已包含第 i 个字形的水平偏移，不应再额外累加 advanceX
+                    java.awt.Shape glyphShape = glyphVector.getGlyphOutline(i, (float) position.x, (float) position.y);
                     
                     if (glyphShape != null && !glyphShape.getBounds().isEmpty()) {
                         List<PolylineShape> strokePaths = convertAwtShapeToPolylineShapes(glyphShape);
@@ -1051,6 +1053,9 @@ public class TextShape extends Shape {
                             char ch = text.length() > i ? text.charAt(i) : '?';
                             int totalPoints = 0;
                             for (PolylineShape path : strokePaths) {
+                                if (Math.abs(rotation) > 1e-9) {
+                                    path.rotate(rotation, position);
+                                }
                                 path.setStyle(charStyle.clone());
                                 graphics.add(path);
                                 totalPoints += path.getPoints().size();
@@ -1066,11 +1071,6 @@ public class TextShape extends Shape {
                     }
                 } catch (Exception e) {
                     LOGGER.warn("TextShape.convertToGraphics: 转换字符 {} 时出错: {}", i, e.getMessage());
-                }
-                
-                // 移动到下一个字符位置
-                if (i < glyphCount - 1) {
-                    currentX += glyphVector.getGlyphMetrics(i).getAdvanceX();
                 }
             }
             
@@ -1169,4 +1169,19 @@ public class TextShape extends Shape {
             LOGGER.error("渲染文字ImGui时发生错误: {}", e.getMessage(), e);
         }
     }
-} 
+
+    @Override
+    public Shape clone() {
+        TextShape clone = (TextShape) super.clone();
+        if (this.position != null) {
+            clone.position = new Vec2d(this.position.x, this.position.y);
+        }
+        if (this.textStyle != null) {
+            clone.textStyle = (TextStyle) this.textStyle.clone();
+        }
+        clone.boundsDirty = true;
+        clone.cachedFontMetrics = null;
+        clone.lastTextStyle = null;
+        return clone;
+    }
+}

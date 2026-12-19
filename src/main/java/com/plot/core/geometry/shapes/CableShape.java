@@ -594,7 +594,10 @@ public class CableShape extends Shape implements IExtendableShape {
 
     private double calculateElasticCatenaryY(double t, double length, double startY, double endY) {
         double heightDiff = endY - startY;
-        double horizontalDist = Math.sqrt(length * length - heightDiff * heightDiff);
+        double horizontalDist = Math.sqrt(Math.max(0.0, length * length - heightDiff * heightDiff));
+        if (horizontalDist < 1e-6) {
+            return startY + heightDiff * t;
+        }
         double effectiveSag = sagParameter * (2.0 - tensionFactor);
         effectiveSag = Math.max(MIN_SAG, Math.min(MAX_SAG, effectiveSag));
         double a = horizontalDist / (2 * effectiveSag);
@@ -681,17 +684,25 @@ public class CableShape extends Shape implements IExtendableShape {
             this.sagPoint = transformMatrix.transform(this.sagPoint);
         }
         
-        // 从矩阵行列式获取平均缩放因子
-        double avgScale = Math.sqrt(Math.abs(transformMatrix.getDeterminant()));
+        // 从矩阵行列式获取平均缩放因子（镜像/负行列式时翻转 sagDirection 保持下垂方向）
+        double det = transformMatrix.getDeterminant();
+        double avgScale = Math.sqrt(Math.abs(det));
+        if (det < 0.0) {
+            this.sagDirection = -this.sagDirection;
+        }
         
         // 缩放尺寸参数
         this.sagParameter *= avgScale;
+        if (this.sagDepth > 0.0) {
+            this.sagDepth *= avgScale;
+        }
         
         // 变换生成的点
         this.multiSegmentPoints = transformPoints(this.multiSegmentPoints, transformMatrix::transform);
         this.pathPoints = transformPoints(this.pathPoints, transformMatrix::transform);
         
-        this.markDirty(); // 标记需要重新计算
+        invalidateCache();
+        this.markDirty();
         return this;
     }
 
@@ -735,6 +746,8 @@ public class CableShape extends Shape implements IExtendableShape {
 
         this.start = mirrorTransform.apply(this.start);
         this.end = mirrorTransform.apply(this.end);
+        // 镜像翻转手性，翻转 sagDirection 保持正确的镜像弧垂方向
+        this.sagDirection = -this.sagDirection;
         if (sagPoint != null) {
             sagPoint = mirrorTransform.apply(sagPoint);
         }
@@ -746,10 +759,10 @@ public class CableShape extends Shape implements IExtendableShape {
     @Override
     public BoundingBox getBoundingBox() {
         if (pathPoints != null && !pathPoints.isEmpty()) {
-            double minX = Double.MAX_VALUE;
-            double minY = Double.MAX_VALUE;
-            double maxX = Double.MIN_VALUE;
-            double maxY = Double.MIN_VALUE;
+            double minX = Double.POSITIVE_INFINITY;
+            double minY = Double.POSITIVE_INFINITY;
+            double maxX = Double.NEGATIVE_INFINITY;
+            double maxY = Double.NEGATIVE_INFINITY;
 
             for (Vec2d point : generateCatenaryPoints(1.0)) {
                 minX = Math.min(minX, point.x);
@@ -762,10 +775,10 @@ public class CableShape extends Shape implements IExtendableShape {
         }
 
         List<Vec2d> points = generateCatenaryPoints(1.0);
-        double minX = Double.MAX_VALUE;
-        double minY = Double.MAX_VALUE;
-        double maxX = Double.MIN_VALUE;
-        double maxY = Double.MIN_VALUE;
+        double minX = Double.POSITIVE_INFINITY;
+        double minY = Double.POSITIVE_INFINITY;
+        double maxX = Double.NEGATIVE_INFINITY;
+        double maxY = Double.NEGATIVE_INFINITY;
 
         for (Vec2d point : points) {
             minX = Math.min(minX, point.x);
@@ -865,6 +878,10 @@ public class CableShape extends Shape implements IExtendableShape {
                 clone.setMultiSegmentSags(new ArrayList<>(multiSegmentSags));
             }
         }
+        // 恢复原始 drawMode 与起止点（避免 setSagPoint / setMultiSegmentPoints 覆写）
+        clone.start = new Vec2d(start.x, start.y);
+        clone.end = new Vec2d(end.x, end.y);
+        clone.setDrawMode(drawMode);
 
         if (getTransform() != null) {
             clone.setTransform(getTransform().clone());

@@ -64,9 +64,9 @@ public class GeometryTrimUtils {
 
         List<Vec2d> intersections = new ArrayList<>();
         
-        // 获取两个图形的采样点
-        List<Vec2d> points1 = getShapePointsForIntersection(shape1);
-        List<Vec2d> points2 = getShapePointsForIntersection(shape2);
+        // 获取两个图形的采样点（对闭合图形自动补齐首尾闭合段，避免缺口漏检交点）
+        List<Vec2d> points1 = ensureClosedIfNeeded(shape1, getShapePointsForIntersection(shape1));
+        List<Vec2d> points2 = ensureClosedIfNeeded(shape2, getShapePointsForIntersection(shape2));
         
         // 计算线段之间的交点
         for (int i = 0; i < points1.size() - 1; i++) {
@@ -85,6 +85,24 @@ public class GeometryTrimUtils {
         }
         
         return intersections;
+    }
+
+    private List<Vec2d> ensureClosedIfNeeded(Shape shape, List<Vec2d> points) {
+        if (points == null || points.size() < 2) {
+            return points;
+        }
+        boolean closed = shape instanceof CircleShape
+            || shape instanceof EllipseShape
+            || shape instanceof RectangleShape
+            || shape instanceof Polygon
+            || (shape instanceof PolylineShape poly && poly.isClosed());
+        if (closed && points.getFirst().distance(points.getLast()) > INTERSECTION_TOLERANCE) {
+            List<Vec2d> closedPoints = new ArrayList<>(points.size() + 1);
+            closedPoints.addAll(points);
+            closedPoints.add(points.getFirst());
+            return closedPoints;
+        }
+        return points;
     }
 
     private List<Vec2d> calculateCircleCircleIntersections(CircleShape c1, CircleShape c2) {
@@ -310,6 +328,9 @@ public class GeometryTrimUtils {
             }
         }
         
+        if (!corners.isEmpty()) {
+            densePoints.add(corners.getFirst());
+        }
         return densePoints;
     }
     
@@ -582,6 +603,9 @@ public class GeometryTrimUtils {
             }
         }
         
+        if (!points.isEmpty()) {
+            densePoints.add(points.getFirst());
+        }
         return densePoints;
     }
     
@@ -746,11 +770,13 @@ public class GeometryTrimUtils {
         // 将点转换到椭圆的局部坐标系
         Vec2d localPoint = transformPointToEllipseLocal(point, center, rotation);
         
-        // 检查点是否在椭圆上
+        // 检查点是否在椭圆上：方程残差 |(x/rx)^2 + (y/ry)^2 - 1| ≈ 2*d/r，容差应与短半轴成反比
         double normalizedX = localPoint.x / radiusX;
         double normalizedY = localPoint.y / radiusY;
         double equationResidual = Math.abs(normalizedX * normalizedX + normalizedY * normalizedY - 1.0);
-        double ellipseTolerance = Math.max(INTERSECTION_TOLERANCE, Math.max(radiusX, radiusY) * 1e-4);
+        double minRadius = Math.min(radiusX, radiusY);
+        double distanceTol = Math.max(INTERSECTION_TOLERANCE, 1e-2);
+        double ellipseTolerance = Math.min(0.25, Math.max(1e-4, 2.0 * distanceTol / minRadius));
         
         return equationResidual <= ellipseTolerance;
     }
@@ -812,9 +838,13 @@ public class GeometryTrimUtils {
     private double pointToLineDistance(Vec2d start, Vec2d end, Vec2d point) {
         double A = end.y - start.y;
         double B = start.x - end.x;
+        double denom = Math.sqrt(A * A + B * B);
+        if (denom <= INTERSECTION_TOLERANCE) {
+            return point.distance(start);
+        }
         double C = end.x * start.y - start.x * end.y;
         
-        return Math.abs(A * point.x + B * point.y + C) / Math.sqrt(A * A + B * B);
+        return Math.abs(A * point.x + B * point.y + C) / denom;
     }
 
     private double pointToSegmentDistance(Vec2d start, Vec2d end, Vec2d point) {
@@ -872,11 +902,15 @@ public class GeometryTrimUtils {
     public List<Double> removeDuplicateAngles(List<Double> angles) {
         List<Double> result = new ArrayList<>();
         double tolerance = 1e-6;
+        double twoPi = 2.0 * Math.PI;
         
         for (Double angle : angles) {
+            double normAngle = normalizeAngle(angle);
             boolean isDuplicate = false;
             for (Double existingAngle : result) {
-                if (Math.abs(normalizeAngle(angle) - normalizeAngle(existingAngle)) < tolerance) {
+                double diff = Math.abs(normAngle - normalizeAngle(existingAngle));
+                diff = Math.min(diff, twoPi - diff);
+                if (diff < tolerance) {
                     isDuplicate = true;
                     break;
                 }
@@ -1064,14 +1098,21 @@ public class GeometryTrimUtils {
             Vec2d current = pathPoints.get(i);
             Vec2d next = pathPoints.get(i + 1);
             
-            if (!inRange && isPointOnLine(current, next, startIntersection, INTERSECTION_TOLERANCE)) {
-                result.add(startIntersection);
-                inRange = true;
-            } else if (inRange && isPointOnLine(current, next, endIntersection, INTERSECTION_TOLERANCE)) {
-                result.add(endIntersection);
-                break;
-            } else if (inRange) {
+            if (!inRange) {
+                if (isPointOnLine(current, next, startIntersection, INTERSECTION_TOLERANCE)) {
+                    result.add(startIntersection);
+                    inRange = true;
+                    if (isPointOnLine(current, next, endIntersection, INTERSECTION_TOLERANCE)) {
+                        result.add(endIntersection);
+                        break;
+                    }
+                }
+            } else {
                 result.add(current);
+                if (isPointOnLine(current, next, endIntersection, INTERSECTION_TOLERANCE)) {
+                    result.add(endIntersection);
+                    break;
+                }
             }
         }
     }
@@ -1659,25 +1700,41 @@ public class GeometryTrimUtils {
         double radius = arc.getRadius();
         double arcIntersectionTolerance = Math.max(INTERSECTION_TOLERANCE, radius * 1e-4);
 
-        List<Double> validAngles = new ArrayList<>();
-        validAngles.add(normalizeAngle(arc.getStartAngle()));
+        double startAngle = normalizeAngle(arc.getStartAngle());
+        double sweep = arc.getEndAngle() - arc.getStartAngle();
+        double twoPi = 2.0 * Math.PI;
+        if (sweep <= 0.0) {
+            sweep = normalizeAngle(sweep);
+        }
+        if (sweep <= 1e-9) {
+            sweep = twoPi;
+        }
+
+        // 统一转换为相对 startAngle 的正向偏移 [0, sweep]，避免跨 0/2π 圆弧丢失跨越 0° 的弧段
+        List<Double> offsets = new ArrayList<>();
+        offsets.add(0.0);
         for (Vec2d intersection : intersections) {
             if (isPointOnArc(arc, intersection, arcIntersectionTolerance)) {
-                double angle = Math.atan2(intersection.y - center.y, intersection.x - center.x);
-                validAngles.add(normalizeAngle(angle));
+                double angle = normalizeAngle(Math.atan2(intersection.y - center.y, intersection.x - center.x));
+                double offset = normalizeAngle(angle - startAngle);
+                if (offset > 1e-6 && offset < sweep - 1e-6) {
+                    offsets.add(offset);
+                }
             }
         }
-        validAngles.add(normalizeAngle(arc.getEndAngle()));
+        offsets.add(sweep);
+        offsets.sort(Double::compare);
 
-        validAngles = removeDuplicateAngles(validAngles);
-        validAngles.sort(Double::compare);
-
-        for (int i = 0; i < validAngles.size() - 1; i++) {
-            double a1 = validAngles.get(i);
-            double a2 = validAngles.get(i + 1);
-            if (!isAngleInRange(normalizeAngle((a1 + a2) * 0.5), arc.getStartAngle(), arc.getEndAngle())) {
-                continue;
+        List<Double> dedupOffsets = new ArrayList<>();
+        for (double off : offsets) {
+            if (dedupOffsets.isEmpty() || off - dedupOffsets.getLast() > 1e-6) {
+                dedupOffsets.add(off);
             }
+        }
+
+        for (int i = 0; i < dedupOffsets.size() - 1; i++) {
+            double a1 = startAngle + dedupOffsets.get(i);
+            double a2 = startAngle + dedupOffsets.get(i + 1);
 
             ArcShape segment = new ArcShape(center, radius, a1, a2);
             if (arc.getStyle() != null) {
@@ -2100,7 +2157,7 @@ public class GeometryTrimUtils {
             Vec2d next = corners.get((i + 1) % corners.size());
             
             double segmentDistance = current.distance(next);
-            double pointDistance = pointToLineDistance(current, next, point);
+            double pointDistance = pointToSegmentDistance(current, next, point);
             
             if (pointDistance < minDistance) {
                 minDistance = pointDistance;

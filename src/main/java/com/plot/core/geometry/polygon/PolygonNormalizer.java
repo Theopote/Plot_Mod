@@ -61,7 +61,7 @@ public final class PolygonNormalizer {
             return points == null ? List.of() : copy(points);
         }
 
-        List<Vec2d> working = copy(points);
+        List<Vec2d> working = removeDuplicateVertices(points, epsilon);
         boolean removed;
         do {
             removed = false;
@@ -80,7 +80,8 @@ public final class PolygonNormalizer {
                 }
                 next.add(current);
             }
-            working = next;
+            // 每轮去共线后立即去除相邻重复点，避免 180° 折返毛刺退化时双删角点
+            working = removeDuplicateVertices(next, epsilon);
         } while (removed && working.size() >= 3);
 
         return working.size() >= 3 ? working : List.of();
@@ -117,8 +118,13 @@ public final class PolygonNormalizer {
     private static boolean isCollinear(Vec2d a, Vec2d b, Vec2d c, double epsilon) {
         Vec2d ab = b.subtract(a);
         Vec2d bc = c.subtract(b);
-        return Math.abs(ab.cross(bc)) <= epsilon
-            && Math.max(ab.lengthSquared(), bc.lengthSquared()) > epsilon;
+        double lenAb = ab.length();
+        double lenBc = bc.length();
+        if (lenAb <= epsilon || lenBc <= epsilon) {
+            return false;
+        }
+        double scale = Math.max(1.0, lenAb * lenBc);
+        return Math.abs(ab.cross(bc)) <= epsilon * scale;
     }
 
     private static List<Vec2d> copy(List<Vec2d> points) {

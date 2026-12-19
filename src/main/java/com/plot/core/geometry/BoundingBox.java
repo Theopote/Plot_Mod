@@ -199,10 +199,21 @@ public class BoundingBox implements IBoundingBox {
      */
     @Override
     public BoundingBox expand(double margin) {
-        return new BoundingBox(
-            minX - margin, minY - margin,
-            maxX + margin, maxY + margin
-        );
+        double newMinX = minX - margin;
+        double newMaxX = maxX + margin;
+        double newMinY = minY - margin;
+        double newMaxY = maxY + margin;
+        if (newMinX > newMaxX) {
+            double cx = (minX + maxX) * 0.5;
+            newMinX = cx;
+            newMaxX = cx;
+        }
+        if (newMinY > newMaxY) {
+            double cy = (minY + maxY) * 0.5;
+            newMinY = cy;
+            newMaxY = cy;
+        }
+        return new BoundingBox(newMinX, newMinY, newMaxX, newMaxY);
     }
     
     /**
@@ -250,20 +261,25 @@ public class BoundingBox implements IBoundingBox {
         
         double minX = Double.MAX_VALUE;
         double minY = Double.MAX_VALUE;
-        double maxX = Double.MIN_VALUE;
-        double maxY = Double.MIN_VALUE;
+        double maxX = -Double.MAX_VALUE;
+        double maxY = -Double.MAX_VALUE;
+        boolean hasValidBounds = false;
         
         for (com.plot.core.model.Shape shape : shapes) {
+            if (shape == null) {
+                continue;
+            }
             BoundingBox bounds = shape.getBoundingBox();
             if (bounds != null) {
                 minX = Math.min(minX, bounds.getMin().x);
                 minY = Math.min(minY, bounds.getMin().y);
                 maxX = Math.max(maxX, bounds.getMax().x);
                 maxY = Math.max(maxY, bounds.getMax().y);
+                hasValidBounds = true;
             }
         }
         
-        return new BoundingBox(minX, minY, maxX, maxY);
+        return hasValidBounds ? new BoundingBox(minX, minY, maxX, maxY) : null;
     }
     
     /**

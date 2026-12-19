@@ -216,8 +216,9 @@ public class GeometryCalculationUtils {
             // 计算射线方向上的投影距离
             double projectionDistance = toCenter.dot(rayDirection);
             
-            // 计算射线到圆心的垂直距离
-            double perpendicularDistance = Math.sqrt(toCenter.dot(toCenter) - projectionDistance * projectionDistance);
+            // 计算射线到圆心的垂直距离（防护共线浮点误差导致的微小负值）
+            double perpDistSq = Math.max(0.0, toCenter.dot(toCenter) - projectionDistance * projectionDistance);
+            double perpendicularDistance = Math.sqrt(perpDistSq);
             
             // 如果垂直距离大于半径，则不相交
             if (perpendicularDistance > radius) {
@@ -225,7 +226,7 @@ public class GeometryCalculationUtils {
             }
             
             // 计算交点距离
-            double halfChord = Math.sqrt(radius * radius - perpendicularDistance * perpendicularDistance);
+            double halfChord = Math.sqrt(Math.max(0.0, radius * radius - perpDistSq));
             double distance1 = projectionDistance - halfChord;
             double distance2 = projectionDistance + halfChord;
             
@@ -285,16 +286,16 @@ public class GeometryCalculationUtils {
      * @return 如果射线与边相交返回true，否则返回false
      */
     public static boolean rayIntersectsEdge(Vec2d rayStart, Vec2d edgeStart, Vec2d edgeEnd) {
-        try {
-            // 向右发射射线
-            Vec2d rayEnd = new Vec2d(rayStart.x + 1000, rayStart.y);
-            
-            // 检查射线是否与边相交
-            return lineSegmentsIntersect(rayStart, rayEnd, edgeStart, edgeEnd);
-        } catch (Exception e) {
-            LOGGER.debug("射线相交检查失败: {}", e.getMessage());
+        if (rayStart == null || edgeStart == null || edgeEnd == null) {
             return false;
         }
+        // 标准半开区间水平向右无限射线法（解决有限长度截断与穿顶点奇偶性问题）
+        boolean straddlesY = (edgeStart.y > rayStart.y) != (edgeEnd.y > rayStart.y);
+        if (!straddlesY) {
+            return false;
+        }
+        double intersectX = edgeStart.x + (rayStart.y - edgeStart.y) * (edgeEnd.x - edgeStart.x) / (edgeEnd.y - edgeStart.y);
+        return rayStart.x < intersectX;
     }
     
     // ==================== 数值计算 ====================
@@ -331,13 +332,27 @@ public class GeometryCalculationUtils {
      * @return 限制后的角度
      */
     public static double clampAngle(double angle, double minAngle, double maxAngle) {
-        while (angle < minAngle) {
-            angle += 2 * Math.PI;
+        if (!Double.isFinite(angle) || !Double.isFinite(minAngle) || !Double.isFinite(maxAngle)) {
+            return minAngle;
         }
-        while (angle > maxAngle) {
-            angle -= 2 * Math.PI;
+        if (minAngle > maxAngle) {
+            double tmp = minAngle;
+            minAngle = maxAngle;
+            maxAngle = tmp;
         }
-        return angle;
+        double twoPi = 2.0 * Math.PI;
+        double span = maxAngle - minAngle;
+        if (span >= twoPi - GEOMETRY_EPSILON) {
+            double shifted = ((angle - minAngle) % twoPi + twoPi) % twoPi;
+            return minAngle + shifted;
+        }
+        double normalized = minAngle + (((angle - minAngle) % twoPi + twoPi) % twoPi);
+        if (normalized <= maxAngle) {
+            return normalized;
+        }
+        double distToMax = normalized - maxAngle;
+        double distToMin = (minAngle + twoPi) - normalized;
+        return distToMax <= distToMin ? maxAngle : minAngle;
     }
     
     /**

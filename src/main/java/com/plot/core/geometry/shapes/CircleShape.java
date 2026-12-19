@@ -58,13 +58,20 @@ public class CircleShape extends Shape {
             // 非均匀变换：必须转换为椭圆
             Vec2d newCenter = transformMatrix.transform(this.center);
             
-            // 通过变换x轴和y轴的单位向量来计算新椭圆的半轴和旋转角
-            Vec2d xAxis = transformMatrix.transformVector(new Vec2d(this.radius, 0));
-            Vec2d yAxis = transformMatrix.transformVector(new Vec2d(0, this.radius));
+            // 非均匀/斜切变换：对共轭半轴向量 u, v 构成的正定对称矩阵 S = u*u^T + v*v^T 做精确特征分解
+            Vec2d u = transformMatrix.transformVector(new Vec2d(this.radius, 0));
+            Vec2d v = transformMatrix.transformVector(new Vec2d(0, this.radius));
+            double a = u.x * u.x + v.x * v.x;
+            double b = u.x * u.y + v.x * v.y;
+            double c = u.y * u.y + v.y * v.y;
+            double trace = a + c;
+            double disc = Math.sqrt(Math.max(0.0, (a - c) * (a - c) + 4.0 * b * b));
+            double lambda1 = Math.max(0.0, 0.5 * (trace + disc));
+            double lambda2 = Math.max(0.0, 0.5 * (trace - disc));
             
-            double newRadiusX = xAxis.length();
-            double newRadiusY = yAxis.length();
-            double newRotation = Math.atan2(xAxis.y, xAxis.x);
+            double newRadiusX = Math.sqrt(lambda1);
+            double newRadiusY = Math.sqrt(lambda2);
+            double newRotation = 0.5 * Math.atan2(2.0 * b, a - c);
             
             EllipseShape ellipse = new EllipseShape(newCenter, newRadiusX, newRadiusY, newRotation);
             if (this.getStyle() != null) {
@@ -79,9 +86,9 @@ public class CircleShape extends Shape {
         // 支持非等比缩放
         // 如果缩放是等比的，保持为圆形；否则使用非等比缩放
         if (Math.abs(scale.x - scale.y) < 1e-10) {
-            // 等比缩放：保持为圆形
+            // 等比缩放：保持为圆形（半径始终非负）
             this.center = scaleCenter.add(this.center.subtract(scaleCenter).multiply(scale));
-            this.radius *= scale.x;
+            this.radius *= Math.abs(scale.x);
         } else {
             // 非等比缩放：将圆形转换为椭圆
             // 计算X和Y方向的半径
@@ -200,27 +207,31 @@ public class CircleShape extends Shape {
         double d = start.y - center.y;
         
         double A = a * a + b * b;
+        if (A < EPSILON * EPSILON) return result;
         double B = 2 * (a * c + b * d);
         double C = c * c + d * d - radius * radius;
         
         // 求解二次方程
         double discriminant = B * B - 4 * A * C;
-        if (discriminant < 0) return result;
+        if (discriminant < -EPSILON) return result;
+        double sqrtDisc = Math.sqrt(Math.max(0.0, discriminant));
         
-        double t1 = (-B + Math.sqrt(discriminant)) / (2 * A);
-        double t2 = (-B - Math.sqrt(discriminant)) / (2 * A);
+        double t1 = (-B + sqrtDisc) / (2 * A);
+        double t2 = (-B - sqrtDisc) / (2 * A);
         
-        // 检查交点是否在线段上
-        if (t1 >= 0 && t1 <= 1) {
+        // 检查交点是否在线段上（相切时去重）
+        if (t1 >= -EPSILON && t1 <= 1 + EPSILON) {
+            double clamped = Math.max(0.0, Math.min(1.0, t1));
             result.add(new Vec2d(
-                start.x + t1 * a,
-                start.y + t1 * b
+                start.x + clamped * a,
+                start.y + clamped * b
             ));
         }
-        if (t2 >= 0 && t2 <= 1) {
+        if (sqrtDisc > EPSILON && t2 >= -EPSILON && t2 <= 1 + EPSILON) {
+            double clamped = Math.max(0.0, Math.min(1.0, t2));
             result.add(new Vec2d(
-                start.x + t2 * a,
-                start.y + t2 * b
+                start.x + clamped * a,
+                start.y + clamped * b
             ));
         }
         
@@ -238,9 +249,9 @@ public class CircleShape extends Shape {
         if (d > r1 + r2 || d < Math.abs(r1 - r2)) return result;
         if (d < EPSILON && Math.abs(r1 - r2) < EPSILON) return result;
         
-        // 计算交点
+        // 计算交点（防止相切浮点误差产生微小负数）
         double a = (r1 * r1 - r2 * r2 + d * d) / (2 * d);
-        double h = Math.sqrt(r1 * r1 - a * a);
+        double h = Math.sqrt(Math.max(0.0, r1 * r1 - a * a));
         
         Vec2d p2 = other.center;
         Vec2d v = p2.subtract(center);

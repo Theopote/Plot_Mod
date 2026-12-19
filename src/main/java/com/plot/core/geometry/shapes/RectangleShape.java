@@ -194,8 +194,16 @@ public class RectangleShape extends Shape {
     @Override
     public void scale(Vec2d scale, Vec2d center) {
         corner = center.add(corner.subtract(center).multiply(scale));
-        width *= Math.abs(scale.x);
-        height *= Math.abs(scale.y);
+        double newWidth = width * Math.abs(scale.x);
+        double newHeight = height * Math.abs(scale.y);
+        // 负缩放时在局部坐标系下将 corner 平移到新的左下角，避免整体偏移 width/height
+        double shiftX = scale.x < 0 ? -newWidth : 0.0;
+        double shiftY = scale.y < 0 ? -newHeight : 0.0;
+        if (shiftX != 0.0 || shiftY != 0.0) {
+            corner = corner.add(new Vec2d(shiftX, shiftY).rotate(rotation));
+        }
+        width = newWidth;
+        height = newHeight;
         cornerRadius *= Math.min(Math.abs(scale.x), Math.abs(scale.y));
         clampCornerRadiusToSize();
         invalidateCache();
@@ -233,15 +241,11 @@ public class RectangleShape extends Shape {
     }
 
     public boolean containsPoint(Vec2d point, double tolerance, boolean checkInterior) {
+        double sdf = getSignedDistance(point);
         if (checkInterior) {
-            Vec2d localPoint = GeometryUtils.rotate(point.subtract(corner), -rotation);
-            return localPoint.x >= 0 && localPoint.x <= width &&
-                   localPoint.y >= 0 && localPoint.y <= height;
+            return sdf <= Math.max(0.0, tolerance);
         } else {
-            for (LineShape edge : getEdges()) {
-                if (edge.containsPoint(point, tolerance)) return true;
-            }
-            return false;
+            return Math.abs(sdf) <= Math.max(0.0, tolerance);
         }
     }
     
@@ -320,7 +324,8 @@ public class RectangleShape extends Shape {
                     break;
             }
             
-            // 清除缓存
+            // 约束圆角半径并清除缓存
+            clampCornerRadiusToSize();
             invalidateCache();
         } catch (Exception e) {
             LOGGER.error("设置控制点时发生错误: index={}, point={}", index, point, e);
@@ -380,11 +385,9 @@ public class RectangleShape extends Shape {
                 keyPoints.add(midpoint);
             }
             
-            // 添加中心点
-            Vec2d center = getPosition();
-            if (center != null) {
-                keyPoints.add(center);
-            }
+            // 添加实际几何中心点（已考虑平移/旋转/缩放）
+            Vec2d center = corner.add(new Vec2d(width * 0.5, height * 0.5).rotate(rotation));
+            keyPoints.add(center);
             
         } catch (Exception e) {
             // 如果计算失败，回退到默认实现
@@ -547,9 +550,14 @@ public class RectangleShape extends Shape {
                 Double.parseDouble(c[1])
             );
             String[] size = parts[2].split(",");
-            width = Double.parseDouble(size[0]);
-            height = Double.parseDouble(size[1]);
+            width = Math.max(0.0, Double.parseDouble(size[0]));
+            height = Math.max(0.0, Double.parseDouble(size[1]));
             rotation = Double.parseDouble(parts[3]);
+            if (parts.length >= 5) {
+                cornerRadius = Math.max(0.0, Double.parseDouble(parts[4]));
+            }
+            clampCornerRadiusToSize();
+            invalidateCache();
         }
     }
     
@@ -627,28 +635,14 @@ public class RectangleShape extends Shape {
         boolean hasFill = getStyle() != null && 
                           getStyle().getFillStyle() != null && 
                           getStyle().getFillStyle().isVisible();
-        
+        double sdf = getSignedDistance(point);
         if (hasFill) {
-            // 预计算旋转矩阵的系数
-            double cos = Math.cos(-rotation);
-            double sin = Math.sin(-rotation);
-            
-            // 计算点相对于矩形左下角的偏移量
-            Vec2d delta = point.subtract(corner);
-            
-            // 使用旋转矩阵将点转换到矩形的局部坐标系
-            double localX = delta.x * cos - delta.y * sin;
-            double localY = delta.x * sin + delta.y * cos;
-            
-            // 检查点是否在矩形内部
-            return localX >= 0 && localX <= width && localY >= 0 && localY <= height;
+            return sdf <= 1e-6;
         }
-        
-        // 如果没有填充，检查点是否在边上
-        for (LineShape edge : getEdges()) {
-            if (edge.contains(point)) return true;
-        }
-        return false;
+        double lineWidth = (getStyle() != null && getStyle().getLineStyle() != null)
+            ? getStyle().getLineStyle().getWidth()
+            : 1.0;
+        return Math.abs(sdf) <= Math.max(0.5, lineWidth * 0.5);
     }
     
     @Override
@@ -788,8 +782,11 @@ public class RectangleShape extends Shape {
     @Override
     public double getDistanceToPoint(Vec2d point) {
         try {
-            BoundingBox bbox = getBoundingBox();
-            return GeometryUtils.getDistanceToRectangle(bbox.getMin(), bbox.getMax(), point);
+            double sdf = getSignedDistance(point);
+            boolean hasFill = getStyle() != null &&
+                              getStyle().getFillStyle() != null &&
+                              getStyle().getFillStyle().isVisible();
+            return hasFill ? Math.max(0.0, sdf) : Math.abs(sdf);
         } catch (Exception e) {
             // 记录错误但不抛出异常，返回最大距离
             LOGGER.error("计算矩形距离时发生错误", e);

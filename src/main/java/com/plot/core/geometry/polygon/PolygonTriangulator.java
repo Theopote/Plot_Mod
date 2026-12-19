@@ -56,9 +56,17 @@ public final class PolygonTriangulator {
     }
 
     private static TriangulationResult earClip(List<Vec2d> polygon) {
-        List<Integer> indices = new ArrayList<>();
-        for (int i = 0; i < polygon.size(); i++) {
-            indices.add(i);
+        List<Integer> indices = new ArrayList<>(polygon.size());
+        boolean isCcw = PolygonUtils.signedArea(polygon) >= 0.0;
+        if (isCcw) {
+            for (int i = 0; i < polygon.size(); i++) {
+                indices.add(i);
+            }
+        } else {
+            // 顺时针输入按逆序排列索引为 CCW 进行耳切，返回的 Triangle 索引仍对应原顶点列表
+            for (int i = polygon.size() - 1; i >= 0; i--) {
+                indices.add(i);
+            }
         }
 
         List<Triangle> triangles = new ArrayList<>();
@@ -79,13 +87,34 @@ public final class PolygonTriangulator {
                 break;
             }
             if (!earRemoved) {
-                return TriangulationResult.fail("ear_clipping_stalled");
+                // 若一轮未找到严格正面积耳朵，尝试移除切耳后新产生的共线顶点
+                boolean removedCollinear = false;
+                for (int i = 0; i < count; i++) {
+                    Vec2d a = polygon.get(indices.get((i - 1 + count) % count));
+                    Vec2d b = polygon.get(indices.get(i));
+                    Vec2d c = polygon.get(indices.get((i + 1) % count));
+                    double cross = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+                    if (Math.abs(cross) <= PolygonUtils.DEFAULT_EPSILON) {
+                        indices.remove(i);
+                        removedCollinear = true;
+                        break;
+                    }
+                }
+                if (!removedCollinear) {
+                    return TriangulationResult.fail("ear_clipping_stalled");
+                }
             }
         }
 
         if (indices.size() == 3) {
-            triangles.add(new Triangle(indices.get(0), indices.get(1), indices.get(2)));
-            return TriangulationResult.ok(triangles);
+            Vec2d a = polygon.get(indices.get(0));
+            Vec2d b = polygon.get(indices.get(1));
+            Vec2d c = polygon.get(indices.get(2));
+            double area2 = Math.abs((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x));
+            if (area2 > PolygonUtils.DEFAULT_EPSILON) {
+                triangles.add(new Triangle(indices.get(0), indices.get(1), indices.get(2)));
+            }
+            return triangles.isEmpty() ? TriangulationResult.fail("degenerate_area") : TriangulationResult.ok(triangles);
         }
         return TriangulationResult.fail("triangulation_incomplete");
     }
@@ -106,7 +135,14 @@ public final class PolygonTriangulator {
             if (index == prev || index == current || index == next) {
                 continue;
             }
-            if (pointInTriangle(polygon.get(index), a, b, c)) {
+            Vec2d p = polygon.get(index);
+            // 桥接多边形允许非相邻重合顶点，与三角形三顶点重合的不视为落在三角形内部
+            if (p.distance(a) <= PolygonUtils.DEFAULT_EPSILON
+                    || p.distance(b) <= PolygonUtils.DEFAULT_EPSILON
+                    || p.distance(c) <= PolygonUtils.DEFAULT_EPSILON) {
+                continue;
+            }
+            if (pointInTriangle(p, a, b, c)) {
                 return false;
             }
         }
@@ -114,10 +150,11 @@ public final class PolygonTriangulator {
     }
 
     private static boolean pointInTriangle(Vec2d point, Vec2d a, Vec2d b, Vec2d c) {
-        double area = Math.abs((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x));
-        double a1 = Math.abs((b.x - point.x) * (c.y - point.y) - (b.y - point.y) * (c.x - point.x));
-        double a2 = Math.abs((point.x - a.x) * (c.y - a.y) - (point.y - a.y) * (c.x - a.x));
-        double a3 = Math.abs((b.x - a.x) * (point.y - a.y) - (b.y - a.y) * (point.x - a.x));
-        return Math.abs((a1 + a2 + a3) - area) <= PolygonUtils.MIN_AREA;
+        // 使用有符号叉积同侧判定（对 CCW 三角形尺度无关，避免绝对面积阈值在大/小尺度下失真）
+        double c1 = (b.x - a.x) * (point.y - a.y) - (b.y - a.y) * (point.x - a.x);
+        double c2 = (c.x - b.x) * (point.y - b.y) - (c.y - b.y) * (point.x - b.x);
+        double c3 = (a.x - c.x) * (point.y - c.y) - (a.y - c.y) * (point.x - c.x);
+        double tol = -1e-9 * Math.max(1.0, Math.abs((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)));
+        return c1 >= tol && c2 >= tol && c3 >= tol;
     }
 }

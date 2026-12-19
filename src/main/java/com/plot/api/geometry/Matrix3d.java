@@ -183,14 +183,10 @@ public class Matrix3d implements Cloneable {
 
     @Override
     public Matrix3d clone() {
-        try {
-            Matrix3d clone = (Matrix3d) super.clone();
-            for (int i = 0; i < 3; i++) {
-                System.arraycopy(m[i], 0, clone.m[i], 0, m[i].length);
-            }
-            return clone;
-        } catch (CloneNotSupportedException e) {
-            throw new AssertionError();
+        Matrix3d copy = new Matrix3d();
+        for (int i = 0; i < 3; i++) {
+            System.arraycopy(this.m[i], 0, copy.m[i], 0, this.m[i].length);
         }
+        return copy;
     }
 }

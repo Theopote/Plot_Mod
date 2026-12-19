@@ -232,17 +232,20 @@ public class LineShape extends Shape implements IExtendableShape {
     
     @Override
     public List<Vec2d> getExtensionIntersectionsWith(Shape other, Vec2d point, double maxDistance) {
-        // 计算延伸方向
+        // 以较近端点作为延伸起点，避免点偏离线时延伸射线偏移共线轴
+        Vec2d nearestEnd;
         Vec2d direction;
         if (point.distance(start) < point.distance(end)) {
+            nearestEnd = start;
             direction = start.subtract(end).normalize();
         } else {
+            nearestEnd = end;
             direction = end.subtract(start).normalize();
         }
         
         // 创建延伸线段
-        Vec2d extendedPoint = point.add(direction.multiply(maxDistance));
-        LineShape extendedLine = new LineShape(point, extendedPoint);
+        Vec2d extendedPoint = nearestEnd.add(direction.multiply(maxDistance));
+        LineShape extendedLine = new LineShape(nearestEnd, extendedPoint);
         
         return extendedLine.getIntersectionsWith(other);
     }
@@ -287,9 +290,13 @@ public class LineShape extends Shape implements IExtendableShape {
     @Override
     public double getSignedDistance(Vec2d point) {
         Vec2d v = end.subtract(start);
+        double len = v.length();
+        if (len <= EPSILON) {
+            return point.distance(start);
+        }
         Vec2d w = point.subtract(start);
         double cross = v.cross(w);
-        return cross / v.length();
+        return cross / len;
     }
     
     @Override
@@ -456,12 +463,20 @@ public class LineShape extends Shape implements IExtendableShape {
     
     @Override
     public Shape clone() {
-        Shape shape = super.clone();
         LineShape clone = new LineShape(
             new Vec2d(start.x, start.y),
             new Vec2d(end.x, end.y)
         );
-        clone.setStyle(getStyle().clone());
+        if (getStyle() != null) {
+            clone.setStyle(getStyle().clone());
+        }
+        if (getTransform() != null) {
+            clone.setTransform(getTransform().clone());
+        }
+        clone.setSelected(isSelected());
+        clone.setVisible(isVisible());
+        clone.setHighlighted(isHighlighted());
+        clone.setGroupId(getGroupId());
         return clone;
     }
     

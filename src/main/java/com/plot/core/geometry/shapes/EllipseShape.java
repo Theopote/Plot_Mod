@@ -128,27 +128,27 @@ public class EllipseShape extends Shape {
     
     @Override
     public Shape transform(AffineTransform transformMatrix) {
-        // 椭圆变换后仍然是椭圆，但需要组合变换矩阵
+        // 椭圆变换后仍然是椭圆：对当前旋转主轴经线性变换后的共轭半轴做精确特征分解
         Vec2d newCenter = transformMatrix.transform(this.center);
+        Vec2d u = transformMatrix.transformVector(new Vec2d(this.radiusX * cosRotation, this.radiusX * sinRotation));
+        Vec2d v = transformMatrix.transformVector(new Vec2d(-this.radiusY * sinRotation, this.radiusY * cosRotation));
+        double a = u.x * u.x + v.x * v.x;
+        double b = u.x * u.y + v.x * v.y;
+        double c = u.y * u.y + v.y * v.y;
+        double trace = a + c;
+        double disc = Math.sqrt(Math.max(0.0, (a - c) * (a - c) + 4.0 * b * b));
+        double lambda1 = Math.max(0.0, 0.5 * (trace + disc));
+        double lambda2 = Math.max(0.0, 0.5 * (trace - disc));
         
-        // 通过变换x轴和y轴的单位向量来计算新椭圆的半轴和旋转角
-        Vec2d xAxis = transformMatrix.transformVector(new Vec2d(this.radiusX, 0));
-        Vec2d yAxis = transformMatrix.transformVector(new Vec2d(0, this.radiusY));
-        
-        double newRadiusX = xAxis.length();
-        double newRadiusY = yAxis.length();
-        double newRotation = this.rotation + transformMatrix.getRotation();
-        
-        // 更新椭圆参数
         this.center = newCenter;
-        this.radiusX = newRadiusX;
-        this.radiusY = newRadiusY;
-        this.rotation = newRotation;
+        this.radiusX = Math.sqrt(lambda1);
+        this.radiusY = Math.sqrt(lambda2);
+        this.rotation = 0.5 * Math.atan2(2.0 * b, a - c);
         
         // 更新缓存的旋转矩阵值
         updateRotationCache();
         
-        return this; // 椭圆变换后仍然是椭圆
+        return this;
     }
     
     /**
@@ -175,19 +175,21 @@ public class EllipseShape extends Shape {
             center = scaleCenter.add(centerOffset);
         }
         
-        // 2. 检查是否为均匀缩放
-        if (Math.abs(scale.x - scale.y) < 1e-6) {
-            // 均匀缩放：直接缩放半径
-            radiusX *= scale.x;
-            radiusY *= scale.y;
+        // 2. 检查是否为均匀缩放（取绝对值防止负缩放产生负半径）
+        if (Math.abs(Math.abs(scale.x) - Math.abs(scale.y)) < 1e-6) {
+            radiusX *= Math.abs(scale.x);
+            radiusY *= Math.abs(scale.y);
+            if (scale.x * scale.y < 0) {
+                rotation = -rotation;
+                updateRotationCache();
+            }
             return;
         }
         
         // 3. 检查椭圆是否未旋转
         if (Math.abs(rotation % Math.PI) < 1e-6) {
-            // 未旋转椭圆：直接缩放对应轴的半径
-            radiusX *= scale.x;
-            radiusY *= scale.y;
+            radiusX *= Math.abs(scale.x);
+            radiusY *= Math.abs(scale.y);
             return;
         }
         
@@ -196,9 +198,8 @@ public class EllipseShape extends Shape {
             scaleRotatedEllipse(scale);
         } catch (Exception e) {
             LOGGER.error("旋转椭圆缩放时发生错误，回退到简单缩放", e);
-            // 回退到简单缩放（可能不精确）
-            radiusX *= scale.x;
-            radiusY *= scale.y;
+            radiusX *= Math.abs(scale.x);
+            radiusY *= Math.abs(scale.y);
         }
     }
     
@@ -253,13 +254,11 @@ public class EllipseShape extends Shape {
         double newRadiusX = 1.0 / Math.sqrt(lambda1);
         double newRadiusY = 1.0 / Math.sqrt(lambda2);
         
-        // 新的旋转角度（从特征向量计算）
+        // 新的旋转角度（从特征向量计算：newA12≈0 且 newA11 < newA22 时对应 λ1 的特征向量沿 Y 轴即 π/2）
         double newRotation;
         if (Math.abs(newA12) < 1e-10) {
-            // 无交叉项，主轴与坐标轴对齐
-            newRotation = 0.0;
+            newRotation = (newA11 >= newA22) ? 0.0 : Math.PI / 2.0;
         } else {
-            // 计算主轴方向
             newRotation = 0.5 * Math.atan2(2 * newA12, newA11 - newA22);
         }
         
@@ -973,14 +972,21 @@ public class EllipseShape extends Shape {
     
     @Override
     public Shape clone() {
-        Shape shape = super.clone();
         EllipseShape clone = new EllipseShape(
             new Vec2d(center.x, center.y),
             radiusX,
             radiusY,
             rotation
         );
-        clone.setStyle(getStyle().clone());
+        if (getStyle() != null) {
+            clone.setStyle(getStyle().clone());
+        }
+        if (getTransform() != null) {
+            clone.setTransform(getTransform().clone());
+        }
+        clone.setSelected(isSelected());
+        clone.setVisible(isVisible());
+        clone.setHighlighted(isHighlighted());
         return clone;
     }
     
@@ -1003,6 +1009,7 @@ public class EllipseShape extends Shape {
             radiusX = Double.parseDouble(r[0]);
             radiusY = Double.parseDouble(r[1]);
             rotation = Double.parseDouble(parts[3]);
+            updateRotationCache();
         }
     }
     
@@ -1368,7 +1375,17 @@ public class EllipseShape extends Shape {
     
     @Override
     public double getDistanceToPoint(Vec2d point) {
-        return GeometryUtils.getDistanceToEllipse(center, radiusX, radiusY, point);
+        if (point == null) {
+            return Double.MAX_VALUE;
+        }
+        boolean hasFill = getStyle() != null &&
+                          getStyle().getFillStyle() != null &&
+                          getStyle().getFillStyle().isVisible();
+        if (hasFill && isPointInside(point)) {
+            return 0.0;
+        }
+        Vec2d closest = getClosestPoint(point);
+        return closest != null ? point.distance(closest) : Double.MAX_VALUE;
     }
     
     @Override

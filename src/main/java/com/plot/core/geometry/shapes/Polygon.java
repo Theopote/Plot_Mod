@@ -538,26 +538,36 @@ public class Polygon extends Shape {
             Vec2d n2 = new Vec2d(-dir2.y, dir2.x).normalize();
 
             Vec2d bisector = n1.add(n2);
+            double offsetLen = distance;
             if (bisector.length() < 1e-8) {
                 bisector = n1;
             } else {
                 bisector = bisector.normalize();
+                double cosHalf = n1.dot(bisector);
+                if (Math.abs(cosHalf) > 1e-4) {
+                    // 补齐斜接长度修正因子 1 / cos(θ/2)，并做合理 miter 上限保护
+                    double miterFactor = Math.min(4.0, 1.0 / Math.abs(cosHalf));
+                    offsetLen = distance * miterFactor;
+                }
             }
 
-            offsetPoints.add(curr.add(bisector.multiply(distance)));
+            offsetPoints.add(curr.add(bisector.multiply(offsetLen)));
         }
         return offsetPoints;
     }
 
 
     @Override
-    public List<Vec2d> getIntersectionsWithPolyline(List<Vec2d> points) {
-        return new ArrayList<>();
+    public List<Vec2d> getIntersectionsWithPolyline(List<Vec2d> otherPoints) {
+        if (otherPoints == null || otherPoints.size() < 2) {
+            return new ArrayList<>();
+        }
+        return calculatePolygonPolylineIntersections(getPoints(), otherPoints);
     }
 
     @Override
-    public boolean intersectsPolyline(List<Vec2d> points) {
-        return false;
+    public boolean intersectsPolyline(List<Vec2d> otherPoints) {
+        return !getIntersectionsWithPolyline(otherPoints).isEmpty();
     }
 
     @Override
@@ -717,13 +727,19 @@ public class Polygon extends Shape {
     
     @Override
     public double getDistanceToPoint(Vec2d point) {
-        // 计算点到多边形的距离
+        // 计算点到多边形的距离（含闭合边 last -> first）
         List<Vec2d> polygonPoints = getPoints();
         if (polygonPoints.size() < 2) {
             return Double.MAX_VALUE;
         }
         
-        return GeometryUtils.getDistanceToPolyline(polygonPoints, point);
+        double minDist = GeometryUtils.getDistanceToPolyline(polygonPoints, point);
+        if (closed && polygonPoints.size() > 2) {
+            double closingDist = GeometryUtils.pointToSegmentDistance(
+                point, polygonPoints.getLast(), polygonPoints.getFirst());
+            minDist = Math.min(minDist, closingDist);
+        }
+        return minDist;
     }
     
     @Override
@@ -957,16 +973,11 @@ public class Polygon extends Shape {
         List<Vec2d> intersections = new ArrayList<>();
         if (polygonPoints.size() < 2) return intersections;
 
-        // 将矩形转换为多边形
-        BoundingBox bbox = rectangle.getBoundingBox();
-        if (bbox == null) return intersections;
-        
-        List<Vec2d> rectPoints = List.of(
-            new Vec2d(bbox.getMin().x, bbox.getMin().y),
-            new Vec2d(bbox.getMax().x, bbox.getMin().y),
-            new Vec2d(bbox.getMax().x, bbox.getMax().y),
-            new Vec2d(bbox.getMin().x, bbox.getMax().y)
-        );
+        // 使用矩形旋转后的真实四个角点，而非轴对齐包围盒 AABB
+        List<Vec2d> rectPoints = rectangle.getControlPoints();
+        if (rectPoints == null || rectPoints.size() < 4) {
+            return intersections;
+        }
         
         // 计算两个多边形的交点
         intersections = calculatePolygonPolygonIntersections(polygonPoints, rectPoints);

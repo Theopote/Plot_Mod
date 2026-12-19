@@ -78,7 +78,13 @@ public class QuadTree {
      */
     private int[] getIndex(Shape shape) {
         List<Integer> indexes = new ArrayList<>();
+        if (shape == null) {
+            return new int[0];
+        }
         BoundingBox shapeBounds = shape.getBoundingBox();
+        if (shapeBounds == null) {
+            return new int[0];
+        }
         
         double verticalMidpoint = bounds.getMin().x + bounds.getWidth() / 2;
         double horizontalMidpoint = bounds.getMin().y + bounds.getHeight() / 2;
@@ -120,14 +126,17 @@ public class QuadTree {
      * @param shape 要插入的形状
      */
     public void insert(Shape shape) {
+        if (shape == null) {
+            return;
+        }
         if (nodes[0] != null) {
             int[] indexes = getIndex(shape);
-            
-            for (int index : indexes) {
-                nodes[index].insert(shape);
+            if (indexes.length > 0) {
+                for (int index : indexes) {
+                    nodes[index].insert(shape);
+                }
+                return;
             }
-            
-            return;
         }
 
         shapes.add(shape);
@@ -162,8 +171,8 @@ public class QuadTree {
      * @param result 结果列表
      */
     public void queryPoint(Vec2d point, double tolerance, List<Shape> result) {
-        // 如果点不在当前节点范围内，直接返回
-        if (!bounds.contains(point)) {
+        // 如果点距离当前节点范围超出容差，直接返回
+        if (point == null || !bounds.expand(Math.max(0.0, tolerance)).contains(point)) {
             return;
         }
 

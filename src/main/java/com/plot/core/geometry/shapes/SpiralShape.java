@@ -568,33 +568,22 @@ public class SpiralShape extends Shape implements IExtendableShape {
             Matrix3d matrix3d = getMatrix3d(transformedX, transformedY);
             setTransform(matrix3d);
             
-            // 修复旋转角度计算：使用AffineTransform的旋转增量，而不是从变换后的向量计算绝对角度
-            // 关键修复：使用相对旋转增量，而不是绝对角度累加
-            // 由于AffineTransform已经包含了所有变换，这里的rotation应该表示相对于初始状态的累积旋转
-            // 对于非等比缩放，旋转信息由Matrix3d管理，这里的rotation主要用于参数化表示
-            double rotationDelta = transformMatrix.getRotation();
-            this.rotation += rotationDelta;
-            
-            // 对于非等比缩放，仍然使用平均缩放因子来缩放参数
-            // 这样可以保持螺旋的基本形状，而实际的拉伸效果通过transform矩阵实现
+            // 非等比缩放时旋转与拉伸已完全由 Matrix3d 表达，不再重复叠加 this.rotation 或缩放无量纲 growthFactor
             double avgScale = Math.sqrt(Math.abs(transformMatrix.getDeterminant()));
             this.radius *= avgScale;
-            this.growthFactor *= avgScale;
         } else {
-            // 等比缩放：直接修改参数，不使用transform矩阵
+            // 等比缩放：直接缩放几何尺寸参数（spacing / startRadius / radius），绝不缩放无量纲指数底 growthFactor
             this.center = transformMatrix.transform(this.center);
-            
-            // 注意：不需要同步更新Shape.position，因为getPosition()已重写为返回center
-            
             this.rotation += transformMatrix.getRotation();
-            double scale = transformMatrix.getScaleX();
+            double scale = Math.abs(transformMatrix.getScaleX());
             this.radius *= scale;
-            this.growthFactor *= scale;
-            // 保留已有transform，避免丢失先前非等比变换导致的形状信息
+            this.spacing *= scale;
+            this.startRadius *= scale;
         }
         
         markParameterDirty(SpiralParameter.RADIUS);
-        markParameterDirty(SpiralParameter.GROWTH_FACTOR);
+        markParameterDirty(SpiralParameter.SPACING);
+        markParameterDirty(SpiralParameter.START_RADIUS);
         return this;
     }
 
@@ -689,37 +678,23 @@ public class SpiralShape extends Shape implements IExtendableShape {
     @Override
     public boolean contains(Vec2d point) {
         if (point == null) return false;
-        
-        // 优化：使用距离阈值快速判断
-        // 1. 计算点到中心的距离
-        double distanceFromCenter = point.distance(center);
-        
-        // 2. 计算螺旋在该角度下的理论半径
-        double angleFromCenter = Math.atan2(point.y - center.y, point.x - center.x);
-        double normalizedAngle = (angleFromCenter - rotation + TWO_PI) % TWO_PI;
-        if (normalizedAngle < 0) normalizedAngle += TWO_PI;
-        
-        // 3. 计算该角度下的螺旋半径
-        double spiralRadius = calculateRadius(normalizedAngle, startRadius);
-        
-        // 4. 使用距离容差判断是否在螺旋线上
-        double tolerance = DISTANCE_TOLERANCE_FACTOR * spacing;
-        double distanceDifference = Math.abs(distanceFromCenter - spiralRadius);
-        
-        // 如果距离差异在容差范围内，认为点在螺旋线上
-        if (distanceDifference <= tolerance) {
-            return true;
+        List<Vec2d> points = getPoints();
+        if (points.size() < 2) {
+            return point.distance(center) <= Math.max(1.0, DISTANCE_TOLERANCE_FACTOR * spacing);
         }
+        double lineWidth = (getStyle() != null && getStyle().getLineStyle() != null)
+            ? getStyle().getLineStyle().getWidth() : 1.0;
+        double tolerance = Math.max(lineWidth * 0.5, DISTANCE_TOLERANCE_FACTOR * spacing);
         
-        // 5. 对于特殊类型，可能需要更精确的检查
-        if (type == SpiralType.POLYGON) {
-            // 多边形螺旋需要考虑振幅影响
-            double amplitude = POLYGON_AMPLITUDE * spacing;
-            double adjustedRadius = spiralRadius + amplitude * Math.sin(sides * normalizedAngle);
-            double adjustedDistanceDifference = Math.abs(distanceFromCenter - adjustedRadius);
-            return adjustedDistanceDifference <= tolerance;
+        Matrix3d tx = getTransform();
+        boolean hasTransform = tx != null;
+        for (int i = 0; i < points.size() - 1; i++) {
+            Vec2d p1 = hasTransform ? tx.transform(points.get(i).subtract(center)).add(center) : points.get(i);
+            Vec2d p2 = hasTransform ? tx.transform(points.get(i + 1).subtract(center)).add(center) : points.get(i + 1);
+            if (GeometryUtils.pointToSegmentDistance(point, p1, p2) <= tolerance) {
+                return true;
+            }
         }
-        
         return false;
     }
     
@@ -2229,9 +2204,27 @@ public class SpiralShape extends Shape implements IExtendableShape {
         }
     }
     
+    @Override
+    public Shape clone() {
+        SpiralShape clone = (SpiralShape) super.clone();
+        if (this.center != null) {
+            clone.center = new Vec2d(this.center.x, this.center.y);
+        }
+        clone.cachedPoints = null;
+        clone.cachedParameters = null;
+        clone.dirty = true;
+        if (getStyle() != null) {
+            clone.setStyle(getStyle().clone());
+        }
+        if (getTransform() != null) {
+            clone.setTransform(getTransform().clone());
+        }
+        return clone;
+    }
+
     // 静态Gson实例，用于序列化
     private static final Gson GSON = new GsonBuilder()
         .setPrettyPrinting()
         .create();
 
-} 
+}

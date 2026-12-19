@@ -96,8 +96,12 @@ public class FreeDrawPath extends Shape implements IExtendableShape {
 
     @Override
     public Shape clone() {
-        Shape shape = super.clone();
-        return new FreeDrawPath(new ArrayList<>(points));
+        FreeDrawPath clone = (FreeDrawPath) super.clone();
+        clone.points = new ArrayList<>();
+        for (Vec2d p : this.points) {
+            clone.points.add(p != null ? new Vec2d(p.x, p.y) : null);
+        }
+        return clone;
     }
 
     @Override
@@ -491,6 +495,9 @@ public class FreeDrawPath extends Shape implements IExtendableShape {
      */
     private List<Vec2d> calculateEllipseLineIntersections(Vec2d center, double radiusX, double radiusY, double rotation, Vec2d p1, Vec2d p2) {
         List<Vec2d> intersections = new ArrayList<>();
+        if (radiusX <= 1e-10 || radiusY <= 1e-10) {
+            return intersections;
+        }
         
         // 将线段转换到椭圆的局部坐标系
         Vec2d localP1 = p1.subtract(center);
@@ -504,50 +511,39 @@ public class FreeDrawPath extends Shape implements IExtendableShape {
             localP2 = new Vec2d(localP2.x * cos - localP2.y * sin, localP2.x * sin + localP2.y * cos);
         }
         
-        // 使用标准椭圆-直线相交算法
-        double dx = localP2.x - localP1.x;
-        double dy = localP2.y - localP1.y;
-        double dr = Math.sqrt(dx * dx + dy * dy);
+        // 归一化到单位圆空间求解 |u1 + t * d|^2 = 1
+        double u1x = localP1.x / radiusX;
+        double u1y = localP1.y / radiusY;
+        double dx = (localP2.x - localP1.x) / radiusX;
+        double dy = (localP2.y - localP1.y) / radiusY;
         
-        if (dr < 1e-10) return intersections; // 线段退化为点
-        
-        // 计算判别式
-        double D = localP1.x * localP2.y - localP2.x * localP1.y;
-        double discriminant = radiusX * radiusX * radiusY * radiusY * dr * dr - D * D;
-        
-        if (discriminant < 0) return intersections; // 无交点
-        
-        // 计算交点
-        double sqrtDisc = Math.sqrt(discriminant);
-        double sign = dy < 0 ? -1 : 1;
-        
-        double x1 = (D * dy + sign * dx * sqrtDisc) / (dr * dr);
-        double y1 = (-D * dx + Math.abs(dy) * sqrtDisc) / (dr * dr);
-        double x2 = (D * dy - sign * dx * sqrtDisc) / (dr * dr);
-        double y2 = (-D * dx - Math.abs(dy) * sqrtDisc) / (dr * dr);
-        
-        // 检查交点是否在线段上
-        Vec2d intersection1 = new Vec2d(x1, y1);
-        Vec2d intersection2 = new Vec2d(x2, y2);
-        
-        if (isPointOnLineSegment(intersection1, localP1, localP2)) {
-            // 应用正向旋转和偏移
-            if (Math.abs(rotation) > 1e-10) {
-                double cos = Math.cos(rotation);
-                double sin = Math.sin(rotation);
-                intersection1 = new Vec2d(intersection1.x * cos - intersection1.y * sin, intersection1.x * sin + intersection1.y * cos);
-            }
-            intersections.add(intersection1.add(center));
+        double a = dx * dx + dy * dy;
+        if (a < 1e-12) {
+            return intersections;
         }
+        double b = 2.0 * (u1x * dx + u1y * dy);
+        double c = u1x * u1x + u1y * u1y - 1.0;
+        double discriminant = b * b - 4.0 * a * c;
+        if (discriminant < -1e-10) {
+            return intersections;
+        }
+        double sqrtDisc = Math.sqrt(Math.max(0.0, discriminant));
+        double[] roots = (sqrtDisc <= 1e-10)
+            ? new double[]{ -b / (2.0 * a) }
+            : new double[]{ (-b - sqrtDisc) / (2.0 * a), (-b + sqrtDisc) / (2.0 * a) };
         
-        if (isPointOnLineSegment(intersection2, localP1, localP2)) {
-            // 应用正向旋转和偏移
-            if (Math.abs(rotation) > 1e-10) {
-                double cos = Math.cos(rotation);
-                double sin = Math.sin(rotation);
-                intersection2 = new Vec2d(intersection2.x * cos - intersection2.y * sin, intersection2.x * sin + intersection2.y * cos);
+        double cosRot = Math.cos(rotation);
+        double sinRot = Math.sin(rotation);
+        for (double t : roots) {
+            if (t >= -1e-9 && t <= 1.0 + 1e-9) {
+                double clampedT = Math.max(0.0, Math.min(1.0, t));
+                double lx = localP1.x + clampedT * (localP2.x - localP1.x);
+                double ly = localP1.y + clampedT * (localP2.y - localP1.y);
+                Vec2d worldPoint = (Math.abs(rotation) > 1e-10)
+                    ? new Vec2d(lx * cosRot - ly * sinRot, lx * sinRot + ly * cosRot).add(center)
+                    : new Vec2d(lx, ly).add(center);
+                intersections.add(worldPoint);
             }
-            intersections.add(intersection2.add(center));
         }
         
         return intersections;

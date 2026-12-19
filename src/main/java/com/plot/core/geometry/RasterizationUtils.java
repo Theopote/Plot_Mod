@@ -300,21 +300,37 @@ public class RasterizationUtils {
         
         int xc = (int) Math.round(center.x);
         int yc = (int) Math.round(center.y);
-        int rx = (int) Math.round(radiusX);
-        int ry = (int) Math.round(radiusY);
+        int rx = (int) Math.round(Math.abs(radiusX));
+        int ry = (int) Math.round(Math.abs(radiusY));
+        if (rx == 0 && ry == 0) {
+            positions.add(new Vec2d(xc, yc));
+            return positions;
+        }
+        if (rx == 0) {
+            for (int y = -ry; y <= ry; y++) {
+                positions.add(new Vec2d(xc, yc + y));
+            }
+            return positions;
+        }
+        if (ry == 0) {
+            for (int x = -rx; x <= rx; x++) {
+                positions.add(new Vec2d(xc + x, yc));
+            }
+            return positions;
+        }
         
         int x = 0;
         int y = ry;
-        int rx2 = rx * rx;
-        int ry2 = ry * ry;
-        int twoRx2 = 2 * rx2;
-        int twoRy2 = 2 * ry2;
-        int p;
-        int px = 0;
-        int py = twoRx2 * y;
+        long rx2 = (long) rx * rx;
+        long ry2 = (long) ry * ry;
+        long twoRx2 = 2L * rx2;
+        long twoRy2 = 2L * ry2;
+        long p;
+        long px = 0L;
+        long py = twoRx2 * y;
         
         // 区域1：斜率 > -1
-        p = (int) Math.round(ry2 - (rx2 * ry) + (0.25 * rx2));
+        p = Math.round(ry2 - (double) rx2 * ry + 0.25 * rx2);
         while (px < py) {
             addEllipsePoints(positions, xc, yc, x, y);
             x++;
@@ -329,7 +345,7 @@ public class RasterizationUtils {
         }
         
         // 区域2：斜率 <= -1
-        p = (int) Math.round(ry2 * (x + 0.5) * (x + 0.5) + rx2 * (y - 1) * (y - 1) - rx2 * ry2);
+        p = Math.round((double) ry2 * (x + 0.5) * (x + 0.5) + (double) rx2 * (y - 1) * (y - 1) - (double) rx2 * ry2);
         while (y >= 0) {
             addEllipsePoints(positions, xc, yc, x, y);
             y--;
@@ -368,14 +384,21 @@ public class RasterizationUtils {
     public static List<Vec2d> rasterizeArc(Vec2d center, double radius, double startAngle, double endAngle) {
         List<Vec2d> positions = new ArrayList<>();
         
-        // 确保角度在合理范围内
-        while (startAngle < 0) startAngle += 2 * Math.PI;
-        while (endAngle < 0) endAngle += 2 * Math.PI;
-        
-        // 如果结束角度小于起始角度，加上2π
-        if (endAngle < startAngle) {
-            endAngle += 2 * Math.PI;
+        // 规范化起始/结束角度到 [0, 2π)，并保留跨 0/2π 扫掠角
+        double twoPi = 2.0 * Math.PI;
+        double sweep = endAngle - startAngle;
+        double normStart = ((startAngle % twoPi) + twoPi) % twoPi;
+        double normEnd;
+        if (Math.abs(sweep) >= twoPi - 1e-9) {
+            normEnd = normStart + twoPi;
+        } else {
+            normEnd = ((endAngle % twoPi) + twoPi) % twoPi;
+            if (normEnd < normStart) {
+                normEnd += twoPi;
+            }
         }
+        startAngle = normStart;
+        endAngle = normEnd;
         
         int xc = (int) Math.round(center.x);
         int yc = (int) Math.round(center.y);
@@ -406,28 +429,29 @@ public class RasterizationUtils {
      */
     private static void checkArcPoint(List<Vec2d> positions, int xc, int yc, int x, int y, 
                                     double startAngle, double endAngle) {
-        // 检查八个象限的点
-        checkPointInArc(positions, xc + x, yc + y, startAngle, endAngle);
-        checkPointInArc(positions, xc - x, yc + y, startAngle, endAngle);
-        checkPointInArc(positions, xc + x, yc - y, startAngle, endAngle);
-        checkPointInArc(positions, xc - x, yc - y, startAngle, endAngle);
-        checkPointInArc(positions, xc + y, yc + x, startAngle, endAngle);
-        checkPointInArc(positions, xc - y, yc + x, startAngle, endAngle);
-        checkPointInArc(positions, xc + y, yc - x, startAngle, endAngle);
-        checkPointInArc(positions, xc - y, yc - x, startAngle, endAngle);
+        // 检查八个象限的点（相对于圆心计算角度）
+        checkPointInArc(positions, xc, yc, xc + x, yc + y, startAngle, endAngle);
+        checkPointInArc(positions, xc, yc, xc - x, yc + y, startAngle, endAngle);
+        checkPointInArc(positions, xc, yc, xc + x, yc - y, startAngle, endAngle);
+        checkPointInArc(positions, xc, yc, xc - x, yc - y, startAngle, endAngle);
+        checkPointInArc(positions, xc, yc, xc + y, yc + x, startAngle, endAngle);
+        checkPointInArc(positions, xc, yc, xc - y, yc + x, startAngle, endAngle);
+        checkPointInArc(positions, xc, yc, xc + y, yc - x, startAngle, endAngle);
+        checkPointInArc(positions, xc, yc, xc - y, yc - x, startAngle, endAngle);
     }
     
     /**
      * 检查单个点是否在圆弧范围内
      */
-    private static void checkPointInArc(List<Vec2d> positions, int x, int y, 
+    private static void checkPointInArc(List<Vec2d> positions, int xc, int yc, int x, int y, 
                                       double startAngle, double endAngle) {
-        // 计算点的角度
-        double angle = Math.atan2(y, x);
-        if (angle < 0) angle += 2 * Math.PI;
+        // 相对于圆心计算点的角度，并正确处理跨 0/2π 区间
+        double twoPi = 2.0 * Math.PI;
+        double angle = Math.atan2(y - yc, x - xc);
+        if (angle < 0) angle += twoPi;
         
-        // 检查角度是否在范围内
-        if (angle >= startAngle && angle <= endAngle) {
+        if ((angle >= startAngle - 1e-9 && angle <= endAngle + 1e-9)
+                || (angle + twoPi >= startAngle - 1e-9 && angle + twoPi <= endAngle + 1e-9)) {
             positions.add(new Vec2d(x, y));
         }
     }

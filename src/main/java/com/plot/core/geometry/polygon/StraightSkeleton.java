@@ -54,8 +54,8 @@ public final class StraightSkeleton {
          * 双坡檐口距离：沿垂直于屋脊方向，到平行于屋脊的边界边的最短距离。
          */
         public double gableEaveDistance(Vec2d point, Vec2d ridgeDirection) {
-            if (polygon.size() < 3 || ridgeDirection == null || ridgeDirection.lengthSquared() < PolygonUtils.DEFAULT_EPSILON) {
-                return skeletalTime(point);
+            if (point == null || polygon.size() < 3 || ridgeDirection == null || ridgeDirection.lengthSquared() < PolygonUtils.DEFAULT_EPSILON) {
+                return point == null ? 0.0 : skeletalTime(point);
             }
             Vec2d ridge = ridgeDirection.normalize();
             Vec2d perpendicular = PolygonUtils.leftNormal(ridge);
@@ -71,6 +71,15 @@ public final class StraightSkeleton {
                 }
                 double alignment = Math.abs(cross(ridge, edge)) / edgeLength;
                 if (alignment > PARALLEL_TOLERANCE) {
+                    continue;
+                }
+                // 仅考虑沿屋脊方向投影覆盖该点的平行边，避免 L/T 形凹多边形内侧边延长线在另一翼切出零高度裂缝
+                double tStart = dot(start, ridge);
+                double tEnd = dot(end, ridge);
+                double tPoint = dot(point, ridge);
+                double tMin = Math.min(tStart, tEnd) - PolygonUtils.DEFAULT_EPSILON;
+                double tMax = Math.max(tStart, tEnd) + PolygonUtils.DEFAULT_EPSILON;
+                if (tPoint < tMin || tPoint > tMax) {
                     continue;
                 }
                 double distance = Math.abs(dot(point.subtract(start), perpendicular));

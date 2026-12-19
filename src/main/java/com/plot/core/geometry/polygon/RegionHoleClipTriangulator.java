@@ -30,7 +30,9 @@ public final class RegionHoleClipTriangulator {
         if (region == null || region.isEmpty()) {
             return List.of();
         }
-        List<Vec2d> outer = PolygonNormalizer.normalizeOutline(region.outerRing());
+        List<Vec2d> outer = PolygonNormalizer.normalizeWinding(
+            PolygonNormalizer.normalizeOutline(region.outerRing()),
+            PolygonUtils.Winding.COUNTER_CLOCKWISE);
         if (outer.size() < 3) {
             return List.of();
         }
@@ -80,11 +82,12 @@ public final class RegionHoleClipTriangulator {
         boolean aIn = insideAnyHole(a, holes);
         boolean bIn = insideAnyHole(b, holes);
         boolean cIn = insideAnyHole(c, holes);
-        if (aIn && bIn && cIn) {
-            return;
-        }
         boolean crosses = edgesCrossAnyHole(a, b, c, holes)
             || anyHoleVertexInsideTriangle(a, b, c, holes);
+        // 仅当三顶点且质心位于同一个孔洞内且不与任何孔洞边界相交时才可安全丢弃，避免跨多孔/凹孔误删实体区域
+        if (aIn && bIn && cIn && !crosses && triangleFullyInsideSingleHole(a, b, c, holes)) {
+            return;
+        }
         if (!aIn && !bIn && !cIn && !crosses) {
             out.add(new WorldTriangle(a.copy(), b.copy(), c.copy()));
             return;
@@ -100,6 +103,19 @@ public final class RegionHoleClipTriangulator {
         subdivideAndKeep(b, bc, ab, holes, depth - 1, out);
         subdivideAndKeep(c, ca, bc, holes, depth - 1, out);
         subdivideAndKeep(ab, bc, ca, holes, depth - 1, out);
+    }
+
+    private static boolean triangleFullyInsideSingleHole(Vec2d a, Vec2d b, Vec2d c, List<List<Vec2d>> holes) {
+        Vec2d centroid = new Vec2d((a.x + b.x + c.x) / 3.0, (a.y + b.y + c.y) / 3.0);
+        for (List<Vec2d> hole : holes) {
+            if (PolygonRegionUtils.containsPoint(hole, List.of(), a)
+                    && PolygonRegionUtils.containsPoint(hole, List.of(), b)
+                    && PolygonRegionUtils.containsPoint(hole, List.of(), c)
+                    && PolygonRegionUtils.containsPoint(hole, List.of(), centroid)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean insideAnyHole(Vec2d point, List<List<Vec2d>> holes) {
@@ -135,11 +151,13 @@ public final class RegionHoleClipTriangulator {
     }
 
     private static boolean pointInTriangle(Vec2d p, Vec2d a, Vec2d b, Vec2d c) {
-        double area = Math.abs((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x));
-        double a1 = Math.abs((b.x - p.x) * (c.y - p.y) - (b.y - p.y) * (c.x - p.x));
-        double a2 = Math.abs((p.x - a.x) * (c.y - a.y) - (p.y - a.y) * (c.x - a.x));
-        double a3 = Math.abs((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x));
-        return Math.abs((a1 + a2 + a3) - area) <= PolygonUtils.MIN_AREA;
+        double area2 = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+        double sign = area2 >= 0 ? 1.0 : -1.0;
+        double c1 = ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)) * sign;
+        double c2 = ((c.x - b.x) * (p.y - b.y) - (c.y - b.y) * (p.x - b.x)) * sign;
+        double c3 = ((a.x - c.x) * (p.y - c.y) - (a.y - c.y) * (p.x - c.x)) * sign;
+        double tol = -1e-9 * Math.max(1.0, Math.abs(area2));
+        return c1 >= tol && c2 >= tol && c3 >= tol;
     }
 
     private static Vec2d midpoint(Vec2d a, Vec2d b) {

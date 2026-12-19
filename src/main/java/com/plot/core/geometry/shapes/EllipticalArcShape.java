@@ -69,9 +69,9 @@ public class EllipticalArcShape extends Shape {
         this.radiusY = yAxis.length();
         this.rotation = Math.atan2(xAxis.y, xAxis.x);
         
-        // 角度需要根据变换进行调整
-        this.startAngle = arcShape.getStartAngle() + transform.getRotation();
-        this.endAngle = arcShape.getEndAngle() + transform.getRotation();
+        // startAngle/endAngle 为椭圆局部坐标系下的参数角，旋转已由 this.rotation 表达，不再重复叠加
+        this.startAngle = arcShape.getStartAngle();
+        this.endAngle = arcShape.getEndAngle();
     }
     
     // Getters and Setters
@@ -112,36 +112,26 @@ public class EllipticalArcShape extends Shape {
     @Override
     public void rotate(double angle, Vec2d center) {
         this.center = GeometryUtils.rotate(this.center.subtract(center), angle).add(center);
+        // startAngle/endAngle 为局部参数角，仅更新 rotation 避免双重旋转
         this.rotation += angle;
-        this.startAngle += angle;
-        this.endAngle += angle;
         invalidateCache();
     }
     
     @Override
     public Shape transform(AffineTransform transformMatrix) {
-        // 椭圆弧变换后仍然是椭圆弧
         Vec2d newCenter = transformMatrix.transform(center);
+        Vec2d u = transformMatrix.transformVector(new Vec2d(radiusX * Math.cos(rotation), radiusX * Math.sin(rotation)));
+        Vec2d v = transformMatrix.transformVector(new Vec2d(-radiusY * Math.sin(rotation), radiusY * Math.cos(rotation)));
+        double a = u.x * u.x + v.x * v.x;
+        double b = u.x * u.y + v.x * v.y;
+        double c = u.y * u.y + v.y * v.y;
+        double trace = a + c;
+        double disc = Math.sqrt(Math.max(0.0, (a - c) * (a - c) + 4.0 * b * b));
         
-        // 通过变换x轴和y轴的单位向量来计算新椭圆的半轴和旋转角
-        Vec2d xAxis = transformMatrix.transformVector(new Vec2d(radiusX, 0));
-        Vec2d yAxis = transformMatrix.transformVector(new Vec2d(0, radiusY));
-        
-        double newRadiusX = xAxis.length();
-        double newRadiusY = yAxis.length();
-        double newRotation = rotation + transformMatrix.getRotation();
-        
-        // 角度需要根据变换进行调整
-        double newStartAngle = startAngle + transformMatrix.getRotation();
-        double newEndAngle = endAngle + transformMatrix.getRotation();
-        
-        // 更新参数
         this.center = newCenter;
-        this.radiusX = newRadiusX;
-        this.radiusY = newRadiusY;
-        this.rotation = newRotation;
-        this.startAngle = newStartAngle;
-        this.endAngle = newEndAngle;
+        this.radiusX = Math.sqrt(Math.max(0.0, 0.5 * (trace + disc)));
+        this.radiusY = Math.sqrt(Math.max(0.0, 0.5 * (trace - disc)));
+        this.rotation = 0.5 * Math.atan2(2.0 * b, a - c);
         
         invalidateCache();
         return this;
@@ -149,46 +139,27 @@ public class EllipticalArcShape extends Shape {
     
     @Override
     public void scale(Vec2d scale, Vec2d scaleCenter) {
-        // 椭圆弧的缩放：参考EllipseShape的实现
-        // 1. 缩放中心点
+        // 旋转椭圆的非均匀缩放：直接走 transform，避免提前缩放 center 导致双重缩放
+        boolean isUniform = Math.abs(Math.abs(scale.x) - Math.abs(scale.y)) < 1e-6;
+        boolean isUnrotated = Math.abs(rotation % Math.PI) < 1e-6;
+        if (!isUniform && !isUnrotated) {
+            AffineTransform translate1 = AffineTransform.createTranslation(-scaleCenter.x, -scaleCenter.y);
+            AffineTransform scaleTransform = AffineTransform.createScale(scale.x, scale.y);
+            AffineTransform translate2 = AffineTransform.createTranslation(scaleCenter.x, scaleCenter.y);
+            transform(translate2.multiply(scaleTransform).multiply(translate1));
+            return;
+        }
+        
         if (!center.equals(scaleCenter)) {
             Vec2d centerOffset = center.subtract(scaleCenter);
-            centerOffset = new Vec2d(
-                centerOffset.x * scale.x,
-                centerOffset.y * scale.y
-            );
-            center = scaleCenter.add(centerOffset);
+            center = scaleCenter.add(new Vec2d(centerOffset.x * scale.x, centerOffset.y * scale.y));
         }
-        
-        // 2. 检查是否为均匀缩放
-        if (Math.abs(scale.x - scale.y) < 1e-6) {
-            // 均匀缩放：直接缩放半径
-            radiusX *= scale.x;
-            radiusY *= scale.y;
-            invalidateCache();
-            return;
+        radiusX *= Math.abs(scale.x);
+        radiusY *= Math.abs(scale.y);
+        if (scale.x * scale.y < 0) {
+            rotation = -rotation;
         }
-        
-        // 3. 检查椭圆是否未旋转
-        if (Math.abs(rotation % Math.PI) < 1e-6) {
-            // 未旋转椭圆：直接缩放对应轴的半径
-            radiusX *= scale.x;
-            radiusY *= scale.y;
-            invalidateCache();
-            return;
-        }
-        
-        // 4. 旋转椭圆的非均匀缩放：使用transform方法
-        // 创建以指定中心点进行缩放的变换矩阵
-        AffineTransform translate1 = AffineTransform.createTranslation(-scaleCenter.x, -scaleCenter.y);
-        AffineTransform scaleTransform = AffineTransform.createScale(scale.x, scale.y);
-        AffineTransform translate2 = AffineTransform.createTranslation(scaleCenter.x, scaleCenter.y);
-        
-        // 组合变换：translate2 * scaleTransform * translate1
-        AffineTransform transform = translate2.multiply(scaleTransform).multiply(translate1);
-        
-        // 使用transform方法进行变换
-        transform(transform);
+        invalidateCache();
     }
     
     @Override
@@ -206,10 +177,10 @@ public class EllipticalArcShape extends Shape {
             return;
         }
         
-        double minX = Double.MAX_VALUE;
-        double minY = Double.MAX_VALUE;
-        double maxX = Double.MIN_VALUE;
-        double maxY = Double.MIN_VALUE;
+        double minX = Double.POSITIVE_INFINITY;
+        double minY = Double.POSITIVE_INFINITY;
+        double maxX = Double.NEGATIVE_INFINITY;
+        double maxY = Double.NEGATIVE_INFINITY;
         
         for (Vec2d point : points) {
             minX = Math.min(minX, point.x);
@@ -219,6 +190,7 @@ public class EllipticalArcShape extends Shape {
         }
         
         cachedBoundingBox = new BoundingBox(new Vec2d(minX, minY), new Vec2d(maxX, maxY));
+        cacheValid = true;
     }
     
     @Override
@@ -256,6 +228,10 @@ public class EllipticalArcShape extends Shape {
         double localX = localPoint.x * cos - localPoint.y * sin;
         double localY = localPoint.x * sin + localPoint.y * cos;
         
+        if (radiusX <= 1e-10 || radiusY <= 1e-10) {
+            return false;
+        }
+        
         // 检查点是否在椭圆内
         double ellipseValue = (localX * localX) / (radiusX * radiusX) + 
                              (localY * localY) / (radiusY * radiusY);
@@ -264,9 +240,9 @@ public class EllipticalArcShape extends Shape {
             return false; // 不在椭圆内
         }
         
-        // 检查角度是否在范围内
-        double angle = Math.atan2(localY, localX);
-        return isAngleInRange(angle);
+        // 检查参数角（而非极角）是否在范围内
+        double paramAngle = Math.atan2(localY / radiusY, localX / radiusX);
+        return isAngleInRange(paramAngle);
     }
     
     private boolean isAngleInRange(double angle) {

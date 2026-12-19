@@ -73,17 +73,22 @@ public class ArcShape extends Shape implements IExtendableShape {
      * 重构后的版本更加简洁和健壮，消除了半圆的特殊处理逻辑
      */
     private void normalizeAngles() {
+        double rawSweep = endAngle - startAngle;
         // 1. 将 startAngle 规范化到 [0, 2π) 范围内
         startAngle = normalizeAngle(startAngle);
         
-        // 2. 将 endAngle 相对于 startAngle 进行规范化
-        //    确保 endAngle 在 [startAngle, startAngle + 2π) 范围内
+        // 2. 保留整圆弧（sweep >= 2π），避免 2π 被归约为 0 导致整圆消失
+        if (Double.isFinite(rawSweep) && rawSweep >= TWO_PI - GEOMETRY_EPSILON) {
+            endAngle = startAngle + TWO_PI;
+            return;
+        }
+        
+        // 3. 将 endAngle 相对于 startAngle 进行规范化，确保 endAngle 在 [startAngle, startAngle + 2π] 范围内
         endAngle = normalizeAngle(endAngle);
         if (endAngle < startAngle) {
             endAngle += TWO_PI;
         }
         
-        // 3. 限制角度差不超过2π
         if (endAngle - startAngle > TWO_PI) {
             endAngle = startAngle + TWO_PI;
         }
@@ -95,9 +100,11 @@ public class ArcShape extends Shape implements IExtendableShape {
      * @return 规范化后的角度
      */
     private double normalizeAngle(double angle) {
-        while (angle < 0) angle += TWO_PI;
-        while (angle >= TWO_PI) angle -= TWO_PI;
-        return angle;
+        if (!Double.isFinite(angle)) {
+            return 0.0;
+        }
+        double norm = angle % TWO_PI;
+        return norm < 0 ? norm + TWO_PI : norm;
     }
     
     public Vec2d getCenter() { return center; }
@@ -184,12 +191,17 @@ public class ArcShape extends Shape implements IExtendableShape {
     public void scale(Vec2d scale, Vec2d scaleCenter) {
         // 支持非等比缩放
         if (Math.abs(scale.x - scale.y) < 1e-10) {
-            // 等比缩放：保持为圆弧
+            // 等比缩放：保持为圆弧（负缩放时半径取绝对值且角度旋转 π）
             center = new Vec2d(
                 scaleCenter.x + (center.x - scaleCenter.x) * scale.x,
                 scaleCenter.y + (center.y - scaleCenter.y) * scale.y
             );
-            radius *= scale.x;
+            radius *= Math.abs(scale.x);
+            if (scale.x < 0) {
+                startAngle += Math.PI;
+                endAngle += Math.PI;
+                normalizeAngles();
+            }
         } else {
             // 非等比缩放：将圆弧转换为椭圆弧
             // 计算X和Y方向的半径
@@ -584,16 +596,11 @@ public class ArcShape extends Shape implements IExtendableShape {
     
     @Override
     public double getSignedDistance(Vec2d point) {
-        // 对于圆弧：点到圆周的距离仍基于半径差，但符号应根据点相对弧的朝向
-        double radial = point.distance(center) - radius;
-        // 使用弧上最近点的切线判定侧向：若点在切线左侧为正，右侧为负
         Vec2d closest = getClosestPoint(point);
-        Vec2d tangent = getTangentAt(closest);
-        Vec2d v = point.subtract(closest);
-        double crossZ = tangent.x * v.y - tangent.y * v.x;
-        double sign = Math.signum(crossZ);
-        if (sign == 0) sign = 1.0;
-        return sign * Math.abs(radial);
+        double dist = point.distance(closest);
+        // 与 CircleShape 保持一致：圆外为正、圆内为负
+        double radial = point.distance(center) - radius;
+        return radial < 0 ? -dist : dist;
     }
     
     @Override
@@ -631,15 +638,11 @@ public class ArcShape extends Shape implements IExtendableShape {
     private double getPointAngle(Vec2d point) {
         double angle = Math.atan2(point.y - center.y, point.x - center.x);
         angle = normalizeAngle(angle);
-        
-            // 如果角度不在弧内，但需要用于排序，则调整角度使其在同一周期内比较
-            if (!isAngleInArc(angle)) {
-                // 如果角度小于起始角度，加上2π使其在同一周期内比较
-                if (angle < normalizeAngle(startAngle)) {
-                    angle += TWO_PI;
-                }
-            }
-        
+        // 统一将角度对齐到 [startAngle, startAngle + 2π) 周期，避免跨 0/2π 圆弧排序与打断错乱
+        double normStart = normalizeAngle(startAngle);
+        if (angle < normStart - GEOMETRY_EPSILON) {
+            angle += TWO_PI;
+        }
         return angle;
     }
     
@@ -1226,13 +1229,13 @@ public class ArcShape extends Shape implements IExtendableShape {
         double distanceToCenter = center.distance(point);
         double distanceToCircle = Math.abs(distanceToCenter - radius);
         
-        // 如果点不在圆弧的角度范围内，计算到端点的距离
+        // 如果点不在圆弧的角度范围内，最近点必为两个端点之一
         if (!isPointInArcAngleRange(point)) {
             Vec2d startPoint = getPointAtAngle(startAngle);
             Vec2d endPoint = getPointAtAngle(endAngle);
             double distanceToStart = point.distance(startPoint);
             double distanceToEnd = point.distance(endPoint);
-            return Math.min(distanceToCircle, Math.min(distanceToStart, distanceToEnd));
+            return Math.min(distanceToStart, distanceToEnd);
         }
         
         return distanceToCircle;
@@ -1296,8 +1299,9 @@ public class ArcShape extends Shape implements IExtendableShape {
                 }
             }
             
-            // 绘制圆弧轮廓
-            for (int i = 1; i < arcPoints.size() - 1; i++) {
+            // 绘制圆弧轮廓（填充时索引 0 为圆心，非填充时索引 0 为弧起点）
+            int outlineStartIdx = isFilled ? 1 : 0;
+            for (int i = outlineStartIdx; i < arcPoints.size() - 1; i++) {
                 Vec2d p1 = arcPoints.get(i);
                 Vec2d p2 = arcPoints.get(i + 1);
                 // 从样式获取线条颜色

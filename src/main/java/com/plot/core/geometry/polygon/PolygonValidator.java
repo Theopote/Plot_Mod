@@ -41,6 +41,10 @@ public final class PolygonValidator {
         }
         if (!hasFiniteCoordinates(points)) {
             issues.add("non_finite_coordinates");
+            return ValidationResult.fail(issues);
+        }
+        if (points.size() < 3) {
+            return ValidationResult.fail(issues);
         }
         if (hasDuplicateVertices(points, epsilon)) {
             issues.add("duplicate_vertices");
@@ -93,12 +97,20 @@ public final class PolygonValidator {
     }
 
     private static boolean segmentsTouch(Vec2d a, Vec2d b, Vec2d c, Vec2d d) {
-        return segmentsIntersectProperly(a, b, c, d, PolygonUtils.DEFAULT_EPSILON)
-            || onSegment(a, b, c) || onSegment(a, b, d) || onSegment(c, d, a) || onSegment(c, d, b);
+        return segmentsTouch(a, b, c, d, PolygonUtils.DEFAULT_EPSILON);
+    }
+
+    static boolean segmentsTouch(Vec2d a, Vec2d b, Vec2d c, Vec2d d, double epsilon) {
+        return segmentsIntersectProperly(a, b, c, d, epsilon)
+            || onSegment(a, b, c, epsilon) || onSegment(a, b, d, epsilon)
+            || onSegment(c, d, a, epsilon) || onSegment(c, d, b, epsilon);
     }
 
     private static boolean onSegment(Vec2d a, Vec2d b, Vec2d p) {
-        double e = PolygonUtils.DEFAULT_EPSILON;
+        return onSegment(a, b, p, PolygonUtils.DEFAULT_EPSILON);
+    }
+
+    private static boolean onSegment(Vec2d a, Vec2d b, Vec2d p, double e) {
         return orientation(a, b, p, e) == 0.0
             && p.x >= Math.min(a.x, b.x) - e && p.x <= Math.max(a.x, b.x) + e
             && p.y >= Math.min(a.y, b.y) - e && p.y <= Math.max(a.y, b.y) + e;
@@ -199,7 +211,8 @@ public final class PolygonValidator {
         for (int i = 0; i < segmentCount; i++) {
             Vec2d a1 = points.get(i);
             Vec2d a2 = points.get(i + 1);
-            for (int j = i + 2; j < segmentCount; j++) {
+            // 从 j = i + 1 开始，覆盖相邻线段 180° 折返重叠（segmentsOverlapCollinearly 已排除仅端点接触）
+            for (int j = i + 1; j < segmentCount; j++) {
                 Vec2d b1 = points.get(j);
                 Vec2d b2 = points.get(j + 1);
                 if (segmentsOverlapCollinearly(a1, a2, b1, b2, epsilon)) {

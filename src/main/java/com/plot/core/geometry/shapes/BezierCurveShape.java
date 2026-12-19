@@ -124,7 +124,9 @@ public class BezierCurveShape extends Shape implements IExtendableShape {
     public BezierCurveShape(List<Vec2d> anchorPoints, List<Vec2d[]> controls, boolean closed) {
         super(anchorPoints != null && !anchorPoints.isEmpty() ? anchorPoints.getFirst() : new Vec2d(0, 0));
         
-        // 增强参数校验
+        this.closed = closed;
+        
+        // 增强参数校验（在 this.closed 赋值之后执行，确保闭合曲线最少 3 点校验生效）
         validateConstructorParameters(anchorPoints, controls);
         
         for (int i = 0; i < anchorPoints.size() - 1; i++) {
@@ -133,7 +135,6 @@ public class BezierCurveShape extends Shape implements IExtendableShape {
             Vec2d[] ctrl = controls.get(i);
             segments.add(new BezierSegment(a1, ctrl[0], ctrl[1], a2));
         }
-        this.closed = closed;
         this.curvePoints = new ArrayList<>();
         this.needsRecalculation = true;
         
@@ -158,14 +159,12 @@ public class BezierCurveShape extends Shape implements IExtendableShape {
         Vec2d lastAnchor = anchorPoints.getLast();
         Vec2d firstAnchor = anchorPoints.getFirst();
         
-        // 获取首尾段的控制点
+        // 获取首尾段的控制点，构造 C1 连续闭合控制柄
         Vec2d firstControl1 = controls.getFirst()[0];
-        // Vec2d lastControl2 = controls.getLast()[1]; // 未使用的变量
+        Vec2d lastControl2 = controls.getLast()[1];
         
-        // 计算闭合控制点以实现C1连续性
-        Vec2d outVector = firstControl1.subtract(firstAnchor);
-        Vec2d closingControl1 = lastAnchor.add(outVector);
-        Vec2d closingControl2 = firstAnchor.subtract(outVector);
+        Vec2d closingControl1 = lastAnchor.add(lastAnchor.subtract(lastControl2));
+        Vec2d closingControl2 = firstAnchor.add(firstAnchor.subtract(firstControl1));
         
         return new Vec2d[]{closingControl1, closingControl2};
     }
@@ -479,7 +478,7 @@ public class BezierCurveShape extends Shape implements IExtendableShape {
             needsRecalculation = false;
         }
         for (int i = 0; i < curvePoints.size() - 1; i++) {
-            if (GeometryUtils.pointToLineDistance(point, curvePoints.get(i), curvePoints.get(i + 1)) <= tolerance) {
+            if (GeometryUtils.pointToSegmentDistance(point, curvePoints.get(i), curvePoints.get(i + 1)) <= tolerance) {
                 return true;
             }
         }
@@ -495,7 +494,17 @@ public class BezierCurveShape extends Shape implements IExtendableShape {
         Vec2d closest = null;
         double minDist = Double.POSITIVE_INFINITY;
         for (int i = 0; i < curvePoints.size() - 1; i++) {
-            Vec2d proj = GeometryUtils.projectPointOnLine(point, curvePoints.get(i), curvePoints.get(i + 1));
+            Vec2d a = curvePoints.get(i);
+            Vec2d b = curvePoints.get(i + 1);
+            Vec2d ab = b.subtract(a);
+            double lenSq = ab.lengthSquared();
+            Vec2d proj;
+            if (lenSq <= 1e-12) {
+                proj = a;
+            } else {
+                double t = Math.max(0.0, Math.min(1.0, point.subtract(a).dot(ab) / lenSq));
+                proj = a.add(ab.multiply(t));
+            }
             double dist = point.distance(proj);
             if (dist < minDist) {
                 minDist = dist;
@@ -1180,23 +1189,34 @@ public class BezierCurveShape extends Shape implements IExtendableShape {
         List<Vec2d> offsetAnchors = new ArrayList<>();
         List<Vec2d[]> offsetControls = new ArrayList<>();
         
-        for (BezierSegment seg : segments) {
-            // 计算锚点的法向偏移
-            Vec2d anchor1Offset = offsetPoint(seg.anchor1, seg.control1, distance);
-            // Vec2d anchor2Offset = offsetPoint(seg.anchor2, seg.control2, distance); // 未使用的变量
-            
-            // 计算控制点的法向偏移
-            Vec2d control1Offset = offsetPoint(seg.control1, seg.anchor1, distance);
-            Vec2d control2Offset = offsetPoint(seg.control2, seg.anchor2, distance);
+        int segCount = closed && segments.size() > 1 ? segments.size() - 1 : segments.size();
+        for (int i = 0; i < segCount; i++) {
+            BezierSegment seg = segments.get(i);
+            // 统一沿曲线前进方向求同侧法向量，避免锚点与控制点反向偏移
+            Vec2d startTangent = seg.control1.subtract(seg.anchor1);
+            if (startTangent.lengthSquared() <= 1e-12) {
+                startTangent = seg.anchor2.subtract(seg.anchor1);
+            }
+            Vec2d endTangent = seg.anchor2.subtract(seg.control2);
+            if (endTangent.lengthSquared() <= 1e-12) {
+                endTangent = seg.anchor2.subtract(seg.anchor1);
+            }
+            Vec2d anchor1Offset = offsetAlongDirection(seg.anchor1, startTangent, distance);
+            Vec2d control1Offset = offsetAlongDirection(seg.control1, startTangent, distance);
+            Vec2d control2Offset = offsetAlongDirection(seg.control2, endTangent, distance);
             
             offsetAnchors.add(anchor1Offset);
             offsetControls.add(new Vec2d[]{control1Offset, control2Offset});
         }
         
         // 添加最后一个锚点
-        if (!segments.isEmpty()) {
-            BezierSegment lastSeg = segments.getLast();
-            Vec2d lastAnchorOffset = offsetPoint(lastSeg.anchor2, lastSeg.control2, distance);
+        if (segCount > 0) {
+            BezierSegment lastSeg = segments.get(segCount - 1);
+            Vec2d endTangent = lastSeg.anchor2.subtract(lastSeg.control2);
+            if (endTangent.lengthSquared() <= 1e-12) {
+                endTangent = lastSeg.anchor2.subtract(lastSeg.anchor1);
+            }
+            Vec2d lastAnchorOffset = offsetAlongDirection(lastSeg.anchor2, endTangent, distance);
             offsetAnchors.add(lastAnchorOffset);
         }
         
@@ -1205,6 +1225,15 @@ public class BezierCurveShape extends Shape implements IExtendableShape {
             offsetCurve.setStyle(getStyle().clone());
         }
         return offsetCurve;
+    }
+
+    private Vec2d offsetAlongDirection(Vec2d point, Vec2d tangent, double distance) {
+        if (tangent.lengthSquared() <= 1e-12) {
+            return point;
+        }
+        Vec2d direction = tangent.normalize();
+        Vec2d normal = new Vec2d(-direction.y, direction.x);
+        return point.add(normal.multiply(distance));
     }
     
     /**
@@ -1401,7 +1430,7 @@ public class BezierCurveShape extends Shape implements IExtendableShape {
         List<Vec2d> anchors = new ArrayList<>();
         List<Vec2d[]> controls = new ArrayList<>();
         
-        for (int i = 2; i < parts.length; ) {
+        for (int i = 2; i < parts.length - 1; ) {
             // 依次读取锚点、控制点1、控制点2
             Vec2d anchor = parsePoint(parts[i++]);
             Vec2d ctrl1 = parsePoint(parts[i++]);

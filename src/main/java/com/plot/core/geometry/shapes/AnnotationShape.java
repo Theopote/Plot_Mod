@@ -350,14 +350,14 @@ public class AnnotationShape extends Shape {
     public boolean contains(Vec2d point) {
         if (point == null) return false;
         
-        // 使用包围盒进行快速检测
-        BoundingBox bbox = getBoundingBox();
-        if (!bbox.contains(point)) {
-            return false;
-        }
-        
         // 详细检测：检查点是否在标注线或文本附近
         double tolerance = 5.0;
+        
+        // 使用按容差扩展后的包围盒进行快速检测，避免零宽/零高标注被误拒
+        BoundingBox bbox = getBoundingBox();
+        if (bbox != null && !bbox.expand(tolerance * 2.0).contains(point)) {
+            return false;
+        }
         
         switch (annotationType) {
             case DISTANCE:
@@ -407,7 +407,7 @@ public class AnnotationShape extends Shape {
                     Vec2d toPoint = point.subtract(transformedVertex);
                     double pointAngle = Math.atan2(toPoint.y, toPoint.x);
                     double pointDist = toPoint.length();
-                    // 规范化角度差
+                    // 规范化角度差到 [0, π] 并确保 endAngle = angle1 + angleDiff（修复跨 ±π 象限时 angle1 > angle2 的 Bug）
                     double angleDiff = angle2 - angle1;
                     while (angleDiff > Math.PI) angleDiff -= 2 * Math.PI;
                     while (angleDiff < -Math.PI) angleDiff += 2 * Math.PI;
@@ -417,18 +417,12 @@ public class AnnotationShape extends Shape {
                         angle2 = temp;
                         angleDiff = -angleDiff;
                     }
-                    if (angleDiff > Math.PI) {
-                        double temp = angle1;
-                        angle1 = angle2;
-                        angle2 = temp;
-                        angleDiff = angle2 - angle1;
-                        while (angleDiff < 0) angleDiff += 2 * Math.PI;
-                    }
+                    double endAngle = angle1 + angleDiff;
                     // 检查点是否在角度范围内
                     double pointAngleNorm = pointAngle;
                     while (pointAngleNorm < angle1) pointAngleNorm += 2 * Math.PI;
-                    while (pointAngleNorm > angle2 + 2 * Math.PI) pointAngleNorm -= 2 * Math.PI;
-                    if (pointAngleNorm >= angle1 && pointAngleNorm <= angle2) {
+                    while (pointAngleNorm >= angle1 + 2 * Math.PI) pointAngleNorm -= 2 * Math.PI;
+                    if (pointAngleNorm >= angle1 - 1e-9 && pointAngleNorm <= endAngle + 1e-9) {
                         // 点在角度范围内，检查到弧线的距离
                         double distToArc = Math.abs(pointDist - arcRadius);
                         if (distToArc <= tolerance) {
@@ -510,9 +504,9 @@ public class AnnotationShape extends Shape {
     public boolean containsPoint(Vec2d point, double tolerance) {
         if (point == null) return false;
         
-        // 使用包围盒进行快速检测
+        // 使用按容差扩展后的包围盒进行快速检测
         BoundingBox bbox = getBoundingBox();
-        if (!bbox.contains(point)) {
+        if (bbox != null && !bbox.expand(Math.max(0.0, tolerance)).contains(point)) {
             return false;
         }
         
@@ -727,8 +721,7 @@ public class AnnotationShape extends Shape {
                 if (center != null) points.add(center);
                 break;
             case AREA:
-                // 面积标注仅支持移动文本锚点
-                if (textPosition != null) points.add(textPosition);
+                // 面积标注仅支持移动文本锚点（由下方统一添加 textPosition，避免重复控制点）
                 break;
             default:
                 break;

@@ -46,6 +46,10 @@ public final class PolygonOffset {
         if (normalized.size() < 3) {
             return OffsetResult.fail("degenerate_after_normalize");
         }
+        boolean wasClockwise = !PolygonUtils.isCounterClockwise(normalized);
+        if (wasClockwise) {
+            normalized = PolygonNormalizer.normalizeWinding(normalized, PolygonUtils.Winding.COUNTER_CLOCKWISE);
+        }
 
         double sourceArea = PolygonUtils.absoluteArea(normalized);
         if (sourceArea <= PolygonUtils.MIN_AREA) {
@@ -81,7 +85,8 @@ public final class PolygonOffset {
             OffsetEdge current = offsetEdges.get(i);
             OffsetEdge nextEdge = offsetEdges.get((i + 1) % n);
 
-            if (isReflexVertex(prev, vertex, next)) {
+            // 内缩 (distance > 0) 时凹角偏移边向外张开适用 Bevel；外扩 (distance < 0) 时凹角偏移边收敛必须求交
+            if (distance > 0 && isReflexVertex(prev, vertex, next)) {
                 appendBevelCorner(offsetPoints, current.end(), nextEdge.start(), warnings);
                 continue;
             }
@@ -111,10 +116,12 @@ public final class PolygonOffset {
             return OffsetResult.fail("self_intersection");
         }
 
-        double resultArea = PolygonUtils.absoluteArea(cleaned);
-        if (resultArea <= PolygonUtils.MIN_AREA) {
-            return OffsetResult.fail("collapsed_area");
+        double signedResultArea = PolygonUtils.signedArea(cleaned);
+        // 内缩过度导致多边形绕向翻转为顺时针（signedResultArea <= 0）时必须拦截
+        if (signedResultArea <= PolygonUtils.MIN_AREA) {
+            return OffsetResult.fail("collapsed_or_inverted_area");
         }
+        double resultArea = Math.abs(signedResultArea);
 
         boolean expanding = resultArea > sourceArea + PolygonUtils.MIN_AREA;
         boolean shrinking = resultArea + PolygonUtils.MIN_AREA < sourceArea;
@@ -130,6 +137,9 @@ public final class PolygonOffset {
             return OffsetResult.fail(String.join(",", validation.issues()));
         }
 
+        if (wasClockwise) {
+            cleaned = PolygonNormalizer.normalizeWinding(cleaned, PolygonUtils.Winding.CLOCKWISE);
+        }
         return new OffsetResult(cleaned, true, List.copyOf(warnings));
     }
 

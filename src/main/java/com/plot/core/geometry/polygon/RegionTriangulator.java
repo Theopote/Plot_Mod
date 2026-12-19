@@ -30,7 +30,8 @@ public final class RegionTriangulator {
         if (bridged == null || bridged.vertices().size() < 3) {
             return PolygonTriangulator.TriangulationResult.fail("bridge_failed");
         }
-        return PolygonTriangulator.triangulate(bridged.vertices());
+        // 使用 triangulateBridged 允许桥接处零宽度非相邻重复顶点
+        return PolygonTriangulator.triangulateBridged(bridged.vertices());
     }
 
     /**
@@ -70,13 +71,9 @@ public final class RegionTriangulator {
             if (next.size() < 3) {
                 return null;
             }
-            current = PolygonNormalizer.normalizeOutline(next);
+            current = PolygonNormalizer.removeDuplicateVertices(next);
             if (current.size() < 3) {
-                // normalize 可能过度简化；保留 removeDuplicate 结果再试标准三角化输入
-                current = PolygonNormalizer.removeDuplicateVertices(next);
-                if (current.size() < 3) {
-                    return null;
-                }
+                return null;
             }
         }
         // 最终保证 CCW，供耳切使用
@@ -104,21 +101,18 @@ public final class RegionTriangulator {
 
         Vec2d outerPoint = outer.get(outerIndex);
         Vec2d holePoint = hole.get(holeIndex);
-        Vec2d offsetReturn = offsetPerpendicular(outerPoint, holePoint, BRIDGE_EPSILON);
 
-        List<Vec2d> bridged = new ArrayList<>(outer.size() + hole.size() + 4);
-        // 外环从桥接点走一整圈回到桥接点（含起点，不含终点重复）
-        for (int i = 0; i < outer.size(); i++) {
+        List<Vec2d> bridged = new ArrayList<>(outer.size() + hole.size() + 3);
+        // 完整走完外环（包含闭合边 outer[outerIndex - 1] -> outerPoint），避免丢失外环边
+        for (int i = 0; i <= outer.size(); i++) {
             bridged.add(outer.get((outerIndex + i) % outer.size()).copy());
         }
-        // 去孔
+        // 零宽度桥接进入孔洞，绕孔一圈后回到 holePoint，再由首点 outerPoint 自动闭合回程
         bridged.add(holePoint.copy());
         for (int i = 1; i < hole.size(); i++) {
             bridged.add(hole.get((holeIndex + i) % hole.size()).copy());
         }
         bridged.add(holePoint.copy());
-        // 偏移回程，避免与去程重合
-        bridged.add(offsetReturn);
 
         return PolygonNormalizer.removeDuplicateVertices(bridged);
     }

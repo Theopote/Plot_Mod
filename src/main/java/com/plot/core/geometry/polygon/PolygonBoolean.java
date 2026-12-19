@@ -37,11 +37,15 @@ public final class PolygonBoolean {
         for (int i = 0; i < n; i++) {
             Vec2d a = polygon.get(i);
             Vec2d b = polygon.get((i + 1) % n);
-            if (PolygonValidator.segmentsIntersectProperly(a, b, start, end, PolygonUtils.DEFAULT_EPSILON)) {
+            if (a == null || b == null) {
+                continue;
+            }
+            if (PolygonValidator.segmentsTouch(a, b, start, end, PolygonUtils.DEFAULT_EPSILON)) {
                 return true;
             }
         }
-        return contains(polygon, start) || contains(polygon, end);
+        Vec2d mid = new Vec2d((start.x + end.x) * 0.5, (start.y + end.y) * 0.5);
+        return contains(polygon, start) || contains(polygon, end) || contains(polygon, mid);
     }
 
     public static boolean intersects(List<Vec2d> left, List<Vec2d> right) {

@@ -42,7 +42,7 @@ public final class PathUtils {
             return new Vec2d(0, 0);
         }
         
-        if (pathPoints.size() == 1) {
+        if (pathPoints.size() == 1 || targetLength <= 0.0) {
             return pathPoints.getFirst();
         }
         
@@ -51,6 +51,9 @@ public final class PathUtils {
             Vec2d current = pathPoints.get(i);
             Vec2d next = pathPoints.get(i + 1);
             double segmentLength = current.distance(next);
+            if (segmentLength <= 1e-12) {
+                continue;
+            }
             
             if (currentLength + segmentLength >= targetLength) {
                 // 在当前位置和下一个位置之间插值
@@ -87,10 +90,10 @@ public final class PathUtils {
             return new Vec2d[]{new Vec2d(0, 0), new Vec2d(0, 0)};
         }
         
-        double minX = Double.MAX_VALUE;
-        double minY = Double.MAX_VALUE;
-        double maxX = Double.MIN_VALUE;
-        double maxY = Double.MIN_VALUE;
+        double minX = Double.POSITIVE_INFINITY;
+        double minY = Double.POSITIVE_INFINITY;
+        double maxX = Double.NEGATIVE_INFINITY;
+        double maxY = Double.NEGATIVE_INFINITY;
         
         for (Vec2d point : pathPoints) {
             minX = Math.min(minX, point.x);
