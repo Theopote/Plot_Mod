@@ -46,18 +46,28 @@ public class RotateTool extends ModifyTool {
         
         // 订阅工具配置事件，确保右侧面板修改即时生效
         try {
-            eventBus.subscribe(ToolConfigEvent.class, event -> {
-                if (event instanceof ToolConfigEvent cfg && "rotate".equals(cfg.getToolId())) {
-                    try {
-                        updateConfig(cfg.getConfigKey(), String.valueOf(cfg.getNewValue()));
-                    } catch (Exception ex) {
-                        LOGGER.warn("RotateTool 处理配置事件失败: {}", ex.getMessage());
-                    }
-                }
-            });
+            eventBus.subscribe(ToolConfigEvent.class, configEventListener);
         } catch (Exception subscribeEx) {
             LOGGER.warn("RotateTool 订阅配置事件失败: {}", subscribeEx.getMessage());
         }
+    }
+
+    private final com.plot.infrastructure.event.EventListener configEventListener = event -> {
+        if (event instanceof ToolConfigEvent cfg && "rotate".equals(cfg.getToolId())) {
+            try {
+                updateConfig(cfg.getConfigKey(), String.valueOf(cfg.getNewValue()));
+            } catch (Exception ex) {
+                LOGGER.warn("RotateTool 处理配置事件失败: {}", ex.getMessage());
+            }
+        }
+    };
+
+    @Override
+    public void dispose() {
+        if (eventBus != null) {
+            eventBus.unsubscribe(ToolConfigEvent.class, configEventListener);
+        }
+        super.dispose();
     }
 
 

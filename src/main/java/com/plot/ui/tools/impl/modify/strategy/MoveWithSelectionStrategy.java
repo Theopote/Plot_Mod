@@ -321,7 +321,7 @@ public class MoveWithSelectionStrategy extends BaseSelectionStrategy implements 
                 return completeMove(moveCurrentPoint, context);
             }
         }
-        if (keyCode == ESC_KEY) {
+        if (NumericInputKeys.isEscape(keyCode)) {
             reset();
             context.setStatusMessage("status.plot.common.operation_cancelled");
             return ModifyResult.CANCEL;
@@ -371,11 +371,13 @@ public class MoveWithSelectionStrategy extends BaseSelectionStrategy implements 
         // 计算最终移动向量
         Vec2d finalMoveVector = moveCurrentPoint.subtract(moveStartPoint);
 
-        // 检查最小移动距离
+        // 检查最小移动距离：清理本次移动基点与预览，并返回 COMPLETE（无命令）
         if (finalMoveVector.length() < MIN_MOVE_DISTANCE) {
             LOGGER.debug("移动距离太小，忽略此次移动");
             context.setStatusMessage("status.plot.move.too_small");
-            return ModifyResult.COMPLETE; // 仍然返回完成，但重置工具状态
+            resetMoveState();
+            context.setPreviewEnabled(false);
+            return ModifyResult.COMPLETE;
         }
 
         moveParameters.setStartPoint(moveStartPoint);

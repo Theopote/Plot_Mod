@@ -334,6 +334,14 @@ public class ControlPointEditTool extends ModifyTool {
         if (!isActive) {
             return;
         }
+        // 若拖拽中途退出，先回滚正在拖拽的控制点，避免永久篡改图形且无法撤销
+        if (activeControlPointIndex >= 0 && originalControlPointPosition != null && targetShape != null) {
+            try {
+                targetShape.setControlPoint(activeControlPointIndex, originalControlPointPosition);
+            } catch (Exception e) {
+                LOGGER.warn("ControlPointEditTool: 停用时回滚控制点失败: {}", e.getMessage());
+            }
+        }
         
         this.isActive = false;
         this.targetShape = null;

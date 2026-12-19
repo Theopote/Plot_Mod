@@ -6,6 +6,7 @@ import com.plot.core.command.commands.TransformCommand;
 import com.plot.core.model.Shape;
 import com.plot.core.state.AppState;
 import com.plot.ui.tools.impl.modify.dto.TransformParams;
+import com.plot.ui.tools.impl.modify.enums.TransformMode;
 import com.plot.ui.tools.impl.modify.exception.InvalidTransformException;
 import com.plot.ui.tools.impl.modify.helper.BoundingBoxControlManager.ControlPointType;
 import org.slf4j.Logger;
@@ -211,7 +212,7 @@ public class TransformHandler implements IModifyHandler {
             // 验证控制点索引（动态验证，基于枚举定义）
             int controlPointIndex = params.getControlPointIndex();
             int numControlPoints = ControlPointType.values().length;
-            if (controlPointIndex < 0 || controlPointIndex >= numControlPoints) {
+            if (params.getControlPointType() != null && (controlPointIndex < 0 || controlPointIndex >= numControlPoints)) {
                 throw new InvalidTransformException(
                     PlotI18n.status("status.plot.transform.invalid_control_index",
                         controlPointIndex, numControlPoints - 1),
@@ -220,15 +221,7 @@ public class TransformHandler implements IModifyHandler {
                 );
             }
             
-            // 验证控制点类型
-            if (params.getControlPointType() == null) {
-                throw new InvalidTransformException(
-                    PlotI18n.status("status.plot.transform.control_type_required"),
-                    InvalidTransformException.ErrorCode.INVALID_CONTROL_POINT,
-                    InvalidTransformException.Context.TRANSFORM_HANDLER
-                );
-            }
-            
+            // controlPointType == null 在 TransformCommand 中表示整体平移（或无控制点旋转），属于合法参数
             return true;
             
         } catch (InvalidTransformException e) {

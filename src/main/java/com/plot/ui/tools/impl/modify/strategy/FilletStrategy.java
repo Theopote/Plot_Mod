@@ -271,11 +271,12 @@ public class FilletStrategy implements IModifyStrategy {
                 return applyFillet(context);
             }
         }
+        if (NumericInputKeys.isEscape(keyCode)) {
+            reset();
+            context.setStatusMessage(getStatusMessage());
+            return ModifyResult.CANCEL;
+        }
         switch (keyCode) {
-            case KEY_ESC:
-                reset();
-                context.setStatusMessage(getStatusMessage());
-                return ModifyResult.CANCEL;
             case KEY_PLUS:
             case KEY_MINUS:
                 return handleKeyAdjustment(keyCode, context);

@@ -426,30 +426,38 @@ public class TextTool extends BaseTool {
 
     @Override
     public boolean onKeyDown(int keyCode) {
+        super.onKeyDown(keyCode);
+        boolean isEsc = com.plot.ui.tools.helper.NumericInputKeys.isEscape(keyCode);
+        boolean isEnter = keyCode == KEY_ENTER || com.plot.ui.tools.helper.NumericInputKeys.isEnter(keyCode);
+        boolean isBackspace = keyCode == KEY_BACKSPACE || com.plot.ui.tools.helper.NumericInputKeys.isBackspace(keyCode);
+        boolean isDelete = keyCode == KEY_DELETE || keyCode == 261;
+
         if (currentState == ToolState.PLACING) {
-            if (keyCode == KEY_ESCAPE) {
+            if (isEsc) {
                 returnToSelectionTool();
                 return true;
             }
         } else if (currentState == ToolState.EDITING && activeText != null) {
-            switch (keyCode) {
-                case KEY_ENTER:
-                    if (isControlDown) {
-                        // Ctrl+Enter 完成编辑
-                        finishEditing();
-                        return true;
-                    }
-                    // 普通Enter添加换行符
-                    return false;
-                case KEY_ESCAPE:
-                    cancelEditing();
+            if (isEnter) {
+                if (isControlDown) {
+                    // Ctrl+Enter 完成编辑
+                    finishEditing();
                     return true;
-                case KEY_BACKSPACE:
-                    deleteLastChar();
-                    return true;
-                case KEY_DELETE:
-                    deleteFirstChar(); // 重命名方法，明确行为
-                    return true;
+                }
+                // 普通Enter添加换行符
+                return false;
+            }
+            if (isEsc) {
+                cancelEditing();
+                return true;
+            }
+            if (isBackspace) {
+                deleteLastChar();
+                return true;
+            }
+            if (isDelete) {
+                deleteFirstChar();
+                return true;
             }
         } else if (activeText != null) {
             // 非编辑状态下调整字体大小
@@ -999,6 +1007,13 @@ public class TextTool extends BaseTool {
     protected void onActivate() {
         super.onActivate();
         LogManager.getInstance().debug("TextTool: 激活文字工具");
+        // 重新订阅配置事件，避免首次停用退订后再次激活失效
+        try {
+            eventBus.unsubscribe(ToolConfigEvent.class, toolConfigHandler);
+            eventBus.subscribe(ToolConfigEvent.class, toolConfigHandler);
+        } catch (Exception e) {
+            LogManager.getInstance().error("TextTool 重新订阅配置事件失败: {}", e.getMessage(), e);
+        }
         canvas.setCursor(CURSOR_TEXT);
 
         rebuildSpatialIndex();

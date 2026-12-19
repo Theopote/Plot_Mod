@@ -270,7 +270,7 @@ public class AlignWithSelectionStrategy extends BaseSelectionStrategy implements
 
     @Override
     public ModifyResult onKeyDown(int keyCode, ModifyToolContext context) {
-        if (keyCode == ESC_KEY) {
+        if (com.plot.ui.tools.helper.NumericInputKeys.isEscape(keyCode)) {
             reset();
             context.setStatusMessage("status.plot.common.operation_cancelled");
             return ModifyResult.CANCEL;
@@ -289,7 +289,10 @@ public class AlignWithSelectionStrategy extends BaseSelectionStrategy implements
     private ModifyResult performPointPairAlign(List<Shape> shapes, ModifyToolContext context) {
         try {
             List<Shape> modified = transformShapes(shapes, sourcePoint1, targetPoint1, sourcePoint2, targetPoint2, scaleEnabled);
-            createPreviewShapesFromModified(modified);
+            if (modified.isEmpty()) {
+                context.setStatusMessage("status.plot.align.command_failed");
+                return ModifyResult.CANCEL;
+            }
 
             ModifyParameters parameters = new ModifyParameters();
             parameters.setString("mode", "POINT_PAIR");
@@ -329,18 +332,17 @@ public class AlignWithSelectionStrategy extends BaseSelectionStrategy implements
         
         for (Shape shape : modifiedShapes) {
             try {
-                // 设置预览样式
-                shape.setStyle(com.plot.core.graphics.style.ShapeStyle.PREVIEW);
-                
-                // 修复：清除预览图形的选中状态，确保使用图层颜色而不是选中颜色
-                shape.setSelected(false);
-                shape.setHighlighted(false);
-                
-                previewShapes.add(shape);
+                // 克隆后再应用预览样式，避免原地污染要提交的最终图形
+                Shape previewCopy = shape.clone();
+                if (previewCopy == null) {
+                    continue;
+                }
+                previewCopy.setStyle(com.plot.core.graphics.style.ShapeStyle.PREVIEW);
+                previewCopy.setSelected(false);
+                previewCopy.setHighlighted(false);
+                previewShapes.add(previewCopy);
             } catch (Exception e) {
                 LOGGER.warn("创建预览图形失败: {}", e.getMessage());
-                // 如果设置样式失败，添加原图形
-                previewShapes.add(shape);
             }
         }
     }
@@ -355,8 +357,13 @@ public class AlignWithSelectionStrategy extends BaseSelectionStrategy implements
         Vec2d vs = s2.subtract(s1);
         Vec2d vt = t2.subtract(t1);
 
-        double lenS = Math.max(1e-9, Math.hypot(vs.x, vs.y));
-        double lenT = Math.max(1e-9, Math.hypot(vt.x, vt.y));
+        double rawLenS = Math.hypot(vs.x, vs.y);
+        double rawLenT = Math.hypot(vt.x, vt.y);
+        if (rawLenS < 1e-6) {
+            return result;
+        }
+        double lenS = rawLenS;
+        double lenT = Math.max(1e-6, rawLenT);
 
         double angleS = Math.atan2(vs.y, vs.x);
         double angleT = Math.atan2(vt.y, vt.x);

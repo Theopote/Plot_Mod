@@ -351,15 +351,15 @@ public class RotateWithSelectionStrategy extends BaseSelectionStrategy implement
 
     @Override
     public ModifyResult onKeyUp(int keyCode, ModifyToolContext context) {
-        if (keyCode == SHIFT_KEY) {
+        if (keyCode == SHIFT_KEY || keyCode == 340 || keyCode == 344) {
             isShiftPressed = false;
-            if (currentState == RotateState.ROTATING) {
+            if (currentState == RotateState.ROTATING && currentPoint != null && !hasTypedAngle()) {
                 return onMouseMove(currentPoint, context);
             }
         }
-        if (keyCode == CTRL_KEY) {
+        if (keyCode == CTRL_KEY || keyCode == 341 || keyCode == 345) {
             isCtrlPressed = false;
-            if (currentState == RotateState.ROTATING) {
+            if (currentState == RotateState.ROTATING && currentPoint != null && !hasTypedAngle()) {
                 return onMouseMove(currentPoint, context);
             }
         }
@@ -442,6 +442,10 @@ public class RotateWithSelectionStrategy extends BaseSelectionStrategy implement
         }
 
         List<Shape> modifiedShapes = rotateHandler.calculateModifiedShapes(selectedShapes, constrainedParameters);
+        if (modifiedShapes == null || modifiedShapes.isEmpty()) {
+            context.setStatusMessage("status.plot.rotate.command_failed");
+            return ModifyResult.CANCEL;
+        }
         pendingCommand = rotateHandler.createModifyCommand(selectedShapes, modifiedShapes, constrainedParameters);
 
         if (pendingCommand != null) {

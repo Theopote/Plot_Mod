@@ -248,6 +248,7 @@ public abstract class ModifyTool extends BaseTool implements IModifyStrategy.Mod
 
     @Override
     public boolean onKeyDown(int keyCode) {
+        updateModifierKeys(keyCode, true);
         LOGGER.debug("ModifyTool [{}] onKeyDown 被调用: keyCode={}", toolId, keyCode);
         IModifyStrategy strategy = getStrategy();
         if (strategy == null) {
@@ -272,6 +273,7 @@ public abstract class ModifyTool extends BaseTool implements IModifyStrategy.Mod
 
     @Override
     public boolean onKeyUp(int keyCode) {
+        updateModifierKeys(keyCode, false);
         IModifyStrategy strategy = getStrategy();
         if (strategy == null) {
             return super.onKeyUp(keyCode);
@@ -455,7 +457,8 @@ public abstract class ModifyTool extends BaseTool implements IModifyStrategy.Mod
             try {
                 IModifyStrategy.ModifyResult result = strategy.onKeyDown(256, this);
                 if (result == IModifyStrategy.ModifyResult.CANCEL || result == IModifyStrategy.ModifyResult.COMPLETE) {
-                    LOGGER.debug("ModifyTool [{}] 策略通过onKeyDown处理了ESC键", toolId);
+                    LOGGER.debug("ModifyTool [{}] 策略通过onKeyDown处理了ESC键: {}", toolId, result);
+                    handleModifyResult(result, "取消");
                     return;
                 }
             } catch (Exception e) {

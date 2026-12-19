@@ -191,7 +191,12 @@ public class SimpleOffsetStrategy implements IModifyStrategy {
         }
         if (NumericInputKeys.isEscape(keyCode) && !offsetInput.isEmpty()) {
             offsetInput.clear();
-            return onMouseMove(currentMousePoint != null ? currentMousePoint : firstPoint, context);
+            Vec2d worldPoint = currentMousePoint != null ? currentMousePoint : firstPoint;
+            if (worldPoint != null && context.getCamera() != null) {
+                return onMouseMove(context.getCamera().worldToScreen(worldPoint), context);
+            }
+            ToolPreviewRefresh.request();
+            return ModifyResult.CONTINUE;
         }
         if (NumericInputKeys.isBackspace(keyCode) && offsetInput.backspace()) {
             return applyOffsetInputPreview(context);

@@ -63,6 +63,7 @@ public abstract class BaseSelectionStrategy {
     protected final Set<String> selectedShapeIds = new HashSet<>();
     protected final Set<String> tempSelectedShapeIds = new HashSet<>();
     protected List<Shape> selectedShapes;
+    private String ctrlToggledIdOnMouseDown;
 
     /**
      * 处理选择模式下的左键按下
@@ -86,10 +87,12 @@ public abstract class BaseSelectionStrategy {
         } catch (Exception e) { ExceptionDebug.log("BaseSelectionStrategy: read Ctrl key state", e); }
 
         // 参考SelectionStrategy，对于Ctrl+点击立即处理
+        ctrlToggledIdOnMouseDown = null;
         if (isCtrlPressed) {
-            Shape clickedShape = context.findShapeAt(pos, SELECTION_TOLERANCE);
+            Shape clickedShape = context.findShapeAt(snappedPoint, SELECTION_TOLERANCE);
             if (clickedShape != null) {
                 LOGGER.debug("Ctrl+点击到图形 {}", clickedShape.getId());
+                ctrlToggledIdOnMouseDown = clickedShape.getId();
                 if (selectedShapeIds.contains(clickedShape.getId())) {
                     selectedShapeIds.remove(clickedShape.getId());
                     updateShapeSelection(clickedShape, false, context);
@@ -118,19 +121,21 @@ public abstract class BaseSelectionStrategy {
         Vec2d snappedPoint = context.getSnapHandler().getSnappedWorldPoint(pos, context.getCamera());
         currentPoint = snappedPoint;
 
-        // 检查是否从点选切换到框选
+        // 检查是否从点选切换到框选（按相机缩放将像素阈值换算到世界坐标）
         if (isPointSelecting && initialClickPoint != null) {
             double moveDistance = initialClickPoint.distance(snappedPoint);
-            if (moveDistance > DRAG_THRESHOLD) {
+            double zoom = context.getCamera() != null ? Math.max(0.1, context.getCamera().getZoom()) : 1.0;
+            double worldDragThreshold = DRAG_THRESHOLD / zoom;
+            if (moveDistance > worldDragThreshold) {
                 isPointSelecting = false;
                 LOGGER.debug("从点选切换到框选模式，移动距离: {}", moveDistance);
             }
         }
 
         if (!isPointSelecting) {
-            // 框选模式：确定选择方向并更新临时选择
+            // 框选模式：在世界坐标系下比较水平方向并更新临时选择
             if (startPoint != null) {
-                isLeftToRight = pos.x >= startPoint.x;
+                isLeftToRight = snappedPoint.x >= startPoint.x;
                 updateTemporarySelection(context);
             }
         }
@@ -152,7 +157,7 @@ public abstract class BaseSelectionStrategy {
                 // 如果不是Ctrl模式，先清除所有之前的选择
                 clearSelection(context);
                 
-                Shape clickedShape = context.findShapeAt(pos, SELECTION_TOLERANCE);
+                Shape clickedShape = context.findShapeAt(currentPoint, SELECTION_TOLERANCE);
                 if (clickedShape != null) {
                     // 如果点到了图形，就选中它
                     selectedShapeIds.add(clickedShape.getId());
@@ -177,6 +182,7 @@ public abstract class BaseSelectionStrategy {
         // 重置选择状态
         isSelecting = false;
         isPointSelecting = false;
+        ctrlToggledIdOnMouseDown = null;
         clearTemporarySelection(context);
 
         LOGGER.debug("选择操作完成，最终选中图形数: {}", selectedShapeIds.size());
@@ -205,7 +211,7 @@ public abstract class BaseSelectionStrategy {
      */
     protected void clearSelection(ModifyToolContext context) {
         try {
-            List<Shape> allShapes = com.plot.core.context.ApplicationContext.getInstance().getAppState().getShapes();
+            List<Shape> allShapes = resolveAllShapes(context);
             for (Shape shape : allShapes) {
                 if (selectedShapeIds.contains(shape.getId())) {
                     shape.setSelected(false);
@@ -218,6 +224,13 @@ public abstract class BaseSelectionStrategy {
 
         context.clearSelection();
         selectedShapeIds.clear();
+    }
+
+    private List<Shape> resolveAllShapes(ModifyToolContext context) {
+        if (context != null && context.getAppState() instanceof com.plot.core.state.AppState appState) {
+            return appState.getShapes();
+        }
+        return ApplicationContext.getInstance().getAppState().getShapes();
     }
 
     /**
@@ -246,7 +259,7 @@ public abstract class BaseSelectionStrategy {
     protected void clearTemporarySelection(ModifyToolContext context) {
         if (!tempSelectedShapeIds.isEmpty()) {
             try {
-                List<Shape> allShapes = com.plot.core.context.ApplicationContext.getInstance().getAppState().getShapes();
+                List<Shape> allShapes = resolveAllShapes(context);
                 for (Shape shape : allShapes) {
                     if (tempSelectedShapeIds.contains(shape.getId())) {
                         shape.setHighlighted(false);
@@ -273,6 +286,10 @@ public abstract class BaseSelectionStrategy {
 
         for (Shape shape : shapesInArea) {
             if (isShapeInSelection(shape, startPoint, currentPoint, isLeftToRight)) {
+                // 避免 Ctrl+按下已切换过的起点图形在框选结束时被二次翻转
+                if (isCtrlPressed && shape.getId().equals(ctrlToggledIdOnMouseDown)) {
+                    continue;
+                }
                 if (isCtrlPressed && selectedShapeIds.contains(shape.getId())) {
                     selectedShapeIds.remove(shape.getId());
                     updateShapeSelection(shape, false, context);
@@ -320,7 +337,7 @@ public abstract class BaseSelectionStrategy {
     protected List<Shape> getSelectedShapesFromIds(ModifyToolContext context) {
         List<Shape> result = new ArrayList<>();
         try {
-            List<Shape> allShapes = com.plot.core.context.ApplicationContext.getInstance().getAppState().getShapes();
+            List<Shape> allShapes = resolveAllShapes(context);
             for (Shape shape : allShapes) {
                 if (selectedShapeIds.contains(shape.getId())) {
                     result.add(shape);

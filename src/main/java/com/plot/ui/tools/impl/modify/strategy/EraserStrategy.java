@@ -194,7 +194,7 @@ public class EraserStrategy implements IModifyStrategy {
     
     @Override
     public ModifyResult onKeyDown(int keyCode, ModifyToolContext context) {
-        if (keyCode == ESC_KEY) {
+        if (com.plot.ui.tools.helper.NumericInputKeys.isEscape(keyCode)) {
             reset();
             context.setStatusMessage("status.plot.eraser.cancelled");
             return ModifyResult.CANCEL;
@@ -415,6 +415,9 @@ public class EraserStrategy implements IModifyStrategy {
      * 设置橡皮擦模式
      */
     public void setEraserMode(EraserMode mode) {
+        if (mode == null) {
+            return;
+        }
         if (this.currentMode != mode) {
             reset(); // 切换模式时重置状态
             this.currentMode = mode;
@@ -478,9 +481,9 @@ public class EraserStrategy implements IModifyStrategy {
         
         try {
             var theme = ThemeManager.getInstance().getCurrentTheme();
-            // 转换到屏幕坐标
+            // 转换到屏幕坐标（eraserRadius 为屏幕像素半径，与 findShapesInEraserArea 的 screenToWorld 换算保持一致）
             Vec2d screenPos = camera.worldToScreen(currentMousePosition);
-            float screenRadius = eraserRadius * camera.getZoom();
+            float screenRadius = eraserRadius;
             
             // 渲染橡皮擦光标
             int redColor = theme.errorText;

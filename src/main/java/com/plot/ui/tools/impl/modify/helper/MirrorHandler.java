@@ -563,10 +563,14 @@ public class MirrorHandler implements IModifyHandler {
      */
     public boolean isOrthogonalAxis(Vec2d axisStart, Vec2d axisEnd) {
         Vec2d axisVector = axisEnd.subtract(axisStart);
+        // 规范化到 [0, 2π)，兼容 atan2 返回的负角度（如 -π/2 与 -π）
         double angle = Math.atan2(axisVector.y, axisVector.x);
+        if (angle < 0) {
+            angle += 2 * Math.PI;
+        }
         
-        // 检查是否接近0°, 90°, 180°, 270°
-        double[] orthogonalAngles = {0, Math.PI/2, Math.PI, 3*Math.PI/2};
+        // 检查是否接近0°, 90°, 180°, 270°, 360°
+        double[] orthogonalAngles = {0, Math.PI / 2, Math.PI, 3 * Math.PI / 2, 2 * Math.PI};
         double tolerance = Math.PI / 36; // 5度容差
         
         for (double orthogonalAngle : orthogonalAngles) {

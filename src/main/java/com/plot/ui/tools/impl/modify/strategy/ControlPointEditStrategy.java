@@ -138,8 +138,8 @@ public class ControlPointEditStrategy implements IModifyStrategy {
             return ModifyResult.IGNORED;
         }
         
-        // ESC键退出编辑模式
-        if (keyCode == java.awt.event.KeyEvent.VK_ESCAPE) {
+        // ESC键退出编辑模式（兼容 AWT 27 与 GLFW 256）
+        if (com.plot.ui.tools.helper.NumericInputKeys.isEscape(keyCode)) {
             editTool.deactivate();
             context.setStatusMessage("status.plot.control_point.exited");
             return ModifyResult.CONTINUE;

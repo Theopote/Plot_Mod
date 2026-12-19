@@ -693,9 +693,9 @@ public class ExtendWithSelectionStrategy extends BaseSelectionStrategy implement
                     // 查找图形的延伸点
                     ExtendTargetInfo targetInfo = findExtendTargetForShape(shape, context);
                     if (targetInfo != null) {
-                        // 执行延伸操作
+                        // 执行延伸操作（performExtend 成功后返回 CONTINUE 保持连续延伸）
                         ModifyResult result = performExtend(targetInfo, context);
-                        if (result == ModifyResult.COMPLETE) {
+                        if (result == ModifyResult.CONTINUE || result == ModifyResult.COMPLETE) {
                             successCount++;
                         }
                     }
@@ -864,7 +864,10 @@ public class ExtendWithSelectionStrategy extends BaseSelectionStrategy implement
             List<Shape> modifiedShapes = extendHandler.calculateModifiedShapes(
                 List.of(targetInfo.targetShape), parameters);
 
-            if (modifiedShapes != null && !modifiedShapes.isEmpty()) {
+            // 过滤延伸失败返回原图形引用的情况，避免向撤销栈提交无效命令
+            boolean hasActualChange = modifiedShapes != null && !modifiedShapes.isEmpty()
+                    && !(modifiedShapes.size() == 1 && modifiedShapes.getFirst() == targetInfo.targetShape);
+            if (hasActualChange) {
                 // 立即执行延伸操作，让用户看到效果
                 ModifyCommand command = extendHandler.createModifyCommand(
                     List.of(targetInfo.targetShape),
@@ -917,8 +920,8 @@ public class ExtendWithSelectionStrategy extends BaseSelectionStrategy implement
             return ModifyResult.CANCEL;
         }
 
-        // 处理Shift键按下
-        if (keyCode == SHIFT_KEY) {
+        // 处理Shift键按下（兼容 AWT 16 与 GLFW 340/344）
+        if (keyCode == SHIFT_KEY || keyCode == 340 || keyCode == 344) {
             isShiftPressed = true;
             LOGGER.debug("Shift键按下，启用多选模式");
             return ModifyResult.CONTINUE;
@@ -941,8 +944,8 @@ public class ExtendWithSelectionStrategy extends BaseSelectionStrategy implement
 
     @Override
     public ModifyResult onKeyUp(int keyCode, ModifyToolContext context) {
-        // 处理Shift键释放
-        if (keyCode == SHIFT_KEY) {
+        // 处理Shift键释放（兼容 AWT 16 与 GLFW 340/344）
+        if (keyCode == SHIFT_KEY || keyCode == 340 || keyCode == 344) {
             isShiftPressed = false;
             LOGGER.debug("Shift键释放，禁用多选模式");
             return ModifyResult.CONTINUE;

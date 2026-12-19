@@ -239,7 +239,7 @@ public class CopyWithSelectionStrategy extends BaseSelectionStrategy implements 
                 return completeCopy(copyCurrentPoint, context);
             }
         }
-        if (keyCode == ESC_KEY) {
+        if (NumericInputKeys.isEscape(keyCode)) {
             reset();
             context.setStatusMessage("status.plot.copy.ended");
             return ModifyResult.CANCEL;

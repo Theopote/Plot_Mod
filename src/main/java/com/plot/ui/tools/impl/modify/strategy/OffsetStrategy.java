@@ -239,10 +239,10 @@ public class OffsetStrategy implements IModifyStrategy {
     
     @Override
     public ModifyResult onKeyDown(int keyCode, ModifyToolContext context) {
+        if (com.plot.ui.tools.helper.NumericInputKeys.isEscape(keyCode)) {
+            return handleEscapeKey(context);
+        }
         switch (keyCode) {
-            case ESC_KEY -> {
-                return handleEscapeKey(context);
-            }
             case D_KEY -> {
                 if (currentState == OffsetState.IDLE) {
                     // 切换到距离模式

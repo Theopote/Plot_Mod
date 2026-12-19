@@ -305,7 +305,11 @@ public class SelectionStrategy implements IModifyStrategy {
                 LOGGER.debug("SelectionStrategy: Ctrl键按下");
                 return ModifyResult.CONTINUE;
             }
-            case 27 -> { // Esc键
+            case 27, 256 -> { // Esc键（27=AWT, 256=GLFW）
+                var editTool = context.getControlPointEditTool();
+                if (editTool != null && editTool.isActive()) {
+                    editTool.deactivate();
+                }
                 reset();
                 context.clearSelection();
                 context.setStatusMessage("status.plot.transform.selection_cancelled");
@@ -324,6 +328,10 @@ public class SelectionStrategy implements IModifyStrategy {
             case 46, 261 -> { // Delete键（46=AWT, 261=GLFW）
                 LOGGER.debug("SelectionStrategy: Delete键按下，selectedShapeIds.size={}", selectedShapeIds.size());
                 if (!selectedShapeIds.isEmpty()) {
+                    var editTool = context.getControlPointEditTool();
+                    if (editTool != null && editTool.isActive()) {
+                        editTool.deactivate();
+                    }
                     deleteSelectedShapes(context);
                     LOGGER.debug("SelectionStrategy: 执行删除操作");
                     return ModifyResult.COMPLETE;

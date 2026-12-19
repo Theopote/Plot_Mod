@@ -615,7 +615,13 @@ public class FilletHandler implements IModifyHandler {
                 LOGGER.warn("无法生成圆角结果图形");
                 return null;
             }
-            return new ModifyCommand(originalShapes, effectiveModifiedShapes, appState, "history.plot.op.fillet");
+            List<Shape> uniqueOriginals = new ArrayList<>();
+            for (Shape s : originalShapes) {
+                if (s != null && uniqueOriginals.stream().noneMatch(existing -> existing == s)) {
+                    uniqueOriginals.add(s);
+                }
+            }
+            return new ModifyCommand(uniqueOriginals, effectiveModifiedShapes, appState, "history.plot.op.fillet");
         } catch (Exception e) {
             LOGGER.error("创建圆角命令失败", e);
             return null;
@@ -919,10 +925,10 @@ public class FilletHandler implements IModifyHandler {
             return scoreStart >= scoreEnd ? toStart : toEnd;
         }
 
-        // 无点击信息时，优先取更接近交点的一端，避免跑到延长线外侧
+        // 无点击信息时，取远离交点的一端，避免 L 形端点相交时选中重合端导致零向量
         double dStart = distance(intersection, start);
         double dEnd = distance(intersection, end);
-        return dStart <= dEnd ? toStart : toEnd;
+        return dStart >= dEnd ? toStart : toEnd;
     }
 
     private Vec2d selectPreservedEndpoint(LineShape line, Vec2d intersection, Vec2d direction) {

@@ -137,6 +137,9 @@ public class TransformWithSelectionStrategy extends BaseSelectionStrategy implem
         
         if (button == MOUSE_LEFT) {
             if (currentMode == InteractionMode.SELECTING) {
+                if (!isSelecting) {
+                    return ModifyResult.IGNORED;
+                }
                 // 使用基类的选择逻辑
                 return super.handleSelectionMouseUp(pos, context);
             } else { // TRANSFORMING
@@ -149,7 +152,7 @@ public class TransformWithSelectionStrategy extends BaseSelectionStrategy implem
     
     @Override
     public ModifyResult onKeyDown(int keyCode, ModifyToolContext context) {
-        if (keyCode == ESC_KEY) {
+        if (com.plot.ui.tools.helper.NumericInputKeys.isEscape(keyCode)) {
             if (currentMode == InteractionMode.TRANSFORMING) {
                 // 在变换模式下按ESC，返回选择模式并清除变换框
                 currentMode = InteractionMode.SELECTING;
@@ -479,8 +482,8 @@ public class TransformWithSelectionStrategy extends BaseSelectionStrategy implem
             // 计算所有选中图形的联合边界框
             double minX = Double.MAX_VALUE;
             double minY = Double.MAX_VALUE;
-            double maxX = Double.MIN_VALUE;
-            double maxY = Double.MIN_VALUE;
+            double maxX = -Double.MAX_VALUE;
+            double maxY = -Double.MAX_VALUE;
             
             for (Shape shape : selectedShapes) {
                 if (shape != null && shape.isVisible() && !shape.isDeleted()) {
@@ -602,8 +605,8 @@ public class TransformWithSelectionStrategy extends BaseSelectionStrategy implem
         
         double minX = Double.MAX_VALUE;
         double minY = Double.MAX_VALUE;
-        double maxX = Double.MIN_VALUE;
-        double maxY = Double.MIN_VALUE;
+        double maxX = -Double.MAX_VALUE;
+        double maxY = -Double.MAX_VALUE;
         
         for (Shape shape : selectedShapes) {
             if (shape != null && shape.isVisible() && !shape.isDeleted()) {
@@ -683,6 +686,9 @@ public class TransformWithSelectionStrategy extends BaseSelectionStrategy implem
     @Override
     public void reset() {
         LOGGER.debug("重置变换策略状态");
+
+        // 必须先恢复因预览而被隐藏的原图形，再清空 selectedShapes，避免原图形永久隐身
+        clearControlsAndPreview();
         
         // 重置基类状态
         isSelecting = false;
@@ -699,9 +705,6 @@ public class TransformWithSelectionStrategy extends BaseSelectionStrategy implem
         // 清空拖拽状态
         currentDragSession = null;
         primaryControlPoint = null;
-        
-        // 清空预览
-        clearControlsAndPreview();
         
         LOGGER.debug("变换策略状态重置完成，模式: {}", currentMode.getDisplayName());
     }

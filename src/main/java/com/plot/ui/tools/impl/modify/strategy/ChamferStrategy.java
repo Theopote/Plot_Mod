@@ -342,11 +342,12 @@ public class ChamferStrategy implements IModifyStrategy {
                 return applyChamfer(context);
             }
         }
+        if (NumericInputKeys.isEscape(keyCode)) {
+            reset();
+            context.setStatusMessage(getStatusMessage());
+            return ModifyResult.CANCEL;
+        }
         switch (keyCode) {
-            case KEY_ESC:
-                reset();
-                context.setStatusMessage(getStatusMessage());
-                return ModifyResult.CANCEL;
             case KEY_PLUS:
             case KEY_MINUS:
                 distance += (keyCode == KEY_PLUS ? 0.5 : -0.5);

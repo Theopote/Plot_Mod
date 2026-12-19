@@ -366,8 +366,9 @@ public class OffsetHandler implements IModifyHandler, IShapeVisitor {
             offsetSegments.add(offsetSegment);
         }
         
-        // 计算相邻偏移线段的交点
-        for (int i = 0; i < offsetSegments.size(); i++) {
+        // 计算相邻偏移线段的交点（开放多段线不计算末段与首段的闭合交点）
+        int pairCount = closed ? offsetSegments.size() : Math.max(0, offsetSegments.size() - 1);
+        for (int i = 0; i < pairCount; i++) {
             LineShape seg1 = offsetSegments.get(i);
             LineShape seg2 = offsetSegments.get((i + 1) % offsetSegments.size());
             

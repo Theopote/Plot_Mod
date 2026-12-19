@@ -153,6 +153,7 @@ public class AlignHandler implements IModifyHandler {
                             errors.add("克隆图形失败: " + shape.getId());
                             continue;
                         }
+                        modifiedShape.translate(newPosition.subtract(currentPos));
                         modifiedShape.setPosition(newPosition);
                         modifiedShapes.add(modifiedShape);
                     } else {
@@ -184,17 +185,20 @@ public class AlignHandler implements IModifyHandler {
     @Override
     public List<Shape> createPreviewShapes(List<Shape> shapes, IModifyHandler.ModifyParameters parameters) {
         List<Shape> modifiedShapes = calculateModifiedShapes(shapes, parameters);
+        List<Shape> previews = new ArrayList<>(modifiedShapes.size());
         
-        // 设置预览样式
+        // 克隆后设置预览样式，避免原地修改原图形的样式与选中状态
         for (Shape shape : modifiedShapes) {
-            shape.setStyle(ShapeStyle.PREVIEW);
-            
-            // 修复：清除预览图形的选中状态，确保使用图层颜色而不是选中颜色
-            shape.setSelected(false);
-            shape.setHighlighted(false);
+            Shape preview = shape != null ? shape.clone() : null;
+            if (preview != null) {
+                preview.setStyle(ShapeStyle.PREVIEW);
+                preview.setSelected(false);
+                preview.setHighlighted(false);
+                previews.add(preview);
+            }
         }
         
-        return modifiedShapes;
+        return previews;
     }
     
     @Override
@@ -332,8 +336,8 @@ public class AlignHandler implements IModifyHandler {
         
         double minX = Double.MAX_VALUE;
         double minY = Double.MAX_VALUE;
-        double maxX = Double.MIN_VALUE;
-        double maxY = Double.MIN_VALUE;
+        double maxX = -Double.MAX_VALUE;
+        double maxY = -Double.MAX_VALUE;
         
         for (Shape shape : shapes) {
             try {
@@ -467,8 +471,8 @@ public class AlignHandler implements IModifyHandler {
                     ));
                 }
                 case "TOP" -> {
-                    // 顶部对齐：绘制水平线
-                    double y = referenceBounds.getMinY();
+                    // 顶部对齐（与 TopAlignStrategy 一致，对齐到 maxY）
+                    double y = referenceBounds.getMaxY();
                     guides.add(new AlignmentGuide(
                         new Vec2d(referenceBounds.getMinX() - 10, y),
                         new Vec2d(referenceBounds.getMaxX() + 10, y),
@@ -476,8 +480,8 @@ public class AlignHandler implements IModifyHandler {
                     ));
                 }
                 case "BOTTOM" -> {
-                    // 底部对齐：绘制水平线
-                    double y = referenceBounds.getMaxY();
+                    // 底部对齐（与 BottomAlignStrategy 一致，对齐到 minY）
+                    double y = referenceBounds.getMinY();
                     guides.add(new AlignmentGuide(
                         new Vec2d(referenceBounds.getMinX() - 10, y),
                         new Vec2d(referenceBounds.getMaxX() + 10, y),

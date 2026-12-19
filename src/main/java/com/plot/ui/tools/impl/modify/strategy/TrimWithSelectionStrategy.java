@@ -418,13 +418,12 @@ public class TrimWithSelectionStrategy extends BaseSelectionStrategy implements 
             }
             
             case FENCE_READY -> {
-                // 栅栏修剪持续模式：开始绘制栅栏
+                // 栅栏修剪持续模式：开始绘制栅栏并将本次点击作为第一个栅栏点
                 fencePoints.clear();
                 fenceAnchorPoint = null;
                 trimState = TrimState.DRAWING_FENCE;
-                context.setStatusMessage("status.plot.trim.fence_draw_start");
                 LOGGER.debug("从持续模式开始绘制栅栏");
-                return ModifyResult.CONTINUE;
+                return addFencePoint(snappedPos, context);
             }
             
             default -> {
@@ -651,6 +650,9 @@ public class TrimWithSelectionStrategy extends BaseSelectionStrategy implements 
                                 boundaryShapes.remove(clickedShape);
                                 clickedShape.setSelected(false);
                                 context.setStatusMessage(PlotI18n.status("status.plot.trim.boundary_deselected", boundaryShapes.size()));
+                                isBoxSelecting = false;
+                                boxStartPoint = null;
+                                boxCurrentPoint = null;
                                 return ModifyResult.CONTINUE;
                             }
                             boxSelectedShapes.add(clickedShape);
@@ -660,6 +662,9 @@ public class TrimWithSelectionStrategy extends BaseSelectionStrategy implements 
                                 targetShapes.remove(clickedShape);
                                 clickedShape.setSelected(false);
                                 context.setStatusMessage(PlotI18n.status("status.plot.trim.target_deselected", targetShapes.size()));
+                                isBoxSelecting = false;
+                                boxStartPoint = null;
+                                boxCurrentPoint = null;
                                 return ModifyResult.CONTINUE;
                             }
                             boxSelectedShapes.add(clickedShape);
@@ -691,7 +696,7 @@ public class TrimWithSelectionStrategy extends BaseSelectionStrategy implements 
 
     @Override
     public ModifyResult onKeyDown(int keyCode, ModifyToolContext context) {
-        if (keyCode == ESC_KEY) {
+        if (com.plot.ui.tools.helper.NumericInputKeys.isEscape(keyCode)) {
             // 取消持续状态
             if (isBoundaryModePersistent || isFenceModePersistent) {
                 clearRememberedState();
@@ -834,11 +839,11 @@ public class TrimWithSelectionStrategy extends BaseSelectionStrategy implements 
             
             LOGGER.debug("修剪参数创建完成，开始调用TrimHandler.calculateModifiedShapes");
 
-            // 生成修剪图形
+            // 生成修剪图形（允许空列表：表示目标图形完全位于栅栏内部，应整体删除）
             List<Shape> trimmedShapes = trimHandler.calculateModifiedShapes(targetShapes, parameters);
-            LOGGER.debug("TrimHandler返回修剪结果，图形数量: {}", trimmedShapes.size());
+            LOGGER.debug("TrimHandler返回修剪结果，图形数量: {}", trimmedShapes != null ? trimmedShapes.size() : "null");
             
-            if (trimmedShapes.isEmpty()) {
+            if (trimmedShapes == null) {
                 context.setStatusMessage("status.plot.trim.fence_generate_failed");
                 return ModifyResult.CANCEL;
             }
@@ -848,6 +853,9 @@ public class TrimWithSelectionStrategy extends BaseSelectionStrategy implements 
             pendingCommand = trimHandler.createModifyCommand(targetShapes, trimmedShapes, parameters);
             if (pendingCommand != null) {
                 LOGGER.debug("修剪命令创建成功，开始执行");
+                // 更新 targetShapes 为新生成的图形，供连续模式下次修剪使用
+                targetShapes.clear();
+                targetShapes.addAll(trimmedShapes);
                 // 执行命令
                 context.executeModifyCommand(pendingCommand);
                 return ModifyResult.CONTINUE;

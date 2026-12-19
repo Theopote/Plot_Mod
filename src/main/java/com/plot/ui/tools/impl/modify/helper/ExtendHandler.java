@@ -201,7 +201,7 @@ public class ExtendHandler implements IModifyHandler {
 
     private static double getRange(List<Shape> shapes) {
         double minX = Double.MAX_VALUE, minY = Double.MAX_VALUE;
-        double maxX = Double.MIN_VALUE, maxY = Double.MIN_VALUE;
+        double maxX = -Double.MAX_VALUE, maxY = -Double.MAX_VALUE;
 
         for (Shape shape : shapes) {
             BoundingBox bounds = shape.getBoundingBox();
@@ -750,12 +750,6 @@ public class ExtendHandler implements IModifyHandler {
                         
                         LOGGER.debug("更新最近交点，边界ID: {}, 距离: {:.2f}, 交点: {}", 
                             boundary.getId(), distance, formatVec2d(intersection));
-                        
-                        // 如果找到足够近的交点，可以提前结束搜索
-                        if (distance < ExtendConfig.MAX_EXTEND_DISTANCE * 0.1) {
-                            LOGGER.debug("找到足够近的交点，距离: {:.2f}，提前结束搜索", distance);
-                            break;
-                        }
                     } else {
                         LOGGER.debug("交点距离不符合要求，距离: {:.2f}, 容差: {:.2f}, 最小距离: {:.2f}", 
                             distance, ExtendConfig.INTERSECTION_TOLERANCE, minDistance);
@@ -825,12 +819,6 @@ public class ExtendHandler implements IModifyHandler {
                         nearestIntersection = intersection;
                         
                         LOGGER.debug("回退方法：更新最近交点，距离: {:.2f}", distance);
-                        
-                        // 如果找到足够近的交点，可以提前结束搜索
-                        if (distance < ExtendConfig.MAX_EXTEND_DISTANCE * 0.05) {
-                            LOGGER.debug("找到足够近的交点，距离: {}，提前结束回退搜索", distance);
-                            break;
-                        }
                     } else {
                         LOGGER.debug("回退方法：交点距离不符合要求，距离: {:.2f}, 容差: {}, 最小距离: {:.2f}", 
                             distance, ExtendConfig.INTERSECTION_TOLERANCE, minDistance);

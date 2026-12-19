@@ -242,12 +242,12 @@ public class BreakStrategy implements IModifyStrategy {
     
     @Override
     public ModifyResult onKeyDown(int keyCode, ModifyToolContext context) {
+        if (com.plot.ui.tools.helper.NumericInputKeys.isEscape(keyCode)) {
+            reset();
+            context.setStatusMessage(getInitialStatusMessage());
+            return ModifyResult.CANCEL;
+        }
         switch (keyCode) {
-            case ESC_KEY -> {
-                reset();
-                context.setStatusMessage(getInitialStatusMessage());
-                return ModifyResult.CANCEL;
-            }
             case T_KEY -> {
                 // 切换打断模式
                 BreakMode newMode = (currentMode == BreakMode.SINGLE_POINT) ? 

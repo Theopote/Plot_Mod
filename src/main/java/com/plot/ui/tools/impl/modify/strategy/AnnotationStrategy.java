@@ -600,25 +600,19 @@ public class AnnotationStrategy extends BaseSelectionStrategy implements IModify
                 }
                 
             } else if (shape instanceof EllipseShape ellipse) {
-                // 椭圆：计算面积 = π * a * b
-                // 需要将椭圆的长轴和短轴从画布坐标转换为Minecraft世界坐标
-                BoundingBox bbox = ellipse.getBoundingBox();
-                if (bbox != null) {
-                    // 获取椭圆的四个角点并转换为Minecraft世界坐标
-                    Vec2d min = new Vec2d(bbox.getMinX(), bbox.getMinY());
-                    Vec2d max = new Vec2d(bbox.getMaxX(), bbox.getMaxY());
-                    Vec2d worldMin = coordinateTransformer.canvasToMinecraftWorld(min);
-                    Vec2d worldMax = coordinateTransformer.canvasToMinecraftWorld(max);
-                    double a;
-                    double b;
-                    if (worldMin != null && worldMax != null) {
-                        a = Math.abs(worldMax.x - worldMin.x) / 2.0;
-                        b = Math.abs(worldMax.y - worldMin.y) / 2.0;
-                    } else {
-                        // 如果转换失败，使用包围盒尺寸（可能不准确）
-                        a = bbox.getWidth() / 2.0;
-                        b = bbox.getHeight() / 2.0;
-                    }
+                // 椭圆：沿椭圆自身主/副轴计算 Minecraft 世界半轴长度，避免旋转后 AABB 膨胀导致面积偏大
+                Vec2d center = ellipse.getCenter();
+                double rx = ellipse.getRadiusX();
+                double ry = ellipse.getRadiusY();
+                double rot = ellipse.getRotation();
+                if (center != null && rx > 0 && ry > 0) {
+                    Vec2d majorEnd = new Vec2d(center.x + rx * Math.cos(rot), center.y + rx * Math.sin(rot));
+                    Vec2d minorEnd = new Vec2d(center.x - ry * Math.sin(rot), center.y + ry * Math.cos(rot));
+                    Vec2d worldCenter = coordinateTransformer.canvasToMinecraftWorld(center);
+                    Vec2d worldMajor = coordinateTransformer.canvasToMinecraftWorld(majorEnd);
+                    Vec2d worldMinor = coordinateTransformer.canvasToMinecraftWorld(minorEnd);
+                    double a = (worldCenter != null && worldMajor != null) ? worldCenter.distance(worldMajor) : rx;
+                    double b = (worldCenter != null && worldMinor != null) ? worldCenter.distance(worldMinor) : ry;
                     return Math.PI * a * b;
                 }
                 return -1;

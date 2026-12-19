@@ -313,7 +313,7 @@ public class MirrorWithSelectionStrategy extends BaseSelectionStrategy implement
         switch (keyCode) {
             case SHIFT_KEY -> {
                 isShiftPressed = true;
-                if (currentState == MirrorState.SETTING_AXIS_END) {
+                if (currentState == MirrorState.SETTING_AXIS_END && currentPoint != null) {
                     // 重新计算镜像预览以应用正交约束
                     return onMouseMove(currentPoint, context);
                 }
@@ -321,12 +321,12 @@ public class MirrorWithSelectionStrategy extends BaseSelectionStrategy implement
             }
             case CTRL_KEY -> {
                 isCtrlPressed = true;
-                if (currentState == MirrorState.SETTING_AXIS_END) {
+                if (currentState == MirrorState.SETTING_AXIS_END && currentPoint != null) {
                     return onMouseMove(currentPoint, context);
                 }
                 return ModifyResult.CONTINUE;
             }
-            case ESC_KEY -> {
+            case ESC_KEY, 256 -> {
                 reset();
                 context.setStatusMessage("status.plot.common.operation_cancelled");
                 return ModifyResult.CANCEL;
@@ -339,15 +339,15 @@ public class MirrorWithSelectionStrategy extends BaseSelectionStrategy implement
 
     @Override
     public ModifyResult onKeyUp(int keyCode, ModifyToolContext context) {
-        if (keyCode == SHIFT_KEY) {
+        if (keyCode == SHIFT_KEY || keyCode == 340 || keyCode == 344) {
             isShiftPressed = false;
-            if (currentState == MirrorState.SETTING_AXIS_END) {
+            if (currentState == MirrorState.SETTING_AXIS_END && currentPoint != null) {
                 return onMouseMove(currentPoint, context);
             }
         }
-        if (keyCode == CTRL_KEY) {
+        if (keyCode == CTRL_KEY || keyCode == 341 || keyCode == 345) {
             isCtrlPressed = false;
-            if (currentState == MirrorState.SETTING_AXIS_END) {
+            if (currentState == MirrorState.SETTING_AXIS_END && currentPoint != null) {
                 return onMouseMove(currentPoint, context);
             }
         }

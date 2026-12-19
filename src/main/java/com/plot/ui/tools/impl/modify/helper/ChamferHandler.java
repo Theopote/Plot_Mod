@@ -173,12 +173,12 @@ public class ChamferHandler implements IModifyHandler {
                 return result;
             }
             
-            // 优化：修复直线修剪逻辑 - 使用正确的修剪方法
-            LineShape trimmedLine1 = createTrimmedLine(line1, chamferParams.trimPoint1);
+            // 根据交点修剪直线：保留远离交点的那一端，将靠近交点端替换为修剪点
+            LineShape trimmedLine1 = createTrimmedLine(line1, chamferParams.trimPoint1, chamferParams.intersection);
             trimmedLine1.setStyle(line1.getStyle());
             result.add(trimmedLine1);
             
-            LineShape trimmedLine2 = createTrimmedLine(line2, chamferParams.trimPoint2);
+            LineShape trimmedLine2 = createTrimmedLine(line2, chamferParams.trimPoint2, chamferParams.intersection);
             trimmedLine2.setStyle(line2.getStyle());
             result.add(trimmedLine2);
             
@@ -330,10 +330,12 @@ public class ChamferHandler implements IModifyHandler {
     private static class ChamferParameters {
         Vec2d trimPoint1;
         Vec2d trimPoint2;
+        Vec2d intersection;
         
-        ChamferParameters(Vec2d trimPoint1, Vec2d trimPoint2) {
+        ChamferParameters(Vec2d trimPoint1, Vec2d trimPoint2, Vec2d intersection) {
             this.trimPoint1 = trimPoint1;
             this.trimPoint2 = trimPoint2;
+            this.intersection = intersection;
         }
     }
     
@@ -401,7 +403,7 @@ public class ChamferHandler implements IModifyHandler {
                 return null;
             }
 
-            return new ChamferParameters(trimPoint1, trimPoint2);
+            return new ChamferParameters(trimPoint1, trimPoint2, intersection);
             
         } catch (Exception e) {
             LOGGER.error("计算倒角参数失败", e);
@@ -477,31 +479,28 @@ public class ChamferHandler implements IModifyHandler {
     }
 
     /**
-     * 创建修剪后的直线
-     * 优化：修复修剪逻辑，保留距离较远的端点，将距离较近的端点替换为修剪点
+     * 创建修剪后的直线：保留与修剪点位于交点同侧（远离交点）的端点。
      */
-    private LineShape createTrimmedLine(LineShape line, Vec2d trimPoint) {
+    private LineShape createTrimmedLine(LineShape line, Vec2d trimPoint, Vec2d intersection) {
         Vec2d start = line.getStart();
         Vec2d end = line.getEnd();
-        
-        // 计算两个端点到修剪点的距离
+
+        if (intersection != null) {
+            Vec2d toTrim = trimPoint.subtract(intersection);
+            double dotStart = start.subtract(intersection).dot(toTrim);
+            double dotEnd = end.subtract(intersection).dot(toTrim);
+            if (Math.abs(dotStart - dotEnd) > 1e-9) {
+                return dotStart > dotEnd
+                        ? new LineShape(start, trimPoint)
+                        : new LineShape(trimPoint, end);
+            }
+        }
+
         double distStartToTrim = distance(start, trimPoint);
         double distEndToTrim = distance(end, trimPoint);
-        
-        // 保留距离较远的端点，将距离较近的端点替换为修剪点
-        Vec2d newStart, newEnd;
-        
-        if (distStartToTrim < distEndToTrim) {
-            // 起点更靠近修剪点，保留终点
-            newStart = trimPoint;
-            newEnd = end;
-        } else {
-            // 终点更靠近修剪点，保留起点
-            newStart = start;
-            newEnd = trimPoint;
-        }
-        
-        return new LineShape(newStart, newEnd);
+        return distStartToTrim < distEndToTrim
+                ? new LineShape(trimPoint, end)
+                : new LineShape(start, trimPoint);
     }
 
     private static class CornerSelection {

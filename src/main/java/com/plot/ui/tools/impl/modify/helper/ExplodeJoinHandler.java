@@ -62,13 +62,22 @@ public final class ExplodeJoinHandler {
     }
 
     public static List<Shape> joinShapes(List<Shape> shapes, double tolerance) {
+        if (shapes == null || shapes.isEmpty()) {
+            return List.of();
+        }
         List<LineShape> segments = collectJoinableSegments(shapes);
+        List<Shape> passthroughShapes = new ArrayList<>();
+        for (Shape shape : shapes) {
+            if (shape != null && !(shape instanceof LineShape) && !(shape instanceof PolylineShape)) {
+                passthroughShapes.add(shape);
+            }
+        }
         if (segments.size() < 2) {
-            return shapes == null ? List.of() : new ArrayList<>(shapes);
+            return new ArrayList<>(shapes);
         }
 
         boolean[] used = new boolean[segments.size()];
-        List<Shape> result = new ArrayList<>();
+        List<Shape> result = new ArrayList<>(passthroughShapes);
 
         for (int i = 0; i < segments.size(); i++) {
             if (used[i]) {
@@ -97,14 +106,16 @@ public final class ExplodeJoinHandler {
     }
 
     public static boolean hasExplodeEffect(List<Shape> original, List<Shape> exploded) {
-        if (original == null || exploded == null) {
+        if (original == null || exploded == null || original.isEmpty()) {
             return false;
         }
-        if (exploded.size() > original.size()) {
+        if (exploded.size() != original.size()) {
             return true;
         }
+        // 大小相同时，只有当至少有一个原始非 LineShape 被成功拆解成了 LineShape 才算有效炸开
         long originalLines = original.stream().filter(LineShape.class::isInstance).count();
-        return exploded.size() > originalLines;
+        long explodedLines = exploded.stream().filter(LineShape.class::isInstance).count();
+        return explodedLines > originalLines;
     }
 
     public static boolean hasJoinEffect(List<Shape> original, List<Shape> joined) {
@@ -214,7 +225,7 @@ public final class ExplodeJoinHandler {
                 if (fromTail) {
                     chain.add(end);
                 } else {
-                    chain.addFirst(start);
+                    chain.addFirst(end);
                 }
                 return true;
             }
@@ -223,7 +234,7 @@ public final class ExplodeJoinHandler {
                 if (fromTail) {
                     chain.add(start);
                 } else {
-                    chain.addFirst(end);
+                    chain.addFirst(start);
                 }
                 return true;
             }

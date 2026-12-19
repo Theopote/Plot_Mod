@@ -88,13 +88,15 @@ public class BreakTool extends ModifyTool {
         }
     }
     
+    private final com.plot.infrastructure.event.EventListener configEventListener = this::handleToolConfigEvent;
+
     @Override
     public void onActivate() {
         super.onActivate();
         
         // 在激活时订阅事件
         if (!eventSubscribed) {
-            eventBus.subscribe(ToolConfigEvent.class, this::handleToolConfigEvent);
+            eventBus.subscribe(ToolConfigEvent.class, configEventListener);
             eventSubscribed = true;
             LOGGER.debug("BreakTool 已订阅 ToolConfigEvent");
         }
@@ -109,12 +111,21 @@ public class BreakTool extends ModifyTool {
         
         // 在停用时取消订阅事件
         if (eventSubscribed) {
-            eventBus.unsubscribe(ToolConfigEvent.class, this::handleToolConfigEvent);
+            eventBus.unsubscribe(ToolConfigEvent.class, configEventListener);
             eventSubscribed = false;
             LOGGER.debug("BreakTool 已取消订阅 ToolConfigEvent");
         }
         
         super.onDeactivate();
+    }
+
+    @Override
+    public void dispose() {
+        if (eventSubscribed && eventBus != null) {
+            eventBus.unsubscribe(ToolConfigEvent.class, configEventListener);
+            eventSubscribed = false;
+        }
+        super.dispose();
     }
     
     /**

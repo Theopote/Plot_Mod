@@ -326,7 +326,7 @@ public class ScaleWithSelectionStrategy extends BaseSelectionStrategy implements
                 return completeScale(currentPoint, context);
             }
         }
-        if (keyCode == ESC_KEY) {
+        if (NumericInputKeys.isEscape(keyCode)) {
             reset();
             context.setStatusMessage("status.plot.common.operation_cancelled");
             return ModifyResult.CANCEL;

@@ -53,7 +53,7 @@ public class EraserTool extends ModifyTool {
 
     @Override
     protected void renderPreview(DrawContext context) {
-        if (modifyStrategy instanceof EraserStrategy eraserStrategy) {
+        if (getStrategy() instanceof EraserStrategy eraserStrategy) {
             eraserStrategy.renderPreview(context);
         }
     }
@@ -62,15 +62,15 @@ public class EraserTool extends ModifyTool {
      * 渲染预览（ImGui版本）
      */
     public void renderPreview(ImDrawList drawList, CanvasCamera camera) {
-        if (modifyStrategy instanceof EraserStrategy eraserStrategy) {
+        if (getStrategy() instanceof EraserStrategy eraserStrategy) {
             eraserStrategy.renderPreview(drawList, camera);
         }
     }
     @Override
     public void updateConfig(String key, String value) {
         switch (key) {
-            case "radius" -> {
-                if (modifyStrategy instanceof EraserStrategy eraserStrategy) {
+            case "radius", "eraser_radius" -> {
+                if (getStrategy() instanceof EraserStrategy eraserStrategy) {
                     try {
                         float radius = Float.parseFloat(value);
                         eraserStrategy.setEraserRadius(radius);
@@ -81,7 +81,7 @@ public class EraserTool extends ModifyTool {
                 }
             }
             case "mode" -> {
-                if (modifyStrategy instanceof EraserStrategy eraserStrategy) {
+                if (getStrategy() instanceof EraserStrategy eraserStrategy) {
                     try {
                         EraserStrategy.EraserMode mode = EraserStrategy.EraserMode.valueOf(value.toUpperCase());
                         eraserStrategy.setEraserMode(mode);
@@ -100,8 +100,8 @@ public class EraserTool extends ModifyTool {
      * @return 橡皮擦策略实例
      */
     public EraserStrategy getEraserStrategy() {
-        if (modifyStrategy instanceof EraserStrategy) {
-            return (EraserStrategy) modifyStrategy;
+        if (getStrategy() instanceof EraserStrategy eraserStrategy) {
+            return eraserStrategy;
         }
         return null;
     }

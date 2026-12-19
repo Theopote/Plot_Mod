@@ -149,25 +149,17 @@ public class ArrayHandler implements IModifyHandler {
         Vec2d basePoint = params.getVec2d("basePoint");
         
         for (Shape shape : shapes) {
-            Vec2d sourcePos = getShapeCenter(shape);
-            Vec2d offset = basePoint.subtract(sourcePos);
-            
             for (int row = 0; row < rowCount; row++) {
                 for (int col = 0; col < columnCount; col++) {
                     if (row == 0 && col == 0) continue; // 跳过原始位置
                     
-                    Vec2d arrayCenter = sourcePos.add(new Vec2d(
-                        offset.x + col * columnSpacing,
-                        offset.y + row * rowSpacing
-                    ));
+                    Vec2d delta = new Vec2d(col * columnSpacing, row * rowSpacing);
                     
                     try {
                         Shape arrayedShape = shape.clone();
                         if (arrayedShape != null) {
-                            Vec2d cloneCenter = getShapeCenter(arrayedShape);
-                            Vec2d centerOffset = arrayCenter.subtract(cloneCenter);
-                            if (centerOffset.length() > 1e-9) {
-                                arrayedShape.translate(centerOffset);
+                            if (delta.length() > 1e-9) {
+                                arrayedShape.translate(delta);
                             }
                             arrayedShapes.add(arrayedShape);
                         }

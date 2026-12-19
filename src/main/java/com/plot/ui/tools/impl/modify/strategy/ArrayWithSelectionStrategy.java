@@ -449,7 +449,7 @@ public class ArrayWithSelectionStrategy extends BaseSelectionStrategy implements
 
     @Override
     public ModifyResult onKeyDown(int keyCode, ModifyToolContext context) {
-        if (keyCode == ESC_KEY) {
+        if (com.plot.ui.tools.helper.NumericInputKeys.isEscape(keyCode)) {
             reset();
             context.setStatusMessage("status.plot.common.operation_cancelled");
             return ModifyResult.CANCEL;
@@ -736,6 +736,8 @@ public class ArrayWithSelectionStrategy extends BaseSelectionStrategy implements
         pendingCommand = null;
         previewPositions.clear();
         previewAngles.clear();
+        isDraggingSpacing = false;
+        dragHandle = DragHandle.NONE;
     }
 
     @Override
