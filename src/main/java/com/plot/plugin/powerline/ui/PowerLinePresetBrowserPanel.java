@@ -10,6 +10,7 @@ import com.plot.plugin.powerline.style.PowerLineStylePreviewBinding;
 import com.plot.plugin.powerline.style.StyleCategory;
 import com.plot.plugin.powerline.style.UserPoleDesignTemplateCatalog;
 import com.plot.plugin.ui.PluginUiColors;
+import com.plot.ui.dialog.DialogStyleManager;
 import com.plot.utils.PlotI18n;
 import imgui.ImGui;
 import imgui.ImGuiViewport;
@@ -63,6 +64,7 @@ public final class PowerLinePresetBrowserPanel {
 
     private final PowerLineUiContext ctx;
     private final Consumer<PoleDesign> deleteTemplateHandler;
+    private final PowerLineOrbitPreviewRenderer orbitPreview = new PowerLineOrbitPreviewRenderer();
     private final ImBoolean open = new ImBoolean(false);
     private final ImBoolean autoCloseOnSelect = new ImBoolean(false);
     private final ImString searchInput = new ImString(96);
@@ -112,53 +114,62 @@ public final class PowerLinePresetBrowserPanel {
             return;
         }
 
-        ImGuiViewport vp = ImGui.getMainViewport();
-        float vw = Math.max(800f, vp.getWorkSizeX());
-        float vh = Math.max(600f, vp.getWorkSizeY());
-        float initW = Math.min(vw * 0.85f, Math.max(700f, vw * 0.56f));
-        float initH = Math.min(vh * 0.85f, Math.max(460f, vh * 0.62f));
-        ImGui.setNextWindowSize(initW, initH, ImGuiCond.FirstUseEver);
-        ImGui.setNextWindowSizeConstraints(620f, 400f, vw * 0.92f, vh * 0.90f);
-        if (focusPending) {
-            float posX = vp.getWorkPosX() + (vw - initW) * 0.45f;
-            float posY = vp.getWorkPosY() + (vh - initH) * 0.50f;
-            ImGui.setNextWindowPos(posX, posY, ImGuiCond.Appearing);
-            ImGui.setNextWindowFocus();
-            focusPending = false;
+        DialogStyleManager.DialogStyleScope styleScope = DialogStyleManager.applyDialogStyle();
+        try {
+            ImGuiViewport vp = ImGui.getMainViewport();
+            float vw = Math.max(800f, vp.getWorkSizeX());
+            float vh = Math.max(600f, vp.getWorkSizeY());
+            float initW = Math.min(vw * 0.85f, Math.max(700f, vw * 0.56f));
+            float initH = Math.min(vh * 0.85f, Math.max(460f, vh * 0.62f));
+            ImGui.setNextWindowSize(initW, initH, ImGuiCond.FirstUseEver);
+            ImGui.setNextWindowSizeConstraints(620f, 400f, vw * 0.92f, vh * 0.90f);
+            ImGui.setNextWindowBgAlpha(1.0f);
+            if (focusPending) {
+                float posX = vp.getWorkPosX() + (vw - initW) * 0.45f;
+                float posY = vp.getWorkPosY() + (vh - initH) * 0.50f;
+                ImGui.setNextWindowPos(posX, posY, ImGuiCond.Appearing);
+                ImGui.setNextWindowFocus();
+                focusPending = false;
+            }
+
+            String title = PlotI18n.tr("plugin.powerline.browser.title") + "###powerline_preset_browser";
+            int flags = ImGuiWindowFlags.NoCollapse | ImGuiWindowFlags.NoDocking;
+            if (!ImGui.begin(title, open, flags)) {
+                ImGui.end();
+                return;
+            }
+
+            try {
+                PowerLineFootprint singleLine = targets.size() == 1 ? targets.get(0) : null;
+                String sharedPresetId = resolveSharedBasePresetId(targets);
+                renderHeaderBar(targets);
+                ImGui.separator();
+
+                float totalW = ImGui.getContentRegionAvail().x;
+                float footerH = ImGui.getFrameHeightWithSpacing() + 8f;
+                float bodyH = Math.max(180f, ImGui.getContentRegionAvail().y - footerH);
+                float detailW = Math.max(DETAIL_PANE_MIN_WIDTH, totalW * DETAIL_PANE_RATIO);
+                float gridW = Math.max(260f, totalW - detailW - 8f);
+
+                if (ImGui.beginChild("##preset_browser_grid", gridW, bodyH, true)) {
+                    renderCardGrid(targets, singleLine, sharedPresetId);
+                }
+                ImGui.endChild();
+
+                ImGui.sameLine(0f, 8f);
+
+                if (ImGui.beginChild("##preset_browser_detail", detailW, bodyH, true)) {
+                    renderDetailPane(targets, singleLine, sharedPresetId);
+                }
+                ImGui.endChild();
+
+                renderFooterBar();
+            } finally {
+                ImGui.end();
+            }
+        } finally {
+            DialogStyleManager.popDialogStyle(styleScope);
         }
-
-        String title = PlotI18n.tr("plugin.powerline.browser.title") + "###powerline_preset_browser";
-        int flags = ImGuiWindowFlags.NoCollapse | ImGuiWindowFlags.NoDocking;
-        if (!ImGui.begin(title, open, flags)) {
-            ImGui.end();
-            return;
-        }
-
-        PowerLineFootprint singleLine = targets.size() == 1 ? targets.get(0) : null;
-        String sharedPresetId = resolveSharedBasePresetId(targets);
-        renderHeaderBar(targets);
-        ImGui.separator();
-
-        float totalW = ImGui.getContentRegionAvail().x;
-        float footerH = ImGui.getFrameHeightWithSpacing() + 8f;
-        float bodyH = Math.max(180f, ImGui.getContentRegionAvail().y - footerH);
-        float detailW = Math.max(DETAIL_PANE_MIN_WIDTH, totalW * DETAIL_PANE_RATIO);
-        float gridW = Math.max(260f, totalW - detailW - 8f);
-
-        if (ImGui.beginChild("##preset_browser_grid", gridW, bodyH, true)) {
-            renderCardGrid(targets, singleLine, sharedPresetId);
-        }
-        ImGui.endChild();
-
-        ImGui.sameLine(0f, 8f);
-
-        if (ImGui.beginChild("##preset_browser_detail", detailW, bodyH, true)) {
-            renderDetailPane(targets, singleLine, sharedPresetId);
-        }
-        ImGui.endChild();
-
-        renderFooterBar();
-        ImGui.end();
     }
 
     private void renderHeaderBar(List<PowerLineFootprint> targets) {
@@ -308,7 +319,9 @@ public final class PowerLinePresetBrowserPanel {
                 PluginUiColors.HINT_GRAY,
                 PlotI18n.tr("plugin.powerline.style.section.user_templates"));
             ImGui.spacing();
-            PowerLineStyleCardRenderer.renderPresetDetailPreview(asPreset, userDesign);
+            orbitPreview.renderToolbar();
+            float previewH = Math.max(220f, ImGui.getContentRegionAvail().y * 0.56f);
+            orbitPreview.render(userDesign, "user:" + userDesign.getId(), previewH);
             ImGui.spacing();
             renderSpecs(asPreset, userDesign);
             return;
@@ -327,7 +340,9 @@ public final class PowerLinePresetBrowserPanel {
         ImGui.spacing();
 
         PoleDesign previewDesign = PowerLineStylePreviewBinding.previewDesign(preset);
-        PowerLineStyleCardRenderer.renderPresetDetailPreview(preset, previewDesign);
+        orbitPreview.renderToolbar();
+        float previewH = Math.max(220f, ImGui.getContentRegionAvail().y * 0.56f);
+        orbitPreview.render(previewDesign, "preset:" + preset.getId(), previewH);
         ImGui.spacing();
         renderSpecs(preset, previewDesign);
         ImGui.separator();

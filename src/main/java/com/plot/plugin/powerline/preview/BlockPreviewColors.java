@@ -48,6 +48,15 @@ public final class BlockPreviewColors {
         KNOWN.put("minecraft:quartz_block", 0xFFECEFF1);
         KNOWN.put("minecraft:iron_trapdoor", 0xFFB0B0B0);
         KNOWN.put("minecraft:amethyst_cluster", 0xFFCE93D8);
+        KNOWN.put("minecraft:red_concrete", 0xFFD03838);
+        KNOWN.put("minecraft:white_concrete", 0xFFECEFF2);
+        KNOWN.put("minecraft:light_gray_concrete", 0xFFA5ABB0);
+        KNOWN.put("minecraft:polished_andesite", 0xFF8C9094);
+        KNOWN.put("minecraft:redstone_block", 0xFFE53935);
+        KNOWN.put("minecraft:stripped_spruce_log", 0xFF735536);
+        KNOWN.put("minecraft:stripped_oak_log", 0xFFB5925B);
+        KNOWN.put("minecraft:spruce_planks", 0xFF6B4E31);
+        KNOWN.put("minecraft:cobblestone", 0xFF7D7D7D);
     }
 
     private BlockPreviewColors() {

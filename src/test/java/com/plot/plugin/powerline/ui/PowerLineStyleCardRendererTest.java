@@ -136,4 +136,35 @@ class PowerLineStyleCardRendererTest {
         PowerLineStylePresetCatalog.ganziTower().apply(line2);
         assertNull(PowerLinePresetBrowserPanel.resolveSharedBasePresetId(List.of(line1, line2)));
     }
+
+    @Test
+    void orbitPreviewRendererCullsInteriorVoxelsAndSwitchesViews() {
+        PowerLineOrbitPreviewRenderer renderer = new PowerLineOrbitPreviewRenderer();
+        assertEquals(PowerLineOrbitPreviewRenderer.DEFAULT_YAW, renderer.yawDeg(), 1e-4f);
+        assertEquals(PowerLineOrbitPreviewRenderer.DEFAULT_PITCH, renderer.pitchDeg(), 1e-4f);
+
+        renderer.setFrontView();
+        assertEquals(0f, renderer.yawDeg(), 1e-4f);
+        assertEquals(0f, renderer.pitchDeg(), 1e-4f);
+
+        renderer.setSideView();
+        assertEquals(90f, renderer.yawDeg(), 1e-4f);
+        assertEquals(0f, renderer.pitchDeg(), 1e-4f);
+
+        renderer.resetView();
+        assertEquals(PowerLineOrbitPreviewRenderer.DEFAULT_YAW, renderer.yawDeg(), 1e-4f);
+        assertEquals(PowerLineOrbitPreviewRenderer.DEFAULT_ZOOM, renderer.zoom(), 1e-4f);
+
+        // 3x3x3 实心立方体应剔除中心 1 个被完全包裹的内部体素（27 -> 26）
+        java.util.List<com.plot.plugin.powerline.preview.PreviewVoxel> cube = new java.util.ArrayList<>();
+        for (int x = 0; x < 3; x++) {
+            for (int y = 0; y < 3; y++) {
+                for (int z = 0; z < 3; z++) {
+                    cube.add(new com.plot.plugin.powerline.preview.PreviewVoxel(x, y, z, "minecraft:iron_block"));
+                }
+            }
+        }
+        var model = new com.plot.plugin.powerline.preview.PoleVoxelPreviewModel(cube);
+        assertEquals(26, PowerLineOrbitPreviewRenderer.buildCulledParts(model).size());
+    }
 }
