@@ -4,8 +4,8 @@
 
 ## 审查范围
 
-- 开发基线 630b08ff0c71ec53e0b9b9b5d7818dafb8690e54。当前 HEAD 为 440d0730e0383ff367581eac8d9accaf60e5db16，另有未提交的代码、资源、测试和文档。没有最终发布 SHA。远程只看 HEAD 会漏掉后续改动。
-- 从开发基线到本轮工作树，限定桥梁生产、测试、GameTest 三个 Java 包的已跟踪 diff 为 66 个文件，6541 行新增，399 行删除。未跟踪的 BridgeRoadImport、BridgePerformanceTest、BridgeRoadImportTest 不在该统计中。宿主接口、道路插件、语言文件及文档另计。其他开发者的并行提交不应归入桥梁变更。
+- 开发基线 630b08ff0c71ec53e0b9b9b5d7818dafb8690e54。复测 HEAD 为 079a64b5635df8f0a426339939bfb8cc3f7f1642，另有未提交的代码、资源、测试和文档。没有最终发布 SHA。远程只看 HEAD 会漏掉后续改动。
+- 从开发基线到本轮工作树，限定桥梁生产、测试、GameTest 三个 Java 包的已跟踪 diff 为 69 个文件，6995 行新增，399 行删除。未跟踪的 BridgeRoadSeams.java 不在该统计中。宿主接口、道路插件、语言文件及文档另计。其他开发者的并行提交不应归入桥梁变更。
 - 新增道路读取端 [RoadSectionView](../../src/main/java/com/plot/api/world/RoadSectionView.java) 和 [RoadSectionSnapshot](../../src/main/java/com/plot/plugin/road/RoadSectionSnapshot.java)。测试入口为 [BridgeRoadImportTest](../../src/test/java/com/plot/plugin/bridge/BridgeRoadImportTest.java)、[BridgePerformanceTest](../../src/test/java/com/plot/plugin/bridge/BridgePerformanceTest.java) 与 [BridgeUnderwaterGameTest](../../src/gametest/java/com/plot/plugin/bridge/BridgeUnderwaterGameTest.java)。
 
 ## 重点复核
@@ -17,7 +17,7 @@
 | P0 世界身份及恢复 | 变更项目、维度、连接或投影后旧任务必须拒绝。对外部替换、部分成功、未确认写入、存储失败和重放冲突逐项注入故障。 | 待客户端 |
 | P1 桥型与承托 | 从 [目录](BRIDGE_PRESET_CATALOG.md) 抽取不同桥族比对每一格目标与角色。特别关注塔索顺序、曲线左右反转、轨道邻接和灯下支撑。 | 模拟与同步服务端有证据 |
 | P1 道路来源 | 检查切换时捕获顺序、实际道路侧文件、楼层/投影、道路样本方向、分带偏移、失效时机和 32768 条上限。核对无法等价表达的弯道、复合坡与变宽断面不会被误当成准确导入。 | 仅支持受限只读流程 |
-| P1 其他插件 | 全量建筑凹多边形、电力线闭合路径三项失败在旧提交复现。独立排查对应生产逻辑与基准，不调整 golden 掩盖失败。 | 阻断全量 |
+| P1 其他插件 | 全量建筑凹多边形、电力线闭合路径三项失败在旧提交复现。复核 a4f336ff5 与 c1981db5f，并保留 B06 全部 288 格屋顶坐标的独立语义断言。 | 定向复验通过 |
 | P2 性能和界面 | 测真实窄窗、输入延迟、30 次切换、禁用与恢复、取消、UI 切换内存及组卡片布局。基准数据仅代表本机测试线程。 | 未签收 |
 
 ## 接续工作

@@ -12,6 +12,62 @@ final class BridgeRoadImportTest {
             "road", "edge", 1, -20, 0, 20, 0, y, 7, 0, 40, new RoadSectionView.Bands(1, 1, 2, 3, 1, "road"), java.util.List.of());
     }
 
+    @Test void reportsSeamsAndMultiLevelConflictsWithoutTakingOwnership() {
+        var view = source("p", 63);
+        var design = BridgeRoadImport.create("bridge", view.slice(5, 35));
+        var plan = BeamSectionTest.plan(design);
+        var project = BridgeProject.empty().add(design)
+            .add(BridgeRoadImport.create("other", view.slice(4, 6)))
+            .add(BridgeRoadImport.create("touch", view.slice(35, 40)));
+        var entries = new java.util.HashMap<RoadSectionView.Position, RoadSectionView.Cell>();
+        var road = new RoadSectionView.Cell("minecraft:stone", "ROAD", "road");
+        for (int z = -7; z <= 7; z++) {
+            entries.put(new RoadSectionView.Position(-16, 63, z), road);
+            if (z != 0) entries.put(new RoadSectionView.Position(15, z == 1 ? 66 : 63, z), road);
+        }
+        entries.put(new RoadSectionView.Position(0, 40, 0), new RoadSectionView.Cell("minecraft:air", "CUT", null));
+        entries.put(new RoadSectionView.Position(0, 64, 0), road);
+        entries.put(new RoadSectionView.Position(0, 65, 0), new RoadSectionView.Cell("minecraft:air", "CLEAR", null));
+        entries.put(new RoadSectionView.Position(0, 90, 0), road);
+        var detach = RoadSectionView.register(new RoadSectionView.Reader() {
+            public RoadSectionView get() { return view; }
+            public RoadSectionView.Cell inspect(RoadSectionView.Position p) { return entries.get(p); }
+            public java.util.Map<RoadSectionView.Position, RoadSectionView.Cell> columns(
+                    java.util.Set<RoadSectionView.Column> columns) {
+                assertTrue(entries.keySet().stream().allMatch(p -> columns.contains(p.column())));
+                return entries;
+            }
+        });
+        try {
+            var report = BridgeRoadSeams.inspect(project, design, plan);
+            assertEquals(new BridgeRoadSeams.Report(1, 1, 30, 1, 1, 1), report);
+            assertFalse(plan.isEligibleForConstruction(plan.key(), plan.job()));
+            assertThrows(IllegalArgumentException.class, () -> BridgeRoadSeams.inspect(BridgeProject.empty(), design, plan));
+        } finally {
+            detach.run();
+        }
+    }
+    @Test void polylineSlicePreservesStationsAndPersistsOnlyActualBends(@TempDir Path dir) throws Exception {
+        var via = java.util.List.of(new RoadSectionView.Vertex(0, 0, 30));
+        var road = new RoadSectionView("p", "a", "w", "d", "proj", "r", "edge", 1, -30, 0,
+            0, 30, 63, 7, 0, 60, new RoadSectionView.Bands(0, 0, 0, 0, 0, "road"), java.util.List.of(), via);
+        var bent = BridgeRoadImport.create("bend", road.slice(5, 50));
+        assertEquals(-25, bent.alignment().x1(), 1e-8);
+        assertEquals(20, bent.alignment().z2(), 1e-8);
+        assertEquals(java.util.List.of(new BridgePath.Point(0, 0)), bent.alignment().shape().via());
+        assertEquals(45, BridgePath.resolve(bent.alignment(), 7).length(), 1e-8);
+        assertTrue(BeamSectionTest.plan(bent).importOnly());
+        var leg = BridgeRoadImport.create("leg", road.slice(30, 50));
+        assertNull(leg.alignment().shape());
+        assertEquals(0, leg.alignment().z1());
+        var store = new BridgeStore(dir, "p", "a.plot");
+        var project = store.load().add(bent).add(leg);
+        store.save(project);
+        assertEquals(project, store.load());
+        assertThrows(IllegalArgumentException.class, () -> new RoadSectionView("p", "a", "w", "d",
+            "proj", "r", "edge", 1, -30, 0, 0, 30, 63, 7, 0, 60, road.bands(),
+            java.util.List.of(), java.util.List.of(new RoadSectionView.Vertex(0, 0, 31))));
+    }
     @Test void exportedCellsSurviveRoadPreviewCleanupButExpireOnRevisionAndTerrainChange() {
         var source = source("p", 63);
         var road = new com.plot.plugin.road.solid.RoadGenerationResult(40);

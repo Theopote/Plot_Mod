@@ -20,20 +20,7 @@ final class BridgeGradeLayout {
     }
 
     private int walk(int x, int z) {
-        double closest = Double.POSITIVE_INFINITY, station = 0;
-        var frames = path.frames();
-        for (int i = 1; i < frames.size(); i++) {
-            var a = frames.get(i - 1);
-            var b = frames.get(i);
-            double dx = b.point().x() - a.point().x(), dz = b.point().z() - a.point().z();
-            double vx = x + .5 - a.point().x(), vz = z + .5 - a.point().z();
-            double t = Math.clamp((vx * dx + vz * dz) / (dx * dx + dz * dz), 0, 1);
-            double distance = Math.hypot(vx - t * dx, vz - t * dz);
-            if (distance < closest) {
-                closest = distance;
-                station = a.station() + t * (b.station() - a.station());
-            }
-        }
+        double station = path.nearestStation(x, z);
         return (int) Math.round(profile.continuous(start, Math.clamp(station / path.length(), 0, 1)));
     }
 

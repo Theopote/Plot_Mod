@@ -56,12 +56,20 @@ final class BridgeRuntime {
         return plan.count(BridgeProject.Role.MAIN_GIRDER);
     }
 
-    BridgeRoadImport.Comparison compareRoad(Design d) {
+    record RoadReview(java.util.UUID token, BridgeRoadImport.Comparison comparison, BridgeRoadSeams.Report seams) {}
+
+    boolean current(RoadReview review) {
+        return review != null && preview != null && review.token().equals(preview.token());
+    }
+
+    RoadReview compareRoad(Design d) {
         if (selectedRoad() == null || preview == null || preview.current() == null)
             throw new IllegalArgumentException("road_source");
         var key = site.key(session, d);
         var bound = terrain() == null ? key : terrain().bind(key);
-        return BridgeRoadImport.compare(d, preview.require(bound));
+        var plan = preview.require(bound);
+        return new RoadReview(plan.job(), BridgeRoadImport.compare(d, plan),
+            BridgeRoadSeams.inspect(session.project(), d, plan));
     }
     int roleCount(BridgeProject.Role role) {
         return preview == null || preview.current() == null ? 0 : preview.current().count(role);

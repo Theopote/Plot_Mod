@@ -42,6 +42,14 @@ public final class RoadSectionSnapshot {
         return section.revision() == revision && epoch == terrainEpoch ? section : null;
     }
 
+    public Map<Position, Cell> columns(java.util.Set<RoadSectionView.Column> requested) {
+        if (cells == null) throw new IllegalArgumentException("road_compare_budget");
+        var result = new HashMap<Position, Cell>();
+        cells.forEach((p, c) -> {
+            if (requested.contains(p.column())) result.put(p, c);
+        });
+        return result;
+    }
     public Cell inspect(Position p) {
         if (cells == null) throw new IllegalArgumentException("road_compare_budget");
         return cells.get(p);

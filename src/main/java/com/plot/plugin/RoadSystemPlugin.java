@@ -56,7 +56,7 @@ public class RoadSystemPlugin extends Plugin implements RoadJunctionPropertyProv
     }
     private RoadSystemConfig config;
 
-    /** Export only a current, single straight edge. No preview refresh or selection change. */
+    /** Export only a current, single continuous edge. No preview refresh or selection change. */
     private RoadSectionView readSelectedSection() {
         if (networkManager == null || previewManager == null || !previewManager.isBuildPreviewCurrent()
                 || networkManager.getSelectedEdgeIds().size() != 1) return null;
@@ -73,7 +73,7 @@ public class RoadSystemPlugin extends Plugin implements RoadJunctionPropertyProv
         String id = networkManager.getSelectedEdgeIds().getFirst();
         var edge = network.getEdge(id);
         var result = previewManager.getLastEdgeResults().get(id);
-        if (edge == null || edge.getRoadId() == null || edge.getCenterlinePoints().size() != 2
+        if (edge == null || edge.getRoadId() == null || edge.getCenterlinePoints().size() < 2 || edge.getCenterlinePoints().size() > 64
                 || result == null || !result.buildProfile.isActive() || result.profileBuildSamples.isEmpty()) return null;
         var road = network.getRoad(edge.getRoadId());
         if (road == null || network.getStackCrossings().values().stream().anyMatch(c -> road.getId().equals(c.roadId()))
@@ -85,7 +85,18 @@ public class RoadSystemPlugin extends Plugin implements RoadJunctionPropertyProv
         }
         var a = projection.toWorld(edge.getCenterlinePoints().getFirst());
         var b = projection.toWorld(edge.getCenterlinePoints().getLast());
-        double length = Math.hypot(b.x - a.x, b.y - a.y);
+        var via = new java.util.ArrayList<RoadSectionView.Vertex>();
+        double length = 0;
+        var previous = a;
+        for (int i = 1; i < edge.getCenterlinePoints().size() - 1; i++) {
+            var point = projection.toWorld(edge.getCenterlinePoints().get(i));
+            double step = Math.hypot(point.x - previous.x, point.y - previous.y);
+            if (step < 1e-8) return null;
+            length += step;
+            via.add(new RoadSectionView.Vertex(point.x, point.y, length));
+            previous = point;
+        }
+        length += Math.hypot(b.x - previous.x, b.y - previous.y);
         if (length < 1 || Math.abs(length - result.buildProfile.endStation()) > .01) return null;
         int y = result.buildProfile.elevationAtWorldStation(0);
         var heights = new java.util.ArrayList<Integer>();
@@ -108,7 +119,7 @@ public class RoadSystemPlugin extends Plugin implements RoadJunctionPropertyProv
         return new RoadSectionView(project.getId(), java.nio.file.Path.of(project.getFilePath())
             .toAbsolutePath().normalize().toString(), ctx().clientWorld().worldSessionKey(),
             world.getRegistryKey().getValue().toString(), projection.toString(), road.getId(), id,
-            networkManager.getNetworkRevision(), a.x, a.y, b.x, b.y, y, width, 0, length, bands, heights);
+            networkManager.getNetworkRevision(), a.x, a.y, b.x, b.y, y, width, 0, length, bands, heights, via);
     }
     private final RoadProjectStatus status = new RoadProjectStatus();
 
@@ -193,6 +204,11 @@ public class RoadSystemPlugin extends Plugin implements RoadJunctionPropertyProv
                         RoadCorridorTerrainPrefetch.worldTerrainEpoch());
                     if (current == null) exported = null;
                     return current;
+                }
+                public java.util.Map<RoadSectionView.Position, RoadSectionView.Cell> columns(
+                        java.util.Set<RoadSectionView.Column> requested) {
+                    if (exported == null) throw new IllegalArgumentException("road_source");
+                    return exported.columns(requested);
                 }
                 public RoadSectionView.Cell inspect(RoadSectionView.Position p) {
                     if (exported == null) throw new IllegalArgumentException("road_source");

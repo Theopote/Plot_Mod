@@ -96,7 +96,7 @@ public final class BridgePanel {
     private boolean dirty;
     private String error;
     private RoadSectionView roadView, pendingSync;
-    private BridgeRoadImport.Comparison lastComparison;
+    private BridgeRuntime.RoadReview lastComparison;
     private final ImString roadStart = new ImString(48), roadEnd = new ImString(48);
     private record GeometryInput(Alignment path, double y, Section section, BridgeProfile profile, BridgeSpans spans) {}
     private GeometryInput checked;
@@ -1593,8 +1593,13 @@ public final class BridgePanel {
                     error = "road_compare_budget".equals(stale.getMessage()) ? "road_compare_budget" : "road_source";
                 }
             }
-            if (lastComparison != null) {
-                var c = lastComparison;
+            if (runtime.current(lastComparison)) {
+                var c = lastComparison.comparison();
+                var report = lastComparison.seams();
+                ImGui.textWrapped(tr("road_space") + " " + report.below() + " / " + report.overhead()
+                    + " / " + report.competingDesigns());
+                ImGui.textWrapped(report.seamColumns() == 0 ? tr("road_seam_unknown")
+                    : tr("road_seam") + " " + report.seamColumns() + " / " + report.missing() + " / " + report.steps());
                 ImGui.textWrapped(tr("road_last") + " " + c.overlappingWrites() + " / "
                     + c.differingTargets() + " / " + c.unmatchedSurfaces());
                 if (c.firstOverlap() != null) {

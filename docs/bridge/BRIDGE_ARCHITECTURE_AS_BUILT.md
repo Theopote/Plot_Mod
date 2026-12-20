@@ -18,7 +18,7 @@ BridgeProject.schemaVersion 为 1。Design 保存 UUID、revision、名称、世
 
 ## 跨插件边界
 
-RoadSystemPlugin 在启用后注册 RoadSectionView.Reader，停用时解除。桥梁无道路 UI 依赖。道路区段视图来自有效预览，携带项目、文件、世界、投影、道路和边 ID、revision、里程、路面 Y 与分带。当前限两个端点的直线，来源带纵坡时对每个桥面坐标验证道路栅格标高。RoadSectionSnapshot 在停用清除前复制 placementRecords 与 expectedRoadSurfaces，合计多于 32768 条时保留导入、拒绝比较。捕获后不持有世界或活动计划。重新激活、切换项目、网络改版、地形世代失效或插件卸载均使旧视图不可用。BridgeRoadImport 创建独立只读来源设计，显式同步保留用户断面。比较仅读取桥写入坐标处的道路目标、图层和预期路面。没有道路排除、转移所有权、清理旧世界或跨插件事务。
+RoadSystemPlugin 在启用后注册 RoadSectionView.Reader，停用时解除。桥梁无道路 UI 依赖。道路区段视图来自有效预览，携带项目、文件、世界、投影、道路和边 ID、revision、里程、路面 Y 与分带。单条开放中心线支持 2–64 个顶点。RoadSectionView 按累计水平里程插值裁切，在区间内保留折点，BridgePath 校验施工几何。旧直线存档可省略 via，来源带纵坡时对每个桥面坐标验证道路栅格标高。RoadSectionSnapshot 在停用清除前复制 placementRecords 与 expectedRoadSurfaces，合计多于 32768 条时保留导入、拒绝比较。捕获后不持有世界或活动计划。重新激活、切换项目、网络改版、地形世代失效或插件卸载均使旧视图不可用。BridgeRoadImport 创建独立只读来源设计，显式同步保留用户断面。除逐点比较外，BridgeRoadSeams 检查桥面下方写入（包括清空）、净空内非空气目标和同源半开里程重叠。仅对未改线的正交直线且道路在对应端延伸至少一格时，检查外邻列的同道路预期路面及实体写入，缺列、多层或高差超过一格分别告警。没有道路排除、转移所有权、清理旧世界或跨插件事务。
 
 ## 线程与限制
 

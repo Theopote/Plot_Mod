@@ -81,11 +81,11 @@ final class BridgeRoadImport {
     private static Design checked(Design design) {
         var s = design.source();
         if (s.heights().isEmpty()) return design;
-        double dx = (s.x1() - s.x0()) / s.length(), dz = (s.z1() - s.z0()) / s.length();
+        var alignment = BridgePath.resolve(design.alignment(), s.totalWidth());
         for (var sweep : BridgePlanner.prepare(design).sweeps()) {
             if (sweep.role() != Role.DECK_SURFACE) continue;
             for (var row : sweep.rows()) for (int x = row.start(); x < row.end(); x++) {
-                double station = (x + .5 - s.x0()) * dx + (row.z() + .5 - s.z0()) * dz;
+                double station = s.from() + alignment.nearestStation(x, row.z());
                 if (s.surfaceAt(Math.clamp(station, s.from(), s.to())) != sweep.top() - 1)
                     throw new IllegalArgumentException("road_grade");
             }
@@ -94,6 +94,11 @@ final class BridgeRoadImport {
     }
 
     private static Alignment path(RoadSectionView s) {
-        return new Alignment(Space.WORLD_XZ, s.x(s.from()), s.z(s.from()), s.x(s.to()), s.z(s.to()));
+        var via = s.via().stream().filter(p -> p.station() > s.from() && p.station() < s.to())
+            .map(p -> new BridgePath.Point(p.x(), p.z())).toList();
+        var a = new Alignment(Space.WORLD_XZ, s.x(s.from()), s.z(s.from()), s.x(s.to()), s.z(s.to()),
+            via.isEmpty() ? null : new BridgePath.Shape(via, 0));
+        if (!via.isEmpty()) BridgePath.construction(a, s.totalWidth());
+        return a;
     }
 }

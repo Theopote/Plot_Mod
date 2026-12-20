@@ -1,5 +1,8 @@
 package com.plot.plugin.building.golden;
 
+import net.minecraft.util.math.BlockPos;
+import java.util.HashSet;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -15,6 +18,28 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 但断言职责分离——见 {@link GoldenTestKinds}。
  */
 class BuildingSemanticAcceptanceTest {
+    @Test
+    void b06NotchEaveEndsAtInsideCornersAndCannotFlattenEitherWing() {
+        var run = GoldenBuildingHarness.run(GoldenBuildingCaseFactory.b06ConcavePolygon().footprint());
+        var expected = new HashSet<BlockPos>();
+        // The notch removes x=[4,8), z=[8,12). The outside wings retain their full 12-block span.
+        // At pitch 2, only their four central rows are far enough from both eaves for an extra layer.
+        for (int x = 0; x < 12; x++) {
+            boolean wing = x < 4 || x >= 8;
+            for (int z = 0; z < (wing ? 12 : 8); z++) {
+                expected.add(new BlockPos(x, 70, z));
+                expected.add(new BlockPos(x, 71, z));
+                if (wing && z >= 4 && z < 8) expected.add(new BlockPos(x, 72, z));
+            }
+        }
+        var actual = new HashSet<BlockPos>();
+        run.result().placementRecords.forEach((pos, record) -> {
+            if (GoldenBuildingCaseFactory.GOLDEN_ROOF.equals(record.newBlockId)) actual.add(pos);
+        });
+        assertEquals(288, expected.size());
+        assertEquals(expected, actual);
+    }
+
 
     static Stream<GoldenBuildingCaseFactory.Case> goldenCases() {
         return GoldenBuildingCaseFactory.all().stream();

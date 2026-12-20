@@ -26,9 +26,22 @@ git diff --check
 | R9 停用快照和超限保护 | 0 | bridge-r9-snapshot.log，432 通过 |
 | R10 桥梁基准 | 0 | bridge-r10-bench.log，BridgePerformanceTest XML，1 通过 |
 
-三项失败涉及 GoldenBuildingRegressionTest 的 B06 凹多边形、PowerLinePathSelectionAnalysisTest.classifiesClosedShapesAsAdoptable 和 PowerLinePathUtilsTest.acceptsOpenBezierAndRejectsClosedBezier。复现只排除了本轮桥梁工作树改动是这些失败的必要条件。仍需对应模块修复并重跑全量。
+三项失败涉及 GoldenBuildingRegressionTest 的 B06 凹多边形、PowerLinePathSelectionAnalysisTest.classifiesClosedShapesAsAdoptable 和 PowerLinePathUtilsTest.acceptsOpenBezierAndRejectsClosedBezier。复现只排除了本轮桥梁工作树改动是这些失败的必要条件。后续并行提交 a4f336ff5 更新建筑期望，c1981db5f 修正闭合曲线至少三个锚点的测试输入。本轮新增独立 B06 逐格断言。94e8876f8 修正凹口檐线向两翼的错误延伸后，两翼 Y=72 在 z=4–7、x=0–3 或 8–11 共增加 32 格，屋顶为 128×2+32=288 格。建筑与电力线定向复验通过。
 
-## 基准结果
+## 续测（通过/失败/跳过）
+
+079a64b56 加本地工作树执行 test build runServerSmoke runGameTest --continue，bridge-r10-recheck.log 退出 0，用时 6 分 14 秒。全量 XML 共 8118 项，8116 通过，0 失败，0 错误。跳过的两项位于 GoldenBuildingSnapshotGeneratorTest 和 PowerLineGoldenMetricsSnapshotTest。24 项必需 GameTest、独立服务端冒烟和打包通过。此前三项失败已关闭。本次不含交互客户端和远程 CI。
+
+- R10 修复前全量 8000/3/2，bridge-r10-final-full.log
+- R10 建筑及电力线语义 25/0/0，bridge-r10-semantics.log
+- R10 含建筑 golden 37/0/0，bridge-r10-contracts.log
+- R9 折线裁切 433/0/0，bridge-r9-polyline.log
+- R9 接缝预检 434/0/0，bridge-r9-seams.log
+- R10 基准复测 1/0/0，bridge-r10-bench-recheck.log
+
+复测 wall 微秒 p50/p95 为 slab36 2904/6291、wide200 14/35、bend500 185/3147、truss500 14/44、styles30 18918/182157、History20 35239/106154。三个大场景均在预算检查处拒绝，未执行世界写入。
+
+## 初次基准结果
 
 固定几何，无随机数。Test worker 线程。每场景先热身 5 次。单次包含 prepare、模拟 Land、正式计划、隔离 Ghost 发布与 require。clear 单列，数值为微秒 p50/p95。分配为工作线程 p95 字节，堆为每次结束后采样的 JVM 已用堆最大值，包含同进程其他对象。探测为模拟 Land.probe 调用次数，布局为成功返回的 Layout.size，写入为最终唯一目标数，三者取最大值。
 

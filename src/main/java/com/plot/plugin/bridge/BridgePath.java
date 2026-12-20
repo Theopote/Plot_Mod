@@ -155,6 +155,24 @@ public final class BridgePath {
     double length() { return length; }
     List<Frame> frames() { return samples; }
 
+    double nearestStation(int x, int z) {
+        double closest = Double.POSITIVE_INFINITY, station = 0;
+        var frames = samples;
+        for (int i = 1; i < frames.size(); i++) {
+            var a = frames.get(i - 1);
+            var b = frames.get(i);
+            double dx = b.point().x() - a.point().x(), dz = b.point().z() - a.point().z();
+            double vx = x + .5 - a.point().x(), vz = z + .5 - a.point().z();
+            double t = Math.clamp((vx * dx + vz * dz) / (dx * dx + dz * dz), 0, 1);
+            double distance = Math.hypot(vx - t * dx, vz - t * dz);
+            if (distance < closest) {
+                closest = distance;
+                station = a.station() + t * (b.station() - a.station());
+            }
+        }
+        return station;
+    }
+
     Frame at(double station) {
         if (!Double.isFinite(station) || station < 0 || station > length)
             throw new IllegalArgumentException("station");
