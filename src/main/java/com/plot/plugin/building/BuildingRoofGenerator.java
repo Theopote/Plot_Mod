@@ -37,9 +37,16 @@ public final class BuildingRoofGenerator {
             BuildingCanvasScale canvasScale,
             ICoordinateService coordinateService,
             IBlockProjectionService projectionHandler) {
-        StraightSkeleton.Result skeleton = StraightSkeleton.compute(outerPoints);
-        if (!skeleton.success()) {
-            return;
+        boolean axisAlignedRectangle = BuildingGeometryUtils.isAxisAlignedRectangle(outerPoints, TOLERANCE);
+        BuildingGeometryUtils.RectBounds bounds = axisAlignedRectangle
+            ? BuildingGeometryUtils.normalizedRectBounds(outerPoints)
+            : null;
+        StraightSkeleton.Result skeleton = null;
+        if (bounds == null) {
+            skeleton = StraightSkeleton.compute(outerPoints);
+            if (!skeleton.success()) {
+                return;
+            }
         }
 
         BuildingCanvasScale scale = Objects.requireNonNull(canvasScale, "canvasScale");
@@ -48,10 +55,6 @@ public final class BuildingRoofGenerator {
         Polygon roofPolygon = BuildingGeometryUtils.toPolygon(outerPoints);
         int pitch = Math.max(1, roofPitchRatio);
         int eaves = Math.max(0, roofEaves);
-        boolean axisAlignedRectangle = BuildingGeometryUtils.isAxisAlignedRectangle(outerPoints, TOLERANCE);
-        BuildingGeometryUtils.RectBounds bounds = axisAlignedRectangle
-            ? BuildingGeometryUtils.normalizedRectBounds(outerPoints)
-            : null;
         boolean ridgeAlongX = bounds != null && bounds.width() >= bounds.depth();
 
         for (Vec2d center : BuildingGridAlignment.collectWorldAlignedCellCenters(
@@ -105,7 +108,11 @@ public final class BuildingRoofGenerator {
         BuildingCanvasScale scale = Objects.requireNonNull(canvasScale, "canvasScale");
         Vec2d ridgeDirection = skeleton.primaryRidgeDirection();
         double canvasDistance = skeleton.gableEaveDistance(point, ridgeDirection);
-        return scale.canvasToBlocks(canvasDistance, point, ridgeDirection);
+        // 檐口到屋脊的距离沿垂直于屋脊的方向度量
+        Vec2d slopeDirection = ridgeDirection != null && ridgeDirection.lengthSquared() > 1e-12
+            ? new Vec2d(-ridgeDirection.y, ridgeDirection.x)
+            : new Vec2d(1, 0);
+        return scale.canvasToBlocks(canvasDistance, point, slopeDirection);
     }
 
     static int computeHipRise(

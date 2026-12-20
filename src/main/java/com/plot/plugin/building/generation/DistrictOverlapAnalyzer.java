@@ -1,6 +1,7 @@
 package com.plot.plugin.building.generation;
 
 import com.plot.api.geometry.Vec2d;
+import com.plot.api.world.ICoordinateService;
 import com.plot.core.geometry.GeometryUtils;
 import com.plot.core.geometry.polygon.PolygonBoolean;
 import com.plot.plugin.building.model.BuildingFootprint;
@@ -71,6 +72,16 @@ public final class DistrictOverlapAnalyzer {
      * 检测轮廓未相交但间距过近的建筑对（重叠不算问题）。
      */
     public static List<ClosePair> findTooClosePairs(Collection<BuildingFootprint> buildings, double maxGapBlocks) {
+        return findTooClosePairs(buildings, maxGapBlocks, null);
+    }
+
+    /**
+     * 检测轮廓未相交但间距过近的建筑对；提供 {@code coordinateService} 时按投影后的世界方块距离计算。
+     */
+    public static List<ClosePair> findTooClosePairs(
+            Collection<BuildingFootprint> buildings,
+            double maxGapBlocks,
+            ICoordinateService coordinateService) {
         List<BuildingFootprint> list = new ArrayList<>();
         if (buildings != null) {
             for (BuildingFootprint building : buildings) {
@@ -81,13 +92,17 @@ public final class DistrictOverlapAnalyzer {
                 }
             }
         }
+        List<List<Vec2d>> projectedPolygons = new ArrayList<>(list.size());
+        for (BuildingFootprint building : list) {
+            projectedPolygons.add(projectPoints(building.getOuterPoints(), coordinateService));
+        }
         List<ClosePair> pairs = new ArrayList<>();
         for (int i = 0; i < list.size(); i++) {
             BuildingFootprint a = list.get(i);
-            List<Vec2d> aPts = a.getOuterPoints();
+            List<Vec2d> aPts = projectedPolygons.get(i);
             for (int j = i + 1; j < list.size(); j++) {
                 BuildingFootprint b = list.get(j);
-                List<Vec2d> bPts = b.getOuterPoints();
+                List<Vec2d> bPts = projectedPolygons.get(j);
                 if (PolygonBoolean.intersects(aPts, bPts)) {
                     continue;
                 }
@@ -101,6 +116,18 @@ public final class DistrictOverlapAnalyzer {
             }
         }
         return pairs;
+    }
+
+    private static List<Vec2d> projectPoints(List<Vec2d> canvasPoints, ICoordinateService coordinateService) {
+        if (coordinateService == null) {
+            return canvasPoints;
+        }
+        List<Vec2d> worldPoints = new ArrayList<>(canvasPoints.size());
+        for (Vec2d pt : canvasPoints) {
+            Vec2d mapped = coordinateService.canvasToMinecraftWorld(pt);
+            worldPoints.add(mapped != null ? mapped : pt);
+        }
+        return worldPoints;
     }
 
     private static double minDistanceBetweenPolygons(List<Vec2d> a, List<Vec2d> b) {

@@ -7,6 +7,7 @@ import com.plot.infrastructure.event.project.ProjectLoadedEvent;
 import com.plot.infrastructure.event.project.ProjectSavedEvent;
 import com.plot.api.plugin.PluginState;
 import com.plot.plugin.building.BuildingGenerator;
+import com.plot.plugin.building.BuildingPickEscapeShortcutListener;
 import com.plot.plugin.building.model.BuildingFootprint;
 import com.plot.plugin.building.overlay.BuildingOverlayController;
 import com.plot.plugin.building.overlay.BuildingOverlayEntry;
@@ -39,6 +40,7 @@ public class BuildingPlugin extends Plugin {
     private BuildingUIManager uiManager;
 
     private final CanvasOverlayRegistry.Overlay footprintOverlay = this::renderFootprintOverlay;
+    private BuildingPickEscapeShortcutListener pickEscapeListener;
 
     private final EventListener projectLoadedListener = event -> {
         if (event instanceof ProjectLoadedEvent loaded) {
@@ -76,6 +78,14 @@ public class BuildingPlugin extends Plugin {
 
         ctx().events().subscribe(this, ProjectLoadedEvent.class, projectLoadedListener);
         ctx().events().subscribe(this, ProjectSavedEvent.class, projectSavedListener);
+        pickEscapeListener = new BuildingPickEscapeShortcutListener(
+            uiContext.pickSession(),
+            msg -> {
+                if (uiContext != null) {
+                    uiContext.setProjectStatus(msg);
+                }
+            });
+        ctx().shortcuts().addListener(pickEscapeListener);
         CanvasOverlayRegistry.register(footprintOverlay);
         loadProjectForCurrentProject();
     }
@@ -106,6 +116,10 @@ public class BuildingPlugin extends Plugin {
             ctx().events().unsubscribeOwner(this);
         } catch (Exception e) {
             LOGGER.error("取消事件订阅失败: {}", e.getMessage(), e);
+        }
+        if (pickEscapeListener != null) {
+            ctx().shortcuts().removeListener(pickEscapeListener);
+            pickEscapeListener = null;
         }
         CanvasOverlayRegistry.unregister(footprintOverlay);
     }
@@ -148,14 +162,18 @@ public class BuildingPlugin extends Plugin {
     @Override
     public void render() {
         if (uiManager != null) {
-            uiManager.render();
+            synchronized (projectLock) {
+                uiManager.render();
+            }
         }
     }
 
     @Override
     public void renderDeferredModals() {
         if (uiManager != null) {
-            uiManager.renderDeferredModals();
+            synchronized (projectLock) {
+                uiManager.renderDeferredModals();
+            }
         }
     }
 
@@ -163,19 +181,25 @@ public class BuildingPlugin extends Plugin {
         if (uiContext == null) {
             return;
         }
-        uiContext.onProjectLoaded(filePath, getProjectsDir());
+        synchronized (projectLock) {
+            uiContext.onProjectLoaded(filePath, getProjectsDir());
+        }
     }
 
     private void onProjectSaved(String filePath) {
         if (uiContext == null) {
             return;
         }
-        uiContext.onProjectSaved(filePath, getProjectsDir());
+        synchronized (projectLock) {
+            uiContext.onProjectSaved(filePath, getProjectsDir());
+        }
     }
 
     private void persistProject() {
         if (uiContext != null) {
-            uiContext.persistProject(getProjectsDir());
+            synchronized (projectLock) {
+                uiContext.persistProject(getProjectsDir());
+            }
         }
     }
 

@@ -110,7 +110,7 @@ public final class BuildingSiteAnalyzer {
         int maxG = Integer.MIN_VALUE;
 
         for (BuildingSiteColumnSample sample : samples) {
-            if (sample == null) {
+            if (sample == null || !sample.chunkLoaded()) {
                 continue;
             }
             grounds.add(sample.groundY());

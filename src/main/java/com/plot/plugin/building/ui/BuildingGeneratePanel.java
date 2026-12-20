@@ -147,7 +147,12 @@ public final class BuildingGeneratePanel {
             }
 
             ImGui.separator();
-            boolean canBuild = readiness.ready() && !ctx.host().placement().isBusy();
+            boolean previewValid = ctx.previewValidity(ctx.resolveGenerateTargets())
+                == BuildingPreviewIdentity.Validity.VALID;
+            boolean canBuild = previewValid
+                && readiness.ready()
+                && !ctx.host().placement().isBusy()
+                && !ctx.isDistrictPreviewBusy();
             if (!canBuild) {
                 ImGui.beginDisabled();
             }

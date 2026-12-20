@@ -44,8 +44,8 @@ public final class GoldenBuildingExpectations {
         List.of());
 
     public static final GoldenBuildingMetrics B06 = new GoldenBuildingMetrics(
-        716, 280, 154, 256, 0, 0, 26, 0, 0,
-        0, 11, 64, 71, 0, 11,
+        748, 280, 154, 288, 0, 0, 26, 0, 0,
+        0, 11, 64, 72, 0, 11,
         "GABLE",
         List.of());
 

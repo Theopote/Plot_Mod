@@ -1,0 +1,120 @@
+package com.plot.plugin.building;
+
+import com.plot.api.geometry.Vec2d;
+import com.plot.api.world.ICoordinateService;
+import com.plot.api.world.SnapshotCoordinateService;
+import com.plot.api.world.WorldViewBounds;
+import com.plot.core.geometry.polygon.StraightSkeleton;
+import com.plot.plugin.building.generation.BuildingCanvasScale;
+import com.plot.plugin.building.generation.DistrictOverlapAnalyzer;
+import com.plot.plugin.building.model.BuildingFootprint;
+import com.plot.plugin.building.site.BuildingSiteAnalysis;
+import com.plot.plugin.building.site.BuildingSiteAnalyzer;
+import com.plot.plugin.building.site.BuildingSiteColumnSample;
+import com.plot.plugin.building.site.SiteIssue;
+import com.plot.plugin.building.site.TerrainElevationStrategy;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.OptionalInt;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * 建筑轮廓生成器插件审计修复回归测试：
+ * 覆盖场地分析未加载区块过滤、片区间距世界坐标换算、
+ * 非矩形双坡屋顶垂直屋脊缩放方向、轮廓拾取 Esc 快捷键拦截。
+ */
+class BuildingPluginAuditRegressionTest {
+
+    @Test
+    void siteAnalyzerFiltersOutUnloadedColumns() {
+        List<BuildingSiteColumnSample> samples = List.of(
+            new BuildingSiteColumnSample(64, 64, OptionalInt.empty(), 0, 0, true),
+            new BuildingSiteColumnSample(64, 64, OptionalInt.empty(), 0, 0, true),
+            new BuildingSiteColumnSample(65, 65, OptionalInt.empty(), 0, 0, true),
+            // 未加载区块占位 -64 不应拉低 minGroundElevation 或触发 SEVERE_STEEP
+            new BuildingSiteColumnSample(-64, -64, OptionalInt.empty(), 0, 0, false)
+        );
+
+        BuildingSiteAnalysis analysis = BuildingSiteAnalyzer.analyzeSamples(
+            samples, TerrainElevationStrategy.BALANCED);
+
+        assertEquals(3, analysis.sampledColumnCount(), "未加载列不应计入有效地面统计");
+        assertEquals(64, analysis.minGroundElevation(), "未加载列的 -64 不应污染最低地面标高");
+        assertEquals(65, analysis.maxGroundElevation());
+        assertEquals(1, analysis.groundElevationRange());
+        assertFalse(analysis.issues().contains(SiteIssue.SEVERE_STEEP),
+            "未加载列不应引发误报 SEVERE_STEEP");
+    }
+
+    @Test
+    void districtOverlapTooClosePairsUsesProjectedWorldBlocks() {
+        BuildingFootprint a = new BuildingFootprint("a", List.of(
+            new Vec2d(0, 0), new Vec2d(4, 0), new Vec2d(4, 4), new Vec2d(0, 4)), false);
+        // 画布上距 a 为 2.0 单位
+        BuildingFootprint b = new BuildingFootprint("b", List.of(
+            new Vec2d(6, 0), new Vec2d(10, 0), new Vec2d(10, 4), new Vec2d(6, 4)), false);
+
+        // 1 canvas unit = 2 blocks -> 实际世界间距 4 blocks > 3.0 -> 不应判过近
+        List<DistrictOverlapAnalyzer.ClosePair> farWorld = DistrictOverlapAnalyzer.findTooClosePairs(
+            List.of(a, b), 3.0, SnapshotCoordinateService.uniformScale(2.0));
+        assertTrue(farWorld.isEmpty(), "2x 投影下画布距离 2 等于世界 4 格，不应误报 <=3 格过近");
+
+        // 1 canvas unit = 0.5 blocks -> 实际世界间距 1 block <= 1.5 -> 应判过近且 gapBlocks≈1.0
+        List<DistrictOverlapAnalyzer.ClosePair> closeWorld = DistrictOverlapAnalyzer.findTooClosePairs(
+            List.of(a, b), 1.5, SnapshotCoordinateService.uniformScale(0.5));
+        assertEquals(1, closeWorld.size());
+        assertEquals(1.0, closeWorld.getFirst().gapBlocks(), 1e-3);
+    }
+
+    @Test
+    void nonRectangleGableRoofScalesEaveDistancePerpendicularToRidge() {
+        // 非矩形（五边形，沿 X 较长，屋脊近似沿 +X，因此檐口到屋脊距离沿 Z 方向）
+        List<Vec2d> pentagon = List.of(
+            new Vec2d(0, 0),
+            new Vec2d(10, 0),
+            new Vec2d(12, 3),
+            new Vec2d(10, 6),
+            new Vec2d(0, 6));
+        StraightSkeleton.Result skeleton = StraightSkeleton.compute(pentagon);
+        assertTrue(skeleton.success());
+
+        // 各向异性投影：X 方向 1 canvas = 1 block，Z 方向 1 canvas = 3 blocks
+        ICoordinateService anisotropic = new ICoordinateService() {
+            @Override
+            public Vec2d canvasToMinecraftWorld(Vec2d canvasPos) {
+                return new Vec2d(canvasPos.x, canvasPos.y * 3.0);
+            }
+
+            @Override
+            public WorldViewBounds getMinecraftWorldViewBounds() {
+                return new WorldViewBounds(-1000, 1000, -1000, 1000);
+            }
+        };
+        BuildingCanvasScale scale = BuildingCanvasScale.capture(anisotropic, pentagon);
+
+        Vec2d probe = new Vec2d(5.0, 2.0); // 距 Z=0 檐口 2 canvas 单位 -> 世界 Z 方向应为 ~6 blocks
+        double distBlocks = BuildingRoofGenerator.computeGableEaveDistance(
+            probe, pentagon, skeleton, null, true, scale);
+        assertTrue(distBlocks > 4.5,
+            "双坡屋顶檐口距离应按垂直屋脊方向（Z 轴 3x 缩放）换算，实际=" + distBlocks);
+    }
+
+    @Test
+    void escapeShortcutListenerCancelsFootprintPickAndNotifiesStatus() {
+        BuildingFootprintPickSession session = new BuildingFootprintPickSession();
+        AtomicReference<String> status = new AtomicReference<>("");
+        BuildingPickEscapeShortcutListener listener =
+            new BuildingPickEscapeShortcutListener(session, status::set);
+
+        assertFalse(listener.onShortcutTriggered("escape"), "未激活拾取时不应消费 Esc");
+
+        session.begin();
+        assertTrue(session.isActive());
+        assertTrue(listener.onShortcutTriggered("escape"), "激活拾取时应消费 Esc");
+        assertFalse(session.isActive());
+        assertFalse(status.get().isEmpty(), "取消拾取后应通知状态栏更新");
+    }
+}

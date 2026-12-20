@@ -97,14 +97,15 @@ public final class BuildingEditPanel {
 
     private void renderMassingSection(BuildingFootprint building) {
         int[] floors = {building.getFloors()};
-        boolean floorsChanged = BuildingUiWidgets.sliderIntWithRightLabel(
+        BuildingUiWidgets.SliderResult floorsSlider = BuildingUiWidgets.sliderIntWithRightLabelResult(
             "##floors", floors, BuildingFootprint.MIN_FLOORS, BuildingFootprint.MAX_FLOORS,
             "plugin.building.label.floors",
-            BuildingUiWidgets.SliderValueFormat.INT);
-        if (ImGui.isItemActivated()) {
+            BuildingUiWidgets.SliderValueFormat.INT,
+            "hint.plot.building.floors");
+        if (floorsSlider.activated()) {
             ctx.pushProjectHistory();
         }
-        if (floorsChanged) {
+        if (floorsSlider.changed()) {
             building.setFloors(floors[0]);
             BuildingFloorPlateUi.SimpleTowerState tower = BuildingFloorPlateUi.readState(building, canvasScale(building));
             if (tower.enabled()) {
@@ -117,36 +118,35 @@ public final class BuildingEditPanel {
             building.clampWindowToFloorHeight();
             ctx.invalidatePreview();
         }
-        UIUtils.renderEngineeringTooltip("hint.plot.building.floors");
 
         int[] floorHeight = {building.getFloorHeight()};
-        boolean floorHeightChanged = BuildingUiWidgets.sliderIntWithRightLabel(
+        BuildingUiWidgets.SliderResult floorHeightSlider = BuildingUiWidgets.sliderIntWithRightLabelResult(
             "##floor_height", floorHeight, 2, 16,
             "plugin.building.label.floor_height",
-            BuildingUiWidgets.SliderValueFormat.GRID);
-        if (ImGui.isItemActivated()) {
+            BuildingUiWidgets.SliderValueFormat.GRID,
+            "hint.plot.building.floor_height");
+        if (floorHeightSlider.activated()) {
             ctx.pushProjectHistory();
         }
-        if (floorHeightChanged) {
+        if (floorHeightSlider.changed()) {
             building.setFloorHeight(floorHeight[0]);
             building.clampWindowToFloorHeight();
             ctx.invalidatePreview();
         }
-        UIUtils.renderEngineeringTooltip("hint.plot.building.floor_height");
 
         int[] wallThickness = {building.getWallThickness()};
-        boolean wallThicknessChanged = BuildingUiWidgets.sliderIntWithRightLabel(
+        BuildingUiWidgets.SliderResult wallThicknessSlider = BuildingUiWidgets.sliderIntWithRightLabelResult(
             "##wall_thickness", wallThickness, 1, 8,
             "plugin.building.label.wall_thickness",
-            BuildingUiWidgets.SliderValueFormat.GRID);
-        if (ImGui.isItemActivated()) {
+            BuildingUiWidgets.SliderValueFormat.GRID,
+            "hint.plot.building.wall_thickness");
+        if (wallThicknessSlider.activated()) {
             ctx.pushProjectHistory();
         }
-        if (wallThicknessChanged) {
+        if (wallThicknessSlider.changed()) {
             building.setWallThickness(wallThickness[0]);
             ctx.invalidatePreview();
         }
-        UIUtils.renderEngineeringTooltip("hint.plot.building.wall_thickness");
 
     }
 
@@ -154,38 +154,38 @@ public final class BuildingEditPanel {
         renderRoofTypeSelector(building);
         if (building.getRoofType().isSloped()) {
             int[] pitch = {building.getRoofPitchRatio()};
-            boolean pitchChanged = BuildingUiWidgets.sliderIntWithRightLabel(
+            BuildingUiWidgets.SliderResult pitchSlider = BuildingUiWidgets.sliderIntWithRightLabelResult(
                 "##roof_pitch", pitch, 1, 16,
                 "plugin.building.label.roof_pitch",
-                BuildingUiWidgets.SliderValueFormat.ROOF_PITCH);
-            if (ImGui.isItemActivated()) {
+                BuildingUiWidgets.SliderValueFormat.ROOF_PITCH,
+                "hint.plot.building.roof_pitch");
+            if (pitchSlider.activated()) {
                 ctx.pushProjectHistory();
             }
-            if (pitchChanged) {
+            if (pitchSlider.changed()) {
                 building.setRoofPitchRatio(pitch[0]);
             }
-            if (ImGui.isItemDeactivatedAfterEdit()) {
+            if (pitchSlider.deactivatedAfterEdit()) {
                 building.refreshSlopedRoofEligibility();
                 ctx.invalidatePreview();
             }
-            UIUtils.renderEngineeringTooltip("hint.plot.building.roof_pitch");
 
             int[] eaves = {building.getRoofEaves()};
-            boolean eavesChanged = BuildingUiWidgets.sliderIntWithRightLabel(
+            BuildingUiWidgets.SliderResult eavesSlider = BuildingUiWidgets.sliderIntWithRightLabelResult(
                 "##roof_eaves", eaves, 0, 5,
                 "plugin.building.label.roof_eaves",
-                BuildingUiWidgets.SliderValueFormat.GRID);
-            if (ImGui.isItemActivated()) {
+                BuildingUiWidgets.SliderValueFormat.GRID,
+                "hint.plot.building.roof_eaves");
+            if (eavesSlider.activated()) {
                 ctx.pushProjectHistory();
             }
-            if (eavesChanged) {
+            if (eavesSlider.changed()) {
                 building.setRoofEaves(eaves[0]);
             }
-            if (ImGui.isItemDeactivatedAfterEdit()) {
+            if (eavesSlider.deactivatedAfterEdit()) {
                 building.refreshSlopedRoofEligibility();
                 ctx.invalidatePreview();
             }
-            UIUtils.renderEngineeringTooltip("hint.plot.building.roof_eaves");
         }
     }
 
@@ -250,18 +250,18 @@ public final class BuildingEditPanel {
         if (ctx.manualElevationRef().get()) {
             int initial = building.getManualBaseElevation() != null ? building.getManualBaseElevation() : 64;
             int[] elevation = {initial};
-            boolean elevationChanged = BuildingUiWidgets.sliderIntWithRightLabel(
+            BuildingUiWidgets.SliderResult elevationSlider = BuildingUiWidgets.sliderIntWithRightLabelResult(
                 "##base_elevation", elevation, -64, 320,
                 "plugin.building.label.base_elevation",
-                BuildingUiWidgets.SliderValueFormat.ELEVATION_Y);
-            if (ImGui.isItemActivated()) {
+                BuildingUiWidgets.SliderValueFormat.ELEVATION_Y,
+                "hint.plot.building.base_elevation");
+            if (elevationSlider.activated()) {
                 ctx.pushProjectHistory();
             }
-            if (elevationChanged) {
+            if (elevationSlider.changed()) {
                 building.setManualBaseElevation(elevation[0]);
                 ctx.invalidatePreview();
             }
-            UIUtils.renderEngineeringTooltip("hint.plot.building.base_elevation");
         }
         renderEarthworkPadElevationHint(building);
     }
@@ -302,14 +302,15 @@ public final class BuildingEditPanel {
         }
 
         int[] towerStart = {state.towerStartFloor()};
-        boolean towerStartChanged = BuildingUiWidgets.sliderIntWithRightLabel(
+        BuildingUiWidgets.SliderResult towerStartSlider = BuildingUiWidgets.sliderIntWithRightLabelResult(
             "##floor_plate_tower_start",
             towerStart,
             1,
             Math.max(1, building.getFloors() - 1),
             "plugin.building.label.floor_plate_tower_start",
-            BuildingUiWidgets.SliderValueFormat.INT);
-        if (ImGui.isItemActivated()) {
+            BuildingUiWidgets.SliderValueFormat.INT,
+            null);
+        if (towerStartSlider.activated()) {
             ctx.pushProjectHistory();
         }
 
@@ -317,18 +318,19 @@ public final class BuildingEditPanel {
         int insetBlocks = (int) Math.round(
             BuildingFloorPlateUi.clampInsetBlocks(canvasScale, building.getOuterPoints(), state.insetDistance()));
         int[] inset = {Math.max(1, Math.min(insetBlocks, maxInset))};
-        boolean insetChanged = BuildingUiWidgets.sliderIntWithRightLabel(
+        BuildingUiWidgets.SliderResult insetSlider = BuildingUiWidgets.sliderIntWithRightLabelResult(
             "##floor_plate_inset",
             inset,
             1,
             maxInset,
             "plugin.building.label.floor_plate_inset",
-            BuildingUiWidgets.SliderValueFormat.GRID);
-        if (ImGui.isItemActivated()) {
+            BuildingUiWidgets.SliderValueFormat.GRID,
+            null);
+        if (insetSlider.activated()) {
             ctx.pushProjectHistory();
         }
 
-        if (towerStartChanged || insetChanged) {
+        if (towerStartSlider.changed() || insetSlider.changed()) {
             BuildingFloorPlateUi.applySimpleTower(building, towerStart[0], inset[0], canvasScale);
             ctx.invalidatePreview();
         }
@@ -351,73 +353,73 @@ public final class BuildingEditPanel {
         }
 
         int[] windowWidth = {building.getWindowWidth()};
-        boolean windowWidthChanged = BuildingUiWidgets.sliderIntWithRightLabel(
+        BuildingUiWidgets.SliderResult windowWidthSlider = BuildingUiWidgets.sliderIntWithRightLabelResult(
             "##window_width", windowWidth, 1, BuildingFootprint.MAX_WINDOW_WIDTH,
             "plugin.building.label.window_width",
-            BuildingUiWidgets.SliderValueFormat.GRID);
-        if (ImGui.isItemActivated()) {
+            BuildingUiWidgets.SliderValueFormat.GRID,
+            "hint.plot.building.window_width");
+        if (windowWidthSlider.activated()) {
             ctx.pushProjectHistory();
         }
-        if (windowWidthChanged) {
+        if (windowWidthSlider.changed()) {
             building.setWindowWidth(windowWidth[0]);
             ctx.invalidatePreview();
         }
-        UIUtils.renderEngineeringTooltip("hint.plot.building.window_width");
         int[] windowPier = {building.getWindowPierWidth()};
-        boolean windowPierChanged = BuildingUiWidgets.sliderIntWithRightLabel(
+        BuildingUiWidgets.SliderResult windowPierSlider = BuildingUiWidgets.sliderIntWithRightLabelResult(
             "##window_pier", windowPier, 0, 32,
             "plugin.building.label.window_pier_width",
-            BuildingUiWidgets.SliderValueFormat.GRID);
-        if (ImGui.isItemActivated()) {
+            BuildingUiWidgets.SliderValueFormat.GRID,
+            "hint.plot.building.window_pier_width");
+        if (windowPierSlider.activated()) {
             ctx.pushProjectHistory();
         }
-        if (windowPierChanged) {
+        if (windowPierSlider.changed()) {
             building.setWindowPierWidth(windowPier[0]);
             ctx.invalidatePreview();
         }
-        UIUtils.renderEngineeringTooltip("hint.plot.building.window_pier_width");
         int[] windowHeight = {building.getWindowHeight()};
-        boolean windowHeightChanged = BuildingUiWidgets.sliderIntWithRightLabel(
+        BuildingUiWidgets.SliderResult windowHeightSlider = BuildingUiWidgets.sliderIntWithRightLabelResult(
             "##window_height", windowHeight, 1, floorHeight,
             "plugin.building.label.window_height",
-            BuildingUiWidgets.SliderValueFormat.GRID);
-        if (ImGui.isItemActivated()) {
+            BuildingUiWidgets.SliderValueFormat.GRID,
+            "hint.plot.building.window_height");
+        if (windowHeightSlider.activated()) {
             ctx.pushProjectHistory();
         }
-        if (windowHeightChanged) {
+        if (windowHeightSlider.changed()) {
             building.setWindowHeight(windowHeight[0]);
             building.clampWindowToFloorHeight();
             ctx.invalidatePreview();
         }
-        UIUtils.renderEngineeringTooltip("hint.plot.building.window_height");
         int[] windowSill = {building.getWindowSillHeight()};
-        boolean windowSillChanged = BuildingUiWidgets.sliderIntWithRightLabel(
+        BuildingUiWidgets.SliderResult windowSillSlider = BuildingUiWidgets.sliderIntWithRightLabelResult(
             "##window_sill", windowSill, 0, floorHeight,
             "plugin.building.label.window_sill",
-            BuildingUiWidgets.SliderValueFormat.GRID);
-        if (ImGui.isItemActivated()) {
+            BuildingUiWidgets.SliderValueFormat.GRID,
+            "hint.plot.building.window_sill");
+        if (windowSillSlider.activated()) {
             ctx.pushProjectHistory();
         }
-        if (windowSillChanged) {
+        if (windowSillSlider.changed()) {
             building.setWindowSillHeight(windowSill[0]);
             building.clampWindowToFloorHeight();
             ctx.invalidatePreview();
         }
-        UIUtils.renderEngineeringTooltip("hint.plot.building.window_sill");
 
         int[] balconyDepth = {building.getWindowBalconyDepth()};
-        boolean balconyDepthChanged = BuildingUiWidgets.sliderIntWithRightLabel(
+        BuildingUiWidgets.SliderResult balconyDepthSlider = BuildingUiWidgets.sliderIntWithRightLabelResult(
             "##window_balcony_depth", balconyDepth, 0, 5,
             "plugin.building.label.window_balcony_depth",
-            BuildingUiWidgets.SliderValueFormat.GRID);
-        if (ImGui.isItemActivated()) {
+            BuildingUiWidgets.SliderValueFormat.GRID,
+            "hint.plot.building.window_balcony_depth");
+        if (balconyDepthSlider.activated()) {
             ctx.pushProjectHistory();
         }
-        if (balconyDepthChanged) {
+        if (balconyDepthSlider.changed()) {
             building.setWindowBalconyDepth(balconyDepth[0]);
             ctx.invalidatePreview();
         }
-        UIUtils.renderEngineeringTooltip("hint.plot.building.window_balcony_depth");
     }
 
     static void renderEarthworkPadElevationHint(BuildingFootprint building) {

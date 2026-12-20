@@ -66,7 +66,12 @@ public final class DistrictPreviewJob {
     }
 
     public void tick() {
-        if (!running || cancelled || buildings.isEmpty()) {
+        if (!running || cancelled) {
+            return;
+        }
+        if (buildings.isEmpty()) {
+            running = false;
+            actions.completeDistrictPreviewJob(this, district, autoProjectGhosts, buildConfirmOnComplete);
             return;
         }
 
@@ -85,19 +90,19 @@ public final class DistrictPreviewJob {
 
         int stagesRun = 0;
         while (stagesRun < STAGES_PER_TICK && phase == Phase.GENERATING) {
-            if (activeContext == null) {
-                if (buildingIndex >= buildings.size()) {
-                    DistrictMassingGenerator.finalizeResult(district);
-                    phase = Phase.FINALIZING;
-                    break;
-                }
-                if (!beginBuilding(generator, world, buildings.get(buildingIndex))) {
-                    buildingIndex++;
-                    continue;
-                }
-            }
-
             try {
+                if (activeContext == null) {
+                    if (buildingIndex >= buildings.size()) {
+                        DistrictMassingGenerator.finalizeResult(district);
+                        phase = Phase.FINALIZING;
+                        break;
+                    }
+                    if (!beginBuilding(generator, world, buildings.get(buildingIndex))) {
+                        buildingIndex++;
+                        continue;
+                    }
+                }
+
                 activePipeline.runStage(activeContext, stageIndex);
                 stageIndex++;
                 stagesRun++;

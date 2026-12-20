@@ -160,8 +160,11 @@ public final class BuildingGenerationIssues {
                 skipped.errorDetail() != null ? skipped.errorDetail() : ""));
         }
         List<BuildingFootprint> previewed = previewedBuildings(project, district);
+        com.plot.api.world.ICoordinateService coords = (projection != null && projection.isValid())
+            ? new com.plot.api.world.SnapshotCoordinateService(projection)
+            : null;
         for (DistrictOverlapAnalyzer.ClosePair pair : DistrictOverlapAnalyzer.findTooClosePairs(
-                previewed, MAX_TOO_CLOSE_GAP_BLOCKS)) {
+                previewed, MAX_TOO_CLOSE_GAP_BLOCKS, coords)) {
             issues.add(new Issue(
                 Kind.TOO_CLOSE,
                 Severity.WARNING,

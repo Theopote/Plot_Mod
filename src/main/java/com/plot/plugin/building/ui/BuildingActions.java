@@ -54,6 +54,8 @@ public final class BuildingActions {
     private final PluginContext host;
     private final BuildingPluginState state;
     private final Object projectLock;
+    private final java.util.concurrent.atomic.AtomicBoolean buildInFlight =
+        new java.util.concurrent.atomic.AtomicBoolean(false);
     private BuildingGenerator buildingGenerator;
     private List<Map.Entry<BlockPos, String>> pendingGhostUpload;
     private int pendingGhostUploadIndex;
@@ -517,7 +519,11 @@ public final class BuildingActions {
             return;
         }
 
-        if (host.placement().isBusy() || !host.commands().editsAllowed() || host.commands().isInTransaction()) {
+        if (host.placement().isBusy() || !host.commands().editsAllowed() || host.commands().isInTransaction() || buildInFlight.get()) {
+            state.setProjectStatus(PlotI18n.tr("plugin.building.build_in_progress_wait"));
+            return;
+        }
+        if (!buildInFlight.compareAndSet(false, true)) {
             state.setProjectStatus(PlotI18n.tr("plugin.building.build_in_progress_wait"));
             return;
         }
@@ -532,23 +538,28 @@ public final class BuildingActions {
         } else {
             state.setProjectStatus(PlotI18n.tr("plugin.building.build_in_progress", records.size()));
         }
-        host.commands().schedulePlacement(command, command::executeScheduled, recordPlacement -> {
-            BuildingGenerateCommand.ExecutionResult result = command.getLastExecutionResult();
-            if (districtSnapshot != null && districtSnapshot.buildingsAttempted() > 1) {
-                state.setLastDistrictBuildReport(DistrictBuildReport.from(districtSnapshot, result));
-            }
-            if (result != null && result.cancelled()) {
-                if (result.success() > 0) {
-                    recordPlacement.run();
+        try {
+            host.commands().schedulePlacement(command, command::executeScheduled, recordPlacement -> {
+                try {
+                    BuildingGenerateCommand.ExecutionResult result = command.getLastExecutionResult();
+                    if (districtSnapshot != null && districtSnapshot.buildingsAttempted() > 1) {
+                        state.setLastDistrictBuildReport(DistrictBuildReport.from(districtSnapshot, result));
+                    }
+                    // 仅当实际写入过方块时才入 Undo 栈并通知世界地形变化，避免全失败空命令污染撤销历史
+                    if (result != null && result.success() > 0) {
+                        recordPlacement.run();
+                        com.plot.plugin.road.terrain.RoadCorridorTerrainPrefetch.notifyWorldTerrainChanged();
+                    }
+                    applyBuildResultStatus(result, districtSnapshot);
+                    clearPreview();
+                } finally {
+                    buildInFlight.set(false);
                 }
-                applyBuildResultStatus(result, districtSnapshot);
-                clearPreview();
-                return;
-            }
-            recordPlacement.run();
-            applyBuildResultStatus(result, districtSnapshot);
-            clearPreview();
-        });
+            });
+        } catch (Throwable t) {
+            buildInFlight.set(false);
+            throw t;
+        }
     }
 
     public void applyBuildResultStatus(

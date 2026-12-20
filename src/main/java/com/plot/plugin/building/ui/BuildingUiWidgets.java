@@ -193,6 +193,10 @@ public final class BuildingUiWidgets {
         return text.replace("%", "%%");
     }
 
+    /** 右侧标签整数滑条交互结果：在滑条本体上采样激活/结束编辑状态，避免被右侧静态文本覆盖 LastItem。 */
+    public record SliderResult(boolean changed, boolean activated, boolean deactivatedAfterEdit) {
+    }
+
     /**
      * 整数滑条：数值与单位显示在滑条上，参数名称在滑条右侧。
      */
@@ -203,13 +207,34 @@ public final class BuildingUiWidgets {
             int max,
             String labelKey,
             SliderValueFormat valueFormat) {
+        return sliderIntWithRightLabelResult(id, value, min, max, labelKey, valueFormat, null).changed();
+    }
+
+    /**
+     * 整数滑条（完整交互态）：滑条与右侧标签任一悬停均显示工程提示，
+     * 并返回滑条本体的 {@code changed / activated / deactivatedAfterEdit}。
+     */
+    public static SliderResult sliderIntWithRightLabelResult(
+            String id,
+            int[] value,
+            int min,
+            int max,
+            String labelKey,
+            SliderValueFormat valueFormat,
+            String tooltipKey) {
         String label = PlotI18n.tr(labelKey);
         ensureFormColumns();
         setNextFormInputWidth();
         boolean changed = ImGui.sliderInt(id, value, min, max, sliderValueFormat(valueFormat));
+        boolean activated = ImGui.isItemActivated();
+        boolean deactivatedAfterEdit = ImGui.isItemDeactivatedAfterEdit();
+        boolean sliderHovered = ImGui.isItemHovered();
         ImGui.sameLine(formRightLabelStartX());
         ImGui.alignTextToFramePadding();
         ImGui.text(label);
-        return changed;
+        if (tooltipKey != null && !tooltipKey.isBlank() && (sliderHovered || ImGui.isItemHovered())) {
+            com.plot.ui.component.UIUtils.setTooltip(PlotI18n.tr(tooltipKey));
+        }
+        return new SliderResult(changed, activated, deactivatedAfterEdit);
     }
 }
