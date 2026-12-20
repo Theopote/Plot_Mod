@@ -291,8 +291,11 @@ public final class BuildingOrbitPreviewRenderer {
             return;
         }
         List<Part> culled = buildCulledParts(blocks);
+        if (culled.isEmpty()) {
+            return;
+        }
         parts.addAll(culled);
-        cachedBounds = computeBounds(blocks.keySet());
+        cachedBounds = computeBoundsFromParts(culled);
     }
 
     /** 在平坦合成地形上将建筑轻量化体素化，大轮廓等比缩放以保证毫秒级响应。 */
@@ -446,27 +449,27 @@ public final class BuildingOrbitPreviewRenderer {
         return new Part(x, y, z, x + 1f, y + 1f, z + 1f, color);
     }
 
-    private static PreviewBounds computeBounds(Set<BlockPos> keys) {
-        int minX = Integer.MAX_VALUE, maxX = Integer.MIN_VALUE;
-        int minY = Integer.MAX_VALUE, maxY = Integer.MIN_VALUE;
-        int minZ = Integer.MAX_VALUE, maxZ = Integer.MIN_VALUE;
-        for (BlockPos p : keys) {
-            minX = Math.min(minX, p.getX());
-            maxX = Math.max(maxX, p.getX());
-            minY = Math.min(minY, p.getY());
-            maxY = Math.max(maxY, p.getY());
-            minZ = Math.min(minZ, p.getZ());
-            maxZ = Math.max(maxZ, p.getZ());
+    static PreviewBounds computeBoundsFromParts(List<Part> parts) {
+        float minX = Float.POSITIVE_INFINITY, maxX = Float.NEGATIVE_INFINITY;
+        float minY = Float.POSITIVE_INFINITY, maxY = Float.NEGATIVE_INFINITY;
+        float minZ = Float.POSITIVE_INFINITY, maxZ = Float.NEGATIVE_INFINITY;
+        for (Part p : parts) {
+            minX = Math.min(minX, p.x0);
+            maxX = Math.max(maxX, p.x1);
+            minY = Math.min(minY, p.y0);
+            maxY = Math.max(maxY, p.y1);
+            minZ = Math.min(minZ, p.z0);
+            maxZ = Math.max(maxZ, p.z1);
         }
         return new PreviewBounds(minX, maxX, minY, maxY, minZ, maxZ);
     }
 
     private static void drawGroundGrid(ImDrawList draw, OrbitView view, PreviewBounds b) {
         float y = b.minY;
-        int halfSpan = Math.max(6, Math.max(b.maxX - b.minX, b.maxZ - b.minZ) / 2 + 3);
+        int halfSpan = Math.max(6, (int) Math.ceil(Math.max(b.maxX - b.minX, b.maxZ - b.minZ) * 0.5f) + 3);
         int step = halfSpan > 12 ? 4 : 2;
-        float cx = (b.minX + b.maxX + 1) * 0.5f;
-        float cz = (b.minZ + b.maxZ + 1) * 0.5f;
+        float cx = (b.minX + b.maxX) * 0.5f;
+        float cz = (b.minZ + b.maxZ) * 0.5f;
         int minG = -((halfSpan / step) * step);
         int maxG = -minG;
         for (int g = minG; g <= maxG; g += step) {
@@ -509,9 +512,9 @@ public final class BuildingOrbitPreviewRenderer {
     }
 
     private static float[][] boundsCorners(PreviewBounds b) {
-        float x0 = b.minX - 0.5f, x1 = b.maxX + 1.5f;
-        float y0 = b.minY, y1 = b.maxY + 1.2f;
-        float z0 = b.minZ - 0.5f, z1 = b.maxZ + 1.5f;
+        float x0 = b.minX - 0.3f, x1 = b.maxX + 0.3f;
+        float y0 = b.minY, y1 = b.maxY + 0.2f;
+        float z0 = b.minZ - 0.3f, z1 = b.maxZ + 0.3f;
         return new float[][] {
             {x0, y0, z0}, {x1, y0, z0}, {x0, y1, z0}, {x1, y1, z0},
             {x0, y0, z1}, {x1, y0, z1}, {x0, y1, z1}, {x1, y1, z1}
@@ -565,7 +568,7 @@ public final class BuildingOrbitPreviewRenderer {
     public record Part(float x0, float y0, float z0, float x1, float y1, float z1, int color) {
     }
 
-    private record PreviewBounds(int minX, int maxX, int minY, int maxY, int minZ, int maxZ) {
+    public record PreviewBounds(float minX, float maxX, float minY, float maxY, float minZ, float maxZ) {
     }
 
     private record OrbitView(

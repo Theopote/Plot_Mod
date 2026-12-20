@@ -216,4 +216,32 @@ class BuildingPluginAuditRegressionTest {
         assertTrue(res.placementRecords.containsKey(new net.minecraft.util.math.BlockPos(1, 5, 1)),
             "外侧临空边应放置栏杆");
     }
+
+    @Test
+    void orbitPreviewBoundsExcludeClearedAirAboveBuilding() {
+        var b = com.plot.plugin.building.preset.BuildingPresetCatalog.find(
+            com.plot.plugin.building.preset.BuildingPresetCatalog.APARTMENT_ID).createPreviewFootprint();
+        var blocks = com.plot.plugin.building.ui.BuildingOrbitPreviewRenderer.voxelizeForPreview(b);
+        var parts = com.plot.plugin.building.ui.BuildingOrbitPreviewRenderer.buildCulledParts(blocks);
+        assertFalse(parts.isEmpty());
+
+        int maxSolidY = blocks.entrySet().stream()
+            .filter(e -> !"minecraft:air".equals(e.getValue().newBlockId))
+            .mapToInt(e -> e.getKey().getY())
+            .max().orElseThrow();
+        int minSolidY = blocks.entrySet().stream()
+            .filter(e -> !"minecraft:air".equals(e.getValue().newBlockId))
+            .mapToInt(e -> e.getKey().getY())
+            .min().orElseThrow();
+
+        // 计算可见体素包围盒，不应受上方场地清理空气方块（minecraft:air）拉高
+        float partMinY = Float.POSITIVE_INFINITY;
+        float partMaxY = Float.NEGATIVE_INFINITY;
+        for (var p : parts) {
+            partMinY = Math.min(partMinY, p.y0());
+            partMaxY = Math.max(partMaxY, p.y1());
+        }
+        assertEquals(minSolidY, partMinY, 1.0f);
+        assertEquals(maxSolidY + 1f, partMaxY, 1.0f);
+    }
 }
