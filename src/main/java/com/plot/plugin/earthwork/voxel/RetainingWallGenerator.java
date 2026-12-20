@@ -110,17 +110,19 @@ public final class RetainingWallGenerator {
                 long columnKey = columnKey(column.getX(), column.getZ());
                 int bottom = fallbackBottom;
                 int top = fallbackTop;
-                if (grid != null && shouldDeriveElevationFromGrid(edge)) {
+                if (grid != null) {
                     DesignTerrainCell cell = ZoneBoundaryRetainingEdgeAdapter.findBoundaryCell(
                         grid, coordinates.canvasToMinecraftWorld(canvasPoint));
                     if (cell == null || !cell.participatesInEarthwork()) {
                         continue;
                     }
-                    if (cell.existingGroundY() == cell.targetY()) {
-                        continue;
+                    if (shouldDeriveElevationFromGrid(edge)) {
+                        if (cell.existingGroundY() == cell.targetY()) {
+                            continue;
+                        }
+                        bottom = Math.min(cell.existingGroundY(), cell.targetY());
+                        top = Math.max(cell.existingGroundY(), cell.targetY());
                     }
-                    bottom = Math.min(cell.existingGroundY(), cell.targetY());
-                    top = Math.max(cell.existingGroundY(), cell.targetY());
                 }
                 if (top < bottom) {
                     continue;
