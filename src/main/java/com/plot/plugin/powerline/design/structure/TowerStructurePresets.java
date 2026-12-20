@@ -15,7 +15,7 @@ public final class TowerStructurePresets {
 
     private static final MaterialMix LATTICE_LEG = MaterialMix.single("minecraft:iron_block");
     private static final MaterialMix LATTICE_BRACE = MaterialMix.single("minecraft:iron_bars");
-    private static final MaterialMix ARM_MATERIAL = MaterialMix.single("minecraft:iron_bars");
+    private static final MaterialMix ARM_MATERIAL = MaterialMix.single("minecraft:smooth_stone_slab");
 
     /** 参考底宽（用于族预设缩放；含稳定感加宽）。 */
     public static final double CLASSIC_BASE_HALF_WIDTH = 7.3;

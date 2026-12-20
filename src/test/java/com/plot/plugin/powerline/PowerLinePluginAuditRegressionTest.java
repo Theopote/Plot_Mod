@@ -181,4 +181,40 @@ class PowerLinePluginAuditRegressionTest {
             assertTrue(design.hasEnabledAttachments(), "新预设应具备启用导线挂点: " + preset.getId());
         }
     }
+
+    @Test
+    void adaptive45DegreeBracingAndAppearanceQuickPanelWorkCorrectly() {
+        // 宽塔底 (宽14, 高12) 按 45° 黄金角 (aspectRatio=1.0) 应保持 1 段（而不是被 6 格硬切成 2 段）
+        var wideLower = new com.plot.plugin.powerline.design.structure.TowerStation("s0", 0.0, 7.0, 5.0);
+        var wideUpper = new com.plot.plugin.powerline.design.structure.TowerStation("s1", 12.0, 6.0, 4.5);
+        var panels45 = com.plot.plugin.powerline.design.structure.TowerStationDensifier.densifyForBracing(
+            wideLower, wideUpper, 1.0);
+        assertEquals(2, panels45.size(), "宽塔底 45° 黄金角应为疏朗单段（2 个端点）");
+
+        var panelsDense = com.plot.plugin.powerline.design.structure.TowerStationDensifier.densifyForBracing(
+            wideLower, wideUpper, 0.5);
+        assertTrue(panelsDense.size() > panels45.size(), "致密模式应切分出更多斜撑节段");
+
+        // 默认铁塔横担材质已与 iron_bars 导线分离
+        var classic = com.plot.plugin.powerline.design.structure.TowerStructurePresets.classicDoubleArmTower();
+        assertFalse(classic.getArms().isEmpty());
+        assertEquals("minecraft:smooth_stone_slab", classic.getArms().get(0).getMaterial().getPrimaryMaterial());
+
+        // 外观快捷面板：配色、斜撑形态、横担造型与角度均可一键修改
+        var palette = com.plot.plugin.powerline.ui.tower.TowerAppearanceQuickPanel.PALETTES.get(2); // 深工业深板岩
+        com.plot.plugin.powerline.ui.tower.TowerAppearanceQuickPanel.applyPalette(classic, palette);
+        assertEquals("minecraft:deepslate_bricks", classic.getPrimaryMaterial().getPrimaryMaterial());
+        assertEquals("minecraft:polished_deepslate_slab", classic.getArms().get(0).getMaterial().getPrimaryMaterial());
+
+        com.plot.plugin.powerline.ui.tower.TowerAppearanceQuickPanel.applyBracingPattern(
+            classic, com.plot.plugin.powerline.design.structure.BracingPattern.V);
+        assertTrue(classic.getBays().stream()
+            .allMatch(b -> b.getFrontBackBracing() == com.plot.plugin.powerline.design.structure.BracingPattern.V));
+
+        com.plot.plugin.powerline.ui.tower.TowerAppearanceQuickPanel.applyArmShape(
+            classic, com.plot.plugin.powerline.design.structure.TowerArmShape.FLAT);
+        assertTrue(classic.getArms().stream()
+            .allMatch(a -> a.getShape() == com.plot.plugin.powerline.design.structure.TowerArmShape.FLAT
+                && a.getBracing() == com.plot.plugin.powerline.design.structure.BracingPattern.NONE));
+    }
 }

@@ -57,6 +57,8 @@ public final class BlockPreviewColors {
         KNOWN.put("minecraft:stripped_oak_log", 0xFFB5925B);
         KNOWN.put("minecraft:spruce_planks", 0xFF6B4E31);
         KNOWN.put("minecraft:cobblestone", 0xFF7D7D7D);
+        KNOWN.put("minecraft:polished_deepslate_slab", 0xFF42474D);
+        KNOWN.put("minecraft:cut_copper_slab", 0xFFE08A5A);
     }
 
     private BlockPreviewColors() {

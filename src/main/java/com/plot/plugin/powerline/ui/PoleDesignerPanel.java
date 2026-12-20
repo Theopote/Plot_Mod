@@ -5,6 +5,7 @@ import com.plot.ui.component.UIUtils;
 import com.plot.core.material.MaterialMix;
 import com.plot.plugin.powerline.design.TowerArmAttachmentBinding;
 import com.plot.plugin.powerline.ui.tower.TowerAdvancedParametersPanel;
+import com.plot.plugin.powerline.ui.tower.TowerAppearanceQuickPanel;
 import com.plot.plugin.powerline.ui.tower.TowerBasicParametersPanel;
 import com.plot.plugin.powerline.ui.tower.TowerDesignerContext;
 import com.plot.plugin.powerline.ui.tower.TowerDesignerSession;
@@ -54,7 +55,10 @@ public final class PoleDesignerPanel {
     private String activeFamilyId = "";
     private String activeFamilyBaseDesignId = "";
     private final TowerBasicParametersPanel towerBasicPanel = new TowerBasicParametersPanel();
+    private final TowerAppearanceQuickPanel towerAppearancePanel = new TowerAppearanceQuickPanel();
     private final TowerAdvancedParametersPanel towerAdvancedPanel = new TowerAdvancedParametersPanel();
+    private final PowerLineOrbitPreviewRenderer designerOrbitPreview = new PowerLineOrbitPreviewRenderer();
+    private boolean use3dPreview = true;
     private final TowerManualStructurePanel towerManualPanel = new TowerManualStructurePanel();
     private final TowerParameterStatusPanel towerStatusPanel = new TowerParameterStatusPanel();
     private final PoleDesignerLayoutPanel layoutPanel = new PoleDesignerLayoutPanel();
@@ -200,11 +204,7 @@ public final class PoleDesignerPanel {
                     layoutPanel.render(
                         ctx.state(),
                         bodyHeight,
-                        () -> PoleDesignPreviewRenderer.renderVerticalStack(
-                            draft,
-                            ImGui.getContentRegionAvail().x,
-                            ImGui.getContentRegionAvail().y,
-                            towerSession.previewShowsLastValidStructure()),
+                        this::renderDesignerPreviewPane,
                         () -> {
                             TowerDesignerContext towerContext = new TowerDesignerContext(
                                 draft,
@@ -450,6 +450,42 @@ public final class PoleDesignerPanel {
         towerSession.afterDraftRestored(draft);
     }
 
+    private void renderDesignerPreviewPane() {
+        boolean mode3d = use3dPreview;
+        if (mode3d) {
+            ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, PluginUiColors.ACCENT_BLUE);
+        }
+        if (ImGui.smallButton(PlotI18n.tr("plugin.powerline.design.preview_mode_3d") + "##preview_mode_3d")) {
+            use3dPreview = true;
+        }
+        if (mode3d) {
+            ImGui.popStyleColor();
+        }
+        ImGui.sameLine(0f, 4f);
+        if (!mode3d) {
+            ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, PluginUiColors.ACCENT_BLUE);
+        }
+        if (ImGui.smallButton(PlotI18n.tr("plugin.powerline.design.preview_mode_2d") + "##preview_mode_2d")) {
+            use3dPreview = false;
+        }
+        if (!mode3d) {
+            ImGui.popStyleColor();
+        }
+
+        if (use3dPreview) {
+            designerOrbitPreview.renderToolbar();
+            float availH = Math.max(180f, ImGui.getContentRegionAvail().y);
+            String liveKey = "draft:" + draft.getId() + ":" + draft.toJson().hashCode();
+            designerOrbitPreview.render(draft, liveKey, availH);
+        } else {
+            PoleDesignPreviewRenderer.renderVerticalStack(
+                draft,
+                ImGui.getContentRegionAvail().x,
+                ImGui.getContentRegionAvail().y,
+                towerSession.previewShowsLastValidStructure());
+        }
+    }
+
     private void renderStructureSection(TowerDesignerContext towerContext) {
         if (editScope == PoleDesignerEditScope.LINE_INSTANCE) {
             PowerLineUiWidgets.textColored(
@@ -466,6 +502,7 @@ public final class PoleDesignerPanel {
         }
 
         towerBasicPanel.render(towerContext);
+        towerAppearancePanel.render(towerContext);
         towerAdvancedPanel.render(towerContext);
 
         if (draft.isLayerMode()) {

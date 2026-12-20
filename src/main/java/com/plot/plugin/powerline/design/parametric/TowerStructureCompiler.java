@@ -40,6 +40,11 @@ public final class TowerStructureCompiler {
         structure.setBraceMaterial(profile.braceMaterial());
         structure.setLegProfile(new TowerMemberProfile(1));
         structure.setBraceProfile(new TowerMemberProfile(1));
+        structure.setBracingAspectRatio(switch (resolved.density()) {
+            case LOW -> 1.35;
+            case MEDIUM -> 1.0;
+            case HIGH -> 0.65;
+        });
 
         List<ResolvedTowerStation> sortedStations = resolved.stations().stream()
             .sorted(Comparator.comparingDouble(ResolvedTowerStation::height))

@@ -31,6 +31,8 @@ public class TowerStructureDesign {
     private TowerMemberProfile legProfile = new TowerMemberProfile(1);
     private TowerMemberProfile braceProfile = new TowerMemberProfile(1);
     private TowerSilhouette silhouette;
+    /** 面内斜撑节高与面宽之比：1.0 ≈ 45° 黄金角，>1 更疏朗，<1 更致密。 */
+    private double bracingAspectRatio = 1.0;
 
     public List<TowerStation> getStations() {
         return stations;
@@ -260,6 +262,16 @@ public class TowerStructureDesign {
             .orElse(0.0);
     }
 
+    public double getBracingAspectRatio() {
+        return bracingAspectRatio > 0.1 ? bracingAspectRatio : 1.0;
+    }
+
+    public void setBracingAspectRatio(double bracingAspectRatio) {
+        if (Double.isFinite(bracingAspectRatio) && bracingAspectRatio > 0.1) {
+            this.bracingAspectRatio = Math.clamp(bracingAspectRatio, 0.35, 2.5);
+        }
+    }
+
     public TowerStructureDesign copy() {
         TowerStructureDesign copy = new TowerStructureDesign();
         copy.setStations(stations);
@@ -271,6 +283,7 @@ public class TowerStructureDesign {
         copy.setLegProfile(legProfile);
         copy.setBraceProfile(braceProfile);
         copy.setSilhouette(silhouette);
+        copy.setBracingAspectRatio(bracingAspectRatio);
         return copy;
     }
 
@@ -337,6 +350,7 @@ public class TowerStructureDesign {
         int legThickness = 1;
         int braceThickness = 1;
         String silhouette;
+        double bracingAspectRatio = 1.0;
 
         static StructureData from(TowerStructureDesign design) {
             StructureData data = new StructureData();
@@ -391,6 +405,7 @@ public class TowerStructureDesign {
             if (design.silhouette != null) {
                 data.silhouette = design.silhouette.name();
             }
+            data.bracingAspectRatio = design.getBracingAspectRatio();
             return data;
         }
 
@@ -488,6 +503,9 @@ public class TowerStructureDesign {
                 } catch (IllegalArgumentException ignored) {
                     // legacy designs without silhouette
                 }
+            }
+            if (bracingAspectRatio > 0.1) {
+                design.setBracingAspectRatio(bracingAspectRatio);
             }
             return design;
         }

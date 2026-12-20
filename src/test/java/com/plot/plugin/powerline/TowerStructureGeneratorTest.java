@@ -135,6 +135,7 @@ class TowerStructureGeneratorTest {
         }
         structure.setPrimaryMaterial(MaterialMix.single("minecraft:iron_block"));
         structure.setBraceMaterial(MaterialMix.single("minecraft:gold_block"));
+        structure.setBracingAspectRatio(0.5);
 
         PowerLineGenerationResult result = generateStructure(structure);
         assertEquals(0, blocksWithMaterial(result, "minecraft:gold_block").size());
@@ -160,6 +161,7 @@ class TowerStructureGeneratorTest {
         }
         structure.setPrimaryMaterial(MaterialMix.single("minecraft:iron_block"));
         structure.setBraceMaterial(MaterialMix.single("minecraft:gold_block"));
+        structure.setBracingAspectRatio(0.5);
 
         PowerLineGenerationResult result = generateStructure(structure);
         boolean goldAtFrontCorners = false;
@@ -397,6 +399,7 @@ class TowerStructureGeneratorTest {
         TowerStructureDesign structure = twoStationTower();
         structure.setPrimaryMaterial(MaterialMix.single("minecraft:iron_block"));
         structure.setBraceMaterial(MaterialMix.single("minecraft:gold_block"));
+        structure.setBracingAspectRatio(0.5);
         structure.findOrCreateBay("s0", "s1").setFrontBackBracing(BracingPattern.X);
         structure.findOrCreateBay("s0", "s1").setSideBracing(BracingPattern.NONE);
         structure.findOrCreateBay("s0", "s1").setHorizontalRing(false);
@@ -424,6 +427,7 @@ class TowerStructureGeneratorTest {
         TowerStructureDesign structure = twoStationTower();
         structure.setPrimaryMaterial(MaterialMix.single("minecraft:iron_block"));
         structure.setBraceMaterial(MaterialMix.single("minecraft:gold_block"));
+        structure.setBracingAspectRatio(0.5);
         structure.findOrCreateBay("s0", "s1").setFrontBackBracing(BracingPattern.NONE);
         structure.findOrCreateBay("s0", "s1").setSideBracing(BracingPattern.X);
         structure.findOrCreateBay("s0", "s1").setHorizontalRing(false);

@@ -124,7 +124,7 @@ public final class TowerParameterProfiles {
 
     private static final MaterialMix LATTICE_LEG = MaterialMix.single("minecraft:iron_block");
     private static final MaterialMix LATTICE_BRACE = MaterialMix.single("minecraft:iron_bars");
-    private static final MaterialMix ARM_MATERIAL = MaterialMix.single("minecraft:iron_bars");
+    private static final MaterialMix ARM_MATERIAL = MaterialMix.single("minecraft:smooth_stone_slab");
     private static final MaterialMix STEAMPUNK_LEG = MaterialMix.single("minecraft:copper_block");
     /** 主斜撑：远距离可读的格构杆件；chain 仅作外挂装饰。 */
     private static final MaterialMix STEAMPUNK_BRACE = MaterialMix.single("minecraft:iron_bars");

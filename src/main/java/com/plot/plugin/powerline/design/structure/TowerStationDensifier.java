@@ -22,6 +22,49 @@ public final class TowerStationDensifier {
         return densifyForLegs(macroStations, DEFAULT_MAX_LEG_BAY_HEIGHT);
     }
 
+    /**
+     * 按目标斜撑高宽比（默认 {@code 1.0} ≈ 45° 黄金角）自适应分段用于面内斜撑：
+     * 宽塔底自动拉大节高、窄塔腰自动加密，避免宽塔底被 6 格硬切导致 X 撑扁平粘连。
+     */
+    public static List<TowerStation> densifyForBracing(
+            TowerStation lower,
+            TowerStation upper,
+            double aspectRatio) {
+        if (lower == null || upper == null) {
+            return List.of();
+        }
+        double span = upper.getHeight() - lower.getHeight();
+        if (span <= HEIGHT_EPSILON) {
+            return List.of(lower.copy(), upper.copy());
+        }
+        double ratio = Double.isFinite(aspectRatio) && aspectRatio > 0.1 ? aspectRatio : 1.0;
+        double avgWidth = lower.getHalfWidth() + upper.getHalfWidth();
+        double avgDepth = lower.getHalfDepth() + upper.getHalfDepth();
+        double avgFaceSpan = Math.max(2.0, (avgWidth + avgDepth) * 0.5);
+        double targetPanelHeight = Math.clamp(avgFaceSpan * ratio, 5.0, 18.0);
+        int segmentCount = Math.max(1, (int) Math.round(span / targetPanelHeight));
+        if (segmentCount <= 1) {
+            return List.of(lower.copy(), upper.copy());
+        }
+        List<TowerStation> panels = new ArrayList<>(segmentCount + 1);
+        panels.add(lower.copy());
+        for (int segment = 1; segment < segmentCount; segment++) {
+            double t = segment / (double) segmentCount;
+            double height = lower.getHeight() + span * t;
+            if (height - lower.getHeight() < HEIGHT_EPSILON
+                    || upper.getHeight() - height < HEIGHT_EPSILON) {
+                continue;
+            }
+            panels.add(new TowerStation(
+                interiorStationId(lower.getId(), upper.getId(), segment),
+                height,
+                lerp(lower.getHalfWidth(), upper.getHalfWidth(), t),
+                lerp(lower.getHalfDepth(), upper.getHalfDepth(), t)));
+        }
+        panels.add(upper.copy());
+        return panels;
+    }
+
     public static List<TowerStation> densifyForLegs(List<TowerStation> macroStations, double maxLegBayHeight) {
         if (macroStations == null || macroStations.size() < 2 || maxLegBayHeight <= HEIGHT_EPSILON) {
             return macroStations == null ? List.of() : List.copyOf(macroStations);

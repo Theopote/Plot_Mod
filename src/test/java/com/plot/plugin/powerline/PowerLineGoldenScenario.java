@@ -88,7 +88,7 @@ public enum PowerLineGoldenScenario {
         PowerLineGoldenScenario::defaultResolver,
         PowerLineGoldenScenario::createFlatTerrain,
         expectation(
-            5, 4, 20, 25, 6500, 7800,
+            5, 4, 20, 25, 4500, 5000,
             Map.of(
                 TowerRole.TERMINAL, exactly(2),
                 TowerRole.ANGLE, exactly(3)),
@@ -101,7 +101,7 @@ public enum PowerLineGoldenScenario {
         PowerLineGoldenScenario::defaultResolver,
         PowerLineGoldenScenario::createFlatTerrain,
         expectation(
-            4, 4, 19, 20, 5500, 5900,
+            4, 4, 19, 20, 3800, 4200,
             Map.of(
                 TowerRole.SUSPENSION, exactly(2),
                 TowerRole.ANGLE, exactly(2)),

@@ -171,7 +171,10 @@ public final class TowerStructureGenerator {
             IBlockProjectionService projection,
             GenerationCounters counters,
             Set<BlockPos> structureScratch) {
-        List<TowerStation> panels = TowerStationDensifier.densifyForLegs(List.of(lower, upper));
+        List<TowerStation> panels = TowerStationDensifier.densifyForBracing(
+            lower,
+            upper,
+            structure.getBracingAspectRatio());
         int panelIndex = startPanelIndex;
         for (int panel = 1; panel < panels.size(); panel++) {
             panelIndex++;
@@ -1065,7 +1068,29 @@ public final class TowerStructureGenerator {
             IBlockProjectionService projectionHandler,
             PlacementCategory category,
             Set<BlockPos> structureScratch) {
-        PlacementWriter.put(result, projectionHandler, pos, newBlockId, category, structureScratch);
+        PlacementWriter.put(
+            result,
+            projectionHandler,
+            pos,
+            normalizeStructureBlockState(newBlockId),
+            category,
+            structureScratch);
+    }
+
+    private static String normalizeStructureBlockState(String blockId) {
+        if (blockId == null || blockId.isBlank()) {
+            return blockId;
+        }
+        BlockSpec spec = BlockSpec.parse(blockId);
+        String base = spec.blockId();
+        if (base != null && base.endsWith("_slab") && spec.property("type") == null) {
+            return base + "[type=top]";
+        }
+        if ("minecraft:iron_trapdoor".equals(base)
+                && (spec.property("facing") == null || spec.property("half") == null)) {
+            return base + "[facing=north,half=top,open=false]";
+        }
+        return blockId;
     }
 
     private static final class GenerationCounters {
