@@ -703,6 +703,132 @@ public final class PowerLineActions {
             ProjectStatusSeverity.SUCCESS);
     }
 
+    /** 多选批量操作：将风格预设一次性应用到所有选中线路（单步撤销）。 */
+    public int applyStylePresetToSelected(com.plot.plugin.powerline.style.PowerLineStylePreset preset) {
+        if (preset == null) {
+            return 0;
+        }
+        List<PowerLineFootprint> targets = state.getSelection().resolve(state.getProject());
+        if (targets.isEmpty()) {
+            return 0;
+        }
+        pushWorkspaceSnapshot();
+        for (PowerLineFootprint line : targets) {
+            com.plot.plugin.powerline.style.PowerLineStyleEditor.selectPreset(line, preset);
+        }
+        invalidatePreview();
+        state.setProjectStatus(
+            PlotI18n.tr(
+                "plugin.powerline.batch.style_applied",
+                com.plot.plugin.powerline.style.UserPoleDesignTemplateCatalog.displayLabel(preset),
+                targets.size()),
+            ProjectStatusSeverity.SUCCESS);
+        return targets.size();
+    }
+
+    /** 多选批量操作：将间距密度一次性应用到所有选中线路（单步撤销）。 */
+    public int applySpacingDensityToSelected(PowerLineUiPresets.SpacingDensity density) {
+        if (density == null) {
+            return 0;
+        }
+        List<PowerLineFootprint> targets = state.getSelection().resolve(state.getProject());
+        if (targets.isEmpty()) {
+            return 0;
+        }
+        pushWorkspaceSnapshot();
+        for (PowerLineFootprint line : targets) {
+            PowerLineUiPresets.applySpacing(line, density);
+        }
+        invalidatePreview();
+        String label = PlotI18n.tr("plugin.powerline.route.spacing." + density.name().toLowerCase());
+        state.setProjectStatus(
+            PlotI18n.tr("plugin.powerline.batch.spacing_applied", label, targets.size()),
+            ProjectStatusSeverity.SUCCESS);
+        return targets.size();
+    }
+
+    /** 多选批量落地：按顺序生成全部选中线路的方块并合并到一次可撤销的建造命令。 */
+    public void buildSelectedLinesInWorld() {
+        List<PowerLineFootprint> targets = state.getSelection().resolve(state.getProject());
+        if (targets.isEmpty()) {
+            state.setProjectStatus(PlotI18n.tr("plugin.powerline.select_line_hint"), ProjectStatusSeverity.WARNING);
+            return;
+        }
+        World world = getClientWorld();
+        if (world == null || generator == null) {
+            state.setProjectStatus(PlotI18n.tr("plugin.powerline.projection_unavailable"), ProjectStatusSeverity.ERROR);
+            return;
+        }
+        com.plot.api.world.PlacementReadiness readiness = host.projection().checkWorldModificationReadiness();
+        if (!readiness.ready()) {
+            state.setProjectStatus(readiness.message(), ProjectStatusSeverity.ERROR);
+            return;
+        }
+        if (host.placement().isBusy() || !host.commands().editsAllowed() || host.commands().isInTransaction() || buildInFlight.get()) {
+            state.setProjectStatus(PlotI18n.tr("plugin.powerline.build_in_progress_wait"), ProjectStatusSeverity.WARNING);
+            return;
+        }
+
+        TerrainSampler terrain = MinecraftTerrainSampler.of(world, host.coordinates());
+        PoleDesignResolver resolver = designResolver();
+        java.util.LinkedHashMap<net.minecraft.util.math.BlockPos, BlockRecord> merged = new java.util.LinkedHashMap<>();
+        int builtLines = 0;
+        for (PowerLineFootprint line : targets) {
+            if (hasParametricBuildBlockingFresh(line)) {
+                continue;
+            }
+            PowerLineGenerationResult res = generator.generate(line, terrain, resolver);
+            if (res != null && !res.placementRecords.isEmpty()) {
+                merged.putAll(res.placementRecords);
+                builtLines++;
+            }
+        }
+        if (merged.isEmpty()) {
+            state.setProjectStatus(PlotI18n.tr("plugin.powerline.build_no_blocks"), ProjectStatusSeverity.WARNING);
+            return;
+        }
+        if (!buildInFlight.compareAndSet(false, true)) {
+            state.setProjectStatus(PlotI18n.tr("plugin.powerline.build_in_progress_wait"), ProjectStatusSeverity.WARNING);
+            return;
+        }
+
+        List<BlockRecord> records = com.plot.plugin.powerline.placement.BuildPlacementPreparer
+            .prepareExecutionRecords(merged.values(), host.projection());
+        PowerLineGenerateCommand command = new PowerLineGenerateCommand(records, host.projection(), host.placement());
+        state.setProjectStatus(
+            PlotI18n.tr("plugin.powerline.batch.build_in_progress", builtLines, records.size()),
+            ProjectStatusSeverity.INFO);
+        try {
+            host.commands().schedulePlacement(command,
+                done -> command.executeScheduled(() -> PowerLineUiExecutor.runOnClientThread(done)), recordPlacement -> {
+                try {
+                    PowerLineGenerateCommand.ExecutionResult result = command.getLastExecutionResult();
+                    if (command.hasAppliedRecords()) {
+                        recordPlacement.run();
+                    }
+                    if (result != null && result.success() > 0) {
+                        com.plot.plugin.road.terrain.RoadCorridorTerrainPrefetch.notifyWorldTerrainChanged();
+                    }
+                    if (result != null && result.isFullSuccess()) {
+                        state.setProjectStatus(PlotI18n.tr("plugin.powerline.build_success", result.success()), ProjectStatusSeverity.SUCCESS);
+                    } else if (result != null && result.cancelled()) {
+                        state.setProjectStatus(PlotI18n.tr("plugin.powerline.build_cancelled", result.success(), result.total()), ProjectStatusSeverity.WARNING);
+                    } else if (result != null && result.success() > 0) {
+                        state.setProjectStatus(PlotI18n.tr("plugin.powerline.build_partial", result.success(), result.total()), ProjectStatusSeverity.WARNING);
+                    } else {
+                        state.setProjectStatus(PlotI18n.tr("plugin.powerline.build_partial", 0, result != null ? result.total() : records.size()), ProjectStatusSeverity.ERROR);
+                    }
+                    clearPreview();
+                } finally {
+                    buildInFlight.set(false);
+                }
+            });
+        } catch (Throwable t) {
+            buildInFlight.set(false);
+            throw t;
+        }
+    }
+
     public PoleDesignResolver designResolver() {
         return new PoleDesignResolver(state.getDesignProject());
     }

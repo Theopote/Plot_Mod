@@ -49,6 +49,7 @@ public final class PowerLineUIManager {
 
     public void renderDeferredModals() {
         routePanel.renderDeleteConfirmPopup();
+        stylePanel.renderDeleteTemplateConfirmPopup();
         buildPanel.renderBuildConfirmPopup();
         poleDesignerPanel.render();
     }

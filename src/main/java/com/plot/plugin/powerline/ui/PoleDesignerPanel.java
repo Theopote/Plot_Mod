@@ -51,6 +51,8 @@ public final class PoleDesignerPanel {
     private final TowerDesignerUiState towerUiState = new TowerDesignerUiState();
     private final TowerDesignerSession towerSession;
     private PoleDesignerEditScope editScope = PoleDesignerEditScope.DESIGN_TEMPLATE;
+    private String activeFamilyId = "";
+    private String activeFamilyBaseDesignId = "";
     private final TowerBasicParametersPanel towerBasicPanel = new TowerBasicParametersPanel();
     private final TowerAdvancedParametersPanel towerAdvancedPanel = new TowerAdvancedParametersPanel();
     private final TowerManualStructurePanel towerManualPanel = new TowerManualStructurePanel();
@@ -70,6 +72,18 @@ public final class PoleDesignerPanel {
 
     /** 从线路插件打开：调整选中线路上的杆塔参数，不可更换塔型种类。 */
     public void openLineInstance(String baseDesignId) {
+        activeFamilyId = "";
+        activeFamilyBaseDesignId = "";
+        openLineInstanceInternal(baseDesignId);
+    }
+
+    private void openLineInstanceInFamily(String familyId, String baseDesignId) {
+        activeFamilyId = familyId != null ? familyId : "";
+        activeFamilyBaseDesignId = baseDesignId != null ? baseDesignId : "";
+        openLineInstanceInternal(baseDesignId);
+    }
+
+    private void openLineInstanceInternal(String baseDesignId) {
         PowerLineFootprint line = ctx.selection().primary(ctx.project());
         String openId = LinePoleDesignOverrides.resolveOpenDesignId(
             line,
@@ -80,6 +94,8 @@ public final class PoleDesignerPanel {
 
     /** 编辑共享造型模板（内置或用户造型库）。 */
     public void openTemplate(String designId) {
+        activeFamilyId = "";
+        activeFamilyBaseDesignId = "";
         if (designId == null || designId.isBlank()) {
             createTemplate();
             return;
@@ -89,6 +105,8 @@ public final class PoleDesignerPanel {
 
     /** 新建空白共享造型模板。 */
     public void createTemplate() {
+        activeFamilyId = "";
+        activeFamilyBaseDesignId = "";
         openDesign(null, PoleDesignerEditScope.DESIGN_TEMPLATE, false);
     }
 
@@ -123,11 +141,12 @@ public final class PoleDesignerPanel {
      * 不要用 {@link #createTemplate} 代替空设计——那会落到空白模板。
      */
     public void requestCustomizeFamily(String familyId) {
+        activeFamilyId = familyId != null ? familyId : "";
         familyRolePicker.request(familyId);
     }
 
     public void render() {
-        familyRolePicker.render(this::openLineInstance);
+        familyRolePicker.render(designId -> openLineInstanceInFamily(activeFamilyId, designId));
         if (draft != null) {
             renderCloseConfirmPopup();
         } else {
@@ -174,6 +193,7 @@ public final class PoleDesignerPanel {
                     ctx.state().getDesignDraftHistory().canRedo(),
                     () -> applyDraftFromHistory(ctx.state().getDesignDraftHistory().undo(draft)),
                     () -> applyDraftFromHistory(ctx.state().getDesignDraftHistory().redo(draft)));
+                renderFamilyRoleSwitcherBar();
                 float footerHeight = footerReservedHeight();
                 float bodyHeight = ImGui.getContentRegionAvail().y - footerHeight;
                 if (bodyHeight >= 1f) {
@@ -223,7 +243,47 @@ public final class PoleDesignerPanel {
         closeConfirmPending = true;
     }
 
+    private void renderFamilyRoleSwitcherBar() {
+        if (editScope != PoleDesignerEditScope.LINE_INSTANCE
+                || activeFamilyId == null
+                || activeFamilyId.isBlank()) {
+            return;
+        }
+        com.plot.plugin.powerline.design.family.TowerFamily family =
+            new com.plot.plugin.powerline.design.family.TowerFamilyResolver().find(activeFamilyId);
+        java.util.Map<com.plot.plugin.powerline.model.TowerRole, String> roles =
+            PoleDesignerFamilyRolePicker.editableFamilyRoles(family);
+        if (roles.size() <= 1) {
+            return;
+        }
+        PowerLineUiWidgets.textColored(
+            PluginUiColors.HINT_GRAY,
+            PlotI18n.tr("plugin.powerline.design.family_role_switcher"));
+        for (java.util.Map.Entry<com.plot.plugin.powerline.model.TowerRole, String> entry : roles.entrySet()) {
+            ImGui.sameLine();
+            boolean current = entry.getValue().equals(activeFamilyBaseDesignId);
+            if (current) {
+                ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, PluginUiColors.ACCENT_BLUE);
+            }
+            String label = switch (entry.getKey()) {
+                case ANGLE -> PlotI18n.tr("plugin.powerline.design.family_role_corner");
+                case DEAD_END -> PlotI18n.tr("plugin.powerline.design.family_role_dead_end");
+                case TERMINAL -> PlotI18n.tr("plugin.powerline.design.family_role_terminal");
+                default -> PlotI18n.tr("plugin.powerline.design.family_role_regular");
+            };
+            if (ImGui.button(label + "##in_designer_role_" + entry.getKey().name(), 0, 0) && !current) {
+                openLineInstanceInFamily(activeFamilyId, entry.getValue());
+            }
+            if (current) {
+                ImGui.popStyleColor();
+            }
+        }
+        ImGui.separator();
+    }
+
     private void finalizeClose(boolean committed) {
+        activeFamilyId = "";
+        activeFamilyBaseDesignId = "";
         dismissCloseConfirmPopup();
         if (draft != null) {
             towerSession.endSession(committed, draft);

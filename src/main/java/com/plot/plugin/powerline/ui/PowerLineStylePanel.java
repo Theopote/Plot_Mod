@@ -31,23 +31,21 @@ public final class PowerLineStylePanel {
         ctx.selection().retainExisting(ctx.project());
         PowerLineFootprint line = ctx.selection().primary(ctx.project());
 
-        ImGui.separator();
-        renderLineHeader(line);
+        renderCurrentLineHeader();
         if (line == null) {
             PowerLineUiWidgets.textColored(
                 PluginUiColors.HINT_GRAY,
                 PlotI18n.tr("plugin.powerline.style.select_line_for_style"));
             return;
         }
-        if (PowerLineUiWidgets.renderMultiLineEditBlocked(ctx)) {
+        if (ctx.isMultiLineSelection()) {
+            renderMultiLineBatchStyle();
             return;
         }
 
         PowerLineStylePreset base = PowerLineStyleEditor.resolveBasePreset(line, ctx.state().getDesignProject());
 
-        ImGui.separator();
-        renderPresetGallery(line, base);
-
+        // 当前样式预览与高频快速微调置顶，预设画廊置于下方
         ImGui.separator();
         if (base != null) {
             quickTunePanel.renderCurrentStyleSection(line, base, false);
@@ -58,16 +56,69 @@ public final class PowerLineStylePanel {
             quickTunePanel.renderCustomFallback(line);
         }
 
+        ImGui.separator();
+        renderPresetGallery(line, base);
+
         renderAdvancedStyle(line);
+
+        ImGui.separator();
+        renderQuickPreviewFooter(line);
     }
 
-    private void renderLineHeader(PowerLineFootprint line) {
-        if (line == null || ctx.isMultiLineSelection()) {
-            return;
+    private void renderCurrentLineHeader() {
+        PowerLineUiWidgets.text(PlotI18n.tr("plugin.powerline.route.current_line"));
+        ImGui.sameLine();
+        float width = ImGui.getContentRegionAvail().x;
+        if (width > 0f) {
+            ImGui.setNextItemWidth(width);
         }
+        if (!PowerLineUiWidgets.renderLineSelector(ctx, false)) {
+            PowerLineUiWidgets.textColored(
+                PluginUiColors.HINT_GRAY,
+                PlotI18n.tr("plugin.powerline.route.current_line_empty"));
+        }
+    }
+
+    private void renderQuickPreviewFooter(PowerLineFootprint line) {
+        boolean hasPreview = ctx.hasValidPreview(line);
+        String label = hasPreview
+            ? PlotI18n.tr("plugin.powerline.build.refresh_preview")
+            : PlotI18n.tr("plugin.powerline.build.generate_preview");
+        if (ImGui.button(label + "##style_quick_preview", ImGui.getContentRegionAvailX(), 0)) {
+            ctx.calculatePreview(line, true);
+        }
+    }
+
+    private void renderMultiLineBatchStyle() {
+        java.util.List<PowerLineFootprint> targets = ctx.selection().resolve(ctx.project());
+        ImGui.separator();
+        PowerLineUiWidgets.text(PlotI18n.tr("plugin.powerline.batch.header", targets.size()));
         PowerLineUiWidgets.textColored(
             PluginUiColors.HINT_GRAY,
-            PlotI18n.tr("plugin.powerline.style.editing_line", line.getName()));
+            PlotI18n.tr("plugin.powerline.batch.style_preset_hint"));
+        ImGui.spacing();
+        for (StyleCategory category : PowerLineStylePresetCatalog.galleryCategories()) {
+            ImGui.setNextItemOpen(category == StyleCategory.UTILITY, ImGuiCond.FirstUseEver);
+            if (ImGui.collapsingHeader(
+                    PlotI18n.tr(category.sectionKey()) + "##batch_cat_" + category.name(),
+                    ImGuiTreeNodeFlags.None)) {
+                java.util.List<PowerLineStylePreset> presets = PowerLineStylePresetCatalog.presetsByCategory(category);
+                int columns = computePresetColumns();
+                float spacing = ImGui.getStyle().getItemSpacingX();
+                PowerLineFootprint previewRef = targets.isEmpty() ? null : targets.get(0);
+                for (int i = 0; i < presets.size(); i++) {
+                    if (i > 0 && i % columns != 0) {
+                        ImGui.sameLine(0f, spacing);
+                    }
+                    PowerLineStylePreset preset = presets.get(i);
+                    String label = PlotI18n.tr(preset.getLabelKey());
+                    if (PowerLineStyleCardRenderer.renderStyleCard(preset, label, false, previewRef, ctx.designResolver())) {
+                        ctx.actions().applyStylePresetToSelected(preset);
+                    }
+                }
+                ImGui.newLine();
+            }
+        }
     }
 
     private void renderPresetGallery(PowerLineFootprint line, PowerLineStylePreset base) {
@@ -95,6 +146,9 @@ public final class PowerLineStylePanel {
             ctx.state().clearStyleGalleryOpenCategory();
         }
         renderUserTemplateGallery(line);
+    }
+
+    public void renderDeleteTemplateConfirmPopup() {
         renderDeleteTemplateConfirm();
     }
 

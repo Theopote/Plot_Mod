@@ -107,4 +107,27 @@ class PowerLinePluginAuditRegressionTest {
             .anyMatch(pos -> pos.getX() > 2000);
         assertFalse(anyDrifted, "导线/跳线不得误用实时漂移坐标，应与电杆共用冻结投影");
     }
+
+    @Test
+    void poleRoleOverrideAndBatchSpacingUpdateWorkCorrectly() {
+        PowerLineFootprint lineA = new PowerLineFootprint(List.of(new Vec2d(0, 0), new Vec2d(60, 0)));
+        PowerLineFootprint lineB = new PowerLineFootprint(List.of(new Vec2d(0, 20), new Vec2d(60, 20)));
+
+        // 单杆角色快捷覆写与恢复自动角色
+        PowerLineOverrideUtils.setRoleOverride(lineA, 30.0, com.plot.plugin.powerline.model.TowerRole.DEAD_END);
+        var override = PowerLineOverrideUtils.findOverride(lineA, 30.0);
+        assertNotNull(override);
+        assertEquals(com.plot.plugin.powerline.model.TowerRole.DEAD_END, override.getRoleOverride());
+
+        PowerLineOverrideUtils.setRoleOverride(lineA, 30.0, null);
+        var cleared = PowerLineOverrideUtils.findOverride(lineA, 30.0);
+        assertTrue(cleared == null || cleared.getRoleOverride() == null);
+
+        // 批量间距密度预设应用到多条线路
+        com.plot.plugin.powerline.ui.PowerLineUiPresets.applySpacing(
+            lineA, com.plot.plugin.powerline.ui.PowerLineUiPresets.SpacingDensity.DENSE);
+        com.plot.plugin.powerline.ui.PowerLineUiPresets.applySpacing(
+            lineB, com.plot.plugin.powerline.ui.PowerLineUiPresets.SpacingDensity.DENSE);
+        assertEquals(lineA.getMaxPoleSpacing(), lineB.getMaxPoleSpacing(), 1e-6);
+    }
 }

@@ -40,7 +40,8 @@ public final class PowerLineRoutePanel {
         overviewPanel.renderProjectSection();
 
         ImGui.separator();
-        if (PowerLineUiWidgets.renderMultiLineEditBlocked(ctx)) {
+        if (ctx.isMultiLineSelection()) {
+            renderMultiLineBatchRoute();
             return;
         }
         pathPickPanel.render(line);
@@ -49,6 +50,32 @@ public final class PowerLineRoutePanel {
             ImGui.separator();
             renderPolePlacement(line);
             renderAdvancedSpacing(line);
+            ImGui.separator();
+            boolean hasPreview = ctx.hasValidPreview(line);
+            String previewLabel = hasPreview
+                ? PlotI18n.tr("plugin.powerline.build.refresh_preview")
+                : PlotI18n.tr("plugin.powerline.build.generate_preview");
+            if (ImGui.button(previewLabel + "##route_quick_preview", ImGui.getContentRegionAvailX(), 0)) {
+                ctx.calculatePreview(line, true);
+            }
+        }
+    }
+
+    private void renderMultiLineBatchRoute() {
+        java.util.List<PowerLineFootprint> targets = ctx.selection().resolve(ctx.project());
+        PowerLineUiWidgets.text(PlotI18n.tr("plugin.powerline.batch.header", targets.size()));
+        PowerLineUiWidgets.textColored(
+            PluginUiColors.HINT_GRAY,
+            PlotI18n.tr("plugin.powerline.batch.route_spacing_hint"));
+        float buttonWidth = Math.max(1f, (ImGui.getContentRegionAvailX() - ImGui.getStyle().getItemSpacingX() * 2f) / 3f);
+        for (PowerLineUiPresets.SpacingDensity density : PowerLineUiPresets.SpacingDensity.values()) {
+            if (density != PowerLineUiPresets.SpacingDensity.values()[0]) {
+                ImGui.sameLine();
+            }
+            String label = PlotI18n.tr("plugin.powerline.route.spacing." + density.name().toLowerCase());
+            if (ImGui.button(label + "##batch_preset_" + density.name(), buttonWidth, 0)) {
+                ctx.actions().applySpacingDensityToSelected(density);
+            }
         }
     }
 
@@ -124,7 +151,7 @@ public final class PowerLineRoutePanel {
 
     private void renderSpacingPresets(PowerLineFootprint line) {
         PowerLineUiPresets.SpacingDensity detected = PowerLineSpacingPolicy.detectDensity(line);
-        float buttonWidth = (ImGui.getContentRegionAvailX() - ImGui.getStyle().getItemSpacingX() * 2f) / 3f;
+        float buttonWidth = Math.max(1f, (ImGui.getContentRegionAvailX() - ImGui.getStyle().getItemSpacingX() * 2f) / 3f);
         for (PowerLineUiPresets.SpacingDensity density : PowerLineUiPresets.SpacingDensity.values()) {
             if (density != PowerLineUiPresets.SpacingDensity.values()[0]) {
                 ImGui.sameLine();

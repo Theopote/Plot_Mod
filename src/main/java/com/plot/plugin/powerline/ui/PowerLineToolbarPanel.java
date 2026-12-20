@@ -75,8 +75,10 @@ public final class PowerLineToolbarPanel {
             return;
         }
 
-        ImGui.sameLine();
-        PowerLineUiWidgets.text(PlotI18n.tr("plugin.powerline.undo_world_section"));
+        // 世界操作独立换行显示，避免窄侧边栏下右侧按钮被裁切
+        PowerLineUiWidgets.textColored(
+            PluginUiColors.HINT_GRAY,
+            PlotI18n.tr("plugin.powerline.undo_world_section"));
         ImGui.sameLine();
 
         boolean undoWorldDisabled = !PowerLineWorldCommands.isPowerLineWorldCommand(undoCommand);
