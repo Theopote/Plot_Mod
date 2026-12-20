@@ -133,4 +133,96 @@ class PatternPluginAuditRegressionTest {
         assertFalse(session.isActive());
         assertFalse(status.get().isEmpty(), "Esc 取消图案区域拾取后应更新状态栏");
     }
+
+    @Test
+    void newPatternTypesAndBorderedPresetsWorkCorrectly() {
+        var presets = com.plot.plugin.pattern.model.BuiltInPatternPresets.all();
+        assertTrue(presets.size() >= 28, "内置预设应扩充至至少 28 套");
+        long borderedCount = presets.stream()
+            .filter(p -> p.getBorderConfig().isEnabled())
+            .count();
+        assertTrue(borderedCount >= 6, "应包含多套带边框广场预设");
+
+        // 新图案类型（BASKETWEAVE / COMPASS_ROSE / TARTAN）均产生多材质分布
+        for (var type : List.of(
+                ProceduralPatternConfig.PatternType.BASKETWEAVE,
+                ProceduralPatternConfig.PatternType.COMPASS_ROSE,
+                ProceduralPatternConfig.PatternType.TARTAN)) {
+            ProceduralPatternConfig cfg = new ProceduralPatternConfig();
+            cfg.setType(type);
+            cfg.setTileSize(2.0);
+            cfg.setMaterials(List.of("a", "b", "c"));
+            java.util.Set<Integer> seen = new java.util.HashSet<>();
+            for (int z = 0; z < 16; z++) {
+                for (int x = 0; x < 16; x++) {
+                    seen.add(ProceduralPatternMaterialResolver.resolveMaterialIndex(
+                        cfg, x + 0.5, z + 0.5, new Vec2d(8, 8), "seed", null));
+                }
+            }
+            assertTrue(seen.size() >= 2, type + " 应产生至少 2 种材质分区");
+        }
+
+        // 无边框内置预设不应清空用户已有边框
+        PatternFootprint fp = new PatternFootprint(List.of(
+            new Vec2d(0, 0), new Vec2d(10, 0), new Vec2d(10, 10), new Vec2d(0, 10)));
+        com.plot.plugin.pattern.model.PatternBorderConfig userBorder =
+            new com.plot.plugin.pattern.model.PatternBorderConfig();
+        userBorder.setEnabled(true);
+        userBorder.setBorderMaterial("minecraft:gold_block");
+        userBorder.setBorderWidth(2.0);
+        fp.setBorderConfig(userBorder);
+
+        presets.stream()
+            .filter(p -> "builtin:checkerboard_classic".equals(p.getId()))
+            .findFirst().orElseThrow()
+            .applyToFootprint(fp);
+        assertTrue(fp.getBorderConfig().isEnabled(), "应用无边框内置预设时应保留用户原有边框");
+        assertEquals("minecraft:gold_block", fp.getBorderConfig().getBorderMaterial());
+    }
+
+    @Test
+    void imageUpgradeSupportsExpandedPaletteCoverRotationAndDithering() {
+        List<String> safe = com.plot.core.material.BlockColorRegistry.pavingSafeBlockIds();
+        assertTrue(safe.contains("minecraft:light_gray_concrete"), "铺装色板应包含浅灰混凝土");
+        assertTrue(safe.contains("minecraft:white_terracotta"), "铺装色板应包含染色陶瓦");
+        assertTrue(safe.size() >= 80, "扩展铺装色板应包含 80+ 方块");
+        assertEquals(16, com.plot.core.material.BlockColorRegistry.pavingPaletteByCategory("concrete").size());
+
+        // 2x2 象限彩色测试图：左上红、右上绿、左下蓝、右下白
+        BufferedImage img = new BufferedImage(2, 2, BufferedImage.TYPE_INT_ARGB);
+        img.setRGB(0, 0, 0xFFFF0000);
+        img.setRGB(1, 0, 0xFF00FF00);
+        img.setRGB(0, 1, 0xFF0000FF);
+        img.setRGB(1, 1, 0xFFFFFFFF);
+        ImagePatternRaster raster = ImagePatternRaster.fromBufferedImage(img);
+        BlockColorMatcher matcher = new BlockColorMatcher(List.of(
+            "minecraft:red_concrete", "minecraft:lime_concrete",
+            "minecraft:blue_concrete", "minecraft:white_concrete"));
+
+        com.plot.plugin.pattern.model.ImagePatternConfig cfg =
+            new com.plot.plugin.pattern.model.ImagePatternConfig();
+        cfg.setImagePath("test.png");
+        cfg.setImageWidth(2);
+        cfg.setImageHeight(2);
+        cfg.setFitMode(com.plot.plugin.pattern.model.ImagePatternConfig.FitMode.COVER);
+        var bounds = new com.plot.core.geometry.PolygonRegionUtils.RectBounds(0, 4, 0, 4);
+
+        String topLeft0 = com.plot.plugin.pattern.image.ImagePatternResolver.resolveBlockId(
+            cfg, raster, matcher, new Vec2d(0.5, 0.5), bounds);
+        assertEquals("minecraft:red_concrete", topLeft0);
+
+        // 水平翻转后左上角应变为右上角的绿色
+        cfg.setFlipX(true);
+        String topLeftFlipX = com.plot.plugin.pattern.image.ImagePatternResolver.resolveBlockId(
+            cfg, raster, matcher, new Vec2d(0.5, 0.5), bounds);
+        assertEquals("minecraft:lime_concrete", topLeftFlipX);
+
+        // 启用 Bayer 抖动应稳定返回合法方块且不抛异常
+        cfg.setFlipX(false);
+        cfg.setRotationQuarterTurns(1);
+        cfg.setDitheringEnabled(true);
+        String rotatedDithered = com.plot.plugin.pattern.image.ImagePatternResolver.resolveBlockId(
+            cfg, raster, matcher, new Vec2d(0.5, 0.5), bounds);
+        assertNotNull(rotatedDithered);
+    }
 }

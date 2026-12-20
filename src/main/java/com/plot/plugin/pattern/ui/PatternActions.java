@@ -818,6 +818,79 @@ public final class PatternActions {
         state.setProjectStatus(PlotI18n.tr("plugin.pattern.preset_loaded", preset.getDisplayName()));
     }
 
+    /** 将预设批量应用到当前全部已选区域（单选时作用于主区域）。 */
+    public void loadPresetToSelected(PatternPreset preset) {
+        if (preset == null) {
+            return;
+        }
+        List<PatternFootprint> targets = state.getSelection().resolve(state.getProject());
+        if (targets.isEmpty()) {
+            PatternFootprint primary = state.getSelection().primary(state.getProject());
+            if (primary != null) {
+                targets = List.of(primary);
+            }
+        }
+        if (targets.isEmpty()) {
+            state.setProjectStatus(PlotI18n.tr("plugin.pattern.preset_load_failed", "未选中铺装区域"));
+            return;
+        }
+        pushProjectHistory();
+        for (PatternFootprint target : targets) {
+            preset.applyToFootprint(target);
+        }
+        preset.updateLastUsed();
+        PatternPresetLibrary library = state.getPresetLibrary();
+        if (library != null) {
+            library.usePreset(preset.getId());
+        }
+        invalidatePreview();
+        if (targets.size() > 1) {
+            state.setProjectStatus(PlotI18n.tr("plugin.pattern.preset_loaded_multi", preset.getDisplayName(), targets.size()));
+        } else {
+            state.setProjectStatus(PlotI18n.tr("plugin.pattern.preset_loaded", preset.getDisplayName()));
+        }
+    }
+
+    /** 将主区域当前图案与边框设计批量同步到全部已选区域。 */
+    public void applyDesignToSelected(PatternFootprint source) {
+        if (source == null) {
+            return;
+        }
+        List<PatternFootprint> targets = state.getSelection().resolve(state.getProject());
+        if (targets.size() <= 1) {
+            return;
+        }
+        pushProjectHistory();
+        for (PatternFootprint target : targets) {
+            if (target == source) {
+                continue;
+            }
+            target.setSource(source.getSource());
+            target.setPattern(source.getPattern());
+            target.setImagePattern(source.getImagePattern());
+            target.setBorderConfig(source.getBorderConfig());
+        }
+        invalidatePreview();
+        state.setProjectStatus(PlotI18n.tr("plugin.pattern.batch_applied", targets.size()));
+    }
+
+    public void duplicatePreset(PatternPreset source, String newName) {
+        PatternPresetLibrary library = state.getPresetLibrary();
+        if (library == null || source == null || newName == null || newName.isBlank()) {
+            return;
+        }
+        PatternPreset copy = source.copy();
+        copy.setId(java.util.UUID.randomUUID().toString());
+        copy.setBuiltIn(false);
+        copy.setNameKey(null);
+        copy.setDescriptionKey(null);
+        copy.setName(newName.trim());
+        copy.setCreatedAt(System.currentTimeMillis());
+        copy.setLastUsed(System.currentTimeMillis());
+        library.addPreset(copy);
+        state.setProjectStatus(PlotI18n.tr("plugin.pattern.preset_saved", copy.getName()));
+    }
+
     public void deletePreset(String presetId) {
         PatternPresetLibrary library = state.getPresetLibrary();
         if (library == null) {

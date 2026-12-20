@@ -36,7 +36,10 @@ public class ProceduralPatternConfig {
         RADIAL,
         WINDMILL,
         FRAME,
-        FISH_SCALE
+        FISH_SCALE,
+        BASKETWEAVE,
+        COMPASS_ROSE,
+        TARTAN
     }
 
     private PatternType type = PatternType.CHECKERBOARD;

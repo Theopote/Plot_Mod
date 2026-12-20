@@ -9,7 +9,7 @@ import java.util.List;
 public class ImagePatternConfig {
     public static final int DEFAULT_ALPHA_THRESHOLD = 128;
     private static final int MIN_PALETTE_SIZE = 2;
-    private static final int MAX_PALETTE_SIZE = 32;
+    private static final int MAX_PALETTE_SIZE = 64;
     private static final double MIN_TILE_SCALE = 0.25;
     private static final double MAX_TILE_SCALE = 16.0;
 
@@ -19,7 +19,9 @@ public class ImagePatternConfig {
         /** 保持比例居中，空白格跳过。 */
         CONTAIN,
         /** 按固定画布尺度平铺。 */
-        TILE
+        TILE,
+        /** 保持比例填满区域，超出部分居中裁切。 */
+        COVER
     }
 
     public enum MaterialMatchMode {
@@ -35,6 +37,10 @@ public class ImagePatternConfig {
     private FitMode fitMode = FitMode.STRETCH;
     private double tileScale = 1.0;
     private int alphaThreshold = DEFAULT_ALPHA_THRESHOLD;
+    private boolean ditheringEnabled = false;
+    private int rotationQuarterTurns = 0;
+    private boolean flipX = false;
+    private boolean flipZ = false;
 
     public String getImagePath() {
         return imagePath != null ? imagePath : "";
@@ -100,6 +106,38 @@ public class ImagePatternConfig {
         this.alphaThreshold = Math.max(0, Math.min(255, alphaThreshold));
     }
 
+    public boolean isDitheringEnabled() {
+        return ditheringEnabled;
+    }
+
+    public void setDitheringEnabled(boolean ditheringEnabled) {
+        this.ditheringEnabled = ditheringEnabled;
+    }
+
+    public int getRotationQuarterTurns() {
+        return Math.floorMod(rotationQuarterTurns, 4);
+    }
+
+    public void setRotationQuarterTurns(int turns) {
+        this.rotationQuarterTurns = Math.floorMod(turns, 4);
+    }
+
+    public boolean isFlipX() {
+        return flipX;
+    }
+
+    public void setFlipX(boolean flipX) {
+        this.flipX = flipX;
+    }
+
+    public boolean isFlipZ() {
+        return flipZ;
+    }
+
+    public void setFlipZ(boolean flipZ) {
+        this.flipZ = flipZ;
+    }
+
     public boolean hasImage() {
         return imageWidth > 0 && imageHeight > 0 && getImagePath() != null && !getImagePath().isBlank();
     }
@@ -114,6 +152,10 @@ public class ImagePatternConfig {
         copy.fitMode = fitMode;
         copy.tileScale = tileScale;
         copy.alphaThreshold = alphaThreshold;
+        copy.ditheringEnabled = ditheringEnabled;
+        copy.rotationQuarterTurns = rotationQuarterTurns;
+        copy.flipX = flipX;
+        copy.flipZ = flipZ;
         return copy;
     }
 
@@ -136,6 +178,7 @@ public class ImagePatternConfig {
             "minecraft:magenta_wool",
             "minecraft:pink_wool",
             "minecraft:white_concrete",
+            "minecraft:light_gray_concrete",
             "minecraft:gray_concrete",
             "minecraft:black_concrete",
             "minecraft:brown_concrete",

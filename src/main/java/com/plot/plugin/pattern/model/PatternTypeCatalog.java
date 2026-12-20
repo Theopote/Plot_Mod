@@ -17,16 +17,19 @@ public final class PatternTypeCatalog {
             ProceduralPatternConfig.PatternType.CHECKERBOARD,
             ProceduralPatternConfig.PatternType.STRIPES,
             ProceduralPatternConfig.PatternType.DIAMOND,
-            ProceduralPatternConfig.PatternType.HEXAGONAL)),
+            ProceduralPatternConfig.PatternType.HEXAGONAL,
+            ProceduralPatternConfig.PatternType.TARTAN)),
         new Category("plugin.pattern.type_category.masonry", List.of(
             ProceduralPatternConfig.PatternType.RUNNING_BOND,
             ProceduralPatternConfig.PatternType.HERRINGBONE,
+            ProceduralPatternConfig.PatternType.BASKETWEAVE,
             ProceduralPatternConfig.PatternType.CROSSHATCH,
             ProceduralPatternConfig.PatternType.WINDMILL,
             ProceduralPatternConfig.PatternType.FISH_SCALE)),
         new Category("plugin.pattern.type_category.composition", List.of(
             ProceduralPatternConfig.PatternType.CONCENTRIC_RINGS,
             ProceduralPatternConfig.PatternType.RADIAL,
+            ProceduralPatternConfig.PatternType.COMPASS_ROSE,
             ProceduralPatternConfig.PatternType.FRAME)),
         new Category("plugin.pattern.type_category.random", List.of(
             ProceduralPatternConfig.PatternType.MOSAIC,

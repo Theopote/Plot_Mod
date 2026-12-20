@@ -19,6 +19,7 @@ public final class PatternGenerationSession {
     private final TerrainSurfaceProjector projector;
     private final PatternPlacementRecorder recorder;
     private final PatternBorderConfig borderConfig;
+    private final PatternBorderSampler.Prepared preparedBorder;
     private final String borderMaterial;
     private final boolean failed;
 
@@ -35,6 +36,7 @@ public final class PatternGenerationSession {
             TerrainSurfaceProjector projector,
             PatternPlacementRecorder recorder,
             PatternBorderConfig borderConfig,
+            PatternBorderSampler.Prepared preparedBorder,
             String borderMaterial,
             boolean failed) {
         this.footprint = footprint;
@@ -45,6 +47,7 @@ public final class PatternGenerationSession {
         this.projector = projector;
         this.recorder = recorder;
         this.borderConfig = borderConfig;
+        this.preparedBorder = preparedBorder;
         this.borderMaterial = borderMaterial;
         this.failed = failed;
     }
@@ -64,6 +67,7 @@ public final class PatternGenerationSession {
             null,
             null,
             null,
+            null,
             true);
     }
 
@@ -76,6 +80,7 @@ public final class PatternGenerationSession {
             TerrainSurfaceProjector projector,
             PatternPlacementRecorder recorder,
             PatternBorderConfig borderConfig,
+            PatternBorderSampler.Prepared preparedBorder,
             String borderMaterial) {
         return new PatternGenerationSession(
             footprint,
@@ -86,6 +91,7 @@ public final class PatternGenerationSession {
             projector,
             recorder,
             borderConfig,
+            preparedBorder,
             borderMaterial,
             false);
     }
@@ -136,6 +142,10 @@ public final class PatternGenerationSession {
 
     PatternBorderConfig borderConfig() {
         return borderConfig;
+    }
+
+    PatternBorderSampler.Prepared preparedBorder() {
+        return preparedBorder;
     }
 
     String borderMaterial() {

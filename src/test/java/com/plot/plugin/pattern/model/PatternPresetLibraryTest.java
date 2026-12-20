@@ -26,7 +26,8 @@ class PatternPresetLibraryTest {
     @Test
     void alwaysProvidesBuiltInPresets() {
         PatternPresetLibrary library = new PatternPresetLibrary(tempDir);
-        assertEquals(16, library.getBuiltInPresets().size());
+        assertEquals(BuiltInPatternPresets.all().size(), library.getBuiltInPresets().size());
+        assertTrue(library.getBuiltInPresets().size() >= 28);
         assertTrue(library.getBuiltInPresets().stream()
             .allMatch(PatternPreset::isBuiltIn));
         assertNotNull(library.getPreset("builtin:checkerboard_classic"));
@@ -39,12 +40,12 @@ class PatternPresetLibraryTest {
         library.addPreset(user);
 
         assertEquals(1, library.getUserPresets().size());
-        assertEquals(16, library.getBuiltInPresets().size());
+        assertEquals(BuiltInPatternPresets.all().size(), library.getBuiltInPresets().size());
 
         PatternPresetLibrary reloaded = new PatternPresetLibrary(tempDir);
         assertEquals(1, reloaded.getUserPresets().size());
         assertEquals("My preset", reloaded.getUserPresets().getFirst().getName());
-        assertEquals(16, reloaded.getBuiltInPresets().size());
+        assertEquals(BuiltInPatternPresets.all().size(), reloaded.getBuiltInPresets().size());
     }
 
     @Test

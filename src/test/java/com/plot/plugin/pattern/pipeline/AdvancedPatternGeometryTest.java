@@ -235,8 +235,11 @@ class AdvancedPatternGeometryTest {
         ProceduralPatternConfig config = new ProceduralPatternConfig();
         config.setType(ProceduralPatternConfig.PatternType.FISH_SCALE);
         config.setDensity(2.0);
-        config.setTileSize(4.0);
+        config.setTileSize(6.0);
+        assertEquals(3.0, PatternCoordinateTransform.effectiveTileSize(config), 1e-6);
 
-        assertEquals(2.0, PatternCoordinateTransform.effectiveTileSize(config), 1e-6);
+        // 有效尺度不得低于 MIN_FISH_SCALE_TILE_SIZE
+        config.setTileSize(4.0);
+        assertEquals(ProceduralPatternConfig.MIN_FISH_SCALE_TILE_SIZE, PatternCoordinateTransform.effectiveTileSize(config), 1e-6);
     }
 }

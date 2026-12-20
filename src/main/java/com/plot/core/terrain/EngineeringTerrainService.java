@@ -216,7 +216,12 @@ public final class EngineeringTerrainService {
     }
 
     static boolean isPlacementSurfaceBlock(BlockState state) {
-        return state != null && !state.isAir() && state.getFluidState().isEmpty();
+        if (state == null || state.isAir() || !state.getFluidState().isEmpty()) {
+            return false;
+        }
+        return !state.isReplaceable()
+            && !state.isIn(BlockTags.LEAVES)
+            && !state.isIn(BlockTags.FLOWERS);
     }
 
     /**

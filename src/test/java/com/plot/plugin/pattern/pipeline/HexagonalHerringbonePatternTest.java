@@ -92,10 +92,10 @@ class HexagonalHerringbonePatternTest {
         String grid = PatternGridSnapshot.render(config, 0, 7, 0, 3, 0.5);
         assertEquals(
             """
-            01111000
-            00011110
-            01111000
-            11100001
+            00001111
+            00001111
+            11000011
+            11000011
             """.trim(),
             grid);
     }
@@ -106,10 +106,10 @@ class HexagonalHerringbonePatternTest {
         String grid = PatternGridSnapshot.render(config, 0, 7, 0, 3, 0.5);
         assertEquals(
             """
-            01111222
-            00011112
-            21000211
-            11022210
+            00002211
+            00002211
+            11222211
+            11222211
             """.trim(),
             grid);
     }
@@ -119,7 +119,7 @@ class HexagonalHerringbonePatternTest {
         ProceduralPatternConfig config = herringboneConfig(4.0, 1.0, List.of("a", "b"));
         Vec2d centroid = new Vec2d(0, 0);
         int evenRow = ProceduralPatternMaterialResolver.resolveMaterialIndex(config, 0.5, 0.5, centroid, "seed");
-        int oddRow = ProceduralPatternMaterialResolver.resolveMaterialIndex(config, 2.5, 2.5, centroid, "seed");
+        int oddRow = ProceduralPatternMaterialResolver.resolveMaterialIndex(config, 0.5, 2.5, centroid, "seed");
         assertEquals(0, evenRow);
         assertEquals(1, oddRow);
     }

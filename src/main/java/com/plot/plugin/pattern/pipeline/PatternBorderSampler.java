@@ -16,6 +16,82 @@ public final class PatternBorderSampler {
     private PatternBorderSampler() {
     }
 
+    /**
+     * 预投影后的边框采样器：在生成会话开始时预投影外环与孔洞环，避免逐采样点重复投影。
+     */
+    public static final class Prepared {
+        private final boolean outerBorder;
+        private final boolean innerBorder;
+        private final double width;
+        private final List<Vec2d> projectedOuter;
+        private final List<List<Vec2d>> projectedHoles;
+        private final ICoordinateService coordinates;
+
+        private Prepared(
+                boolean outerBorder,
+                boolean innerBorder,
+                double width,
+                List<Vec2d> projectedOuter,
+                List<List<Vec2d>> projectedHoles,
+                ICoordinateService coordinates) {
+            this.outerBorder = outerBorder;
+            this.innerBorder = innerBorder;
+            this.width = width;
+            this.projectedOuter = projectedOuter;
+            this.projectedHoles = projectedHoles;
+            this.coordinates = coordinates;
+        }
+
+        public boolean shouldUseBorderMaterial(PatternSample sample) {
+            if (sample == null) {
+                return false;
+            }
+            Vec2d point = projectPoint(sample.toCanvas(), coordinates);
+            if (outerBorder && projectedOuter != null && !projectedOuter.isEmpty()) {
+                double distance = PatternPolygonBoundaryDistance.distanceToRingBoundary(point, projectedOuter);
+                if (distance <= width) {
+                    return true;
+                }
+            }
+            if (innerBorder && projectedHoles != null) {
+                for (List<Vec2d> hole : projectedHoles) {
+                    double distance = PatternPolygonBoundaryDistance.distanceToRingBoundary(point, hole);
+                    if (distance <= width) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+    }
+
+    public static Prepared prepare(
+            PatternFootprint footprint,
+            PatternBorderConfig border,
+            ICoordinateService coordinates) {
+        if (footprint == null || border == null || !border.isEnabled()) {
+            return null;
+        }
+        List<Vec2d> outer = border.isOuterBorder()
+            ? projectRing(footprint.getOuterPoints(), coordinates)
+            : List.of();
+        List<List<Vec2d>> holes = List.of();
+        if (border.isInnerBorder() && !footprint.getHoles().isEmpty()) {
+            List<List<Vec2d>> projected = new ArrayList<>(footprint.getHoles().size());
+            for (List<Vec2d> hole : footprint.getHoles()) {
+                projected.add(projectRing(hole, coordinates));
+            }
+            holes = projected;
+        }
+        return new Prepared(
+            border.isOuterBorder(),
+            border.isInnerBorder(),
+            border.getBorderWidth(),
+            outer,
+            holes,
+            coordinates);
+    }
+
     public static boolean shouldUseBorderMaterial(
             PatternFootprint footprint,
             PatternBorderConfig border,

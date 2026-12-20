@@ -66,12 +66,13 @@ public final class ProceduralPatternMaterialResolver implements PatternMaterialR
         return switch (config.getType()) {
             case CONCENTRIC_RINGS -> resolveConcentricRings(config, patternX, patternZ, regionCentroid, materials);
             case RADIAL -> AdvancedPatternGeometry.radial(config, patternX, patternZ, regionCentroid, materials);
+            case COMPASS_ROSE -> AdvancedPatternGeometry.compassRose(config, patternX, patternZ, regionCentroid, materials);
             case FRAME -> AdvancedPatternGeometry.frame(config, patternX, patternZ, space, materials);
             case SCATTER -> AdvancedPatternGeometry.scatter(config, patternX, patternZ, materials, seedKey);
             case WINDMILL -> AdvancedPatternGeometry.windmill(config, patternX, patternZ, regionCentroid, materials);
-            case CHECKERBOARD, STRIPES, MOSAIC, HEXAGONAL, DIAMOND, HERRINGBONE, RUNNING_BOND, CROSSHATCH, FISH_SCALE -> {
+            case CHECKERBOARD, STRIPES, MOSAIC, HEXAGONAL, DIAMOND, HERRINGBONE, RUNNING_BOND, CROSSHATCH, FISH_SCALE, BASKETWEAVE, TARTAN -> {
                 PatternCoordinateTransform.Point point =
-                    PatternCoordinateTransform.transform(config, patternX, patternZ);
+                    PatternCoordinateTransform.transform(config, patternX, patternZ, regionCentroid);
                 yield switch (config.getType()) {
                     case CHECKERBOARD -> resolveCheckerboard(config, point.x(), point.z(), materials);
                     case STRIPES -> resolveStripes(config, point.x(), point.z(), materials);
@@ -82,6 +83,8 @@ public final class ProceduralPatternMaterialResolver implements PatternMaterialR
                     case RUNNING_BOND -> AdvancedPatternGeometry.runningBond(config, point.x(), point.z(), materials);
                     case CROSSHATCH -> AdvancedPatternGeometry.crosshatch(config, point.x(), point.z(), materials);
                     case FISH_SCALE -> AdvancedPatternGeometry.fishScale(config, point.x(), point.z(), materials);
+                    case BASKETWEAVE -> AdvancedPatternGeometry.basketweave(config, point.x(), point.z(), materials);
+                    case TARTAN -> AdvancedPatternGeometry.tartan(config, point.x(), point.z(), materials);
                     default -> 0;
                 };
             }

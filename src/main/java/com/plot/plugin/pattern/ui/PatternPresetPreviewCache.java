@@ -1,5 +1,6 @@
 package com.plot.plugin.pattern.ui;
 
+import com.plot.plugin.pattern.PatternPreviewFingerprint;
 import com.plot.plugin.pattern.model.PatternPreset;
 
 import java.nio.file.Path;
@@ -8,9 +9,9 @@ import java.util.Map;
 
 /** 预设缩略图 LRU 缓存。 */
 final class PatternPresetPreviewCache {
-    private static final int MAX_ENTRIES = 32;
+    private static final int MAX_ENTRIES = 64;
 
-    private final Map<String, PatternPreviewBuckets> cache = new LinkedHashMap<>(16, 0.75f, true) {
+    private final Map<String, PatternPreviewBuckets> cache = new LinkedHashMap<>(32, 0.75f, true) {
         @Override
         protected boolean removeEldestEntry(Map.Entry<String, PatternPreviewBuckets> eldest) {
             return size() > MAX_ENTRIES;
@@ -30,6 +31,6 @@ final class PatternPresetPreviewCache {
     }
 
     private static String cacheKey(PatternPreset preset) {
-        return preset.getId() + ":" + PatternPresetThumbnailGenerator.configFingerprint(preset);
+        return preset.getId() + ":" + PatternPreviewFingerprint.presetHash(preset);
     }
 }

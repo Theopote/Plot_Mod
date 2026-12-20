@@ -151,19 +151,31 @@ public final class PatternPresetPanel {
         return PlotI18n.tr("plugin.pattern.no_builtin_presets");
     }
 
+    public void openSavePresetPopup() {
+        savePresetPopupPending = true;
+    }
+
     public void renderSavePresetPopup() {
+        boolean justOpened = false;
         if (savePresetPopupPending) {
             ImGui.openPopup("##pattern_save_preset");
             savePresetPopupPending = false;
+            justOpened = true;
         }
 
         if (ImGui.beginPopupModal("##pattern_save_preset", ImGuiWindowFlags.AlwaysAutoResize)) {
             ImGui.text(PlotI18n.tr("plugin.pattern.preset_name_label"));
             ImGui.setNextItemWidth(240f);
-            ImGui.inputText("##pattern_new_preset_name", newPresetName);
+            if (justOpened) {
+                ImGui.setKeyboardFocusHere();
+            }
+            boolean enterPressed = ImGui.inputText(
+                "##pattern_new_preset_name",
+                newPresetName,
+                imgui.flag.ImGuiInputTextFlags.EnterReturnsTrue);
 
             ImGui.spacing();
-            if (ImGui.button(PlotI18n.tr("plugin.pattern.preset_save"), 96, 0)) {
+            if (enterPressed || ImGui.button(PlotI18n.tr("plugin.pattern.preset_save"), 96, 0)) {
                 if (saveCurrentAsPreset()) {
                     ImGui.closeCurrentPopup();
                 }
@@ -178,7 +190,7 @@ public final class PatternPresetPanel {
     }
 
     private boolean saveCurrentAsPreset() {
-        String name = newPresetName.get().trim();
+        String name = com.plot.ui.utils.ImStringUtf8.read(newPresetName).trim();
         if (name.isEmpty()) {
             ctx.setProjectStatus(PlotI18n.tr("plugin.pattern.preset_name_empty"));
             return false;

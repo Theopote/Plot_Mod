@@ -27,10 +27,13 @@ public record PatternCapabilities(
             case RUNNING_BOND -> caps(true, true, true, true, false, false, false);
             case CROSSHATCH -> caps(true, true, true, false, false, false, false);
             case SCATTER -> caps(true, false, true, false, false, false, false);
-            case RADIAL -> caps(false, false, true, false, true, false, true);
-            case WINDMILL -> caps(true, false, true, false, true, false, false);
+            case RADIAL -> caps(false, true, true, false, true, false, true);
+            case WINDMILL -> caps(true, true, true, false, true, false, false);
             case FRAME -> caps(true, false, true, false, false, false, false);
             case FISH_SCALE -> caps(true, true, true, true, false, false, false);
+            case BASKETWEAVE -> caps(true, true, true, false, false, false, false);
+            case COMPASS_ROSE -> caps(true, true, true, false, true, false, true);
+            case TARTAN -> caps(true, true, true, false, false, false, false);
         };
     }
 

@@ -39,9 +39,10 @@ class BlockColorMatcherTest {
     @Test
     void defaultMatcherExcludesNonPavingBlocks() {
         BlockColorMatcher matcher = new BlockColorMatcher();
-        assertTrue(matcher.nearestBlock(160, 130, 110).endsWith("_wool")
-            || matcher.nearestBlock(160, 130, 110).endsWith("_concrete")
-            || matcher.nearestBlock(160, 130, 110).endsWith("_terracotta")
-            || matcher.nearestBlock(160, 130, 110).equals("minecraft:orange_terracotta"));
+        String matched = matcher.nearestBlock(160, 130, 110);
+        assertTrue(com.plot.core.material.BlockColorRegistry.pavingSafeBlockIds().contains(matched));
+        assertTrue(!matched.endsWith("_slab") && !matched.endsWith("_wall")
+            && !matched.endsWith("_torch") && !matched.endsWith("_lantern")
+            && !matched.endsWith("_campfire"));
     }
 }

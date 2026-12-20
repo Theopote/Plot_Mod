@@ -70,6 +70,7 @@ public final class BlockColorRegistry {
         KNOWN.put("minecraft:magenta_wool", 0xFFC74EBD);
         KNOWN.put("minecraft:pink_wool", 0xFFF38BAA);
         KNOWN.put("minecraft:white_concrete", 0xFFCFD5D6);
+        KNOWN.put("minecraft:light_gray_concrete", 0xFF7D7D73);
         KNOWN.put("minecraft:gray_concrete", 0xFF36393D);
         KNOWN.put("minecraft:black_concrete", 0xFF080A0F);
         KNOWN.put("minecraft:brown_concrete", 0xFF603B1F);
@@ -85,6 +86,43 @@ public final class BlockColorRegistry {
         KNOWN.put("minecraft:magenta_concrete", 0xFFA9309F);
         KNOWN.put("minecraft:pink_concrete", 0xFFD5658E);
         KNOWN.put("minecraft:terracotta", 0xFF985E45);
+        KNOWN.put("minecraft:white_terracotta", 0xFFD1B2A1);
+        KNOWN.put("minecraft:light_gray_terracotta", 0xFF876A61);
+        KNOWN.put("minecraft:gray_terracotta", 0xFF392A23);
+        KNOWN.put("minecraft:black_terracotta", 0xFF251610);
+        KNOWN.put("minecraft:brown_terracotta", 0xFF4D3324);
+        KNOWN.put("minecraft:red_terracotta", 0xFF8F3D2E);
+        KNOWN.put("minecraft:yellow_terracotta", 0xFFBA8523);
+        KNOWN.put("minecraft:lime_terracotta", 0xFF677534);
+        KNOWN.put("minecraft:green_terracotta", 0xFF4C532A);
+        KNOWN.put("minecraft:cyan_terracotta", 0xFF565B5B);
+        KNOWN.put("minecraft:light_blue_terracotta", 0xFF716C89);
+        KNOWN.put("minecraft:blue_terracotta", 0xFF4A3B5B);
+        KNOWN.put("minecraft:purple_terracotta", 0xFF764656);
+        KNOWN.put("minecraft:magenta_terracotta", 0xFF95586C);
+        KNOWN.put("minecraft:pink_terracotta", 0xFFA14E4E);
+        KNOWN.put("minecraft:oak_planks", 0xFFA2824E);
+        KNOWN.put("minecraft:birch_planks", 0xFFC0AF79);
+        KNOWN.put("minecraft:jungle_planks", 0xFFA07350);
+        KNOWN.put("minecraft:acacia_planks", 0xFFA85A32);
+        KNOWN.put("minecraft:cherry_planks", 0xFFE2B2AC);
+        KNOWN.put("minecraft:mangrove_planks", 0xFF753630);
+        KNOWN.put("minecraft:bamboo_planks", 0xFFC1AD50);
+        KNOWN.put("minecraft:sandstone", 0xFFD8CB9B);
+        KNOWN.put("minecraft:smooth_sandstone", 0xFFDFD6AA);
+        KNOWN.put("minecraft:red_sandstone", 0xFFA95821);
+        KNOWN.put("minecraft:bricks", 0xFF966153);
+        KNOWN.put("minecraft:mud_bricks", 0xFF89674F);
+        KNOWN.put("minecraft:packed_mud", 0xFF8E6A4F);
+        KNOWN.put("minecraft:prismarine", 0xFF639C97);
+        KNOWN.put("minecraft:prismarine_bricks", 0xFF63AB9E);
+        KNOWN.put("minecraft:dark_prismarine", 0xFF335B4B);
+        KNOWN.put("minecraft:calcite", 0xFFDFE0DC);
+        KNOWN.put("minecraft:tuff", 0xFF6C6D66);
+        KNOWN.put("minecraft:andesite", 0xFF888888);
+        KNOWN.put("minecraft:diorite", 0xFFBCBCBC);
+        KNOWN.put("minecraft:granite", 0xFF956755);
+        KNOWN.put("minecraft:moss_block", 0xFF596D2D);
 
         // 路灯常用材质（RoadLampStyle.Material 及变体）
         KNOWN.put("minecraft:deepslate", 0xFF4A4A4F);
@@ -212,6 +250,7 @@ public final class BlockColorRegistry {
             "minecraft:magenta_wool",
             "minecraft:pink_wool",
             "minecraft:white_concrete",
+            "minecraft:light_gray_concrete",
             "minecraft:gray_concrete",
             "minecraft:black_concrete",
             "minecraft:brown_concrete",
@@ -226,6 +265,71 @@ public final class BlockColorRegistry {
             "minecraft:purple_concrete",
             "minecraft:magenta_concrete",
             "minecraft:pink_concrete",
-            "minecraft:terracotta");
+            "minecraft:terracotta",
+            "minecraft:white_terracotta",
+            "minecraft:light_gray_terracotta",
+            "minecraft:gray_terracotta",
+            "minecraft:black_terracotta",
+            "minecraft:brown_terracotta",
+            "minecraft:red_terracotta",
+            "minecraft:yellow_terracotta",
+            "minecraft:lime_terracotta",
+            "minecraft:green_terracotta",
+            "minecraft:cyan_terracotta",
+            "minecraft:light_blue_terracotta",
+            "minecraft:blue_terracotta",
+            "minecraft:purple_terracotta",
+            "minecraft:magenta_terracotta",
+            "minecraft:pink_terracotta",
+            "minecraft:oak_planks",
+            "minecraft:spruce_planks",
+            "minecraft:birch_planks",
+            "minecraft:jungle_planks",
+            "minecraft:acacia_planks",
+            "minecraft:dark_oak_planks",
+            "minecraft:cherry_planks",
+            "minecraft:mangrove_planks",
+            "minecraft:bamboo_planks",
+            "minecraft:sandstone",
+            "minecraft:smooth_sandstone",
+            "minecraft:red_sandstone",
+            "minecraft:bricks",
+            "minecraft:mud_bricks",
+            "minecraft:packed_mud",
+            "minecraft:prismarine",
+            "minecraft:prismarine_bricks",
+            "minecraft:dark_prismarine",
+            "minecraft:calcite",
+            "minecraft:tuff",
+            "minecraft:andesite",
+            "minecraft:diorite",
+            "minecraft:granite",
+            "minecraft:moss_block",
+            "minecraft:smooth_stone",
+            "minecraft:polished_deepslate");
+    }
+
+    /** 按材质类别筛选铺装色板，用于图片转方块快速选色系。 */
+    public static List<String> pavingPaletteByCategory(String category) {
+        if (category == null || category.equalsIgnoreCase("all")) {
+            return pavingSafeBlockIds();
+        }
+        List<String> all = pavingSafeBlockIds();
+        List<String> out = new java.util.ArrayList<>();
+        for (String id : all) {
+            boolean match = switch (category.toLowerCase(java.util.Locale.ROOT)) {
+                case "concrete" -> id.endsWith("_concrete");
+                case "terracotta" -> id.endsWith("terracotta");
+                case "wool" -> id.endsWith("_wool");
+                case "wood" -> id.endsWith("_planks");
+                case "stone" -> !id.endsWith("_concrete") && !id.endsWith("terracotta")
+                    && !id.endsWith("_wool") && !id.endsWith("_planks");
+                default -> true;
+            };
+            if (match) {
+                out.add(id);
+            }
+        }
+        return out.isEmpty() ? all : List.copyOf(out);
     }
 }

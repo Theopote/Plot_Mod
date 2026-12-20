@@ -162,6 +162,10 @@ public class PatternProject {
         String fitMode;
         double tileScale;
         int alphaThreshold;
+        boolean ditheringEnabled;
+        int rotationQuarterTurns;
+        boolean flipX;
+        boolean flipZ;
     }
 
     static class FootprintData {
@@ -234,6 +238,10 @@ public class PatternProject {
                 imageData.fitMode = image.getFitMode().name();
                 imageData.tileScale = image.getTileScale();
                 imageData.alphaThreshold = image.getAlphaThreshold();
+                imageData.ditheringEnabled = image.isDitheringEnabled();
+                imageData.rotationQuarterTurns = image.getRotationQuarterTurns();
+                imageData.flipX = image.isFlipX();
+                imageData.flipZ = image.isFlipZ();
                 footprintData.imagePattern = imageData;
 
                 data.footprints.add(footprintData);
@@ -285,7 +293,9 @@ public class PatternProject {
                     ProceduralPatternConfig pattern = new ProceduralPatternConfig();
                     pattern.setType(parsePatternType(footprintData.pattern.type));
                     pattern.setMaterials(footprintData.pattern.materials);
-                    pattern.setTileSize(footprintData.pattern.tileSize);
+                    if (footprintData.pattern.tileSize > 0) {
+                        pattern.setTileSize(footprintData.pattern.tileSize);
+                    }
                     pattern.setAngleDegrees(footprintData.pattern.angleDegrees);
                     if (footprintData.pattern.centerOverride != null) {
                         pattern.setCenterOverride(footprintData.pattern.centerOverride.toVec2d());
@@ -296,7 +306,9 @@ public class PatternProject {
                     if (footprintData.pattern.density > 0) {
                         pattern.setDensity(footprintData.pattern.density);
                     }
-                    pattern.setMosaicPrimaryRatio(footprintData.pattern.mosaicPrimaryRatio);
+                    if (footprintData.pattern.mosaicPrimaryRatio > 0) {
+                        pattern.setMosaicPrimaryRatio(footprintData.pattern.mosaicPrimaryRatio);
+                    }
                     if (pattern.getType() == ProceduralPatternConfig.PatternType.RADIAL) {
                         if (footprintData.pattern.radialSectorCount > 0) {
                             pattern.setRadialSectorCount(footprintData.pattern.radialSectorCount);
@@ -324,8 +336,16 @@ public class PatternProject {
                         footprintData.imagePattern.materialMatchMode,
                         footprintData.imagePattern.paletteBlocks));
                     imagePattern.setFitMode(parseFitMode(footprintData.imagePattern.fitMode));
-                    imagePattern.setTileScale(footprintData.imagePattern.tileScale);
-                    imagePattern.setAlphaThreshold(footprintData.imagePattern.alphaThreshold);
+                    if (footprintData.imagePattern.tileScale > 0) {
+                        imagePattern.setTileScale(footprintData.imagePattern.tileScale);
+                    }
+                    if (footprintData.imagePattern.alphaThreshold > 0) {
+                        imagePattern.setAlphaThreshold(footprintData.imagePattern.alphaThreshold);
+                    }
+                    imagePattern.setDitheringEnabled(footprintData.imagePattern.ditheringEnabled);
+                    imagePattern.setRotationQuarterTurns(footprintData.imagePattern.rotationQuarterTurns);
+                    imagePattern.setFlipX(footprintData.imagePattern.flipX);
+                    imagePattern.setFlipZ(footprintData.imagePattern.flipZ);
                     footprint.setImagePattern(imagePattern);
                 }
 

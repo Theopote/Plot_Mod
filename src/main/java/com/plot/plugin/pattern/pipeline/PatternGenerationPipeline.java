@@ -74,6 +74,9 @@ public final class PatternGenerationPipeline {
         PatternPlacementRecorder recorder = new PatternPlacementRecorder(projection, result);
         PatternBorderConfig borderConfig = footprint.getBorderConfig();
         String borderMaterial = borderConfig.isEnabled() ? borderConfig.getPrimaryBorderMaterial() : null;
+        PatternBorderSampler.Prepared preparedBorder = borderMaterial != null
+            ? PatternBorderSampler.prepare(footprint, borderConfig, coordinates)
+            : null;
 
         return PatternGenerationSession.ready(
             footprint,
@@ -84,6 +87,7 @@ public final class PatternGenerationPipeline {
             projector,
             recorder,
             borderConfig,
+            preparedBorder,
             borderMaterial);
     }
 
@@ -107,11 +111,8 @@ public final class PatternGenerationPipeline {
             PatternSample sample = samples.get(i);
             String blockId;
             if (session.borderMaterial() != null
-                && PatternBorderSampler.shouldUseBorderMaterial(
-                    session.footprint(),
-                    session.borderConfig(),
-                    sample,
-                    coordinates)) {
+                && session.preparedBorder() != null
+                && session.preparedBorder().shouldUseBorderMaterial(sample)) {
                 blockId = session.borderMaterial();
             } else {
                 if (phaseListener != null) {

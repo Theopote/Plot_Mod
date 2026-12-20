@@ -177,13 +177,16 @@ public class PatternPreset {
         if (footprint == null) {
             return;
         }
-        footprint.setSource(source);
-        if (source == PatternSource.PROCEDURAL && proceduralConfig != null) {
+        PatternSource effectiveSource = getSource();
+        footprint.setSource(effectiveSource);
+        if (effectiveSource == PatternSource.PROCEDURAL && proceduralConfig != null) {
             footprint.setPattern(proceduralConfig.copy());
-        } else if (source == PatternSource.IMAGE && imageConfig != null) {
+        } else if (effectiveSource == PatternSource.IMAGE && imageConfig != null) {
             footprint.setImagePattern(imageConfig.copy());
         }
-        footprint.setBorderConfig(getBorderConfig());
+        if (borderConfig != null) {
+            footprint.setBorderConfig(borderConfig.copy());
+        }
     }
 
     public static PatternPreset fromFootprint(PatternFootprint footprint, String name) {

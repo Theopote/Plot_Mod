@@ -103,8 +103,18 @@ public final class PatternUiWidgets {
             ImGui.pushID(i);
             final int index = i;
             String material = materials.get(index);
-            ImGui.text(PlotI18n.tr("plugin.pattern.material_slot", index + 1));
-            ImGui.sameLine();
+
+            // 材质颜色块
+            int abgr = PatternPresetBrowserPanel.argbToAbgr(
+                com.plot.core.material.BlockColorRegistry.colorFor(material));
+            imgui.ImVec2 sp = ImGui.getCursorScreenPos();
+            float sw = 14f;
+            float sy = sp.y + (ImGui.getFrameHeight() - sw) * 0.5f;
+            ImGui.getWindowDrawList().addRectFilled(sp.x, sy, sp.x + sw, sy + sw, abgr, 2f);
+            ImGui.getWindowDrawList().addRect(sp.x, sy, sp.x + sw, sy + sw, 0x88FFFFFF, 2f);
+            ImGui.dummy(sw, ImGui.getFrameHeight());
+            ImGui.sameLine(0f, 4f);
+
             if (ImGui.button(UIUtils.getBlockDisplayName(material) + "##mat", 0, 0)) {
                 openBlockPickerIfChanged(material, beforeChange, blockId -> {
                     materials.set(index, blockId);
@@ -114,12 +124,38 @@ public final class PatternUiWidgets {
                     }
                 });
             }
-            ImGui.sameLine();
+            if (index > 0) {
+                ImGui.sameLine(0f, 3f);
+                if (ImGui.smallButton("↑##up")) {
+                    if (beforeChange != null) {
+                        beforeChange.run();
+                    }
+                    java.util.Collections.swap(materials, index, index - 1);
+                    pattern.setMaterials(materials);
+                    if (onChanged != null) {
+                        onChanged.run();
+                    }
+                }
+            }
+            if (index < materials.size() - 1) {
+                ImGui.sameLine(0f, 2f);
+                if (ImGui.smallButton("↓##dn")) {
+                    if (beforeChange != null) {
+                        beforeChange.run();
+                    }
+                    java.util.Collections.swap(materials, index, index + 1);
+                    pattern.setMaterials(materials);
+                    if (onChanged != null) {
+                        onChanged.run();
+                    }
+                }
+            }
+            ImGui.sameLine(0f, 3f);
             boolean canRemove = materials.size() > 2;
             if (!canRemove) {
                 ImGui.beginDisabled();
             }
-            if (ImGui.button(PlotI18n.tr("plugin.pattern.remove_material") + "##rm", 0, 0)) {
+            if (ImGui.smallButton("×##rm")) {
                 if (beforeChange != null) {
                     beforeChange.run();
                 }
@@ -147,6 +183,49 @@ public final class PatternUiWidgets {
                     }
                 });
             }
+            ImGui.sameLine(0f, 6f);
+        }
+        renderQuickPaletteSwapCombo(pattern, beforeChange, onChanged);
+    }
+
+    private record QuickPalette(String labelKey, List<String> blocks) {
+    }
+
+    private static final List<QuickPalette> QUICK_PALETTES = List.of(
+        new QuickPalette("plugin.pattern.quick_palette.stone",
+            List.of("minecraft:stone", "minecraft:stone_bricks", "minecraft:andesite")),
+        new QuickPalette("plugin.pattern.quick_palette.deepslate",
+            List.of("minecraft:polished_deepslate", "minecraft:deepslate_bricks", "minecraft:deepslate_tiles")),
+        new QuickPalette("plugin.pattern.quick_palette.sandstone",
+            List.of("minecraft:smooth_sandstone", "minecraft:sandstone", "minecraft:cut_sandstone")),
+        new QuickPalette("plugin.pattern.quick_palette.brick",
+            List.of("minecraft:bricks", "minecraft:terracotta", "minecraft:orange_terracotta")),
+        new QuickPalette("plugin.pattern.quick_palette.wood",
+            List.of("minecraft:oak_planks", "minecraft:spruce_planks", "minecraft:dark_oak_planks")),
+        new QuickPalette("plugin.pattern.quick_palette.prismarine",
+            List.of("minecraft:prismarine", "minecraft:prismarine_bricks", "minecraft:dark_prismarine")),
+        new QuickPalette("plugin.pattern.quick_palette.quartz_bw",
+            List.of("minecraft:smooth_quartz", "minecraft:polished_blackstone"))
+    );
+
+    private static void renderQuickPaletteSwapCombo(
+            ProceduralPatternConfig pattern,
+            Runnable beforeChange,
+            Runnable onChanged) {
+        ImGui.setNextItemWidth(Math.max(100f, ImGui.getContentRegionAvailX()));
+        if (ImGui.beginCombo("##pattern_quick_palette", PlotI18n.tr("plugin.pattern.quick_palette.title"))) {
+            for (QuickPalette qp : QUICK_PALETTES) {
+                if (ImGui.selectable(PlotI18n.tr(qp.labelKey()) + "##qp_" + qp.labelKey())) {
+                    if (beforeChange != null) {
+                        beforeChange.run();
+                    }
+                    pattern.setMaterials(qp.blocks());
+                    if (onChanged != null) {
+                        onChanged.run();
+                    }
+                }
+            }
+            ImGui.endCombo();
         }
     }
 
@@ -372,8 +451,15 @@ public final class PatternUiWidgets {
             ImGui.pushID(i);
             final int index = i;
             String blockId = palette.get(index);
-            ImGui.text(PlotI18n.tr("plugin.pattern.palette_slot", index + 1));
-            ImGui.sameLine();
+            int abgr = PatternPresetBrowserPanel.argbToAbgr(
+                com.plot.core.material.BlockColorRegistry.colorFor(blockId));
+            imgui.ImVec2 sp = ImGui.getCursorScreenPos();
+            float sw = 14f;
+            float sy = sp.y + (ImGui.getFrameHeight() - sw) * 0.5f;
+            ImGui.getWindowDrawList().addRectFilled(sp.x, sy, sp.x + sw, sy + sw, abgr, 2f);
+            ImGui.getWindowDrawList().addRect(sp.x, sy, sp.x + sw, sy + sw, 0x88FFFFFF, 2f);
+            ImGui.dummy(sw, ImGui.getFrameHeight());
+            ImGui.sameLine(0f, 4f);
             if (ImGui.button(UIUtils.getBlockDisplayName(blockId) + "##palette", 0, 0)) {
                 openBlockPickerIfChanged(blockId, beforeChange, selected -> {
                     palette.set(index, selected);
@@ -403,7 +489,7 @@ public final class PatternUiWidgets {
             }
             ImGui.popID();
         }
-        if (palette.size() < 32) {
+        if (palette.size() < 64) {
             if (ImGui.button(PlotI18n.tr("plugin.pattern.add_palette_block"), 0, 0)) {
                 UIUtils.openBlockPicker("minecraft:white_wool", selected -> {
                     if (beforeChange != null) {
@@ -416,6 +502,30 @@ public final class PatternUiWidgets {
                     }
                 });
             }
+            ImGui.sameLine(0f, 6f);
+        }
+        ImGui.setNextItemWidth(Math.max(100f, ImGui.getContentRegionAvailX()));
+        if (ImGui.beginCombo("##pattern_img_palette_cat", PlotI18n.tr("plugin.pattern.image_palette_fill"))) {
+            String[][] cats = {
+                {"concrete", "plugin.pattern.image_palette_cat.concrete"},
+                {"terracotta", "plugin.pattern.image_palette_cat.terracotta"},
+                {"wool", "plugin.pattern.image_palette_cat.wool"},
+                {"stone", "plugin.pattern.image_palette_cat.stone"},
+                {"wood", "plugin.pattern.image_palette_cat.wood"}
+            };
+            for (String[] cat : cats) {
+                if (ImGui.selectable(PlotI18n.tr(cat[1]) + "##img_pcat_" + cat[0])) {
+                    if (beforeChange != null) {
+                        beforeChange.run();
+                    }
+                    imagePattern.setPaletteBlocks(
+                        com.plot.core.material.BlockColorRegistry.pavingPaletteByCategory(cat[0]));
+                    if (onChanged != null) {
+                        onChanged.run();
+                    }
+                }
+            }
+            ImGui.endCombo();
         }
     }
 

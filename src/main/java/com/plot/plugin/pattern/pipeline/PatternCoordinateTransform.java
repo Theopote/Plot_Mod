@@ -16,19 +16,29 @@ public final class PatternCoordinateTransform {
     }
 
     public static Point transform(ProceduralPatternConfig config, double patternX, double patternZ) {
+        return transform(config, patternX, patternZ, null);
+    }
+
+    public static Point transform(
+            ProceduralPatternConfig config,
+            double patternX,
+            double patternZ,
+            Vec2d pivot) {
         Vec2d offset = config != null ? config.getOffset() : null;
-        double x = patternX + (offset != null ? offset.x : 0.0);
-        double z = patternZ + (offset != null ? offset.y : 0.0);
+        double px = pivot != null ? pivot.x : 0.0;
+        double pz = pivot != null ? pivot.y : 0.0;
+        double rx = patternX - px - (offset != null ? offset.x : 0.0);
+        double rz = patternZ - pz - (offset != null ? offset.y : 0.0);
         if (config == null || skipsRotation(config.getType())) {
-            return new Point(x, z);
+            return new Point(rx + px, rz + pz);
         }
         double radians = Math.toRadians(config.getAngleDegrees());
         if (Math.abs(radians) < 1e-9) {
-            return new Point(x, z);
+            return new Point(rx + px, rz + pz);
         }
         double cos = Math.cos(radians);
         double sin = Math.sin(radians);
-        return new Point(x * cos + z * sin, -x * sin + z * cos);
+        return new Point(rx * cos + rz * sin + px, -rx * sin + rz * cos + pz);
     }
 
     public static boolean skipsRotation(ProceduralPatternConfig.PatternType type) {
@@ -37,6 +47,7 @@ public final class PatternCoordinateTransform {
             || type == ProceduralPatternConfig.PatternType.MOSAIC
             || type == ProceduralPatternConfig.PatternType.SCATTER
             || type == ProceduralPatternConfig.PatternType.RADIAL
+            || type == ProceduralPatternConfig.PatternType.COMPASS_ROSE
             || type == ProceduralPatternConfig.PatternType.FRAME
             || type == ProceduralPatternConfig.PatternType.WINDMILL;
     }
@@ -48,7 +59,8 @@ public final class PatternCoordinateTransform {
         double tileSize = Math.max(1e-6, config.getTileSize());
         double density = Math.max(0.1, config.getDensity());
         return switch (config.getType()) {
-            case HEXAGONAL, HERRINGBONE, DIAMOND, RUNNING_BOND, FISH_SCALE -> tileSize / density;
+            case HEXAGONAL, HERRINGBONE, DIAMOND, RUNNING_BOND -> tileSize / density;
+            case FISH_SCALE -> Math.max(ProceduralPatternConfig.MIN_FISH_SCALE_TILE_SIZE, tileSize / density);
             default -> tileSize;
         };
     }
