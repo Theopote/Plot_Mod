@@ -275,4 +275,93 @@ class DirectionalBlockSpecsTest {
             "minecraft:iron_trapdoor[facing=east,half=bottom,open=false]",
             spec.toSetBlockArgument());
     }
+
+    @Test
+    void endRodAndCopperLightningRodOrientAlongPathAndSkipDuplicates() {
+        List<BlockPos> path = List.of(
+            new BlockPos(0, 10, 0),
+            new BlockPos(0, 10, 0),
+            new BlockPos(1, 10, 0),
+            new BlockPos(2, 10, 0));
+        for (int i = 0; i < path.size(); i++) {
+            BlockSpec endRod = DirectionalBlockSpecs.resolveWirePlacementAlongPath("minecraft:end_rod", path, i);
+            assertEquals("minecraft:end_rod", endRod.blockId());
+            assertEquals("east", endRod.property("facing"));
+
+            BlockSpec copperRod = DirectionalBlockSpecs.resolveWirePlacementAlongPath(
+                "minecraft:weathered_lightning_rod", path, i);
+            assertEquals("minecraft:weathered_lightning_rod", copperRod.blockId());
+            assertEquals("east", copperRod.property("facing"));
+        }
+    }
+
+    @Test
+    void glassPaneAndFenceConnectAlongPathAndMergeAtCrossings() {
+        List<BlockPos> cornerPath = List.of(
+            new BlockPos(0, 5, 0),
+            new BlockPos(1, 5, 0),
+            new BlockPos(1, 5, 0),
+            new BlockPos(1, 5, 1));
+        BlockSpec pane = DirectionalBlockSpecs.resolveWirePlacementAlongPath(
+            "minecraft:black_stained_glass_pane", cornerPath, 1);
+        assertEquals("minecraft:black_stained_glass_pane", pane.blockId());
+        assertEquals("true", pane.property("west"));
+        assertEquals("true", pane.property("south"));
+
+        BlockSpec fence = DirectionalBlockSpecs.resolveWirePlacementAlongPath(
+            "minecraft:dark_oak_fence", cornerPath, 1);
+        assertEquals("minecraft:dark_oak_fence", fence.blockId());
+        assertEquals("true", fence.property("west"));
+        assertEquals("true", fence.property("south"));
+
+        String mergedPane = DirectionalBlockSpecs.mergeIronBarsPlacements(
+            "minecraft:black_stained_glass_pane[east=true,west=true]",
+            "minecraft:black_stained_glass_pane[north=true,south=true]");
+        BlockSpec mergedSpec = BlockSpec.parse(mergedPane);
+        assertEquals("minecraft:black_stained_glass_pane", mergedSpec.blockId());
+        assertEquals("true", mergedSpec.property("east"));
+        assertEquals("true", mergedSpec.property("west"));
+        assertEquals("true", mergedSpec.property("north"));
+        assertEquals("true", mergedSpec.property("south"));
+    }
+
+    @Test
+    void wallWireUsesFlatUpFalseOnStraightAndUpTrueOnTurn() {
+        List<BlockPos> straight = List.of(
+            new BlockPos(0, 6, 0),
+            new BlockPos(1, 6, 0),
+            new BlockPos(2, 6, 0));
+        BlockSpec mid = DirectionalBlockSpecs.resolveWirePlacementAlongPath(
+            "minecraft:deepslate_brick_wall", straight, 1);
+        assertEquals("minecraft:deepslate_brick_wall", mid.blockId());
+        assertEquals("low", mid.property("east"));
+        assertEquals("low", mid.property("west"));
+        assertEquals("false", mid.property("up"));
+
+        List<BlockPos> turn = List.of(
+            new BlockPos(0, 6, 0),
+            new BlockPos(1, 6, 0),
+            new BlockPos(1, 6, 1));
+        BlockSpec corner = DirectionalBlockSpecs.resolveWirePlacementAlongPath(
+            "minecraft:deepslate_brick_wall", turn, 1);
+        assertEquals("low", corner.property("west"));
+        assertEquals("low", corner.property("south"));
+        assertEquals("true", corner.property("up"));
+    }
+
+    @Test
+    void nonIronChainAxisBlocksKeepOriginalIdAtTurnVoxels() {
+        List<BlockPos> turn = List.of(
+            new BlockPos(0, 8, 0),
+            new BlockPos(1, 8, 0),
+            new BlockPos(1, 8, 1));
+        BlockSpec logTurn = DirectionalBlockSpecs.resolveWirePlacementAlongPath("minecraft:oak_log", turn, 1);
+        assertEquals("minecraft:oak_log", logTurn.blockId());
+        assertEquals("z", logTurn.property("axis"));
+
+        BlockSpec customChainTurn = DirectionalBlockSpecs.resolveWirePlacementAlongPath(
+            "examplemod:copper_chain", turn, 1);
+        assertEquals("examplemod:copper_chain", customChainTurn.blockId());
+        assertEquals("z", customChainTurn.property("axis"));
+    }
 }

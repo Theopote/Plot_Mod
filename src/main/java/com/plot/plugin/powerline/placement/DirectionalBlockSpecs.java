@@ -19,11 +19,13 @@ import java.util.Map;
  */
 public final class DirectionalBlockSpecs {
     private static final String LIGHTNING_ROD = "minecraft:lightning_rod";
+    private static final String END_ROD = "minecraft:end_rod";
     private static final String IRON_BARS = "minecraft:iron_bars";
-    /** iron_bars 仅支持水平四向连接；竖向靠连续堆叠表现。 */
+    /** iron_bars / glass_pane / fence 水平四向连接轴。 */
     private static final List<String> IRON_BAR_CONNECTION_AXES = List.of(
         "north", "south", "east", "west");
     private static final String CHAIN = "minecraft:chain";
+    private static final String IRON_CHAIN = "minecraft:iron_chain";
     private static final String SOUL_LANTERN = "minecraft:soul_lantern";
     private static final String LANTERN = "minecraft:lantern";
     private static final String VINE = "minecraft:vine";
@@ -44,16 +46,56 @@ public final class DirectionalBlockSpecs {
 
     /** 塔体成员方向：世界坐标 delta → {@code facing}。 */
     public static BlockSpec lightningRodAlongMember(double deltaX, double deltaY, double deltaZ) {
+        return rodAlongMember(LIGHTNING_ROD, deltaX, deltaY, deltaZ);
+    }
+
+    /** 6 向杆状方块（避雷针 / 末地烛等）：世界坐标 delta → {@code facing}。 */
+    public static BlockSpec rodAlongMember(String blockId, double deltaX, double deltaY, double deltaZ) {
+        String baseId = BlockSpec.parse(blockId).blockId();
         double absX = Math.abs(deltaX);
         double absY = Math.abs(deltaY);
         double absZ = Math.abs(deltaZ);
         if (absY >= absX && absY >= absZ) {
-            return BlockSpec.with(LIGHTNING_ROD, "facing", deltaY >= 0.0 ? "up" : "down");
+            return BlockSpec.with(baseId, "facing", deltaY >= 0.0 ? "up" : "down");
         }
         if (absX >= absZ) {
-            return BlockSpec.with(LIGHTNING_ROD, "facing", deltaX >= 0.0 ? "east" : "west");
+            return BlockSpec.with(baseId, "facing", deltaX >= 0.0 ? "east" : "west");
         }
-        return BlockSpec.with(LIGHTNING_ROD, "facing", deltaZ >= 0.0 ? "south" : "north");
+        return BlockSpec.with(baseId, "facing", deltaZ >= 0.0 ? "south" : "north");
+    }
+
+    /** 是否为 6 向 {@code facing} 杆状方块（避雷针及其铜氧化变体、末地烛）。 */
+    public static boolean isSixWayRodBlock(String blockId) {
+        if (blockId == null || blockId.isBlank()) {
+            return false;
+        }
+        String baseId = BlockSpec.parse(blockId).blockId();
+        return LIGHTNING_ROD.equals(baseId)
+            || END_ROD.equals(baseId)
+            || baseId.endsWith("_lightning_rod")
+            || baseId.endsWith(":lightning_rod")
+            || baseId.endsWith(":end_rod");
+    }
+
+    /** 是否为水平四向布尔连接方块（iron_bars / glass_pane / fence）。 */
+    public static boolean isHorizontalConnectableBlock(String blockId) {
+        if (blockId == null || blockId.isBlank()) {
+            return false;
+        }
+        String baseId = BlockSpec.parse(blockId).blockId();
+        return IRON_BARS.equals(baseId)
+            || "minecraft:glass_pane".equals(baseId)
+            || baseId.endsWith("_glass_pane")
+            || baseId.endsWith("_fence");
+    }
+
+    /** 是否为墙类四向连接方块（{@code *_wall}）。 */
+    public static boolean isWallBlock(String blockId) {
+        if (blockId == null || blockId.isBlank()) {
+            return false;
+        }
+        String baseId = BlockSpec.parse(blockId).blockId();
+        return baseId.endsWith("_wall");
     }
 
     /** 竖向铁栏杆（无水平连接；竖向本体由方块模型表现）。 */
@@ -62,64 +104,134 @@ public final class DirectionalBlockSpecs {
     }
 
     /**
-     * 合并同一 voxel 上两根（或多根）iron_bars 的连接轴。
-     * 非 iron_bars 或与现有方块类型不同则返回 {@code incomingPlacement}。
+     * 合并同一 voxel 上两根（或多根）同类四向连接方块（iron_bars / glass_pane / fence / wall）的连接轴。
+     * 非同类或非四向连接方块则返回 {@code incomingPlacement}。
      */
     public static String mergeIronBarsPlacements(String existingPlacement, String incomingPlacement) {
         BlockSpec existing = BlockSpec.parse(existingPlacement);
         BlockSpec incoming = BlockSpec.parse(incomingPlacement);
-        if (!IRON_BARS.equals(existing.blockId()) || !IRON_BARS.equals(incoming.blockId())) {
+        String baseId = existing.blockId();
+        if (baseId == null || !baseId.equals(incoming.blockId())) {
             return incomingPlacement;
         }
-        Map<String, String> merged = new LinkedHashMap<>();
-        for (String axis : IRON_BAR_CONNECTION_AXES) {
-            if (isIronBarConnection(existing.property(axis)) || isIronBarConnection(incoming.property(axis))) {
-                merged.put(axis, "true");
+        if (isHorizontalConnectableBlock(baseId)) {
+            Map<String, String> merged = new LinkedHashMap<>();
+            for (String axis : IRON_BAR_CONNECTION_AXES) {
+                if (isIronBarConnection(existing.property(axis)) || isIronBarConnection(incoming.property(axis))) {
+                    merged.put(axis, "true");
+                }
             }
+            if (merged.isEmpty()) {
+                return incomingPlacement;
+            }
+            return BlockSpec.with(baseId, merged).toSetBlockArgument();
         }
-        if (merged.isEmpty()) {
-            return incomingPlacement;
+        if (isWallBlock(baseId)) {
+            Map<String, String> merged = new LinkedHashMap<>();
+            for (String axis : IRON_BAR_CONNECTION_AXES) {
+                if (isWallConnection(existing.property(axis)) || isWallConnection(incoming.property(axis))) {
+                    merged.put(axis, "low");
+                }
+            }
+            if (merged.isEmpty()) {
+                return incomingPlacement;
+            }
+            merged.put("up", isStraightWallTwoWay(merged) ? "false" : "true");
+            return BlockSpec.with(baseId, merged).toSetBlockArgument();
         }
-        return BlockSpec.with(IRON_BARS, merged).toSetBlockArgument();
+        return incomingPlacement;
     }
 
     private static boolean isIronBarConnection(String value) {
         return "true".equalsIgnoreCase(value);
     }
 
+    private static boolean isWallConnection(String value) {
+        return "low".equalsIgnoreCase(value) || "tall".equalsIgnoreCase(value);
+    }
+
+    private static boolean isStraightWallTwoWay(Map<String, String> props) {
+        if (props.size() != 2) {
+            return false;
+        }
+        return (props.containsKey("east") && props.containsKey("west"))
+            || (props.containsKey("north") && props.containsKey("south"));
+    }
+
     /** 塔体成员方向：世界坐标 delta → iron_bars 水平连接轴（竖向成员无属性）。 */
     public static BlockSpec ironBarsAlongMember(double deltaX, double deltaY, double deltaZ) {
+        return horizontalConnectableAlongMember(IRON_BARS, deltaX, deltaY, deltaZ);
+    }
+
+    public static BlockSpec horizontalConnectableAlongMember(
+            String blockId,
+            double deltaX,
+            double deltaY,
+            double deltaZ) {
+        String baseId = BlockSpec.parse(blockId).blockId();
         double absX = Math.abs(deltaX);
         double absY = Math.abs(deltaY);
         double absZ = Math.abs(deltaZ);
         if (absY >= absX && absY >= absZ) {
-            return verticalIronBars();
+            return BlockSpec.of(baseId);
         }
         if (absX >= absZ) {
-            return BlockSpec.with(IRON_BARS, deltaX >= 0.0 ? "east" : "west", "true");
+            return BlockSpec.with(baseId, deltaX >= 0.0 ? "east" : "west", "true");
         }
-        return BlockSpec.with(IRON_BARS, deltaZ >= 0.0 ? "south" : "north", "true");
+        return BlockSpec.with(baseId, deltaZ >= 0.0 ? "south" : "north", "true");
     }
 
     /**
-     * 按 6-连通体素路径设置 iron_bars 连接，使斜撑在 Minecraft 中首尾相连。
+     * 按 6-连通体素路径设置 iron_bars 连接，使斜撑/导线在 Minecraft 中首尾相连。
      */
     public static BlockSpec ironBarsAlongVoxelPath(List<BlockPos> path, int index) {
+        return horizontalConnectableAlongVoxelPath(IRON_BARS, path, index);
+    }
+
+    /** 按 6-连通体素路径设置水平四向连接方块（iron_bars / glass_pane / fence）连接轴。 */
+    public static BlockSpec horizontalConnectableAlongVoxelPath(String blockId, List<BlockPos> path, int index) {
+        String baseId = BlockSpec.parse(blockId).blockId();
         if (path == null || path.isEmpty() || index < 0 || index >= path.size()) {
-            return verticalIronBars();
+            return BlockSpec.of(baseId);
         }
         Map<String, String> props = new LinkedHashMap<>();
         BlockPos current = path.get(index);
-        if (index > 0) {
-            mergeIronBarConnection(props, current, path.get(index - 1));
+        BlockPos prev = nextDistinct(path, index, -1);
+        if (prev != null) {
+            mergeIronBarConnection(props, current, prev);
         }
-        if (index < path.size() - 1) {
-            mergeIronBarConnection(props, current, path.get(index + 1));
+        BlockPos next = nextDistinct(path, index, 1);
+        if (next != null) {
+            mergeIronBarConnection(props, current, next);
         }
         if (props.isEmpty()) {
-            return verticalIronBars();
+            return BlockSpec.of(baseId);
         }
-        return BlockSpec.with(IRON_BARS, props);
+        return BlockSpec.with(baseId, props);
+    }
+
+    /** 按 6-连通体素路径设置墙类方块（*_wall）连接轴，直线段平滑无垛柱（up=false）。 */
+    public static BlockSpec wallAlongVoxelPath(String blockId, List<BlockPos> path, int index) {
+        String baseId = BlockSpec.parse(blockId).blockId();
+        if (path == null || path.isEmpty() || index < 0 || index >= path.size()) {
+            return BlockSpec.with(baseId, "up", "true");
+        }
+        Map<String, String> raw = new LinkedHashMap<>();
+        BlockPos current = path.get(index);
+        BlockPos prev = nextDistinct(path, index, -1);
+        if (prev != null) {
+            mergeIronBarConnection(raw, current, prev);
+        }
+        BlockPos next = nextDistinct(path, index, 1);
+        if (next != null) {
+            mergeIronBarConnection(raw, current, next);
+        }
+        Map<String, String> props = new LinkedHashMap<>();
+        for (String axis : raw.keySet()) {
+            props.put(axis, "low");
+        }
+        props.put("up", isStraightWallTwoWay(props) ? "false" : "true");
+        return BlockSpec.with(baseId, props);
     }
 
     /** 厚度扩展体素：朝向中心线锚点连接。 */
@@ -160,16 +272,38 @@ public final class DirectionalBlockSpecs {
         return BlockSpec.with(normalizeChainBlockId(blockId), "axis", "y");
     }
 
-    /** 是否为沿 {@code axis} 属性首尾相接的链子类方块。 */
+    /** 是否为沿 {@code axis} 属性首尾相接的链子或轴向柱类方块。 */
     public static boolean usesAxisChainPlacement(String blockId) {
         if (blockId == null || blockId.isBlank()) {
             return false;
         }
         String baseId = BlockSpec.parse(blockId).blockId();
-        if (CHAIN.equals(baseId) || baseId.endsWith(":chain") || baseId.endsWith("_chain")) {
+        if (CHAIN.equals(baseId)
+                || IRON_CHAIN.equals(baseId)
+                || baseId.endsWith(":chain")
+                || baseId.endsWith("_chain")
+                || baseId.endsWith("_log")
+                || baseId.endsWith("_wood")
+                || baseId.endsWith("_stem")
+                || baseId.endsWith("_hyphae")
+                || baseId.endsWith("_pillar")
+                || "minecraft:basalt".equals(baseId)
+                || "minecraft:polished_basalt".equals(baseId)
+                || "minecraft:bone_block".equals(baseId)
+                || "minecraft:bamboo_block".equals(baseId)
+                || "minecraft:stripped_bamboo_block".equals(baseId)
+                || "minecraft:hay_block".equals(baseId)) {
             return true;
         }
         return hasAxisBlockProperty(baseId);
+    }
+
+    private static boolean isIronChainBlock(String blockId) {
+        if (blockId == null || blockId.isBlank()) {
+            return false;
+        }
+        String baseId = BlockSpec.parse(blockId).blockId();
+        return CHAIN.equals(baseId) || IRON_CHAIN.equals(baseId);
     }
 
     /**
@@ -196,10 +330,11 @@ public final class DirectionalBlockSpecs {
     }
 
     /**
-     * 导线用链子：直线段保持 axis 链；转角/折线节点改用 iron_bars 多向连接（chain 无法同时表达 x+z）。
+     * 导线用链子：铁链直线段保持 axis，转角/折线节点改用 iron_bars 多向连接；
+     * 非铁链（如原木/石柱/铜链/自定义链）保持原方块 ID 并沿路径定向，不偷换成 iron_bars。
      */
     public static BlockSpec wireChainPlacementAlongPath(String blockId, List<BlockPos> path, int index) {
-        if (isWireTurnVoxel(path, index)) {
+        if (isIronChainBlock(blockId) && isWireTurnVoxel(path, index)) {
             return ironBarsAlongVoxelPath(path, index);
         }
         return chainAlongVoxelPath(blockId, path, index);
@@ -271,24 +406,24 @@ public final class DirectionalBlockSpecs {
 
     /**
      * 沿成员方向解析 BlockState（塔体成员、绝缘子串等）。
-     * 无成员向量时避雷针默认为竖向朝上。
+     * 无成员向量时避雷针/末地烛默认为竖向朝上。
      */
     public static BlockSpec resolveMemberPlacement(
             String blockId,
             Double deltaX,
             Double deltaY,
             Double deltaZ) {
-        if ("minecraft:lightning_rod".equals(blockId)) {
+        if (isSixWayRodBlock(blockId)) {
             if (deltaX != null && deltaY != null && deltaZ != null) {
-                return lightningRodAlongMember(deltaX, deltaY, deltaZ);
+                return rodAlongMember(blockId, deltaX, deltaY, deltaZ);
             }
-            return verticalLightningRod();
+            return BlockSpec.with(BlockSpec.parse(blockId).blockId(), "facing", "up");
         }
-        if ("minecraft:iron_bars".equals(blockId)) {
+        if (isHorizontalConnectableBlock(blockId)) {
             if (deltaX != null && deltaY != null && deltaZ != null) {
-                return ironBarsAlongMember(deltaX, deltaY, deltaZ);
+                return horizontalConnectableAlongMember(blockId, deltaX, deltaY, deltaZ);
             }
-            return verticalIronBars();
+            return BlockSpec.of(BlockSpec.parse(blockId).blockId());
         }
         if (usesAxisChainPlacement(blockId) && deltaX != null && deltaY != null && deltaZ != null) {
             return chainAlongMember(blockId, deltaX, deltaY, deltaZ);
@@ -297,17 +432,23 @@ public final class DirectionalBlockSpecs {
     }
 
     /**
-     * 导线/绝缘子串沿路径放置：链子、避雷针、铁栏杆等按相邻体素逐步定向。
+     * 导线/绝缘子串沿路径放置：链子/轴向柱、避雷针/末地烛、铁栏杆/玻璃板/栅栏、墙等按相邻体素逐步定向。
      */
     public static BlockSpec resolveWirePlacementAlongPath(String blockId, List<BlockPos> path, int index) {
+        if (blockId == null || blockId.isBlank()) {
+            return BlockSpec.of(blockId);
+        }
         if (usesAxisChainPlacement(blockId)) {
             return wireChainPlacementAlongPath(blockId, path, index);
         }
-        if (LIGHTNING_ROD.equals(blockId)) {
-            return lightningRodAlongVoxelPath(path, index);
+        if (isSixWayRodBlock(blockId)) {
+            return rodAlongVoxelPath(blockId, path, index);
         }
-        if (IRON_BARS.equals(blockId)) {
-            return ironBarsAlongVoxelPath(path, index);
+        if (isHorizontalConnectableBlock(blockId)) {
+            return horizontalConnectableAlongVoxelPath(blockId, path, index);
+        }
+        if (isWallBlock(blockId)) {
+            return wallAlongVoxelPath(blockId, path, index);
         }
         return BlockSpec.of(blockId);
     }
@@ -378,22 +519,26 @@ public final class DirectionalBlockSpecs {
         return block;
     }
 
-    private static BlockSpec lightningRodAlongVoxelPath(List<BlockPos> path, int index) {
+    private static BlockSpec rodAlongVoxelPath(String blockId, List<BlockPos> path, int index) {
+        String baseId = BlockSpec.parse(blockId).blockId();
         if (path == null || path.isEmpty() || index < 0 || index >= path.size()) {
-            return verticalLightningRod();
+            return BlockSpec.with(baseId, "facing", "up");
         }
         BlockPos current = path.get(index);
-        if (index < path.size() - 1) {
-            return lightningRodAlongBlockStep(current, path.get(index + 1));
+        BlockPos next = nextDistinct(path, index, 1);
+        if (next != null) {
+            return rodAlongBlockStep(baseId, current, next);
         }
-        if (index > 0) {
-            return lightningRodAlongBlockStep(path.get(index - 1), current);
+        BlockPos previous = nextDistinct(path, index, -1);
+        if (previous != null) {
+            return rodAlongBlockStep(baseId, previous, current);
         }
-        return verticalLightningRod();
+        return BlockSpec.with(baseId, "facing", "up");
     }
 
-    private static BlockSpec lightningRodAlongBlockStep(BlockPos from, BlockPos to) {
-        return lightningRodAlongMember(
+    private static BlockSpec rodAlongBlockStep(String blockId, BlockPos from, BlockPos to) {
+        return rodAlongMember(
+            blockId,
             to.getX() - from.getX(),
             to.getY() - from.getY(),
             to.getZ() - from.getZ());
