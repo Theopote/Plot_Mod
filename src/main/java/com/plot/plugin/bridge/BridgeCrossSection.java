@@ -4,7 +4,25 @@ import java.util.List;
 import java.util.Objects;
 
 /** Bands run from the directed alignment's positive normal to its negative normal. */
-public record BridgeCrossSection(Use use, List<Band> bands, String leftRailing, String rightRailing) {
+public record BridgeCrossSection(Use use, List<Band> bands, String leftRailing, String rightRailing, Lights lights) {
+    public enum LightsSide { LEFT, RIGHT, BOTH, ALTERNATE }
+    public record Lights(LightsSide side, int spacing) {
+        public Lights {
+            Objects.requireNonNull(side);
+            if (spacing < 3 || spacing > 64) throw new IllegalArgumentException("light_spacing");
+        }
+        Lights reversed() {
+            return new Lights(switch (side) {
+                case LEFT -> LightsSide.RIGHT;
+                case RIGHT -> LightsSide.LEFT;
+                default -> side;
+            }, spacing);
+        }
+    }
+
+    public BridgeCrossSection(Use use, List<Band> bands, String left, String right) {
+        this(use, bands, left, right, null);
+    }
     public BridgeCrossSection(Use use, List<Band> bands) {
         this(use, bands, null, null);
     }
@@ -17,7 +35,7 @@ public record BridgeCrossSection(Use use, List<Band> bands, String leftRailing, 
 
     public boolean hasRailings() { return leftRailing != null || rightRailing != null; }
 
-    public enum Use { GENERAL, ROAD, RAIL_BED, FOOT }
+    public enum Use { GENERAL, ROAD, RAIL_BED, FOOT, RAIL_TRACK }
     public enum Kind { TRAVEL, WALK, MEDIAN, EDGE }
 
     public record Band(Kind kind, int width, String material) {
@@ -37,12 +55,15 @@ public record BridgeCrossSection(Use use, List<Band> bands, String leftRailing, 
             throw new IllegalArgumentException("cross_passage");
         leftRailing = railing(bands.getFirst(), leftRailing);
         rightRailing = railing(bands.getLast(), rightRailing);
+        if (lights != null && ((lights.side != LightsSide.RIGHT && leftRailing == null)
+                || (lights.side != LightsSide.LEFT && rightRailing == null)))
+            throw new IllegalArgumentException("railing_edge");
         if (bands.stream().mapToInt(Band::width).sum() > BridgeProject.MAX_WIDTH)
             throw new IllegalArgumentException("width");
     }
 
     public BridgeCrossSection reversed() {
-        return new BridgeCrossSection(use, bands.reversed(), rightRailing, leftRailing);
+        return new BridgeCrossSection(use, bands.reversed(), rightRailing, leftRailing, lights == null ? null : lights.reversed());
     }
 
     public int width() { return bands.stream().mapToInt(Band::width).sum(); }

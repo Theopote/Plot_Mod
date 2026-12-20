@@ -1,0 +1,99 @@
+package com.plot.plugin.bridge;
+
+import com.plot.api.world.RoadSectionView;
+import com.plot.plugin.bridge.BridgeProject.*;
+import java.util.List;
+import java.util.UUID;
+
+/** Read-only import. Resync replaces only the source geometry and elevation. */
+final class BridgeRoadImport {
+    private BridgeRoadImport() {}
+
+    static Design create(String name, RoadSectionView source) {
+        int width = source.totalWidth();
+        var b = source.bands();
+        var outer = new java.util.ArrayList<BridgeCrossSection.Band>();
+        add(outer, BridgeCrossSection.Kind.WALK, b.sidewalk(), "minecraft:stone_bricks");
+        add(outer, BridgeCrossSection.Kind.TRAVEL, b.bike(), "minecraft:green_concrete");
+        add(outer, BridgeCrossSection.Kind.EDGE, b.shoulder(), "minecraft:andesite");
+        var bands = new java.util.ArrayList<>(outer);
+        add(bands, BridgeCrossSection.Kind.TRAVEL, b.medianStart(), "minecraft:smooth_stone");
+        add(bands, BridgeCrossSection.Kind.MEDIAN, b.medianWidth(), "minecraft:stone_bricks");
+        add(bands, BridgeCrossSection.Kind.TRAVEL,
+            source.carriagewayWidth() - b.medianStart() - b.medianWidth(), "minecraft:smooth_stone");
+        bands.addAll(outer.reversed());
+        var cross = new BridgeCrossSection(BridgeCrossSection.Use.ROAD, bands);
+        var slab = BridgeProject.PRESETS.get(BridgeProject.SLAB);
+        var section = new Section(slab.structure(), 1, width, slab.thickness(), slab.materials(),
+            null, null, null, null, null, cross);
+        return checked(new Design(UUID.randomUUID(), 1, name, path(source), walk(source), section,
+            profile(source), null, source));
+    }
+
+    private static void add(List<BridgeCrossSection.Band> bands, BridgeCrossSection.Kind kind, int width, String state) {
+        if (width > 0) bands.add(new BridgeCrossSection.Band(kind, width, state));
+    }
+
+    static Design resync(Design previous, RoadSectionView current) {
+        var old = previous.source();
+        if (old == null || !old.sameSource(current)) throw new IllegalArgumentException("road_source");
+        var range = current.slice(old.from(), old.to());
+        return checked(new Design(previous.id(), Math.incrementExact(previous.revision()), previous.name(),
+            path(range), walk(range), previous.section(), profile(range), previous.spans(), range));
+    }
+
+    record Comparison(int overlappingWrites, int differingTargets, int unmatchedSurfaces,
+                      RoadSectionView.Position firstOverlap, String firstRoles) {}
+
+    /** Diagnostic only. No matches, even a perfect surface match, can grant ownership. */
+    static Comparison compare(Design design, BridgePlacementPlan plan) {
+        if (design.source() == null || !plan.importOnly() || !plan.key().bridge().equals(design.id())
+                || plan.key().revision() != design.revision() || !plan.isUsableForPreview(plan.key(), plan.job()))
+            throw new IllegalArgumentException("road_source");
+        var positions = new java.util.LinkedHashMap<RoadSectionView.Position, BridgePlacementPlan.Write>();
+        for (var w : plan.writes()) positions.put(new RoadSectionView.Position(w.x(), w.y(), w.z()), w);
+        var cells = design.source().inspect(positions.keySet());
+        int overlaps = 0, differs = 0, gaps = 0;
+        RoadSectionView.Position first = null;
+        String firstRoles = "";
+        for (var entry : positions.entrySet()) {
+            var cell = cells.get(entry.getKey());
+            var role = plan.roles().get(entry.getValue());
+            if (role == Role.DECK_SURFACE && (cell == null || !design.source().road().equals(cell.surfaceRoad()))) gaps++;
+            if (cell == null || cell.target() == null) continue;
+            if (first == null) {
+                first = entry.getKey();
+                firstRoles = role + " / " + cell.role();
+            }
+            overlaps++;
+            if (!cell.target().equals(entry.getValue().state())) differs++;
+        }
+        return new Comparison(overlaps, differs, gaps, first, firstRoles);
+    }
+    private static int walk(RoadSectionView source) { return Math.addExact(source.surfaceAt(source.from()), 1); }
+
+    private static BridgeProfile profile(RoadSectionView s) {
+        int end = Math.addExact(s.surfaceAt(s.to()), 1);
+        return end == walk(s) ? null : new BridgeProfile(end, List.of());
+    }
+
+    // Only accept a projected grade when every deck column agrees with the road raster.
+    private static Design checked(Design design) {
+        var s = design.source();
+        if (s.heights().isEmpty()) return design;
+        double dx = (s.x1() - s.x0()) / s.length(), dz = (s.z1() - s.z0()) / s.length();
+        for (var sweep : BridgePlanner.prepare(design).sweeps()) {
+            if (sweep.role() != Role.DECK_SURFACE) continue;
+            for (var row : sweep.rows()) for (int x = row.start(); x < row.end(); x++) {
+                double station = (x + .5 - s.x0()) * dx + (row.z() + .5 - s.z0()) * dz;
+                if (s.surfaceAt(Math.clamp(station, s.from(), s.to())) != sweep.top() - 1)
+                    throw new IllegalArgumentException("road_grade");
+            }
+        }
+        return design;
+    }
+
+    private static Alignment path(RoadSectionView s) {
+        return new Alignment(Space.WORLD_XZ, s.x(s.from()), s.z(s.from()), s.x(s.to()), s.z(s.to()));
+    }
+}

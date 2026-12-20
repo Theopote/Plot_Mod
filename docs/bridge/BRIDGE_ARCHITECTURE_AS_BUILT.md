@@ -1,0 +1,41 @@
+# 桥梁设计器实现架构
+
+2026-12-20 工作树快照。生产挖方与道路接管均冻结。交付边界见 [验收矩阵](BRIDGE_FINAL_ACCEPTANCE.md)。
+
+## 数据与作用域
+
+入口 BridgeDesignerPlugin 通过 BridgeProjectEvents 和 BridgeCoordinator 切换 BridgeSession。会话以项目 ID 和标准化绝对路径隔离。BridgeStore 将身份映射为文件 UUID，未保存工程用 drafts 子目录。先保存后发布会话变更。不能从同名工程猜测来源。保存、另存、异常恢复及迁移应一并审查。
+
+BridgeProject.schemaVersion 为 1。Design 保存 UUID、revision、名称、世界 XZ 路径、行走面 Y、Section、可选 profile、spans 和 source。Design.edit 增加版本，copy 创建新 UUID 并保留来源限制。Section 保存实际展开的结构尺寸、材质、横断面、支撑、桥台、引道、专用结构参数与廊桥。BridgeStore 省略空扩展，保持旧文件默认行为。不能据此推断旧插件可读取新字段。
+
+## 从草稿到世界
+
+1. BridgePanel 保存未提交输入。BridgePath 处理有方向的中心线，BridgeProfile 计算标高，BridgeSpans 保留人工站点、锁与排除区。BridgePathFit 只调整可适配的尺寸，经过 prepare 后交还草稿。预设卡片由测试场景生成，不作施工证据。
+2. BridgePlanner.prepare 计算桥面、构件离散和支撑布局。梁式及栈桥可用的路径组合由实际校验决定。拱、刚构、桁架、斜拉、悬索使用直线平坡约束。BridgeRod 离散杆件，BridgeCrossSection.Partition 分配桥面单元。
+3. Layout.finish 经 BridgeSite 验证材质与世界列，BridgeSupports、BridgeApproachPlanner 等共享地形预算。栏杆、灯、轨道与廊桥并入同一批 writes 和角色表。地形快照绑定 key，调用方必须使用最终 plan.key()。每个位置只有一个目标。写入哈希不替代项目、版本、世界连接、维度、投影、地形、材质、算法和策略校验。
+4. BridgePreview 用服务实例和 UUID 限定 Ghost 所有者。过期 token 不得重新发布。AIR 切挖仅显示轮廓。BridgePlacementPlan.isUsableForPreview 与 isEligibleForConstruction 分开，含正式切挖或 importOnly 均不可施工。
+5. BridgeRuntime.build 再验项目、权限、世界、快照和可达性。BridgeBuild.startOwned 进入共享 History 与 checked placement，按 executionWaves 等待前置确认。基础先于上部，塔和锚先于索，柱先于屋顶，桥面先于栏杆和轨道，灯最后。撤销逆批次，重做复查。只有可确认的成功位置进入可回放范围。BridgeRecovery 保存需核对记录，重叠操作受阻。客户端观察不等同于服务端归属证明。
+
+## 跨插件边界
+
+RoadSystemPlugin 在启用后注册 RoadSectionView.Reader，停用时解除。桥梁无道路 UI 依赖。道路区段视图来自有效预览，携带项目、文件、世界、投影、道路和边 ID、revision、里程、路面 Y 与分带。当前限两个端点的直线，来源带纵坡时对每个桥面坐标验证道路栅格标高。RoadSectionSnapshot 在停用清除前复制 placementRecords 与 expectedRoadSurfaces，合计多于 32768 条时保留导入、拒绝比较。捕获后不持有世界或活动计划。重新激活、切换项目、网络改版、地形世代失效或插件卸载均使旧视图不可用。BridgeRoadImport 创建独立只读来源设计，显式同步保留用户断面。比较仅读取桥写入坐标处的道路目标、图层和预期路面。没有道路排除、转移所有权、清理旧世界或跨插件事务。
+
+## 线程与限制
+
+面板、当前道路选择与活动世界读取使用宿主客户端上下文。不得把世界引用交给后台任务。服务端测试用独立结构场地与同步队列，不能代表远程客户端。8192 写入、4096 列、1024 行及探测上限保持不变。各族示例见 [预设目录](BRIDGE_PRESET_CATALOG.md)。
+
+## 源码导航
+
+| 检查入口 | 关键调用和边界 |
+|---|---|
+| [BridgeDesignerPlugin](../../src/main/java/com/plot/plugin/BridgeDesignerPlugin.java) | onEnable、switchProject、releasePanel、onDisable 管理实例 |
+| [BridgeStore](../../src/main/java/com/plot/plugin/bridge/BridgeStore.java) | load、decode、encode、verifyUnchanged、save 保证 schema 往返和并发改动拒绝 |
+| [BridgePlanner](../../src/main/java/com/plot/plugin/bridge/BridgePlanner.java) | plan → prepare → Layout.finish，先计算布局再读场地 |
+| [BridgeApproachPlanner](../../src/main/java/com/plot/plugin/bridge/BridgeApproachPlanner.java) | assertCutPlanConsistency 对照 AIR、占用与证据 |
+| [BridgePlacementPlan](../../src/main/java/com/plot/plugin/bridge/BridgePlacementPlan.java) | isUsableForPreview 与 isEligibleForConstruction，后者额外检查 importOnly 和 hasFormalCuts |
+| [BridgePreview](../../src/main/java/com/plot/plugin/bridge/BridgePreview.java) | begin、publish、require、clear 管理 token 和 GhostBlockOwners.BRIDGE |
+| [BridgeRuntime](../../src/main/java/com/plot/plugin/bridge/BridgeRuntime.java) | build 现场准入，compareRoad 要求绑定快照的当前计划 |
+| [BridgeBuild](../../src/main/java/com/plot/plugin/bridge/BridgeBuild.java) | startOwned、executionWaves、runWave、WriteGuard.baseline、observed 和共享历史 |
+| [BridgeRecovery](../../src/main/java/com/plot/plugin/bridge/BridgeRecovery.java) | check、save 保护需人工核对的坐标 |
+| [RoadSystemPlugin](../../src/main/java/com/plot/plugin/RoadSystemPlugin.java) | readSelectedSection、captureSection，选择有效性与停用快照 |
+| [BridgeRoadImport](../../src/main/java/com/plot/plugin/bridge/BridgeRoadImport.java) | create、resync、checked、compare 仅处理设计与计划数据 |

@@ -17,6 +17,77 @@ import static org.junit.jupiter.api.Assertions.*;
 final class RailingTest {
     private static final String STONE = "minecraft:stone";
 
+    @Test void isolatedTracksHaveExactStatesAndSeparateHistoryWaves() {
+        var travel = new Band(Kind.TRAVEL, 7, STONE);
+        var section = CrossSectionTest.section(new BridgeCrossSection(Use.RAIL_TRACK, List.of(travel)));
+        for (int sign : List.of(-1, 1)) for (boolean x : List.of(true, false)) {
+            var d = design(section, 0, 0, x ? sign * 20 : 0, x ? 0 : sign * 20);
+            var p = plan(d);
+            assertEquals(20, p.count(Role.TRACK));
+            var last = BridgeBuild.executionWaves(p).getLast();
+            assertEquals(20, last.size());
+            for (int i : last) {
+                var w = p.writes().get(i);
+                assertEquals(BridgeTrack.target(x), w.state());
+                assertEquals(64, w.y());
+                assertEquals(0, x ? w.z() : w.x());
+            }
+            verifyHistory(d, "rail history");
+        }
+        assertThrows(IllegalArgumentException.class, () -> plan(design(section, 0, 0, 20, 1)));
+        var grade = Design.draft("grade").edit("grade", new Alignment(Space.WORLD_XZ, 0, 0, 32, 0),
+            64, section, new BridgeProfile(68, List.of()));
+        assertThrows(IllegalArgumentException.class, () -> plan(grade));
+        var d = design(section, 0, 0, 20, 0);
+        var site = new ApproachChecks.LandSite();
+        site.overlay = (c, y) -> y == 65 && c.x() == 20 && c.z() == 0
+            ? Sample.of(BridgeSupports.Kind.PROTECTED, "minecraft:rail") : null;
+        assertThrows(Problem.class, () -> BridgePlanner.plan(d, SlabChecks.key(d), SlabChecks.JOB, site));
+    }
+    @Test void lightsFollowCurvesGradesAndRejectObstructions() {
+        var edge = new Band(Kind.EDGE, 1, STONE);
+        var bands = List.of(edge, new Band(Kind.WALK, 5, STONE), edge);
+        for (var side : LightsSide.values()) {
+            var cross = new BridgeCrossSection(Use.FOOT, bands, STONE, STONE, new Lights(side, 8));
+            var section = CrossSectionTest.section(cross);
+            var bend = BridgeCurveTest.bend(12);
+            var d = Design.draft("lights").edit("lights", bend, 64, section);
+            var rev = Design.draft("rev").edit("rev", bend.reversed(), 64, CrossSectionTest.section(cross.reversed()));
+            assertEquals(plan(d).writes(), plan(rev).writes());
+            verifyHistory(d, "curved lamps");
+            var grade = Design.draft("grade").edit("grade", new Alignment(Space.WORLD_XZ, -24, 0, 24, 0),
+                64, section, new BridgeProfile(70, List.of()));
+            verifyHistory(grade, "graded lamps");
+            var site = new ApproachChecks.LandSite();
+            site.overlay = (c, y) -> y == 65 && Math.abs(c.z()) == 3
+                ? Sample.of(BridgeSupports.Kind.PROTECTED, "minecraft:chest") : null;
+            var flat = design(section, -16, 0, 16, 0);
+            assertThrows(Problem.class, () -> BridgePlanner.plan(flat, SlabChecks.key(flat), SlabChecks.JOB, site));
+        }
+    }
+    @Test void lampsUseAcknowledgedRailAndRoundTrip(@TempDir java.nio.file.Path dir) throws Exception {
+        var edge = new Band(Kind.EDGE, 1, STONE);
+        var bands = List.of(edge, new Band(Kind.WALK, 5, STONE), edge);
+        var lights = new Lights(LightsSide.ALTERNATE, 8);
+        assertThrows(IllegalArgumentException.class, () -> new BridgeCrossSection(Use.FOOT, bands, null, STONE, lights));
+        var cross = new BridgeCrossSection(Use.FOOT, bands, STONE, STONE, lights);
+        var d = design(CrossSectionTest.section(cross), -16, 0, 16, 0);
+        var p = plan(d);
+        assertEquals(4, p.count(Role.LIGHT));
+        var waves = BridgeBuild.executionWaves(p);
+        assertEquals(4, waves.getLast().size());
+        for (int index : waves.getLast()) {
+            var w = p.writes().get(index);
+            assertEquals("minecraft:sea_lantern", w.state());
+            assertEquals(65, w.y());
+            assertEquals(3, Math.abs(w.z()));
+        }
+        var store = new BridgeStore(dir, "lights", "lights.plot");
+        var project = store.load().add(d);
+        store.save(project);
+        assertEquals(project, store.load());
+        verifyHistory(d, "R8 lights");
+    }
     @Test void sixStylesWithRealRoleCoverageAndSeparateRailWaves(@TempDir java.nio.file.Path dir) throws Exception {
         var store = new BridgeStore(dir, "presets", "styles.plot");
         var project = store.load();
@@ -151,7 +222,7 @@ final class RailingTest {
         verifyHistory(d, "P307");
     }
 
-    private static void verifyHistory(Design d, String label) {
+    static void verifyHistory(Design d, String label) {
         var site = new ApproachChecks.WorldBackedApproachSite();
         var p = BridgePlanner.plan(d, SlabChecks.key(d), SlabChecks.JOB, site);
         var queue = new BlockPlacementScheduler();

@@ -306,7 +306,9 @@ public final class BridgePlanner {
                 roles.put(w, role);
             }
             if (design.spans() != null) design.spans().checkVolumes(writes);
-            return new BridgePlacementPlan(key, job, writes, List.of(), MaterialStatus.VERIFIED, snapshot, roles);
+            return new BridgePlacementPlan(key, job, writes,
+                List.of(),
+                MaterialStatus.VERIFIED, snapshot, roles, design.source() != null);
         }
     }
 

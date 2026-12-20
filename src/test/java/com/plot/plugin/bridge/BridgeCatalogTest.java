@@ -10,6 +10,42 @@ import static com.plot.plugin.bridge.BridgeProject.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 final class BridgeCatalogTest {
+    @Test void explicitFitKeepsLockedStationsAndDoesNotMutateTheOriginal() {
+        var original = design(PRESETS.get(WALL), -24, 0, 24, 0);
+        var spans = BridgeSpans.equal(3, List.of());
+        var locked = new BridgeSpans(spans.marks().stream()
+            .map(m -> new BridgeSpans.Mark(m.id(), m.fraction(), true)).toList(), spans.zones());
+        var d = original.edit(original.name(), original.alignment(), 64, original.section(), null, locked);
+        assertFalse(BridgePathFit.applicable(d));
+        var frame = d.applyPreset(STRAIGHT_FRAME);
+        var fitted = frame.edit(frame.name(), frame.alignment(), frame.elevation(), BridgePathFit.fit(frame));
+        assertEquals(locked, fitted.spans());
+        assertEquals(original.alignment(), fitted.alignment());
+        assertEquals(PRESETS.get(WALL), original.section());
+    }
+    @Test void fittingPreservesPathMaterialsAndIndependentDesignFields() {
+        int styles = 0;
+        for (var s : PRESETS.values()) {
+            int half = s.stay() == null ? 18 : 36;
+            var d = design(s, -half, 0, half, 0);
+            if (!BridgePathFit.applicable(d)) continue;
+            var fitted = BridgePathFit.fit(d);
+            assertEquals(s.materials(), fitted.materials());
+            assertEquals(s.crossSection(), fitted.crossSection());
+            assertEquals(s.width(), fitted.width());
+            var next = d.edit(d.name(), d.alignment(), d.elevation(), fitted);
+            assertEquals(d.id(), next.id());
+            assertEquals(d.alignment(), next.alignment());
+            assertEquals(d.profile(), next.profile());
+            assertEquals(d.spans(), next.spans());
+            assertFalse(plan(next).writes().isEmpty());
+            styles++;
+        }
+        assertTrue(styles >= 24);
+        var shortTruss = design(PRESETS.get(WARREN), 0, 0, 16, 0);
+        assertEquals(2, BridgePathFit.fit(shortTruss).truss().panels());
+        assertThrows(IllegalArgumentException.class, () -> BridgePathFit.fit(design(PRESETS.get(WARREN), 0, 0, 5, 0)));
+    }
     @Test void everyRegisteredPresetHasRealWritesAndBothTranslations(@TempDir Path dir) throws Exception {
         var ids = new ArrayList<String>();
         for (var family : List.of(BEAM_PRESETS, ARCH_PRESETS, FRAME_PRESETS, TRUSS_PRESETS,
@@ -21,6 +57,7 @@ final class BridgeCatalogTest {
         var root = Path.of("src/main/resources/assets/plot/lang");
         var en = JsonParser.parseString(Files.readString(root.resolve("en_us.json"))).getAsJsonObject();
         var zh = JsonParser.parseString(Files.readString(root.resolve("zh_cn.json"))).getAsJsonObject();
+        var views = new LinkedHashMap<String, String>();
         var rows = new ArrayList<String>();
         for (var id : ids) {
             var s = PRESETS.get(id);
@@ -37,11 +74,24 @@ final class BridgeCatalogTest {
             BridgeSupports.assertWaveCover(p.writes().size(), waves);
             assertEquals(p.writeHash(), plan(d).writeHash());
             project = project.add(d);
+            var materials = new TreeSet<String>();
+            var image = new TreeMap<Integer, char[]>(Comparator.reverseOrder());
+            for (var w : p.writes()) {
+                materials.add(w.state().replace("minecraft:", ""));
+                var line = image.computeIfAbsent(w.y(), y -> new char[length]);
+                int x = w.x() + length / 2;
+                line[x] = (char) Math.max(line[x], p.roles().get(w) == Role.DECK_SURFACE ? '2' : '1');
+            }
+            var projection = String.join("/", image.values().stream()
+                .map(line -> new String(line).replace((char) 0, '0')).toList());
+            views.put(id, projection);
+            System.out.println("VIEW " + id + "=" + projection);
             rows.add("| " + zh.get(key).getAsString() + " | " + en.get(key).getAsString() + " | " + id
-                + " | " + length + " × " + (int) s.width() + " | " + p.writes().size() + " | " + waves.size() + " |");
+                + " | " + length + " × " + (int) s.width() + " | " + p.writes().size() + " | " + waves.size() + " | " + String.join(", ", materials) + " |");
         }
         store.save(project);
         assertEquals(project, store.load());
         rows.forEach(System.out::println);
+        views.forEach((id, view) -> assertEquals(view, BridgePresetViews.projection(id), id));
     }
 }

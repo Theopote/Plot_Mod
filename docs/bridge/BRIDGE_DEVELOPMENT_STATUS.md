@@ -8,9 +8,9 @@
 - 实际 checkout HEAD：630b08ff0c71ec53e0b9b9b5d7818dafb8690e54
 - branch / 初始 dirty 状态：master，仅启动说明、总纲、跟踪模板未跟踪
 - 实际 Java / Minecraft / Fabric / Gradle：Temurin 25.0.4.1 / 1.21.10 / Loader 0.18.4 + API 0.138.4 / 9.9.4，Loom 1.15.5
-- 上次继续点：R8-01，见下方工作记录
+- 上次继续点：R9-01/02，见下方工作记录
 - 挖方生产状态：本基线冻结
-- 道路接管生产状态：本基线尚未实现
+- 道路接管生产状态：只读导入与比较，生产接管冻结
 - 上次自动化证据：[GitHub CI 49964436997](https://github.com/Theopote/Plot_Mod/actions/runs/49964436997) 五项通过；本地运行见下表。
 - 最新确认的阻塞/风险：见主规范 §1.5；记录修复或反证。
 
@@ -37,15 +37,15 @@
 | R5 | R5-01 桁架图与真实体素 | NOT STARTED | IMPLEMENTED | BridgeTrussTest、RailingTest | 真机待验 |
 | R6 | R6-01 斜拉塔/索/桥面 | NOT STARTED | IMPLEMENTED | BridgeStayTest、RailingTest | 见工作记录 |
 | R7 | R7-01 悬索主缆/吊索/锚 | NOT STARTED | IMPLEMENTED | BridgeSuspensionTest、RailingTest | 见工作记录 |
-| R8 | R8-01 栈桥、R8-02 廊桥 | NOT STARTED | IN PROGRESS | BridgeTrestleTest、RailingTest | 廊桥待实现 |
-| R8 | R8-03 附属、R8-04 预设 | NOT STARTED | NOT STARTED | | |
-| R8 | R8-05 四标签最终 UI | PARTIAL | NOT STARTED | | |
-| R9 | R9-01 只读道路导入 | NOT STARTED | NOT STARTED | | |
-| R9 | R9-02 独占归属和接缝 | NOT STARTED | NOT STARTED | | |
-| R10 | R10-01..05 性能、故障、回归、真机、交付 | NOT STARTED | NOT STARTED | | |
+| R8 | R8-01 栈桥、R8-02 廊桥 | NOT STARTED | IN PROGRESS | BridgeTrestleTest、BridgeCoverTest、RailingTest | 已实现栈桥、廊桥，客户端待验 |
+| R8 | R8-03 附属、R8-04 预设 | PARTIAL | IN PROGRESS | RailingTest、BridgeCatalogTest | 30 项模拟场地，正交平坡单轨 |
+| R8 | R8-05 四标签最终 UI | PARTIAL | IN PROGRESS | | |
+| R9 | R9-01 只读道路导入 | PARTIAL | IN PROGRESS | BridgeRoadImportTest | 有效道路预览、已保存项目、单直线区段，含可精确复现的等坡 |
+| R9 | R9-02 独占归属和接缝 | PARTIAL | IN PROGRESS | BridgeRoadImportTest | 只读 XYZ 比对，未接管 |
+| R10 | R10-01..05 性能、故障、回归、真机、交付 | PARTIAL | IN PROGRESS | BridgePerformanceTest 与交付文档 | 真机、CI 和全量失败待处理 |
 
-阶段停止点：R8-01 栈桥
-下一最先可执行任务：R8-02 廊桥，保留 R3-02 扩展验收项。R1 客户端与发布准入继续冻结。
+阶段停止点：R9 只读导入与预检
+下一最先可执行任务：R9-01 道路复杂路径/纵断面扩展、R9-02 原子归属与接缝，R8-05 客户端验收，保留 R3-02 扩展验收项。R1 客户端与发布准入继续冻结。
 安全冻结是否变化：否（证据及确认人，不得提前解除）
 
 ### CUT 风险关闭记录
@@ -76,8 +76,8 @@
 | T501–T509 | R5 | BridgeTrussTest、RailingTest | PARTIAL |
 | C601–C609 | R6 | BridgeStayTest、RailingTest | PARTIAL |
 | S701–S708 | R7 | BridgeSuspensionTest、RailingTest | PARTIAL |
-| X801–X809 | R8 | | 待填 |
-| D901–D910 | R9 | | 待填 |
+| X801–X809 | R8 | BridgeTrestleTest、BridgeCoverTest、RailingTest、BridgeCatalogTest、BridgeUnderwaterGameTest | X807 客户端待验，X808 见下方 |
+| D901–D910 | R9 | BridgeRoadImportTest | D902–D904 和 D909 部分，事务、真实接缝、手动待验 |
 
 实际 CI / JUnit / GameTest 日志（每次运行 append 一行）：
 
@@ -157,6 +157,28 @@
 | 2026-12-18 | R7 全量（扩展锚碇前） | JDK21 R3 回归同命令 | 0 | 7942/0/2，GT 22/0/0 | bridge-r7-full.log | PASS，含冒烟 |
 | 2026-12-18 | R7 锚碇宽深 | R3 隔离桥梁测试 | 0 | 416/0/0 | bridge-r7-anchor.log | PASS |
 | 2026-12-18 | R8-01 栈桥 | R3 隔离桥梁测试 | 0 | 418/0/0 | bridge-r8-trestle.log | PASS |
+| 2026-12-18 | R8-02 廊桥 | R3 隔离桥梁测试 | 0 | 420/0/0 | bridge-r8-cover.log | PASS |
+| 2026-12-20 | R8-04 预设全表 | R3 隔离桥梁测试 | 0 | 421/0/0 | bridge-r8-catalog-retry.log | PASS |
+| 2026-12-20 | R8-03 栏顶灯 | R3 隔离桥梁测试 | 0 | 422/0/0 | bridge-r8-lights.log | PASS |
+| 2026-12-20 | R8-04 侧视图生成 | R3 隔离桥梁测试 | 0 | 422/0/0 | bridge-r8-view.log | PASS |
+| 2026-12-20 | R8 网格初次编译 | 全量 | 1 | 未执行 | bridge-r8-full.log | FAIL，修复 design 局部变量重名 |
+| 2026-12-20 | R8 网格、曲坡灯、反向 | 隔离桥梁 | 0 | 423/0/0 | bridge-r8-grid.log | PASS |
+| 2026-12-20 | R8 灯具分侧索引 | 隔离桥梁 | 0 | 423/0/0 | bridge-r8-light-index.log | PASS |
+| 2026-12-20 | R8 网格全量（轨道接入前） | test build runServerSmoke runGameTest --continue | 1 | 7991/3/2 | bridge-r8-full-retry.log | FAIL，GT 23 和 smoke 通过 |
+| 2026-12-20 | 9c8a566ba 原始归档 | 失败所在三个类 | 1 | 15/3/0 | bridge-r8-head-baseline.log | 同名失败，详见下文 |
+| 2026-12-20 | R8 原生轨道、灯 | GameTest、smoke | 0 | 23/0/0 | bridge-r8-gt.log | PASS |
+| 2026-12-20 | R8 正交轨道 | 隔离桥梁 | 0 | 424/0/0 | bridge-r8-track.log | PASS |
+| 2026-12-20 | R8 宿主参数、承托撤销 | 隔离桥梁、GameTest、smoke、assemble | 0 | 424/0/0 | bridge-r8-track-gt.log | PASS，GT 23 |
+| 2026-12-20 | R8 多族服务端初测 | GameTest | 1 | 23/1/0 | bridge-r8-family.log | FAIL，测试需使用绑定地形后的 plan.key() |
+| 2026-12-20 | R8 X808 多族服务端复测 | GameTest | 0 | 24/0/0 | bridge-r8-family-retry.log | PASS |
+| 2026-12-20 | R8-04 路径适配 | 隔离桥梁 | 0 | 425/0/0 | bridge-r8-fit.log | PASS |
+| 2026-12-20 | R8-05 标签与锁定点 | 隔离桥梁、GameTest、smoke、assemble | 0 | 426/0/0 | bridge-r8-ui.log | PASS，GT 24，客户端 NOT RUN |
+| 2026-12-20 | R9 导入标记初测 | 隔离桥梁 | 1 | 425/1/0 | bridge-r9-source.log | FAIL，改用正式计划独立 importOnly 标记，保留旧诊断约束 |
+| 2026-12-20 | R9 导入存取与拒绝写入 | 隔离桥梁 | 0 | 428/0/0 | bridge-r9-import.log | PASS |
+| 2026-12-20 | R9 分带 | 隔离桥梁 | 1 | 427/1/0 | bridge-r9-bands.log | FAIL，应用双梁后应保留双梁断面，原导入检查在应用前执行 |
+| 2026-12-20 | R9 比较、项目隔离 | 隔离桥梁 | 0 | 429/0/0 | bridge-r9-compare.log | PASS |
+| 2026-12-20 | R9 等坡正反向、拒绝无法逐列匹配的纵断面 | 隔离桥梁 | 0 | 430/0/0 | bridge-r9-grade.log | PASS |
+| 2026-12-20 | R10 场景与预算 | benchmarkTest --tests com.plot.plugin.bridge.BridgePerformanceTest | 0 | 1/0/0 | bridge-r10-bench.log | PASS，数据见测试报告 |
 
 JDK21 路径为 C:/Program Files/Eclipse Adoptium/jdk-21.0.4.7-hotspot。日志位于工作区根目录，未纳入 Git。git diff --check 返回 0（换行符提示）。基线全量结果不能替代修改后的全量验收。
 
@@ -236,28 +258,45 @@ BridgeStay 由已验证的支撑布局确定塔站，H/A 双侧使用边带，�
 
 锚碇宽深可调，沿端部桥台实际覆盖格选列，检查边带及桥台承托。BridgeTrestle 使用双柱、下盖梁、排架柱和上横梁，在实际两柱中心间生成横向单斜撑或交叉斜撑。木栈桥、工业高架、湖畔步道复用原地形和水源准入。BridgeTrestleTest、RailingTest 验证正交与弯道、反向、存档、正式批次、施工撤销重做。首版固定一格斜撑，仅水平且不带桥台引道，低墩拒绝而不自动简化。锚碇扩展和栈桥之后需再跑全量。
 
+### R8-02 至 R8-04（2026-12-20 续）
+
+- BridgeCover 在直线平坡的兼容桥面按柱距、墙体和屋面轮廓检查柱廊及内部空间，柱与屋面分批施工。旧工程缺省无廊桥。曲坡、自定义分带等不兼容组合拒绝。
+- BridgeCrossSection.Lights 采用单块海晶灯，依托指定侧已建护栏，可双侧或交错。使用规范方向里程，按实际护栏 Y 贴合。施工与重做复查 AIR 和下方承托，沿用同一计划、队列和历史。旧工程不写空 lights。
+- BridgeCatalogTest 核验 30 个 ID、双语、正式 plan 角色与批次覆盖、重复写入哈希及项目存取。见 BRIDGE_PRESET_CATALOG.md。侧视图由计划实际写入投影，不能替代当前工程预览。更改预设后从测试输出 VIEW 行移除前缀更新 assets/plot/bridge/presets.properties，并同步目录表格。
+- 铁路预设保留原道床。横断面可显式改为 RAIL_TRACK，限直线正交水平平板桥，奇数宽至少 5，中央行车带，无引道。只允许隔离单轨。对相邻列上下各一格做空域检查，复查护栏、轨道和灯的承托，独立批次，撤销前复核上方。仅在计划中的轨道坐标读取匹配状态，未扩大通用 stable/restorable。GameTest 对两个方向检查宿主规范化及原生更新。真实客户端延迟、混合邻接与异常恢复仍需验收。
+- 全量的 GoldenBuildingRegressionTest B06、PowerLinePathSelectionAnalysisTest.classifiesClosedShapesAsAdoptable、PowerLinePathUtilsTest.acceptsOpenBezierAndRejectsClosedBezier 在隔离的 git archive 9c8a566ba 中全部复现。未改建筑、电力线、共享几何或其断言。全量门禁仍为 FAIL。
+
+- X808 独立 bridge_yard 中实测平板、箱梁、双梁、拱、刚构、桁架、斜拉、悬索、栈桥、廊桥及轨道带灯共 11 种配置。以正式 plan.key() 进入 BridgeBuild，使用同步 ServerWorld 写入与正常更新，逐格比对施工、撤销、重做、再次撤销。此项不覆盖客户端异步延迟或外部编辑竞态。
+- R8-04 设计面板按族筛选和真实投影卡片；适配按钮对适用结构计算拱高、面板数、塔索/吊杆、柱距、变截面过渡或等跨数，保留路径、断面、纵断面、材质与锁定点，prepare 失败不应用。不替代正式预览。R8-05 标高及纵断面在路径页，横断面、支撑、桥台、附属与材质在构件页。客户端窄窗、弹窗取消和双语手动未验。
+
+### R9-01/02（2026-12-20，基于 440d0730e）
+
+- RoadSystemPlugin 注册可解除的 RoadSectionView 读取端。只读选中单边，要求当前可建预览、项目文件、世界和投影一致。暂限两点直线，含能逐列精确复现的线性纵坡，排除变宽、复杂路口与立交。导入里程区间、道路表面 Y+1、分带宽度、主题与源身份。材质为桥梁默认映射，非道路全量材质复刻。道路未启用时独立桥正常使用。
+- 路径页显式导入，变化提示和二次确认同步。保留设计 ID、样式、材料与跨径，另存/切换后身份不匹配不能同步。导入来源随 Design 编辑和复制保留，旧 JSON 无来源字段。BridgePlacementPlan.importOnly 与运行时、UI 共同阻断施工，不授予道路排除权限。
+- 生成页按当前正式计划查道路最终 placementRecords 和 expectedRoadSurfaces，报告相同 XYZ 双写、目标差异、未匹配路面及首处角色。仅检查桥计划覆盖的坐标，未证明外部接缝、保护空间或建成结构安全。尚无双方原子持久化、撤销与真正接管，D905–D909 不满足，生产接管保持冻结。真实客户端 D910 未执行。不可宣称 R9 完成。
+
 性能指标见主规范 R10；硬件、JDK、场景、p50/p95、内存峰值、probe/候选/写入数、取消时间、预算上限均要填写，未运行记录 NOT RUN。
 
 ## 4. 最终验收摘要（验收标准见主规范 §15）
 
 | Gate | 结果 | 证据及遗留 |
 |---|---|---|
-| F01 数据/兼容 | NOT RUN | |
-| F02 身份/生命周期 | NOT RUN | |
-| F03 正式 plan | NOT RUN | |
-| F04 几何 | NOT RUN | |
-| F05 路径/纵断面 | NOT RUN | |
-| F06 构件 | NOT RUN | |
-| F07 地形 | NOT RUN | |
-| F08 挖方 | NOT RUN | |
-| F09 Ghost | NOT RUN | |
-| F10 施工/History | NOT RUN | |
-| F11 道路协作 | NOT RUN | |
-| F12 UI | NOT RUN | |
-| F13 预设 | NOT RUN | |
-| F14 性能 | NOT RUN | |
-| F15 旧插件/服务端 | NOT RUN | |
-| F16 文档/诊断 | NOT RUN | |
+| F01 数据/兼容 | PARTIAL | BridgeFoundationTest、BridgeRoadImportTest，M02 待验 |
+| F02 身份/生命周期 | PARTIAL | BridgePreview、BridgeRuntime、BridgeSession，M12 待验 |
+| F03 正式 plan | PARTIAL | BridgeCatalogTest 全预设、CutEvidenceTest、导入禁建，真实材质全覆盖待验 |
+| F04 几何 | PARTIAL | BeamSectionTest、BridgeCurveTest，完整角度矩阵待核 |
+| F05 路径/纵断面 | PARTIAL | BridgeProfileTest、BridgeSpansTest，复杂曲坡仍受限 |
+| F06 构件 | PARTIAL | X808 服务端 11 种配置与专项测试，M03、M07–M09 待验 |
+| F07 地形 | PARTIAL | BridgeUnderwaterGameTest，客户端区块与保护复验待做 |
+| F08 挖方 | BLOCKED | E07/E08 受控测试，生产冻结，M06、M12 待验 |
+| F09 Ghost | PARTIAL | BridgePreview、CutEvidenceTest，实际渲染待验 |
+| F10 施工/History | PARTIAL | RailingTest、X808、BridgeRecovery，M11–M12 待验 |
+| F11 道路协作 | BLOCKED | 只读导入和坐标预检，接管事务与 D905–D910 未通过 |
+| F12 UI | PENDING MANUAL | 四标签与双语资源，M01、M10 待验 |
+| F13 预设 | PARTIAL | 30 个正式计划、真实投影，客户端与全部原生材质待验 |
+| F14 性能 | PARTIAL | BridgePerformanceTest，缺客户端帧、网络与连续峰值 |
+| F15 旧插件/服务端 | FAIL | 全量三项失败，旧版本复现，当前 CI 和手动未验 |
+| F16 文档/诊断 | PARTIAL | 六份交付快照，最终版本与客户端证据待补 |
 
 手工验收 M01–M15（主规范 §15.5）：目前均为 NOT RUN（此模板不代表后来测试结果）。为每项填写版本、fixture、截图/录屏或复现、预期/实际；无 GUI 不伪造。M06/M12 与挖方解冻相关；M13/M15 与道路接管相关。
 
@@ -270,7 +309,7 @@ BridgeStay 由已验证的支撑布局确定塔站，H/A 双侧使用边带，�
 - [ ] 预设目录、as-built、用户手册、测试报告、最终验收及 BRIDGE_FINAL_REVIEW_HANDOFF.md 完成。
 - [ ] git diff --check 与状态已记录；无无关修改、无未授权推送或发布。
 
-最终状态：IN PROGRESS，R1 未闭环，R2 本地自动化通过，R8-01 专项通过，客户端待验，R8–R10 未完成
+最终状态：IN PROGRESS，R1 未闭环，R2 本地自动化通过，R8 栈桥、廊桥、栏顶灯与预设专项通过，客户端待验，R8–R10 未完成
 最终审查 HEAD：待填  
 未关闭风险（级别、文件/方法、实际证据、影响、保护及下一步）：待填  
 建议审查者优先阅读：待填
