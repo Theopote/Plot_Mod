@@ -5210,7 +5210,7 @@
   "plugin.powerline.browser.target_single": "作用于：%s",
   "plugin.powerline.browser.target_multi": "批量作用于：%d 条线路",
   "plugin.powerline.browser.empty_result": "没有匹配的杆塔预设。",
-  "plugin.powerline.browser.detail_placeholder": "悬停或点击左侧卡片以查看双视图与规格详情。",
+  "plugin.powerline.browser.detail_placeholder": "点击左侧卡片以查看 3D 预览与规格详情。",
   "plugin.powerline.browser.spec_spacing": "推荐档距：%d / %d / %d 米（格）",
   "plugin.powerline.browser.badge_family": "支持四角色自动切换（直线/转角/耐张/终端）",
   "plugin.powerline.browser.badge_parametric": "支持参数化塔高与横担微调",

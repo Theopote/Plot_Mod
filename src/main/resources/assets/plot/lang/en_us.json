@@ -3149,7 +3149,7 @@
   "plugin.powerline.browser.target_single": "Target: %s",
   "plugin.powerline.browser.target_multi": "Batch target: %d lines",
   "plugin.powerline.browser.empty_result": "No matching pole or tower presets.",
-  "plugin.powerline.browser.detail_placeholder": "Hover or click a preset card to inspect front/side previews and specs.",
+  "plugin.powerline.browser.detail_placeholder": "Click a preset card on the left to inspect its 3D preview and specs.",
   "plugin.powerline.browser.spec_spacing": "Recommended spacing: %d / %d / %d blocks",
   "plugin.powerline.browser.badge_family": "Supports 4-role family (Straight/Angle/Tension/Terminal)",
   "plugin.powerline.browser.badge_parametric": "Supports parametric height & crossarm tuning",

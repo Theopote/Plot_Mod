@@ -236,10 +236,6 @@ public final class PowerLinePresetBrowserPanel {
                 String label = PlotI18n.tr(preset.getLabelKey());
                 boolean clicked = PowerLineStyleCardRenderer.renderStyleCard(
                     preset, label, selected, previewRef, ctx.designResolver());
-                if (ImGui.isItemHovered()) {
-                    inspectedPresetId = preset.getId();
-                    inspectedUserDesignId = null;
-                }
                 if (clicked) {
                     inspectedPresetId = preset.getId();
                     inspectedUserDesignId = null;
@@ -273,10 +269,6 @@ public final class PowerLinePresetBrowserPanel {
                         template,
                         selected,
                         previewRef);
-                if (ImGui.isItemHovered()) {
-                    inspectedPresetId = null;
-                    inspectedUserDesignId = template.getId();
-                }
                 if (result.clicked()) {
                     inspectedPresetId = null;
                     inspectedUserDesignId = template.getId();
