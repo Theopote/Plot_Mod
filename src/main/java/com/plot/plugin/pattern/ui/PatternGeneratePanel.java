@@ -18,7 +18,7 @@ public final class PatternGeneratePanel {
         PatternUiWidgets.ensurePrimaryFootprintSelected(ctx);
         ctx.selection().retainExisting(ctx.project());
         PatternFootprint footprint = ctx.selection().primary(ctx.project());
-        float half = (ImGui.getContentRegionAvailX() - ImGui.getStyle().getItemSpacingX()) / 2.0f;
+        float half = Math.max(1f, (ImGui.getContentRegionAvailX() - ImGui.getStyle().getItemSpacingX()) / 2.0f);
 
         if (footprint == null) {
             ImGui.textColored(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.pattern.select_footprint_hint"));
@@ -176,6 +176,7 @@ public final class PatternGeneratePanel {
             boolean canBuild = readiness.ready()
                 && ctx.hasValidPreview()
                 && !ctx.host().placement().isBusy()
+                && !ctx.isPreviewBusy()
                 && !fallbackBlocked;
             if (!canBuild) {
                 ImGui.beginDisabled();

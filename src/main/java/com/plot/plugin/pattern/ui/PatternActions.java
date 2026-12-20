@@ -50,6 +50,8 @@ public final class PatternActions {
     private final PluginContext host;
     private final PatternPluginState state;
     private final Object projectLock;
+    private final java.util.concurrent.atomic.AtomicBoolean buildInFlight =
+        new java.util.concurrent.atomic.AtomicBoolean(false);
     private PatternGenerator patternGenerator;
     private Path pluginDataDir;
 
@@ -363,7 +365,11 @@ public final class PatternActions {
             return;
         }
 
-        if (host.placement().isBusy() || !host.commands().editsAllowed() || host.commands().isInTransaction()) {
+        if (host.placement().isBusy() || !host.commands().editsAllowed() || host.commands().isInTransaction() || buildInFlight.get()) {
+            state.setProjectStatus(PlotI18n.tr("plugin.pattern.build_in_progress_wait"));
+            return;
+        }
+        if (!buildInFlight.compareAndSet(false, true)) {
             state.setProjectStatus(PlotI18n.tr("plugin.pattern.build_in_progress_wait"));
             return;
         }
@@ -371,14 +377,26 @@ public final class PatternActions {
         List<BlockRecord> records = new ArrayList<>(resultSnapshot.placementRecords.values());
         PatternGenerateCommand command = new PatternGenerateCommand(records, host.projection(), host.placement());
         state.setProjectStatus(PlotI18n.tr("plugin.pattern.build_in_progress", records.size()));
-        host.commands().schedulePlacement(command, command::executeScheduled, recordPlacement -> {
-            PatternGenerateCommand.ExecutionResult result = command.getLastExecutionResult();
-            if (command.hasAppliedRecords()) {
-                recordPlacement.run();
-            }
-            applyBuildResultStatus(result);
-            clearPreview();
-        });
+        try {
+            host.commands().schedulePlacement(command, command::executeScheduled, recordPlacement -> {
+                try {
+                    PatternGenerateCommand.ExecutionResult result = command.getLastExecutionResult();
+                    if (command.hasAppliedRecords()) {
+                        recordPlacement.run();
+                    }
+                    if (result != null && result.success() > 0) {
+                        com.plot.plugin.road.terrain.RoadCorridorTerrainPrefetch.notifyWorldTerrainChanged();
+                    }
+                    applyBuildResultStatus(result);
+                    clearPreview();
+                } finally {
+                    buildInFlight.set(false);
+                }
+            });
+        } catch (Throwable t) {
+            buildInFlight.set(false);
+            throw t;
+        }
     }
 
     public void applyBuildResultStatus(PatternGenerateCommand.ExecutionResult result) {

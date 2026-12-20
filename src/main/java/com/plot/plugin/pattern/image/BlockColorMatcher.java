@@ -4,12 +4,17 @@ import com.plot.core.material.BlockColorRegistry;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 将 RGB 颜色匹配到调色盘方块（最近邻）。
+ * 将 RGB 颜色匹配到调色盘方块（最近邻，带 RGB24 缓存避免大区域重复扫描调色盘）。
  */
 public final class BlockColorMatcher {
+    private static final int MAX_CACHE_ENTRIES = 65_536;
+
     private final List<PaletteEntry> entries;
+    private final Map<Integer, String> rgbCache = new ConcurrentHashMap<>();
 
     public BlockColorMatcher() {
         this(BlockColorRegistry.pavingSafeBlockIds());
@@ -23,6 +28,11 @@ public final class BlockColorMatcher {
         if (entries.isEmpty()) {
             return "minecraft:stone";
         }
+        int rgbKey = ((red & 0xFF) << 16) | ((green & 0xFF) << 8) | (blue & 0xFF);
+        String cached = rgbCache.get(rgbKey);
+        if (cached != null) {
+            return cached;
+        }
         PaletteEntry best = entries.getFirst();
         double bestDistance = colorDistance(red, green, blue, best);
         for (int i = 1; i < entries.size(); i++) {
@@ -32,6 +42,9 @@ public final class BlockColorMatcher {
                 bestDistance = distance;
                 best = candidate;
             }
+        }
+        if (rgbCache.size() < MAX_CACHE_ENTRIES) {
+            rgbCache.put(rgbKey, best.blockId);
         }
         return best.blockId;
     }

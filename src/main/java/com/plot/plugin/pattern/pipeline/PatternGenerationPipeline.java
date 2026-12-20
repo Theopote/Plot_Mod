@@ -110,7 +110,8 @@ public final class PatternGenerationPipeline {
                 && PatternBorderSampler.shouldUseBorderMaterial(
                     session.footprint(),
                     session.borderConfig(),
-                    sample)) {
+                    sample,
+                    coordinates)) {
                 blockId = session.borderMaterial();
             } else {
                 if (phaseListener != null) {

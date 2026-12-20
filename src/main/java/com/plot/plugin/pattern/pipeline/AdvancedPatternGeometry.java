@@ -55,13 +55,16 @@ final class AdvancedPatternGeometry {
             double z,
             List<String> materials,
             String seedKey) {
+        Vec2d offset = config.getOffset();
+        double sx = x + (offset != null ? offset.x : 0.0);
+        double sz = z + (offset != null ? offset.y : 0.0);
         double tile = Math.max(0.5, PatternCoordinateTransform.effectiveTileSize(config));
-        int cellX = PatternGridMath.floorDiv(x, tile);
-        int cellZ = PatternGridMath.floorDiv(z, tile);
+        int cellX = PatternGridMath.floorDiv(sx, tile);
+        int cellZ = PatternGridMath.floorDiv(sz, tile);
         int hash = Objects.hash(cellX, cellZ, seedKey, "scatter");
         double jitter = 0.6 + (Math.floorMod(hash, 100) / 100.0) * 0.8;
-        int subX = PatternGridMath.floorDiv(x, tile * jitter);
-        int subZ = PatternGridMath.floorDiv(z, tile * jitter);
+        int subX = PatternGridMath.floorDiv(sx, tile * jitter);
+        int subZ = PatternGridMath.floorDiv(sz, tile * jitter);
         BlockPos pos = new BlockPos(subX, 0, subZ);
         double value = MaterialMixResolver.unitRandomAt(pos, seedKey + ":scatter");
         int index = (int) Math.floor(value * materials.size());
@@ -115,12 +118,15 @@ final class AdvancedPatternGeometry {
             double z,
             PatternSpace space,
             List<String> materials) {
+        Vec2d offset = config.getOffset();
+        double fx = x + (offset != null ? offset.x : 0.0);
+        double fz = z + (offset != null ? offset.y : 0.0);
         double tile = PatternCoordinateTransform.effectiveTileSize(config);
         double distToEdge = space == null
             ? 0.0
             : PatternPolygonBoundaryDistance.distanceToPolygonBoundary(
-                x,
-                z,
+                fx,
+                fz,
                 space.outerRing(),
                 space.holes(),
                 space.regionBounds());

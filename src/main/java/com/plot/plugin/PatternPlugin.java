@@ -5,6 +5,7 @@ import com.plot.infrastructure.event.EventListener;
 import com.plot.infrastructure.event.project.ProjectLoadedEvent;
 import com.plot.infrastructure.event.project.ProjectSavedEvent;
 import com.plot.plugin.pattern.PatternGenerator;
+import com.plot.plugin.pattern.PatternPickEscapeShortcutListener;
 import com.plot.plugin.pattern.ui.PatternPluginState;
 import com.plot.plugin.pattern.ui.PatternUiContext;
 import com.plot.plugin.pattern.ui.PatternUIManager;
@@ -26,6 +27,7 @@ public class PatternPlugin extends Plugin {
 
     private PatternUiContext uiContext;
     private PatternUIManager uiManager;
+    private PatternPickEscapeShortcutListener pickEscapeListener;
 
     private final EventListener projectLoadedListener = event -> {
         if (event instanceof ProjectLoadedEvent loaded) {
@@ -70,6 +72,14 @@ public class PatternPlugin extends Plugin {
 
         ctx().events().subscribe(this, ProjectLoadedEvent.class, projectLoadedListener);
         ctx().events().subscribe(this, ProjectSavedEvent.class, projectSavedListener);
+        pickEscapeListener = new PatternPickEscapeShortcutListener(
+            uiContext.pickSession(),
+            msg -> {
+                if (uiContext != null) {
+                    uiContext.setProjectStatus(msg);
+                }
+            });
+        ctx().shortcuts().addListener(pickEscapeListener);
         loadProjectForCurrentProject();
     }
 
@@ -98,19 +108,27 @@ public class PatternPlugin extends Plugin {
         } catch (Exception e) {
             LOGGER.error("取消事件订阅失败: {}", e.getMessage(), e);
         }
+        if (pickEscapeListener != null) {
+            ctx().shortcuts().removeListener(pickEscapeListener);
+            pickEscapeListener = null;
+        }
     }
 
     @Override
     public void render() {
         if (uiManager != null && isEnabled()) {
-            uiManager.render();
+            synchronized (projectLock) {
+                uiManager.render();
+            }
         }
     }
 
     @Override
     public void renderDeferredModals() {
-        if (uiManager != null) {
-            uiManager.renderDeferredModals();
+        if (uiManager != null && isEnabled()) {
+            synchronized (projectLock) {
+                uiManager.renderDeferredModals();
+            }
         }
     }
 
@@ -118,19 +136,25 @@ public class PatternPlugin extends Plugin {
         if (uiContext == null) {
             return;
         }
-        uiContext.onProjectLoaded(filePath, getProjectsDir());
+        synchronized (projectLock) {
+            uiContext.onProjectLoaded(filePath, getProjectsDir());
+        }
     }
 
     private void onProjectSaved(String filePath) {
         if (uiContext == null) {
             return;
         }
-        uiContext.onProjectSaved(filePath, getProjectsDir());
+        synchronized (projectLock) {
+            uiContext.onProjectSaved(filePath, getProjectsDir());
+        }
     }
 
     private void persistProject() {
         if (uiContext != null) {
-            uiContext.persistProject(getProjectsDir());
+            synchronized (projectLock) {
+                uiContext.persistProject(getProjectsDir());
+            }
         }
     }
 
