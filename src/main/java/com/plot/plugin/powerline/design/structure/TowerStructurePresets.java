@@ -108,23 +108,23 @@ public final class TowerStructurePresets {
         return finalizePreset(structure);
     }
 
-    /** 重型双回路输电塔：H≈32，双层横担（非缩放小塔）。 */
+    /** 重型双回路输电塔：H=42，高于经典格构塔（H=36），双层宽横担。 */
     public static TowerStructureDesign heavyTransmissionTower() {
         TowerStructureDesign structure = latticeShell(
             TowerSilhouette.DOUBLE_ARM,
             LATTICE_LEG,
             LATTICE_BRACE);
         addStations(structure,
-            new double[] {0, 9, 17, 24, 30, 32},
-            new double[] {5.5, 5.0, 4.0, 3.0, 2.2, 1.6},
-            new double[] {3.6, 3.3, 2.7, 2.0, 1.5, 1.1});
+            new double[] {0, 11, 21, 30, 38, 42},
+            new double[] {6.36, 5.5, 4.4, 3.3, 2.4, 1.8},
+            new double[] {4.2, 3.6, 2.9, 2.2, 1.6, 1.2});
         addVariedBays(structure,
             BracingPattern.X, BracingPattern.SINGLE_DIAGONAL,
             BracingPattern.K, BracingPattern.V,
             BracingPattern.V);
-        addTrussArm(structure, "arm_lower", 24, 12.0, TowerArmShape.TAPERED, 4, 1.8);
-        addTrussArm(structure, "arm_upper", 30, 10.0, TowerArmShape.TRUSS, 3, 1.6);
-        addPeak(structure, 32);
+        addTrussArm(structure, "arm_lower", 30, 13.0, TowerArmShape.TAPERED, 4, 2.0);
+        addTrussArm(structure, "arm_upper", 38, 11.0, TowerArmShape.TRUSS, 3, 1.8);
+        addPeak(structure, 42);
         applyStabilityFootprint(structure, STABILITY_WIDTH_HEAVY, STABILITY_DEPTH_HEAVY);
         return finalizePreset(structure);
     }
@@ -335,6 +335,126 @@ public final class TowerStructurePresets {
             TowerArmShape shape,
             int verticalDrop,
             double longitudinalHalfWidth) {
+        addTrussArmWithMaterial(structure, id, height, reach, shape, verticalDrop, longitudinalHalfWidth, ARM_MATERIAL);
+    }
+
+    /** 真·H 型双杆门型水泥杆（10–110kV 视觉，H=16）。 */
+    public static TowerStructureDesign hFrameConcretePole() {
+        MaterialMix concrete = MaterialMix.single("minecraft:polished_andesite");
+        MaterialMix steelBrace = MaterialMix.single("minecraft:iron_bars");
+        TowerStructureDesign structure = latticeShell(
+            TowerSilhouette.PORTAL,
+            concrete,
+            steelBrace);
+        addStations(structure,
+            new double[] {0, 6, 12, 16},
+            new double[] {3.0, 3.0, 3.0, 3.0},
+            new double[] {0.6, 0.6, 0.6, 0.6});
+        addVariedBays(structure,
+            BracingPattern.X, BracingPattern.X, BracingPattern.V);
+        TowerArm beam = new TowerArm("arm_beam", 14, 5.0);
+        beam.setSide(TowerArmSide.BOTH);
+        beam.setShape(TowerArmShape.FLAT);
+        beam.setVerticalDrop(1);
+        beam.setLongitudinalHalfWidth(0.6);
+        beam.setMaterial(MaterialMix.single("minecraft:smooth_stone_slab"));
+        structure.addArm(beam);
+        return finalizePreset(structure);
+    }
+
+    /** 城市钢管杆 / 单管塔（110–220kV 城市走廊，H=30，占地极小）。 */
+    public static TowerStructureDesign urbanMonopoleTower() {
+        MaterialMix poleSteel = MaterialMix.single("minecraft:light_gray_concrete");
+        MaterialMix trimSteel = MaterialMix.single("minecraft:iron_bars");
+        TowerStructureDesign structure = latticeShell(
+            TowerSilhouette.TAPERED_LATTICE,
+            poleSteel,
+            trimSteel);
+        addStations(structure,
+            new double[] {0, 10, 20, 30},
+            new double[] {1.5, 1.2, 0.9, 0.6},
+            new double[] {1.5, 1.2, 0.9, 0.6});
+        addVariedBays(structure,
+            BracingPattern.X, BracingPattern.X, BracingPattern.X);
+        addTrussArm(structure, "arm_lower", 19, 5.0, TowerArmShape.TAPERED, 2, 0.8);
+        addTrussArm(structure, "arm_middle", 23, 6.0, TowerArmShape.TAPERED, 2, 0.8);
+        addTrussArm(structure, "arm_upper", 27, 5.0, TowerArmShape.TAPERED, 2, 0.8);
+        addPeak(structure, 30);
+        return finalizePreset(structure);
+    }
+
+    /** 猫头塔（ZM 型，110–220kV 经典单回路三角排列，H=38）。 */
+    public static TowerStructureDesign catheadTower() {
+        TowerStructureDesign structure = latticeShell(
+            TowerSilhouette.CUP,
+            LATTICE_LEG,
+            LATTICE_BRACE);
+        addStations(structure,
+            new double[] {0, 11, 22, 29, 34, 38},
+            new double[] {5.0, 3.6, 2.0, 4.5, 3.4, 2.8},
+            new double[] {3.5, 2.5, 1.5, 2.0, 1.6, 1.2});
+        addVariedBays(structure,
+            BracingPattern.X, BracingPattern.K,
+            BracingPattern.X, BracingPattern.V,
+            BracingPattern.V);
+        addTrussArm(structure, "arm_cathead", 28, 11.0, TowerArmShape.TAPERED, 3, 1.6);
+        addPeak(structure, 38);
+        return finalizePreset(structure);
+    }
+
+    /** 干字塔（ZG 型，220–500kV 经典单回路水平排列，H=40）。 */
+    public static TowerStructureDesign ganziTower() {
+        TowerStructureDesign structure = latticeShell(
+            TowerSilhouette.DOUBLE_ARM,
+            LATTICE_LEG,
+            LATTICE_BRACE);
+        addStations(structure,
+            new double[] {0, 12, 24, 33, 40},
+            new double[] {5.5, 3.8, 2.1, 1.8, 1.5},
+            new double[] {3.7, 2.6, 1.5, 1.2, 1.0});
+        addVariedBays(structure,
+            BracingPattern.X, BracingPattern.K,
+            BracingPattern.X, BracingPattern.V);
+        addTrussArm(structure, "arm_main", 31, 14.0, TowerArmShape.TRUSS, 3, 1.6);
+        addTrussArm(structure, "arm_ground", 38, 7.0, TowerArmShape.TAPERED, 2, 1.2);
+        return finalizePreset(structure);
+    }
+
+    /** 红白大跨越塔（跨江/跨峡谷航空警示高塔，H=68，修长比例 1:3.1）。 */
+    public static TowerStructureDesign riverCrossingTower() {
+        MaterialMix warningRed = MaterialMix.single("minecraft:red_concrete");
+        MaterialMix warningWhite = MaterialMix.single("minecraft:white_concrete");
+        TowerStructureDesign structure = latticeShell(
+            TowerSilhouette.TRIPLE_ARM,
+            warningRed,
+            warningWhite);
+        addStations(structure,
+            new double[] {0, 16, 32, 46, 58, 68},
+            new double[] {11.0, 8.2, 5.8, 4.0, 2.8, 2.0},
+            new double[] {7.5, 5.6, 4.0, 2.8, 2.0, 1.5});
+        addVariedBays(structure,
+            BracingPattern.X, BracingPattern.K,
+            BracingPattern.X, BracingPattern.K,
+            BracingPattern.V);
+        addTrussArmWithMaterial(structure, "arm_lower", 44, 13.0, TowerArmShape.TAPERED, 4, 2.0, warningRed);
+        addTrussArmWithMaterial(structure, "arm_middle", 53, 17.0, TowerArmShape.TRUSS, 4, 2.2, warningWhite);
+        addTrussArmWithMaterial(structure, "arm_upper", 62, 13.0, TowerArmShape.TAPERED, 3, 1.8, warningRed);
+        TowerDecoration beacon = new TowerDecoration("aviation_beacon", TowerDecorationKind.ANTENNA, 68);
+        beacon.setSize(3);
+        beacon.setMaterial(MaterialMix.single("minecraft:redstone_block"));
+        structure.addDecoration(beacon);
+        return finalizePreset(structure);
+    }
+
+    private static void addTrussArmWithMaterial(
+            TowerStructureDesign structure,
+            String id,
+            double height,
+            double reach,
+            TowerArmShape shape,
+            int verticalDrop,
+            double longitudinalHalfWidth,
+            MaterialMix material) {
         TowerArm arm = new TowerArm(id, height, reach);
         arm.setSide(TowerArmSide.BOTH);
         arm.setShape(shape);
@@ -343,7 +463,7 @@ public final class TowerStructurePresets {
         if (shape == TowerArmShape.TRUSS || shape == TowerArmShape.TAPERED) {
             arm.setBracing(BracingPattern.X);
         }
-        arm.setMaterial(ARM_MATERIAL);
+        arm.setMaterial(material != null ? material : ARM_MATERIAL);
         structure.addArm(arm);
     }
 

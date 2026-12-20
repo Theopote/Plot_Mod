@@ -59,13 +59,13 @@ class PoleDesignAssignmentResolverTest {
 
         assertEquals(
             TowerFamilyDesignPresets.LATTICE_SUSPENSION_SMALL_ID,
-            resolver.resolve(site, footprint, 20.0).resolvedDesignId());
-        assertEquals(
-            TowerFamilyDesignPresets.LATTICE_SUSPENSION_MEDIUM_ID,
             resolver.resolve(site, footprint, 40.0).resolvedDesignId());
         assertEquals(
+            TowerFamilyDesignPresets.LATTICE_SUSPENSION_MEDIUM_ID,
+            resolver.resolve(site, footprint, 90.0).resolvedDesignId());
+        assertEquals(
             TowerFamilyDesignPresets.LATTICE_SUSPENSION_TALL_ID,
-            resolver.resolve(site, footprint, 60.0).resolvedDesignId());
+            resolver.resolve(site, footprint, 150.0).resolvedDesignId());
     }
 
     @Test

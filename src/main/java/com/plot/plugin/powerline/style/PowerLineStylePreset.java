@@ -47,6 +47,12 @@ public final class PowerLineStylePreset {
     public static final String MINECRAFT_BRACED_WOOD_ID = "pack/minecraft_braced_wood";
     public static final String MINECRAFT_DOUBLE_DECK_BRACED_ID = "pack/minecraft_double_deck_braced";
     public static final String MINECRAFT_UTILITY_EQUIPMENT_ID = "pack/minecraft_utility_equipment";
+    public static final String DELTA_CONCRETE_ID = "pack/delta_concrete";
+    public static final String H_FRAME_CONCRETE_ID = "pack/h_frame_concrete";
+    public static final String URBAN_MONOPOLE_ID = "pack/urban_monopole";
+    public static final String CATHEAD_TOWER_ID = "pack/cathead_tower";
+    public static final String GANZI_TOWER_ID = "pack/ganzi_tower";
+    public static final String RIVER_CROSSING_ID = "pack/river_crossing";
 
     private final String id;
     private final String labelKey;
@@ -274,6 +280,12 @@ public final class PowerLineStylePreset {
         MONSTER_PYLON,
         MINECRAFT_BRACED_WOOD,
         MINECRAFT_DOUBLE_DECK_BRACED,
-        MINECRAFT_UTILITY_EQUIPMENT
+        MINECRAFT_UTILITY_EQUIPMENT,
+        DELTA_CONCRETE,
+        H_FRAME_CONCRETE,
+        URBAN_MONOPOLE,
+        CATHEAD_TOWER,
+        GANZI_TOWER,
+        RIVER_CROSSING
     }
 }

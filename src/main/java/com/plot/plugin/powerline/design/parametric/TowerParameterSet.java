@@ -43,7 +43,7 @@ public record TowerParameterSet(
     }
 
     public static TowerParameterSet heavyDefaults() {
-        return new TowerParameterSet(32.0, 12.1, 24.0, 1.0, DEFAULT_WAIST_RATIO, null, StructureDensity.MEDIUM);
+        return new TowerParameterSet(42.0, 14.0, 26.0, 1.0, DEFAULT_WAIST_RATIO, null, StructureDensity.MEDIUM);
     }
 
     public static TowerParameterSet megaDefaults() {

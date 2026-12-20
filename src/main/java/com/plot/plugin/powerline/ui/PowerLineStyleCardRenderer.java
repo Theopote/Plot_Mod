@@ -348,6 +348,69 @@ public final class PowerLineStyleCardRenderer {
         ImGui.dummy(panelW, LARGE_PREVIEW_PANEL_HEIGHT);
     }
 
+    /** 预设浏览器右侧详情栏：展示任意预设或用户模板的正视 + 侧视双视图。 */
+    public static void renderPresetDetailPreview(
+            PowerLineStylePreset preset,
+            PoleDesign overrideDesign) {
+        if (preset == null && overrideDesign == null) {
+            return;
+        }
+        PluginSelectableCard.Colors colors = PluginSelectableCard.current();
+        PoleDesign previewDesign = overrideDesign != null
+            ? overrideDesign
+            : PowerLineStylePreviewBinding.previewDesign(preset);
+        float availW = ImGui.getContentRegionAvail().x;
+        float panelW = Math.max(160f, availW);
+        float gap = 8f;
+        float previewW = (panelW - gap) * 0.5f;
+        float previewH = LARGE_PREVIEW_PANEL_HEIGHT - 8f;
+
+        ImVec2 origin = ImGui.getCursorScreenPos();
+        ImDrawList drawList = ImGui.getWindowDrawList();
+        drawList.addRectFilled(
+            origin.x,
+            origin.y,
+            origin.x + panelW,
+            origin.y + LARGE_PREVIEW_PANEL_HEIGHT,
+            colors.previewBackground(),
+            6f);
+        drawList.addRect(
+            origin.x,
+            origin.y,
+            origin.x + panelW,
+            origin.y + LARGE_PREVIEW_PANEL_HEIGHT,
+            colors.border(),
+            6f,
+            0,
+            1f);
+
+        float innerX = origin.x + 4f;
+        float innerY = origin.y + 4f;
+        if (previewDesign != null) {
+            StyleCardPreviewBinding binding = PowerLineStylePreviewBinding.bindingForDesign(previewDesign, preset);
+            drawCardPreview(
+                drawList,
+                binding,
+                PowerLineStylePreviewBinding.usesAdaptiveHeightMarker(preset),
+                preset != null ? preset.getWireMaterial() : null,
+                preset != null ? preset.getTopWireMaterial() : null,
+                innerX,
+                innerY,
+                innerX + previewW - 4f,
+                innerY + previewH);
+            drawSidePreview(
+                drawList,
+                previewDesign,
+                innerX + previewW + gap,
+                innerY,
+                innerX + previewW + gap + previewW - 4f,
+                innerY + previewH);
+        } else {
+            drawPackPreview(drawList, preset, innerX, innerY, innerX + panelW - 8f, innerY + previewH);
+        }
+        ImGui.dummy(panelW, LARGE_PREVIEW_PANEL_HEIGHT);
+    }
+
     private static void drawPackPreview(
             ImDrawList drawList,
             PowerLineStylePreset pack,

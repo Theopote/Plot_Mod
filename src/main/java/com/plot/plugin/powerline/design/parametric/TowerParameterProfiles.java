@@ -60,12 +60,12 @@ public final class TowerParameterProfiles {
     static final double CUP_DEPTH_RATIO = (CUP_REF_BASE_HALF_DEPTH * 2.0 * 1.15) / CUP_REF_BASE_WIDTH;
 
     /** 参考几何：{@link com.plot.plugin.powerline.design.structure.TowerStructurePresets#heavyTransmissionTower()} */
-    static final double HEAVY_REF_HEIGHT = 32.0;
-    static final double HEAVY_REF_BASE_WIDTH = 12.1;
-    static final double HEAVY_REF_BASE_HALF_WIDTH = 5.5;
-    static final double HEAVY_REF_BASE_HALF_DEPTH = 3.6;
-    static final double HEAVY_REF_ARM_SPAN = 24.0;
-    static final double HEAVY_REF_DOMINANT_REACH = 12.0;
+    static final double HEAVY_REF_HEIGHT = 42.0;
+    static final double HEAVY_REF_BASE_WIDTH = 13.992;
+    static final double HEAVY_REF_BASE_HALF_WIDTH = 6.36;
+    static final double HEAVY_REF_BASE_HALF_DEPTH = 4.2;
+    static final double HEAVY_REF_ARM_SPAN = 26.0;
+    static final double HEAVY_REF_DOMINANT_REACH = 13.0;
     static final double HEAVY_DEPTH_RATIO = (HEAVY_REF_BASE_HALF_DEPTH * 2.0 * 1.12) / HEAVY_REF_BASE_WIDTH;
 
     /** 参考几何：{@link com.plot.plugin.powerline.design.structure.TowerStructurePresets#megaLatticeTower()} */
@@ -378,38 +378,38 @@ public final class TowerParameterProfiles {
     public static TowerParameterProfile heavy() {
         List<TowerStationTemplate> stations = List.of(
             new TowerStationTemplate("s0", TowerStationRole.BASE, 0.0 / HEAVY_REF_HEIGHT, 1.0, 1.0),
-            new TowerStationTemplate("s1", TowerStationRole.LOWER_BODY, 9.0 / HEAVY_REF_HEIGHT, 5.0 / HEAVY_REF_BASE_HALF_WIDTH, 3.3 / HEAVY_REF_BASE_HALF_DEPTH),
-            new TowerStationTemplate("s2", TowerStationRole.MID_BODY, 17.0 / HEAVY_REF_HEIGHT, 4.0 / HEAVY_REF_BASE_HALF_WIDTH, 2.7 / HEAVY_REF_BASE_HALF_DEPTH),
-            new TowerStationTemplate("s3", TowerStationRole.WAIST, 24.0 / HEAVY_REF_HEIGHT, 3.0 / HEAVY_REF_BASE_HALF_WIDTH, 2.0 / HEAVY_REF_BASE_HALF_DEPTH),
-            new TowerStationTemplate("s4", TowerStationRole.SHOULDER, 30.0 / HEAVY_REF_HEIGHT, 2.2 / HEAVY_REF_BASE_HALF_WIDTH, 1.5 / HEAVY_REF_BASE_HALF_DEPTH),
-            new TowerStationTemplate("s5", TowerStationRole.TOP, 1.0, 1.6 / HEAVY_REF_BASE_HALF_WIDTH, 1.1 / HEAVY_REF_BASE_HALF_DEPTH));
+            new TowerStationTemplate("s1", TowerStationRole.LOWER_BODY, 11.0 / HEAVY_REF_HEIGHT, 5.5 / HEAVY_REF_BASE_HALF_WIDTH, 3.6 / HEAVY_REF_BASE_HALF_DEPTH),
+            new TowerStationTemplate("s2", TowerStationRole.MID_BODY, 21.0 / HEAVY_REF_HEIGHT, 4.4 / HEAVY_REF_BASE_HALF_WIDTH, 2.9 / HEAVY_REF_BASE_HALF_DEPTH),
+            new TowerStationTemplate("s3", TowerStationRole.WAIST, 30.0 / HEAVY_REF_HEIGHT, 3.3 / HEAVY_REF_BASE_HALF_WIDTH, 2.2 / HEAVY_REF_BASE_HALF_DEPTH),
+            new TowerStationTemplate("s4", TowerStationRole.SHOULDER, 38.0 / HEAVY_REF_HEIGHT, 2.4 / HEAVY_REF_BASE_HALF_WIDTH, 1.6 / HEAVY_REF_BASE_HALF_DEPTH),
+            new TowerStationTemplate("s5", TowerStationRole.TOP, 1.0, 1.8 / HEAVY_REF_BASE_HALF_WIDTH, 1.2 / HEAVY_REF_BASE_HALF_DEPTH));
 
         List<TowerArmTemplate> arms = List.of(
             new TowerArmTemplate(
                 "arm_lower",
                 TowerArmRole.LOWER,
-                24.0 / HEAVY_REF_HEIGHT,
+                30.0 / HEAVY_REF_HEIGHT,
                 1.0,
                 TowerArmShape.TAPERED,
                 BracingPattern.X,
                 4.0 / HEAVY_REF_HEIGHT,
-                1.8 / HEAVY_REF_BASE_HALF_DEPTH),
+                2.0 / HEAVY_REF_BASE_HALF_DEPTH),
             new TowerArmTemplate(
                 "arm_upper",
                 TowerArmRole.UPPER,
-                30.0 / HEAVY_REF_HEIGHT,
-                10.0 / HEAVY_REF_DOMINANT_REACH,
+                38.0 / HEAVY_REF_HEIGHT,
+                11.0 / HEAVY_REF_DOMINANT_REACH,
                 TowerArmShape.TRUSS,
                 BracingPattern.X,
                 3.0 / HEAVY_REF_HEIGHT,
-                1.6 / HEAVY_REF_BASE_HALF_DEPTH));
+                1.8 / HEAVY_REF_BASE_HALF_DEPTH));
 
         return new TowerParameterProfile(
             HEAVY_ID,
             TowerSilhouette.DOUBLE_ARM,
-            new ParameterRange(24.0, 32.0, 44.0),
-            new ParameterRange(8.0, 11.0, 14.0),
-            new ParameterRange(18.0, 24.0, 28.0),
+            new ParameterRange(30.0, 42.0, 56.0),
+            new ParameterRange(10.0, 14.0, 18.0),
+            new ParameterRange(20.0, 26.0, 32.0),
             new ParameterRange(0.75, 1.0, 1.25),
             HEAVY_DEPTH_RATIO,
             HEAVY_REF_HEIGHT,
@@ -768,7 +768,7 @@ public final class TowerParameterProfiles {
             MODERN_HV_LEG,
             MODERN_HV_BRACE,
             MODERN_HV_ARM,
-            TowerAttachmentTopology.threeHorizontal());
+            TowerAttachmentTopology.classicLattice());
     }
 
     private static List<BayDensityConfig> classicLowBays() {

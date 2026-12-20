@@ -41,11 +41,11 @@ class TowerPresetVisualProfileTest {
     }
 
     @Test
-    void heavyTransmissionIsShorterThanClassic() {
+    void heavyTransmissionIsTallerThanClassic() {
         TowerVisualProfile heavy = TowerVisualProfile.of(TowerStructurePresets.heavyTransmissionTower());
         TowerVisualProfile classic = TowerVisualProfile.of(TowerStructurePresets.classicDoubleArmTower());
-        assertTrue(heavy.height() < classic.height());
-        assertTrue(heavy.baseHalfWidth() < classic.baseHalfWidth());
+        assertTrue(heavy.height() > classic.height());
+        assertTrue(heavy.maxArmReach() > classic.maxArmReach());
         assertEquals(2, heavy.armCount());
     }
 

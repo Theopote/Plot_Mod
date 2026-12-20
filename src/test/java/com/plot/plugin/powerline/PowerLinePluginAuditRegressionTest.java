@@ -130,4 +130,55 @@ class PowerLinePluginAuditRegressionTest {
             lineB, com.plot.plugin.powerline.ui.PowerLineUiPresets.SpacingDensity.DENSE);
         assertEquals(lineA.getMaxPoleSpacing(), lineB.getMaxPoleSpacing(), 1e-6);
     }
+
+    @Test
+    void presetSpacingLadderSagAndNewClassicPresetsAreValid() {
+        // 1. 档距阶梯严格递增且重型塔高于经典塔
+        var compact = com.plot.plugin.powerline.style.PowerLineStylePresetCatalog.compactLattice();
+        var classic = com.plot.plugin.powerline.style.PowerLineStylePresetCatalog.classicLattice();
+        var heavy = com.plot.plugin.powerline.style.PowerLineStylePresetCatalog.heavyLattice();
+        var mega = com.plot.plugin.powerline.style.PowerLineStylePresetCatalog.megaLattice();
+        var monster = com.plot.plugin.powerline.style.PowerLineStylePresetCatalog.monsterPylon();
+        assertTrue(compact.getSpacingProfile().preferred() < classic.getSpacingProfile().preferred());
+        assertTrue(classic.getSpacingProfile().preferred() < heavy.getSpacingProfile().preferred());
+        assertTrue(heavy.getSpacingProfile().preferred() < mega.getSpacingProfile().preferred());
+        assertTrue(mega.getSpacingProfile().preferred() < monster.getSpacingProfile().preferred());
+        assertTrue(
+            com.plot.plugin.powerline.design.parametric.TowerParameterSet.heavyDefaults().height()
+                > com.plot.plugin.powerline.design.parametric.TowerParameterSet.classicDefaults().height());
+
+        // 2. 矮配电杆默认最大下垂不超过 5 格，避免电线触地撞头
+        assertTrue(com.plot.plugin.powerline.style.PowerLineStylePresetCatalog.abandoned().getMaxSagDepth() <= 5.0);
+        assertTrue(com.plot.plugin.powerline.style.PowerLineStylePresetCatalog.classicWood().getMaxSagDepth() <= 5.0);
+
+        // 3. 现代高压玻璃塔已补齐避雷线
+        var modernHvDesign = com.plot.plugin.powerline.style.PowerLineStylePreviewBinding.previewDesign(
+            com.plot.plugin.powerline.style.PowerLineStylePresetCatalog.modernHvGlass());
+        assertNotNull(modernHvDesign);
+        long groundCount = modernHvDesign.getAttachments().stream()
+            .filter(a -> a.isEnabled() && a.getRole() == com.plot.plugin.powerline.design.AttachmentRole.TOP_WIRE)
+            .count();
+        assertTrue(groundCount >= 2, "现代高压玻璃塔应包含顶部避雷线");
+
+        // 4. 智能铁塔 S/M/L 三档按合理跨距递增且高度递增
+        var smallDesign = com.plot.plugin.powerline.design.family.TowerFamilyDesignPresets.latticeSuspensionSmall();
+        var mediumDesign = com.plot.plugin.powerline.design.family.TowerFamilyDesignPresets.latticeSuspensionMedium();
+        var tallDesign = com.plot.plugin.powerline.design.family.TowerFamilyDesignPresets.latticeSuspensionTall();
+        assertTrue(smallDesign.totalHeight() < mediumDesign.totalHeight());
+        assertTrue(mediumDesign.totalHeight() < tallDesign.totalHeight());
+
+        // 5. 6 个新增经典预设均可解析预览设计并具有有效高度和挂点
+        for (var preset : List.of(
+                com.plot.plugin.powerline.style.PowerLineStylePresetCatalog.deltaConcrete(),
+                com.plot.plugin.powerline.style.PowerLineStylePresetCatalog.hFrameConcrete(),
+                com.plot.plugin.powerline.style.PowerLineStylePresetCatalog.urbanMonopole(),
+                com.plot.plugin.powerline.style.PowerLineStylePresetCatalog.catheadTower(),
+                com.plot.plugin.powerline.style.PowerLineStylePresetCatalog.ganziTower(),
+                com.plot.plugin.powerline.style.PowerLineStylePresetCatalog.riverCrossing())) {
+            var design = com.plot.plugin.powerline.style.PowerLineStylePreviewBinding.previewDesign(preset);
+            assertNotNull(design, "新预设应可解析预览设计: " + preset.getId());
+            assertTrue(design.totalHeight() >= 10, "新预设高度应合理: " + preset.getId());
+            assertTrue(design.hasEnabledAttachments(), "新预设应具备启用导线挂点: " + preset.getId());
+        }
+    }
 }

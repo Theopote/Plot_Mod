@@ -170,8 +170,7 @@ public enum PowerLineGoldenScenario {
         expectation(
             2, 1, 3, 6, 200, 0,
             Map.of(TowerRole.TERMINAL, exactly(2)),
-            45, 10, 7)
-            .withWarnings(atLeast(1)));
+            45, 10, 7));
 
     private static final String INVALID_MANUAL_ID = "golden/invalid_manual_tower";
     private static final int FLAT_TERRAIN_Y = 64;

@@ -48,6 +48,8 @@ public final class PowerLineStylePresetCatalog {
         presets.add(minecraftBracedWood());
         presets.add(minecraftDoubleDeckBraced());
         presets.add(minecraftUtilityEquipment());
+        presets.add(deltaConcrete());
+        presets.add(hFrameConcrete());
         return presets;
     }
 
@@ -61,6 +63,9 @@ public final class PowerLineStylePresetCatalog {
         presets.add(taperedTower());
         presets.add(smartTowers());
         presets.add(modernHvGlass());
+        presets.add(urbanMonopole());
+        presets.add(catheadTower());
+        presets.add(ganziTower());
         return presets;
     }
 
@@ -70,6 +75,7 @@ public final class PowerLineStylePresetCatalog {
         presets.add(heavyDoubleCircuit());
         presets.add(megaLattice());
         presets.add(monsterPylon());
+        presets.add(riverCrossing());
         return presets;
     }
 
@@ -254,7 +260,7 @@ public final class PowerLineStylePresetCatalog {
             MaterialMix.single("minecraft:chain"),
             PowerLineUiPresets.WireSag.NATURAL,
             PowerLineStylePreset.ConductorLayout.THREE_PHASE_HORIZONTAL,
-            new PoleSpacingProfile(50, 90, 140));
+            new PoleSpacingProfile(45, 80, 120));
     }
 
     public static PowerLineStylePreset classicLattice() {
@@ -270,7 +276,7 @@ public final class PowerLineStylePresetCatalog {
             MaterialMix.single("minecraft:chain"),
             PowerLineUiPresets.WireSag.NATURAL,
             PowerLineStylePreset.ConductorLayout.THREE_PHASE_HORIZONTAL,
-            new PoleSpacingProfile(100, 200, 300));
+            new PoleSpacingProfile(75, 125, 180));
     }
 
     public static PowerLineStylePreset megaLattice() {
@@ -286,7 +292,7 @@ public final class PowerLineStylePresetCatalog {
             MaterialMix.single("minecraft:chain"),
             PowerLineUiPresets.WireSag.NATURAL,
             ConductorArrangement.megaThreeDeck(),
-            new PoleSpacingProfile(80, 150, 220));
+            new PoleSpacingProfile(125, 200, 280));
     }
 
     public static PowerLineStylePreset heavyDoubleCircuit() {
@@ -302,7 +308,7 @@ public final class PowerLineStylePresetCatalog {
             MaterialMix.single("minecraft:chain"),
             PowerLineUiPresets.WireSag.LIGHT,
             ConductorArrangement.doubleCircuitDrum(),
-            new PoleSpacingProfile(90, 160, 240));
+            new PoleSpacingProfile(115, 185, 260));
     }
 
     public static PowerLineStylePreset industrialPortal() {
@@ -318,7 +324,7 @@ public final class PowerLineStylePresetCatalog {
             MaterialMix.single("minecraft:chain"),
             PowerLineUiPresets.WireSag.STRAIGHT,
             ConductorArrangement.heavyDoubleCircuit(),
-            new PoleSpacingProfile(100, 180, 260));
+            new PoleSpacingProfile(95, 160, 230));
     }
 
     public static PowerLineStylePreset monsterPylon() {
@@ -334,7 +340,7 @@ public final class PowerLineStylePresetCatalog {
             MaterialMix.single("minecraft:chain"),
             PowerLineUiPresets.WireSag.NATURAL,
             ConductorArrangement.uhvThreeDeck(),
-            new PoleSpacingProfile(110, 200, 300));
+            new PoleSpacingProfile(150, 240, 340));
     }
 
     public static PowerLineStylePreset heavyLattice() {
@@ -350,7 +356,7 @@ public final class PowerLineStylePresetCatalog {
             MaterialMix.single("minecraft:chain"),
             PowerLineUiPresets.WireSag.NATURAL,
             PowerLineStylePreset.ConductorLayout.THREE_PHASE_HORIZONTAL,
-            new PoleSpacingProfile(70, 130, 200));
+            new PoleSpacingProfile(90, 150, 210));
     }
 
     public static PowerLineStylePreset tripleArmTower() {
@@ -366,7 +372,7 @@ public final class PowerLineStylePresetCatalog {
             MaterialMix.single("minecraft:chain"),
             PowerLineUiPresets.WireSag.NATURAL,
             ConductorArrangement.doubleCircuitThreeDeck(),
-            new PoleSpacingProfile(90, 160, 240));
+            new PoleSpacingProfile(100, 165, 240));
     }
 
     public static PowerLineStylePreset cupTower() {
@@ -382,7 +388,7 @@ public final class PowerLineStylePresetCatalog {
             MaterialMix.single("minecraft:chain"),
             PowerLineUiPresets.WireSag.NATURAL,
             PowerLineStylePreset.ConductorLayout.THREE_PHASE_HORIZONTAL,
-            new PoleSpacingProfile(80, 140, 210));
+            new PoleSpacingProfile(85, 140, 200));
     }
 
     public static PowerLineStylePreset smartTowers() {
@@ -398,7 +404,7 @@ public final class PowerLineStylePresetCatalog {
             MaterialMix.single("minecraft:chain"),
             PowerLineUiPresets.WireSag.STRAIGHT,
             PowerLineStylePreset.ConductorLayout.THREE_PHASE_HORIZONTAL,
-            new PoleSpacingProfile(100, 200, 300));
+            new PoleSpacingProfile(60, 110, 180));
     }
 
     public static PowerLineStylePreset taperedTower() {
@@ -414,7 +420,7 @@ public final class PowerLineStylePresetCatalog {
             MaterialMix.single("minecraft:chain"),
             PowerLineUiPresets.WireSag.LIGHT,
             PowerLineStylePreset.ConductorLayout.THREE_PHASE_HORIZONTAL,
-            new PoleSpacingProfile(70, 130, 200));
+            new PoleSpacingProfile(55, 95, 140));
     }
 
     public static PowerLineStylePreset fantasyCopper() {
@@ -510,7 +516,7 @@ public final class PowerLineStylePresetCatalog {
             MaterialMix.single("minecraft:light_blue_stained_glass"),
             PowerLineUiPresets.WireSag.STRAIGHT,
             PowerLineStylePreset.ConductorLayout.THREE_PHASE_HORIZONTAL,
-            new PoleSpacingProfile(100, 200, 300));
+            new PoleSpacingProfile(65, 110, 160));
     }
 
     public static PowerLineStylePreset suburbanLamp() {
@@ -609,6 +615,102 @@ public final class PowerLineStylePresetCatalog {
             new PoleSpacingProfile(22, 38, 55));
     }
 
+    public static PowerLineStylePreset deltaConcrete() {
+        return preset(
+            StyleCategory.UTILITY,
+            PowerLineStylePreset.DELTA_CONCRETE_ID,
+            "plugin.powerline.style.pack.delta_concrete",
+            PowerLineStylePreset.StylePreviewKind.DELTA_CONCRETE,
+            null,
+            PoleDesignCatalog.DELTA_CONCRETE_POLE_ID,
+            defaultWireMaterial(),
+            MaterialMix.single("minecraft:polished_andesite"),
+            MaterialMix.single("minecraft:chain"),
+            PowerLineUiPresets.WireSag.LIGHT,
+            PowerLineStylePreset.ConductorLayout.THREE_PHASE_HORIZONTAL,
+            new PoleSpacingProfile(20, 38, 55));
+    }
+
+    public static PowerLineStylePreset hFrameConcrete() {
+        return preset(
+            StyleCategory.UTILITY,
+            PowerLineStylePreset.H_FRAME_CONCRETE_ID,
+            "plugin.powerline.style.pack.h_frame_concrete",
+            PowerLineStylePreset.StylePreviewKind.H_FRAME_CONCRETE,
+            null,
+            PoleDesignCatalog.H_FRAME_CONCRETE_POLE_ID,
+            defaultWireMaterial(),
+            MaterialMix.single("minecraft:polished_andesite"),
+            MaterialMix.single("minecraft:chain"),
+            PowerLineUiPresets.WireSag.LIGHT,
+            PowerLineStylePreset.ConductorLayout.THREE_PHASE_HORIZONTAL,
+            new PoleSpacingProfile(35, 65, 100));
+    }
+
+    public static PowerLineStylePreset urbanMonopole() {
+        return preset(
+            StyleCategory.TRANSMISSION,
+            PowerLineStylePreset.URBAN_MONOPOLE_ID,
+            "plugin.powerline.style.pack.urban_monopole",
+            PowerLineStylePreset.StylePreviewKind.URBAN_MONOPOLE,
+            null,
+            PoleDesignCatalog.URBAN_MONOPOLE_TOWER_ID,
+            defaultWireMaterial(),
+            MaterialMix.single("minecraft:light_gray_concrete"),
+            MaterialMix.single("minecraft:chain"),
+            PowerLineUiPresets.WireSag.STRAIGHT,
+            ConductorArrangement.doubleCircuitThreeDeck(),
+            new PoleSpacingProfile(55, 95, 140));
+    }
+
+    public static PowerLineStylePreset catheadTower() {
+        return preset(
+            StyleCategory.TRANSMISSION,
+            PowerLineStylePreset.CATHEAD_TOWER_ID,
+            "plugin.powerline.style.pack.cathead_tower",
+            PowerLineStylePreset.StylePreviewKind.CATHEAD_TOWER,
+            null,
+            PoleDesignCatalog.CATHEAD_TOWER_ID,
+            defaultWireMaterial(),
+            MaterialMix.single("minecraft:iron_block"),
+            MaterialMix.single("minecraft:chain"),
+            PowerLineUiPresets.WireSag.NATURAL,
+            PowerLineStylePreset.ConductorLayout.THREE_PHASE_HORIZONTAL,
+            new PoleSpacingProfile(80, 135, 195));
+    }
+
+    public static PowerLineStylePreset ganziTower() {
+        return preset(
+            StyleCategory.TRANSMISSION,
+            PowerLineStylePreset.GANZI_TOWER_ID,
+            "plugin.powerline.style.pack.ganzi_tower",
+            PowerLineStylePreset.StylePreviewKind.GANZI_TOWER,
+            null,
+            PoleDesignCatalog.GANZI_TOWER_ID,
+            defaultWireMaterial(),
+            MaterialMix.single("minecraft:iron_block"),
+            MaterialMix.single("minecraft:chain"),
+            PowerLineUiPresets.WireSag.NATURAL,
+            PowerLineStylePreset.ConductorLayout.THREE_PHASE_HORIZONTAL,
+            new PoleSpacingProfile(95, 160, 230));
+    }
+
+    public static PowerLineStylePreset riverCrossing() {
+        return preset(
+            StyleCategory.INDUSTRIAL,
+            PowerLineStylePreset.RIVER_CROSSING_ID,
+            "plugin.powerline.style.pack.river_crossing",
+            PowerLineStylePreset.StylePreviewKind.RIVER_CROSSING,
+            null,
+            PoleDesignCatalog.RIVER_CROSSING_TOWER_ID,
+            defaultWireMaterial(),
+            MaterialMix.single("minecraft:red_concrete"),
+            MaterialMix.single("minecraft:chain"),
+            PowerLineUiPresets.WireSag.NATURAL,
+            ConductorArrangement.doubleCircuitThreeDeck(),
+            new PoleSpacingProfile(140, 220, 320));
+    }
+
     private static PowerLineStylePreset preset(
             StyleCategory category,
             String id,
@@ -677,11 +779,17 @@ public final class PowerLineStylePresetCatalog {
             return PowerLineSagUtils.DEFAULT_MAX_SAG_DEPTH;
         }
         return switch (previewKind) {
-            case JAPANESE, SUBURBAN_LAMP -> 10.0;
-            case MONSTER_PYLON -> 32.0;
-            case MEGA_LATTICE, HEAVY_DOUBLE_CIRCUIT, INDUSTRIAL_PORTAL -> 24.0;
-            case LATTICE, HEAVY_LATTICE, TRIPLE_ARM, CUP_TOWER, LATTICE_POLE, TAPERED, ADAPTIVE, MODERN_HV_GLASS, STEAMPUNK
-                -> 16.0;
+            case JAPANESE, SUBURBAN_LAMP, ABANDONED, RUSTIC -> 4.0;
+            case WOOD, DOUBLE_WOOD, URBAN, OLD_EUROPEAN, MODERN_UTILITY, DELTA_CONCRETE,
+                 MINECRAFT_BRACED_WOOD, MINECRAFT_DOUBLE_DECK_BRACED, MINECRAFT_UTILITY_EQUIPMENT -> 5.0;
+            case H_FRAME_CONCRETE -> 6.0;
+            case STEEL_POLE, COPPER, WASTELAND_WIND -> 8.0;
+            case URBAN_MONOPOLE -> 12.0;
+            case MONSTER_PYLON -> 28.0;
+            case RIVER_CROSSING -> 26.0;
+            case MEGA_LATTICE, HEAVY_DOUBLE_CIRCUIT, INDUSTRIAL_PORTAL -> 22.0;
+            case LATTICE, HEAVY_LATTICE, TRIPLE_ARM, CUP_TOWER, LATTICE_POLE, TAPERED, ADAPTIVE,
+                 MODERN_HV_GLASS, STEAMPUNK, CATHEAD_TOWER, GANZI_TOWER -> 16.0;
             default -> PowerLineSagUtils.DEFAULT_MAX_SAG_DEPTH;
         };
     }

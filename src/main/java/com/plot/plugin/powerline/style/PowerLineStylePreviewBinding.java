@@ -51,11 +51,12 @@ public final class PowerLineStylePreviewBinding {
         }
         return switch (preset.getPreviewKind()) {
             case LATTICE, HEAVY_LATTICE, TRIPLE_ARM, CUP_TOWER, MEGA_LATTICE, HEAVY_DOUBLE_CIRCUIT,
-                 INDUSTRIAL_PORTAL, MONSTER_PYLON, ADAPTIVE, LATTICE_POLE, TAPERED, STEAMPUNK, MODERN_HV_GLASS
+                 INDUSTRIAL_PORTAL, MONSTER_PYLON, ADAPTIVE, LATTICE_POLE, TAPERED, STEAMPUNK, MODERN_HV_GLASS,
+                 H_FRAME_CONCRETE, URBAN_MONOPOLE, CATHEAD_TOWER, GANZI_TOWER, RIVER_CROSSING
                 -> PreviewOverlay.ATTACHMENTS;
             case WOOD, DOUBLE_WOOD, STEEL_POLE, URBAN, MODERN_UTILITY, JAPANESE, OLD_EUROPEAN, SUBURBAN_LAMP,
                  ABANDONED, RUSTIC, COPPER, WASTELAND_WIND, MINECRAFT_BRACED_WOOD, MINECRAFT_DOUBLE_DECK_BRACED,
-                 MINECRAFT_UTILITY_EQUIPMENT
+                 MINECRAFT_UTILITY_EQUIPMENT, DELTA_CONCRETE
                 -> PreviewOverlay.DECORATIVE_CONDUCTORS;
         };
     }
@@ -135,6 +136,12 @@ public final class PowerLineStylePreviewBinding {
             case MINECRAFT_BRACED_WOOD -> PoleDesignCatalog.MINECRAFT_BRACED_WOOD_POLE_ID;
             case MINECRAFT_DOUBLE_DECK_BRACED -> PoleDesignCatalog.MINECRAFT_DOUBLE_DECK_BRACED_POLE_ID;
             case MINECRAFT_UTILITY_EQUIPMENT -> PoleDesignCatalog.MINECRAFT_UTILITY_EQUIPMENT_POLE_ID;
+            case DELTA_CONCRETE -> PoleDesignCatalog.DELTA_CONCRETE_POLE_ID;
+            case H_FRAME_CONCRETE -> PoleDesignCatalog.H_FRAME_CONCRETE_POLE_ID;
+            case URBAN_MONOPOLE -> PoleDesignCatalog.URBAN_MONOPOLE_TOWER_ID;
+            case CATHEAD_TOWER -> PoleDesignCatalog.CATHEAD_TOWER_ID;
+            case GANZI_TOWER -> PoleDesignCatalog.GANZI_TOWER_ID;
+            case RIVER_CROSSING -> PoleDesignCatalog.RIVER_CROSSING_TOWER_ID;
         };
     }
 

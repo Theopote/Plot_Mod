@@ -29,6 +29,7 @@ class TerrainFitServiceIntegrationTest {
         PowerLineStylePresetCatalog.classicWood().apply(line);
         line.setMaxPoleSpacing(80.0);
         line.setSagRatio(0.28);
+        line.setMaxSagDepth(12.0);
 
         TerrainSampler terrain = TerrainTestFixtures.valley(72, 66, 30.0, 18.0);
         PowerLineGenerationResult result = TerrainTestFixtures.generate(line, terrain);

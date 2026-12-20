@@ -37,6 +37,12 @@ public final class PoleDesignCatalog {
     public static final String MINECRAFT_BRACED_WOOD_POLE_ID = "preset/minecraft_braced_wood_pole";
     public static final String MINECRAFT_DOUBLE_DECK_BRACED_POLE_ID = "preset/minecraft_double_deck_braced_pole";
     public static final String MINECRAFT_UTILITY_EQUIPMENT_POLE_ID = "preset/minecraft_utility_equipment_pole";
+    public static final String DELTA_CONCRETE_POLE_ID = "preset/delta_concrete_pole";
+    public static final String H_FRAME_CONCRETE_POLE_ID = "preset/h_frame_concrete_pole";
+    public static final String URBAN_MONOPOLE_TOWER_ID = "preset/urban_monopole_tower";
+    public static final String CATHEAD_TOWER_ID = "preset/cathead_tower";
+    public static final String GANZI_TOWER_ID = "preset/ganzi_tower";
+    public static final String RIVER_CROSSING_TOWER_ID = "preset/river_crossing_tower";
 
     private PoleDesignCatalog() {
     }
@@ -63,6 +69,12 @@ public final class PoleDesignCatalog {
         designs.add(minecraftBracedWoodPole());
         designs.add(minecraftDoubleDeckBracedPole());
         designs.add(minecraftUtilityEquipmentPole());
+        designs.add(deltaConcretePole());
+        designs.add(hFrameConcretePole());
+        designs.add(urbanMonopoleTower());
+        designs.add(catheadTower());
+        designs.add(ganziTower());
+        designs.add(riverCrossingTower());
         return designs;
     }
 
@@ -564,6 +576,114 @@ public final class PoleDesignCatalog {
         design.setLayers(layers);
         wireConductorLayout(design, PowerLineStylePreset.ConductorLayout.THREE_PHASE_HORIZONTAL);
         return design;
+    }
+
+    /** 10kV 三角排列水泥电杆：顶部针式绝缘子 + 下横担两相。 */
+    public static PoleDesign deltaConcretePole() {
+        PoleDesign design = new PoleDesign(DELTA_CONCRETE_POLE_ID, "Delta Concrete Pole");
+        List<PoleLayer> layers = new ArrayList<>();
+        layers.add(new PoleLayer(PoleLayer.Shape.COLUMN, 2, MaterialMix.single("minecraft:stone_bricks")));
+        layers.add(new PoleLayer(PoleLayer.Shape.COLUMN, 7, MaterialMix.single("minecraft:polished_andesite")));
+        PoleLayer crossarm = new PoleLayer(PoleLayer.Shape.CROSSARM, 1, MaterialMix.single("minecraft:smooth_stone_slab"));
+        crossarm.setCrossarmLength(5);
+        layers.add(crossarm);
+        layers.add(new PoleLayer(PoleLayer.Shape.COLUMN, 1, MaterialMix.single("minecraft:polished_andesite")));
+        layers.add(new PoleLayer(PoleLayer.Shape.CAP, 1, MaterialMix.single("minecraft:lightning_rod")));
+        design.setLayers(layers);
+        List<ConductorAttachment> attachments = new ArrayList<>();
+        attachments.add(makeAttachment("phase_a", "A", AttachmentRole.PHASE_A, -2.0, 9.0));
+        attachments.add(makeAttachment("phase_b", "B", AttachmentRole.PHASE_B, 0.0, 11.0));
+        attachments.add(makeAttachment("phase_c", "C", AttachmentRole.PHASE_C, 2.0, 9.0));
+        design.setAttachments(attachments);
+        return design;
+    }
+
+    /** 真·H 型双杆门型水泥杆（双柱 + 横梁 + 剪刀撑）。 */
+    public static PoleDesign hFrameConcretePole() {
+        PoleDesign design = new PoleDesign(H_FRAME_CONCRETE_POLE_ID, "H-Frame Concrete Pole");
+        design.setTowerStructure(TowerStructurePresets.hFrameConcretePole());
+        List<ConductorAttachment> attachments = new ArrayList<>();
+        attachments.add(makeAttachment("phase_a", "A", AttachmentRole.PHASE_A, -4.0, 14.0));
+        attachments.add(makeAttachment("phase_b", "B", AttachmentRole.PHASE_B, 0.0, 14.0));
+        attachments.add(makeAttachment("phase_c", "C", AttachmentRole.PHASE_C, 4.0, 14.0));
+        attachments.add(makeAttachment("top_wire_l", "TL", AttachmentRole.TOP_WIRE, -3.0, 16.0));
+        attachments.add(makeAttachment("top_wire_r", "TR", AttachmentRole.TOP_WIRE, 3.0, 16.0));
+        design.setAttachments(attachments);
+        return design;
+    }
+
+    /** 城市钢管杆 / 单管塔（110–220kV 双回 6 相 + 单顶线）。 */
+    public static PoleDesign urbanMonopoleTower() {
+        PoleDesign design = new PoleDesign(URBAN_MONOPOLE_TOWER_ID, "Urban Monopole Tower");
+        design.setTowerStructure(TowerStructurePresets.urbanMonopoleTower());
+        List<ConductorAttachment> attachments = new ArrayList<>();
+        attachments.add(makeAttachment("c1_a", "A1", AttachmentRole.PHASE_A, -4.5, 27.0));
+        attachments.add(makeAttachment("c1_b", "B1", AttachmentRole.PHASE_B, -5.5, 23.0));
+        attachments.add(makeAttachment("c1_c", "C1", AttachmentRole.PHASE_C, -4.5, 19.0));
+        attachments.add(makeAttachment("c2_a", "A2", AttachmentRole.PHASE_A, 4.5, 27.0));
+        attachments.add(makeAttachment("c2_b", "B2", AttachmentRole.PHASE_B, 5.5, 23.0));
+        attachments.add(makeAttachment("c2_c", "C2", AttachmentRole.PHASE_C, 4.5, 19.0));
+        attachments.add(makeAttachment("top_wire_c", "T", AttachmentRole.TOP_WIRE, 0.0, 30.0));
+        design.setAttachments(attachments);
+        return design;
+    }
+
+    /** 猫头塔（ZM 型，单回路三角排列 3 相 + 双避雷线）。 */
+    public static PoleDesign catheadTower() {
+        PoleDesign design = new PoleDesign(CATHEAD_TOWER_ID, "Cathead Tower (ZM)");
+        design.setTowerStructure(TowerStructurePresets.catheadTower());
+        List<ConductorAttachment> attachments = new ArrayList<>();
+        attachments.add(makeAttachment("phase_a", "A", AttachmentRole.PHASE_A, -9.0, 28.0));
+        attachments.add(makeAttachment("phase_b", "B", AttachmentRole.PHASE_B, 0.0, 31.0));
+        attachments.add(makeAttachment("phase_c", "C", AttachmentRole.PHASE_C, 9.0, 28.0));
+        attachments.add(makeAttachment("top_wire_l", "TL", AttachmentRole.TOP_WIRE, -2.8, 38.0));
+        attachments.add(makeAttachment("top_wire_r", "TR", AttachmentRole.TOP_WIRE, 2.8, 38.0));
+        design.setAttachments(attachments);
+        return design;
+    }
+
+    /** 干字塔（ZG 型，单回路水平排列 3 相 + 双避雷线）。 */
+    public static PoleDesign ganziTower() {
+        PoleDesign design = new PoleDesign(GANZI_TOWER_ID, "Ganzi Tower (ZG)");
+        design.setTowerStructure(TowerStructurePresets.ganziTower());
+        List<ConductorAttachment> attachments = new ArrayList<>();
+        attachments.add(makeAttachment("phase_a", "A", AttachmentRole.PHASE_A, -12.0, 31.0));
+        attachments.add(makeAttachment("phase_b", "B", AttachmentRole.PHASE_B, 0.0, 31.0));
+        attachments.add(makeAttachment("phase_c", "C", AttachmentRole.PHASE_C, 12.0, 31.0));
+        attachments.add(makeAttachment("top_wire_l", "TL", AttachmentRole.TOP_WIRE, -6.0, 38.0));
+        attachments.add(makeAttachment("top_wire_r", "TR", AttachmentRole.TOP_WIRE, 6.0, 38.0));
+        design.setAttachments(attachments);
+        return design;
+    }
+
+    /** 红白大跨越塔（跨江/跨峡谷三层双回 6 相 + 双避雷线）。 */
+    public static PoleDesign riverCrossingTower() {
+        PoleDesign design = new PoleDesign(RIVER_CROSSING_TOWER_ID, "River Crossing Tower");
+        design.setTowerStructure(TowerStructurePresets.riverCrossingTower());
+        List<ConductorAttachment> attachments = new ArrayList<>();
+        attachments.add(makeAttachment("c1_a", "A1", AttachmentRole.PHASE_A, -11.5, 62.0));
+        attachments.add(makeAttachment("c1_b", "B1", AttachmentRole.PHASE_B, -15.0, 53.0));
+        attachments.add(makeAttachment("c1_c", "C1", AttachmentRole.PHASE_C, -11.5, 44.0));
+        attachments.add(makeAttachment("c2_a", "A2", AttachmentRole.PHASE_A, 11.5, 62.0));
+        attachments.add(makeAttachment("c2_b", "B2", AttachmentRole.PHASE_B, 15.0, 53.0));
+        attachments.add(makeAttachment("c2_c", "C2", AttachmentRole.PHASE_C, 11.5, 44.0));
+        attachments.add(makeAttachment("top_wire_l", "TL", AttachmentRole.TOP_WIRE, -2.5, 68.0));
+        attachments.add(makeAttachment("top_wire_r", "TR", AttachmentRole.TOP_WIRE, 2.5, 68.0));
+        design.setAttachments(attachments);
+        return design;
+    }
+
+    private static ConductorAttachment makeAttachment(
+            String id,
+            String name,
+            AttachmentRole role,
+            double lateralOffset,
+            double verticalOffset) {
+        ConductorAttachment attachment = new ConductorAttachment(id, name);
+        attachment.setRole(role);
+        attachment.setLateralOffset(lateralOffset);
+        attachment.setVerticalOffset(verticalOffset);
+        return attachment;
     }
 
     private static PoleLayer bracedCrossarm(

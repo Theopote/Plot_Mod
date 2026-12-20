@@ -135,7 +135,7 @@ class PowerLineStylePresetTest {
         assertFalse(PowerLineStyleEditor.isModified(line));
         assertTrue(PowerLineStylePresetCatalog.japaneseStreet().matchesBundle(line));
         assertEquals(30.0, line.getMaxPoleSpacing(), 0.1);
-        assertEquals(10.0, line.getMaxSagDepth(), 0.1);
+        assertEquals(4.0, line.getMaxSagDepth(), 0.1);
     }
 
     @Test
@@ -151,17 +151,17 @@ class PowerLineStylePresetTest {
 
         PowerLineStyleEditor.resetToBasePreset(line);
 
-        assertEquals(24.0, line.getMaxSagDepth(), 0.1);
+        assertEquals(22.0, line.getMaxSagDepth(), 0.1);
         assertFalse(PowerLineStyleEditor.isModified(line));
-        assertEquals(24.0, mega.getMaxSagDepth(), 0.1);
+        assertEquals(22.0, mega.getMaxSagDepth(), 0.1);
     }
 
     @Test
     void styleDefinitionsCarryVisualMaxSagDepthDefaults() {
-        assertEquals(12.0, PowerLineStylePresetCatalog.classicWood().getMaxSagDepth(), 0.1);
-        assertEquals(10.0, PowerLineStylePresetCatalog.japaneseStreet().getMaxSagDepth(), 0.1);
+        assertEquals(5.0, PowerLineStylePresetCatalog.classicWood().getMaxSagDepth(), 0.1);
+        assertEquals(4.0, PowerLineStylePresetCatalog.japaneseStreet().getMaxSagDepth(), 0.1);
         assertEquals(16.0, PowerLineStylePresetCatalog.classicLattice().getMaxSagDepth(), 0.1);
-        assertEquals(24.0, PowerLineStylePresetCatalog.megaLattice().getMaxSagDepth(), 0.1);
-        assertEquals(32.0, PowerLineStylePresetCatalog.monsterPylon().getMaxSagDepth(), 0.1);
+        assertEquals(22.0, PowerLineStylePresetCatalog.megaLattice().getMaxSagDepth(), 0.1);
+        assertEquals(28.0, PowerLineStylePresetCatalog.monsterPylon().getMaxSagDepth(), 0.1);
     }
 }

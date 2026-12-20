@@ -8,8 +8,8 @@ import java.util.List;
 
 /** 按杆塔角色与跨度选择视觉塔型（不走工程评分）。 */
 public final class VisualTowerResolver {
-    static final double MEDIUM_SPAN_THRESHOLD_BLOCKS = 35.0;
-    static final double TALL_SPAN_THRESHOLD_BLOCKS = 55.0;
+    static final double MEDIUM_SPAN_THRESHOLD_BLOCKS = 75.0;
+    static final double TALL_SPAN_THRESHOLD_BLOCKS = 135.0;
 
     private VisualTowerResolver() {
     }

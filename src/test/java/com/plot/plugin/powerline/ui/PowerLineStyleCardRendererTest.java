@@ -18,21 +18,21 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 class PowerLineStyleCardRendererTest {
 
     @Test
-    void catalogContainsTwentyFiveStylePresets() {
-        assertEquals(28, PowerLineStylePresetCatalog.defaultPresets().size());
+    void catalogContainsThirtyFourStylePresets() {
+        assertEquals(34, PowerLineStylePresetCatalog.defaultPresets().size());
         assertEquals(4, PowerLineStylePresetCatalog.galleryCategories().size());
-        assertEquals(13, PowerLineStylePresetCatalog.utilityPresets().size());
-        assertEquals(8, PowerLineStylePresetCatalog.transmissionPresets().size());
-        assertEquals(4, PowerLineStylePresetCatalog.industrialPresets().size());
+        assertEquals(15, PowerLineStylePresetCatalog.utilityPresets().size());
+        assertEquals(11, PowerLineStylePresetCatalog.transmissionPresets().size());
+        assertEquals(5, PowerLineStylePresetCatalog.industrialPresets().size());
         assertEquals(3, PowerLineStylePresetCatalog.fantasyPresets().size());
         assertEquals(
-            13,
+            15,
             PowerLineStylePresetCatalog.presetsByCategory(StyleCategory.UTILITY).size());
         assertEquals(
-            8,
+            11,
             PowerLineStylePresetCatalog.presetsByCategory(StyleCategory.TRANSMISSION).size());
         assertEquals(
-            4,
+            5,
             PowerLineStylePresetCatalog.presetsByCategory(StyleCategory.INDUSTRIAL).size());
         assertEquals(
             3,
@@ -114,5 +114,26 @@ class PowerLineStyleCardRendererTest {
         PowerLineFootprint line = new PowerLineFootprint(List.of(new Vec2d(0, 0), new Vec2d(40, 0)));
         PowerLineStylePresetCatalog.wastelandWind().apply(line);
         assertEquals(PoleDesignCatalog.WASTELAND_WIND_TURBINE_ID, line.getPoleDesignId());
+    }
+
+    @Test
+    void presetBrowserFilterAndSharedBaseResolutionWork() {
+        var all = PowerLinePresetBrowserPanel.filterPresets(PowerLinePresetBrowserPanel.FilterTab.ALL, "");
+        assertEquals(34, all.size());
+
+        var byId = PowerLinePresetBrowserPanel.filterPresets(PowerLinePresetBrowserPanel.FilterTab.TRANSMISSION, "cathead");
+        assertEquals(1, byId.size());
+        assertEquals(PowerLineStylePreset.CATHEAD_TOWER_ID, byId.get(0).getId());
+
+        PowerLineFootprint line1 = new PowerLineFootprint(List.of(new Vec2d(0, 0), new Vec2d(40, 0)));
+        PowerLineFootprint line2 = new PowerLineFootprint(List.of(new Vec2d(0, 20), new Vec2d(40, 20)));
+        PowerLineStylePresetCatalog.catheadTower().apply(line1);
+        PowerLineStylePresetCatalog.catheadTower().apply(line2);
+        assertEquals(
+            PowerLineStylePreset.CATHEAD_TOWER_ID,
+            PowerLinePresetBrowserPanel.resolveSharedBasePresetId(List.of(line1, line2)));
+
+        PowerLineStylePresetCatalog.ganziTower().apply(line2);
+        assertNull(PowerLinePresetBrowserPanel.resolveSharedBasePresetId(List.of(line1, line2)));
     }
 }

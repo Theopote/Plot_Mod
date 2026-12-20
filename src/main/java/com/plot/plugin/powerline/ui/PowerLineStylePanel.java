@@ -18,12 +18,17 @@ public final class PowerLineStylePanel {
     private final PowerLineUiContext ctx;
     private final PowerLineStyleControls styleControls;
     private final PoleDesignerPanel poleDesignerPanel;
+    private final PowerLinePresetBrowserPanel presetBrowserPanel;
     private final PowerLineStyleQuickTunePanel quickTunePanel;
 
-    public PowerLineStylePanel(PowerLineUiContext ctx, PoleDesignerPanel poleDesignerPanel) {
+    public PowerLineStylePanel(
+            PowerLineUiContext ctx,
+            PoleDesignerPanel poleDesignerPanel,
+            PowerLinePresetBrowserPanel presetBrowserPanel) {
         this.ctx = ctx;
         this.styleControls = new PowerLineStyleControls(ctx);
         this.poleDesignerPanel = poleDesignerPanel;
+        this.presetBrowserPanel = presetBrowserPanel;
         this.quickTunePanel = new PowerLineStyleQuickTunePanel(ctx, poleDesignerPanel);
     }
 
@@ -45,19 +50,26 @@ public final class PowerLineStylePanel {
 
         PowerLineStylePreset base = PowerLineStyleEditor.resolveBasePreset(line, ctx.state().getDesignProject());
 
-        // 当前样式预览与高频快速微调置顶，预设画廊置于下方
+        // 精简侧边栏：当前样式预览 + 独立预设浏览器入口 + 快速微调
         ImGui.separator();
         if (base != null) {
             quickTunePanel.renderCurrentStyleSection(line, base, false);
-            ImGui.spacing();
-            PowerLineUiWidgets.text(PlotI18n.tr("plugin.powerline.style.section.quick_customize"));
-            quickTunePanel.renderLineQuickTune(line, base);
         } else {
             quickTunePanel.renderCustomFallback(line);
         }
+        ImGui.spacing();
+        String browseLabel = presetBrowserPanel.isOpen()
+            ? PlotI18n.tr("plugin.powerline.browser.close_button")
+            : PlotI18n.tr("plugin.powerline.browser.open_button");
+        if (ImGui.button(browseLabel + "##open_preset_browser", ImGui.getContentRegionAvailX(), 0f)) {
+            presetBrowserPanel.toggle(base);
+        }
 
-        ImGui.separator();
-        renderPresetGallery(line, base);
+        if (base != null) {
+            ImGui.separator();
+            PowerLineUiWidgets.text(PlotI18n.tr("plugin.powerline.style.section.quick_customize"));
+            quickTunePanel.renderLineQuickTune(line, base);
+        }
 
         renderAdvancedStyle(line);
 
@@ -96,28 +108,18 @@ public final class PowerLineStylePanel {
         PowerLineUiWidgets.textColored(
             PluginUiColors.HINT_GRAY,
             PlotI18n.tr("plugin.powerline.batch.style_preset_hint"));
+        String sharedId = PowerLinePresetBrowserPanel.resolveSharedBasePresetId(targets);
+        PowerLineStylePreset sharedPreset = sharedId != null ? PowerLineStylePresetCatalog.find(sharedId) : null;
+        if (sharedPreset != null) {
+            ImGui.spacing();
+            PowerLineStyleCardRenderer.renderPresetDetailPreview(sharedPreset, null);
+        }
         ImGui.spacing();
-        for (StyleCategory category : PowerLineStylePresetCatalog.galleryCategories()) {
-            ImGui.setNextItemOpen(category == StyleCategory.UTILITY, ImGuiCond.FirstUseEver);
-            if (ImGui.collapsingHeader(
-                    PlotI18n.tr(category.sectionKey()) + "##batch_cat_" + category.name(),
-                    ImGuiTreeNodeFlags.None)) {
-                java.util.List<PowerLineStylePreset> presets = PowerLineStylePresetCatalog.presetsByCategory(category);
-                int columns = computePresetColumns();
-                float spacing = ImGui.getStyle().getItemSpacingX();
-                PowerLineFootprint previewRef = targets.isEmpty() ? null : targets.get(0);
-                for (int i = 0; i < presets.size(); i++) {
-                    if (i > 0 && i % columns != 0) {
-                        ImGui.sameLine(0f, spacing);
-                    }
-                    PowerLineStylePreset preset = presets.get(i);
-                    String label = PlotI18n.tr(preset.getLabelKey());
-                    if (PowerLineStyleCardRenderer.renderStyleCard(preset, label, false, previewRef, ctx.designResolver())) {
-                        ctx.actions().applyStylePresetToSelected(preset);
-                    }
-                }
-                ImGui.newLine();
-            }
+        String browseLabel = presetBrowserPanel.isOpen()
+            ? PlotI18n.tr("plugin.powerline.browser.close_button")
+            : PlotI18n.tr("plugin.powerline.browser.open_batch_button", targets.size());
+        if (ImGui.button(browseLabel + "##open_batch_preset_browser", ImGui.getContentRegionAvailX(), 0f)) {
+            presetBrowserPanel.toggle(sharedPreset);
         }
     }
 

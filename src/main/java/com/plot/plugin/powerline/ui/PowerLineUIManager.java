@@ -10,6 +10,7 @@ public final class PowerLineUIManager {
     private final PowerLineToolbarPanel toolbarPanel;
     private final PowerLineOverviewPanel overviewPanel;
     private final PoleDesignerPanel poleDesignerPanel;
+    private final PowerLinePresetBrowserPanel presetBrowserPanel;
     private final PowerLineRoutePanel routePanel;
     private final PowerLineStylePanel stylePanel;
     private final PowerLineBuildPanel buildPanel;
@@ -19,8 +20,9 @@ public final class PowerLineUIManager {
         this.toolbarPanel = new PowerLineToolbarPanel(ctx);
         this.overviewPanel = new PowerLineOverviewPanel(ctx);
         this.poleDesignerPanel = new PoleDesignerPanel(ctx);
+        this.presetBrowserPanel = new PowerLinePresetBrowserPanel(ctx, null);
         this.routePanel = new PowerLineRoutePanel(ctx, overviewPanel);
-        this.stylePanel = new PowerLineStylePanel(ctx, poleDesignerPanel);
+        this.stylePanel = new PowerLineStylePanel(ctx, poleDesignerPanel, presetBrowserPanel);
         this.buildPanel = new PowerLineBuildPanel(ctx);
     }
 
@@ -48,6 +50,7 @@ public final class PowerLineUIManager {
     }
 
     public void renderDeferredModals() {
+        presetBrowserPanel.render();
         routePanel.renderDeleteConfirmPopup();
         stylePanel.renderDeleteTemplateConfirmPopup();
         buildPanel.renderBuildConfirmPopup();

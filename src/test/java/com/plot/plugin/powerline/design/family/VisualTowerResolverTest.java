@@ -34,13 +34,13 @@ class VisualTowerResolverTest {
 
         assertEquals(
             TowerFamilyDesignPresets.LATTICE_SUSPENSION_SMALL_ID,
-            VisualTowerResolver.resolveDesignId(site, family, 20.0));
-        assertEquals(
-            TowerFamilyDesignPresets.LATTICE_SUSPENSION_MEDIUM_ID,
             VisualTowerResolver.resolveDesignId(site, family, 40.0));
         assertEquals(
+            TowerFamilyDesignPresets.LATTICE_SUSPENSION_MEDIUM_ID,
+            VisualTowerResolver.resolveDesignId(site, family, 90.0));
+        assertEquals(
             TowerFamilyDesignPresets.LATTICE_SUSPENSION_TALL_ID,
-            VisualTowerResolver.resolveDesignId(site, family, 60.0));
+            VisualTowerResolver.resolveDesignId(site, family, 150.0));
     }
 
     @Test

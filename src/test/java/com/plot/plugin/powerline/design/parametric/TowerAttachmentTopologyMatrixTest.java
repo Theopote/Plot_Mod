@@ -88,7 +88,8 @@ class TowerAttachmentTopologyMatrixTest {
         PoleDesign compiled = TowerParametricDesignFactory.compileModernHvGlass(
             TowerParameterSet.modernHvGlassDefaults());
         assertEquals(3, phaseCount(compiled));
-        assertEquals(3, compiled.getAttachments().size());
+        assertEquals(2, topWireCount(compiled));
+        assertEquals(5, compiled.getAttachments().size());
     }
 
     @Test
@@ -158,7 +159,7 @@ class TowerAttachmentTopologyMatrixTest {
                 "Modern HV Glass",
                 TowerParametricDesignFactory.compileModernHvGlass(TowerParameterSet.modernHvGlassDefaults()),
                 3,
-                3));
+                5));
     }
 
     private static long phaseCount(PoleDesign design) {
