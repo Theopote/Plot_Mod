@@ -1,6 +1,7 @@
 package com.plot.plugin;
 
 import com.plot.api.world.RoadSectionView;
+import com.plot.plugin.road.RoadSectionSnapshot;
 
 import com.plot.api.geometry.Vec2d;
 import com.plot.api.plugin.PluginState;
@@ -34,9 +35,28 @@ public class RoadSystemPlugin extends Plugin implements RoadJunctionPropertyProv
     private static final Logger LOGGER = LoggerFactory.getLogger("Plot/RoadSystemPlugin");
 
     private Runnable detachSectionReader;
+    private RoadSectionSnapshot exported;
+
+    private void captureSection() {
+        if (previewManager == null || !previewManager.hasValidPreview()) return;
+        exported = null;
+        try {
+            var view = readSelectedSection();
+            if (view != null) exported = new RoadSectionSnapshot(view, previewManager.previewWorldTerrainEpoch(),
+                previewManager.getLastGenerationResult());
+        } catch (RuntimeException unavailable) {
+            LOGGER.warn("Unable to capture road section before preview cleanup", unavailable);
+        }
+    }
+
+    @Override
+    public void onActivate() {
+        exported = null;
+        super.onActivate();
+    }
     private RoadSystemConfig config;
 
-    /** Export only a current, flat, single straight edge. No preview refresh or selection change. */
+    /** Export only a current, single straight edge. No preview refresh or selection change. */
     private RoadSectionView readSelectedSection() {
         if (networkManager == null || previewManager == null || !previewManager.isBuildPreviewCurrent()
                 || networkManager.getSelectedEdgeIds().size() != 1) return null;
@@ -45,6 +65,10 @@ public class RoadSystemPlugin extends Plugin implements RoadJunctionPropertyProv
         var projection = ctx().coordinates().captureProjection();
         if (project == null || project.getFilePath() == null || project.getFilePath().isBlank()
                 || world == null || projection == null || !projection.isValid()) return null;
+        var generated = previewManager.getLastNetworkGenerationResult();
+        if (generated == null || generated.hasPartialFailure() || persistenceManager.isCurrentLoadBlocked()
+                || !com.plot.core.persistence.ProjectPathResolver.sidecarFileName(project.getFilePath())
+                    .equals(persistenceManager.getCurrentNetworkFile())) return null;
         var network = networkManager.getNetwork();
         String id = networkManager.getSelectedEdgeIds().getFirst();
         var edge = network.getEdge(id);
@@ -52,7 +76,7 @@ public class RoadSystemPlugin extends Plugin implements RoadJunctionPropertyProv
         if (edge == null || edge.getRoadId() == null || edge.getCenterlinePoints().size() != 2
                 || result == null || !result.buildProfile.isActive() || result.profileBuildSamples.isEmpty()) return null;
         var road = network.getRoad(edge.getRoadId());
-        if (road == null || !network.getStackCrossings().isEmpty()
+        if (road == null || network.getStackCrossings().values().stream().anyMatch(c -> road.getId().equals(c.roadId()))
                 || network.getCrossings().values().stream().anyMatch(c -> c.involvesRoad(road.getId()))) return null;
         for (var nodeId : java.util.List.of(edge.getStartNodeId(), edge.getEndNodeId())) {
             var node = network.getNode(nodeId);
@@ -63,14 +87,28 @@ public class RoadSystemPlugin extends Plugin implements RoadJunctionPropertyProv
         var b = projection.toWorld(edge.getCenterlinePoints().getLast());
         double length = Math.hypot(b.x - a.x, b.y - a.y);
         if (length < 1 || Math.abs(length - result.buildProfile.endStation()) > .01) return null;
-        int y = result.buildProfile.endElevation();
-        if (result.profileBuildSamples.stream().anyMatch(s -> s.buildY() != y)) return null;
-        int width = road.getWidth() == null ? config.getRoadWidth()
-            : road.getCrossSection().copy().resolve(config).carriagewayWidth;
+        int y = result.buildProfile.elevationAtWorldStation(0);
+        var heights = new java.util.ArrayList<Integer>();
+        if (result.profileBuildSamples.stream().anyMatch(s -> s.buildY() != y)) {
+            if (length > 4096 || Math.abs(result.buildProfile.endStation() - length) > 1e-8) return null;
+            for (int station = 0; station < length; station++)
+                heights.add(result.buildProfile.elevationAtWorldStation(station));
+            heights.add(result.buildProfile.endElevation());
+        }
+        var variable = road.getVariableCrossSections();
+        if (variable != null && !variable.getStations().isEmpty()) return null;
+        var section = road.getCrossSection().copy().resolve(config);
+        int width = section.carriagewayWidth;
+        int median = section.includeMedian ? section.medianWidth : 0;
+        int start = median == 0 ? 0 : com.plot.plugin.road.RoadDimensionUtils.maxLateralOffset(width)
+            - section.medianMaxLateral;
+        var bands = new RoadSectionView.Bands(section.includeShoulder ? section.shoulderWidth : 0,
+            section.includeBikeLane ? section.bikeLaneWidth : 0, section.includeSidewalk ? section.sidewalkWidth : 0,
+            start, median, road.getEffectiveThemeId(config));
         return new RoadSectionView(project.getId(), java.nio.file.Path.of(project.getFilePath())
             .toAbsolutePath().normalize().toString(), ctx().clientWorld().worldSessionKey(),
             world.getRegistryKey().getValue().toString(), projection.toString(), road.getId(), id,
-            networkManager.getNetworkRevision(), a.x, a.y, b.x, b.y, y, width, 0, length);
+            networkManager.getNetworkRevision(), a.x, a.y, b.x, b.y, y, width, 0, length, bands, heights);
     }
     private final RoadProjectStatus status = new RoadProjectStatus();
 
@@ -148,7 +186,19 @@ public class RoadSystemPlugin extends Plugin implements RoadJunctionPropertyProv
                     networkManager.getHistory().clear();
                     networkManager.resetSelection();
                 });
-            detachSectionReader = RoadSectionView.register(this::readSelectedSection);
+            detachSectionReader = RoadSectionView.register(new RoadSectionView.Reader() {
+                public RoadSectionView get() {
+                    if (exported == null || networkManager.hasPendingNetworkEdit()) return null;
+                    var current = exported.current(networkManager.getNetworkRevision(),
+                        RoadCorridorTerrainPrefetch.worldTerrainEpoch());
+                    if (current == null) exported = null;
+                    return current;
+                }
+                public RoadSectionView.Cell inspect(RoadSectionView.Position p) {
+                    if (exported == null) throw new IllegalArgumentException("road_source");
+                    return exported.inspect(p);
+                }
+            });
         } catch (Exception e) {
             ctx().events().unsubscribeOwner(this);
             rollbackEnablePartialState();
@@ -169,6 +219,7 @@ public class RoadSystemPlugin extends Plugin implements RoadJunctionPropertyProv
 
     @Override
     public void onDeactivate() {
+        captureSection();
         if (toolManager != null) {
             toolManager.cancel();
         }
@@ -181,6 +232,7 @@ public class RoadSystemPlugin extends Plugin implements RoadJunctionPropertyProv
 
     @Override
     public void hideCanvasPreviews() {
+        captureSection();
         if (uiManager != null) {
             uiManager.hideCanvasPreviews();
         } else if (toolManager != null) {
@@ -193,6 +245,7 @@ public class RoadSystemPlugin extends Plugin implements RoadJunctionPropertyProv
 
     @Override
     public void onDisable() {
+        exported = null;
         if (detachSectionReader != null) detachSectionReader.run();
         detachSectionReader = null;
         if (previewManager != null) {
@@ -267,6 +320,7 @@ public class RoadSystemPlugin extends Plugin implements RoadJunctionPropertyProv
     }
 
     private void onProjectLoaded(String filePath) {
+        exported = null;
         if (uiManager != null) {
             uiManager.discardFloatingEditorSessions();
         }
@@ -288,6 +342,7 @@ public class RoadSystemPlugin extends Plugin implements RoadJunctionPropertyProv
     }
 
     private void onProjectSaved(String filePath) {
+        exported = null;
         persistenceManager.onProjectSaved(filePath);
         persistenceManager.saveNetworkFile(
             persistenceManager.getCurrentNetworkPath(),

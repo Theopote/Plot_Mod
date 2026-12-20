@@ -10,7 +10,11 @@ import com.plot.plugin.bridge.BridgeProject.Role;
 /** Shared preview/build snapshot. No world access. */
 public record BridgePlacementPlan(Key key, UUID job, List<Write> writes, List<Diagnostic> diagnostics,
                                   MaterialStatus materialStatus, BridgeSupports.Snapshot terrain,
-                                  Map<Write, Role> roles) {
+                                  Map<Write, Role> roles, boolean importOnly) {
+    public BridgePlacementPlan(Key key, UUID job, List<Write> writes, List<Diagnostic> diagnostics,
+                               MaterialStatus status, BridgeSupports.Snapshot terrain, Map<Write, Role> roles) {
+        this(key, job, writes, diagnostics, status, terrain, roles, false);
+    }
     public BridgePlacementPlan(Key key, UUID job, List<Write> writes, List<Diagnostic> diagnostics,
                                MaterialStatus status, BridgeSupports.Snapshot terrain) {
         this(key, job, writes, diagnostics, status, terrain, Map.of());
@@ -102,7 +106,7 @@ public record BridgePlacementPlan(Key key, UUID job, List<Write> writes, List<Di
      * automatically constructible while excavation lifecycle stays frozen for users.
      */
     public boolean isEligibleForConstruction(Key current, UUID activeJob) {
-        return isUsableForPreview(current, activeJob) && !hasFormalCuts() && !diagnostics.contains(Diagnostic.IMPORT_ONLY);
+        return isUsableForPreview(current, activeJob) && !hasFormalCuts() && !importOnly;
     }
 
     public String writeHash() {

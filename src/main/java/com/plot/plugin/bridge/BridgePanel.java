@@ -1,6 +1,7 @@
 package com.plot.plugin.bridge;
 
 import com.plot.plugin.bridge.BridgeProject.*;
+import com.plot.api.world.RoadSectionView;
 import com.plot.plugin.ui.PluginTabScrollUi;
 import com.plot.plugin.ui.PluginSectionCard;
 import com.plot.ui.component.BlockIconRenderer;
@@ -94,6 +95,9 @@ public final class BridgePanel {
     private boolean deleting;
     private boolean dirty;
     private String error;
+    private RoadSectionView roadView, pendingSync;
+    private BridgeRoadImport.Comparison lastComparison;
+    private final ImString roadStart = new ImString(48), roadEnd = new ImString(48);
     private record GeometryInput(Alignment path, double y, Section section, BridgeProfile profile, BridgeSpans spans) {}
     private GeometryInput checked;
     private String geometryIssue;
@@ -152,6 +156,8 @@ public final class BridgePanel {
     }
 
     private void select(Design d) {
+        lastComparison = null;
+        pendingSync = null;
         runtime.reset();
         selectionToken++;
         selected = d;
@@ -355,7 +361,61 @@ public final class BridgePanel {
         return selected != null;
     }
 
+    private void roadImport() {
+        var source = runtime.selectedRoad();
+        var old = selected == null ? null : selected.source();
+        if (!java.util.Objects.equals(source, roadView)) {
+            pendingSync = null;
+            roadView = source;
+            if (source != null) {
+                roadStart.set("0");
+                roadEnd.set(Double.toString(source.to()));
+            }
+        }
+        if (old != null) {
+            ImGui.textWrapped(tr("road_only"));
+            ImGui.textUnformatted(old.edge() + "  " + old.from() + " – " + old.to());
+            if (!old.sameSource(source)) ImGui.textWrapped(tr("road_source"));
+            else {
+                if (old.to() > source.to() || !old.equals(source.slice(old.from(), old.to())))
+                    ImGui.textWrapped(tr("road_changed"));
+                ImGui.textUnformatted("Y " + old.surfaceAt(old.from()) + " → " + source.surfaceAt(old.from())
+                    + "   " + tr("width") + " " + old.totalWidth() + " → " + source.totalWidth());
+                if (pendingSync == null) {
+                    if (ImGui.button(tr("road_sync"))) pendingSync = source;
+                } else {
+                    ImGui.textWrapped(tr("road_replace"));
+                    if (ImGui.button(tr("apply"))) {
+                        if (pendingSync.equals(runtime.selectedRoad()))
+                            edit(() -> BridgeRoadImport.resync(selected, source));
+                        else error = "road_source";
+                        pendingSync = null;
+                        return;
+                    }
+                    ImGui.sameLine();
+                    if (ImGui.button(tr("cancel"))) pendingSync = null;
+                }
+            }
+        }
+        if (source == null || pendingSync != null) return;
+        ImGui.textUnformatted(tr("road_import") + "  " + source.edge());
+        ImGui.inputText(tr("road_from"), roadStart);
+        ImGui.inputText(tr("road_to"), roadEnd);
+        try {
+            var slice = source.slice(number(roadStart), number(roadEnd));
+            ImGui.textUnformatted(String.format(Locale.ROOT, "XZ (%.1f, %.1f) → (%.1f, %.1f)   Y %d → %d",
+                slice.x(slice.from()), slice.z(slice.from()), slice.x(slice.to()), slice.z(slice.to()), slice.surfaceAt(slice.from()), slice.surfaceAt(slice.to())));
+            if (ImGui.button(tr("road_import"))) {
+                if (source.equals(runtime.selectedRoad()))
+                    add(BridgeRoadImport.create(tr("default_name") + " " + (session.project().bridges().size() + 1), slice));
+                else error = "road_source";
+            }
+        } catch (IllegalArgumentException | ArithmeticException invalid) {
+            ImGui.textWrapped(tr("road_grade".equals(invalid.getMessage()) ? "invalid_road_grade" : "road_range"));
+        }
+    }
     private void path() {
+        if (!dirty) roadImport();
         if (!dirty) {
             if (ImGui.button(tr("new"))) {
                 add(Design.draft(tr("default_name") + " " + (session.project().bridges().size() + 1)));
@@ -1523,7 +1583,26 @@ public final class BridgePanel {
             + "   " + tr("MAIN_GIRDER") + " " + runtime.girderCount());
         boolean cutFrozen = terrain != null && terrain.approach() != null
             && !terrain.approach().isEmpty() && terrain.approach().cutBlocks() > 0;
-        if (cutFrozen) {
+        if (selected.source() != null) {
+            ImGui.textWrapped(tr("road_only"));
+            if (ImGui.button(tr("road_compare"))) {
+                lastComparison = null;
+                try {
+                    lastComparison = runtime.compareRoad(selected);
+                } catch (RuntimeException stale) {
+                    error = "road_compare_budget".equals(stale.getMessage()) ? "road_compare_budget" : "road_source";
+                }
+            }
+            if (lastComparison != null) {
+                var c = lastComparison;
+                ImGui.textWrapped(tr("road_last") + " " + c.overlappingWrites() + " / "
+                    + c.differingTargets() + " / " + c.unmatchedSurfaces());
+                if (c.firstOverlap() != null) {
+                    var pos = c.firstOverlap();
+                    ImGui.textUnformatted(pos.x() + ", " + pos.y() + ", " + pos.z() + "  " + c.firstRoles());
+                }
+            }
+        } else if (cutFrozen) {
             ImGui.beginDisabled();
             ImGui.button(tr("construct"));
             ImGui.endDisabled();

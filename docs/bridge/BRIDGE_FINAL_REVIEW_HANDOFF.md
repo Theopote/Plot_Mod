@@ -1,0 +1,28 @@
+# 综合代码审查交接
+
+**审查结论待定，禁止发布或解冻。** 先读 [验收记录](BRIDGE_FINAL_ACCEPTANCE.md)、[测试与性能](BRIDGE_TEST_AND_BENCHMARK_REPORT.md) 和 [开发进度](BRIDGE_DEVELOPMENT_STATUS.md)。功能合同以 [开发总纲](Plot_Bridge_Designer_Complete_Development_v2.0.md) 为准。架构和代码入口见 [实现架构](BRIDGE_ARCHITECTURE_AS_BUILT.md)。
+
+## 审查范围
+
+- 开发基线 630b08ff0c71ec53e0b9b9b5d7818dafb8690e54。当前 HEAD 为 440d0730e0383ff367581eac8d9accaf60e5db16，另有未提交的代码、资源、测试和文档。没有最终发布 SHA。远程只看 HEAD 会漏掉后续改动。
+- 从开发基线到本轮工作树，限定桥梁生产、测试、GameTest 三个 Java 包的已跟踪 diff 为 66 个文件，6541 行新增，399 行删除。未跟踪的 BridgeRoadImport、BridgePerformanceTest、BridgeRoadImportTest 不在该统计中。宿主接口、道路插件、语言文件及文档另计。其他开发者的并行提交不应归入桥梁变更。
+- 新增道路读取端 [RoadSectionView](../../src/main/java/com/plot/api/world/RoadSectionView.java) 和 [RoadSectionSnapshot](../../src/main/java/com/plot/plugin/road/RoadSectionSnapshot.java)。测试入口为 [BridgeRoadImportTest](../../src/test/java/com/plot/plugin/bridge/BridgeRoadImportTest.java)、[BridgePerformanceTest](../../src/test/java/com/plot/plugin/bridge/BridgePerformanceTest.java) 与 [BridgeUnderwaterGameTest](../../src/gametest/java/com/plot/plugin/bridge/BridgeUnderwaterGameTest.java)。
+
+## 重点复核
+
+| 风险 | 事实和审查重点 | 判定 |
+|---|---|---|
+| P0 世界挖方 | 从 AIR 角色经证据、轮廓、WriteLedger、重放与 recovery 追到生产入口。确认测试专用路径没有可达的生产旁路。核对真实更新与客户端延迟。 | 保持冻结 |
+| P0 道路重复施工 | 来源标记应跨复制、编辑、预设、恢复与序列化保留。核对生成面板、BridgeRuntime.build、BridgePlacementPlan.isEligibleForConstruction 与 BridgeBuild.startOwned。只读比较未覆盖道路专属的相邻空间，禁止用零重叠解锁。 | 保持冻结 |
+| P0 世界身份及恢复 | 变更项目、维度、连接或投影后旧任务必须拒绝。对外部替换、部分成功、未确认写入、存储失败和重放冲突逐项注入故障。 | 待客户端 |
+| P1 桥型与承托 | 从 [目录](BRIDGE_PRESET_CATALOG.md) 抽取不同桥族比对每一格目标与角色。特别关注塔索顺序、曲线左右反转、轨道邻接和灯下支撑。 | 模拟与同步服务端有证据 |
+| P1 道路来源 | 检查切换时捕获顺序、实际道路侧文件、楼层/投影、道路样本方向、分带偏移、失效时机和 32768 条上限。核对无法等价表达的弯道、复合坡与变宽断面不会被误当成准确导入。 | 仅支持受限只读流程 |
+| P1 其他插件 | 全量建筑凹多边形、电力线闭合路径三项失败在旧提交复现。独立排查对应生产逻辑与基准，不调整 golden 掩盖失败。 | 阻断全量 |
+| P2 性能和界面 | 测真实窄窗、输入延迟、30 次切换、禁用与恢复、取消、UI 切换内存及组卡片布局。基准数据仅代表本机测试线程。 | 未签收 |
+
+## 接续工作
+
+1. 在已保存的测试项目上走 M13 只读部分。核对路面期望、方向、边界、主题和真实断面。扩展区间映射时保留可拒绝路径，避免从一条线推断所有交叉关系。
+2. D905–D909 需要双侧规划器和写入器共同消费的持久化归属记录、原子提交/回滚、版本复查和释放后的旧结构保护。现阶段没有该协议。不要通过删除 importOnly 或修改道路自动架空来模拟接管。
+3. 在隔离测试世界按 M01–M15 留存证据。生产解锁需单独发布确认。无法取得真机或 CI 证据时保留 NOT RUN。
+4. 核对最新分支提交和未跟踪文件，重跑全量、冒烟、GameTest、基准与差异检查，补齐报告的最新 SHA 与 CI 任务链接。用户未授权发布。

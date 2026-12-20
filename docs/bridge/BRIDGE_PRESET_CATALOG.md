@@ -2,7 +2,7 @@
 
 BridgeCatalogTest 在模拟场地逐一生成正式计划。直线沿 X 轴，标高 64，泥土地表 Y=48，桥上无遮挡。尺寸是实测示例，换用其他路径、纵断面或地形需重新预览。材料省略 minecraft 命名空间。批次按 BridgeBuild.executionWaves 统计。
 
-设计面板中的侧视示意来自这些计划的 X/Y 投影，沿 Z 轴合并，桥面优先显示。示意只用于选型。实际工程以当前项目的正式计划和施工前复查为准。以下均通过模拟场地验证，客户端实景验收待执行。铁路预设仅铺道床。
+设计面板中的侧视示意来自这些计划的 X/Y 投影，沿 Z 轴合并，桥面优先显示。示意只用于选型。实际工程以当前项目的正式计划和施工前复查为准。以下均通过模拟场地验证，客户端实景验收待执行。铁路预设仅铺道床。手动启用单轨的流程见 [使用手册](BRIDGE_USER_GUIDE.md)。
 
 | 名称 | English | 注册 ID | 长 × 宽 | 写入 | 批次 | 材料 |
 |---|---|---|---:|---:|---:|---|
@@ -36,3 +36,16 @@ BridgeCatalogTest 在模拟场地逐一生成正式计划。直线沿 X 轴，�
 | 木廊桥 | Timber covered bridge | bridge.cover.wood | 36 × 7 | 928 | 3 | oak_planks, spruce_planks, stone_bricks |
 | 石木廊桥 | Stone and timber bridge | bridge.cover.stone | 36 × 9 | 1404 | 3 | smooth_stone, spruce_planks, stone_bricks |
 | 现代有盖步行桥 | Modern covered footbridge | bridge.cover.modern | 36 × 7 | 836 | 3 | light_gray_concrete, smooth_stone, stone_bricks |
+
+## 路径适用范围
+
+| 注册族 | 适用性和复核项 |
+|---|---|
+| beam | 三梁、道床、人行、墙墩。纵坡和曲线须重新检查内侧净空、梁腔、分带和墩台。实际轨道另限直线正交水平平板。 |
+| arch / frame | 仅直线平坡。拱需两端有效桥台和匹配净跨，刚构需复核支点和变截面过渡。 |
+| truss | 仅直线平坡。偶数节间、最短节长、上跨净空及腹杆连接共同约束。 |
+| stay / suspension | 仅直线平坡。索面需避开通行带，塔底须受托。悬索需要三跨与两端锚碇。 |
+| trestle | 平坡，允许经检查的曲线。地层过高、撑杆空间不足或引道冲突会被拒绝。 |
+| cover | 基础结构叠加屋面。直线平坡、无自定义分带，内部净空与屋面逐列检查。 |
+
+[真实投影资源](../../src/main/resources/assets/plot/bridge/presets.properties) 与 [生成和一致性测试](../../src/test/java/com/plot/plugin/bridge/BridgeCatalogTest.java) 一一对应。数值为给定长度、标高、地面和预设默认值下的样例，不构成任意路径的可施工承诺。

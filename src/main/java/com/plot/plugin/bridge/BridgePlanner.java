@@ -307,8 +307,8 @@ public final class BridgePlanner {
             }
             if (design.spans() != null) design.spans().checkVolumes(writes);
             return new BridgePlacementPlan(key, job, writes,
-                design.source() == null ? List.of() : List.of(Diagnostic.IMPORT_ONLY),
-                MaterialStatus.VERIFIED, snapshot, roles);
+                List.of(),
+                MaterialStatus.VERIFIED, snapshot, roles, design.source() != null);
         }
     }
 

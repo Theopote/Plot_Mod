@@ -631,7 +631,7 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
                 "minecraft:smooth_stone", "minecraft:stone_bricks"))));
 
     public enum Diagnostic {
-        PATH_REQUIRED(true), MATERIAL_UNVERIFIED(false), IMPORT_ONLY(false);
+        PATH_REQUIRED(true), MATERIAL_UNVERIFIED(false);
 
         public final boolean blocking;
 

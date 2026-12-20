@@ -1,0 +1,80 @@
+# 桥梁设计器最终验收记录（未通过）
+
+2026-12-20 工作树。**不可发布**。生产挖方与道路接管继续冻结。R1、R9 和跨插件回归为高风险未闭环项。此文件记录当前证据，不能作为解锁授权。
+
+[测试报告](BRIDGE_TEST_AND_BENCHMARK_REPORT.md) · [逐阶段证据](BRIDGE_DEVELOPMENT_STATUS.md) · [代码交接](BRIDGE_FINAL_REVIEW_HANDOFF.md)
+
+## 综合门禁
+
+| 编号 | 状态 | 实现、证据与缺口 |
+|---|---|---|
+| F01 数据/兼容 | PARTIAL | BridgeFoundationTest、BridgeRoadImportTest，M02 待验 |
+| F02 身份/生命周期 | PARTIAL | BridgePreview、BridgeRuntime、BridgeSession，M12 待验 |
+| F03 正式 plan | PARTIAL | BridgeCatalogTest 全预设、CutEvidenceTest、导入禁建，真实材质全覆盖待验 |
+| F04 几何 | PARTIAL | BeamSectionTest、BridgeCurveTest，完整角度矩阵待核 |
+| F05 路径/纵断面 | PARTIAL | BridgeProfileTest、BridgeSpansTest，复杂曲坡仍受限 |
+| F06 构件 | PARTIAL | X808 服务端 11 种配置与专项测试，M03、M07–M09 待验 |
+| F07 地形 | PARTIAL | BridgeUnderwaterGameTest，客户端区块与保护复验待做 |
+| F08 挖方 | BLOCKED | E07/E08 受控测试，生产冻结，M06、M12 待验 |
+| F09 Ghost | PARTIAL | BridgePreview、CutEvidenceTest，实际渲染待验 |
+| F10 施工/History | PARTIAL | RailingTest、X808、BridgeRecovery，M11–M12 待验 |
+| F11 道路协作 | BLOCKED | 只读导入和坐标预检，接管事务与 D905–D910 未通过 |
+| F12 UI | PENDING MANUAL | 四标签与双语资源，M01、M10 待验 |
+| F13 预设 | PARTIAL | 30 个正式计划、真实投影，客户端与全部原生材质待验 |
+| F14 性能 | PARTIAL | BridgePerformanceTest，缺客户端帧、网络与连续峰值 |
+| F15 旧插件/服务端 | FAIL | 全量三项失败，旧版本复现，当前 CI 和手动未验 |
+| F16 文档/诊断 | PARTIAL | 六份交付快照，最终版本与客户端证据待补 |
+
+## 阶段对应
+
+IMPLEMENTED 表示代码存在，未代替手动验收。具体测试及失败重跑见开发记录。
+
+| 任务 | 进度 | 证据 | 备注 |
+|---|---|---|---|
+| R0-01..04 最新基线、运行测试、金样和冻结矩阵 | IMPLEMENTED | [基线](R0_BASELINE.md)，见运行记录 | JDK 25 插桩警告 |
+| R1-01 plan/evidence 不变量 | IMPLEMENTED | BridgePlacementPlan、BridgeApproachPlanner、BridgeSupports、CutPlanBoundaryTest、CutEvidenceTest | 材料注册表与客户端未验收 |
+| R1-02 真实确认账本与施工生命周期 | IMPLEMENTED | BridgeWriteLedger、BridgeBuild、CutLedgerTest | 仍需真实客户端、跨项目及延迟回调验收 |
+| R1-03 附着物、流体、材料准入 | IMPLEMENTED | BridgeSite.sampleExcavation、E08 | 未加载第三方 mod |
+| R1-04 GameTest/生产准入/预览 | PENDING MANUAL | E07/E08、CutEvidenceTest、BridgePreview、BridgeCutOutlineRenderer | 埋藏轮廓、客户端会话、真实异步和最终发布门禁未通过 |
+| R2-01 梁桥接口、角色 | IMPLEMENTED | BeamLevels、BeamSectionTest#originalPresetsHaveStableWrites、identicalMaterialsDoNotMergeRoles | B201/B202，359 项通过 |
+| R2-02 横断面与用途 | IMPLEMENTED | BridgeCrossSection、BridgeCrossSectionEditor、CrossSectionTest | 弹窗真机待测，铁路是视觉道床 |
+| R2-03 墩台/引道组合 | IMPLEMENTED | ApproachTransitionTest 与既有墩台回归 | 保留 CUSTOM，TAPERED 显式启用居中渐变 |
+| R2-04 护栏与六样式 | IMPLEMENTED | RailingTest、BridgeRailings、BridgeBuild | 真机待测 |
+| R3-01 路径与 stationing | IMPLEMENTED | BridgePathTest、BridgeCurveTest | 客户端待测 |
+| R3-02 曲线扫掠 | IMPLEMENTED | BridgeCurvedLayout、BridgeCurveTest | 见工作记录 |
+| R3-03 纵断面 | IMPLEMENTED | BridgeProfileTest、RailingTest | 真机待验 |
+| R3-04 主跨/手动/禁墩及净空 | IMPLEMENTED | BridgeSpansTest | 真机待验 |
+| R4-01 拱桥、R4-02 刚构 | IMPLEMENTED | BridgeArchTest、BridgeFrameTest、RailingTest | 真机待验 |
+| R5-01 桁架图与真实体素 | IMPLEMENTED | BridgeTrussTest、RailingTest | 真机待验 |
+| R6-01 斜拉塔/索/桥面 | IMPLEMENTED | BridgeStayTest、RailingTest | 见工作记录 |
+| R7-01 悬索主缆/吊索/锚 | IMPLEMENTED | BridgeSuspensionTest、RailingTest | 见工作记录 |
+| R8-01 栈桥、R8-02 廊桥 | IN PROGRESS | BridgeTrestleTest、BridgeCoverTest、RailingTest | 已实现栈桥、廊桥，客户端待验 |
+| R8-03 附属、R8-04 预设 | IN PROGRESS | RailingTest、BridgeCatalogTest | 30 项模拟场地，正交平坡单轨 |
+| R8-05 四标签最终 UI | IN PROGRESS | | |
+| R9-01 只读道路导入 | IN PROGRESS | BridgeRoadImportTest | 有效道路预览、已保存项目、单直线区段，含可精确复现的等坡 |
+| R9-02 独占归属和接缝 | IN PROGRESS | BridgeRoadImportTest | 只读 XYZ 比对，未接管 |
+| R10-01..05 性能、故障、回归、真机、交付 | IN PROGRESS | BridgePerformanceTest 与交付文档 | 真机、CI 和全量失败待处理 |
+
+## 客户端脚本
+
+按顺序在可回滚的测试世界执行。先记录版本、项目、维度、服务器和屏幕缩放。每项保留截图、游戏日志、计划哈希、操作前后坐标与实际变化。挖方及接管只核对生产拒绝，完整正向操作需受控验证环境。未执行项不能勾选通过。
+
+| 编号 | 操作 | 预期 | 本轮 |
+|---|---|---|---|
+| M01 | 打开 Plot，启用/切换桥梁；原五插件分别浏览 | 独立注册正常、四标签可用、无其他 Ghost 被误清 | NOT RUN |
+| M02 | 新建两桥、重命名/复制、保存重开、另存为 A→B、加载损坏/备份 | 项目隔离、ID 与参数一致、恢复提示、无误覆盖 | NOT RUN |
+| M03 | 正交平板、斜向箱梁、双梁，多跨/水中；比较轴测/Ghost/实际世界 | 主体一致、空腔不填实、桥面连续、墩台完整 | NOT RUN |
+| M04 | S 弯曲线、纵断面拖拽/取消/确定、坡度、支撑锁定和禁止区 | 轻量实时示意，不跳标高/不漏块，拒绝非法路径 | NOT RUN |
+| M05 | 三种桥台、两端不同引道、低地填方、提升/降低桥头 | 支撑和铺装无空洞，AUTO/MANUAL 连贯 | NOT RUN |
+| M06 | 有限挖方：可见轮廓埋入地面，变更地形/邻接，合法 CUT，撤销重做、拒绝危险材料 | 轮廓位置准确，不碰计划外方块；全部可恢复，冻结/解冻语义正确 | NOT RUN |
+| M07 | 拱桥实腹/空腹/穿越、V 刚构，调整参数从小到大 | 拱洞、拱脚/梁腿连接和净空，无假结构 | NOT RUN |
+| M08 | Warren/Pratt/Howe、左右索面、斜拉/悬索三类样式 | 细杆/索可辨，锚点准确，非实体填满 | NOT RUN |
+| M09 | 栈桥、廊桥、护栏/灯、轨道（合法组合） | 支撑、屋顶、入口、附属物好看且不穿通行区 | NOT RUN |
+| M10 | 快速切预设、调整宽度、高 DPI/320px 窄面板、双语、方块选择 | 紧凑、布局可操作、无卡顿和裸键 | NOT RUN |
+| M11 | 构造中取消、重开面板、重复点击、Ctrl+Z/Y、History 多步跳转、外部改方块冲突 | 正确进度/取消/历史，其他插件操作不受影响 | NOT RUN |
+| M12 | 预览后换维度、切项目、断开连接、退出重进；施工中切换 | 已确认记录/异常 journal 正确，轮廓与任务不串 | NOT RUN |
+| M13 | 选道路区段、导入、编辑桥、来源变化；受控接管和解除 | 源过期提示，两端接缝完整，独占责任，不自动拆世界 | NOT RUN |
+| M14 | 代表 50/200/500 格或超预算场景，多次取消/刷新 | 合法大小可响应，超限早拒、无崩溃/泄漏 | NOT RUN |
+| M15 | 原有道路纵断面、交叉口/隧道/边坡，建筑/图案/电力/土方各生成与撤销 | 无非桥梁功能回归；History 不混乱 | NOT RUN |
+
+放行前需要修复全量失败、补齐接管事务和双侧计划验证、完成客户端验收并取得最终发布确认。当前无需逐阶段签字。

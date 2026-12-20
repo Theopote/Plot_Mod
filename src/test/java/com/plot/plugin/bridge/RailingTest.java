@@ -222,7 +222,7 @@ final class RailingTest {
         verifyHistory(d, "P307");
     }
 
-    private static void verifyHistory(Design d, String label) {
+    static void verifyHistory(Design d, String label) {
         var site = new ApproachChecks.WorldBackedApproachSite();
         var p = BridgePlanner.plan(d, SlabChecks.key(d), SlabChecks.JOB, site);
         var queue = new BlockPlacementScheduler();

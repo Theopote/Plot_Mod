@@ -56,6 +56,13 @@ final class BridgeRuntime {
         return plan.count(BridgeProject.Role.MAIN_GIRDER);
     }
 
+    BridgeRoadImport.Comparison compareRoad(Design d) {
+        if (selectedRoad() == null || preview == null || preview.current() == null)
+            throw new IllegalArgumentException("road_source");
+        var key = site.key(session, d);
+        var bound = terrain() == null ? key : terrain().bind(key);
+        return BridgeRoadImport.compare(d, preview.require(bound));
+    }
     int roleCount(BridgeProject.Role role) {
         return preview == null || preview.current() == null ? 0 : preview.current().count(role);
     }
@@ -168,6 +175,19 @@ final class BridgeRuntime {
         return values;
     }
 
+    com.plot.api.world.RoadSectionView selectedRoad() {
+        if (session.temporary() || !ctx.hasWorldServices() || !sameProject()) return null;
+        try {
+            var source = com.plot.api.world.RoadSectionView.selected();
+            if (source == null || !session.matches(source.project(), source.file())
+                    || !source.world().equals(ctx.clientWorld().worldSessionKey())
+                    || !source.dimension().equals(site.world().getRegistryKey().getValue().toString())
+                    || !source.projection().equals(site.projection().toString())) return null;
+            return source;
+        } catch (RuntimeException unavailable) {
+            return null;
+        }
+    }
     private boolean sameProject() {
         var project = ctx.appState().getCurrentProject();
         return project != null && session.matches(project.getId(), project.getFilePath());
@@ -391,7 +411,7 @@ final class BridgeRuntime {
     }
 
     void build(Design d) {
-        if (!confirming || preview == null) return;
+        if (!confirming || preview == null || d == null || d.source() != null) return;
         confirming = false;
         try {
             site.ready();
