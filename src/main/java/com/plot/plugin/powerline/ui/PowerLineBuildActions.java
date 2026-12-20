@@ -25,7 +25,7 @@ final class PowerLineBuildActions {
             : PlotI18n.tr("plugin.powerline.build.generate_preview");
 
         float spacing = ImGui.getStyle().getItemSpacingX();
-        float half = (ImGui.getContentRegionAvailX() - spacing) * 0.5f;
+        float half = Math.max(1f, (ImGui.getContentRegionAvailX() - spacing) * 0.5f);
 
         if (ImGui.button(previewLabel + "##build_preview", half, 0)) {
             ctx.calculatePreview(line, true);

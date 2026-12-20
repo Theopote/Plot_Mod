@@ -63,20 +63,21 @@ final class PoleDesignerLayerPanel {
         int maxHeight = PoleLayer.maxHeightForShape(layer.getShape());
         int[] height = {layer.getHeight()};
         double crossarmHangBefore = TowerArmAttachmentBinding.layerModeCrossarmHangHeight(draft);
-        if (PoleDesignerFormRows.sliderInt(
+        boolean heightChanged = PoleDesignerFormRows.sliderInt(
                 "plugin.powerline.design.layer_height",
                 "##height",
                 height,
                 1,
-                maxHeight)) {
+                maxHeight);
+        if (ImGui.isItemActivated()) {
+            pushDraftSnapshot.run();
+        }
+        if (heightChanged) {
             layer.setHeight(height[0]);
             double crossarmHangAfter = TowerArmAttachmentBinding.layerModeCrossarmHangHeight(draft);
             TowerArmAttachmentBinding.shiftFreeAttachmentHeights(
                 draft,
                 crossarmHangAfter - crossarmHangBefore);
-        }
-        if (ImGui.isItemActivated()) {
-            pushDraftSnapshot.run();
         }
         if (layer.getShape() == PoleLayer.Shape.CAP) {
             DialogLayoutHelper.formRowHelp(PlotI18n.tr("plugin.powerline.design.layer_cap_height_hint"));
@@ -84,16 +85,17 @@ final class PoleDesignerLayerPanel {
 
         if (layer.getShape() == PoleLayer.Shape.CROSSARM) {
             int[] span = {layer.getCrossarmLength()};
-            if (PoleDesignerFormRows.sliderInt(
+            boolean spanChanged = PoleDesignerFormRows.sliderInt(
                     "plugin.powerline.design.layer_crossarm_span",
                     "##span",
                     span,
                     1,
-                    32)) {
-                layer.setCrossarmLength(span[0]);
-            }
+                    32);
             if (ImGui.isItemActivated()) {
                 pushDraftSnapshot.run();
+            }
+            if (spanChanged) {
+                layer.setCrossarmLength(span[0]);
             }
 
             String[] supportLabels = {
@@ -112,16 +114,17 @@ final class PoleDesignerLayerPanel {
 
             if (layer.getCrossarmSupport().isActive()) {
                 int[] supportDepth = {layer.getCrossarmSupportDepth()};
-                if (PoleDesignerFormRows.sliderInt(
+                boolean depthChanged = PoleDesignerFormRows.sliderInt(
                         "plugin.powerline.design.crossarm_support_depth",
                         "##crossarm_support_depth",
                         supportDepth,
                         1,
-                        8)) {
-                    layer.setCrossarmSupportDepth(supportDepth[0]);
-                }
+                        8);
                 if (ImGui.isItemActivated()) {
                     pushDraftSnapshot.run();
+                }
+                if (depthChanged) {
+                    layer.setCrossarmSupportDepth(supportDepth[0]);
                 }
 
                 DialogLayoutHelper.formRowLabel(PlotI18n.tr("plugin.powerline.design.crossarm_brace_material"));

@@ -56,9 +56,16 @@ class PowerLinePathSelectionAnalysisTest {
     }
 
     private static BezierCurveShape sampleBezier(boolean closed) {
+        if (closed) {
+            List<Vec2d> anchors = List.of(new Vec2d(0, 0), new Vec2d(10, 0), new Vec2d(5, 10));
+            List<Vec2d[]> controls = new ArrayList<>();
+            controls.add(new Vec2d[]{new Vec2d(3, -4), new Vec2d(7, -4)});
+            controls.add(new Vec2d[]{new Vec2d(10, 5), new Vec2d(8, 10)});
+            return new BezierCurveShape(anchors, controls, true);
+        }
         List<Vec2d> anchors = List.of(new Vec2d(0, 0), new Vec2d(10, 0));
         List<Vec2d[]> controls = new ArrayList<>();
         controls.add(new Vec2d[]{new Vec2d(0, 10), new Vec2d(10, 10)});
-        return new BezierCurveShape(anchors, controls, closed);
+        return new BezierCurveShape(anchors, controls, false);
     }
 }

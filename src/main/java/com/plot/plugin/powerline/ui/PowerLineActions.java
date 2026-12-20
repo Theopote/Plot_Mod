@@ -53,8 +53,15 @@ public final class PowerLineActions {
     private final Object projectLock;
     private final PowerLinePreviewManager previewManager;
     private final PowerLinePathPickSession pathPickSession = new PowerLinePathPickSession();
+    private final java.util.concurrent.atomic.AtomicBoolean buildInFlight =
+        new java.util.concurrent.atomic.AtomicBoolean(false);
     private String lastPathPickStatusKey = "";
     private PowerLineGenerator generator;
+    /** 短 TTL 缓存参数化阻断校验结果，避免建造面板每帧在渲染线程重采全线地形。 */
+    private static final long PARAMETRIC_BLOCKING_CACHE_TTL_MS = 500L;
+    private String cachedParametricBlockingLineId;
+    private long cachedParametricBlockingAtMs;
+    private boolean cachedParametricBlockingValue;
 
     public PowerLineActions(PluginContext host, PowerLinePluginState state, Object projectLock) {
         this.host = Objects.requireNonNull(host, "host");
@@ -593,7 +600,7 @@ public final class PowerLineActions {
             return;
         }
 
-        if (hasParametricBuildBlocking(line)) {
+        if (hasParametricBuildBlockingFresh(line)) {
             state.setProjectStatus(
                 PlotI18n.tr("plugin.powerline.build_blocked_parametric"),
                 ProjectStatusSeverity.ERROR);
@@ -605,7 +612,13 @@ public final class PowerLineActions {
             state.setProjectStatus(readiness.message(), ProjectStatusSeverity.ERROR);
             return;
         }
-        if (host.placement().isBusy() || !host.commands().editsAllowed() || host.commands().isInTransaction()) {
+        if (host.placement().isBusy() || !host.commands().editsAllowed() || host.commands().isInTransaction() || buildInFlight.get()) {
+            state.setProjectStatus(
+                PlotI18n.tr("plugin.powerline.build_in_progress_wait"),
+                ProjectStatusSeverity.WARNING);
+            return;
+        }
+        if (!buildInFlight.compareAndSet(false, true)) {
             state.setProjectStatus(
                 PlotI18n.tr("plugin.powerline.build_in_progress_wait"),
                 ProjectStatusSeverity.WARNING);
@@ -618,27 +631,44 @@ public final class PowerLineActions {
         state.setProjectStatus(
             PlotI18n.tr("plugin.powerline.build_in_progress", records.size()),
             ProjectStatusSeverity.INFO);
-        host.commands().schedulePlacement(command,
-            done -> command.executeScheduled(() -> PowerLineUiExecutor.runOnClientThread(done)), recordPlacement -> {
-            PowerLineGenerateCommand.ExecutionResult result = command.getLastExecutionResult();
-            if (command.hasAppliedRecords()) {
-                recordPlacement.run();
-            }
-            if (result != null && result.isFullSuccess()) {
-                state.setProjectStatus(PlotI18n.tr("plugin.powerline.build_success", result.success()), ProjectStatusSeverity.SUCCESS);
-            } else if (result != null && result.success() > 0) {
-                state.setProjectStatus(PlotI18n.tr(
-                    "plugin.powerline.build_partial",
-                    result.success(),
-                    result.total()), ProjectStatusSeverity.WARNING);
-            } else if (result != null && result.cancelled()) {
-                state.setProjectStatus(PlotI18n.tr(
-                    "plugin.powerline.build_cancelled",
-                    result.success(),
-                    result.total()), ProjectStatusSeverity.WARNING);
-            }
-            clearPreview();
-        });
+        try {
+            host.commands().schedulePlacement(command,
+                done -> command.executeScheduled(() -> PowerLineUiExecutor.runOnClientThread(done)), recordPlacement -> {
+                try {
+                    PowerLineGenerateCommand.ExecutionResult result = command.getLastExecutionResult();
+                    if (command.hasAppliedRecords()) {
+                        recordPlacement.run();
+                    }
+                    if (result != null && result.success() > 0) {
+                        com.plot.plugin.road.terrain.RoadCorridorTerrainPrefetch.notifyWorldTerrainChanged();
+                    }
+                    if (result != null && result.isFullSuccess()) {
+                        state.setProjectStatus(PlotI18n.tr("plugin.powerline.build_success", result.success()), ProjectStatusSeverity.SUCCESS);
+                    } else if (result != null && result.cancelled()) {
+                        state.setProjectStatus(PlotI18n.tr(
+                            "plugin.powerline.build_cancelled",
+                            result.success(),
+                            result.total()), ProjectStatusSeverity.WARNING);
+                    } else if (result != null && result.success() > 0) {
+                        state.setProjectStatus(PlotI18n.tr(
+                            "plugin.powerline.build_partial",
+                            result.success(),
+                            result.total()), ProjectStatusSeverity.WARNING);
+                    } else {
+                        state.setProjectStatus(PlotI18n.tr(
+                            "plugin.powerline.build_partial",
+                            0,
+                            result != null ? result.total() : records.size()), ProjectStatusSeverity.ERROR);
+                    }
+                    clearPreview();
+                } finally {
+                    buildInFlight.set(false);
+                }
+            });
+        } catch (Throwable t) {
+            buildInFlight.set(false);
+            throw t;
+        }
     }
 
     private boolean ensurePreviewReadyForBuild(PowerLineFootprint line) {
@@ -678,15 +708,34 @@ public final class PowerLineActions {
     }
 
     public boolean hasParametricBuildBlocking(PowerLineFootprint line) {
+        if (line == null) {
+            return false;
+        }
+        long now = System.currentTimeMillis();
+        if (Objects.equals(cachedParametricBlockingLineId, line.getId())
+                && now - cachedParametricBlockingAtMs < PARAMETRIC_BLOCKING_CACHE_TTL_MS) {
+            return cachedParametricBlockingValue;
+        }
+        return hasParametricBuildBlockingFresh(line);
+    }
+
+    public boolean hasParametricBuildBlockingFresh(PowerLineFootprint line) {
+        if (line == null) {
+            return false;
+        }
         net.minecraft.world.World world = getClientWorld();
         TerrainSampler terrain = world != null
             ? MinecraftTerrainSampler.of(world, host.coordinates())
             : null;
-        return TowerParametricBuildPolicy.hasBlockingIssues(
+        boolean blocked = TowerParametricBuildPolicy.hasBlockingIssues(
             line,
             designResolver(),
             terrain,
             host.coordinates());
+        cachedParametricBlockingLineId = line.getId();
+        cachedParametricBlockingAtMs = System.currentTimeMillis();
+        cachedParametricBlockingValue = blocked;
+        return blocked;
     }
 
     public void onProjectLoaded(String filePath, Path projectsDir, Path designProjectsDir) {

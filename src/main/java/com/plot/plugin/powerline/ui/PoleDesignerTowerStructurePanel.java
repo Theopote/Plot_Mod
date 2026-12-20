@@ -246,17 +246,18 @@ final class PoleDesignerTowerStructurePanel {
         }
 
         float[] baseHeight = {(float) decoration.getBaseHeight()};
-        if (PoleDesignerFormRows.sliderFloat(
+        boolean decoHeightChanged = PoleDesignerFormRows.sliderFloat(
                 "plugin.powerline.design.structure_arm_height",
                 "##deco_height",
                 baseHeight,
                 0f,
                 256f,
-                PowerLineUiFormat.SLIDER)) {
-            decoration.setBaseHeight(baseHeight[0]);
-        }
+                PowerLineUiFormat.SLIDER);
         if (ImGui.isItemActivated()) {
             pushDraftSnapshot.run();
+        }
+        if (decoHeightChanged) {
+            decoration.setBaseHeight(baseHeight[0]);
         }
 
         if (decoration.getKind() == TowerDecorationKind.ANTENNA
@@ -270,11 +271,13 @@ final class PoleDesignerTowerStructurePanel {
                 case HANGING_CHAIN -> "plugin.powerline.design.decoration_chain_drop";
                 default -> "plugin.powerline.design.decoration_antenna_height";
             };
-            if (PoleDesignerFormRows.sliderFloat(sizeKey, "##deco_size", size, 0.5f, 32f, PowerLineUiFormat.SLIDER)) {
-                decoration.setSize(size[0]);
-            }
+            boolean decoSizeChanged = PoleDesignerFormRows.sliderFloat(
+                sizeKey, "##deco_size", size, 0.5f, 32f, PowerLineUiFormat.SLIDER);
             if (ImGui.isItemActivated()) {
                 pushDraftSnapshot.run();
+            }
+            if (decoSizeChanged) {
+                decoration.setSize(size[0]);
             }
         }
 
@@ -311,47 +314,50 @@ final class PoleDesignerTowerStructurePanel {
             return;
         }
         float[] baseHeight = {(float) arm.getBaseHeight()};
-        if (PoleDesignerFormRows.sliderFloat(
+        boolean armHeightChanged = PoleDesignerFormRows.sliderFloat(
                 "plugin.powerline.design.structure_arm_height",
                 "##arm_height",
                 baseHeight,
                 0f,
                 256f,
-                PowerLineUiFormat.SLIDER)) {
-            arm.setBaseHeight(baseHeight[0]);
-            TowerArmAttachmentBinding.syncAttachmentsForArm(arm, draft.getAttachments(), structure);
-        }
+                PowerLineUiFormat.SLIDER);
         if (ImGui.isItemActivated()) {
             pushDraftSnapshot.run();
         }
+        if (armHeightChanged) {
+            arm.setBaseHeight(baseHeight[0]);
+            TowerArmAttachmentBinding.syncAttachmentsForArm(arm, draft.getAttachments(), structure);
+        }
 
         float[] reach = {(float) arm.getLateralReach()};
-        if (PoleDesignerFormRows.sliderFloat(
+        boolean armReachChanged = PoleDesignerFormRows.sliderFloat(
                 "plugin.powerline.design.structure_arm_reach",
                 "##arm_reach",
                 reach,
                 1f,
                 32f,
-                PowerLineUiFormat.SLIDER)) {
-            arm.setLateralReach(reach[0]);
-            TowerArmAttachmentBinding.syncAttachmentsForArm(arm, draft.getAttachments(), structure);
-        }
+                PowerLineUiFormat.SLIDER);
         if (ImGui.isItemActivated()) {
             pushDraftSnapshot.run();
         }
+        if (armReachChanged) {
+            arm.setLateralReach(reach[0]);
+            TowerArmAttachmentBinding.syncAttachmentsForArm(arm, draft.getAttachments(), structure);
+        }
 
         float[] verticalDrop = {(float) arm.getVerticalDrop()};
-        if (PoleDesignerFormRows.sliderFloat(
+        boolean armDropChanged = PoleDesignerFormRows.sliderFloat(
                 "plugin.powerline.design.structure_arm_drop",
                 "##arm_drop",
                 verticalDrop,
                 0f,
                 32f,
-                PowerLineUiFormat.SLIDER)) {
-            arm.setVerticalDrop(verticalDrop[0]);
-        }
+                PowerLineUiFormat.SLIDER);
         if (ImGui.isItemActivated()) {
             pushDraftSnapshot.run();
+        }
+        if (armDropChanged) {
+            arm.setVerticalDrop(verticalDrop[0]);
         }
 
         DialogLayoutHelper.formRowLabel(" ");
@@ -388,31 +394,34 @@ final class PoleDesignerTowerStructurePanel {
         float[] height = {(float) station.getHeight()};
         float minHeight = stationHeightMin(structure, sortedIndex);
         float maxHeight = stationHeightMax(structure, sortedIndex, stationCount);
-        if (PoleDesignerFormRows.sliderFloat(
-                "plugin.powerline.design.station_height", "##h", height, minHeight, maxHeight, PowerLineUiFormat.SLIDER)) {
+        boolean stationHeightChanged = PoleDesignerFormRows.sliderFloat(
+                "plugin.powerline.design.station_height", "##h", height, minHeight, maxHeight, PowerLineUiFormat.SLIDER);
+        if (ImGui.isItemActivated()) {
+            pushDraftSnapshot.run();
+        }
+        if (stationHeightChanged) {
             station.setHeight(height[0]);
             structure.rebuildOrReconcileBays();
         }
-        if (ImGui.isItemActivated()) {
-            pushDraftSnapshot.run();
-        }
 
         float[] width = {(float) station.getHalfWidth()};
-        if (PoleDesignerFormRows.sliderFloat(
-                "plugin.powerline.design.station_width", "##w", width, 0.5f, 16f, PowerLineUiFormat.SLIDER)) {
-            station.setHalfWidth(width[0]);
-        }
+        boolean stationWidthChanged = PoleDesignerFormRows.sliderFloat(
+                "plugin.powerline.design.station_width", "##w", width, 0.5f, 16f, PowerLineUiFormat.SLIDER);
         if (ImGui.isItemActivated()) {
             pushDraftSnapshot.run();
+        }
+        if (stationWidthChanged) {
+            station.setHalfWidth(width[0]);
         }
 
         float[] depth = {(float) station.getHalfDepth()};
-        if (PoleDesignerFormRows.sliderFloat(
-                "plugin.powerline.design.station_depth", "##d", depth, 0.5f, 16f, PowerLineUiFormat.SLIDER)) {
-            station.setHalfDepth(depth[0]);
-        }
+        boolean stationDepthChanged = PoleDesignerFormRows.sliderFloat(
+                "plugin.powerline.design.station_depth", "##d", depth, 0.5f, 16f, PowerLineUiFormat.SLIDER);
         if (ImGui.isItemActivated()) {
             pushDraftSnapshot.run();
+        }
+        if (stationDepthChanged) {
+            station.setHalfDepth(depth[0]);
         }
 
         DialogLayoutHelper.formRowLabel(" ");

@@ -5,6 +5,7 @@ import com.plot.infrastructure.event.EventListener;
 import com.plot.infrastructure.event.project.ProjectLoadedEvent;
 import com.plot.infrastructure.event.project.ProjectSavedEvent;
 import com.plot.plugin.powerline.PowerLineGenerator;
+import com.plot.plugin.powerline.PowerLinePickEscapeShortcutListener;
 import com.plot.plugin.powerline.model.PowerLineFootprint;
 import com.plot.plugin.powerline.preview.overlay.PowerLineCanvasPreviewOverlay;
 import com.plot.plugin.powerline.preview.overlay.PowerLineCanvasPreviewRenderer;
@@ -43,6 +44,7 @@ public class PowerLinePlugin extends Plugin {
     private PowerLineUIManager uiManager;
 
     private final CanvasOverlayRegistry.Overlay canvasPreviewOverlay = this::renderCanvasPreviewOverlay;
+    private PowerLinePickEscapeShortcutListener pickEscapeListener;
 
     private final EventListener projectLoadedListener = event -> {
         if (event instanceof ProjectLoadedEvent loaded) {
@@ -81,6 +83,16 @@ public class PowerLinePlugin extends Plugin {
 
         ctx().events().subscribe(this, ProjectLoadedEvent.class, projectLoadedListener);
         ctx().events().subscribe(this, ProjectSavedEvent.class, projectSavedListener);
+        pickEscapeListener = new PowerLinePickEscapeShortcutListener(
+            uiContext.actions().pathPickSession(),
+            () -> ctx().appState(),
+            msg -> {
+                if (uiContext != null) {
+                    uiContext.state().setProjectStatus(
+                        msg, com.plot.plugin.powerline.ui.ProjectStatusSeverity.INFO);
+                }
+            });
+        ctx().shortcuts().addListener(pickEscapeListener);
         CanvasOverlayRegistry.register(canvasPreviewOverlay);
         loadProjectForCurrentProject();
     }
@@ -97,6 +109,7 @@ public class PowerLinePlugin extends Plugin {
     @Override
     public void hideCanvasPreviews() {
         if (uiContext != null) {
+            uiContext.actions().pathPickSession().cancel(ctx().appState());
             uiContext.clearPreview();
         }
     }
@@ -104,6 +117,7 @@ public class PowerLinePlugin extends Plugin {
     @Override
     public void onDisable() {
         if (uiContext != null) {
+            uiContext.actions().pathPickSession().cancel(ctx().appState());
             uiContext.clearPreview();
         }
         persistProject();
@@ -111,6 +125,10 @@ public class PowerLinePlugin extends Plugin {
             ctx().events().unsubscribeOwner(this);
         } catch (Exception e) {
             LOGGER.error("取消事件订阅失败: {}", e.getMessage(), e);
+        }
+        if (pickEscapeListener != null) {
+            ctx().shortcuts().removeListener(pickEscapeListener);
+            pickEscapeListener = null;
         }
         CanvasOverlayRegistry.unregister(canvasPreviewOverlay);
     }
@@ -153,10 +171,12 @@ public class PowerLinePlugin extends Plugin {
 
     @Override
     public void render() {
-        if (uiManager != null) {
-            uiManager.render();
+        synchronized (projectLock) {
+            if (uiManager != null) {
+                uiManager.render();
+            }
+            renderCanvasPreviewTooltip();
         }
-        renderCanvasPreviewTooltip();
     }
 
     private void renderCanvasPreviewTooltip() {
@@ -173,7 +193,9 @@ public class PowerLinePlugin extends Plugin {
     @Override
     public void renderDeferredModals() {
         if (uiManager != null) {
-            uiManager.renderDeferredModals();
+            synchronized (projectLock) {
+                uiManager.renderDeferredModals();
+            }
         }
     }
 
@@ -181,19 +203,25 @@ public class PowerLinePlugin extends Plugin {
         if (uiContext == null) {
             return;
         }
-        uiContext.onProjectLoaded(filePath, getProjectsDir(), getDesignProjectsDir());
+        synchronized (projectLock) {
+            uiContext.onProjectLoaded(filePath, getProjectsDir(), getDesignProjectsDir());
+        }
     }
 
     private void onProjectSaved(String filePath) {
         if (uiContext == null) {
             return;
         }
-        uiContext.onProjectSaved(filePath, getProjectsDir(), getDesignProjectsDir());
+        synchronized (projectLock) {
+            uiContext.onProjectSaved(filePath, getProjectsDir(), getDesignProjectsDir());
+        }
     }
 
     private void persistProject() {
         if (uiContext != null) {
-            uiContext.persistProject(getProjectsDir(), getDesignProjectsDir());
+            synchronized (projectLock) {
+                uiContext.persistProject(getProjectsDir(), getDesignProjectsDir());
+            }
         }
     }
 

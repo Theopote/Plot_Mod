@@ -131,32 +131,34 @@ final class PoleDesignerAttachmentPanel {
 
         if (attachment.isBound()) {
             float[] normalized = {(float) attachment.getNormalizedPosition()};
-            if (PoleDesignerFormRows.sliderFloat(
+            boolean normalizedChanged = PoleDesignerFormRows.sliderFloat(
                     "plugin.powerline.design.attachment_normalized_position",
                     "normalized",
                     normalized,
                     -1f,
                     1f,
-                    PowerLineUiFormat.SLIDER)) {
-                attachment.setNormalizedPosition(normalized[0]);
-                TowerArmAttachmentBinding.refreshBoundCache(attachment, draft.getTowerStructure());
-            }
+                    PowerLineUiFormat.SLIDER);
             if (ImGui.isItemActivated()) {
                 pushDraftSnapshot.run();
             }
+            if (normalizedChanged) {
+                attachment.setNormalizedPosition(normalized[0]);
+                TowerArmAttachmentBinding.refreshBoundCache(attachment, draft.getTowerStructure());
+            }
 
             int[] anchor = {(int) Math.round(attachment.getVerticalAnchorOffset())};
-            if (PoleDesignerFormRows.sliderInt(
+            boolean anchorChanged = PoleDesignerFormRows.sliderInt(
                     "plugin.powerline.design.attachment_vertical_anchor",
                     "anchor",
                     anchor,
                     -8,
-                    8)) {
-                attachment.setVerticalAnchorOffset(anchor[0]);
-                TowerArmAttachmentBinding.refreshBoundCache(attachment, draft.getTowerStructure());
-            }
+                    8);
             if (ImGui.isItemActivated()) {
                 pushDraftSnapshot.run();
+            }
+            if (anchorChanged) {
+                attachment.setVerticalAnchorOffset(anchor[0]);
+                TowerArmAttachmentBinding.refreshBoundCache(attachment, draft.getTowerStructure());
             }
 
             TowerArmAttachmentBinding.ResolvedLocalOffsets resolved =
@@ -167,56 +169,60 @@ final class PoleDesignerAttachmentPanel {
                 (int) Math.round(resolved.vertical())));
         } else {
             int[] lateral = {(int) Math.round(attachment.getLateralOffset())};
-            if (PoleDesignerFormRows.sliderInt(
+            boolean lateralChanged = PoleDesignerFormRows.sliderInt(
                     "plugin.powerline.design.attachment_lateral",
                     "lateral",
                     lateral,
                     -32,
-                    32)) {
-                attachment.setLateralOffset(lateral[0]);
-            }
+                    32);
             if (ImGui.isItemActivated()) {
                 pushDraftSnapshot.run();
             }
+            if (lateralChanged) {
+                attachment.setLateralOffset(lateral[0]);
+            }
 
             int[] vertical = {(int) Math.round(attachment.getVerticalOffset())};
-            if (PoleDesignerFormRows.sliderInt(
+            boolean verticalChanged = PoleDesignerFormRows.sliderInt(
                     "plugin.powerline.design.attachment_vertical",
                     "vertical",
                     vertical,
                     1,
-                    128)) {
-                attachment.setVerticalOffset(vertical[0]);
-            }
+                    128);
             if (ImGui.isItemActivated()) {
                 pushDraftSnapshot.run();
+            }
+            if (verticalChanged) {
+                attachment.setVerticalOffset(vertical[0]);
             }
         }
 
         int[] longitudinal = {(int) Math.round(attachment.getLongitudinalOffset())};
-        if (PoleDesignerFormRows.sliderInt(
+        boolean longitudinalChanged = PoleDesignerFormRows.sliderInt(
                 "plugin.powerline.design.attachment_longitudinal",
                 "longitudinal",
                 longitudinal,
                 -16,
-                16)) {
-            attachment.setLongitudinalOffset(longitudinal[0]);
-        }
+                16);
         if (ImGui.isItemActivated()) {
             pushDraftSnapshot.run();
         }
+        if (longitudinalChanged) {
+            attachment.setLongitudinalOffset(longitudinal[0]);
+        }
 
         int[] insulatorLength = {attachment.getInsulatorLength()};
-        if (PoleDesignerFormRows.sliderInt(
+        boolean insulatorChanged = PoleDesignerFormRows.sliderInt(
                 "plugin.powerline.design.attachment_insulator",
                 "##insulator",
                 insulatorLength,
                 0,
-                16)) {
-            attachment.setInsulatorLength(insulatorLength[0]);
-        }
+                16);
         if (ImGui.isItemActivated()) {
             pushDraftSnapshot.run();
+        }
+        if (insulatorChanged) {
+            attachment.setInsulatorLength(insulatorLength[0]);
         }
 
         DialogLayoutHelper.formRowLabel(" ");

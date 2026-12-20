@@ -31,7 +31,11 @@ class PowerLinePathUtilsTest {
         assertTrue(PowerLinePathUtils.isAdoptableLine(open));
         assertFalse(PowerLinePathUtils.isRejectedCurve(open));
 
-        BezierCurveShape closed = new BezierCurveShape(anchors, controls, true);
+        List<Vec2d> closedAnchors = List.of(new Vec2d(0, 0), new Vec2d(10, 0), new Vec2d(5, 10));
+        List<Vec2d[]> closedControls = new ArrayList<>();
+        closedControls.add(new Vec2d[]{new Vec2d(3, -4), new Vec2d(7, -4)});
+        closedControls.add(new Vec2d[]{new Vec2d(10, 5), new Vec2d(8, 10)});
+        BezierCurveShape closed = new BezierCurveShape(closedAnchors, closedControls, true);
         assertTrue(PowerLinePathUtils.isAdoptableLine(closed));
     }
 

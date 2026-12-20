@@ -1,0 +1,110 @@
+package com.plot.plugin.powerline;
+
+import com.plot.api.geometry.Vec2d;
+import com.plot.api.world.IBlockProjectionService;
+import com.plot.api.world.ICoordinateService;
+import com.plot.api.world.WorldProjectionSnapshot;
+import com.plot.api.world.WorldViewBounds;
+import com.plot.core.terrain.TerrainSampler;
+import com.plot.plugin.powerline.design.PoleDesignResolver;
+import com.plot.plugin.powerline.model.PowerLineDesignProject;
+import com.plot.plugin.powerline.model.PowerLineFootprint;
+import net.minecraft.util.math.BlockPos;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * 电力线路插件审计修复回归测试：
+ * 覆盖路径拾取 Esc 快捷键拦截、生成管线全程复用冻结投影快照。
+ */
+class PowerLinePluginAuditRegressionTest {
+
+    @Test
+    void escapeShortcutListenerCancelsPathPickAndNotifiesStatus() {
+        PowerLinePathPickSession session = new PowerLinePathPickSession();
+        AtomicReference<String> status = new AtomicReference<>("");
+        PowerLinePickEscapeShortcutListener listener =
+            new PowerLinePickEscapeShortcutListener(session, null, status::set);
+
+        assertFalse(listener.onShortcutTriggered("escape"), "未激活路径拾取时不应消费 Esc");
+
+        session.begin();
+        assertTrue(session.isActive());
+        assertTrue(listener.onShortcutTriggered("escape"), "激活路径拾取时应消费 Esc");
+        assertFalse(session.isActive());
+        assertFalse(status.get().isEmpty(), "Esc 取消路径拾取后应通知状态栏更新");
+    }
+
+    @Test
+    void generatorUsesFrozenProjectionConsistentlyForPolesAndConductors() {
+        // 模拟实时坐标服务在 captureProjection 之后发生漂移（offsetX 突变 +500）
+        AtomicInteger calls = new AtomicInteger(0);
+        WorldViewBounds bounds = new WorldViewBounds(0, 800, 0, 600);
+        WorldProjectionSnapshot frozenSnapshot = new WorldProjectionSnapshot(bounds, 100f, 1f, 800f, 600f);
+
+        ICoordinateService driftingLiveCoords = new ICoordinateService() {
+            @Override
+            public Vec2d canvasToMinecraftWorld(Vec2d canvasPos) {
+                // 若管线在 capture 之后误调实时坐标服务，会把导线偏移到 +5000 之外
+                return new Vec2d(canvasPos.x + 5000.0, canvasPos.y);
+            }
+
+            @Override
+            public WorldViewBounds getMinecraftWorldViewBounds() {
+                return bounds;
+            }
+
+            @Override
+            public WorldProjectionSnapshot captureProjection() {
+                calls.incrementAndGet();
+                return frozenSnapshot;
+            }
+        };
+
+        IBlockProjectionService noOpProjection = new IBlockProjectionService() {
+            @Override
+            public String getBlockIdAt(BlockPos pos) {
+                return "minecraft:air";
+            }
+
+            @Override
+            public boolean setBlockAt(BlockPos pos, String blockId) {
+                return true;
+            }
+
+            @Override
+            public com.plot.api.world.PlacementReadiness checkWorldModificationReadiness() {
+                return com.plot.api.world.PlacementReadiness.ok();
+            }
+        };
+
+        PowerLineFootprint line = new PowerLineFootprint(List.of(
+            new Vec2d(10, 10), new Vec2d(40, 10)));
+        TerrainSampler flatTerrain = new TerrainSampler() {
+            @Override
+            public int sampleSurfaceY(Vec2d planPoint) {
+                return 64;
+            }
+
+            @Override
+            public boolean isSolidBlock(int worldX, int y, int worldZ) {
+                return y <= 64;
+            }
+        };
+
+        PowerLineGenerator generator = new PowerLineGenerator(driftingLiveCoords, noOpProjection);
+        PowerLineGenerationResult result = generator.generate(
+            line, flatTerrain, new PoleDesignResolver(new PowerLineDesignProject()));
+
+        assertTrue(calls.get() >= 1);
+        assertFalse(result.placementRecords.isEmpty(), "应成功生成电杆与导线");
+        boolean anyDrifted = result.placementRecords.keySet().stream()
+            .anyMatch(pos -> pos.getX() > 2000);
+        assertFalse(anyDrifted, "导线/跳线不得误用实时漂移坐标，应与电杆共用冻结投影");
+    }
+}

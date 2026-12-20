@@ -109,6 +109,7 @@ public class PowerLineGenerator {
                 terrain,
                 lineEnvelope,
                 emittedParametricLineWarnings,
+                projection.coordinates(),
                 result));
         }
         result.polePlacements.addAll(placements);
@@ -134,7 +135,7 @@ public class PowerLineGenerator {
                     outgoing,
                     footprint,
                     result,
-                    coordinateTransformer,
+                    projection.coordinates(),
                     projectionHandler);
             }
         }
@@ -155,7 +156,7 @@ public class PowerLineGenerator {
                 footprint,
                 terrain,
                 result,
-                coordinateTransformer,
+                projection.coordinates(),
                 projectionHandler);
         }
         return result;
@@ -171,6 +172,7 @@ public class PowerLineGenerator {
             TerrainSampler terrain,
             TowerLineBuildEnvelope lineEnvelope,
             Set<String> emittedParametricLineWarnings,
+            ICoordinateService frozenCoordinates,
             PowerLineGenerationResult result) {
         Vec2d planPoint = site.getPlanPosition();
         PolePlacementBase placementBase = PolePlacementBase.resolve(planPoint, terrain);
@@ -179,7 +181,7 @@ public class PowerLineGenerator {
         PoleFrame frame = PoleFrame.fromPole(planPoint, tangent, buildBaseY);
 
         double pathPerimeterBlocks = footprint.isClosedLoop()
-            ? footprint.resolveSourcePath().worldLength(coordinateTransformer)
+            ? footprint.resolveSourcePath().worldLength(frozenCoordinates)
             : 0.0;
         double maxAdjacentSpan = VisualTowerResolver.maxAdjacentSpanBlocks(
             sites,
@@ -251,7 +253,7 @@ public class PowerLineGenerator {
                 footprint.getId(),
                 result,
                 projectionHandler,
-                coordinateTransformer);
+                frozenCoordinates);
         } else {
             PoleSiteDecorationClearance.clearAroundPole(
                 planPoint,
@@ -262,7 +264,7 @@ public class PowerLineGenerator {
                 terrain,
                 result,
                 projectionHandler,
-                coordinateTransformer);
+                frozenCoordinates);
             StructureFoundationGenerator.fillCenterColumn(
                 planPoint,
                 placementBase,
@@ -270,13 +272,14 @@ public class PowerLineGenerator {
                 footprint.getId(),
                 result,
                 projectionHandler,
-                coordinateTransformer);
+                frozenCoordinates);
         }
 
         int legacyWireHangY;
         List<ResolvedAttachment> attachments;
         boolean usesAttachmentConductors;
         Set<BlockPos> structureBlocks = hasTowerStructure ? new LinkedHashSet<>() : null;
+        PowerLineAttachmentResolver frozenAttachmentResolver = new PowerLineAttachmentResolver(frozenCoordinates);
 
         if (design != null) {
             if (hasTowerStructure) {
@@ -285,7 +288,7 @@ public class PowerLineGenerator {
                     frame,
                     footprint,
                     result,
-                    coordinateTransformer,
+                    frozenCoordinates,
                     projectionHandler,
                     terrain,
                     structureBlocks);
@@ -295,19 +298,20 @@ public class PowerLineGenerator {
                     result,
                     projectionHandler);
             } else {
-                legacyWireHangY = applyPoleDesign(design, planPoint, placementBase, tangent, footprint, result);
+                legacyWireHangY = applyPoleDesign(
+                    design, planPoint, placementBase, tangent, footprint, result, frozenCoordinates);
             }
-            attachments = attachmentResolver.resolve(design, frame);
+            attachments = frozenAttachmentResolver.resolve(design, frame);
             usesAttachmentConductors = design.hasEnabledAttachments();
             for (ResolvedAttachment attachment : attachments) {
                 LineEquipmentGenerator.place(attachment, frame, footprint, result, projectionHandler);
             }
         } else {
             legacyWireHangY = buildBaseY + (int) Math.round(footprint.effectivePoleHeight());
-            generateDefaultPole(planPoint, placementBase, legacyWireHangY, footprint, result);
+            generateDefaultPole(planPoint, placementBase, legacyWireHangY, footprint, result, frozenCoordinates);
             PoleDesign synthetic = new PoleDesign("_default_pole", "Default");
             synthetic.setAttachments(ConductorAttachmentPresets.singleConductor(footprint.effectivePoleHeight()));
-            attachments = attachmentResolver.resolve(synthetic, frame);
+            attachments = frozenAttachmentResolver.resolve(synthetic, frame);
             usesAttachmentConductors = !attachments.isEmpty();
         }
 
@@ -386,8 +390,9 @@ public class PowerLineGenerator {
             PolePlacementBase placementBase,
             int poleTopY,
             PowerLineFootprint footprint,
-            PowerLineGenerationResult result) {
-        BlockPos column = WorldCoordinateUtils.canvasToBlockXZ(planPoint, coordinateTransformer);
+            PowerLineGenerationResult result,
+            ICoordinateService coords) {
+        BlockPos column = WorldCoordinateUtils.canvasToBlockXZ(planPoint, coords);
         MaterialMix poleMaterial = footprint.getPoleMaterial();
         for (int y = placementBase.poleLayerStartY(); y <= poleTopY; y++) {
             BlockPos pos = new BlockPos(column.getX(), y, column.getZ());
@@ -403,6 +408,17 @@ public class PowerLineGenerator {
             Vec2d tangent,
             PowerLineFootprint footprint,
             PowerLineGenerationResult result) {
+        return applyPoleDesign(design, planPoint, placementBase, tangent, footprint, result, coordinateTransformer);
+    }
+
+    int applyPoleDesign(
+            PoleDesign design,
+            Vec2d planPoint,
+            PolePlacementBase placementBase,
+            Vec2d tangent,
+            PowerLineFootprint footprint,
+            PowerLineGenerationResult result,
+            ICoordinateService coords) {
         int buildBaseY = placementBase.buildBaseY();
         int wireHangY = design.wireHangHeightFromGround(buildBaseY);
         Vec2d direction = tangent.lengthSquared() > 1e-12 ? tangent.normalize() : new Vec2d(1, 0);
@@ -414,8 +430,8 @@ public class PowerLineGenerator {
             normal,
             new GenerationVoxelSink(result, projectionHandler),
             footprint.getId(),
-            PoleLayerVoxelPlacer.worldMapper(coordinateTransformer),
-            PoleLayerVoxelPlacer.worldWorldMapper(coordinateTransformer));
+            PoleLayerVoxelPlacer.worldMapper(coords),
+            PoleLayerVoxelPlacer.worldWorldMapper(coords));
         return wireHangY;
     }
 
