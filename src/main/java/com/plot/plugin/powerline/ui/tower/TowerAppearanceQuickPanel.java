@@ -102,6 +102,7 @@ public final class TowerAppearanceQuickPanel {
             if (ImGui.smallButton(PlotI18n.tr(palette.labelKey()) + "##pal_" + palette.id())) {
                 context.pushDraftSnapshot().run();
                 applyPalette(structure, palette);
+                context.session().captureStructureAppearanceChange(context.draft());
             }
         }
     }
@@ -111,26 +112,32 @@ public final class TowerAppearanceQuickPanel {
         double current = structure.getBracingAspectRatio();
         renderToggleBtn(
             PlotI18n.tr("plugin.powerline.design.bracing_angle_sparse"),
+            "bracing_angle_sparse",
             current >= 1.2,
             () -> {
                 context.pushDraftSnapshot().run();
                 applyBracingAspectRatio(structure, 1.35);
+                context.session().captureStructureAppearanceChange(context.draft());
             });
         ImGui.sameLine(0f, 4f);
         renderToggleBtn(
             PlotI18n.tr("plugin.powerline.design.bracing_angle_45"),
+            "bracing_angle_45",
             current > 0.8 && current < 1.2,
             () -> {
                 context.pushDraftSnapshot().run();
                 applyBracingAspectRatio(structure, 1.0);
+                context.session().captureStructureAppearanceChange(context.draft());
             });
         ImGui.sameLine(0f, 4f);
         renderToggleBtn(
             PlotI18n.tr("plugin.powerline.design.bracing_angle_dense"),
+            "bracing_angle_dense",
             current <= 0.8,
             () -> {
                 context.pushDraftSnapshot().run();
                 applyBracingAspectRatio(structure, 0.65);
+                context.session().captureStructureAppearanceChange(context.draft());
             });
     }
 
@@ -151,10 +158,12 @@ public final class TowerAppearanceQuickPanel {
             }
             renderToggleBtn(
                 bracingShortLabel(pattern),
+                "bracing_pat_" + pattern.name(),
                 shared == pattern,
                 () -> {
                     context.pushDraftSnapshot().run();
                     applyBracingPattern(structure, pattern);
+                    context.session().captureStructureAppearanceChange(context.draft());
                 });
         }
     }
@@ -174,10 +183,12 @@ public final class TowerAppearanceQuickPanel {
             }
             renderToggleBtn(
                 armShapeLabel(shape),
+                "arm_shape_" + shape.name(),
                 shared == shape,
                 () -> {
                     context.pushDraftSnapshot().run();
                     applyArmShape(structure, shape);
+                    context.session().captureStructureAppearanceChange(context.draft());
                 });
         }
     }
@@ -188,7 +199,10 @@ public final class TowerAppearanceQuickPanel {
             "tower_leg_mat",
             structure.getPrimaryMaterial(),
             MaterialMix.single(TowerStructureDesign.DEFAULT_LEG_MATERIAL),
-            structure::setPrimaryMaterial,
+            mat -> {
+                structure.setPrimaryMaterial(mat);
+                context.session().captureStructureAppearanceChange(context.draft());
+            },
             context.pushDraftSnapshot());
 
         DialogLayoutHelper.formRowLabel(PlotI18n.tr("plugin.powerline.design.part_brace_material"));
@@ -203,6 +217,7 @@ public final class TowerAppearanceQuickPanel {
                         arm.setBraceMaterial(mat);
                     }
                 }
+                context.session().captureStructureAppearanceChange(context.draft());
             },
             context.pushDraftSnapshot());
 
@@ -213,16 +228,19 @@ public final class TowerAppearanceQuickPanel {
                 "tower_arm_mat",
                 currentArmMat,
                 MaterialMix.single("minecraft:smooth_stone_slab"),
-                mat -> applyArmMaterial(structure, mat),
+                mat -> {
+                    applyArmMaterial(structure, mat);
+                    context.session().captureStructureAppearanceChange(context.draft());
+                },
                 context.pushDraftSnapshot());
         }
     }
 
-    private static void renderToggleBtn(String label, boolean active, Runnable action) {
+    private static void renderToggleBtn(String label, String idSuffix, boolean active, Runnable action) {
         if (active) {
             ImGui.pushStyleColor(ImGuiCol.Button, PluginUiColors.ACCENT_BLUE);
         }
-        if (ImGui.smallButton(label + "##app_" + label)) {
+        if (ImGui.smallButton(label + "##app_" + idSuffix)) {
             action.run();
         }
         if (active) {

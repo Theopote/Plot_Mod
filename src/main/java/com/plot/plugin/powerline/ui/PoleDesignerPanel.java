@@ -54,6 +54,10 @@ public final class PoleDesignerPanel {
     private PoleDesignerEditScope editScope = PoleDesignerEditScope.DESIGN_TEMPLATE;
     private String activeFamilyId = "";
     private String activeFamilyBaseDesignId = "";
+    private String pendingRoleSwitchDesignId = "";
+    private String cachedFamilyId = "";
+    private com.plot.plugin.powerline.design.family.TowerFamily cachedFamily;
+    private long draftRevision = 0L;
     private final TowerBasicParametersPanel towerBasicPanel = new TowerBasicParametersPanel();
     private final TowerAppearanceQuickPanel towerAppearancePanel = new TowerAppearanceQuickPanel();
     private final TowerAdvancedParametersPanel towerAdvancedPanel = new TowerAdvancedParametersPanel();
@@ -131,10 +135,10 @@ public final class PoleDesignerPanel {
         TowerArmAttachmentBinding.inferArmBindings(draft);
         towerUiState.syncFromDraft(draft);
         towerSession.beginSession(draft);
-        towerSession.refreshConstraints(draft);
         assignImString(designNameBuffer, draft.getName());
         ctx.state().getDesignDraftHistory().clear();
         captureOpenedBaseline();
+        draftRevision++;
         designerWindowOpen.set(true);
         focusOnNextRender = true;
         ctx.state().setPoleDesignerOpen(true);
@@ -150,18 +154,26 @@ public final class PoleDesignerPanel {
     }
 
     public void render() {
-        familyRolePicker.render(designId -> openLineInstanceInFamily(activeFamilyId, designId));
-        if (draft != null) {
-            renderCloseConfirmPopup();
-        } else {
-            closeConfirmPending = false;
-        }
-        if (!ctx.state().isPoleDesignerOpen() || draft == null) {
-            return;
-        }
-
         DialogStyleManager.DialogStyleScope styleScope = DialogStyleManager.applyDialogStyle();
         try {
+            familyRolePicker.render(designId -> openLineInstanceInFamily(activeFamilyId, designId));
+            if (draft != null) {
+                renderCloseConfirmPopup();
+            } else {
+                closeConfirmPending = false;
+                pendingRoleSwitchDesignId = "";
+            }
+            if (!ctx.state().isPoleDesignerOpen() || draft == null) {
+                return;
+            }
+            renderDesignerWindowBody();
+        } finally {
+            DialogStyleManager.popDialogStyle(styleScope);
+        }
+    }
+
+    private void renderDesignerWindowBody() {
+        {
             var center = ImGui.getMainViewport().getCenter();
             ImGui.setNextWindowPos(center.x, center.y, imgui.flag.ImGuiCond.Appearing, 0.5f, 0.5f);
             float viewportWidth = ImGui.getIO().getDisplaySizeX();
@@ -229,8 +241,6 @@ public final class PoleDesignerPanel {
                     handleCloseRequest();
                 }
             }
-        } finally {
-            DialogStyleManager.popDialogStyle(styleScope);
         }
     }
 
@@ -249,8 +259,7 @@ public final class PoleDesignerPanel {
                 || activeFamilyId.isBlank()) {
             return;
         }
-        com.plot.plugin.powerline.design.family.TowerFamily family =
-            new com.plot.plugin.powerline.design.family.TowerFamilyResolver().find(activeFamilyId);
+        com.plot.plugin.powerline.design.family.TowerFamily family = resolveCachedActiveFamily();
         java.util.Map<com.plot.plugin.powerline.model.TowerRole, String> roles =
             PoleDesignerFamilyRolePicker.editableFamilyRoles(family);
         if (roles.size() <= 1) {
@@ -272,13 +281,36 @@ public final class PoleDesignerPanel {
                 default -> PlotI18n.tr("plugin.powerline.design.family_role_regular");
             };
             if (ImGui.button(label + "##in_designer_role_" + entry.getKey().name(), 0, 0) && !current) {
-                openLineInstanceInFamily(activeFamilyId, entry.getValue());
+                requestRoleSwitch(entry.getValue());
             }
             if (current) {
                 ImGui.popStyleColor();
             }
         }
         ImGui.separator();
+    }
+
+    private com.plot.plugin.powerline.design.family.TowerFamily resolveCachedActiveFamily() {
+        if (!activeFamilyId.equals(cachedFamilyId)) {
+            cachedFamilyId = activeFamilyId;
+            cachedFamily = new com.plot.plugin.powerline.design.family.TowerFamilyResolver().find(activeFamilyId);
+        }
+        return cachedFamily;
+    }
+
+    private void requestRoleSwitch(String targetDesignId) {
+        if (targetDesignId == null || targetDesignId.isBlank()) {
+            return;
+        }
+        if (draft != null && isDraftDirty()) {
+            pendingRoleSwitchDesignId = targetDesignId;
+            closeConfirmPending = true;
+            return;
+        }
+        if (draft != null) {
+            towerSession.endSession(false, draft);
+        }
+        openLineInstanceInFamily(activeFamilyId, targetDesignId);
     }
 
     private void finalizeClose(boolean committed) {
@@ -325,30 +357,52 @@ public final class PoleDesignerPanel {
         try {
             PowerLineUiWidgets.text(PlotI18n.tr("plugin.powerline.design.close_confirm"));
             boolean saveBlocked = !towerSession.canSaveDraft(draft);
+            boolean lineInstance = editScope == PoleDesignerEditScope.LINE_INSTANCE;
+            String confirmSaveLabel = lineInstance
+                ? PlotI18n.tr("plugin.powerline.design.apply_to_line")
+                : PlotI18n.tr("plugin.powerline.design.save");
             if (saveBlocked) {
                 ImGui.beginDisabled();
             }
-            if (ImGui.button(PlotI18n.tr("plugin.powerline.design.save"), 120, 0)) {
+            if (ImGui.button(confirmSaveLabel + "##close_confirm_save", 120, 0)) {
                 if (saveDraft(false)) {
-                    finalizeClose(true);
+                    completeCloseOrRoleSwitch(true);
                 }
                 return;
             }
             if (saveBlocked) {
                 ImGui.endDisabled();
+                if (ImGui.isItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) {
+                    UIUtils.setTooltip(PlotI18n.tr("plugin.powerline.design.tower_status_save_blocked_tooltip"));
+                }
             }
             ImGui.sameLine();
             if (ImGui.button(PlotI18n.tr("plugin.powerline.design.discard"), 120, 0)) {
-                finalizeClose(false);
+                completeCloseOrRoleSwitch(false);
                 return;
             }
             ImGui.sameLine();
             if (ImGui.button(PlotI18n.tr("button.plot.cancel"), 120, 0)) {
+                pendingRoleSwitchDesignId = "";
                 dismissCloseConfirmPopup();
             }
         } finally {
             ImGui.endPopup();
         }
+    }
+
+    private void completeCloseOrRoleSwitch(boolean committed) {
+        String nextRoleDesignId = pendingRoleSwitchDesignId;
+        pendingRoleSwitchDesignId = "";
+        dismissCloseConfirmPopup();
+        if (nextRoleDesignId != null && !nextRoleDesignId.isBlank()) {
+            if (draft != null) {
+                towerSession.endSession(committed, draft);
+            }
+            openLineInstanceInFamily(activeFamilyId, nextRoleDesignId);
+            return;
+        }
+        finalizeClose(committed);
     }
 
     private float footerReservedHeight() {
@@ -366,11 +420,12 @@ public final class PoleDesignerPanel {
         if (editScope != PoleDesignerEditScope.LINE_INSTANCE
                 && DialogLayoutHelper.beginForm("##designer_footer_form")) {
             DialogLayoutHelper.formRowLabel(PlotI18n.tr("plugin.powerline.design.name"));
-            if (ImGui.inputText("##design_name", designNameBuffer)) {
-                draft.setName(designNameBuffer.get());
-            }
+            boolean nameChanged = ImGui.inputText("##design_name", designNameBuffer);
             if (ImGui.isItemActivated()) {
                 pushDraftSnapshot();
+            }
+            if (nameChanged) {
+                draft.setName(designNameBuffer.get());
             }
             DialogLayoutHelper.endForm();
         }
@@ -391,11 +446,14 @@ public final class PoleDesignerPanel {
         if (saveBlocked) {
             ImGui.beginDisabled();
         }
-        if (ImGui.button(saveLabel, buttonWidth, 0)) {
+        if (ImGui.button(saveLabel + "##footer_save", buttonWidth, 0)) {
             saveDraft(false);
         }
+        if (saveBlocked && ImGui.isItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) {
+            UIUtils.setTooltip(PlotI18n.tr("plugin.powerline.design.tower_status_save_blocked_tooltip"));
+        }
         ImGui.sameLine(0, DialogStyleManager.FOOTER_BUTTON_GAP);
-        if (ImGui.button(saveAsLabel, buttonWidth, 0)) {
+        if (ImGui.button(saveAsLabel + "##footer_save_as", buttonWidth, 0)) {
             assignImString(saveAsNameBuffer, defaultSaveAsName());
             ImGui.openPopup("##pole_design_save_as");
         }
@@ -420,8 +478,10 @@ public final class PoleDesignerPanel {
                 ImGui.beginDisabled();
             }
             if (ImGui.button(PlotI18n.tr("button.plot.confirm"), 120, 0)) {
-                draft.setName(saveAsNameBuffer.get());
-                assignImString(designNameBuffer, draft.getName());
+                if (editScope != PoleDesignerEditScope.LINE_INSTANCE) {
+                    draft.setName(saveAsNameBuffer.get());
+                    assignImString(designNameBuffer, draft.getName());
+                }
                 if (saveDraft(true)) {
                     ImGui.closeCurrentPopup();
                 }
@@ -440,11 +500,13 @@ public final class PoleDesignerPanel {
     private void pushDraftSnapshot() {
         if (draft != null) {
             ctx.state().getDesignDraftHistory().push(draft);
+            draftRevision++;
         }
     }
 
     private void applyDraftFromHistory(PoleDesign restored) {
         draft = restored;
+        draftRevision++;
         assignImString(designNameBuffer, draft.getName());
         towerUiState.syncFromDraft(draft);
         towerSession.afterDraftRestored(draft);
@@ -472,18 +534,63 @@ public final class PoleDesignerPanel {
             ImGui.popStyleColor();
         }
 
+        String liveKey = fastDraftPreviewKey(draft, draftRevision);
         if (use3dPreview) {
+            if (towerSession.previewShowsLastValidStructure()) {
+                PowerLineUiWidgets.textColored(
+                    PluginUiColors.WARNING,
+                    PlotI18n.tr("plugin.powerline.design.tower_preview_last_valid"));
+            }
             designerOrbitPreview.renderToolbar();
-            float availH = Math.max(180f, ImGui.getContentRegionAvail().y);
-            String liveKey = "draft:" + draft.getId() + ":" + draft.toJson().hashCode();
+            float footerLineH = ImGui.getTextLineHeightWithSpacing() + 4f;
+            float availH = Math.max(80f, ImGui.getContentRegionAvail().y - footerLineH);
             designerOrbitPreview.render(draft, liveKey, availH);
+            PowerLineUiWidgets.text(PlotI18n.tr("plugin.powerline.design.total_height", draft.totalHeight()));
         } else {
             PoleDesignPreviewRenderer.renderVerticalStack(
                 draft,
+                liveKey,
                 ImGui.getContentRegionAvail().x,
                 ImGui.getContentRegionAvail().y,
                 towerSession.previewShowsLastValidStructure());
         }
+    }
+
+    private static String fastDraftPreviewKey(PoleDesign design, long revision) {
+        if (design == null) {
+            return "empty";
+        }
+        int h = Long.hashCode(revision);
+        h = 31 * h + Integer.hashCode(design.totalHeight());
+        h = 31 * h + Integer.hashCode(design.getLayers().size());
+        h = 31 * h + Integer.hashCode(design.getAttachments().size());
+        if (design.getGeneratorConfig() != null && design.getGeneratorConfig().parameters() != null) {
+            h = 31 * h + design.getGeneratorConfig().parameters().hashCode();
+        }
+        if (design.hasTowerStructure()) {
+            var s = design.getTowerStructure();
+            h = 31 * h + Double.hashCode(s.getBracingAspectRatio());
+            h = 31 * h + s.getStations().size();
+            h = 31 * h + s.getArms().size();
+            h = 31 * h + s.getBays().size();
+            if (s.getPrimaryMaterial() != null) {
+                h = 31 * h + String.valueOf(s.getPrimaryMaterial().getPrimaryMaterial()).hashCode();
+            }
+            if (s.getBraceMaterial() != null) {
+                h = 31 * h + String.valueOf(s.getBraceMaterial().getPrimaryMaterial()).hashCode();
+            }
+            if (!s.getArms().isEmpty()) {
+                var a0 = s.getArms().get(0);
+                h = 31 * h + String.valueOf(a0.getShape()).hashCode();
+                if (a0.getMaterial() != null) {
+                    h = 31 * h + String.valueOf(a0.getMaterial().getPrimaryMaterial()).hashCode();
+                }
+            }
+            if (!s.getBays().isEmpty()) {
+                h = 31 * h + String.valueOf(s.getBays().get(0).getFrontBackBracing()).hashCode();
+            }
+        }
+        return "draft:" + design.getId() + ":" + revision + ":" + h;
     }
 
     private void renderStructureSection(TowerDesignerContext towerContext) {
@@ -516,10 +623,10 @@ public final class PoleDesignerPanel {
     }
 
     private String windowTitle(PoleDesign draft) {
-        if (editScope == PoleDesignerEditScope.LINE_INSTANCE) {
-            return PlotI18n.tr("plugin.powerline.design.window_line_tune", draft.getName());
-        }
-        return PlotI18n.tr("plugin.powerline.design.window", draft.getName());
+        String title = editScope == PoleDesignerEditScope.LINE_INSTANCE
+            ? PlotI18n.tr("plugin.powerline.design.window_line_tune", draft.getName())
+            : PlotI18n.tr("plugin.powerline.design.window", draft.getName());
+        return title + "###pole_designer_window";
     }
 
     private void renderStructureModeRadios() {
@@ -624,9 +731,6 @@ public final class PoleDesignerPanel {
         } else if (lineConfig.isParametric()) {
             draft.setGeneratorConfig(lineConfig.copy());
         }
-        if (draft.isParametricMode()) {
-            towerSession.refreshConstraints(draft);
-        }
     }
 
     private boolean targetsLineParametricOverride(
@@ -666,6 +770,11 @@ public final class PoleDesignerPanel {
         PowerLineFootprint line = ctx.selection().primary(ctx.project());
         if (ParametricFootprintSync.usesParametricTower(draft)) {
             towerSession.syncParametricConfigToSelectedLine(draft);
+            if (line != null && hasCustomAppearanceOrAttachments(draft)) {
+                ctx.actions().saveLineInstancePoleDesign(line, draft);
+                String instanceId = LinePoleDesignOverrides.lineInstanceDesignId(line);
+                ctx.state().setPoleDesignerEditingId(instanceId);
+            }
         } else if (line != null) {
             ctx.actions().saveLineInstancePoleDesign(line, draft);
             String instanceId = LinePoleDesignOverrides.lineInstanceDesignId(line);
@@ -679,10 +788,26 @@ public final class PoleDesignerPanel {
         assignImString(designNameBuffer, draft.getName());
         ctx.state().getDesignDraftHistory().clear();
         captureOpenedBaseline();
+        draftRevision++;
         ctx.state().setProjectStatus(
             PlotI18n.tr("plugin.powerline.design.applied_to_line"),
             ProjectStatusSeverity.SUCCESS);
         return true;
+    }
+
+    private static boolean hasCustomAppearanceOrAttachments(PoleDesign draft) {
+        if (draft == null || !draft.isParametricMode() || draft.getGeneratorConfig() == null) {
+            return false;
+        }
+        PoleDesign pure = com.plot.plugin.powerline.style.PowerLineStyleParametricCatalog
+            .compileRepresentative(draft.getGeneratorConfig());
+        if (pure == null || !pure.hasTowerStructure() || !draft.hasTowerStructure()) {
+            return false;
+        }
+        if (!java.util.Objects.equals(pure.getTowerStructure().toJson(), draft.getTowerStructure().toJson())) {
+            return true;
+        }
+        return pure.getAttachments().size() != draft.getAttachments().size();
     }
 
     private boolean saveAsSharedTemplate() {

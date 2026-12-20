@@ -153,7 +153,6 @@ public final class TowerAdvancedParametersPanel {
             context.uiState().showAdvancedStructure);
         if (ImGui.button(PlotI18n.tr("plugin.powerline.design.parametric_convert_manual"), 0, 0)) {
             context.uiState().convertManualConfirmPending = true;
-            ImGui.openPopup("##tower_convert_manual_confirm");
         }
     }
 

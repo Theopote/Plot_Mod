@@ -217,4 +217,41 @@ class PowerLinePluginAuditRegressionTest {
             .allMatch(a -> a.getShape() == com.plot.plugin.powerline.design.structure.TowerArmShape.FLAT
                 && a.getBracing() == com.plot.plugin.powerline.design.structure.BracingPattern.NONE));
     }
+
+    @Test
+    void parametricRecompilePreservesCustomAppearanceWhenHeightChanges() {
+        var config = com.plot.plugin.powerline.design.parametric.TowerGeneratorConfig.parametricClassic(
+            com.plot.plugin.powerline.design.parametric.TowerParameterSet.classicDefaults());
+        var design = com.plot.plugin.powerline.style.PowerLineStyleParametricCatalog.compileRepresentative(config);
+        assertNotNull(design);
+
+        // 用户在参数化模式下修改了配色、斜撑形态、斜撑倾角、横担造型
+        var palette = com.plot.plugin.powerline.ui.tower.TowerAppearanceQuickPanel.PALETTES.get(2); // 深工业深板岩
+        com.plot.plugin.powerline.ui.tower.TowerAppearanceQuickPanel.applyPalette(design.getTowerStructure(), palette);
+        com.plot.plugin.powerline.ui.tower.TowerAppearanceQuickPanel.applyBracingPattern(
+            design.getTowerStructure(), com.plot.plugin.powerline.design.structure.BracingPattern.V);
+        com.plot.plugin.powerline.ui.tower.TowerAppearanceQuickPanel.applyBracingAspectRatio(
+            design.getTowerStructure(), 1.35);
+        com.plot.plugin.powerline.ui.tower.TowerAppearanceQuickPanel.applyArmShape(
+            design.getTowerStructure(), com.plot.plugin.powerline.design.structure.TowerArmShape.FLAT);
+
+        // 拖动塔高滑块触发参数化重编译
+        var orig = design.getGeneratorConfig().parameters();
+        var taller = new com.plot.plugin.powerline.design.parametric.TowerParameterSet(
+            42.0, orig.baseWidth(), orig.armSpan(), orig.depthScale(), orig.waistRatio(), orig.armLevelScales(), orig.density());
+        design.setGeneratorConfig(design.getGeneratorConfig().withParameters(taller));
+        var res = com.plot.plugin.powerline.design.parametric.TowerParametricEditor.recompile(design, null);
+        assertNotNull(res);
+        assertFalse(res.hasErrors());
+
+        // 验证高度已更新，同时所有自定义外观完好保留
+        assertEquals(42, design.totalHeight());
+        assertEquals("minecraft:deepslate_bricks", design.getTowerStructure().getPrimaryMaterial().getPrimaryMaterial());
+        assertEquals("minecraft:polished_deepslate_slab", design.getTowerStructure().getArms().get(0).getMaterial().getPrimaryMaterial());
+        assertEquals(1.35, design.getTowerStructure().getBracingAspectRatio(), 1e-6);
+        assertTrue(design.getTowerStructure().getBays().stream()
+            .allMatch(b -> b.getFrontBackBracing() == com.plot.plugin.powerline.design.structure.BracingPattern.V));
+        assertTrue(design.getTowerStructure().getArms().stream()
+            .allMatch(a -> a.getShape() == com.plot.plugin.powerline.design.structure.TowerArmShape.FLAT));
+    }
 }

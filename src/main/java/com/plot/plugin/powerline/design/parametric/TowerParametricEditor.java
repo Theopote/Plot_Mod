@@ -3,6 +3,7 @@ package com.plot.plugin.powerline.design.parametric;
 import com.plot.plugin.powerline.design.ConductorAttachment;
 import com.plot.plugin.powerline.design.PoleDesign;
 import com.plot.plugin.powerline.design.TowerArmAttachmentBinding;
+import com.plot.plugin.powerline.design.structure.TowerStructureDesign;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -147,6 +148,14 @@ public final class TowerParametricEditor {
             PoleDesign design,
             TowerBuildEnvelope envelope,
             String previousProfileId) {
+        return recompile(design, envelope, previousProfileId, true);
+    }
+
+    public static TowerConstraintResult recompile(
+            PoleDesign design,
+            TowerBuildEnvelope envelope,
+            String previousProfileId,
+            boolean preserveBayBracing) {
         if (design == null || design.getGeneratorConfig() == null || !design.getGeneratorConfig().isParametric()) {
             return null;
         }
@@ -162,11 +171,16 @@ public final class TowerParametricEditor {
         }
         design.setGeneratorConfig(config.withParameters(toParameterSet(result.resolved())));
 
+        TowerStructureDesign previousStructure = design.getTowerStructure();
         List<ConductorAttachment> previousAttachments = new ArrayList<>(design.getAttachments());
         boolean profileChanged = previousProfileId != null
             && !Objects.equals(previousProfileId, config.profileId());
         PoleDesign compiled = TowerStructureCompiler.compile(profile, result.resolved());
-        design.setTowerStructure(compiled.getTowerStructure());
+        TowerStructureDesign compiledStructure = compiled.getTowerStructure();
+        if (!profileChanged && previousStructure != null) {
+            preserveCustomAppearance(previousStructure, compiledStructure, preserveBayBracing);
+        }
+        design.setTowerStructure(compiledStructure);
         if (previousAttachments.isEmpty() || profileChanged) {
             design.setAttachments(compiled.getAttachments());
         } else {
@@ -174,6 +188,45 @@ public final class TowerParametricEditor {
         }
         TowerArmAttachmentBinding.syncAfterStructureChange(design);
         return result;
+    }
+
+    private static void preserveCustomAppearance(
+            TowerStructureDesign previous,
+            TowerStructureDesign compiled,
+            boolean preserveBayBracing) {
+        if (previous.getPrimaryMaterial() != null) {
+            compiled.setPrimaryMaterial(previous.getPrimaryMaterial());
+        }
+        if (previous.getBraceMaterial() != null) {
+            compiled.setBraceMaterial(previous.getBraceMaterial());
+        }
+        int armCount = Math.min(previous.getArms().size(), compiled.getArms().size());
+        for (int i = 0; i < armCount; i++) {
+            var prevArm = previous.getArms().get(i);
+            var nextArm = compiled.getArms().get(i);
+            if (prevArm.getMaterial() != null) {
+                nextArm.setMaterial(prevArm.getMaterial());
+            }
+            if (prevArm.getBraceMaterial() != null) {
+                nextArm.setBraceMaterial(prevArm.getBraceMaterial());
+            }
+            if (prevArm.getShape() != null) {
+                nextArm.setShape(prevArm.getShape());
+            }
+            if (prevArm.getBracing() != null) {
+                nextArm.setBracing(prevArm.getBracing());
+            }
+        }
+        if (preserveBayBracing) {
+            compiled.setBracingAspectRatio(previous.getBracingAspectRatio());
+            int bayCount = Math.min(previous.getBays().size(), compiled.getBays().size());
+            for (int i = 0; i < bayCount; i++) {
+                var prevBay = previous.getBays().get(i);
+                var nextBay = compiled.getBays().get(i);
+                nextBay.setFrontBackBracing(prevBay.getFrontBackBracing());
+                nextBay.setSideBracing(prevBay.getSideBracing());
+            }
+        }
     }
 
     public static boolean hasBlockingErrors(PoleDesign design, TowerBuildEnvelope envelope) {

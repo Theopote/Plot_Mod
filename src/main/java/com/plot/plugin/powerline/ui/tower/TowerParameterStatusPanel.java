@@ -215,7 +215,7 @@ public final class TowerParameterStatusPanel {
 
         static void row(String label, String value) {
             ImGui.text(label);
-            ImGui.sameLine(160f);
+            ImGui.sameLine(0f, 8f);
             ImGui.textDisabled(value);
         }
     }

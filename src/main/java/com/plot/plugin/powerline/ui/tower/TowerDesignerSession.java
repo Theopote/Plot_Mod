@@ -171,12 +171,21 @@ public final class TowerDesignerSession {
             TowerBuildEnvelope envelope,
             UnaryOperator<TowerParameterSet> change,
             boolean syncFootprint) {
-        TowerParameterSet requested = change.apply(parametricState.parametersForEdit(draft));
+        TowerParameterSet current = parametricState.parametersForEdit(draft);
+        TowerParameterSet requested = change.apply(current);
+        boolean densityChanged = current.density() != requested.density();
         parametricState.recordRequested(draft, requested);
-        lastConstraintResult = TowerParametricEditor.recompile(draft, envelope);
+        lastConstraintResult = TowerParametricEditor.recompile(draft, envelope, null, !densityChanged);
         parametricState.applyRecompileResult(draft, lastConstraintResult);
         if (syncFootprint) {
             syncParametricConfigToSelectedLine(draft);
+        }
+    }
+
+    /** 通知会话结构外观（材质/斜撑/横担）已直接修改，同步更新有效结构回退缓存。 */
+    public void captureStructureAppearanceChange(PoleDesign draft) {
+        if (draft != null && draft.hasTowerStructure()) {
+            parametricState.captureFromDesign(draft);
         }
     }
 

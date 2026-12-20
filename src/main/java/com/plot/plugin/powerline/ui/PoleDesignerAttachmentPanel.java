@@ -28,27 +28,30 @@ final class PoleDesignerAttachmentPanel {
             renderTowerAttachmentDecks(draft, uiState, pushDraftSnapshot);
             return;
         }
+        double defaultHeight = Math.max(1.0, draft.totalHeight() - 1.0);
         if (ImGui.button(PlotI18n.tr("plugin.powerline.design.attachment_preset_single"), 0, 0)) {
             pushDraftSnapshot.run();
-            draft.setAttachments(ConductorAttachmentPresets.singleConductor(12.0));
+            draft.setAttachments(ConductorAttachmentPresets.singleConductor(defaultHeight));
         }
         ImGui.sameLine();
         if (ImGui.button(PlotI18n.tr("plugin.powerline.design.attachment_preset_3phase_h"), 0, 0)) {
             pushDraftSnapshot.run();
-            draft.setAttachments(ConductorAttachmentPresets.threePhaseHorizontal(12.0));
+            draft.setAttachments(ConductorAttachmentPresets.threePhaseHorizontal(defaultHeight));
         }
         ImGui.sameLine();
         if (ImGui.button(PlotI18n.tr("plugin.powerline.design.attachment_preset_3phase_v"), 0, 0)) {
             pushDraftSnapshot.run();
-            draft.setAttachments(ConductorAttachmentPresets.threePhaseVertical(12.0));
+            draft.setAttachments(ConductorAttachmentPresets.threePhaseVertical(defaultHeight));
         }
 
+        List<String> pendingDeletes = new java.util.ArrayList<>();
         for (int i = 0; i < draft.getAttachments().size(); i++) {
             ConductorAttachment attachment = draft.getAttachments().get(i);
-            ImGui.pushID("att_" + attachment.getId());
-            renderAttachmentRow(draft, attachment, null, pushDraftSnapshot);
+            ImGui.pushID("att_" + attachment.getId() + "_" + i);
+            renderAttachmentRow(draft, attachment, null, pushDraftSnapshot, pendingDeletes);
             ImGui.popID();
         }
+        applyPendingDeletes(draft, pendingDeletes, pushDraftSnapshot);
         if (ImGui.button(PlotI18n.tr("plugin.powerline.design.add_attachment"), 0, 0)) {
             pushDraftSnapshot.run();
             draft.addAttachment(ConductorAttachmentPresets.createNextLayerModeAttachment(draft));
@@ -62,6 +65,7 @@ final class PoleDesignerAttachmentPanel {
         Map<String, List<ConductorAttachment>> grouped = TowerArmAttachmentBinding.groupByArm(draft);
         TowerStructureDesign structure = draft.getTowerStructure();
         List<TowerArm> arms = TowerArmAttachmentBinding.sortedArms(structure);
+        List<String> pendingDeletes = new java.util.ArrayList<>();
         for (TowerArm arm : arms) {
             List<ConductorAttachment> deck = grouped.getOrDefault(arm.getId(), List.of());
             ImGui.pushID("deck_" + arm.getId());
@@ -69,9 +73,10 @@ final class PoleDesignerAttachmentPanel {
                 "plugin.powerline.design.arm_attachment_deck",
                 arm.getId(),
                 deck.size()))) {
-                for (ConductorAttachment deckAttachment : deck) {
-                    ImGui.pushID("att_" + deckAttachment.getId());
-                    renderAttachmentRow(draft, deckAttachment, uiState, pushDraftSnapshot);
+                for (int i = 0; i < deck.size(); i++) {
+                    ConductorAttachment deckAttachment = deck.get(i);
+                    ImGui.pushID("att_" + deckAttachment.getId() + "_" + i);
+                    renderAttachmentRow(draft, deckAttachment, uiState, pushDraftSnapshot, pendingDeletes);
                     ImGui.popID();
                 }
                 ImGui.treePop();
@@ -83,18 +88,21 @@ final class PoleDesignerAttachmentPanel {
             if (ImGui.treeNode(PlotI18n.tr(
                 "plugin.powerline.design.arm_unassigned_attachments",
                 unassigned.size()))) {
-                for (ConductorAttachment freeAttachment : unassigned) {
-                    ImGui.pushID("free_" + freeAttachment.getId());
-                    renderAttachmentRow(draft, freeAttachment, uiState, pushDraftSnapshot);
+                for (int i = 0; i < unassigned.size(); i++) {
+                    ConductorAttachment freeAttachment = unassigned.get(i);
+                    ImGui.pushID("free_" + freeAttachment.getId() + "_" + i);
+                    renderAttachmentRow(draft, freeAttachment, uiState, pushDraftSnapshot, pendingDeletes);
                     ImGui.popID();
                 }
                 ImGui.treePop();
             }
         }
+        applyPendingDeletes(draft, pendingDeletes, pushDraftSnapshot);
         if (ImGui.button(PlotI18n.tr("plugin.powerline.design.arm_add_top_wires"), 0, 0)) {
             pushDraftSnapshot.run();
-            double lift = structure.maxHeight() - 4;
+            double lift = Math.max(1.0, structure.maxHeight() - 4.0);
             for (ConductorAttachment wire : ConductorAttachmentPresets.twinTopWires(lift, 2.5)) {
+                wire.setId(uniqueAttachmentId(draft, wire.getId()));
                 draft.addAttachment(wire);
             }
         }
@@ -105,11 +113,42 @@ final class PoleDesignerAttachmentPanel {
         }
     }
 
+    private static void applyPendingDeletes(
+            PoleDesign draft,
+            List<String> pendingDeletes,
+            Runnable pushDraftSnapshot) {
+        if (pendingDeletes.isEmpty()) {
+            return;
+        }
+        pushDraftSnapshot.run();
+        for (String id : pendingDeletes) {
+            draft.removeAttachment(id);
+        }
+    }
+
+    private static String uniqueAttachmentId(PoleDesign draft, String baseId) {
+        java.util.Set<String> used = new java.util.HashSet<>();
+        for (ConductorAttachment existing : draft.getAttachments()) {
+            if (existing != null && existing.getId() != null) {
+                used.add(existing.getId());
+            }
+        }
+        if (!used.contains(baseId)) {
+            return baseId;
+        }
+        int suffix = 2;
+        while (used.contains(baseId + "_" + suffix)) {
+            suffix++;
+        }
+        return baseId + "_" + suffix;
+    }
+
     private void renderAttachmentRow(
             PoleDesign draft,
             ConductorAttachment attachment,
             TowerDesignerUiState uiState,
-            Runnable pushDraftSnapshot) {
+            Runnable pushDraftSnapshot,
+            List<String> pendingDeletes) {
         PowerLineUiWidgets.text(PlotI18n.tr("plugin.powerline.design.attachment_row", attachment.getName()));
         if (!DialogLayoutHelper.beginForm("##attachment_form")) {
             return;
@@ -120,9 +159,8 @@ final class PoleDesignerAttachmentPanel {
 
         if (uiState != null && !uiState.showAttachmentAdvanced.get()) {
             DialogLayoutHelper.formRowLabel(" ");
-            if (ImGui.button(PlotI18n.tr("plugin.powerline.design.delete_layer") + "##delete", 0, 0)) {
-                pushDraftSnapshot.run();
-                draft.removeAttachment(attachment.getId());
+            if (ImGui.button(PlotI18n.tr("button.plot.delete") + "##delete", 0, 0)) {
+                pendingDeletes.add(attachment.getId());
             }
             DialogLayoutHelper.endForm();
             DialogLayoutHelper.subsectionGap();
@@ -133,7 +171,7 @@ final class PoleDesignerAttachmentPanel {
             float[] normalized = {(float) attachment.getNormalizedPosition()};
             boolean normalizedChanged = PoleDesignerFormRows.sliderFloat(
                     "plugin.powerline.design.attachment_normalized_position",
-                    "normalized",
+                    "##normalized",
                     normalized,
                     -1f,
                     1f,
@@ -149,7 +187,7 @@ final class PoleDesignerAttachmentPanel {
             int[] anchor = {(int) Math.round(attachment.getVerticalAnchorOffset())};
             boolean anchorChanged = PoleDesignerFormRows.sliderInt(
                     "plugin.powerline.design.attachment_vertical_anchor",
-                    "anchor",
+                    "##anchor",
                     anchor,
                     -8,
                     8);
@@ -171,7 +209,7 @@ final class PoleDesignerAttachmentPanel {
             int[] lateral = {(int) Math.round(attachment.getLateralOffset())};
             boolean lateralChanged = PoleDesignerFormRows.sliderInt(
                     "plugin.powerline.design.attachment_lateral",
-                    "lateral",
+                    "##lateral",
                     lateral,
                     -32,
                     32);
@@ -185,7 +223,7 @@ final class PoleDesignerAttachmentPanel {
             int[] vertical = {(int) Math.round(attachment.getVerticalOffset())};
             boolean verticalChanged = PoleDesignerFormRows.sliderInt(
                     "plugin.powerline.design.attachment_vertical",
-                    "vertical",
+                    "##vertical",
                     vertical,
                     1,
                     128);
@@ -200,7 +238,7 @@ final class PoleDesignerAttachmentPanel {
         int[] longitudinal = {(int) Math.round(attachment.getLongitudinalOffset())};
         boolean longitudinalChanged = PoleDesignerFormRows.sliderInt(
                 "plugin.powerline.design.attachment_longitudinal",
-                "longitudinal",
+                "##longitudinal",
                 longitudinal,
                 -16,
                 16);
@@ -226,9 +264,8 @@ final class PoleDesignerAttachmentPanel {
         }
 
         DialogLayoutHelper.formRowLabel(" ");
-        if (ImGui.button(PlotI18n.tr("plugin.powerline.design.delete_layer") + "##delete", 0, 0)) {
-            pushDraftSnapshot.run();
-            draft.removeAttachment(attachment.getId());
+        if (ImGui.button(PlotI18n.tr("button.plot.delete") + "##delete", 0, 0)) {
+            pendingDeletes.add(attachment.getId());
         }
         DialogLayoutHelper.endForm();
         DialogLayoutHelper.subsectionGap();

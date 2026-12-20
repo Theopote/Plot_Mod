@@ -53,8 +53,20 @@ public final class PoleDesignPreviewRenderer {
         renderVerticalStack(design, width, columnHeight, false);
     }
 
+    private static String cachedVerticalKey;
+    private static PoleVoxelPreviewModel cachedVerticalModel;
+
     public static void renderVerticalStack(
             PoleDesign design,
+            float width,
+            float columnHeight,
+            boolean previewShowsLastValidStructure) {
+        renderVerticalStack(design, null, width, columnHeight, previewShowsLastValidStructure);
+    }
+
+    public static void renderVerticalStack(
+            PoleDesign design,
+            String cacheKey,
             float width,
             float columnHeight,
             boolean previewShowsLastValidStructure) {
@@ -92,7 +104,7 @@ public final class PoleDesignPreviewRenderer {
             origin.x + contentWidth,
             origin.y + contentHeight,
             COLOR_CANVAS_BG);
-        PoleVoxelPreviewModel model = PoleVoxelizer.voxelize(design);
+        PoleVoxelPreviewModel model = resolveCachedModel(design, cacheKey);
 
         float frontY0 = origin.y;
         float frontY1 = frontY0 + frontPaneHeight;
@@ -135,6 +147,19 @@ public final class PoleDesignPreviewRenderer {
             ? model.heightY() * HEIGHT_PER_BLOCK + PANE_CHROME_HEIGHT
             : design.totalHeight() * HEIGHT_PER_BLOCK + 32f;
         return Math.min(MAX_PANE_HEIGHT, Math.max(MIN_PANE_HEIGHT, byBlocks));
+    }
+
+    private static PoleVoxelPreviewModel resolveCachedModel(PoleDesign design, String cacheKey) {
+        if (cacheKey != null && !cacheKey.isBlank()) {
+            if (cacheKey.equals(cachedVerticalKey) && cachedVerticalModel != null) {
+                return cachedVerticalModel;
+            }
+            PoleVoxelPreviewModel fresh = PoleVoxelizer.voxelize(design, cacheKey);
+            cachedVerticalKey = cacheKey;
+            cachedVerticalModel = fresh;
+            return fresh;
+        }
+        return PoleVoxelizer.voxelize(design);
     }
 
     private static void renderPane(

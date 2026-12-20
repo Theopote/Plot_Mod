@@ -186,11 +186,18 @@ final class PoleDesignerLayerPanel {
             }
             ImGui.sameLine();
         }
+        boolean singleLayer = draft.getLayers().size() <= 1;
+        if (singleLayer) {
+            ImGui.beginDisabled();
+        }
         if (ImGui.button(
                 PlotI18n.tr("plugin.powerline.design.delete_layer") + "##delete",
                 buttonWidth,
                 0)) {
             pendingLayerActions.add(new LayerAction(LayerAction.Type.DELETE, index));
+        }
+        if (singleLayer) {
+            ImGui.endDisabled();
         }
     }
 

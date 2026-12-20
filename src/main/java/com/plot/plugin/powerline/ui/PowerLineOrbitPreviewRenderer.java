@@ -96,25 +96,33 @@ public final class PowerLineOrbitPreviewRenderer {
         pitchDeg = DEFAULT_PITCH;
     }
 
-    /** 渲染顶部快捷视角工具栏（3D / 正视 / 侧视 / 自动转 / 重置）。 */
+    /** 渲染顶部快捷视角工具栏（3D / 正视 / 侧视 / 自动转 / 重置），窄列自动换行。 */
     public void renderToolbar() {
+        float avail = ImGui.getContentRegionAvailX();
+        boolean compact = avail < 260f;
         renderViewButton(
             PlotI18n.tr("plugin.powerline.orbit.view_3d"),
+            "orbit_3d",
             Math.abs(pitchDeg) > 1f,
             this::setIsometricView);
         ImGui.sameLine(0f, 4f);
         renderViewButton(
             PlotI18n.tr("plugin.powerline.orbit.view_front"),
+            "orbit_front",
             Math.abs(yawDeg) < 1f && Math.abs(pitchDeg) < 1f,
             this::setFrontView);
         ImGui.sameLine(0f, 4f);
         renderViewButton(
             PlotI18n.tr("plugin.powerline.orbit.view_side"),
+            "orbit_side",
             Math.abs(Math.abs(yawDeg) - 90f) < 1f && Math.abs(pitchDeg) < 1f,
             this::setSideView);
-        ImGui.sameLine(0f, 4f);
+        if (!compact) {
+            ImGui.sameLine(0f, 4f);
+        }
         renderViewButton(
             PlotI18n.tr("plugin.powerline.orbit.auto_rotate"),
+            "orbit_auto",
             autoRotate,
             () -> autoRotate = !autoRotate);
         ImGui.sameLine(0f, 4f);
@@ -123,11 +131,11 @@ public final class PowerLineOrbitPreviewRenderer {
         }
     }
 
-    private static void renderViewButton(String label, boolean active, Runnable action) {
+    private static void renderViewButton(String label, String idSuffix, boolean active, Runnable action) {
         if (active) {
             ImGui.pushStyleColor(ImGuiCol.Button, PluginUiColors.ACCENT_BLUE);
         }
-        if (ImGui.smallButton(label + "##orbit_" + label)) {
+        if (ImGui.smallButton(label + "##" + idSuffix)) {
             action.run();
         }
         if (active) {
@@ -225,19 +233,19 @@ public final class PowerLineOrbitPreviewRenderer {
     }
 
     private void handleOrbitControls() {
-        if (!ImGui.isItemHovered()) {
-            return;
+        if (ImGui.isItemHovered()) {
+            UIUtils.setTooltip(PlotI18n.tr("plugin.powerline.orbit.hint"));
+            if (ImGui.isMouseDoubleClicked(0)) {
+                resetView();
+                return;
+            }
+            float wheel = ImGui.getIO().getMouseWheel();
+            if (wheel != 0f) {
+                zoom = Math.clamp(zoom + wheel * ZOOM_WHEEL_STEP, MIN_ZOOM, MAX_ZOOM);
+                ImGui.getIO().setMouseWheel(0f);
+            }
         }
-        UIUtils.setTooltip(PlotI18n.tr("plugin.powerline.orbit.hint"));
-        if (ImGui.isMouseDoubleClicked(0)) {
-            resetView();
-            return;
-        }
-        float wheel = ImGui.getIO().getMouseWheel();
-        if (wheel != 0f) {
-            zoom = Math.clamp(zoom + wheel * ZOOM_WHEEL_STEP, MIN_ZOOM, MAX_ZOOM);
-            ImGui.getIO().setMouseWheel(0f);
-        }
+        // 拖拽旋转不要求鼠标停留在预览框内，移出窄预览列仍可丝滑旋转
         if (ImGui.isItemActive() && ImGui.isMouseDragging(0)) {
             autoRotate = false;
             yawDeg = normalizeYaw(yawDeg - ImGui.getIO().getMouseDeltaX() * DRAG_DEG_PER_PIXEL);
@@ -371,16 +379,16 @@ public final class PowerLineOrbitPreviewRenderer {
         if (design == null || !design.hasEnabledAttachments()) {
             return;
         }
-        float cx = (model.minX() + model.maxX() + 1) * 0.5f;
-        float cz = (model.minZ() + model.maxZ() + 1) * 0.5f;
         float stubLen = Math.max(2.0f, Math.min(8.0f, model.heightY() * 0.14f));
+        var structure = design.hasTowerStructure() ? design.getTowerStructure() : null;
         for (ConductorAttachment att : design.getAttachments()) {
             if (att == null || !att.isEnabled()) {
                 continue;
             }
-            float ax = cx + (float) att.getLateralOffset();
-            float ay = model.minY() + (float) att.getVerticalOffset();
-            float az = cz + (float) att.getLongitudinalOffset();
+            var local = com.plot.plugin.powerline.design.TowerArmAttachmentBinding.resolveLocalOffsets(att, structure);
+            float ax = 0.5f + (float) local.lateral();
+            float ay = (float) local.vertical();
+            float az = 0.5f + (float) local.longitudinal();
             boolean topWire = att.getRole() == AttachmentRole.TOP_WIRE;
             int wireCol = topWire ? 0xCC60D8FF : 0xCCFFD54F;
             int dotCol = topWire ? 0xFF80E8FF : 0xFFFFB74D;

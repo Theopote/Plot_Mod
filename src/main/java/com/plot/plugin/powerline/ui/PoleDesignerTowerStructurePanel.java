@@ -91,7 +91,7 @@ final class PoleDesignerTowerStructurePanel {
                 (int) Math.round(arm.getBaseHeight()),
                 boundCount);
             ImGui.setNextItemOpen(i == 0, imgui.flag.ImGuiCond.FirstUseEver);
-            if (ImGui.collapsingHeader(armHeader, ImGuiTreeNodeFlags.DefaultOpen)) {
+            if (ImGui.collapsingHeader(armHeader + "###arm_header", ImGuiTreeNodeFlags.None)) {
                 renderArmControls(draft, structure, arm, pushDraftSnapshot);
                 renderArmDeckActions(draft, arm, pushDraftSnapshot);
             }
@@ -99,14 +99,14 @@ final class PoleDesignerTowerStructurePanel {
         }
         if (ImGui.button(PlotI18n.tr("plugin.powerline.design.structure_add_arm"), 0, 0)) {
             pushDraftSnapshot.run();
-            TowerArm arm = new TowerArm("arm_" + structure.getArms().size(), structure.maxHeight() - 2, 6);
+            TowerArm arm = new TowerArm(nextUniqueArmId(structure), Math.max(1.0, structure.maxHeight() - 2.0), 6);
             arm.setVerticalDrop(4);
             structure.addArm(arm);
         }
         ImGui.sameLine();
         if (ImGui.button(PlotI18n.tr("plugin.powerline.design.structure_add_arm_with_deck"), 0, 0)) {
             pushDraftSnapshot.run();
-            TowerArm arm = new TowerArm("arm_" + structure.getArms().size(), structure.maxHeight() - 2, 6);
+            TowerArm arm = new TowerArm(nextUniqueArmId(structure), Math.max(1.0, structure.maxHeight() - 2.0), 6);
             arm.setVerticalDrop(4);
             structure.addArm(arm);
             for (ConductorAttachment attachment : TowerArmAttachmentBinding.createThreePhaseDeck(arm)) {
@@ -136,7 +136,20 @@ final class PoleDesignerTowerStructurePanel {
     private void requestReplacePreset(PendingStructurePreset preset) {
         pendingPreset = preset;
         replaceConfirmPending = true;
-        ImGui.openPopup("##tower_replace_structure_confirm");
+    }
+
+    private static String nextUniqueArmId(TowerStructureDesign structure) {
+        java.util.Set<String> used = new java.util.HashSet<>();
+        for (TowerArm arm : structure.getArms()) {
+            if (arm != null && arm.getId() != null) {
+                used.add(arm.getId());
+            }
+        }
+        int idx = structure.getArms().size();
+        while (used.contains("arm_" + idx)) {
+            idx++;
+        }
+        return "arm_" + idx;
     }
 
     private void renderReplaceConfirmPopup(PoleDesign draft, Runnable pushDraftSnapshot) {
@@ -368,10 +381,11 @@ final class PoleDesignerTowerStructurePanel {
         ImGui.sameLine();
         if (ImGui.button(PlotI18n.tr("plugin.powerline.design.arm_sync_spread") + "##sync_s", 0, 0)) {
             pushDraftSnapshot.run();
+            redistributeBoundNormalizedSpread(arm, draft.getAttachments(), structure);
             TowerArmAttachmentBinding.syncBoundLateralSpread(arm, draft.getAttachments());
         }
         ImGui.sameLine();
-        if (ImGui.button(PlotI18n.tr("plugin.powerline.design.delete_layer") + "##delete", 0, 0)) {
+        if (ImGui.button(PlotI18n.tr("button.plot.delete") + "##delete", 0, 0)) {
             pushDraftSnapshot.run();
             TowerArmAttachmentBinding.releaseAttachmentsFromArm(
                 structure,
@@ -380,6 +394,27 @@ final class PoleDesignerTowerStructurePanel {
             structure.removeArm(arm.getId());
         }
         DialogLayoutHelper.endForm();
+    }
+
+    private static void redistributeBoundNormalizedSpread(
+            TowerArm arm,
+            List<ConductorAttachment> attachments,
+            TowerStructureDesign structure) {
+        List<ConductorAttachment> bound = new java.util.ArrayList<>();
+        for (ConductorAttachment att : attachments) {
+            if (att != null && att.isBound() && arm.getId().equals(att.getArmId())) {
+                bound.add(att);
+            }
+        }
+        int n = bound.size();
+        if (n == 0) {
+            return;
+        }
+        for (int i = 0; i < n; i++) {
+            double norm = n == 1 ? 0.0 : -1.0 + 2.0 * i / (n - 1);
+            bound.get(i).setNormalizedPosition(norm);
+            TowerArmAttachmentBinding.refreshBoundCache(bound.get(i), structure);
+        }
     }
 
     private void renderStationRow(
@@ -393,7 +428,7 @@ final class PoleDesignerTowerStructurePanel {
         }
         float[] height = {(float) station.getHeight()};
         float minHeight = stationHeightMin(structure, sortedIndex);
-        float maxHeight = stationHeightMax(structure, sortedIndex, stationCount);
+        float maxHeight = Math.max(minHeight, stationHeightMax(structure, sortedIndex, stationCount));
         boolean stationHeightChanged = PoleDesignerFormRows.sliderFloat(
                 "plugin.powerline.design.station_height", "##h", height, minHeight, maxHeight, PowerLineUiFormat.SLIDER);
         if (ImGui.isItemActivated()) {
@@ -425,9 +460,16 @@ final class PoleDesignerTowerStructurePanel {
         }
 
         DialogLayoutHelper.formRowLabel(" ");
-        if (ImGui.button(PlotI18n.tr("plugin.powerline.design.delete_layer") + "##delete", 0, 0)) {
+        boolean cannotDeleteStation = stationCount <= 2;
+        if (cannotDeleteStation) {
+            ImGui.beginDisabled();
+        }
+        if (ImGui.button(PlotI18n.tr("button.plot.delete") + "##delete", 0, 0)) {
             pushDraftSnapshot.run();
             structure.removeStation(station.getId());
+        }
+        if (cannotDeleteStation) {
+            ImGui.endDisabled();
         }
         DialogLayoutHelper.endForm();
         DialogLayoutHelper.subsectionGap();

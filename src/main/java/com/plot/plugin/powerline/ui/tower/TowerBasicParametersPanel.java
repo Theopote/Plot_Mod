@@ -82,9 +82,9 @@ public final class TowerBasicParametersPanel {
         DialogLayoutHelper.formRowLabel(PlotI18n.tr("plugin.powerline.design.tower_type_label"));
         ImInt profileIndex = new ImInt(selectedIndex);
         if (ImGui.combo("##tower_profile", profileIndex, labels)) {
-            context.pushDraftSnapshot().run();
             TowerProfileUiCatalog.ProfileOption selected = options.get(profileIndex.get());
             if (!context.session().isSameProfile(draft, selected.id())) {
+                context.pushDraftSnapshot().run();
                 context.session().switchProfile(draft, selected.id());
             }
         }
@@ -191,9 +191,9 @@ public final class TowerBasicParametersPanel {
         for (StructureDensity density : StructureDensity.values()) {
             boolean selected = parameters.density() == density;
             if (selected) {
-                ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, 0xFF455A64);
+                ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, com.plot.plugin.ui.PluginUiColors.ACCENT_BLUE);
             }
-            if (ImGui.button(densityLabel(density) + "##density_" + density.name(), 0, 0)) {
+            if (ImGui.button(densityLabel(density) + "##density_" + density.name(), 0, 0) && !selected) {
                 context.pushDraftSnapshot().run();
                 context.session().applyParametricChange(draft, source -> withDensity(source, density));
             }
