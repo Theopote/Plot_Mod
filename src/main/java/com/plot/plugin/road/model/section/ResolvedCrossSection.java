@@ -172,7 +172,7 @@ public final class ResolvedCrossSection {
         RoadCrossSection source = section != null ? section : new RoadCrossSection();
         RoadSystemConfig config = defaults != null ? defaults : new RoadSystemConfig("road_system");
 
-        LaneGroup carriageway = source.getCarriageway();
+        LaneGroup carriageway = source.getCarriageway().copy();
         Median median = source.getMedian();
         Markings markings = source.getMarkings();
         Shoulder shoulder = source.getShoulder();
@@ -181,10 +181,12 @@ public final class ResolvedCrossSection {
         SlopeBatter slopeBatter = source.getSlopeBatter();
         StreetFurniture furniture = source.getStreetFurniture();
 
-        boolean includeMedianRequested = median.getEnabled() != null && median.getEnabled();
+        boolean includeMedianRequested = median.getEnabled() != null
+            ? median.getEnabled()
+            : config.isIncludeMedian();
         // 旧档兼容：migrate 仍可能读到请求宽度，但解析结果以标线派生为准。
         int requestedMedian = includeMedianRequested
-            ? Math.max(1, median.getWidth() != null ? median.getWidth() : 1)
+            ? Math.max(1, median.getWidth() != null ? median.getWidth() : Math.max(1, config.getMedianWidth()))
             : 0;
 
         // 截面未声明车道拓扑时，先补齐车道数；仅在完全继承（无存储总宽）时复制全局分车道宽。
@@ -213,7 +215,9 @@ public final class ResolvedCrossSection {
         boolean centerLineSolid = MarkingRules.resolveCenterLineSolid(markings, centerLineStyle, config);
         String markingMaterial = markings.getMaterial() != null
             ? markings.getMaterial()
-            : DEFAULT_MARKING_MATERIAL;
+            : (config.getMarkingMaterial() != null && !config.getMarkingMaterial().isBlank()
+                ? config.getMarkingMaterial()
+                : DEFAULT_MARKING_MATERIAL);
 
         Integer explicitStoredWidth = carriageway.getWidth();
         if (!carriageway.hasExplicitLaneWidths() && !carriageway.hasConfiguredDefaultLaneWidth()) {
@@ -262,7 +266,9 @@ public final class ResolvedCrossSection {
                 medianWidth = 0;
                 report.noteGeometry("median_disabled:no_center_columns");
             } else {
-                medianHeight = median.getEffectiveHeight();
+                medianHeight = median.getHeight() != null
+                    ? median.getEffectiveHeight()
+                    : RoadParameterLimits.clampMedianHeightBlocks(config.getMedianHeight());
                 if (requestedMedian > 0 && requestedMedian != medianWidth) {
                     report.noteGeometry(
                         "median_derived:" + requestedMedian + "->" + medianWidth
@@ -291,9 +297,11 @@ public final class ResolvedCrossSection {
                 ? config.getFillSlopeMaterial()
                 : com.plot.plugin.road.RoadMaterialUtils.DEFAULT_SLOPE_FILL_BLOCK);
 
-        boolean includeBikeLane = bikeLane.getEnabled() != null && bikeLane.getEnabled();
+        boolean includeBikeLane = bikeLane.getEnabled() != null
+            ? bikeLane.getEnabled()
+            : config.isIncludeBikeLane();
         int bikeLaneWidth = includeBikeLane
-            ? Math.max(1, bikeLane.getWidth() != null ? bikeLane.getWidth() : 1)
+            ? Math.max(1, bikeLane.getWidth() != null ? bikeLane.getWidth() : config.getBikeLaneWidth())
             : 0;
         String bikeLaneMaterial = bikeLane.getMaterial() != null
             ? bikeLane.getMaterial()
@@ -367,7 +375,9 @@ public final class ResolvedCrossSection {
             includeSidewalk,
             Math.max(0, sidewalkWidth),
             resolveMaterial(sidewalkMaterial, MaterialRole.SIDEWALK, report),
-            furniture.getStreetlightSpacing(),
+            furniture.getStreetlightSpacing() != null
+                ? furniture.getStreetlightSpacing()
+                : config.getStreetlightSpacing(),
             RoadMaterialUtils.normalizeStoredMaterial(streetlightBlock),
             furniture.getRoadLampPlacement(),
             includeSlopeBatter,

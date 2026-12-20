@@ -132,6 +132,7 @@ final class CrossSectionSegmentPreview {
             }
         }
         appendPiers(scene, section, bridge, z0, z1);
+        appendGuardrails(scene, section, bridge, z0, z1);
         if (section.roadLampPlacement == null) {
             appendLampStubs(scene, section, z0, z1);
         } else if (section.roadLampPlacement.enabled()) {
@@ -176,6 +177,35 @@ final class CrossSectionSegmentPreview {
         for (int z = step; z <= z1; z += step) {
             for (int centerX : centers) {
                 addPierCylinder(scene, centerX, z, diameter, pierBottomY, pierTopY, material);
+            }
+        }
+    }
+
+    /** 启用桥梁护栏时，在硬质路缘左右外侧绘制护栏体素，与 2D 横断面预览保持一致。 */
+    private static void appendGuardrails(
+            List<RoadLampCompiler.Voxel> scene,
+            ResolvedCrossSection section,
+            ResolvedBridgeStructure bridge,
+            int z0,
+            int z1) {
+        if (bridge == null || !bridge.includeGuardrail()) {
+            return;
+        }
+        int height = Math.max(1, bridge.guardrailHeightBlocks());
+        String material = resolvePreviewBlock(
+            bridge.guardrailMaterial(),
+            ResolvedBridgeStructure.DEFAULT_GUARDRAIL_MATERIAL);
+        int roadMin = RoadDimensionUtils.minLateralOffset(section.carriagewayWidth);
+        int roadMax = RoadDimensionUtils.maxLateralOffset(section.carriagewayWidth);
+        int outerHalfExtra = (section.includeShoulder ? section.shoulderWidth : 0)
+            + (section.includeBikeLane ? section.bikeLaneWidth : 0)
+            + (section.includeSidewalk ? section.sidewalkWidth : 0);
+        int leftX = roadMin - outerHalfExtra;
+        int rightX = roadMax + outerHalfExtra;
+        for (int z = z0; z <= z1; z++) {
+            for (int y = 0; y < height; y++) {
+                scene.add(new RoadLampCompiler.Voxel(new BlockPos(leftX, y, z), material));
+                scene.add(new RoadLampCompiler.Voxel(new BlockPos(rightX, y, z), material));
             }
         }
     }

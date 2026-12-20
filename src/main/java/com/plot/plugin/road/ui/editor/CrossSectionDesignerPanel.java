@@ -32,6 +32,8 @@ public final class CrossSectionDesignerPanel {
     private static final float SECTION_PREVIEW_FRACTION = 0.60f;
 
     private RoadCrossSectionPreviewRenderer.CrossSectionLayout cachedPreviewLayout;
+    private ResolvedCrossSection cachedResolvedSection;
+    private ResolvedBridgeStructure cachedResolvedBridge;
     private long cachedPreviewFingerprint = Long.MIN_VALUE;
     private final CrossSectionSegmentPreview segmentPreview = new CrossSectionSegmentPreview();
 
@@ -92,6 +94,8 @@ public final class CrossSectionDesignerPanel {
 
     public void invalidate() {
         cachedPreviewLayout = null;
+        cachedResolvedSection = null;
+        cachedResolvedBridge = null;
         cachedPreviewFingerprint = Long.MIN_VALUE;
         segmentPreview.invalidate();
     }
@@ -125,6 +129,7 @@ public final class CrossSectionDesignerPanel {
             true,
             ImGuiWindowFlags.NoScrollbar);
         try {
+            renderQuickPresetCombo(ctx, mutator, bridgeRoad, beforeBridgeMutation);
             // 不 ResizeDown 挤压页签；宽度不够时由外壳加宽（触顶后再滚动）。
             if (ImGui.beginTabBar("##xs_tabs", ImGuiTabBarFlags.FittingPolicyScroll)) {
                 try {
@@ -242,10 +247,17 @@ public final class CrossSectionDesignerPanel {
                         sectionCard("##xs_sec_strip_mats", "strip_mats", true, () ->
                             CrossSectionDraftEditor.renderStripMaterials(ctx, mutator, opts));
                     }
-                    sectionCard("##xs_sec_slope_mats", "slope_mats", true, () ->
-                        CrossSectionDraftEditor.renderSlopeMaterials(ctx, mutator, opts));
-                    sectionCard("##xs_sec_marking_mat", "marking_mat", true, () ->
-                        CrossSectionDraftEditor.renderMarkingMaterial(ctx, mutator, opts));
+                    if (mutator.draft() != null
+                            && mutator.draft().roadsideEdgeMode() != com.plot.plugin.road.model.section.RoadsideEdgeMode.NONE) {
+                        sectionCard("##xs_sec_slope_mats", "slope_mats", true, () ->
+                            CrossSectionDraftEditor.renderSlopeMaterials(ctx, mutator, opts));
+                    }
+                    if (mutator.draft() != null
+                            && (mutator.draft().laneCount() > 1
+                                || mutator.draft().centerLineStyle() == com.plot.plugin.road.model.section.CenterLineStyle.RAIL)) {
+                        sectionCard("##xs_sec_marking_mat", "marking_mat", true, () ->
+                            CrossSectionDraftEditor.renderMarkingMaterial(ctx, mutator, opts));
+                    }
                 } finally {
                     endParamsTabBody();
                 }
@@ -289,36 +301,39 @@ public final class CrossSectionDesignerPanel {
         // 典型横断面设计器必须预览正在编辑的默认断面；若走中点变截面解析，
         // 指纹虽变但画面仍是桩号模板，看起来像「改了预览却不动」。
         long fingerprint = RoadCrossSectionEditor.previewFingerprint(road, config);
-        if (cachedPreviewLayout == null || cachedPreviewFingerprint != fingerprint) {
+        if (cachedPreviewLayout == null || cachedResolvedSection == null || cachedPreviewFingerprint != fingerprint) {
             cachedPreviewLayout = RoadCrossSectionEditor.previewLayoutForTypicalRoad(road, config);
+            cachedResolvedSection = RoadCrossSectionEditor.resolveTypicalPreviewCrossSection(road, config);
+            cachedResolvedBridge = ResolvedBridgeStructure.resolve(road, config)
+                .withCarriagewayWidth(cachedResolvedSection.carriagewayWidth);
             cachedPreviewFingerprint = fingerprint;
         }
+        renderDimensionSummaryBar(cachedPreviewLayout);
         float availY = ImGui.getContentRegionAvailY();
         float gap = ImGui.getStyle().getItemSpacingY();
         float sectionH = Math.max(80f, (availY - gap) * SECTION_PREVIEW_FRACTION);
         float segmentH = Math.max(72f, availY - gap - sectionH);
         RoadCrossSectionEditor.renderPreviewWithLayout(cachedPreviewLayout, sectionH);
-        var resolved = RoadCrossSectionEditor.resolveTypicalPreviewCrossSection(road, config);
-        ResolvedBridgeStructure bridge = ResolvedBridgeStructure.resolve(road, config)
-            .withCarriagewayWidth(resolved.carriagewayWidth);
-        segmentPreview.render(resolved, bridge, fingerprint, segmentH);
+        segmentPreview.render(cachedResolvedSection, cachedResolvedBridge, fingerprint, segmentH);
     }
 
     private void renderDraftPreview(
             CrossSectionDraft draft,
             RoadSystemConfig config) {
         long fingerprint = RoadCrossSectionEditor.previewFingerprint(draft);
-        if (cachedPreviewLayout == null || cachedPreviewFingerprint != fingerprint) {
+        if (cachedPreviewLayout == null || cachedResolvedSection == null || cachedPreviewFingerprint != fingerprint) {
             cachedPreviewLayout = RoadCrossSectionEditor.previewLayoutForDraft(draft, config);
+            cachedResolvedSection = ResolvedCrossSection.resolve(draft.toCrossSection(), config);
+            cachedResolvedBridge = null;
             cachedPreviewFingerprint = fingerprint;
         }
+        renderDimensionSummaryBar(cachedPreviewLayout);
         float availY = ImGui.getContentRegionAvailY();
         float gap = ImGui.getStyle().getItemSpacingY();
         float sectionH = Math.max(80f, (availY - gap) * SECTION_PREVIEW_FRACTION);
         float segmentH = Math.max(72f, availY - gap - sectionH);
         RoadCrossSectionEditor.renderPreviewWithLayout(cachedPreviewLayout, sectionH);
-        ResolvedCrossSection resolved = ResolvedCrossSection.resolve(draft.toCrossSection(), config);
-        segmentPreview.render(resolved, fingerprint, segmentH);
+        segmentPreview.render(cachedResolvedSection, fingerprint, segmentH);
     }
 
     private void renderResolvedPreview(ResolvedCrossSection resolved, float maxSlope) {
@@ -327,12 +342,95 @@ public final class CrossSectionDesignerPanel {
             cachedPreviewLayout = RoadCrossSectionEditor.previewLayoutForResolved(resolved, maxSlope);
             cachedPreviewFingerprint = fingerprint;
         }
+        renderDimensionSummaryBar(cachedPreviewLayout);
         float availY = ImGui.getContentRegionAvailY();
         float gap = ImGui.getStyle().getItemSpacingY();
         float sectionH = Math.max(80f, (availY - gap) * SECTION_PREVIEW_FRACTION);
         float segmentH = Math.max(72f, availY - gap - sectionH);
         RoadCrossSectionEditor.renderPreviewWithLayout(cachedPreviewLayout, sectionH);
         segmentPreview.render(resolved, fingerprint, segmentH);
+    }
+
+    private static void renderDimensionSummaryBar(RoadCrossSectionPreviewRenderer.CrossSectionLayout layout) {
+        if (layout == null) {
+            return;
+        }
+        int totalHard = Math.round(layout.totalWidthBlocks());
+        int roadW = Math.round(layout.roadBlocks);
+        StringBuilder sb = new StringBuilder();
+        sb.append(PlotI18n.tr("plugin.road.floating_editor.cross_section.summary_core", totalHard, roadW));
+        int sh = Math.round(layout.leftShoulderBlocks);
+        int bk = Math.round(layout.leftBikeBlocks);
+        int sw = Math.round(layout.leftSidewalkBlocks);
+        if (sh > 0) {
+            sb.append(" · ").append(PlotI18n.tr("plugin.road.floating_editor.cross_section.summary_shoulder", sh));
+        }
+        if (bk > 0) {
+            sb.append(" · ").append(PlotI18n.tr("plugin.road.floating_editor.cross_section.summary_bike", bk));
+        }
+        if (sw > 0) {
+            sb.append(" · ").append(PlotI18n.tr("plugin.road.floating_editor.cross_section.summary_sidewalk", sw));
+        }
+        ImGui.textColored(PluginUiColors.HINT_GRAY, sb.toString());
+    }
+
+    private void renderQuickPresetCombo(
+            RoadUiContext ctx,
+            CrossSectionDraftMutator mutator,
+            Road targetRoad,
+            Runnable beforeMutation) {
+        if (ctx == null || ctx.networkManager() == null || mutator == null) {
+            return;
+        }
+        RoadSystemConfig config = ctx.networkManager().getConfig();
+        var styles = config != null ? config.getStyles() : null;
+        if (styles == null || styles.isEmpty()) {
+            return;
+        }
+        String themeId = config.getRoadThemeId();
+        ImGui.setNextItemWidth(ImGui.getContentRegionAvailX());
+        if (ImGui.beginCombo("##xs_quick_preset", PlotI18n.tr("plugin.road.floating_editor.cross_section.apply_preset"))) {
+            for (var style : styles) {
+                String label = PlotI18n.tr("preset.road." + style.id) + "##xs_qp_" + style.id;
+                if (ImGui.selectable(label)) {
+                    if (beforeMutation != null) {
+                        beforeMutation.run();
+                    }
+                    if (targetRoad != null) {
+                        targetRoad.applyStyle(style, themeId);
+                    } else if (mutator.draft() != null) {
+                        var tempRoad = new Road("__preset_tmp__");
+                        tempRoad.applyStyle(style, themeId);
+                        CrossSectionDraft presetDraft = CrossSectionDraft.fromRoad(tempRoad, config);
+                        mutator.setLaneCount(presetDraft.laneCount());
+                        mutator.setDefaultLaneWidth(presetDraft.defaultLaneWidth());
+                        mutator.setMaterial(presetDraft.material());
+                        mutator.setIncludeShoulder(presetDraft.includeShoulder());
+                        mutator.setShoulderWidth(presetDraft.shoulderWidth());
+                        mutator.setShoulderMaterial(presetDraft.shoulderMaterial());
+                        mutator.setIncludeBikeLane(presetDraft.includeBikeLane());
+                        mutator.setBikeLaneWidth(presetDraft.bikeLaneWidth());
+                        mutator.setBikeLaneMaterial(presetDraft.bikeLaneMaterial());
+                        mutator.setIncludeSidewalk(presetDraft.includeSidewalk());
+                        mutator.setSidewalkWidth(presetDraft.sidewalkWidth());
+                        mutator.setSidewalkMaterial(presetDraft.sidewalkMaterial());
+                        mutator.setLaneDividers(presetDraft.laneDividers());
+                        mutator.setCenterLineStyle(presetDraft.centerLineStyle());
+                        mutator.setCenterLineSolid(presetDraft.centerLineSolid());
+                        mutator.setMarkingMaterial(presetDraft.markingMaterial());
+                        mutator.setIncludeMedian(presetDraft.includeMedian());
+                        mutator.setMedianHeight(presetDraft.medianHeight());
+                        mutator.setMedianMaterial(presetDraft.medianMaterial());
+                        mutator.setRoadsideEdgeMode(presetDraft.roadsideEdgeMode());
+                        mutator.setFillSlopeRatio(presetDraft.fillSlopeRatio());
+                        mutator.setCutSlopeRatio(presetDraft.cutSlopeRatio());
+                    }
+                    invalidate();
+                }
+            }
+            ImGui.endCombo();
+        }
+        ImGui.spacing();
     }
 
     private static void beginParamsTabBody(String tabKey) {

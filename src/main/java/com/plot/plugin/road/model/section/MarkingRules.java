@@ -22,13 +22,19 @@ public final class MarkingRules {
         CenterLineStyle explicit = markings.getCenterLineStyle();
         if (laneCount <= 1) {
             // 单线铁路仍需中心轨；其它公路标线在单车道下关闭。
-            return explicit == CenterLineStyle.RAIL ? CenterLineStyle.RAIL : CenterLineStyle.NONE;
+            CenterLineStyle fallback = explicit != null
+                ? explicit
+                : (defaults != null ? defaults.getCenterLineStyle() : null);
+            return fallback == CenterLineStyle.RAIL ? CenterLineStyle.RAIL : CenterLineStyle.NONE;
         }
         if (explicit != null) {
             return explicit;
         }
-        if (markings.getCenterLine() != null && markings.getCenterLine()) {
-            return CenterLineStyle.SINGLE_DASHED;
+        if (markings.getCenterLine() != null) {
+            return markings.getCenterLine() ? CenterLineStyle.SINGLE_DASHED : CenterLineStyle.NONE;
+        }
+        if (defaults != null && defaults.getCenterLineStyle() != null) {
+            return defaults.getCenterLineStyle();
         }
         return CenterLineStyle.NONE;
     }
@@ -69,6 +75,9 @@ public final class MarkingRules {
         }
         if (markings != null && markings.getCenterLineSolid() != null) {
             return markings.getCenterLineSolid();
+        }
+        if (defaults != null && defaults.getCenterLineStyle() == resolved) {
+            return defaults.isCenterLineSolid();
         }
         return defaultSolidForStyle(resolved);
     }

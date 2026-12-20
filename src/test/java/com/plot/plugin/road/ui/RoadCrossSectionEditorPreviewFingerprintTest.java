@@ -52,7 +52,7 @@ class RoadCrossSectionEditorPreviewFingerprintTest {
         RoadSystemConfig config = new RoadSystemConfig("road_system");
         Road road = new Road("r1");
         long before = RoadCrossSectionEditor.previewFingerprint(road, config);
-        road.setBridgePierMaterial("minecraft:stone_bricks");
+        road.setBridgePierMaterial("minecraft:deepslate_bricks");
         assertNotEquals(before, RoadCrossSectionEditor.previewFingerprint(road, config));
 
         before = RoadCrossSectionEditor.previewFingerprint(road, config);

@@ -22,17 +22,25 @@ public final class VariableCrossSectionEditorApplier {
         }
         RoadVariableCrossSections leftSections = original.getVariableCrossSections();
         RoadVariableCrossSections rightSections = working.getVariableCrossSections();
-        if (leftSections == null && rightSections == null) {
+        boolean leftEmpty = leftSections == null || leftSections.isEmpty();
+        boolean rightEmpty = rightSections == null || rightSections.isEmpty();
+        if (leftEmpty && rightEmpty) {
             return false;
         }
-        if (leftSections == null || rightSections == null) {
+        if (leftEmpty || rightEmpty) {
             return true;
         }
         if (leftSections.getTransitionMode() != rightSections.getTransitionMode()) {
             return true;
         }
-        var left = leftSections.getStations();
-        var right = rightSections.getStations();
+        var left = leftSections.sortedStations();
+        if (left.isEmpty()) {
+            left = leftSections.getStations();
+        }
+        var right = rightSections.sortedStations();
+        if (right.isEmpty()) {
+            right = rightSections.getStations();
+        }
         if (left.size() != right.size()) return true;
         for (int i = 0; i < left.size(); i++) {
             if (Double.compare(left.get(i).getStation(), right.get(i).getStation()) != 0

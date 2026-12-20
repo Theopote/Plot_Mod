@@ -36,4 +36,21 @@ public final class StationCrossSection {
     public StationCrossSection copy() {
         return new StationCrossSection(station, crossSection.copy());
     }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) {
+            return true;
+        }
+        if (!(o instanceof StationCrossSection other)) {
+            return false;
+        }
+        return Double.compare(station, other.station) == 0
+            && RoadCrossSectionEngineeringEquality.equals(crossSection, other.crossSection);
+    }
+
+    @Override
+    public int hashCode() {
+        return java.util.Objects.hash(station);
+    }
 }

@@ -226,6 +226,7 @@ public final class CrossSectionDraft {
         section.getCarriageway().setDefaultLaneWidth(defaultLaneWidth);
         section.getCarriageway().setMaterial(copyMaterial(material));
         section.getCarriageway().syncLaneCount(laneCount);
+        section.getCarriageway().clearExplicitLaneWidths();
         boolean anyExplicit = false;
         for (int i = 0; i < laneCount; i++) {
             if (i < laneWidths.size() && laneWidths.get(i) != null && laneWidths.get(i) > 0) {
@@ -291,6 +292,7 @@ public final class CrossSectionDraft {
             section.getCarriageway().setLaneCount(laneCount);
             section.getCarriageway().setDefaultLaneWidth(defaultLaneWidth);
             section.getCarriageway().syncLaneCount(laneCount);
+            section.getCarriageway().clearExplicitLaneWidths();
             for (int i = 0; i < laneCount; i++) {
                 if (i < laneWidths.size() && laneWidths.get(i) != null && laneWidths.get(i) > 0) {
                     section.getCarriageway().setLaneWidthAt(i, laneWidths.get(i));
@@ -305,11 +307,15 @@ public final class CrossSectionDraft {
         } else if (width != baseline.width && baseline.width > 0) {
             section.getCarriageway().setWidth(width);
         }
-        if (medianChanged || markingsChanged || lanesChanged) {
+        if (medianChanged) {
             syncMedianWidthFromMarkings();
             section.getMedian().setEnabled(includeMedian);
             section.getMedian().setWidth(includeMedian ? medianWidth : 0);
             section.getMedian().setHeight(medianHeight);
+        } else if ((markingsChanged || lanesChanged) && Boolean.TRUE.equals(section.getMedian().getEnabled())) {
+            syncMedianWidthFromMarkings();
+            section.getMedian().setEnabled(includeMedian);
+            section.getMedian().setWidth(includeMedian ? medianWidth : 0);
         }
         if (!java.util.Objects.equals(medianMaterial, baseline.medianMaterial)) {
             section.getMedian().setMaterial(medianMaterial);
@@ -346,6 +352,9 @@ public final class CrossSectionDraft {
         }
         if (streetlightSpacing != baseline.streetlightSpacing) {
             section.getStreetFurniture().setStreetlightSpacing(streetlightSpacing);
+        }
+        if (!java.util.Objects.equals(roadLampPlacement, baseline.roadLampPlacement)) {
+            section.getStreetFurniture().setRoadLampPlacement(roadLampPlacement);
         }
         if (laneDividers != baseline.laneDividers) {
             section.getMarkings().setLaneDividers(laneDividers);

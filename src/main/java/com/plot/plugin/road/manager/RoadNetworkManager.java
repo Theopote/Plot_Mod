@@ -3087,11 +3087,18 @@ public final class RoadNetworkManager {
             Road road,
             BatchEditDefaults draft,
             EnumSet<RoadBatchEditField> fields) {
-        if (fields.contains(RoadBatchEditField.WIDTH)) {
-            road.setWidth(draft.width());
-        }
         if (fields.contains(RoadBatchEditField.LANE_COUNT)) {
             road.setLaneCount(draft.laneCount());
+        }
+        if (fields.contains(RoadBatchEditField.LANE_DIVIDERS)) {
+            road.setLaneDividers(draft.laneDividers());
+        }
+        if (fields.contains(RoadBatchEditField.CENTER_LINE_STYLE)) {
+            road.setCenterLineStyle(draft.centerLineStyle());
+            road.setCenterLineSolid(draft.centerLineSolid());
+        }
+        if (fields.contains(RoadBatchEditField.WIDTH)) {
+            road.setWidth(draft.width());
         }
         if (fields.contains(RoadBatchEditField.MATERIAL)) {
             road.setMaterial(draft.material());

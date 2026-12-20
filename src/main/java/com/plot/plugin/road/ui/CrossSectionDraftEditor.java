@@ -257,29 +257,31 @@ public final class CrossSectionDraftEditor {
         String id = editor.id;
 
         int[] laneCountArr = {draft.laneCount()};
-        if (ImGui.sliderInt(
+        boolean laneCountChanged = ImGui.sliderInt(
             PlotI18n.tr("plugin.road.lane_count") + "##" + id + "_lanes",
             laneCountArr,
             RoadParameterLimits.MIN_LANE_COUNT,
             RoadParameterLimits.MAX_LANE_COUNT,
-            "%d")) {
-            if (ImGui.isItemActivated()) {
-                hooks.onItemActivated();
-            }
+            "%d");
+        if (ImGui.isItemActivated()) {
+            hooks.onItemActivated();
+        }
+        if (laneCountChanged) {
             mutator.setLaneCount(laneCountArr[0]);
         }
         mutator.afterLaneCountField();
 
         int[] laneWidthArr = {draft.defaultLaneWidth()};
-        if (ImGui.sliderInt(
+        boolean laneWidthChanged = ImGui.sliderInt(
             PlotI18n.tr("plugin.road.lane_travel_width") + "##" + id + "_lane_w",
             laneWidthArr,
             RoadParameterLimits.MIN_LANE_WIDTH_BLOCKS,
             RoadParameterLimits.MAX_LANE_WIDTH_BLOCKS,
-            "%d")) {
-            if (ImGui.isItemActivated()) {
-                hooks.onItemActivated();
-            }
+            "%d");
+        if (ImGui.isItemActivated()) {
+            hooks.onItemActivated();
+        }
+        if (laneWidthChanged) {
             mutator.setDefaultLaneWidth(laneWidthArr[0]);
         }
         if (ImGui.isItemHovered()) {
@@ -314,16 +316,17 @@ public final class CrossSectionDraftEditor {
                 ? draft.laneWidths().get(i)
                 : resolved.get(i);
             int[] perLaneArr = {current};
-            if (ImGui.sliderInt(
+            boolean perLaneChanged = ImGui.sliderInt(
                 PlotI18n.tr("plugin.road.lane_width_label", i + 1)
                     + "##" + id + "_lane_" + i,
                 perLaneArr,
                 RoadParameterLimits.MIN_LANE_WIDTH_BLOCKS,
                 RoadParameterLimits.MAX_LANE_WIDTH_BLOCKS,
-                "%d")) {
-                if (ImGui.isItemActivated()) {
-                    hooks.onItemActivated();
-                }
+                "%d");
+            if (ImGui.isItemActivated()) {
+                hooks.onItemActivated();
+            }
+            if (perLaneChanged) {
                 mutator.setLaneWidthAt(i, perLaneArr[0]);
             }
         }
@@ -339,9 +342,7 @@ public final class CrossSectionDraftEditor {
 
         ImBoolean shoulderRef = new ImBoolean(draft.includeShoulder());
         if (ImGui.checkbox(PlotI18n.tr("plugin.road.include_shoulder") + "##" + id + "_shoulder", shoulderRef)) {
-            if (roadEdit) {
-                hooks.onItemActivated();
-            }
+            hooks.onItemActivated();
             mutator.setIncludeShoulder(shoulderRef.get());
         }
         mutator.afterShoulderIncludeField();
@@ -349,15 +350,16 @@ public final class CrossSectionDraftEditor {
             int[] shoulderWidthArr = {
                 Math.max(RoadParameterLimits.MIN_STRIP_WIDTH, draft.shoulderWidth())
             };
-            if (ImGui.sliderInt(
+            boolean shoulderWidthChanged = ImGui.sliderInt(
                 PlotI18n.tr("plugin.road.shoulder_width") + "##" + id + "_shoulder_w",
                 shoulderWidthArr,
                 RoadParameterLimits.MIN_STRIP_WIDTH,
                 RoadParameterLimits.MAX_STRIP_WIDTH,
-                "%d")) {
-                if (ImGui.isItemActivated()) {
-                    hooks.onItemActivated();
-                }
+                "%d");
+            if (ImGui.isItemActivated()) {
+                hooks.onItemActivated();
+            }
+            if (shoulderWidthChanged) {
                 mutator.setShoulderWidth(shoulderWidthArr[0]);
             }
             mutator.afterShoulderWidthField();
@@ -365,9 +367,7 @@ public final class CrossSectionDraftEditor {
 
         ImBoolean bikeRef = new ImBoolean(draft.includeBikeLane());
         if (ImGui.checkbox(PlotI18n.tr("plugin.road.include_bike_lane") + "##" + id + "_bike", bikeRef)) {
-            if (roadEdit) {
-                hooks.onItemActivated();
-            }
+            hooks.onItemActivated();
             mutator.setIncludeBikeLane(bikeRef.get());
         }
         mutator.afterBikeLaneIncludeField();
@@ -375,15 +375,16 @@ public final class CrossSectionDraftEditor {
             int[] bikeWidthArr = {
                 Math.max(RoadParameterLimits.MIN_STRIP_WIDTH, draft.bikeLaneWidth())
             };
-            if (ImGui.sliderInt(
+            boolean bikeWidthChanged = ImGui.sliderInt(
                 PlotI18n.tr("plugin.road.bike_lane_width") + "##" + id + "_bike_w",
                 bikeWidthArr,
                 RoadParameterLimits.MIN_STRIP_WIDTH,
                 RoadParameterLimits.MAX_STRIP_WIDTH,
-                "%d")) {
-                if (ImGui.isItemActivated()) {
-                    hooks.onItemActivated();
-                }
+                "%d");
+            if (ImGui.isItemActivated()) {
+                hooks.onItemActivated();
+            }
+            if (bikeWidthChanged) {
                 mutator.setBikeLaneWidth(bikeWidthArr[0]);
             }
             mutator.afterBikeLaneWidthField();
@@ -391,23 +392,22 @@ public final class CrossSectionDraftEditor {
 
         ImBoolean sidewalkRef = new ImBoolean(draft.includeSidewalk());
         if (ImGui.checkbox(PlotI18n.tr("plugin.road.include_sidewalk") + "##" + id + "_sw", sidewalkRef)) {
-            if (roadEdit) {
-                hooks.onItemActivated();
-            }
+            hooks.onItemActivated();
             mutator.setIncludeSidewalk(sidewalkRef.get());
         }
         mutator.afterSidewalkIncludeField();
         if (draft.includeSidewalk()) {
             int[] sidewalkWidthArr = {draft.sidewalkWidth()};
-            if (ImGui.sliderInt(
+            boolean sidewalkWidthChanged = ImGui.sliderInt(
                 PlotI18n.tr("plugin.road.sidewalk_width") + "##" + id + "_sw_w",
                 sidewalkWidthArr,
                 RoadParameterLimits.MIN_STRIP_WIDTH,
                 RoadParameterLimits.MAX_STRIP_WIDTH,
-                "%d")) {
-                if (ImGui.isItemActivated()) {
-                    hooks.onItemActivated();
-                }
+                "%d");
+            if (ImGui.isItemActivated()) {
+                hooks.onItemActivated();
+            }
+            if (sidewalkWidthChanged) {
                 mutator.setSidewalkWidth(sidewalkWidthArr[0]);
             }
             mutator.afterSidewalkWidthField();
@@ -449,9 +449,7 @@ public final class CrossSectionDraftEditor {
                 PlotI18n.tr("plugin.road.roadside_edge_mode") + "##" + id + "_edge_mode",
                 edgeRef,
                 edgeLabels)) {
-            if (roadEdit) {
-                hooks.onItemActivated();
-            }
+            hooks.onItemActivated();
             RoadsideEdgeMode mode = switch (edgeRef.get()) {
                 case 1 -> RoadsideEdgeMode.SLOPE_BATTER;
                 case 2 -> RoadsideEdgeMode.RETAINING_WALL;
@@ -477,9 +475,7 @@ public final class CrossSectionDraftEditor {
             draft.fillSlopeRatio(),
             draft.cutSlopeRatio(),
             (fillRatio, cutRatio, linked) -> {
-                if (roadEdit) {
-                    hooks.onItemActivated();
-                }
+                hooks.onItemActivated();
                 mutator.setFillSlopeRatio(fillRatio);
                 mutator.setCutSlopeRatio(cutRatio);
             })) {
@@ -497,9 +493,7 @@ public final class CrossSectionDraftEditor {
                 fillSlopeArr,
                 EngineeringSlopeInput.ValueKind.BATTER
             )) {
-                if (roadEdit) {
-                    hooks.onItemActivated();
-                }
+                hooks.onItemActivated();
                 mutator.setFillSlopeRatio(fillSlopeArr[0]);
             }
             float[] cutSlopeArr = {draft.cutSlopeRatio()};
@@ -509,9 +503,7 @@ public final class CrossSectionDraftEditor {
                 cutSlopeArr,
                 EngineeringSlopeInput.ValueKind.BATTER
             )) {
-                if (roadEdit) {
-                    hooks.onItemActivated();
-                }
+                hooks.onItemActivated();
                 mutator.setCutSlopeRatio(cutSlopeArr[0]);
             }
             if (!editor.options.sectionCards()) {
@@ -534,9 +526,7 @@ public final class CrossSectionDraftEditor {
             maxSlopeArr,
             EngineeringSlopeInput.ValueKind.GRADE
         )) {
-            if (roadEdit) {
-                hooks.onItemActivated();
-            }
+            hooks.onItemActivated();
             mutator.setMaxSlope(maxSlopeArr[0]);
         }
         RoadUiWidgets.renderEngineeringTooltip("hint.plot.road.max_slope");
@@ -765,9 +755,7 @@ public final class CrossSectionDraftEditor {
         if (multiLane) {
             ImBoolean laneDividersRef = new ImBoolean(draft.laneDividers());
             if (ImGui.checkbox(PlotI18n.tr("plugin.road.lane_dividers") + "##" + id + "_dividers", laneDividersRef)) {
-                if (roadEdit) {
-                    hooks.onItemActivated();
-                }
+                hooks.onItemActivated();
                 mutator.setLaneDividers(laneDividersRef.get());
             }
             mutator.afterLaneDividersField();
@@ -789,19 +777,23 @@ public final class CrossSectionDraftEditor {
                 PlotI18n.tr("plugin.road.center_line_style") + "##" + id + "_center",
                 centerLineIndex,
                 centerLineLabels)) {
-                if (roadEdit) {
-                    hooks.onItemActivated();
-                }
+                hooks.onItemActivated();
                 CenterLineStyle selected = switch (centerLineIndex.get()) {
                     case 1 -> CenterLineStyle.SINGLE_DASHED;
                     case 2 -> CenterLineStyle.DOUBLE_SOLID;
                     case 3 -> CenterLineStyle.RAIL;
                     default -> CenterLineStyle.NONE;
                 };
+                boolean wasYellow = centerLineStyle == CenterLineStyle.SINGLE_DASHED
+                    || centerLineStyle == CenterLineStyle.DOUBLE_SOLID;
                 mutator.setCenterLineStyle(selected);
-                if (selected == CenterLineStyle.SINGLE_DASHED || selected == CenterLineStyle.DOUBLE_SOLID) {
+                if ((selected == CenterLineStyle.SINGLE_DASHED || selected == CenterLineStyle.DOUBLE_SOLID)
+                        && !wasYellow
+                        && (draft.markingMaterial() == null
+                            || ResolvedCrossSection.DEFAULT_MARKING_MATERIAL.equals(draft.markingMaterial()))) {
                     mutator.setMarkingMaterial("minecraft:yellow_concrete");
-                } else if (selected != CenterLineStyle.NONE) {
+                } else if (selected == CenterLineStyle.RAIL
+                        && "minecraft:yellow_concrete".equals(draft.markingMaterial())) {
                     mutator.setMarkingMaterial(ResolvedCrossSection.DEFAULT_MARKING_MATERIAL);
                 }
             }
@@ -818,9 +810,7 @@ public final class CrossSectionDraftEditor {
                 if (ImGui.checkbox(
                     PlotI18n.tr("plugin.road.center_line_solid") + "##" + id + "_center_solid",
                     solidRef)) {
-                    if (roadEdit) {
-                        hooks.onItemActivated();
-                    }
+                    hooks.onItemActivated();
                     mutator.setCenterLineSolid(solidRef.get());
                 }
                 if (ImGui.isItemHovered()) {
@@ -855,9 +845,7 @@ public final class CrossSectionDraftEditor {
             ImGui.beginDisabled();
         }
         if (ImGui.checkbox(PlotI18n.tr("plugin.road.include_median") + "##" + id + "_median", medianRef)) {
-            if (roadEdit) {
-                hooks.onItemActivated();
-            }
+            hooks.onItemActivated();
             mutator.setIncludeMedian(medianRef.get());
         }
         if (!medianAllowed) {
@@ -881,15 +869,16 @@ public final class CrossSectionDraftEditor {
         }
 
         int[] medianHeightArr = {draft.medianHeight()};
-        if (ImGui.sliderInt(
+        boolean medianHeightChanged = ImGui.sliderInt(
             PlotI18n.tr("plugin.road.median_height") + "##" + id + "_median_h",
             medianHeightArr,
             RoadParameterLimits.MIN_MEDIAN_HEIGHT_BLOCKS,
             RoadParameterLimits.MAX_MEDIAN_HEIGHT_BLOCKS,
-            "%d")) {
-            if (ImGui.isItemActivated()) {
-                hooks.onItemActivated();
-            }
+            "%d");
+        if (ImGui.isItemActivated()) {
+            hooks.onItemActivated();
+        }
+        if (medianHeightChanged) {
             mutator.setMedianHeight(medianHeightArr[0]);
         }
         if (ImGui.isItemHovered()) {
@@ -926,16 +915,17 @@ public final class CrossSectionDraftEditor {
             return;
         }
         int[] lightSpacing = {draft.streetlightSpacing()};
-        if (ImGui.sliderInt(
+        boolean lightSpacingChanged = ImGui.sliderInt(
             PlotI18n.tr("plugin.road.streetlight_spacing") + "##" + id + "_lights",
             lightSpacing,
             RoadParameterLimits.STREETLIGHT_DISABLED,
             RoadParameterLimits.MAX_STREETLIGHT_SPACING,
             lightSpacing[0] <= 0 ? PlotI18n.tr("plugin.road.streetlight_off") : "%dm"
-        )) {
-            if (ImGui.isItemActivated()) {
-                hooks.onItemActivated();
-            }
+        );
+        if (ImGui.isItemActivated()) {
+            hooks.onItemActivated();
+        }
+        if (lightSpacingChanged) {
             int value = lightSpacing[0];
             if (value > 0 && value < RoadParameterLimits.MIN_STREETLIGHT_SPACING) {
                 value = RoadParameterLimits.MIN_STREETLIGHT_SPACING;

@@ -76,7 +76,42 @@ public final class VariableCrossSectionDesignerWindow extends AbstractRoadFloati
         return RoadNetworkEditorSession.open(
             live,
             ctx.networkManager().getNetworkRevision(),
-            (open, working) -> VariableCrossSectionEditorApplier.hasChanges(open, working, roadId));
+            (open, working) -> VariableCrossSectionEditorApplier.hasChanges(open, working, roadId)
+                || hasMultiTargetDifferences(open, working, roadId, targetRoadIds));
+    }
+
+    private static boolean hasMultiTargetDifferences(
+            com.plot.plugin.road.model.RoadNetwork open,
+            com.plot.plugin.road.model.RoadNetwork working,
+            String sourceRoadId,
+            java.util.List<String> targets) {
+        if (targets == null || targets.size() <= 1 || open == null || working == null) {
+            return false;
+        }
+        Road source = working.getRoad(sourceRoadId);
+        if (source == null) {
+            return false;
+        }
+        var srcVcs = source.getVariableCrossSections();
+        boolean srcEmpty = srcVcs == null || srcVcs.isEmpty();
+        for (String id : targets) {
+            if (sourceRoadId.equals(id)) {
+                continue;
+            }
+            Road other = open.getRoad(id);
+            if (other == null) {
+                continue;
+            }
+            var otherVcs = other.getVariableCrossSections();
+            boolean otherEmpty = otherVcs == null || otherVcs.isEmpty();
+            if (srcEmpty != otherEmpty) {
+                return true;
+            }
+            if (!srcEmpty && !java.util.Objects.equals(srcVcs, otherVcs)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Override

@@ -59,4 +59,22 @@ public class MaterialMix {
         }
         return fallback;
     }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) {
+            return true;
+        }
+        if (!(o instanceof MaterialMix other)) {
+            return false;
+        }
+        return Float.compare(accentRatio, other.accentRatio) == 0
+            && java.util.Objects.equals(primaryMaterial, other.primaryMaterial)
+            && java.util.Objects.equals(accentMaterial, other.accentMaterial);
+    }
+
+    @Override
+    public int hashCode() {
+        return java.util.Objects.hash(primaryMaterial, accentMaterial, accentRatio);
+    }
 }

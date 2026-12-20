@@ -36,17 +36,18 @@ public final class CrossSectionDraftComparer {
             && Objects.equals(left.medianMaterial(), right.medianMaterial())
             && left.defaultLaneWidth() == right.defaultLaneWidth()
             && left.streetlightSpacing() == right.streetlightSpacing()
+            && Objects.equals(left.roadLampPlacement(), right.roadLampPlacement())
             && left.laneDividers() == right.laneDividers()
             && left.centerLineStyle() == right.centerLineStyle()
             && left.centerLineSolid() == right.centerLineSolid()
             && Objects.equals(left.markingMaterial(), right.markingMaterial())
             && left.roadsideEdgeMode() == right.roadsideEdgeMode()
-            && left.fillSlopeRatio() == right.fillSlopeRatio()
-            && left.cutSlopeRatio() == right.cutSlopeRatio()
+            && Float.compare(left.fillSlopeRatio(), right.fillSlopeRatio()) == 0
+            && Float.compare(left.cutSlopeRatio(), right.cutSlopeRatio()) == 0
             && Objects.equals(left.fillSlopeMaterial(), right.fillSlopeMaterial())
             && Objects.equals(left.cutSlopeMaterial(), right.cutSlopeMaterial())
             && Objects.equals(left.retainingWallMaterial(), right.retainingWallMaterial())
-            && left.maxSlope() == right.maxSlope();
+            && Float.compare(left.maxSlope(), right.maxSlope()) == 0;
     }
 
     private static boolean materialsEqual(com.plot.core.material.MaterialMix a, com.plot.core.material.MaterialMix b) {

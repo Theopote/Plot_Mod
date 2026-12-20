@@ -192,7 +192,7 @@ public final class VariableCrossSectionResolver {
             int next = firstAfter(chainage);
             ResolvedCrossSection from = next == 0 ? base : sections[next - 1];
             double t = blendFraction(chainage, next);
-            return t > 0 ? ResolvedCrossSection.interpolateCarriagewayWidth(from, sections[next], t)
+            return t > 0 ? ResolvedCrossSection.lerpContinuous(from, sections[next], t).carriagewayWidth
                 : from.carriagewayWidth;
         }
 

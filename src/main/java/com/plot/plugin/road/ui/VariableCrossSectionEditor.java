@@ -468,34 +468,44 @@ public final class VariableCrossSectionEditor {
         }
 
         ImGui.sameLine(0f, spacing);
+        float selectedCanvasStation = (index >= 0 && index < drafts.size())
+            ? drafts.get(index).station
+            : playheadStation;
         float worldStationValue = Math.clamp(
             (float) RoadLengthDisplay.canvasToBlocks(
-                playheadStation, lengthNetwork, lengthRoad, lengthCoordinates),
+                selectedCanvasStation, lengthNetwork, lengthRoad, lengthCoordinates),
             0f,
             worldMax);
-        // 输入框未激活时跟随播放头；激活期间保留缓冲，避免打断键入。
+        // 输入框绑定当前选中桩号（非播放头）；回车或失焦时才提交，避免键入中途跳变及污染撤销栈。
         if (!stationInputActive) {
             stationInputBuffer.set(worldStationValue);
         }
         ImGui.setNextItemWidth(inputW);
-        boolean stationInputChanged = ImGui.inputFloat(
-            "##vcs_station_input", stationInputBuffer, 0f, 0f, "%.2f");
+        boolean enterCommitted = ImGui.inputFloat(
+            "##vcs_station_input",
+            stationInputBuffer,
+            0f,
+            0f,
+            "%.2f",
+            imgui.flag.ImGuiInputTextFlags.EnterReturnsTrue);
         stationInputActive = ImGui.isItemActive();
-        // 聚焦时先压检查点，再应用数值编辑（与 Shift+拖的“改前快照”一致）。
-        if (ImGui.isItemActivated() && onHistory != null) {
-            onHistory.run();
-        }
-        if (stationInputChanged && index >= 0 && index < drafts.size()) {
+        boolean committed = enterCommitted || ImGui.isItemDeactivatedAfterEdit();
+        if (committed && index >= 0 && index < drafts.size()) {
             float canvasStation = (float) RoadLengthDisplay.blocksToCanvas(
                 Math.clamp(stationInputBuffer.get(), 0f, worldMax),
                 lengthNetwork, lengthRoad, lengthCoordinates);
             canvasStation = Math.clamp(canvasStation, 0f, canvasMax);
-            playheadStation = canvasStation;
-            drafts.get(index).station = canvasStation;
-            sortDraftsKeepingSelection();
-            markDraftsDirty();
-            applyDraftsIfChanged(road, config);
-            index = selectedIndex;
+            if (Math.abs(canvasStation - drafts.get(index).station) > 1e-4f) {
+                if (onHistory != null) {
+                    onHistory.run();
+                }
+                playheadStation = canvasStation;
+                drafts.get(index).station = canvasStation;
+                sortDraftsKeepingSelection();
+                markDraftsDirty();
+                applyDraftsIfChanged(road, config);
+                index = selectedIndex;
+            }
         }
         if (ImGui.isItemHovered()) {
             UIUtils.setTooltip(PlotI18n.tr("plugin.road.variable_cross_section_station"));
@@ -599,8 +609,8 @@ public final class VariableCrossSectionEditor {
                 tip = tip + "\n" + validation;
             }
             UIUtils.setTooltip(tip);
-            if (click && hoveredIndex != selectedIndex && !ImGui.isItemActive()) {
-                // 避免与正在拖动的滑块抢交互。
+            if (click && hoveredIndex != selectedIndex && !ImGui.isMouseDragging(ImGuiMouseButton.Left)) {
+                // 允许单击标记直接选中该桩号（拖动滑块时不触发）。
                 selectIndex(hoveredIndex, true);
             }
         }

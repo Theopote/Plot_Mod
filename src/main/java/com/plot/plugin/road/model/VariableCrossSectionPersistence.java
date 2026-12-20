@@ -32,6 +32,9 @@ public final class VariableCrossSectionPersistence {
         }
         List<StationCrossSection> sorted = variable.sortedStations();
         if (sorted.isEmpty()) {
+            sorted = variable.getStations();
+        }
+        if (sorted.isEmpty()) {
             return null;
         }
         VariableCrossSectionsData data = new VariableCrossSectionsData();
@@ -52,7 +55,8 @@ public final class VariableCrossSectionPersistence {
         RoadVariableCrossSections variable = new RoadVariableCrossSections();
         variable.setTransitionMode(VariableCrossSectionTransitionMode.fromStorage(data.transitionMode));
         for (StationEntryData entryData : data.stations) {
-            if (entryData == null || entryData.crossSection == null) {
+            if (entryData == null || entryData.crossSection == null
+                    || !Double.isFinite(entryData.station) || entryData.station < 0.0) {
                 continue;
             }
             variable.addStation(StationCrossSection.at(

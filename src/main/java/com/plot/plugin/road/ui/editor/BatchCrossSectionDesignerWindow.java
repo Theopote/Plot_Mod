@@ -23,11 +23,21 @@ public final class BatchCrossSectionDesignerWindow extends AbstractRoadFloatingE
 
     private static final int MAX_BATCH_UNDO = 32;
 
+    private record BatchSnapshot(
+            RoadNetworkManager.BatchEditDefaults defaults,
+            String shoulderMaterial,
+            String bikeLaneMaterial,
+            String medianMaterial) {
+    }
+
     private RoadNetworkManager.BatchEditDefaults openBatchDefaults;
     private RoadNetworkManager.BatchEditDefaults workingBatchDefaults;
+    private String openedShoulderMaterial;
+    private String openedBikeLaneMaterial;
+    private String openedMedianMaterial;
     private java.util.Set<String> targetRoadIds = java.util.Set.of();
-    private final Deque<RoadNetworkManager.BatchEditDefaults> batchUndo = new ArrayDeque<>();
-    private final Deque<RoadNetworkManager.BatchEditDefaults> batchRedo = new ArrayDeque<>();
+    private final Deque<BatchSnapshot> batchUndo = new ArrayDeque<>();
+    private final Deque<BatchSnapshot> batchRedo = new ArrayDeque<>();
 
     /** 跨帧复用草稿/Mutator，避免每帧 fromBatchDefaults 分配。 */
     private CrossSectionDraft cachedDraft;
@@ -69,6 +79,10 @@ public final class BatchCrossSectionDesignerWindow extends AbstractRoadFloatingE
         }
         openBatchDefaults = ctx.networkManager().loadBatchEditDefaults();
         workingBatchDefaults = openBatchDefaults;
+        CrossSectionDraft openedDraft = CrossSectionDraft.fromBatchDefaults(openBatchDefaults);
+        openedShoulderMaterial = openedDraft.shoulderMaterial();
+        openedBikeLaneMaterial = openedDraft.bikeLaneMaterial();
+        openedMedianMaterial = openedDraft.medianMaterial();
         batchUndo.clear();
         batchRedo.clear();
         var live = ctx.networkManager().getNetwork();
@@ -107,6 +121,10 @@ public final class BatchCrossSectionDesignerWindow extends AbstractRoadFloatingE
         ImGui.spacing();
 
         CrossSectionDraftMutator mutator = mutatorForWorking();
+        // 批量窗口预览置顶，无需滚动到底部即可实时观察修改效果。
+        RoadBatchCrossSectionEditor.renderDraftPreview(ctx, cachedDraft, previewCache);
+        ImGui.spacing();
+
         CrossSectionDraftEditorOptions options = CrossSectionDraftEditorOptions.batchSectionCards();
         CrossSectionDraftEditorOptions slopeOpts = CrossSectionDraftEditorOptions.styleFloatingSlope();
 
@@ -142,8 +160,6 @@ public final class BatchCrossSectionDesignerWindow extends AbstractRoadFloatingE
                 }));
 
         syncWorkingFromDraft();
-        ImGui.spacing();
-        RoadBatchCrossSectionEditor.renderDraftPreview(ctx, cachedDraft, previewCache);
     }
 
     private CrossSectionDraftMutator mutatorForWorking() {
@@ -169,13 +185,32 @@ public final class BatchCrossSectionDesignerWindow extends AbstractRoadFloatingE
         }
     }
 
+    private BatchSnapshot captureSnapshot() {
+        String sMat = cachedDraft != null ? cachedDraft.shoulderMaterial() : openedShoulderMaterial;
+        String bMat = cachedDraft != null ? cachedDraft.bikeLaneMaterial() : openedBikeLaneMaterial;
+        String mMat = cachedDraft != null ? cachedDraft.medianMaterial() : openedMedianMaterial;
+        return new BatchSnapshot(workingBatchDefaults, sMat, bMat, mMat);
+    }
+
+    private void restoreSnapshot(BatchSnapshot snap) {
+        workingBatchDefaults = snap.defaults();
+        invalidateUiCaches();
+        cachedDraft = CrossSectionDraft.fromBatchDefaults(workingBatchDefaults);
+        cachedDraft.setShoulderMaterial(snap.shoulderMaterial());
+        cachedDraft.setBikeLaneMaterial(snap.bikeLaneMaterial());
+        cachedDraft.setMedianMaterial(snap.medianMaterial());
+        cachedMutator = CrossSectionDraftMutator.forDraftWithHistory(
+            cachedDraft,
+            this::pushBatchCheckpoint);
+    }
+
     private void pushBatchCheckpoint() {
         if (workingBatchDefaults == null) {
             return;
         }
         // 检查点前先把草稿写回，保证撤销目标与界面一致。
         syncWorkingFromDraft();
-        batchUndo.push(workingBatchDefaults);
+        batchUndo.push(captureSnapshot());
         batchRedo.clear();
         while (batchUndo.size() > MAX_BATCH_UNDO) {
             batchUndo.removeLast();
@@ -198,9 +233,8 @@ public final class BatchCrossSectionDesignerWindow extends AbstractRoadFloatingE
             return;
         }
         syncWorkingFromDraft();
-        batchRedo.push(workingBatchDefaults);
-        workingBatchDefaults = batchUndo.pop();
-        invalidateUiCaches();
+        batchRedo.push(captureSnapshot());
+        restoreSnapshot(batchUndo.pop());
         if (session != null) {
             session.refreshDirtyState();
         }
@@ -212,9 +246,8 @@ public final class BatchCrossSectionDesignerWindow extends AbstractRoadFloatingE
             return;
         }
         syncWorkingFromDraft();
-        batchUndo.push(workingBatchDefaults);
-        workingBatchDefaults = batchRedo.pop();
-        invalidateUiCaches();
+        batchUndo.push(captureSnapshot());
+        restoreSnapshot(batchRedo.pop());
         if (session != null) {
             session.refreshDirtyState();
         }
@@ -246,9 +279,15 @@ public final class BatchCrossSectionDesignerWindow extends AbstractRoadFloatingE
         applyStripMaterialsFromDraft(ctx);
     }
 
-    /** BatchEditDefaults 尚无条带材质字段；确认时从缓存草稿写回路网。 */
+    /** 仅当用户在批量编辑器中实际修改了条带材质时才写回目标道路，避免误覆盖各路原有材质。 */
     private void applyStripMaterialsFromDraft(RoadUiContext ctx) {
         if (cachedDraft == null || targetRoadIds.isEmpty()) {
+            return;
+        }
+        boolean shoulderChanged = !Objects.equals(cachedDraft.shoulderMaterial(), openedShoulderMaterial);
+        boolean bikeChanged = !Objects.equals(cachedDraft.bikeLaneMaterial(), openedBikeLaneMaterial);
+        boolean medianChanged = !Objects.equals(cachedDraft.medianMaterial(), openedMedianMaterial);
+        if (!shoulderChanged && !bikeChanged && !medianChanged) {
             return;
         }
         var live = ctx.networkManager().getNetwork();
@@ -257,13 +296,13 @@ public final class BatchCrossSectionDesignerWindow extends AbstractRoadFloatingE
             if (road == null) {
                 continue;
             }
-            if (cachedDraft.includeShoulder() && cachedDraft.shoulderMaterial() != null) {
+            if (shoulderChanged && cachedDraft.includeShoulder() && cachedDraft.shoulderMaterial() != null) {
                 road.setShoulderMaterial(cachedDraft.shoulderMaterial());
             }
-            if (cachedDraft.includeBikeLane() && cachedDraft.bikeLaneMaterial() != null) {
+            if (bikeChanged && cachedDraft.includeBikeLane() && cachedDraft.bikeLaneMaterial() != null) {
                 road.setBikeLaneMaterial(cachedDraft.bikeLaneMaterial());
             }
-            if (cachedDraft.includeMedian() && cachedDraft.medianMaterial() != null) {
+            if (medianChanged && cachedDraft.includeMedian() && cachedDraft.medianMaterial() != null) {
                 road.setMedianMaterial(cachedDraft.medianMaterial());
             }
         }
@@ -303,9 +342,8 @@ public final class BatchCrossSectionDesignerWindow extends AbstractRoadFloatingE
         if (cachedDraft == null) {
             return false;
         }
-        CrossSectionDraft opened = CrossSectionDraft.fromBatchDefaults(openBatchDefaults);
-        return !Objects.equals(cachedDraft.shoulderMaterial(), opened.shoulderMaterial())
-            || !Objects.equals(cachedDraft.bikeLaneMaterial(), opened.bikeLaneMaterial())
-            || !Objects.equals(cachedDraft.medianMaterial(), opened.medianMaterial());
+        return !Objects.equals(cachedDraft.shoulderMaterial(), openedShoulderMaterial)
+            || !Objects.equals(cachedDraft.bikeLaneMaterial(), openedBikeLaneMaterial)
+            || !Objects.equals(cachedDraft.medianMaterial(), openedMedianMaterial);
     }
 }

@@ -129,6 +129,8 @@ public final class RoadCrossSectionPreviewRenderer {
         float cursorX = geometry.cursorX();
         float roadCenterX = geometry.roadCenterX();
 
+        drawList.pushClipRect(x0, y0, x0 + width, y0 + height, true);
+        try {
         float groundLeft = x0 + padding;
         float groundRight = x0 + width - padding;
         drawList.addLine(groundLeft, groundY, groundRight, groundY, COLOR_GROUND_LINE, 1.5f);
@@ -210,6 +212,9 @@ public final class RoadCrossSectionPreviewRenderer {
 
             String label = PlotI18n.tr("plugin.road.cross_section_scale", Math.round(layout.totalWidthBlocks()));
             drawList.addText(x0 + padding, y0 + padding * 0.5f, COLOR_LABEL, label);
+        }
+        } finally {
+            drawList.popClipRect();
         }
     }
 
@@ -312,8 +317,12 @@ public final class RoadCrossSectionPreviewRenderer {
             int medianRiseCells = layout.medianBlocks > 0f
                 ? Math.max(1, Math.round(layout.medianHeightBlocks))
                 : 0;
-            // 顶留白 1 格 + 隔离带 + 挖方 + 路面 2 格 + 填方，按此分配竖直缩放，避免裁切。
-            int verticalCells = 1 + medianRiseCells + cutRiseCells + 2 + fillRiseCells;
+            int guardrailRiseCells = layout.bridgeFurniture != null && layout.bridgeFurniture.showGuardrail()
+                ? Math.max(1, layout.bridgeFurniture.guardrailHeightBlocks())
+                : 0;
+            int upperRiseCells = Math.max(Math.max(medianRiseCells, cutRiseCells), guardrailRiseCells);
+            // 顶留白 1 格 + 上部构件最高高度（隔离带/挖方/护栏取最大） + 路面 2 格 + 填方，避免护栏溢出且不浪费空间。
+            int verticalCells = 1 + upperRiseCells + 2 + fillRiseCells;
             float availableWidth = Math.max(1f, width - padding * 2f);
             float availableHeight = Math.max(1f, height - padding * 2f);
             float scale = Math.min(
@@ -321,8 +330,8 @@ public final class RoadCrossSectionPreviewRenderer {
                 availableHeight / Math.max(1, verticalCells));
             float fillVert = fillRiseCells * scale;
             float cutHeadroom = cutRiseCells * scale;
-            float medianHeadroom = medianRiseCells * scale;
-            float deckY = y0 + padding + scale + cutHeadroom + medianHeadroom;
+            float upperHeadroom = upperRiseCells * scale;
+            float deckY = y0 + padding + scale + upperHeadroom;
             float deckH = 2 * scale;
             float deckBottom = deckY + deckH;
             float groundY = deckBottom + fillVert;
@@ -424,8 +433,15 @@ public final class RoadCrossSectionPreviewRenderer {
         int roadBlocks = Math.max(1, Math.round(layout.roadBlocks));
         int roadMin = RoadDimensionUtils.minLateralOffset(roadBlocks);
         float half = layout.roadBlocks / 2f;
-        // 分隔占格：偏移→整数横向格→相对行车道左缘，与 3D/世界路面格子一致。
-        int markingColor = layout.markingColor != 0 ? layout.markingColor : COLOR_MARKING;
+        // 分隔占格：中心线使用 markingColor（黄/白/铁轨），其余同向车道分隔线统一使用白色，与 3D 预览一致。
+        int centerMarkingColor = layout.markingColor != 0 ? layout.markingColor : COLOR_MARKING;
+        float closestCenterDist = Float.POSITIVE_INFINITY;
+        for (Float r : layout.markingLineRatios) {
+            if (r != null) {
+                closestCenterDist = Math.min(closestCenterDist, Math.abs(r - 0.5f));
+            }
+        }
+        float centerTol = (1.1f / Math.max(1f, layout.roadBlocks));
         for (Float ratio : layout.markingLineRatios) {
             if (ratio == null) {
                 continue;
@@ -436,11 +452,14 @@ public final class RoadCrossSectionPreviewRenderer {
             if (column < 0 || column >= roadBlocks) {
                 continue;
             }
+            boolean isCenterLine = Math.abs(ratio - 0.5f) <= closestCenterDist + centerTol
+                && Math.abs(ratio - 0.5f) <= 0.22f;
+            int colColor = isCenterLine ? centerMarkingColor : COLOR_MARKING;
             float left = roadStartX + column * scale;
             float right = left + scale;
             float split = deckY + deckH * 0.5f;
             drawVoxelFace(drawList, left, split, right, deckY + deckH, 0xFF73777A);
-            drawVoxelFace(drawList, left, deckY, right, split, markingColor);
+            drawVoxelFace(drawList, left, deckY, right, split, colColor);
         }
         // 路表中央隔离带：叠在中央标线占格上，高度 1–3。
         if (layout.medianBlocks > 0f && layout.medianHeightBlocks > 0f

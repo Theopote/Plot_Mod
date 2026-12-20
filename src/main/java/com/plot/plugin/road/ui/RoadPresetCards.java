@@ -315,9 +315,10 @@ public final class RoadPresetCards {
             if (index % columns != 0) {
                 ImGui.sameLine(0, gap);
             }
-            int rowEnd = Math.min(index + columns, layouts.size());
+            int rowStart = (index / columns) * columns;
+            int rowEnd = Math.min(rowStart + columns, layouts.size());
             float rowHeight = 0f;
-            for (int rowIndex = index; rowIndex < rowEnd; rowIndex++) {
+            for (int rowIndex = rowStart; rowIndex < rowEnd; rowIndex++) {
                 rowHeight = Math.max(rowHeight, layouts.get(rowIndex).height());
             }
             CardLayout layout = layouts.get(index);
@@ -383,9 +384,13 @@ public final class RoadPresetCards {
         return a.equals(b);
     }
 
+    private static final java.util.Map<String, RoadCrossSectionPreviewRenderer.CrossSectionLayout> STYLE_LAYOUT_CACHE =
+        new java.util.concurrent.ConcurrentHashMap<>();
+
     private static CardLayout buildLayout(RoadStyle style, float cardWidth) {
         RoadCrossSectionPreviewRenderer.CrossSectionLayout sectionLayout =
-            RoadCrossSectionPreviewRenderer.CrossSectionLayout.fromStyle(style);
+            STYLE_LAYOUT_CACHE.computeIfAbsent(style.id, ignored ->
+                RoadCrossSectionPreviewRenderer.CrossSectionLayout.fromStyle(style));
         String presetName = PlotI18n.tr("preset.road." + style.id);
         String caption = presetName + " ("
             + RoadCrossSectionPreviewRenderer.formatPresetCaption(style, sectionLayout) + ")";

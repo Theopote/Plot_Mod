@@ -62,13 +62,18 @@ public final class RoadMarkingPasses {
 
     public static List<Pass> fromCrossSection(ResolvedCrossSection crossSection) {
         List<Pass> passes = new ArrayList<>();
-        if (crossSection == null || crossSection.laneCount <= 1) {
+        if (crossSection == null) {
             return passes;
         }
-
         CenterLineStyle style = crossSection.centerLineStyle != null
             ? crossSection.centerLineStyle
             : CenterLineStyle.NONE;
+        if (crossSection.laneCount <= 1) {
+            if (style == CenterLineStyle.RAIL) {
+                passes.add(new Pass(0.0, true, true));
+            }
+            return passes;
+        }
         boolean centerSolid = crossSection.centerLineSolid;
 
         List<Double> offsets = crossSection.laneDividerOffsets;
@@ -128,8 +133,11 @@ public final class RoadMarkingPasses {
     }
 
     public static boolean hasAnyMarkings(ResolvedCrossSection crossSection) {
-        if (crossSection == null || crossSection.laneCount <= 1) {
+        if (crossSection == null) {
             return false;
+        }
+        if (crossSection.laneCount <= 1) {
+            return crossSection.centerLineStyle == CenterLineStyle.RAIL;
         }
         return crossSection.laneDividers
             || crossSection.centerLineStyle != CenterLineStyle.NONE;
