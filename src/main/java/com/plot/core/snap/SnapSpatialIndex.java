@@ -12,13 +12,15 @@ import java.util.*;
  */
 public class SnapSpatialIndex {
     private static final int MAX_ENTRIES = 16;
+    private static final int MAX_DEPTH = 8;
     private final Node root;
 
     public SnapSpatialIndex() {
-        root = new Node(null);
+        root = new Node(0);
     }
 
     public void insert(Shape shape) {
+        if (shape == null) return;
         BoundingBox bounds = shape.getBoundingBox();
         if (bounds == null) return;
 
@@ -27,6 +29,9 @@ public class SnapSpatialIndex {
 
     public List<Shape> queryNearby(Vec2d point, double radius) {
         List<Shape> result = new ArrayList<>();
+        if (point == null || radius < 0) {
+            return result;
+        }
         BoundingBox searchBox = new BoundingBox(
                 new Vec2d(point.x - radius, point.y - radius),
                 new Vec2d(point.x + radius, point.y + radius)
@@ -36,42 +41,49 @@ public class SnapSpatialIndex {
     }
 
     private static class Node {
-        final int level;
+        final int depth;
+        boolean isLeaf = true;
         final List<Entry> entries = new ArrayList<>();
         final List<Node> children = new ArrayList<>();
-        BoundingBox bounds;
+        BoundingBox bounds = null;
 
-        Node(Node parent) {
-            this.level = parent == null ? 0 : parent.level + 1;
-            this.bounds = new BoundingBox(
-                new Vec2d(Double.MAX_VALUE, Double.MAX_VALUE),
-                new Vec2d(Double.MIN_VALUE, Double.MIN_VALUE)
-            );
+        Node(int depth) {
+            this.depth = depth;
+        }
+
+        private void expandBounds(BoundingBox entryBounds) {
+            if (this.bounds == null) {
+                this.bounds = entryBounds;
+            } else {
+                this.bounds = this.bounds.union(entryBounds);
+            }
         }
 
         void insert(Entry entry) {
-            if (level == 0) {
+            expandBounds(entry.bounds);
+            if (isLeaf) {
                 entries.add(entry);
-                bounds = bounds.union(entry.bounds);
-                if (entries.size() > MAX_ENTRIES) {
+                if (entries.size() > MAX_ENTRIES && depth < MAX_DEPTH) {
                     splitNode();
                 }
             } else {
                 Node child = chooseSubtree(entry.bounds);
                 child.insert(entry);
-                bounds = bounds.union(entry.bounds);
             }
         }
 
         Node chooseSubtree(BoundingBox entryBounds) {
             if (children.isEmpty()) {
-                children.add(new Node(this));
+                children.add(new Node(depth + 1));
             }
 
-            Node bestChild = null;
-            double minEnlargement = Double.MAX_VALUE;
+            Node bestChild = children.getFirst();
+            double minEnlargement = Double.POSITIVE_INFINITY;
 
             for (Node child : children) {
+                if (child.bounds == null) {
+                    return child;
+                }
                 double currentArea = child.bounds.getWidth() * child.bounds.getHeight();
                 BoundingBox unionBox = child.bounds.union(entryBounds);
                 double newArea = unionBox.getWidth() * unionBox.getHeight();
@@ -86,11 +98,11 @@ public class SnapSpatialIndex {
         }
 
         void search(BoundingBox searchBox, List<Shape> result) {
-            if (!bounds.intersects(searchBox)) {
+            if (bounds == null || !bounds.intersects(searchBox)) {
                 return;
             }
 
-            if (level == 0) {
+            if (isLeaf) {
                 for (Entry entry : entries) {
                     if (entry.bounds.intersects(searchBox)) {
                         result.add(entry.shape);
@@ -104,28 +116,35 @@ public class SnapSpatialIndex {
         }
 
         void splitNode() {
-            if (level == 0 && entries.size() > MAX_ENTRIES) {
-                Vec2d boxCenter = bounds.getCenter();
-                double midX = boxCenter.x;
-                double midY = boxCenter.y;
+            if (!isLeaf || entries.size() <= MAX_ENTRIES || bounds == null) {
+                return;
+            }
+            Vec2d boxCenter = bounds.getCenter();
+            double midX = boxCenter.x;
+            double midY = boxCenter.y;
 
-                List<Node> newChildren = new ArrayList<>();
-                for (int i = 0; i < 4; i++) {
-                    newChildren.add(new Node(this));
+            List<Node> newChildren = new ArrayList<>(4);
+            for (int i = 0; i < 4; i++) {
+                newChildren.add(new Node(depth + 1));
+            }
+
+            List<Entry> oldEntries = new ArrayList<>(entries);
+            entries.clear();
+            isLeaf = false;
+
+            for (Entry entry : oldEntries) {
+                Vec2d entryCenter = entry.bounds.getCenter();
+                int index = (entryCenter.x > midX ? 1 : 0) + (entryCenter.y > midY ? 2 : 0);
+                Node target = newChildren.get(index);
+                target.entries.add(entry);
+                target.expandBounds(entry.bounds);
+            }
+
+            // 仅保留非空子节点，避免空子树参与遍历
+            for (Node child : newChildren) {
+                if (!child.entries.isEmpty()) {
+                    children.add(child);
                 }
-
-                List<Entry> oldEntries = new ArrayList<>(entries);
-                entries.clear();
-
-                for (Entry entry : oldEntries) {
-                    Vec2d entryCenter = entry.bounds.getCenter();
-                    int index = (entryCenter.x > midX ? 1 : 0) + (entryCenter.y > midY ? 2 : 0);
-                    newChildren.get(index).entries.add(entry);
-                    newChildren.get(index).bounds =
-                            newChildren.get(index).bounds.union(entry.bounds);
-                }
-
-                children.addAll(newChildren);
             }
         }
     }

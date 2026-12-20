@@ -29,10 +29,10 @@ public class SnapHandler implements ISnapHandler {
     private final String toolId;
     private boolean snapEnabled = true;
     
-    // 简化的缓存
+    // 简化的缓存（缩短至 100ms，避免刚画/刚删的图形在 2 秒内吸附滞后或吸到幽灵端点）
     private List<Shape> snapTargetShapes;
     private long lastUpdateTime = 0;
-    private static final long CACHE_TIMEOUT = 2000; // 2秒
+    private static final long CACHE_TIMEOUT = 100; // 100ms
     
     public SnapHandler(IAppState appState, ISnapManager snapManager, String toolId) {
         this.appState = Objects.requireNonNull(appState, PlotI18n.error("error.plot.validation.app_state_null"));

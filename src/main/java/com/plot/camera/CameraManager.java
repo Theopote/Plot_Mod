@@ -109,11 +109,14 @@ public class CameraManager {
             return;
         }
         
-        // 如果当前是正交模式，先切换回透视模式
+        // 如果当前是正交模式，先切换回透视模式；同时重置锁定与拖动/刷新挂起状态，避免下次进入 Plot 状态残留
         if (isOrthographic) {
             isOrthographic = false;
             orthographicCamera.setEnabled(false);
         }
+        orthographicCamera.setLocked(false);
+        chunkRefreshPending = false;
+        isPanning = false;
         ChunkUpdater.restoreClientRenderDistance();
 
         // 使用当前玩家位置，因为拖动时已经更新了玩家位置
@@ -230,6 +233,9 @@ public class CameraManager {
     }
 
     public void setViewDistance(float distance) {
+        if (orthographicCamera.isLocked()) {
+            return;
+        }
         try {
             // 根据相机模式设置不同的最小值
             float oldDistance = this.viewDistance;

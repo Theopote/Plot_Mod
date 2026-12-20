@@ -64,42 +64,51 @@ public class CameraSettingsManager {
 
                     boolean settingsChanged = false;
                     camera = cameraManager.getOrthographicCamera();
-
-                    // 缩放比例设置
-                    float[] scale = {camera.getScale()};
-                    if (ImGui.sliderFloat(PlotI18n.tr("camera.plot.scale"), scale, 0.1f, 10.0f, "%.1f")) {
-                        camera.setScale(scale[0]);
-                        settingsChanged = true;
+                    boolean isLocked = camera.isLocked();
+                    if (isLocked) {
+                        ImGui.beginDisabled();
                     }
+                    try {
+                        // 缩放比例设置
+                        float[] scale = {camera.getScale()};
+                        if (ImGui.sliderFloat(PlotI18n.tr("camera.plot.scale"), scale, 0.1f, 10.0f, "%.1f")) {
+                            camera.setScale(scale[0]);
+                            settingsChanged = true;
+                        }
 
-                    // 视野范围设置
-                    float[] viewDistance = {camera.getViewDistance()};
-                    if (ImGui.sliderFloat(
-                            PlotI18n.tr("camera.plot.view_distance"),
-                            viewDistance,
-                            ViewRangeSettings.getSliderMin(),
-                            ViewRangeSettings.getSliderMax(),
-                            "%.0f")) {
-                        // 通过CameraManager设置，这样会触发区块更新
-                        cameraManager.setViewDistance(viewDistance[0]);
-                        settingsChanged = true;
-                    }
-                    if (ImGui.isItemDeactivatedAfterEdit()) {
-                        cameraManager.refreshChunksForViewDistanceNow();
-                    }
+                        // 视野范围设置
+                        float[] viewDistance = {camera.getViewDistance()};
+                        if (ImGui.sliderFloat(
+                                PlotI18n.tr("camera.plot.view_distance"),
+                                viewDistance,
+                                ViewRangeSettings.getSliderMin(),
+                                ViewRangeSettings.getSliderMax(),
+                                "%.0f")) {
+                            // 通过CameraManager设置，这样会触发区块更新
+                            cameraManager.setViewDistance(viewDistance[0]);
+                            settingsChanged = true;
+                        }
+                        if (ImGui.isItemDeactivatedAfterEdit()) {
+                            cameraManager.refreshChunksForViewDistanceNow();
+                        }
 
-                    // 近平面设置
-                    float[] near = {camera.getNear()};
-                    if (ImGui.sliderFloat(PlotI18n.tr("camera.plot.near_plane"), near, 0.01f, 10.0f, "%.2f")) {
-                        camera.setNear(near[0]);
-                        settingsChanged = true;
-                    }
+                        // 近平面设置
+                        float[] near = {camera.getNear()};
+                        if (ImGui.sliderFloat(PlotI18n.tr("camera.plot.near_plane"), near, 0.01f, 10.0f, "%.2f")) {
+                            camera.setNear(near[0]);
+                            settingsChanged = true;
+                        }
 
-                    // 远平面设置
-                    float[] far = {camera.getFar()};
-                    if (ImGui.sliderFloat(PlotI18n.tr("camera.plot.far_plane"), far, 100.0f, 1000.0f, "%.0f")) {
-                        camera.setFar(far[0]);
-                        settingsChanged = true;
+                        // 远平面设置（放宽上限至 5000，避免大视距俯视裁切地面）
+                        float[] far = {camera.getFar()};
+                        if (ImGui.sliderFloat(PlotI18n.tr("camera.plot.far_plane"), far, 100.0f, 5000.0f, "%.0f")) {
+                            camera.setFar(far[0]);
+                            settingsChanged = true;
+                        }
+                    } finally {
+                        if (isLocked) {
+                            ImGui.endDisabled();
+                        }
                     }
 
                     if (settingsChanged) {
@@ -130,6 +139,9 @@ public class CameraSettingsManager {
         }
         if (action.cancelClicked()) {
             camera.resetToDefaults();
+            // 同步 CameraManager 的 viewDistance 并刷新区块，避免两者脱节
+            cameraManager.setViewDistance(camera.getViewDistance());
+            cameraManager.refreshChunksForViewDistanceNow();
             eventBus.publish(new CameraSettingsEvent(camera));
         }
     }

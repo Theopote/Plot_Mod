@@ -42,15 +42,7 @@ public class CanvasGrid implements UIComponent, AutoCloseable, IDirty {
      * @param camera 画布相机
      */
     public void render(ImDrawList drawList, CanvasCamera camera) {
-        LOGGER.debug("CanvasGrid.render被调用，可见性={}, drawList={}", visible, drawList != null ? "非空" : "空");
-        
-        if (!visible) {
-            LOGGER.debug("网格不可见，跳过渲染");
-            return;
-        }
-        
-        if (drawList == null) {
-            LOGGER.error("drawList为空，无法渲染网格");
+        if (!visible || drawList == null || camera == null) {
             return;
         }
         
@@ -60,75 +52,47 @@ public class CanvasGrid implements UIComponent, AutoCloseable, IDirty {
             float windowY = core != null ? core.getCanvasScreenY() : 0.0f;
             float windowWidth = core != null ? core.getCanvasScreenW() : ImGui.getIO().getDisplaySizeX();
             float windowHeight = core != null ? core.getCanvasScreenH() : ImGui.getIO().getDisplaySizeY();
+            if (windowWidth <= 0.0f || windowHeight <= 0.0f) {
+                return;
+            }
             
-            LOGGER.debug("渲染窗口: 位置=({}, {}), 尺寸=({}, {})", 
-                windowX, windowY, windowWidth, windowHeight);
-            
-            // 使用 gridSettings 的设置
             int gridColor = gridSettings.getColorWithOpacity();
             float gridSize = gridSettings.getGridSize();
             float thickness = gridSettings.getLineWidth();
-            
-            LOGGER.debug("网格设置: 大小={}, 颜色={}, 线宽={}", 
-                gridSize, String.format("#%08X", gridColor), thickness);
-            
-            // 检查相机缩放和网格大小
-            if (camera == null) {
-                LOGGER.error("相机对象为空，无法计算缩放后的网格大小");
-                return;
-            }
-            
-            // 计算网格线位置
             float zoom = camera.getZoom();
-            float scaledGridSize = gridSize * zoom; // 缩放网格大小，zoom已经是0.1到10.0的实际值，不需要除以100
+            float scaledGridSize = gridSize * zoom;
             
-            LOGGER.debug("相机缩放: {}倍, 缩放后的网格大小: {}", zoom, scaledGridSize);
-            
-            // 安全检查：确保我们有有效的网格大小
-            if (scaledGridSize <= 0) {
-                LOGGER.error("缩放后的网格大小无效: {}, 跳过渲染", scaledGridSize);
+            if (!Float.isFinite(scaledGridSize) || scaledGridSize <= 1e-4f) {
                 return;
             }
+            // 极小缩放下按 2 倍自动抽稀，保证屏幕网格间距 >= 6px，避免单帧绘制数万条线卡顿
+            float effectiveStep = scaledGridSize;
+            while (effectiveStep < 6.0f) {
+                effectiveStep *= 2.0f;
+            }
             
-            // 计算需要绘制的网格线范围
-            // 确保起始点在窗口左上角
-            float startX = windowX - (windowX % scaledGridSize);
-            float startY = windowY - (windowY % scaledGridSize);
-            // 确保结束点超出窗口右下角
-            float endX = windowX + windowWidth + scaledGridSize;
-            float endY = windowY + windowHeight + scaledGridSize;
+            // 按世界原点 (0, 0) 的屏幕投影锚定网格，确保网格随画布平移并与世界坐标网格吸附严格对齐
+            com.plot.api.geometry.Vec2d originScreen = camera.worldToScreen(new com.plot.api.geometry.Vec2d(0.0, 0.0));
+            float originX = (float) originScreen.x;
+            float originY = (float) originScreen.y;
+            float startX = originX + (float) Math.floor((windowX - originX) / effectiveStep) * effectiveStep;
+            float startY = originY + (float) Math.floor((windowY - originY) / effectiveStep) * effectiveStep;
+            float endX = windowX + windowWidth + effectiveStep;
+            float endY = windowY + windowHeight + effectiveStep;
             
-            LOGGER.debug("网格线范围: X=[{}, {}], Y=[{}, {}]", startX, endX, startY, endY);
-            
-            // 设置裁剪区域为整个窗口
-            drawList.pushClipRect(windowX, windowY, 
-                                windowX + windowWidth, 
+            drawList.pushClipRect(windowX, windowY,
+                                windowX + windowWidth,
                                 windowY + windowHeight);
-            
-            // 计算垂直线和水平线的数量
-            int verticalLines = (int)((endX - startX) / scaledGridSize) + 1;
-            int horizontalLines = (int)((endY - startY) / scaledGridSize) + 1;
-            
-            LOGGER.debug("准备绘制网格线: 垂直线={}, 水平线={}", verticalLines, horizontalLines);
-            
-            // 绘制垂直线
-            int vertLinesDrawn = 0;
-            for (float x = startX; x <= endX; x += scaledGridSize) {
-                drawList.addLine(x, startY, x, endY, gridColor, thickness);
-                vertLinesDrawn++;
+            try {
+                for (float x = startX; x <= endX; x += effectiveStep) {
+                    drawList.addLine(x, windowY, x, windowY + windowHeight, gridColor, thickness);
+                }
+                for (float y = startY; y <= endY; y += effectiveStep) {
+                    drawList.addLine(windowX, y, windowX + windowWidth, y, gridColor, thickness);
+                }
+            } finally {
+                drawList.popClipRect();
             }
-            
-            // 绘制水平线
-            int horizLinesDrawn = 0;
-            for (float y = startY; y <= endY; y += scaledGridSize) {
-                drawList.addLine(startX, y, endX, y, gridColor, thickness);
-                horizLinesDrawn++;
-            }
-            
-            drawList.popClipRect();
-            
-            LOGGER.debug("网格线绘制完成: 实际绘制垂直线={}, 水平线={}", vertLinesDrawn, horizLinesDrawn);
-            
         } catch (Exception e) {
             LOGGER.error("渲染网格失败", e);
         }

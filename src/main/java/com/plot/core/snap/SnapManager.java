@@ -32,7 +32,7 @@ import com.plot.ui.tools.snap.SnapVisualStyle;
 public class SnapManager implements ISnapManager, SnapService {
     private static final Logger LOGGER = LoggerFactory.getLogger(SnapManager.class);
     private static SnapManager INSTANCE;
-    private static final int SHIFT_KEY_CODE = 16;  // Shift 键的键码
+    private boolean altWasDownOnRadiusSlider = false;
 
     private final EventBus eventBus;
     private final AppState appState; // 保留引用以便未来扩展（例如按图层过滤），当前未直接使用
@@ -147,10 +147,12 @@ public class SnapManager implements ISnapManager, SnapService {
                                                 ? PlotI18n.tr("snap.plot.unit_pixel")
                                                 : PlotI18n.tr("snap.plot.unit_mm")));
                             }
-                            if (ImGui.isItemActive() && ImGui.getIO().getKeyAlt()) {
+                            boolean altDownNow = ImGui.getIO().getKeyAlt();
+                            if (ImGui.isItemActive() && altDownNow && !altWasDownOnRadiusSlider) {
                                 settings.toggleUnitMode();
                                 settingsChanged = true;
                             }
+                            altWasDownOnRadiusSlider = ImGui.isItemActive() && altDownNow;
 
                             DialogLayoutHelper.formRowLabel(PlotI18n.tr("snap.plot.marker_size"));
                             float[] markerSize = new float[]{settings.getMarkerSize()};
@@ -213,7 +215,7 @@ public class SnapManager implements ISnapManager, SnapService {
      * @return 吸附后的点
      */
     public Vec2d getSnapPoint(Vec2d point, List<Shape> shapes) {
-        if (!isEnabled || (settings.tempDisableWithShift.get() && ImGui.isKeyDown(SHIFT_KEY_CODE))) {
+        if (!isEnabled || (settings.tempDisableWithShift.get() && isShiftKeyDownSafe())) {
             lastResolvedSnapType = SnapPriorityEvaluator.SnapType.NONE;
             lastResolvedSnapSourceShape = null;
             return point;
@@ -245,6 +247,17 @@ public class SnapManager implements ISnapManager, SnapService {
             LOGGER.error("计算吸附点时发生错误", e);
             return point;
         }
+    }
+
+    private static boolean isShiftKeyDownSafe() {
+        try {
+            var ctx = ImGui.getCurrentContext();
+            if (ctx != null && ctx.isValidPtr()) {
+                return ImGui.getIO().getKeyShift();
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
     }
 
     public SnapPriorityEvaluator.SnapType getLastResolvedSnapType() {

@@ -56,7 +56,10 @@ public class KeymapManager {
     public static KeymapManager getInstance() { return INSTANCE; }
 
     public List<ActionDef> getAllActions() { return Collections.unmodifiableList(actions); }
-    public String getBindingDisplay(String actionId) { return actionToShortcut.get(actionId); }
+    public String getBindingDisplay(String actionId) {
+        String binding = actionToShortcut.get(actionId);
+        return (binding == null || binding.isEmpty()) ? null : binding;
+    }
     public String getDefaultBinding(String actionId) { return defaultBindings.get(actionId); }
 
     public String getActionDisplayName(String actionId) {
@@ -89,7 +92,14 @@ public class KeymapManager {
         return conflicted != null && !conflicted.equals(actionId) ? conflicted : null;
     }
 
-    public void clearBinding(String actionId) { actionToShortcut.remove(actionId); save(); }
+    /**
+     * 显式清空绑定：写入空字符串 "" 持久化，避免下次启动 loadOrDefault() 把已清空的快捷键恢复为默认值。
+     */
+    public void clearBinding(String actionId) {
+        if (actionId == null) return;
+        actionToShortcut.put(actionId, "");
+        save();
+    }
     public void resetToDefault() { actionToShortcut.clear(); setDefaults(); save(); }
 
     private void registerRouter() {
@@ -109,7 +119,7 @@ public class KeymapManager {
     private boolean dispatch(String actionId) { return UIShortcutActions.dispatch(actionId); }
 
     private String findActionByShortcut(String shortcut) {
-        if (shortcut == null) return null;
+        if (shortcut == null || shortcut.isEmpty()) return null;
         for (Map.Entry<String, String> e : actionToShortcut.entrySet()) {
             if (shortcut.equals(e.getValue())) return e.getKey();
         }
@@ -174,7 +184,7 @@ public class KeymapManager {
         setDefaults();
         if (configPath == null || !Files.exists(configPath)) return;
 
-        try (FileReader r = new FileReader(configPath.toFile())) {
+        try (var r = Files.newBufferedReader(configPath, java.nio.charset.StandardCharsets.UTF_8)) {
             Type type = new TypeToken<Map<String, String>>(){}.getType();
             Map<String, String> loaded = gson.fromJson(r, type);
             if (loaded != null) {
@@ -196,8 +206,11 @@ public class KeymapManager {
 
     private void save() {
         if (configPath == null) return;
-        try (FileWriter w = new FileWriter(configPath.toFile())) { gson.toJson(actionToShortcut, w); }
-        catch (IOException e) { LogManager.getInstance().error("保存快捷键配置失败", e); }
+        try (var w = Files.newBufferedWriter(configPath, java.nio.charset.StandardCharsets.UTF_8)) {
+            gson.toJson(actionToShortcut, w);
+        } catch (IOException e) {
+            LogManager.getInstance().error("保存快捷键配置失败", e);
+        }
     }
 }
 

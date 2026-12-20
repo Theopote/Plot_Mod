@@ -176,9 +176,9 @@ public class GridManager {
                     LOGGER.debug("网格线宽已更改为: {}", lineWidth[0]);
                 }
 
-                // 颜色设置
+                // 颜色设置（使用 colorEdit3 与上方独立的透明度滑块配合，避免修改 Alpha 被静默丢弃）
                 float[] color = settings.getColorComponents().clone();
-                if (ImGui.colorEdit4(PlotI18n.tr("grid.plot.color"), color)) {
+                if (ImGui.colorEdit3(PlotI18n.tr("grid.plot.color"), color)) {
                     settings.setColorComponents(color[0], color[1], color[2]);
                     settingsChanged = true;
                     LOGGER.debug("网格颜色已更改为: R={}, G={}, B={}", color[0], color[1], color[2]);

@@ -197,7 +197,8 @@ public class OrthographicCamera {
     public void setFar(float far) {
         try {
             if (!locked) {
-                this.far = Math.max(100.0f, Math.min(1000.0f, far));  // 统一最大远平面为1000
+                // 放宽远平面上限至 10000，避免大视距俯视时被硬截断到 1000 裁切地面
+                this.far = Math.max(100.0f, Math.min(10000.0f, far));
                 updateProjectionMatrix();
             }
         } catch (Exception e) {
@@ -208,9 +209,9 @@ public class OrthographicCamera {
     // 添加重置方法
     public void resetToDefaults() {
         scale = 1.0f;
-        viewDistance = 50.0f;
+        viewDistance = ViewRangeSettings.DEFAULT_MIN;
         near = 0.05f;
-        far = 1000.0f;
+        far = 2000.0f;
         updateProjectionMatrix();
     }
 

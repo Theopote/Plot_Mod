@@ -37,7 +37,8 @@ public class SnapCalculator {
     public SnapCalculator(SnapSettings settings, List<Shape> shapes, BoundingBox viewBounds) {
         this.settings = settings;
         this.shapes = shapes;
-        this.snapRadius = settings.getSnapRadius();
+        // 像素模式下将屏幕像素容差按当前画布相机缩放换算为世界坐标容差，保证不同缩放下吸附手感一致
+        this.snapRadius = resolveWorldSnapRadius(settings);
         this.viewBounds = viewBounds;
         this.priorityEvaluator = new SnapPriorityEvaluator(
                 settings.snapPriority.get() == 0  // 0 = 类型优先, 1 = 距离优先
@@ -57,6 +58,24 @@ public class SnapCalculator {
                 spatialIndex.insert(shape);
             }
         }
+    }
+
+    private static float resolveWorldSnapRadius(SnapSettings settings) {
+        float rawRadius = settings != null ? settings.getSnapRadius() : 10.0f;
+        if (settings == null || !settings.isPixelMode()) {
+            return rawRadius;
+        }
+        try {
+            com.plot.ui.canvas.Canvas canvas = com.plot.ui.canvas.CanvasAccess.get();
+            if (canvas != null && canvas.getCamera() != null) {
+                float zoom = canvas.getCamera().getZoom();
+                if (Float.isFinite(zoom) && zoom > 0.0f) {
+                    return rawRadius / Math.max(0.05f, zoom);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return rawRadius;
     }
 
     /**

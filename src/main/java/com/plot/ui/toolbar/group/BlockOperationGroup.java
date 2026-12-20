@@ -196,6 +196,11 @@ public class BlockOperationGroup extends AbstractToolbarGroup {
         
         if (ghostBlockCount == 0) {
             LOGGER.warn("没有线转方块幽灵需要投影");
+            if (eventBus != null) {
+                eventBus.publish(new com.plot.infrastructure.event.Events.StatusMessageEvent(
+                        "BlockOperationGroup",
+                        PlotI18n.status("status.plot.projection.no_ghost_blocks")));
+            }
             return;
         }
         

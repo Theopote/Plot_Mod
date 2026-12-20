@@ -307,6 +307,11 @@ public class BlockProjectionHandler implements IBlockProjectionService {
             return PlotI18n.status("status.plot.projection.creative_required");
         }
 
+        MinecraftClient client = MinecraftClient.getInstance();
+        if (client != null && !hasSetblockCommandPermission(client, player)) {
+            return PlotI18n.status("status.plot.projection.command_permission_required");
+        }
+
         return null;
     }
 

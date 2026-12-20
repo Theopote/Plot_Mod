@@ -21,9 +21,10 @@ public class ProjectionSettingsDialog {
     
     // 投影设置
     private ProjectionMode projectionMode = ProjectionMode.GROUND;
-    private int elevation = 0;  // 标高值
-    private final int MIN_ELEVATION = -64;
-    private final int MAX_ELEVATION = 320;
+    private int elevation = 64;  // 默认标高值（首次打开时会按玩家当前脚下 Y 自动初始化）
+    private boolean elevationInitializedFromPlayer = false;
+    private static final int DEFAULT_MIN_ELEVATION = -64;
+    private static final int DEFAULT_MAX_ELEVATION = 320;
     
     // 单例模式
     private ProjectionSettingsDialog() {
@@ -42,6 +43,16 @@ public class ProjectionSettingsDialog {
      */
     public void open() {
         isOpen = true;
+        if (!elevationInitializedFromPlayer) {
+            try {
+                var client = net.minecraft.client.MinecraftClient.getInstance();
+                if (client != null && client.player != null) {
+                    elevation = (int) Math.floor(client.player.getY());
+                    elevationInitializedFromPlayer = true;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
         LOGGER.debug("投影设置对话框已打开");
     }
     
@@ -92,8 +103,19 @@ public class ProjectionSettingsDialog {
 
                         if (projectionMode == ProjectionMode.ELEVATION) {
                             DialogLayoutHelper.formRowLabel(PlotI18n.tr("dialog.plot.elevation"));
+                            int minY = DEFAULT_MIN_ELEVATION;
+                            int maxY = DEFAULT_MAX_ELEVATION;
+                            try {
+                                var client = net.minecraft.client.MinecraftClient.getInstance();
+                                if (client != null && client.world != null) {
+                                    minY = client.world.getBottomY();
+                                    maxY = client.world.getTopYInclusive();
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                            elevation = Math.max(minY, Math.min(maxY, elevation));
                             int[] elevationValue = {elevation};
-                            if (ImGui.sliderInt("##projection_elevation", elevationValue, MIN_ELEVATION, MAX_ELEVATION)) {
+                            if (ImGui.sliderInt("##projection_elevation", elevationValue, minY, maxY)) {
                                 elevation = elevationValue[0];
                                 LOGGER.debug("标高已更改为: {}", elevation);
                             }
@@ -107,7 +129,8 @@ public class ProjectionSettingsDialog {
                     ImGui.separator();
                     DialogLayoutHelper.beginFooter();
                     if (DialogLayoutHelper.footerSingleCentered(PlotI18n.tr("button.plot.close"), DialogStyleManager.getContentWidth())
-                            || DialogLayoutHelper.isCancelShortcutPressed()) {
+                            || DialogLayoutHelper.isCancelShortcutPressed()
+                            || DialogLayoutHelper.isConfirmShortcutPressed()) {
                         close();
                     }
                 }
