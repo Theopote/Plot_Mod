@@ -313,7 +313,11 @@ public final class BuildingEditPanel {
         if (ImGui.checkbox(PlotI18n.tr("plugin.building.manual_elevation"), ctx.manualElevationRef())) {
             ctx.pushProjectHistory();
             if (ctx.manualElevationRef().get()) {
-                building.setManualBaseElevation(64);
+                var padInfo = BuildingSiteElevationResolver.describePadLink(building);
+                int initialY = padInfo != null && padInfo.resolvedElevation() != null
+                    ? padInfo.resolvedElevation()
+                    : 64;
+                building.setManualBaseElevation(initialY);
             } else {
                 building.setManualBaseElevation(null);
             }

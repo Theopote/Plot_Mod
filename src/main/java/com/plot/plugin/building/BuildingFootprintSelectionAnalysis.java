@@ -44,11 +44,12 @@ public record BuildingFootprintSelectionAnalysis(
                 unsupported.add(shape);
                 continue;
             }
-            if (!BuildingFootprintValidator.isAdoptable(raw)) {
+            BuildingFootprintValidator.Result validated = BuildingFootprintValidator.validate(raw);
+            if (!validated.valid()) {
                 invalid.add(shape);
                 continue;
             }
-            if (matchesExistingBuilding(raw, project)) {
+            if (matchesExistingBuilding(validated.cleanedPoints(), project)) {
                 alreadyAdopted.add(shape);
             } else {
                 adoptable.add(shape);

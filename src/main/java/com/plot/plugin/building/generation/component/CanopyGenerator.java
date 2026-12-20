@@ -62,32 +62,65 @@ public final class CanopyGenerator {
             context.getCoordinateService(),
             context.getProjectionService());
 
-        placeSupportPosts(result, slabPositions, floorBaseY, blockId, context.getProjectionService());
+        Vec2d tangent = BuildingGeometryUtils.wallSegmentTangent(outerPoints, segmentIndex);
+        Vec2d outward = BuildingGeometryUtils.outwardNormal(outerPoints, segmentIndex);
+        placeSupportPosts(result, slabPositions, floorBaseY, blockId, outward, tangent, context.getProjectionService());
     }
 
+    /** 仅在雨棚最外侧两个角点下方放置单根支撑柱，避免筑成实心墙堵死入口。 */
     private static void placeSupportPosts(
             BuildingGenerationResult result,
             Set<BlockPos> slabPositions,
             int floorBaseY,
             String blockId,
+            Vec2d outward,
+            Vec2d tangent,
             com.plot.api.world.IBlockProjectionService projectionService) {
         if (slabPositions.isEmpty()) {
             return;
         }
-        int minDepthX = Integer.MAX_VALUE;
-        int minDepthZ = Integer.MAX_VALUE;
+        double maxOutward = Double.NEGATIVE_INFINITY;
         for (BlockPos slab : slabPositions) {
-            minDepthX = Math.min(minDepthX, slab.getX());
-            minDepthZ = Math.min(minDepthZ, slab.getZ());
+            double proj = slab.getX() * outward.x + slab.getZ() * outward.y;
+            maxOutward = Math.max(maxOutward, proj);
         }
+        BlockPos leftCorner = null;
+        BlockPos rightCorner = null;
+        double minTangent = Double.POSITIVE_INFINITY;
+        double maxTangent = Double.NEGATIVE_INFINITY;
         for (BlockPos slab : slabPositions) {
-            if (slab.getX() != minDepthX && slab.getZ() != minDepthZ) {
+            double projOut = slab.getX() * outward.x + slab.getZ() * outward.y;
+            if (projOut < maxOutward - 0.5) {
                 continue;
             }
-            for (int y = floorBaseY + 1; y < slab.getY(); y++) {
-                BlockPos post = new BlockPos(slab.getX(), y, slab.getZ());
-                BuildingBlockWriter.recordBlock(result, post, blockId, projectionService);
+            double projTan = slab.getX() * tangent.x + slab.getZ() * tangent.y;
+            if (projTan < minTangent) {
+                minTangent = projTan;
+                leftCorner = slab;
             }
+            if (projTan > maxTangent) {
+                maxTangent = projTan;
+                rightCorner = slab;
+            }
+        }
+        placeSinglePost(result, leftCorner, floorBaseY, blockId, projectionService);
+        if (rightCorner != null && !rightCorner.equals(leftCorner)) {
+            placeSinglePost(result, rightCorner, floorBaseY, blockId, projectionService);
+        }
+    }
+
+    private static void placeSinglePost(
+            BuildingGenerationResult result,
+            BlockPos cornerSlab,
+            int floorBaseY,
+            String blockId,
+            com.plot.api.world.IBlockProjectionService projectionService) {
+        if (cornerSlab == null) {
+            return;
+        }
+        for (int y = floorBaseY + 1; y < cornerSlab.getY(); y++) {
+            BlockPos post = new BlockPos(cornerSlab.getX(), y, cornerSlab.getZ());
+            BuildingBlockWriter.recordBlock(result, post, blockId, projectionService);
         }
     }
 }

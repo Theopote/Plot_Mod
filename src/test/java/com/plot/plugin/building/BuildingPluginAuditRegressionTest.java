@@ -149,4 +149,71 @@ class BuildingPluginAuditRegressionTest {
         renderer.resetView();
         assertEquals(com.plot.plugin.building.ui.BuildingOrbitPreviewRenderer.DEFAULT_YAW, renderer.yawDeg(), 1e-4f);
     }
+
+    @Test
+    void parapetProtrudesAboveFlatRoofAndPersistsWhenDisabled() {
+        var b = com.plot.plugin.building.preset.BuildingPresetCatalog.find(
+            com.plot.plugin.building.preset.BuildingPresetCatalog.APARTMENT_ID).createPreviewFootprint();
+        b.setFloors(2);
+        b.setFloorHeight(4);
+        b.setParapetEnabled(true);
+        b.setParapetHeight(1);
+        b.setParapetMaterial("minecraft:gold_block");
+
+        var blocks = com.plot.plugin.building.ui.BuildingOrbitPreviewRenderer.voxelizeForPreview(b);
+        int topFloorY = 2 * 4; // manualBaseElevation=0, 2 floors * 4 = 8
+        boolean parapetAboveRoof = blocks.entrySet().stream()
+            .anyMatch(e -> e.getKey().getY() == topFloorY + 1
+                && "minecraft:gold_block".equals(e.getValue().newBlockId));
+        assertTrue(parapetAboveRoof, "parapetHeight=1 应高出平顶屋面 1 格 (topFloorY + 1)");
+
+        // 临时关闭女儿墙后 deepCopy 仍应保留自定义高度与材质
+        b.setParapetEnabled(false);
+        b.setParapetHeight(3);
+        var project = new com.plot.plugin.building.model.BuildingProject();
+        project.addBuilding(b);
+        var copy = com.plot.plugin.building.model.BuildingProject.fromJson(project.toJson()).getBuilding(b.getId());
+        assertNotNull(copy);
+        assertFalse(copy.isParapetEnabled());
+        assertEquals(3, copy.getParapetHeight());
+        assertEquals("minecraft:gold_block", copy.getParapetMaterial());
+    }
+
+    @Test
+    void randomHeightDistributionIsOrderIndependentAndRailingLeavesWallSideOpen() {
+        var b1 = new com.plot.plugin.building.model.BuildingFootprint(
+            List.of(new Vec2d(0, 0), new Vec2d(10, 0), new Vec2d(10, 10), new Vec2d(0, 10)), false);
+        var b2 = new com.plot.plugin.building.model.BuildingFootprint(
+            List.of(new Vec2d(20, 0), new Vec2d(30, 0), new Vec2d(30, 10), new Vec2d(20, 10)), false);
+        var settings = new com.plot.plugin.building.BuildingHeightDistribution.Settings(
+            com.plot.plugin.building.BuildingHeightDistribution.Mode.RANDOM, 2, 12, 123456L);
+
+        int[] forward = com.plot.plugin.building.BuildingHeightDistribution.computeFloors(List.of(b1, b2), settings);
+        int[] reversed = com.plot.plugin.building.BuildingHeightDistribution.computeFloors(List.of(b2, b1), settings);
+        assertEquals(forward[0], reversed[1], "RANDOM 高度分布不应受列表顺序影响");
+        assertEquals(forward[1], reversed[0], "RANDOM 高度分布不应受列表顺序影响");
+
+        // 深度为 2 的阳台栏杆（外法向 +X）：靠墙侧 x=0 中间格不应被栏杆封死
+        java.util.Set<net.minecraft.util.math.BlockPos> slab = new java.util.HashSet<>();
+        for (int x = 0; x <= 1; x++) {
+            for (int z = 0; z <= 2; z++) {
+                slab.add(new net.minecraft.util.math.BlockPos(x, 4, z));
+            }
+        }
+        var res = new com.plot.plugin.building.generation.BuildingGenerationResult();
+        com.plot.plugin.building.generation.component.WallAttachmentPlacer.placeRailingAround(
+            res, slab, 5, "minecraft:oak_fence",
+            new com.plot.api.world.IBlockProjectionService() {
+                @Override public String getBlockIdAt(net.minecraft.util.math.BlockPos p) { return "minecraft:air"; }
+                @Override public boolean setBlockAt(net.minecraft.util.math.BlockPos p, String id) { return true; }
+                @Override public com.plot.api.world.PlacementReadiness checkWorldModificationReadiness() {
+                    return com.plot.api.world.PlacementReadiness.ok();
+                }
+            },
+            new Vec2d(1, 0));
+        assertFalse(res.placementRecords.containsKey(new net.minecraft.util.math.BlockPos(0, 5, 1)),
+            "靠墙入口中格不应放置栏杆堵死门窗");
+        assertTrue(res.placementRecords.containsKey(new net.minecraft.util.math.BlockPos(1, 5, 1)),
+            "外侧临空边应放置栏杆");
+    }
 }

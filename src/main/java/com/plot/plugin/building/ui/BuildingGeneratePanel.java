@@ -138,7 +138,18 @@ public final class BuildingGeneratePanel {
                 ? ctx.lastDistrictResult().buildingsGenerated()
                 : 1;
             ImGui.text(PlotI18n.tr("plugin.building.build_confirm_buildings", buildingCount));
-            ImGui.text(PlotI18n.tr("plugin.building.build_confirm_blocks", blockCount));
+            ImGui.text(PlotI18n.tr(
+                "plugin.building.build_confirm_blocks_fmt",
+                String.format(java.util.Locale.ROOT, "%,d", blockCount)));
+            if (ctx.lastDistrictResult() != null) {
+                int skipped = ctx.lastDistrictResult().buildingsSkipped();
+                int warnings = ctx.lastDistrictResult().warnings().size();
+                if (skipped > 0 || warnings > 0) {
+                    ImGui.textColored(
+                        PluginUiColors.WARNING,
+                        PlotI18n.tr("plugin.building.build_confirm_warnings", warnings, skipped));
+                }
+            }
 
             com.plot.api.world.PlacementReadiness readiness =
                 ctx.host().projection().checkWorldModificationReadiness();

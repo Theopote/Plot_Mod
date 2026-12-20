@@ -288,10 +288,8 @@ public class BuildingProject {
                     buildingData.openings.add(openingData);
                 }
                 buildingData.parapetEnabled = building.isParapetEnabled();
-                if (building.isParapetEnabled()) {
-                    buildingData.parapetHeight = building.getParapetHeight();
-                    buildingData.parapetMaterial = building.getParapetMaterial();
-                }
+                buildingData.parapetHeight = building.getParapetHeight();
+                buildingData.parapetMaterial = building.getParapetMaterial();
                 for (BuildingFootprint.Canopy canopy : building.getCanopies()) {
                     CanopyData canopyData = new CanopyData();
                     canopyData.wallSegmentIndex = canopy.wallSegmentIndex;
@@ -447,11 +445,11 @@ public class BuildingProject {
                     footprint.setWallFacades(facades);
                 }
                 footprint.setFacadeEdgeScope(parseFacadeEdgeScope(buildingData.facadeEdgeScope));
-                if (Boolean.TRUE.equals(buildingData.parapetEnabled)) {
-                    footprint.setParapetEnabled(true);
-                    if (buildingData.parapetHeight != null) {
-                        footprint.setParapetHeight(buildingData.parapetHeight);
-                    }
+                footprint.setParapetEnabled(Boolean.TRUE.equals(buildingData.parapetEnabled));
+                if (buildingData.parapetHeight != null) {
+                    footprint.setParapetHeight(buildingData.parapetHeight);
+                }
+                if (buildingData.parapetMaterial != null) {
                     footprint.setParapetMaterial(buildingData.parapetMaterial);
                 }
                 if (buildingData.canopies != null) {

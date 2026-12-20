@@ -70,6 +70,19 @@ public final class WallAttachmentPlacer {
             int railingY,
             String railingBlockId,
             IBlockProjectionService projectionService) {
+        placeRailingAround(result, slabPositions, railingY, railingBlockId, projectionService, null);
+    }
+
+    /**
+     * 在阳台板外围放置栏杆。传入 {@code outwardNormal} 时跳过靠墙一侧，仅围护暴露的 3 侧，避免堵住门窗入口。
+     */
+    public static void placeRailingAround(
+            BuildingGenerationResult result,
+            Set<BlockPos> slabPositions,
+            int railingY,
+            String railingBlockId,
+            IBlockProjectionService projectionService,
+            Vec2d outwardNormal) {
         if (slabPositions == null || slabPositions.isEmpty()) {
             return;
         }
@@ -83,14 +96,27 @@ public final class WallAttachmentPlacer {
             minZ = Math.min(minZ, pos.getZ());
             maxZ = Math.max(maxZ, pos.getZ());
         }
+        boolean excludeMinX = false, excludeMaxX = false, excludeMinZ = false, excludeMaxZ = false;
+        if (outwardNormal != null && (maxX > minX || maxZ > minZ)) {
+            if (Math.abs(outwardNormal.x) >= Math.abs(outwardNormal.y)) {
+                if (maxX > minX) {
+                    excludeMinX = outwardNormal.x > 0;
+                    excludeMaxX = outwardNormal.x < 0;
+                }
+            } else if (maxZ > minZ) {
+                excludeMinZ = outwardNormal.y > 0;
+                excludeMaxZ = outwardNormal.y < 0;
+            }
+        }
         for (int x = minX; x <= maxX; x++) {
             for (int z = minZ; z <= maxZ; z++) {
                 BlockPos slab = new BlockPos(x, railingY - 1, z);
                 if (!slabPositions.contains(slab)) {
                     continue;
                 }
-                boolean edge = x == minX || x == maxX || z == minZ || z == maxZ;
-                if (!edge) {
+                boolean onExposedX = (x == minX && !excludeMinX) || (x == maxX && !excludeMaxX);
+                boolean onExposedZ = (z == minZ && !excludeMinZ) || (z == maxZ && !excludeMaxZ);
+                if (!onExposedX && !onExposedZ) {
                     continue;
                 }
                 BlockPos railingPos = new BlockPos(x, railingY, z);

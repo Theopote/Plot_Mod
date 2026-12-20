@@ -53,9 +53,11 @@ public final class BuildingToolbarPanel {
         }
 
         if (!ctx.projectStatus().isEmpty() && !ctx.isDistrictPreviewBusy()) {
+            ImGui.pushTextWrapPos(0f);
             ImGui.textColored(
                 ctx.isGhostProjectionBusy() ? PluginUiColors.STATUS_INFO : PluginUiColors.STATUS_OK,
                 ctx.projectStatus());
+            ImGui.popTextWrapPos();
         }
         ImGui.separator();
     }

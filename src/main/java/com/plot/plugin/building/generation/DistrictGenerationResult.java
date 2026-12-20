@@ -223,8 +223,10 @@ public final class DistrictGenerationResult {
             voxelConflictPairKeys,
             voxelOverlapPairs,
             buildingNames);
-        // 高建筑先合并；低建筑在已占优轮廓内不写入（同高时按生成顺序决胜）
-        mergedPlacementRecords.putAll(accepted);
+        // 高建筑先合并；低建筑不覆盖高建筑已占用的任意体素（含阳台/雨棚悬挑）
+        for (Map.Entry<BlockPos, BlockRecord> entry : accepted.entrySet()) {
+            mergedPlacementRecords.putIfAbsent(entry.getKey(), entry.getValue());
+        }
         footprintWorldColumnsByBuilding.put(
             building.getId(),
             result.footprintWorldColumns == null ? Set.of() : result.footprintWorldColumns);

@@ -83,6 +83,7 @@ public final class BuildingBatchEditor {
             target.setWallMaterial(wall != null ? wall.copy() : null);
             target.setFloorMaterial(floor != null ? floor.copy() : null);
             target.setRoofMaterial(source.getRoofMaterial());
+            target.setParapetMaterial(source.getParapetMaterial());
             target.setFoundationFillMaterial(source.getFoundationFillMaterial());
             target.setWindowMaterial(source.getWindowMaterial());
             target.setBalconySlabMaterial(source.getBalconySlabMaterial());
@@ -91,6 +92,9 @@ public final class BuildingBatchEditor {
             target.setRoofType(source.getRoofType());
             target.setRoofPitchRatio(source.getRoofPitchRatio());
             target.setRoofEaves(source.getRoofEaves());
+            target.setParapetEnabled(source.isParapetEnabled());
+            target.setParapetHeight(source.getParapetHeight());
+            target.setParapetMaterial(source.getParapetMaterial());
         }
         if (mask.windows) {
             target.setWindowsEnabled(source.isWindowsEnabled());

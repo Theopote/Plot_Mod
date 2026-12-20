@@ -24,9 +24,6 @@ public final class WindowBalconyGenerator {
         if (context == null || facade == null || facade.windowBalconyDepth() <= 0) {
             return;
         }
-        if (!facade.defaultWindowPattern().enabled()) {
-            return;
-        }
 
         BuildingDefinition definition = context.getDefinition();
         MassingSpec massing = definition.massing();
@@ -36,7 +33,8 @@ public final class WindowBalconyGenerator {
         int depth = facade.windowBalconyDepth();
         String slabMaterial = facade.resolvedBalconySlabMaterial();
 
-        for (int floor = 0; floor < massing.floors(); floor++) {
+        // 首层（floor=0）紧贴地面不生成悬空阳台；从二层（floor=1）起生成
+        for (int floor = 1; floor < massing.floors(); floor++) {
             ResolvedFloorPlate plate = context.resolvedFloorPlate(floor);
             List<Vec2d> outerPoints = plate.outerPoints();
             List<PlannedWindow> windows = WindowLayoutResolver.layout(
@@ -54,19 +52,18 @@ public final class WindowBalconyGenerator {
                 if (window.columnCenters() == null || window.columnCenters().isEmpty()) {
                     continue;
                 }
-                int plateSegment = FacadeEdgeResolver.resolveSegmentIndex(
-                    scope, window.segmentIndex(), basePoints, outerPoints);
+                int plateSegment = Math.floorMod(window.segmentIndex(), outerPoints.size());
                 Vec2d anchor = window.columnCenters().getFirst()
                     .lerp(window.columnCenters().getLast(), 0.5);
                 double positionRatio = positionRatioOnSegment(outerPoints, plateSegment, anchor);
-                BalconyGenerator.generate(context, new BalconySpec(
+                BalconyGenerator.generateOnResolvedSegment(context, new BalconySpec(
                     plateSegment,
                     positionRatio,
                     floor,
                     window.columnCenters().size(),
                     depth,
                     slabMaterial,
-                    null));
+                    null), plate, plateSegment);
             }
         }
     }

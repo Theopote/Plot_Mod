@@ -54,7 +54,7 @@ class AccessoryGenerationStageTest {
         assertTrue(after > before);
         int topWallY = context.getTopFloorY();
         long parapetBlocks = result.placementRecords.keySet().stream()
-            .filter(pos -> pos.getY() >= topWallY && pos.getY() < topWallY + 2)
+            .filter(pos -> pos.getY() >= topWallY + 1 && pos.getY() <= topWallY + 2)
             .count();
         assertTrue(parapetBlocks > 0);
     }
@@ -92,7 +92,7 @@ class AccessoryGenerationStageTest {
         assertTrue(result.placementRecords.size() > 0, "parapet should generate on solid wall mass");
         int topWallY = context.getTopFloorY();
         assertTrue(result.placementRecords.keySet().stream()
-            .anyMatch(pos -> pos.getY() == topWallY));
+            .anyMatch(pos -> pos.getY() == topWallY + 1));
     }
 
     @Test

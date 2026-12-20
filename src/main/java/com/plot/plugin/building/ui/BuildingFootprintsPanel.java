@@ -194,7 +194,8 @@ public final class BuildingFootprintsPanel {
             projection,
             ctx.blockCountCache());
         for (int i = 0; i < buildings.size(); i++) {
-            renderAdoptedBuildingRow(buildings.get(i), i, projection);
+            BuildingFootprint b = buildings.get(i);
+            renderAdoptedBuildingRow(b, BuildingOverviewRenderer.stableColorIndex(b.getId()), projection);
         }
     }
 

@@ -143,26 +143,40 @@ public final class BuildingOverviewRenderer {
         for (int i = 0; i < buildings.size(); i++) {
             BuildingFootprint building = buildings.get(i);
             boolean selected = selectedBuildingIds != null && selectedBuildingIds.contains(building.getId());
-            int color = selected ? PluginUiColors.ACCENT_BLUE : footprintColor(i);
+            int color = selected ? PluginUiColors.ACCENT_BLUE : footprintColorForId(building.getId());
             drawFootprint(drawList, building.getOuterPoints(), viewport, color, selected);
         }
 
         ImGui.invisibleButton("##building_map_hit", width, height);
         if (ImGui.isItemHovered()) {
-            UIUtils.setTooltip(PlotI18n.tr("plugin.building.overview_map_hint"));
-        }
-        if (ImGui.isItemHovered() && ImGui.isMouseClicked(0) && onBuildingSelected != null) {
             ImVec2 mouse = ImGui.getMousePos();
-            String hit = hitTestBuilding(
+            String hoveredId = hitTestBuilding(
                 buildings,
                 toWorldX(mouse.x, viewport),
                 toWorldY(mouse.y, viewport));
-            if (hit != null) {
-                onBuildingSelected.accept(hit);
+            BuildingFootprint hovered = hoveredId != null ? project.getBuilding(hoveredId) : null;
+            if (hovered != null) {
+                UIUtils.setTooltip(PlotI18n.tr(
+                    "plugin.building.overview_map_hover",
+                    hovered.getName(),
+                    hovered.getFloors()));
+            } else {
+                UIUtils.setTooltip(PlotI18n.tr("plugin.building.overview_map_hint"));
+            }
+            if (ImGui.isMouseClicked(0) && onBuildingSelected != null && hoveredId != null) {
+                onBuildingSelected.accept(hoveredId);
             }
         }
 
         ImGui.endChild();
+    }
+
+    public static int stableColorIndex(String buildingId) {
+        return buildingId == null ? 0 : (buildingId.hashCode() & 0x7FFFFFFF);
+    }
+
+    private static int footprintColorForId(String buildingId) {
+        return footprintColor(stableColorIndex(buildingId));
     }
 
     public static boolean renderFootprintThumbnail(

@@ -50,7 +50,7 @@ public final class ParapetGenerator {
             }
             BlockPos column = context.canvasToColumn(cell.center());
             for (int layer = 0; layer < spec.height(); layer++) {
-                BlockPos pos = new BlockPos(column.getX(), topWallY + layer, column.getZ());
+                BlockPos pos = new BlockPos(column.getX(), topWallY + 1 + layer, column.getZ());
                 BuildingBlockWriter.recordBlock(result, pos, blockId, projectionService);
             }
         }

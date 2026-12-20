@@ -124,8 +124,11 @@ public final class BuildingHeightDistribution {
         switch (settings.mode()) {
             case UNIFORM -> Arrays.fill(floors, max);
             case RANDOM -> {
-                Random random = new Random(settings.seed());
+                // 按 (seed, buildingId) 独立派生，确保同一建筑在不同选中/遍历顺序下结果一致
                 for (int i = 0; i < n; i++) {
+                    String id = buildings.get(i).getId();
+                    long perBuildingSeed = settings.seed() ^ ((id != null ? id.hashCode() : i) * 0x9E3779B97F4A7C15L);
+                    Random random = new Random(perBuildingSeed);
                     floors[i] = min + random.nextInt(max - min + 1);
                 }
             }

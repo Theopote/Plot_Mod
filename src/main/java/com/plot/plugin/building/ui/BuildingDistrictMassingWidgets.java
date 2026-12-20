@@ -180,18 +180,25 @@ public final class BuildingDistrictMassingWidgets {
             List<BuildingFootprint> targets) {
         long seed = ctx.resolveHeightDistSeed(targets);
         String seedText = Long.toString(seed);
-        if (!seedText.equals(ctx.heightDistSeedBuffer().get())) {
+        String inputLabel = PlotI18n.tr("plugin.building.height_dist_seed") + "##height_dist_seed";
+        if (!seedText.equals(ctx.heightDistSeedBuffer().get()) && !ImGui.isAnyItemActive()) {
             ctx.heightDistSeedBuffer().set(seedText);
         }
 
         float randomizeWidth = ImGui.calcTextSize(PlotI18n.tr("plugin.building.height_dist_seed_randomize")).x
             + ImGui.getStyle().getFramePaddingX() * 2.0f;
         ImGui.setNextItemWidth(Math.max(80.0f, ImGui.getContentRegionAvailX() - randomizeWidth - ImGui.getStyle().getItemSpacingX()));
-        if (ImGui.inputText(PlotI18n.tr("plugin.building.height_dist_seed"), ctx.heightDistSeedBuffer())) {
+        ImGui.inputText(inputLabel, ctx.heightDistSeedBuffer(), imgui.flag.ImGuiInputTextFlags.CharsDecimal);
+        if (ImGui.isItemDeactivatedAfterEdit()) {
+            String raw = ctx.heightDistSeedBuffer().get().trim();
             try {
-                long parsed = Long.parseLong(ctx.heightDistSeedBuffer().get().trim());
-                ctx.setHeightDistSeed(parsed);
-                ctx.setHeightDistSeedManual(true);
+                if (!raw.isEmpty()) {
+                    long parsed = Long.parseLong(raw);
+                    ctx.setHeightDistSeed(parsed);
+                    ctx.setHeightDistSeedManual(true);
+                } else {
+                    ctx.heightDistSeedBuffer().set(seedText);
+                }
             } catch (NumberFormatException ignored) {
                 ctx.heightDistSeedBuffer().set(seedText);
             }

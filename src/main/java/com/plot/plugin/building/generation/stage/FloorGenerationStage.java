@@ -65,6 +65,27 @@ public final class FloorGenerationStage implements BuildingGenerationStage {
                     BuildingGeometryUtils::resolveBlockId);
                 BuildingBlockWriter.recordBlock(result, pos, floorBlockId, projectionHandler);
             }
+
+            // 退台露台封顶：当第 floor 层相对 floor-1 层发生内退时，将下层外露的裙房屋面补齐封顶
+            if (floor >= 1 && floor < massing.floors()) {
+                ResolvedFloorPlate lowerPlate = context.resolvedFloorPlate(floor - 1);
+                if (!lowerPlate.outerPoints().equals(plate.outerPoints()) && !lowerPlate.outerCells().isEmpty()) {
+                    java.util.Set<BlockPos> upperColumns = new java.util.HashSet<>(plate.outerCells().size() * 2);
+                    for (BuildingGenerationContext.GridCell upperCell : plate.outerCells()) {
+                        BlockPos upperCol = context.canvasToColumn(upperCell.center());
+                        upperColumns.add(new BlockPos(upperCol.getX(), 0, upperCol.getZ()));
+                    }
+                    String terraceBlockId = context.getRoofBlockId();
+                    for (BuildingGenerationContext.GridCell cell : lowerPlate.outerCells()) {
+                        BlockPos column = context.canvasToColumn(cell.center());
+                        if (upperColumns.contains(new BlockPos(column.getX(), 0, column.getZ()))) {
+                            continue;
+                        }
+                        BlockPos pos = new BlockPos(column.getX(), floorY, column.getZ());
+                        BuildingBlockWriter.recordBlock(result, pos, terraceBlockId, projectionHandler);
+                    }
+                }
+            }
         }
     }
 

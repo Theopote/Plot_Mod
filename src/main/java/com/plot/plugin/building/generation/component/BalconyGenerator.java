@@ -42,7 +42,16 @@ public final class BalconyGenerator {
             spec.wallSegmentIndex(),
             massing.baseOuterPoints(),
             outerPoints);
+        generateOnResolvedSegment(context, spec, plate, segmentIndex);
+    }
 
+    static void generateOnResolvedSegment(
+            BuildingGenerationContext context,
+            BalconySpec spec,
+            ResolvedFloorPlate plate,
+            int segmentIndex) {
+        MassingSpec massing = context.getDefinition().massing();
+        List<Vec2d> outerPoints = plate.outerPoints();
         int floorY = context.getBaseElevation() + spec.floor() * massing.floorHeight();
         BuildingGenerationResult result = context.getResult();
         String slabId = BuildingGeometryUtils.resolveBlockId(spec.resolvedSlabMaterial());
@@ -61,11 +70,13 @@ public final class BalconyGenerator {
             context.getCoordinateService(),
             context.getProjectionService());
 
+        Vec2d outward = BuildingGeometryUtils.outwardNormal(outerPoints, segmentIndex);
         WallAttachmentPlacer.placeRailingAround(
             result,
             slabPositions,
             floorY + 1,
             railingId,
-            context.getProjectionService());
+            context.getProjectionService(),
+            outward);
     }
 }
