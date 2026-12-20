@@ -174,24 +174,29 @@ public final class EarthworkBuildManager {
             records, host.projection(), host.placement());
         publishStatus(com.plot.plugin.earthwork.model.EarthworkStatusLevel.INFO,
             PlotI18n.tr("plugin.earthwork.build_in_progress", records.size()));
-        host.commands().schedulePlacement(command, command::executeScheduled, recordPlacement -> {
-            try {
-                EarthworkGenerateCommand.ExecutionResult result = command.getLastExecutionResult();
-                BuildOutcome outcome = BuildOutcome.from(result);
-                lastExecutionSummary = BuildExecutionSummary.from(outcome, result);
-                // 仅当实际写入过方块时才入 Undo 栈，避免空失败命令污染历史
-                if (command.hasAppliedRecords()) {
-                    recordPlacement.run();
+        try {
+            host.commands().schedulePlacement(command, command::executeScheduled, recordPlacement -> {
+                try {
+                    EarthworkGenerateCommand.ExecutionResult result = command.getLastExecutionResult();
+                    BuildOutcome outcome = BuildOutcome.from(result);
+                    lastExecutionSummary = BuildExecutionSummary.from(outcome, result);
+                    // 仅当实际写入过方块时才入 Undo 栈，避免空失败命令污染历史
+                    if (command.hasAppliedRecords()) {
+                        recordPlacement.run();
+                    }
+                    if (result != null && result.success() > 0) {
+                        invalidateTerrainAfterBuild(project, builtRegionId);
+                    }
+                    applyBuildResultStatus(outcome, result);
+                    previewManager.clearPreview();
+                } finally {
+                    buildInFlight.set(false);
                 }
-                if (result != null && result.success() > 0) {
-                    invalidateTerrainAfterBuild(project, builtRegionId);
-                }
-                applyBuildResultStatus(outcome, result);
-                previewManager.clearPreview();
-            } finally {
-                buildInFlight.set(false);
-            }
-        });
+            });
+        } catch (Throwable t) {
+            buildInFlight.set(false);
+            throw t;
+        }
     }
 
     public BuildExecutionSummary lastExecutionSummary() {

@@ -190,6 +190,7 @@ public final class EarthworkPreviewManager {
             failPreview(generation, PlotI18n.tr("plugin.earthwork.generate_empty_result"));
             return false;
         }
+        long designAtStart = EarthworkPreviewIdentity.designRevision(project, region);
 
         EarthworkValidationReport validation = EarthworkValidator.analyzePrePreview(
             project, region, buildingLookup, roadLookup, host.coordinates());
@@ -253,7 +254,6 @@ public final class EarthworkPreviewManager {
             return false;
         }
 
-        long designAtStart = EarthworkPreviewIdentity.designRevision(project, region);
         EarthworkPreviewIdentity.stamp(computed, project, region, world, terrain);
         if (generation != calculationGeneration.get()
             || computed.designRevision != designAtStart
@@ -328,8 +328,10 @@ public final class EarthworkPreviewManager {
                 result.volumeReport,
                 result.balanceBestOffset,
                 result.balanceZoneVerticalOffsets);
-        } else if (result.projectReport == null
+        } else if (project != null
+            || result.projectReport == null
             || result.projectReport == EarthworkProjectReport.empty()) {
+            // SiteEarthworkPipeline 在无 project 上下文时先用 null 构造了报告；此处用真实 project 补全跨场地汇总。
             result.projectReport = EarthworkProjectReport.Builder.buildFromProject(
                 project,
                 site,

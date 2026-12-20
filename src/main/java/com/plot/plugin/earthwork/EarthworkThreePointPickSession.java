@@ -140,6 +140,9 @@ public final class EarthworkThreePointPickSession {
         }
 
         var block = EarthworkGeometryUtils.canvasToBlockXZ(canvasPoint, transformer);
+        if (!world.isChunkLoaded(block.getX() >> 4, block.getZ() >> 4)) {
+            return Outcome.failed(Result.WORLD_UNAVAILABLE, controlPointIndex);
+        }
         int elevation = EngineeringTerrainSampler.sampleGroundSurface(world, block.getX(), block.getZ());
         int index = controlPointIndex;
         PickResult pick = new PickResult(canvasPoint, elevation);

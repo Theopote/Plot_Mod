@@ -197,7 +197,7 @@ public final class EarthworkInsightCharts {
             EarthworkElevationVolumeCurve curve,
             boolean validPreview) {
         ImGui.text(PlotI18n.tr("plugin.earthwork.recommend.header"));
-        float half = (ImGui.getContentRegionAvailX() - ImGui.getStyle().getItemSpacingX()) / 2.0f;
+        float half = Math.max(1f, (ImGui.getContentRegionAvailX() - ImGui.getStyle().getItemSpacingX()) / 2.0f);
         EarthworkElevationVolumeCurve.Sample balance = curve.sampleAt(curve.balanceY());
         EarthworkElevationVolumeCurve.Sample minWork = curve.sampleAt(curve.minWorkY());
         boolean canApplyElevation = validPreview

@@ -12,14 +12,24 @@ public final class EarthworkPickEscapeShortcutListener implements IShortcutListe
     private final EarthworkRegionPickSession regionPickSession;
     private final EarthworkThreePointPickSession threePointPickSession;
     private final EarthworkHolePickSession holePickSession;
+    private final java.util.function.Consumer<String> onCancelledStatus;
 
     public EarthworkPickEscapeShortcutListener(
             EarthworkRegionPickSession regionPickSession,
             EarthworkThreePointPickSession threePointPickSession,
             EarthworkHolePickSession holePickSession) {
+        this(regionPickSession, threePointPickSession, holePickSession, null);
+    }
+
+    public EarthworkPickEscapeShortcutListener(
+            EarthworkRegionPickSession regionPickSession,
+            EarthworkThreePointPickSession threePointPickSession,
+            EarthworkHolePickSession holePickSession,
+            java.util.function.Consumer<String> onCancelledStatus) {
         this.regionPickSession = regionPickSession;
         this.threePointPickSession = threePointPickSession;
         this.holePickSession = holePickSession;
+        this.onCancelledStatus = onCancelledStatus;
     }
 
     @Override
@@ -29,17 +39,26 @@ public final class EarthworkPickEscapeShortcutListener implements IShortcutListe
         }
         if (holePickSession.isActive()) {
             holePickSession.cancel();
+            notifyCancelled("plugin.earthwork.pick_cancelled");
             return true;
         }
         if (threePointPickSession.isActive()) {
             threePointPickSession.cancel();
+            notifyCancelled("status.plot.earthwork.three_point_pick_cancelled");
             return true;
         }
         if (regionPickSession.isActive()) {
             regionPickSession.cancel();
+            notifyCancelled("plugin.earthwork.pick_cancelled");
             return true;
         }
         return false;
+    }
+
+    private void notifyCancelled(String i18nKey) {
+        if (onCancelledStatus != null) {
+            onCancelledStatus.accept(PlotI18n.tr(i18nKey));
+        }
     }
 
     @Override

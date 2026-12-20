@@ -31,14 +31,7 @@ public final class MultiPlaneSurfaceEvaluator {
             return null;
         }
         return cell -> {
-            DesignSurfaceFacet facet = findFacet(facets, cell.center());
-            if (facet == null) {
-                return cell.existingGroundY();
-            }
-            FacetContext context = facets.stream()
-                .filter(item -> item.facet() == facet)
-                .findFirst()
-                .orElse(null);
+            FacetContext context = findFacetContext(facets, cell.center());
             if (context == null || context.evaluator() == null) {
                 return cell.existingGroundY();
             }
@@ -86,7 +79,7 @@ public final class MultiPlaneSurfaceEvaluator {
         List<Vec2d> centers = new ArrayList<>();
         List<Integer> heights = new ArrayList<>();
         for (TerrainSnapshot.Column column : terrain.columns()) {
-            if (!facet.containsCanvasPoint(column.center())) {
+            if (!column.chunkLoaded() || !facet.containsCanvasPoint(column.center())) {
                 continue;
             }
             centers.add(column.center());
@@ -109,19 +102,14 @@ public final class MultiPlaneSurfaceEvaluator {
         return region;
     }
 
-    private static DesignSurfaceFacet findFacet(List<FacetContext> facets, Vec2d point) {
-        DesignSurfaceFacet winner = null;
-        double winnerArea = Double.MAX_VALUE;
+    private static FacetContext findFacetContext(List<FacetContext> facets, Vec2d point) {
+        // facets 已按面积升序排列，首个命中的即最小面积子面
         for (FacetContext context : facets) {
-            if (!context.facet().containsCanvasPoint(point)) {
-                continue;
-            }
-            if (context.area() < winnerArea) {
-                winnerArea = context.area();
-                winner = context.facet();
+            if (context.facet().containsCanvasPoint(point)) {
+                return context;
             }
         }
-        return winner;
+        return null;
     }
 
     private record FacetContext(

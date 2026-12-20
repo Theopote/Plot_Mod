@@ -6,10 +6,11 @@ import com.plot.plugin.earthwork.grading.DesignTerrainGrid;
 import com.plot.plugin.earthwork.grading.SlopeDaylightSolver;
 import com.plot.api.geometry.Vec2d;
 import com.plot.core.geometry.GeometryUtils;
-import com.plot.core.geometry.shapes.Polygon;
+import com.plot.core.geometry.RegionGeometry;
 import com.plot.plugin.earthwork.model.EdgeTreatment;
 import com.plot.plugin.earthwork.model.GradingZone;
 import com.plot.plugin.earthwork.model.ZoneEdgeSettings;
+import net.minecraft.util.math.BlockPos;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -34,12 +35,12 @@ public final class ZoneBoundarySlopeApplicator {
       return;
     }
     EarthworkCanvasScale scale = Objects.requireNonNull(canvasScale, "canvasScale");
-    List<ZoneContext> contexts = buildContexts(zones, zoneEvaluators);
+    List<ZoneContext> contexts = buildContexts(zones, zoneEvaluators, scale);
     if (contexts.isEmpty()) {
       return;
     }
     List<ZonePolygon> zonePolygons = contexts.stream()
-        .map(context -> new ZonePolygon(context.zoneId(), context.priority(), context.polygon()))
+        .map(context -> new ZonePolygon(context.zoneId(), context.priority(), context.geometry(), context.outerBounds()))
         .toList();
 
     for (DesignTerrainCell cell : grid.cells().values()) {
@@ -57,12 +58,13 @@ public final class ZoneBoundarySlopeApplicator {
       List<ZoneContext> contexts,
       List<ZonePolygon> zonePolygons,
       EarthworkCanvasScale scale) {
+    Vec2d center = cell.center();
     for (ZoneContext context : contexts) {
-      if (!context.polygon().contains(cell.center())) {
+      if (!context.outerBounds().contains(center) || !context.containsPoint(center)) {
         continue;
       }
-      BoundaryProximity proximity = nearestBoundary(context.outerPoints(), cell.center());
-      if (worldDistanceBlocks(proximity, cell.center(), scale)
+      BoundaryProximity proximity = nearestBoundary(context.outerPoints(), center);
+      if (worldDistanceBlocks(proximity, center, scale)
           > context.settings().getMaximumReachBlocks()) {
         continue;
       }
@@ -85,16 +87,20 @@ public final class ZoneBoundarySlopeApplicator {
     Integer bestTarget = null;
     String bestZoneId = null;
     int bestPriority = Integer.MIN_VALUE;
+    Vec2d center = cell.center();
 
     for (ZoneContext context : contexts) {
-      if (context.polygon().contains(cell.center())) {
+      if (!context.reachBounds().contains(center)) {
         continue;
       }
-      if (isInsideAnotherZone(cell.center(), context.zoneId(), zonePolygons)) {
+      if (context.containsPoint(center)) {
         continue;
       }
-      BoundaryProximity proximity = nearestBoundary(context.outerPoints(), cell.center());
-      if (worldDistanceBlocks(proximity, cell.center(), scale)
+      if (isInsideAnotherZone(center, context.zoneId(), zonePolygons)) {
+        continue;
+      }
+      BoundaryProximity proximity = nearestBoundary(context.outerPoints(), center);
+      if (worldDistanceBlocks(proximity, center, scale)
           > context.settings().getMaximumReachBlocks()) {
         continue;
       }
@@ -106,7 +112,7 @@ public final class ZoneBoundarySlopeApplicator {
       if (evaluator == null) {
         continue;
       }
-      int toeY = evaluator.evaluateAt(cell);
+      int toeY = evaluateToeElevation(grid, cell, proximity.closestPoint(), context, evaluator, scale);
       int slopeTarget = computeExteriorSlopeTarget(
           grid,
           cell,
@@ -128,6 +134,32 @@ public final class ZoneBoundarySlopeApplicator {
       cell.setTargetY(bestTarget);
       cell.setZoneId(bestZoneId);
     }
+  }
+
+  private static int evaluateToeElevation(
+      DesignTerrainGrid grid,
+      DesignTerrainCell exteriorCell,
+      Vec2d closestBoundaryPoint,
+      ZoneContext context,
+      DesignSurfaceResolver.ZoneTargetEvaluator evaluator,
+      EarthworkCanvasScale scale) {
+    if (closestBoundaryPoint == null) {
+      return evaluator.evaluateAt(exteriorCell);
+    }
+    BlockPos toeBlock = EarthworkGeometryUtils.canvasToBlockXZ(
+        closestBoundaryPoint, scale.resolveCoordinates(null));
+    DesignTerrainCell existingBoundaryCell = grid != null
+        ? grid.get(toeBlock.getX(), toeBlock.getZ())
+        : null;
+    if (existingBoundaryCell != null && context.containsPoint(existingBoundaryCell.center())) {
+      return evaluator.evaluateAt(existingBoundaryCell);
+    }
+    int groundY = existingBoundaryCell != null
+        ? existingBoundaryCell.existingGroundY()
+        : exteriorCell.existingGroundY();
+    DesignTerrainCell boundaryProbe = new DesignTerrainCell(
+        toeBlock.getX(), toeBlock.getZ(), closestBoundaryPoint, groundY, true);
+    return evaluator.evaluateAt(boundaryProbe);
   }
 
   static int computeExteriorSlopeTarget(
@@ -209,9 +241,8 @@ public final class ZoneBoundarySlopeApplicator {
       EarthworkCanvasScale scale) {
     double canvasOffset = scale.blocksToCanvas(offsetBlocks, origin, unitDir);
     Vec2d point = origin.add(unitDir.multiply(canvasOffset));
-    int worldX = (int) Math.floor(point.x);
-    int worldZ = (int) Math.floor(point.y);
-    DesignTerrainCell sample = grid.get(worldX, worldZ);
+    BlockPos block = EarthworkGeometryUtils.canvasToBlockXZ(point, scale.resolveCoordinates(null));
+    DesignTerrainCell sample = grid.get(block.getX(), block.getZ());
     return sample != null ? sample.existingGroundY() : fallback;
   }
 
@@ -234,7 +265,8 @@ public final class ZoneBoundarySlopeApplicator {
       if (zone.zoneId().equals(ownerZoneId)) {
         continue;
       }
-      if (zone.polygon().contains(point)) {
+      if (zone.outerBounds().contains(point)
+          && EarthworkGeometryUtils.containsCanvasPoint(zone.geometry(), point)) {
         return true;
       }
     }
@@ -243,7 +275,8 @@ public final class ZoneBoundarySlopeApplicator {
 
   private static List<ZoneContext> buildContexts(
       List<GradingZone> zones,
-      Map<String, DesignSurfaceResolver.ZoneTargetEvaluator> zoneEvaluators) {
+      Map<String, DesignSurfaceResolver.ZoneTargetEvaluator> zoneEvaluators,
+      EarthworkCanvasScale scale) {
     List<ZoneContext> contexts = new ArrayList<>();
     for (GradingZone zone : zones) {
       if (zone == null || !zone.isEnabled() || !zone.isSupportedInComposer()) {
@@ -263,11 +296,16 @@ public final class ZoneBoundarySlopeApplicator {
       if (evaluator == null) {
         continue;
       }
+      Bounds2d outerBounds = Bounds2d.fromPoints(outerPoints);
+      double padCanvas = scale.uniformBlocksToCanvas(settings.getMaximumReachBlocks() + 1.0, outerPoints);
+      Bounds2d reachBounds = outerBounds.expanded(padCanvas);
       contexts.add(new ZoneContext(
           zone.getId(),
           zone.getPriority(),
           outerPoints,
-          EarthworkGeometryUtils.toPolygon(outerPoints),
+          zone.getGeometry(),
+          outerBounds,
+          reachBounds,
           settings,
           evaluator));
     }
@@ -351,15 +389,49 @@ public final class ZoneBoundarySlopeApplicator {
   record BoundaryProximity(double distance, int edgeIndex, Vec2d closestPoint) {
   }
 
-  private record ZonePolygon(String zoneId, int priority, Polygon polygon) {
+  private record Bounds2d(double minX, double minY, double maxX, double maxY) {
+    static Bounds2d fromPoints(List<Vec2d> points) {
+      double minX = Double.POSITIVE_INFINITY;
+      double minY = Double.POSITIVE_INFINITY;
+      double maxX = Double.NEGATIVE_INFINITY;
+      double maxY = Double.NEGATIVE_INFINITY;
+      for (Vec2d point : points) {
+        if (point == null) {
+          continue;
+        }
+        minX = Math.min(minX, point.x);
+        minY = Math.min(minY, point.y);
+        maxX = Math.max(maxX, point.x);
+        maxY = Math.max(maxY, point.y);
+      }
+      return new Bounds2d(minX, minY, maxX, maxY);
+    }
+
+    Bounds2d expanded(double pad) {
+      return new Bounds2d(minX - pad, minY - pad, maxX + pad, maxY + pad);
+    }
+
+    boolean contains(Vec2d point) {
+      return point != null
+          && point.x >= minX && point.x <= maxX
+          && point.y >= minY && point.y <= maxY;
+    }
+  }
+
+  private record ZonePolygon(String zoneId, int priority, RegionGeometry geometry, Bounds2d outerBounds) {
   }
 
   private record ZoneContext(
       String zoneId,
       int priority,
       List<Vec2d> outerPoints,
-      Polygon polygon,
+      RegionGeometry geometry,
+      Bounds2d outerBounds,
+      Bounds2d reachBounds,
       ZoneEdgeSettings settings,
       DesignSurfaceResolver.ZoneTargetEvaluator evaluator) {
+    boolean containsPoint(Vec2d point) {
+      return EarthworkGeometryUtils.containsCanvasPoint(geometry, point);
+    }
   }
 }

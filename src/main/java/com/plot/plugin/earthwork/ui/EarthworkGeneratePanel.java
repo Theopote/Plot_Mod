@@ -154,7 +154,7 @@ public final class EarthworkGeneratePanel {
         if (ImGui.beginPopupModal("##earthwork_build_confirm", ImGuiWindowFlags.AlwaysAutoResize)) {
             EarthworkGenerationResult preview = ctx.previewManager().getLastGenerationResult();
             long blockCount = EarthworkUiPresentation.plannedChanges(preview);
-            ImGui.text(String.format(PlotI18n.tr("plugin.earthwork.build_confirm"), blockCount));
+            ImGui.text(PlotI18n.tr("plugin.earthwork.build_confirm", blockCount));
             if (preview != null) {
                 renderChangeCounts(preview);
             }

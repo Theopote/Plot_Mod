@@ -1,6 +1,7 @@
 package com.plot.plugin.earthwork.grading;
 import com.plot.plugin.earthwork.geometry.EarthworkGeometryUtils;
 import com.plot.api.geometry.Vec2d;
+import com.plot.core.geometry.RegionGeometry;
 import com.plot.core.geometry.shapes.Polygon;
 import com.plot.plugin.earthwork.model.CompositionPolicy;
 import com.plot.plugin.earthwork.model.EarthworkSite;
@@ -35,7 +36,11 @@ public final class ZoneOverlapAnalyzer {
         }
 
         public String winnerZoneName() {
-            String winnerId = winnerZoneId();
+            return winnerZoneName(CompositionPolicy.DEFAULT);
+        }
+
+        public String winnerZoneName(CompositionPolicy policy) {
+            String winnerId = resolveWinner(policy);
             return winnerId.equals(zoneIdA) ? zoneNameA : zoneNameB;
         }
 
@@ -91,7 +96,8 @@ public final class ZoneOverlapAnalyzer {
                 zone.getName(),
                 zone.getPriority(),
                 Math.abs(zone.computeArea()),
-                EarthworkGeometryUtils.toPolygon(points)));
+                EarthworkGeometryUtils.toPolygon(points),
+                zone.getGeometry()));
         }
 
         List<ZoneOverlap> overlaps = new ArrayList<>();
@@ -135,17 +141,17 @@ public final class ZoneOverlapAnalyzer {
         if (!boundsOverlap(left.polygon(), right.polygon())) {
             return 0;
         }
-        int overlap = countCellsInside(left.cells(), right.polygon());
+        int overlap = countCellsInside(left.cells(), right);
         if (overlap > 0) {
             return overlap;
         }
-        return countCellsInside(right.cells(), left.polygon());
+        return countCellsInside(right.cells(), left);
     }
 
-    private static int countCellsInside(List<Vec2d> cells, Polygon polygon) {
+    private static int countCellsInside(List<Vec2d> cells, ZoneCandidate other) {
         int count = 0;
         for (Vec2d cell : cells) {
-            if (cell != null && polygon.contains(cell)) {
+            if (cell != null && other.contains(cell)) {
                 count++;
             }
         }
@@ -162,14 +168,22 @@ public final class ZoneOverlapAnalyzer {
         private final int priority;
         private final double area;
         private final Polygon polygon;
+        private final RegionGeometry geometry;
         private List<Vec2d> cells;
 
-        private ZoneCandidate(String id, String name, int priority, double area, Polygon polygon) {
+        private ZoneCandidate(
+                String id,
+                String name,
+                int priority,
+                double area,
+                Polygon polygon,
+                RegionGeometry geometry) {
             this.id = id;
             this.name = name;
             this.priority = priority;
             this.area = area;
             this.polygon = polygon;
+            this.geometry = geometry;
         }
 
         private String id() {
@@ -192,9 +206,24 @@ public final class ZoneOverlapAnalyzer {
             return polygon;
         }
 
+        private boolean contains(Vec2d point) {
+            return EarthworkGeometryUtils.containsCanvasPoint(geometry, point);
+        }
+
         private List<Vec2d> cells() {
             if (cells == null) {
-                cells = EarthworkGeometryUtils.collectFootprintCellCenters(polygon.getPoints());
+                List<Vec2d> raw = EarthworkGeometryUtils.collectFootprintCellCenters(polygon.getPoints());
+                if (geometry == null || !geometry.hasHoles()) {
+                    cells = raw;
+                } else {
+                    List<Vec2d> filtered = new ArrayList<>(raw.size());
+                    for (Vec2d point : raw) {
+                        if (contains(point)) {
+                            filtered.add(point);
+                        }
+                    }
+                    cells = filtered;
+                }
             }
             return cells;
         }

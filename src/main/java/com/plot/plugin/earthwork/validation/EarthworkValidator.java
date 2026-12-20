@@ -76,7 +76,7 @@ public final class EarthworkValidator {
 
         validateRegion(previewRegion, coordinateTransformer, items);
         EarthworkSite site = project.getActiveSite();
-        validateSite(site, previewRegion, buildingLookup, roadLookup, items);
+        validateSite(site, previewRegion, buildingLookup, roadLookup, coordinateTransformer, items);
         return new EarthworkValidationReport(items);
     }
 
@@ -162,6 +162,7 @@ public final class EarthworkValidator {
             GradingRegion previewRegion,
             BuildingFootprintLookup buildingLookup,
             RoadSurfaceLookup roadLookup,
+            ICoordinateService coordinateTransformer,
             List<EarthworkValidationReport.Item> items) {
         site.refreshSiteBoundaryIfNeeded();
         if (site.getSiteBoundary().size() < 3 && site.getZoneCount() == 0) {
@@ -169,12 +170,14 @@ public final class EarthworkValidator {
         }
 
         int enabledZones = 0;
+        String previewRegionId = previewRegion != null ? previewRegion.getId() : null;
         for (GradingZone zone : site.getGradingZones().values()) {
             if (zone == null || !zone.isEnabled()) {
                 continue;
             }
             enabledZones++;
-            validateZone(zone, buildingLookup, roadLookup, items);
+            boolean alreadyValidatedRegion = previewRegionId != null && previewRegionId.equals(zone.getId());
+            validateZone(zone, buildingLookup, roadLookup, coordinateTransformer, alreadyValidatedRegion, items);
         }
         if (enabledZones == 0) {
             items.add(EarthworkValidationReport.Item.error("plugin.earthwork.validation.no_enabled_zones"));
@@ -244,13 +247,32 @@ public final class EarthworkValidator {
             GradingZone zone,
             BuildingFootprintLookup buildingLookup,
             RoadSurfaceLookup roadLookup,
+            ICoordinateService coordinateTransformer,
+            boolean alreadyValidatedRegion,
             List<EarthworkValidationReport.Item> items) {
         GradingRegion region = zone.getRegion();
         if (region.getOuterPoints().size() < 3) {
-            items.add(EarthworkValidationReport.Item.error(
-                "plugin.earthwork.validation.zone_outline_insufficient",
-                zone.getName()));
+            if (!alreadyValidatedRegion) {
+                items.add(EarthworkValidationReport.Item.error(
+                    "plugin.earthwork.validation.zone_outline_insufficient",
+                    zone.getName()));
+            }
             return;
+        }
+
+        if (!alreadyValidatedRegion) {
+            if (isBlank(region.getFillMaterial())) {
+                items.add(EarthworkValidationReport.Item.error(
+                    "plugin.earthwork.validation.fill_material_missing",
+                    zone.getName()));
+            }
+            if (!region.isAutoBalance() && region.getManualTargetElevation() == null) {
+                items.add(EarthworkValidationReport.Item.error(
+                    "plugin.earthwork.validation.manual_elevation_missing",
+                    zone.getName()));
+            }
+            validateSurfaceMode(region, coordinateTransformer, items);
+            validateHoles(region, items);
         }
 
         GradingZoneType type = zone.getType();
@@ -282,8 +304,6 @@ public final class EarthworkValidator {
         if (type == GradingZoneType.ROAD_CORRIDOR) {
             validateRoadCorridorReference(zone, roadLookup, items);
         }
-
-        validateHoles(region, items);
     }
 
     private static void validateRoadCorridorReference(

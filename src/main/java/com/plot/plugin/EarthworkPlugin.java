@@ -142,7 +142,12 @@ public class EarthworkPlugin extends Plugin implements IBuildingPadElevationServ
         ctx().events().subscribe(this, ProjectLoadedEvent.class, projectLoadedListener);
         ctx().events().subscribe(this, ProjectSavedEvent.class, projectSavedListener);
         pickEscapeListener = new EarthworkPickEscapeShortcutListener(
-            pickSession, threePointPickSession, holePickSession);
+            pickSession, threePointPickSession, holePickSession,
+            msg -> {
+                if (uiContext != null) {
+                    uiContext.setProjectStatus(msg);
+                }
+            });
         ctx().shortcuts().addListener(pickEscapeListener);
         CanvasOverlayRegistry.register(edgeTreatmentOverlay);
         loadProjectForCurrentProject();
@@ -191,7 +196,9 @@ public class EarthworkPlugin extends Plugin implements IBuildingPadElevationServ
     public void render() {
         if (uiManager != null) {
             long started = System.nanoTime();
-            uiManager.render();
+            synchronized (projectLock) {
+                uiManager.render();
+            }
             long elapsedMs = (System.nanoTime() - started) / 1_000_000L;
             if (elapsedMs >= 20L) {
                 LOGGER.warn("土方 UI 渲染耗时 {} ms", elapsedMs);
@@ -286,10 +293,12 @@ public class EarthworkPlugin extends Plugin implements IBuildingPadElevationServ
         if (filePath == null || filePath.isBlank() || uiContext == null) {
             return;
         }
-        String targetFile = ProjectPathResolver.sidecarFileName(filePath);
-        Path file = getProjectsDir().resolve(targetFile);
-        if (loadProjectFile(file)) {
-            currentProjectFile = targetFile;
+        synchronized (projectLock) {
+            String targetFile = ProjectPathResolver.sidecarFileName(filePath);
+            Path file = getProjectsDir().resolve(targetFile);
+            if (loadProjectFile(file)) {
+                currentProjectFile = targetFile;
+            }
         }
     }
 
@@ -297,14 +306,18 @@ public class EarthworkPlugin extends Plugin implements IBuildingPadElevationServ
         if (filePath == null || filePath.isBlank() || uiContext == null) {
             return;
         }
-        currentProjectFile = ProjectPathResolver.sidecarFileName(filePath);
-        if (saveProjectFile(getProjectsDir().resolve(currentProjectFile))) {
-            uiContext.setProjectStatus("");
+        synchronized (projectLock) {
+            currentProjectFile = ProjectPathResolver.sidecarFileName(filePath);
+            if (saveProjectFile(getProjectsDir().resolve(currentProjectFile))) {
+                uiContext.setProjectStatus("");
+            }
         }
     }
 
     private void persistProject() {
-        saveProjectFile(getProjectsDir().resolve(currentProjectFile));
+        synchronized (projectLock) {
+            saveProjectFile(getProjectsDir().resolve(currentProjectFile));
+        }
     }
 
     private boolean loadProjectFile(Path file) {

@@ -157,11 +157,12 @@ public final class EarthworkEditPanel {
         }
         DesignSurface surface = zone.getDesignSurface();
         int[] offset = {surface.getVerticalOffset()};
-        if (ImGui.sliderInt(PlotI18n.tr("plugin.earthwork.vertical_offset"), offset, -64, 128,
-            PlotI18n.tr("plugin.earthwork.vertical_offset_value", offset[0]))) {
-            if (ImGui.isItemActivated()) {
-                ctx.projectHistory().push(ctx.project());
-            }
+        boolean offsetChanged = ImGui.sliderInt(PlotI18n.tr("plugin.earthwork.vertical_offset"), offset, -64, 128,
+            PlotI18n.tr("plugin.earthwork.vertical_offset_value", offset[0]));
+        if (ImGui.isItemActivated()) {
+            ctx.projectHistory().push(ctx.project());
+        }
+        if (offsetChanged) {
             surface.setVerticalOffset(offset[0]);
             zone.syncDesignSurfaceToRegion();
             ctx.invalidatePreview();
@@ -190,10 +191,11 @@ public final class EarthworkEditPanel {
             return;
         }
         int[] priority = {zone.getPriority()};
-        if (ImGui.sliderInt(PlotI18n.tr("plugin.earthwork.zone_priority"), priority, 0, 200, "%d")) {
-            if (ImGui.isItemActivated()) {
-                ctx.projectHistory().push(ctx.project());
-            }
+        boolean priorityChanged = ImGui.sliderInt(PlotI18n.tr("plugin.earthwork.zone_priority"), priority, 0, 200, "%d");
+        if (ImGui.isItemActivated()) {
+            ctx.projectHistory().push(ctx.project());
+        }
+        if (priorityChanged) {
             zone.setPriority(priority[0]);
             ctx.invalidatePreview();
         }
@@ -218,10 +220,11 @@ public final class EarthworkEditPanel {
             return;
         }
         int[] max = {Math.max(1, zone.getMaxAutoAdjustment())};
-        if (ImGui.sliderInt(PlotI18n.tr("plugin.earthwork.max_auto_adjust"), max, 1, 16, "±%d")) {
-            if (ImGui.isItemActivated()) {
-                ctx.projectHistory().push(ctx.project());
-            }
+        boolean maxChanged = ImGui.sliderInt(PlotI18n.tr("plugin.earthwork.max_auto_adjust"), max, 1, 16, "±%d");
+        if (ImGui.isItemActivated()) {
+            ctx.projectHistory().push(ctx.project());
+        }
+        if (maxChanged) {
             zone.setAutoAdjustElevation(true, max[0]);
             ctx.invalidatePreview();
         }
@@ -296,22 +299,26 @@ public final class EarthworkEditPanel {
         }
 
         int[] cutPitch = {settings.getCutSlopePitchRatio()};
-        if (ImGui.sliderInt(PlotI18n.tr("plugin.earthwork.edge_cut_slope_pitch"), cutPitch, 1, 16)) {
-            if (ImGui.isItemActivated()) {
-                ctx.projectHistory().push(ctx.project());
-            }
+        boolean cutPitchChanged = ImGui.sliderInt(PlotI18n.tr("plugin.earthwork.edge_cut_slope_pitch"), cutPitch, 1, 16);
+        if (ImGui.isItemActivated()) {
+            ctx.projectHistory().push(ctx.project());
+        }
+        if (cutPitchChanged) {
             settings.setCutSlopePitchRatio(cutPitch[0]);
             ctx.invalidatePreview();
         }
 
         int[] fillNumerator = {settings.getFillSlopePitchNumerator()};
         int[] fillDenominator = {settings.getFillSlopePitchDenominator()};
-        boolean fillChanged = ImGui.sliderInt(PlotI18n.tr("plugin.earthwork.edge_fill_slope_run"), fillNumerator, 1, 16);
-        fillChanged |= ImGui.sliderInt(PlotI18n.tr("plugin.earthwork.edge_fill_slope_rise"), fillDenominator, 1, 16);
-        if (fillChanged) {
-            if (ImGui.isItemActivated()) {
-                ctx.projectHistory().push(ctx.project());
-            }
+        boolean fillNumChanged = ImGui.sliderInt(PlotI18n.tr("plugin.earthwork.edge_fill_slope_run"), fillNumerator, 1, 16);
+        if (ImGui.isItemActivated()) {
+            ctx.projectHistory().push(ctx.project());
+        }
+        boolean fillDenChanged = ImGui.sliderInt(PlotI18n.tr("plugin.earthwork.edge_fill_slope_rise"), fillDenominator, 1, 16);
+        if (ImGui.isItemActivated()) {
+            ctx.projectHistory().push(ctx.project());
+        }
+        if (fillNumChanged || fillDenChanged) {
             settings.setFillSlopePitchNumerator(fillNumerator[0]);
             settings.setFillSlopePitchDenominator(fillDenominator[0]);
             ctx.invalidatePreview();
@@ -322,19 +329,21 @@ public final class EarthworkEditPanel {
             fillDenominator[0]));
 
         int[] maxReach = {settings.getMaximumReachBlocks()};
-        if (ImGui.sliderInt(PlotI18n.tr("plugin.earthwork.edge_max_reach"), maxReach, 0, 32)) {
-            if (ImGui.isItemActivated()) {
-                ctx.projectHistory().push(ctx.project());
-            }
+        boolean maxReachChanged = ImGui.sliderInt(PlotI18n.tr("plugin.earthwork.edge_max_reach"), maxReach, 0, 32);
+        if (ImGui.isItemActivated()) {
+            ctx.projectHistory().push(ctx.project());
+        }
+        if (maxReachChanged) {
             settings.setMaximumReachBlocks(maxReach[0]);
             ctx.invalidatePreview();
         }
 
         int[] benchWidth = {settings.getBenchWidthBlocks()};
-        if (ImGui.sliderInt(PlotI18n.tr("plugin.earthwork.edge_bench_width"), benchWidth, 0, 16)) {
-            if (ImGui.isItemActivated()) {
-                ctx.projectHistory().push(ctx.project());
-            }
+        boolean benchWidthChanged = ImGui.sliderInt(PlotI18n.tr("plugin.earthwork.edge_bench_width"), benchWidth, 0, 16);
+        if (ImGui.isItemActivated()) {
+            ctx.projectHistory().push(ctx.project());
+        }
+        if (benchWidthChanged) {
             settings.setBenchWidthBlocks(benchWidth[0]);
             ctx.invalidatePreview();
         }
@@ -542,10 +551,11 @@ public final class EarthworkEditPanel {
             if (multiZone) {
                 ImGui.spacing();
                 int[] blendWidth = {policy.getBlendWidthBlocks()};
-                if (ImGui.sliderInt(PlotI18n.tr("plugin.earthwork.blend_width_blocks"), blendWidth, 0, 16, "%d")) {
-                    if (ImGui.isItemActivated()) {
-                        ctx.projectHistory().push(ctx.project());
-                    }
+                boolean blendWidthChanged = ImGui.sliderInt(PlotI18n.tr("plugin.earthwork.blend_width_blocks"), blendWidth, 0, 16, "%d");
+                if (ImGui.isItemActivated()) {
+                    ctx.projectHistory().push(ctx.project());
+                }
+                if (blendWidthChanged) {
                     policy.setBlendWidthBlocks(blendWidth[0]);
                     ctx.invalidatePreview();
                 }
@@ -655,18 +665,20 @@ public final class EarthworkEditPanel {
                 continue;
             }
             int[] topElevation = {edge.getTopElevation()};
-            if (ImGui.sliderInt(PlotI18n.tr("plugin.earthwork.retaining_top_elevation"), topElevation, -64, 320, "Y=%d")) {
-                if (ImGui.isItemActivated()) {
-                    ctx.projectHistory().push(ctx.project());
-                }
+            boolean topChanged = ImGui.sliderInt(PlotI18n.tr("plugin.earthwork.retaining_top_elevation"), topElevation, -64, 320, "Y=%d");
+            if (ImGui.isItemActivated()) {
+                ctx.projectHistory().push(ctx.project());
+            }
+            if (topChanged) {
                 edge.setTopElevation(topElevation[0]);
                 ctx.invalidatePreview();
             }
             int[] bottomElevation = {edge.getBottomElevation()};
-            if (ImGui.sliderInt(PlotI18n.tr("plugin.earthwork.retaining_bottom_elevation"), bottomElevation, -64, 320, "Y=%d")) {
-                if (ImGui.isItemActivated()) {
-                    ctx.projectHistory().push(ctx.project());
-                }
+            boolean bottomChanged = ImGui.sliderInt(PlotI18n.tr("plugin.earthwork.retaining_bottom_elevation"), bottomElevation, -64, 320, "Y=%d");
+            if (ImGui.isItemActivated()) {
+                ctx.projectHistory().push(ctx.project());
+            }
+            if (bottomChanged) {
                 edge.setBottomElevation(bottomElevation[0]);
                 ctx.invalidatePreview();
             }
@@ -1050,10 +1062,11 @@ public final class EarthworkEditPanel {
                 zone.getDesignSurface().getBakedElevationGrid().sampleCount()));
         }
         int[] corridorMargin = {zone.getDesignSurface().getWorkingMarginBlocks()};
-        if (ImGui.sliderInt(PlotI18n.tr("plugin.earthwork.corridor_margin_blocks"), corridorMargin, 0, 8, "%d")) {
-            if (ImGui.isItemActivated()) {
-                ctx.projectHistory().push(ctx.project());
-            }
+        boolean corridorMarginChanged = ImGui.sliderInt(PlotI18n.tr("plugin.earthwork.corridor_margin_blocks"), corridorMargin, 0, 8, "%d");
+        if (ImGui.isItemActivated()) {
+            ctx.projectHistory().push(ctx.project());
+        }
+        if (corridorMarginChanged) {
             zone.getDesignSurface().setWorkingMarginBlocks(corridorMargin[0]);
             ctx.invalidatePreview();
         }
@@ -1251,10 +1264,11 @@ public final class EarthworkEditPanel {
             Integer manual = zone.getDesignSurface().getElevation();
             int initial = manual != null ? manual : 64;
             int[] elevation = {initial};
-            if (ImGui.sliderInt(PlotI18n.tr("plugin.earthwork.pad_elevation"), elevation, -64, 320, "Y=%d")) {
-                if (ImGui.isItemActivated()) {
-                    ctx.projectHistory().push(ctx.project());
-                }
+            boolean padElevChanged = ImGui.sliderInt(PlotI18n.tr("plugin.earthwork.pad_elevation"), elevation, -64, 320, "Y=%d");
+            if (ImGui.isItemActivated()) {
+                ctx.projectHistory().push(ctx.project());
+            }
+            if (padElevChanged) {
                 zone.getDesignSurface().setElevation(elevation[0]);
                 ctx.invalidatePreview();
             }
@@ -1272,7 +1286,7 @@ public final class EarthworkEditPanel {
             == DesignSurfaceElevationSource.BUILDING_BASE_ELEVATION;
 
         if (useBuildingElevation) {
-            Integer manual = footprint.getManualBaseElevation();
+            Integer manual = footprint != null ? footprint.getManualBaseElevation() : null;
             if (manual != null) {
                 ImGui.textColored(PluginUiColors.HINT_GRAY, PlotI18n.tr(
                     "plugin.earthwork.pad_follows_building_manual", manual));
@@ -1349,10 +1363,11 @@ public final class EarthworkEditPanel {
         if (useBuildingRef.get()) {
             DesignSurface surface = zone.getDesignSurface();
             int[] digDown = {surface.getDigDownBlocks()};
-            if (ImGui.sliderInt(PlotI18n.tr("plugin.earthwork.dig_down_blocks"), digDown, 0, 192, "%d")) {
-                if (ImGui.isItemActivated()) {
-                    ctx.projectHistory().push(ctx.project());
-                }
+            boolean digDownChanged = ImGui.sliderInt(PlotI18n.tr("plugin.earthwork.dig_down_blocks"), digDown, 0, 192, "%d");
+            if (ImGui.isItemActivated()) {
+                ctx.projectHistory().push(ctx.project());
+            }
+            if (digDownChanged) {
                 surface.setDigDownBlocks(digDown[0]);
                 ctx.invalidatePreview();
             }
@@ -1360,10 +1375,11 @@ public final class EarthworkEditPanel {
         } else {
             Integer bottom = zone.getDesignSurface().getBottomElevation();
             int[] bottomElevation = {bottom != null ? bottom : 60};
-            if (ImGui.sliderInt(PlotI18n.tr("plugin.earthwork.pit_bottom_elevation"), bottomElevation, -64, 320, "Y=%d")) {
-                if (ImGui.isItemActivated()) {
-                    ctx.projectHistory().push(ctx.project());
-                }
+            boolean pitBottomChanged = ImGui.sliderInt(PlotI18n.tr("plugin.earthwork.pit_bottom_elevation"), bottomElevation, -64, 320, "Y=%d");
+            if (ImGui.isItemActivated()) {
+                ctx.projectHistory().push(ctx.project());
+            }
+            if (pitBottomChanged) {
                 zone.getDesignSurface().setBottomElevation(bottomElevation[0]);
                 ctx.invalidatePreview();
             }
@@ -1371,20 +1387,22 @@ public final class EarthworkEditPanel {
 
         if (ctx.config().getWorkMode().showsEngineeringMetrics()) {
             int[] workingMargin = {zone.getDesignSurface().getWorkingMarginBlocks()};
-            if (ImGui.sliderInt(PlotI18n.tr("plugin.earthwork.pit_expansion"), workingMargin, 0, 8)) {
-                if (ImGui.isItemActivated()) {
-                    ctx.projectHistory().push(ctx.project());
-                }
+            boolean workingMarginChanged = ImGui.sliderInt(PlotI18n.tr("plugin.earthwork.pit_expansion"), workingMargin, 0, 8);
+            if (ImGui.isItemActivated()) {
+                ctx.projectHistory().push(ctx.project());
+            }
+            if (workingMarginChanged) {
                 zone.getDesignSurface().setWorkingMarginBlocks(workingMargin[0]);
                 ctx.invalidatePreview();
             }
         }
 
         int[] slopePitch = {zone.getDesignSurface().getSlopePitchRatio()};
-        if (ImGui.sliderInt(PlotI18n.tr("plugin.earthwork.pit_slope_pitch"), slopePitch, 1, 16, "%d:1")) {
-            if (ImGui.isItemActivated()) {
-                ctx.projectHistory().push(ctx.project());
-            }
+        boolean pitPitchChanged = ImGui.sliderInt(PlotI18n.tr("plugin.earthwork.pit_slope_pitch"), slopePitch, 1, 16, "%d:1");
+        if (ImGui.isItemActivated()) {
+            ctx.projectHistory().push(ctx.project());
+        }
+        if (pitPitchChanged) {
             zone.getDesignSurface().setSlopePitchRatio(slopePitch[0]);
             ctx.invalidatePreview();
         }
@@ -1612,9 +1630,14 @@ public final class EarthworkEditPanel {
                 PlotI18n.tr("status.plot.earthwork.three_point_pick_world_unavailable"));
             case CANCELLED -> ctx.setProjectStatus(
                 PlotI18n.tr("status.plot.earthwork.three_point_pick_cancelled"));
-            default -> ctx.setProjectStatus(PlotI18n.tr(
-                "status.plot.earthwork.three_point_pick_active",
-                outcome.getControlPointIndex() + 1));
+            default -> {
+                int activeIndex = ctx.threePointPickSession().getControlPointIndex();
+                if (activeIndex >= 0) {
+                    ctx.setProjectStatus(PlotI18n.tr(
+                        "status.plot.earthwork.three_point_pick_active",
+                        activeIndex + 1));
+                }
+            }
         }
     }
 }

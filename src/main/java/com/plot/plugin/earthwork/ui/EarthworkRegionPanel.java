@@ -410,7 +410,7 @@ public final class EarthworkRegionPanel {
                 "plugin.earthwork.zone_overlap_item",
                 overlap.zoneNameA(),
                 overlap.zoneNameB(),
-                overlap.winnerZoneName(),
+                overlap.winnerZoneName(site.getCompositionPolicy()),
                 overlap.overlapCells()));
         }
         ImGui.textColored(

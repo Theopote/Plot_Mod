@@ -110,10 +110,13 @@ public final class RetainingWallGenerator {
                 long columnKey = columnKey(column.getX(), column.getZ());
                 int bottom = fallbackBottom;
                 int top = fallbackTop;
-                if (grid != null) {
+                if (grid != null && shouldDeriveElevationFromGrid(edge)) {
                     DesignTerrainCell cell = ZoneBoundaryRetainingEdgeAdapter.findBoundaryCell(
                         grid, coordinates.canvasToMinecraftWorld(canvasPoint));
                     if (cell == null || !cell.participatesInEarthwork()) {
+                        continue;
+                    }
+                    if (cell.existingGroundY() == cell.targetY()) {
                         continue;
                     }
                     bottom = Math.min(cell.existingGroundY(), cell.targetY());
@@ -163,7 +166,11 @@ public final class RetainingWallGenerator {
             PlacementMeta meta) {
         String previous = "minecraft:air";
         if (world != null) {
-            previous = Registries.BLOCK.getId(world.getBlockState(pos).getBlock()).toString();
+            try {
+                previous = Registries.BLOCK.getId(world.getBlockState(pos).getBlock()).toString();
+            } catch (Exception ignored) {
+                previous = "minecraft:air";
+            }
         }
         EarthworkPlacementMerge.recordOrReplace(
             result, pos, previous, blockId, EarthworkGenerationResult.ChangeType.STRUCTURE, meta);
@@ -191,6 +198,14 @@ public final class RetainingWallGenerator {
         }
         String trimmed = material.trim().toLowerCase(Locale.ROOT);
         return trimmed.contains(":") ? trimmed : "minecraft:" + trimmed;
+    }
+
+    private static boolean shouldDeriveElevationFromGrid(RetainingEdge edge) {
+        if (edge == null) {
+            return false;
+        }
+        String id = edge.getId();
+        return id != null && id.startsWith(ZoneBoundaryRetainingEdgeAdapter.VIRTUAL_ID_PREFIX);
     }
 
     private static long columnKey(int worldX, int worldZ) {
