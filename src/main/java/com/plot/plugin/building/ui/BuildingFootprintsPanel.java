@@ -187,6 +187,7 @@ public final class BuildingFootprintsPanel {
             id -> ctx.selection().select(id, ImGui.getIO().getKeyCtrl()));
 
         ImGui.spacing();
+        renderSortSelector();
         List<BuildingFootprint> buildings = BuildingListHelper.sorted(
             ctx.project(),
             ctx.buildingSortMode(),
@@ -194,6 +195,20 @@ public final class BuildingFootprintsPanel {
             ctx.blockCountCache());
         for (int i = 0; i < buildings.size(); i++) {
             renderAdoptedBuildingRow(buildings.get(i), i, projection);
+        }
+    }
+
+    private void renderSortSelector() {
+        BuildingListHelper.SortMode[] modes = BuildingListHelper.SortMode.values();
+        BuildingListHelper.SortMode current = ctx.buildingSortMode();
+        ImGui.setNextItemWidth(ImGui.getContentRegionAvailX());
+        if (ImGui.beginCombo("##building_sort_mode", current.label())) {
+            for (BuildingListHelper.SortMode mode : modes) {
+                if (ImGui.selectable(mode.label(), mode == current)) {
+                    ctx.setBuildingSortMode(mode);
+                }
+            }
+            ImGui.endCombo();
         }
     }
 
@@ -238,11 +253,6 @@ public final class BuildingFootprintsPanel {
                 "plugin.building.footprints.overview_item",
                 building.getFloors(),
                 ctx.blockCountCache().blockCount(building, projection)));
-            if (ImGui.button(PlotI18n.tr("plugin.building.delete") + "##delete", 0, 0)) {
-                ctx.pendingDeleteBuildingIds().clear();
-                ctx.pendingDeleteBuildingIds().add(building.getId());
-                ctx.setDeleteConfirmPending(true);
-            }
         }
         ImGui.endGroup();
         ImGui.popID();

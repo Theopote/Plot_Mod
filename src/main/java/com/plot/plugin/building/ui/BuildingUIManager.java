@@ -10,6 +10,7 @@ public final class BuildingUIManager {
     private final BuildingUiContext ctx;
     private final BuildingToolbarPanel toolbarPanel;
     private final BuildingFootprintsPanel footprintsPanel;
+    private final BuildingPresetBrowserPanel presetBrowserPanel;
     private final BuildingEditPanel editPanel;
     private final BuildingGeneratePanel generatePanel;
     private boolean footprintsTabOpenLastFrame;
@@ -18,7 +19,8 @@ public final class BuildingUIManager {
         this.ctx = ctx;
         this.toolbarPanel = new BuildingToolbarPanel(ctx);
         this.footprintsPanel = new BuildingFootprintsPanel(ctx);
-        this.editPanel = new BuildingEditPanel(ctx);
+        this.presetBrowserPanel = new BuildingPresetBrowserPanel(ctx);
+        this.editPanel = new BuildingEditPanel(ctx, presetBrowserPanel);
         this.generatePanel = new BuildingGeneratePanel(ctx);
     }
 
@@ -67,6 +69,7 @@ public final class BuildingUIManager {
     }
 
     public void renderDeferredModals() {
+        presetBrowserPanel.render();
         footprintsPanel.renderDeleteConfirmPopup();
         generatePanel.renderBuildConfirmPopup();
     }

@@ -3,6 +3,9 @@ package com.plot.plugin.building.ui;
 import com.plot.plugin.building.BuildingListHelper;
 import com.plot.plugin.building.generation.BuildingCanvasScale;
 import com.plot.plugin.building.model.BuildingFootprint;
+import com.plot.plugin.building.model.BuildingFootprint.RoofType;
+import com.plot.plugin.building.preset.BuildingPreset;
+import com.plot.plugin.building.preset.BuildingPresetCatalog;
 import com.plot.plugin.building.site.BuildingSiteElevationResolver;
 import com.plot.plugin.ui.PluginUiColors;
 import com.plot.ui.component.UIUtils;
@@ -17,12 +20,15 @@ import java.util.List;
 /** 建筑编辑 Tab：单体/批量参数与预设。 */
 public final class BuildingEditPanel {
     private final BuildingUiContext ctx;
+    private final BuildingPresetBrowserPanel presetBrowserPanel;
+    private final BuildingOrbitPreviewRenderer editOrbitPreview = new BuildingOrbitPreviewRenderer();
     private int canvasScaleFrame = -1;
     private String canvasScaleBuildingId = "";
     private BuildingCanvasScale cachedCanvasScale;
 
-    public BuildingEditPanel(BuildingUiContext ctx) {
+    public BuildingEditPanel(BuildingUiContext ctx, BuildingPresetBrowserPanel presetBrowserPanel) {
         this.ctx = ctx;
+        this.presetBrowserPanel = presetBrowserPanel;
     }
 
     public void render() {
@@ -56,6 +62,13 @@ public final class BuildingEditPanel {
         BuildingUiWidgets.beginFormPanel();
         ImGui.text(PlotI18n.tr("plugin.building.edit_batch_title", ctx.selection().size()));
         ImGui.textColored(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.building.edit_batch_hint"));
+        String batchBtn = presetBrowserPanel.isOpen()
+            ? PlotI18n.tr("plugin.building.browser.close_button")
+            : PlotI18n.tr("plugin.building.browser.open_batch_button", ctx.selection().size());
+        if (ImGui.button(batchBtn + "##open_building_batch_browser", ImGui.getContentRegionAvailX(), 0f)) {
+            List<BuildingFootprint> targets = ctx.selection().resolve(ctx.project());
+            presetBrowserPanel.toggle(BuildingPresetBrowserPanel.resolveSharedPresetId(targets));
+        }
         ImGui.separator();
         BuildingDistrictMassingWidgets.renderBatchMode(ctx);
     }
@@ -71,6 +84,23 @@ public final class BuildingEditPanel {
             "plugin.building.edit_single_meta",
             ctx.blockCountCache().blockCount(building, ctx.currentProjection()),
             building.getFloors()));
+
+        // 实时 3D 建筑预览 + 独立样式预设浏览器入口
+        ImGui.separator();
+        editOrbitPreview.renderToolbar();
+        String liveKey = "edit:" + building.getId() + ":" + building.generationFingerprint();
+        editOrbitPreview.render(building, liveKey, 188f);
+        BuildingPreset activePreset = BuildingPresetCatalog.find(building.getPresetId());
+        String presetName = activePreset != null
+            ? PlotI18n.tr(activePreset.labelKey())
+            : PlotI18n.tr("plugin.building.browser.custom_style");
+        ImGui.textColored(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.building.browser.current_preset", presetName));
+        String browseLabel = presetBrowserPanel.isOpen()
+            ? PlotI18n.tr("plugin.building.browser.close_button")
+            : PlotI18n.tr("plugin.building.browser.open_button");
+        if (ImGui.button(browseLabel + "##open_building_preset_browser", ImGui.getContentRegionAvailX(), 0f)) {
+            presetBrowserPanel.toggle(building.getPresetId());
+        }
         ImGui.separator();
 
         if (ImGui.collapsingHeader(
@@ -106,14 +136,20 @@ public final class BuildingEditPanel {
             ctx.pushProjectHistory();
         }
         if (floorsSlider.changed()) {
+            // 先在修改总层数前读取当前退台状态，避免 sanitizeFloorPlates 因旧 floorEnd 不匹配而静默清空退台
+            BuildingCanvasScale scale = canvasScale(building);
+            BuildingFloorPlateUi.SimpleTowerState previousTower = BuildingFloorPlateUi.readState(building, scale);
             building.setFloors(floors[0]);
-            BuildingFloorPlateUi.SimpleTowerState tower = BuildingFloorPlateUi.readState(building, canvasScale(building));
-            if (tower.enabled()) {
-                BuildingFloorPlateUi.applySimpleTower(
-                    building,
-                    Math.min(tower.towerStartFloor(), Math.max(1, building.getFloors() - 1)),
-                    tower.insetDistance(),
-                    canvasScale(building));
+            if (previousTower.enabled()) {
+                if (building.getFloors() >= 2) {
+                    BuildingFloorPlateUi.applySimpleTower(
+                        building,
+                        Math.min(previousTower.towerStartFloor(), Math.max(1, building.getFloors() - 1)),
+                        previousTower.insetDistance(),
+                        scale);
+                } else {
+                    BuildingFloorPlateUi.clearFloorPlates(building);
+                }
             }
             building.clampWindowToFloorHeight();
             ctx.invalidatePreview();
@@ -187,6 +223,41 @@ public final class BuildingEditPanel {
                 ctx.invalidatePreview();
             }
         }
+        if (building.getRoofType() == RoofType.FLAT) {
+            ImBoolean parapetEnabled = new ImBoolean(building.isParapetEnabled());
+            if (ImGui.checkbox(PlotI18n.tr("plugin.building.parapet_enabled"), parapetEnabled)) {
+                ctx.pushProjectHistory();
+                building.setParapetEnabled(parapetEnabled.get());
+                ctx.invalidatePreview();
+            }
+            if (building.isParapetEnabled()) {
+                int[] parapetH = {building.getParapetHeight()};
+                BuildingUiWidgets.SliderResult parapetSlider = BuildingUiWidgets.sliderIntWithRightLabelResult(
+                    "##parapet_height", parapetH, 1, 4,
+                    "plugin.building.label.parapet_height",
+                    BuildingUiWidgets.SliderValueFormat.GRID,
+                    null);
+                if (parapetSlider.activated()) {
+                    ctx.pushProjectHistory();
+                }
+                if (parapetSlider.changed()) {
+                    building.setParapetHeight(parapetH[0]);
+                    ctx.invalidatePreview();
+                }
+                String currentParapetMat = building.getParapetMaterial() != null && !building.getParapetMaterial().isBlank()
+                    ? building.getParapetMaterial()
+                    : building.getWallMaterial().getPrimaryMaterial();
+                BuildingUiWidgets.renderMaterialButton(
+                    ctx,
+                    PlotI18n.tr("plugin.building.parapet_material"),
+                    currentParapetMat,
+                    blockId -> {
+                        ctx.pushProjectHistory();
+                        building.setParapetMaterial(blockId);
+                        ctx.invalidatePreview();
+                    });
+            }
+        }
     }
 
     private void renderMaterialsSection(BuildingFootprint building) {
@@ -208,13 +279,15 @@ public final class BuildingEditPanel {
                 building.setWindowMaterial(blockId);
                 ctx.invalidatePreview();
             });
-        BuildingUiWidgets.renderMaterialButton(ctx, PlotI18n.tr("plugin.building.balcony_slab_material"),
-            building.getBalconySlabMaterial(),
-            blockId -> {
-                ctx.pushProjectHistory();
-                building.setBalconySlabMaterial(blockId);
-                ctx.invalidatePreview();
-            });
+        if (building.getWindowBalconyDepth() > 0) {
+            BuildingUiWidgets.renderMaterialButton(ctx, PlotI18n.tr("plugin.building.balcony_slab_material"),
+                building.getBalconySlabMaterial(),
+                blockId -> {
+                    ctx.pushProjectHistory();
+                    building.setBalconySlabMaterial(blockId);
+                    ctx.invalidatePreview();
+                });
+        }
         BuildingUiWidgets.renderMaterialButton(ctx, PlotI18n.tr("plugin.building.roof_material"), building.getRoofMaterial(),
             blockId -> {
                 ctx.pushProjectHistory();
@@ -301,15 +374,16 @@ public final class BuildingEditPanel {
             return;
         }
 
-        int[] towerStart = {state.towerStartFloor()};
+        // 1-based 楼层显示（1 表示首层，2 表示从第 2 层起退台，避免 0-based 差 1 层误解）
+        int[] towerStartDisplay = {state.towerStartFloor() + 1};
         BuildingUiWidgets.SliderResult towerStartSlider = BuildingUiWidgets.sliderIntWithRightLabelResult(
             "##floor_plate_tower_start",
-            towerStart,
-            1,
-            Math.max(1, building.getFloors() - 1),
+            towerStartDisplay,
+            2,
+            Math.max(2, building.getFloors()),
             "plugin.building.label.floor_plate_tower_start",
             BuildingUiWidgets.SliderValueFormat.INT,
-            null);
+            "hint.plot.building.floor_plate_setback");
         if (towerStartSlider.activated()) {
             ctx.pushProjectHistory();
         }
@@ -325,13 +399,13 @@ public final class BuildingEditPanel {
             maxInset,
             "plugin.building.label.floor_plate_inset",
             BuildingUiWidgets.SliderValueFormat.GRID,
-            null);
+            "hint.plot.building.floor_plate_setback");
         if (insetSlider.activated()) {
             ctx.pushProjectHistory();
         }
 
         if (towerStartSlider.changed() || insetSlider.changed()) {
-            BuildingFloorPlateUi.applySimpleTower(building, towerStart[0], inset[0], canvasScale);
+            BuildingFloorPlateUi.applySimpleTower(building, towerStartDisplay[0] - 1, inset[0], canvasScale);
             ctx.invalidatePreview();
         }
     }

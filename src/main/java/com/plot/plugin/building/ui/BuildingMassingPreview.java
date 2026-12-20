@@ -4,6 +4,7 @@ import com.plot.plugin.building.generation.DistrictGenerationResult;
 import com.plot.plugin.building.model.BuildingFootprint;
 import com.plot.utils.PlotI18n;
 import imgui.ImGui;
+import imgui.type.ImBoolean;
 
 import java.util.HashSet;
 import java.util.List;
@@ -12,6 +13,8 @@ import java.util.Set;
 
 /** Generate Tab 体量预览主体 + 预览操作按钮。 */
 public final class BuildingMassingPreview {
+    private static final ImBoolean SHOW_WORLD_GHOSTS = new ImBoolean(true);
+
     private BuildingMassingPreview() {
     }
 
@@ -68,13 +71,25 @@ public final class BuildingMassingPreview {
             List<BuildingFootprint> targets,
             BuildingPreviewIdentity.Validity validity) {
         boolean previewBusy = ctx.isDistrictPreviewBusy();
+        if (ImGui.checkbox(PlotI18n.tr("plugin.building.generate.show_world_ghosts"), SHOW_WORLD_GHOSTS)) {
+            if (SHOW_WORLD_GHOSTS.get()) {
+                if (ctx.hasPreviewResult()) {
+                    ctx.actions().projectPreview();
+                } else if (!previewBusy && !targets.isEmpty()) {
+                    ctx.calculateDistrictPreview(targets, true);
+                }
+            } else {
+                ctx.actions().clearBuildingGhosts();
+            }
+        }
+
         float half = (ImGui.getContentRegionAvailX() - ImGui.getStyle().getItemSpacingX()) * 0.5f;
 
         if (previewBusy) {
             ImGui.beginDisabled();
         }
         if (ImGui.button(PlotI18n.tr("plugin.building.generate.update_preview"), half, 0)) {
-            ctx.calculateDistrictPreview(targets, false);
+            ctx.calculateDistrictPreview(targets, SHOW_WORLD_GHOSTS.get());
         }
         if (previewBusy) {
             ImGui.endDisabled();

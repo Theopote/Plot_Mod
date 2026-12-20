@@ -134,6 +134,8 @@ public final class BuildingUiWidgets {
         }
         ImGui.text(label);
         ImGui.sameLine();
+        drawBlockSwatch(mix.getPrimaryMaterial(), mix.getAccentMaterial());
+        ImGui.sameLine(0f, 4f);
         if (ImGui.button(displayName + "##" + label, 0, 0)) {
             List<String> initial = new java.util.ArrayList<>();
             if (mix.getPrimaryMaterial() != null && !mix.getPrimaryMaterial().isBlank()) {
@@ -162,10 +164,37 @@ public final class BuildingUiWidgets {
             Consumer<String> onSelected) {
         ImGui.text(label);
         ImGui.sameLine();
+        drawBlockSwatch(currentBlockId, null);
+        ImGui.sameLine(0f, 4f);
         String display = UIUtils.getBlockDisplayName(currentBlockId);
         if (ImGui.button(display + "##" + label, 0, 0)) {
             openBlockPicker(currentBlockId, onSelected);
         }
+    }
+
+    private static void drawBlockSwatch(String primaryBlockId, String accentBlockId) {
+        float size = Math.max(12f, ImGui.getFrameHeight() - 4f);
+        imgui.ImVec2 pos = ImGui.getCursorScreenPos();
+        float y = pos.y + 2f;
+        imgui.ImDrawList draw = ImGui.getWindowDrawList();
+        int primaryAbgr = argbToAbgr(com.plot.core.material.BlockColorRegistry.colorFor(primaryBlockId));
+        if (accentBlockId != null && !accentBlockId.isBlank()) {
+            int accentAbgr = argbToAbgr(com.plot.core.material.BlockColorRegistry.colorFor(accentBlockId));
+            draw.addRectFilled(pos.x, y, pos.x + size * 0.55f, y + size, primaryAbgr, 2f);
+            draw.addRectFilled(pos.x + size * 0.55f, y, pos.x + size, y + size, accentAbgr, 2f);
+        } else {
+            draw.addRectFilled(pos.x, y, pos.x + size, y + size, primaryAbgr, 2f);
+        }
+        draw.addRect(pos.x, y, pos.x + size, y + size, 0x99CCCCCC, 2f, 0, 1f);
+        ImGui.dummy(size, size + 4f);
+    }
+
+    private static int argbToAbgr(int argb) {
+        int a = (argb >>> 24) & 0xFF;
+        int r = (argb >> 16) & 0xFF;
+        int g = (argb >> 8) & 0xFF;
+        int b = argb & 0xFF;
+        return (a << 24) | (b << 16) | (g << 8) | r;
     }
 
     public static void openBlockPicker(String currentBlockId, Consumer<String> onSelected) {

@@ -117,4 +117,36 @@ class BuildingPluginAuditRegressionTest {
         assertFalse(session.isActive());
         assertFalse(status.get().isEmpty(), "取消拾取后应通知状态栏更新");
     }
+
+    @Test
+    void allNineBuildingPresetsApplyAndVoxelizeFor3dPreview() {
+        var presets = com.plot.plugin.building.preset.BuildingPresetCatalog.all();
+        assertEquals(9, presets.size());
+        for (var preset : presets) {
+            var sample = preset.createPreviewFootprint();
+            assertEquals(preset.id(), sample.getPresetId());
+            assertEquals(preset.floors(), sample.getFloors());
+            var blocks = com.plot.plugin.building.ui.BuildingOrbitPreviewRenderer.voxelizeForPreview(sample);
+            assertFalse(blocks.isEmpty(), "预设 3D 预览应生成有效体素: " + preset.id());
+            var culled = com.plot.plugin.building.ui.BuildingOrbitPreviewRenderer.buildCulledParts(blocks);
+            assertFalse(culled.isEmpty(), "剔除内部体素后仍应保留可见外立面: " + preset.id());
+            assertTrue(culled.size() <= blocks.size());
+        }
+    }
+
+    @Test
+    void buildingPresetBrowserFilteringAndOrbitViewsWork() {
+        var residential = com.plot.plugin.building.preset.BuildingPresetCatalog.byCategory(
+            com.plot.plugin.building.preset.BuildingPreset.Category.RESIDENTIAL);
+        assertEquals(3, residential.size());
+
+        var renderer = new com.plot.plugin.building.ui.BuildingOrbitPreviewRenderer();
+        renderer.setFrontView();
+        assertEquals(0f, renderer.yawDeg(), 1e-4f);
+        assertEquals(0f, renderer.pitchDeg(), 1e-4f);
+        renderer.setSideView();
+        assertEquals(90f, renderer.yawDeg(), 1e-4f);
+        renderer.resetView();
+        assertEquals(com.plot.plugin.building.ui.BuildingOrbitPreviewRenderer.DEFAULT_YAW, renderer.yawDeg(), 1e-4f);
+    }
 }

@@ -389,7 +389,7 @@ public final class BuildingActions {
         clearPreviewDiagnostics();
     }
 
-    private void clearBuildingGhosts() {
+    public void clearBuildingGhosts() {
         cancelGhostProjection();
         com.plot.api.world.IGhostBlockService ghostBlockManager = host.ghosts();
         ghostBlockManager.clearGhostBlocks(GhostBlockOwners.BUILDING);

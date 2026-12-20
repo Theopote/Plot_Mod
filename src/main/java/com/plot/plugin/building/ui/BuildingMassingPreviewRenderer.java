@@ -1,6 +1,8 @@
 package com.plot.plugin.building.ui;
 
 
+import com.plot.core.geometry.polygon.PolygonTriangulator;
+import com.plot.core.material.BlockColorRegistry;
 import com.plot.ui.component.UIUtils;
 import com.plot.api.geometry.Vec2d;
 import com.plot.plugin.building.model.BuildingFootprint;
@@ -106,8 +108,10 @@ public final class BuildingMassingPreviewRenderer {
                 : BuildingMassingPreviewHeights.forBuilding(building, previewHeights);
             int topColor = isSkipped
                 ? COLOR_SKIPPED_FILL
-                : heightFillColor(heightBlocks, model.minHeightBlocks(), heightSpan);
-            int sideColor = isSkipped ? COLOR_SKIPPED_SIDE : darken(topColor, 0.62f);
+                : roofFillColor(building, heightBlocks, model.minHeightBlocks(), heightSpan);
+            int sideColor = isSkipped
+                ? COLOR_SKIPPED_SIDE
+                : wallSideColor(building, topColor);
             drawIsometricMass(
                 drawList,
                 building.getOuterPoints(),
@@ -115,6 +119,9 @@ public final class BuildingMassingPreviewRenderer {
                 viewport,
                 topColor,
                 sideColor);
+            if (!isSkipped && building.getRoofType() != null && building.getRoofType().isSloped()) {
+                drawSlopedRoofAccent(drawList, building, heightBlocks, viewport, topColor);
+            }
             int borderColor = isWarning
                 ? PluginUiColors.WARNING
                 : isSelected
@@ -134,8 +141,11 @@ public final class BuildingMassingPreviewRenderer {
         }
         if (ImGui.isItemHovered() && ImGui.isMouseClicked(0) && onBuildingClicked != null) {
             ImVec2 mouse = ImGui.getMousePos();
-            Vec2d world = viewport.screenToGround(mouse.x, mouse.y);
-            String hit = hitTestBuilding(buildings, world.x, world.y);
+            String hit = hitTestBuildingInScreenSpace(drawOrder, previewHeights, skipped, viewport, mouse.x, mouse.y);
+            if (hit == null) {
+                Vec2d world = viewport.screenToGround(mouse.x, mouse.y);
+                hit = hitTestBuilding(buildings, world.x, world.y);
+            }
             if (hit != null) {
                 onBuildingClicked.accept(hit);
             }
@@ -186,11 +196,29 @@ public final class BuildingMassingPreviewRenderer {
             drawSideQuad(drawList, i, count, baseX, baseY, topX, topY, sideColor);
         }
 
-        ImVec2[] topPoints = new ImVec2[count];
+        List<Vec2d> topScreenPoly = new ArrayList<>(count);
         for (int i = 0; i < count; i++) {
-            topPoints[i] = new ImVec2(topX[i], topY[i]);
+            topScreenPoly.add(new Vec2d(topX[i], topY[i]));
         }
-        drawList.addConvexPolyFilled(topPoints, topPoints.length, topColor);
+        PolygonTriangulator.TriangulationResult tri = PolygonTriangulator.triangulate(topScreenPoly);
+        if (tri != null && tri.success() && !tri.triangles().isEmpty()) {
+            for (PolygonTriangulator.Triangle t : tri.triangles()) {
+                Vec2d a = topScreenPoly.get(t.i0());
+                Vec2d b = topScreenPoly.get(t.i1());
+                Vec2d c = topScreenPoly.get(t.i2());
+                drawList.addTriangleFilled(
+                    (float) a.x, (float) a.y,
+                    (float) b.x, (float) b.y,
+                    (float) c.x, (float) c.y,
+                    topColor);
+            }
+        } else {
+            ImVec2[] topPoints = new ImVec2[count];
+            for (int i = 0; i < count; i++) {
+                topPoints[i] = new ImVec2(topX[i], topY[i]);
+            }
+            drawList.addConvexPolyFilled(topPoints, topPoints.length, topColor);
+        }
 
         for (int i : frontEdges) {
             drawSideQuad(drawList, i, count, baseX, baseY, topX, topY, sideColor);
@@ -425,7 +453,7 @@ public final class BuildingMassingPreviewRenderer {
             for (Vec2d point : building.getOuterPoints()) {
                 for (double z : new double[] {0.0, heightBlocks}) {
                     double sx = point.x - point.y;
-                    double sy = (point.x + point.y) * ISO_PLANAR_Y - z;
+                    double sy = (point.x + point.y) * ISO_PLANAR_Y;
                     minScreenX = Math.min(minScreenX, sx * planarScale);
                     maxScreenX = Math.max(maxScreenX, sx * planarScale);
                     minScreenY = Math.min(minScreenY, sy * planarScale - z * verticalScale);
@@ -439,6 +467,104 @@ public final class BuildingMassingPreviewRenderer {
         float offsetX = x + PADDING + (float) ((innerWidth - fittedSpanX) * 0.5) - (float) minScreenX;
         float offsetY = y + PADDING + (float) ((innerHeight - fittedSpanY) * 0.5) - (float) minScreenY;
         return new IsoViewport(planarScale, verticalScale, offsetX, offsetY);
+    }
+
+    private static int roofFillColor(
+            BuildingFootprint building,
+            double heightBlocks,
+            double minHeight,
+            double heightSpan) {
+        if (building.getRoofMaterial() != null && !building.getRoofMaterial().isBlank()) {
+            return argbToAbgrWithAlpha(BlockColorRegistry.colorFor(building.getRoofMaterial()), 0xD8);
+        }
+        return heightFillColor(heightBlocks, minHeight, heightSpan);
+    }
+
+    private static int wallSideColor(BuildingFootprint building, int fallbackTopColor) {
+        if (building.getWallMaterial() != null
+                && building.getWallMaterial().getPrimaryMaterial() != null
+                && !building.getWallMaterial().getPrimaryMaterial().isBlank()) {
+            int wallAbgr = argbToAbgrWithAlpha(
+                BlockColorRegistry.colorFor(building.getWallMaterial().getPrimaryMaterial()),
+                0xCC);
+            return darken(wallAbgr, 0.78f);
+        }
+        return darken(fallbackTopColor, 0.62f);
+    }
+
+    private static int argbToAbgrWithAlpha(int argb, int alpha) {
+        int r = (argb >> 16) & 0xFF;
+        int g = (argb >> 8) & 0xFF;
+        int b = argb & 0xFF;
+        return ((alpha & 0xFF) << 24) | (b << 16) | (g << 8) | r;
+    }
+
+    private static void drawSlopedRoofAccent(
+            ImDrawList drawList,
+            BuildingFootprint building,
+            double heightBlocks,
+            IsoViewport viewport,
+            int roofColor) {
+        List<Vec2d> pts = building.getOuterPoints();
+        if (pts.size() < 3) {
+            return;
+        }
+        Vec2d c = centroid(pts);
+        double ridgeLift = Math.max(1.5, Math.min(4.5, heightBlocks * 0.22));
+        float apexX = viewport.projectX(c.x, c.y, heightBlocks + ridgeLift);
+        float apexY = viewport.projectY(c.x, c.y, heightBlocks + ridgeLift);
+        int ridgeLine = darken(roofColor, 1.18f);
+        for (Vec2d p : pts) {
+            drawList.addLine(
+                viewport.projectX(p.x, p.y, heightBlocks),
+                viewport.projectY(p.x, p.y, heightBlocks),
+                apexX,
+                apexY,
+                ridgeLine,
+                1.2f);
+        }
+    }
+
+    private static String hitTestBuildingInScreenSpace(
+            List<BuildingFootprint> drawOrder,
+            Map<String, Double> previewHeights,
+            Set<String> skipped,
+            IsoViewport viewport,
+            float mouseX,
+            float mouseY) {
+        // 逆序（从前到后）检测顶面投影，优先命中前景高楼屋顶
+        for (int i = drawOrder.size() - 1; i >= 0; i--) {
+            BuildingFootprint b = drawOrder.get(i);
+            if (b == null || b.getOuterPoints().size() < 3) {
+                continue;
+            }
+            double h = skipped.contains(b.getId())
+                ? 0.5
+                : BuildingMassingPreviewHeights.forBuilding(b, previewHeights);
+            List<Vec2d> topPoly = new ArrayList<>(b.getOuterPoints().size());
+            for (Vec2d p : b.getOuterPoints()) {
+                topPoly.add(new Vec2d(viewport.projectX(p.x, p.y, h), viewport.projectY(p.x, p.y, h)));
+            }
+            if (pointInScreenPolygon(mouseX, mouseY, topPoly)) {
+                return b.getId();
+            }
+        }
+        return null;
+    }
+
+    private static boolean pointInScreenPolygon(double px, double py, List<Vec2d> poly) {
+        boolean inside = false;
+        int n = poly.size();
+        for (int i = 0, j = n - 1; i < n; j = i++) {
+            double xi = poly.get(i).x, yi = poly.get(i).y;
+            double xj = poly.get(j).x, yj = poly.get(j).y;
+            boolean intersect = ((yi > py) != (yj > py))
+                && (px < (xj - xi) * (py - yi) / ((yj - yi) == 0.0 ? 1e-9 : (yj - yi)) + xi);
+            if (intersect) {
+                inside = !inside;
+            }
+        }
+        return inside;
     }
 
     private static float mapHeightForWidth(float width) {
