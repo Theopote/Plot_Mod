@@ -423,6 +423,14 @@ public final class BridgePanel {
             dirty = true;
             error = null;
         }
+        dimension("elevation", 0);
+        var grade = structure.straightLevelOnly() && profile == null ? null
+            : profileEditor.render(this::draftView, runtime);
+        if (grade != null) {
+            dimensions[0].set(Integer.toString(grade.start()));
+            profile = grade.profile();
+            dirty = true;
+        }
         length();
         if (dirty) {
             deleting = false;
@@ -981,51 +989,27 @@ public final class BridgePanel {
         };
     }
 
+    private int presetFamily;
+
     private void design() {
         if (!hasDesign()) return;
-        if (ImGui.beginCombo(tr("beam_preset"), tr("choose_beam_preset"))) {
-            for (String id : BridgeProject.BEAM_PRESETS) {
-                if (ImGui.selectable(tr(id), false)) choose(BridgeProject.PRESETS.get(id), true);
-            }
+        var families = List.of(BridgeProject.BEAM_PRESETS, BridgeProject.ARCH_PRESETS, BridgeProject.FRAME_PRESETS,
+            BridgeProject.TRUSS_PRESETS, BridgeProject.STAY_PRESETS, BridgeProject.SUSPENSION_PRESETS,
+            BridgeProject.TRESTLE_PRESETS, BridgeProject.COVER_PRESETS);
+        var names = List.of("beam_preset", "arch_preset", "frame_preset", "truss_preset",
+            "STAYED", "SUSPENSION", "TRESTLE", "cover");
+        if (ImGui.beginCombo("##preset_family", tr(names.get(presetFamily)))) {
+            for (int i = 0; i < names.size(); i++)
+                if (ImGui.selectable(tr(names.get(i)), presetFamily == i)) presetFamily = i;
             ImGui.endCombo();
         }
-        if (ImGui.beginCombo(tr("arch_preset"), tr("choose_arch"))) {
-            for (String id : BridgeProject.ARCH_PRESETS) {
-                if (ImGui.selectable(tr(id), false)) choose(BridgeProject.PRESETS.get(id), true);
-            }
-            ImGui.endCombo();
-        }
-        if (ImGui.beginCombo(tr("frame_preset"), tr("choose_frame"))) {
-            for (String id : BridgeProject.FRAME_PRESETS) {
-                if (ImGui.selectable(tr(id), false)) choose(BridgeProject.PRESETS.get(id), true);
-            }
-            ImGui.endCombo();
-        }
-        if (ImGui.beginCombo(tr("truss_preset"), tr("choose_truss"))) {
-            for (String id : BridgeProject.TRUSS_PRESETS) {
-                if (ImGui.selectable(tr(id), false)) choose(BridgeProject.PRESETS.get(id), true);
-            }
-            ImGui.endCombo();
-        }
-        if (ImGui.beginCombo(tr("STAYED"), tr("stay_choose"))) {
-            for (String id : BridgeProject.STAY_PRESETS)
-                if (ImGui.selectable(tr(id), false)) choose(BridgeProject.PRESETS.get(id), true);
-            ImGui.endCombo();
-        }
-        if (ImGui.beginCombo(tr("SUSPENSION"), tr("suspension_choose"))) {
-            for (String id : BridgeProject.SUSPENSION_PRESETS)
-                if (ImGui.selectable(tr(id), false)) choose(BridgeProject.PRESETS.get(id), true);
-            ImGui.endCombo();
-        }
-        if (ImGui.beginCombo(tr("TRESTLE"), tr("trestle_choose"))) {
-            for (String id : BridgeProject.TRESTLE_PRESETS)
-                if (ImGui.selectable(tr(id), false)) choose(BridgeProject.PRESETS.get(id), true);
-            ImGui.endCombo();
-        }
-        if (ImGui.beginCombo(tr("cover"), tr("cover_choose"))) {
-            for (String id : BridgeProject.COVER_PRESETS)
-                if (ImGui.selectable(tr(id), false)) choose(BridgeProject.PRESETS.get(id), true);
-            ImGui.endCombo();
+        float gridWidth = ImGui.getContentRegionAvailX();
+        int columns = Math.clamp((int) (gridWidth / 154), 1, 3);
+        float cardWidth = Math.max(40, (gridWidth - (columns - 1) * 8) / columns);
+        int card = 0;
+        for (String id : families.get(presetFamily)) {
+            if (card++ % columns != 0) ImGui.sameLine(0, 8);
+            if (BridgePresetViews.card(id, tr(id), cardWidth)) choose(BridgeProject.PRESETS.get(id), true);
         }
         if (ImGui.beginCombo(tr("structure"), tr(structure.name()))) {
             for (String id : java.util.List.of(BridgeProject.SLAB, BridgeProject.BOX, BridgeProject.TWIN, BridgeProject.STONE_ARCH, BridgeProject.STRAIGHT_FRAME, BridgeProject.WARREN, BridgeProject.STAY_PRESETS.getFirst(), BridgeProject.SUSPENSION_PRESETS.getFirst(), BridgeProject.TRESTLE_PRESETS.getFirst())) {
@@ -1035,6 +1019,14 @@ public final class BridgePanel {
                 }
             }
             ImGui.endCombo();
+        }
+        Design fitView = draftView();
+        if (BridgePathFit.applicable(fitView) && ImGui.button(tr("fit_path"))) {
+            try {
+                choose(BridgePathFit.fit(fitView), true);
+            } catch (IllegalArgumentException invalid) {
+                error = BridgeRuntime.diagnostic(invalid);
+            }
         }
         if (ImGui.button(tr("reset_section"))) {
             for (var id : List.of(BridgeProject.SLAB, BridgeProject.BOX, BridgeProject.TWIN, BridgeProject.STONE_ARCH, BridgeProject.STRAIGHT_FRAME, BridgeProject.WARREN, BridgeProject.STAY_PRESETS.getFirst(), BridgeProject.SUSPENSION_PRESETS.getFirst(), BridgeProject.TRESTLE_PRESETS.getFirst())) {
@@ -1047,22 +1039,116 @@ public final class BridgePanel {
             PluginSectionCard.SectionTone.LEVEL_1, true, () -> {
                 if (cross.value() == null) dimension("width", 2);
                 else ImGui.textUnformatted(tr("width") + " " + cross.value().width());
-                dirty |= cross.render(dimensions[2], materials.get(Role.DECK_SURFACE).get());
+
                 dimension("thickness", 3);
-                dimension("elevation", 0);
+
                 var layoutEdit = spanEditor.render(this::draftView);
                 if (layoutEdit != null) {
                     spans = layoutEdit.spans();
                     dirty = true;
                 }
-                var grade = structure.straightLevelOnly() && profile == null ? null
-                    : profileEditor.render(this::draftView, runtime);
-                if (grade != null) {
-                    dimensions[0].set(Integer.toString(grade.start()));
-                    profile = grade.profile();
-                    dirty = true;
-                }
             });
+        Design view = draftView();
+        if (view == null) {
+            try { edited(); }
+            catch (NumberFormatException invalid) { ImGui.textWrapped(tr("number_error")); }
+            catch (IllegalArgumentException invalid) { ImGui.textWrapped(tr("invalid_" + invalid.getMessage())); }
+            catch (ArithmeticException invalid) { ImGui.textWrapped(tr("invalid_revision")); }
+            return;
+        }
+        Section s = view.section();
+        diagnose(view);
+        if (geometryIssue == null || view.alignment() == null || view.alignment().shape() == null) elevation(view);
+        String label = tr("width") + " " + s.width();
+        if (s.girderHeight() > 0) label += "   " + tr("girder_height") + " " + s.girderHeight();
+        if (s.twin() != null) label += "   " + tr("clear_gap") + " " + (s.twin().spacing() - s.twin().flange());
+        if (s.box() != null && s.box().hollow())
+            label += "   " + tr("clear_gap") + " " + (s.box().width() - 2 * s.box().wall());
+        ImGui.textWrapped(label);
+        float available = Math.max(10, ImGui.getContentRegionAvailX() - 8);
+        boolean showMid = BridgeSupports.active(view) && geometryIssue == null;
+        boolean showHead = BridgeAbutments.active(view) && geometryIssue == null;
+        if (showMid && showHead) {
+            float halfW = (available - 8) / 2;
+            ImGui.beginGroup();
+            ImGui.textUnformatted(tr("section_midspan"));
+            drawSectionThumb(view, s, halfW, true, false);
+            ImGui.endGroup();
+            ImGui.sameLine(0, 8);
+            ImGui.beginGroup();
+            ImGui.textUnformatted(tr("section_bridgehead"));
+            drawSectionThumb(view, s, halfW, false, true);
+            ImGui.endGroup();
+        } else if (showMid) {
+            ImGui.textUnformatted(tr("section_midspan"));
+            drawSectionThumb(view, s, available, true, false);
+        } else if (showHead) {
+            ImGui.textUnformatted(tr("section_bridgehead"));
+            drawSectionThumb(view, s, available, false, true);
+        } else {
+            drawSectionThumb(view, s, available, false, false);
+        }
+        ImGui.textUnformatted(tr("total_depth") + " " + (s.thickness() + s.girderHeight()));
+        ImGui.textWrapped(tr("rules"));
+    }
+
+    /** Compact cross-section thumbnail. Mid-span shows pier/cap; bridge-head shows abutment. */
+    private void drawSectionThumb(Design view, Section s, float available, boolean midSpan, boolean bridgeHead) {
+        double depth = s.thickness() + s.girderHeight();
+        float scale = (float) Math.min(available / s.width(), 72 / Math.max(1, depth));
+        float x = ImGui.getCursorScreenPosX() + 2;
+        float y = ImGui.getCursorScreenPosY() + 4;
+        var draw = ImGui.getWindowDrawList();
+        for (var band : BridgePlanner.bands(s, BridgePlanner.cardinal(view.alignment()))) {
+            int color = switch (band.role()) {
+                case DECK_SURFACE, APPROACH_SURFACE -> 0xffa3b79b;
+                case DECK_BODY, APPROACH_FILL -> 0xffb5a290;
+                case APPROACH_CUT -> 0xff3e5a6b;
+                case MAIN_GIRDER, PIER, PIER_CAP, ABUTMENT_BODY, RAILING, ARCH_RING, ARCH_LINK, FRAME_LEG, TRUSS_CHORD, TRUSS_WEB, TRUSS_CROSS, TOWER, STAY, MAIN_CABLE, HANGER, ANCHORAGE, TRANSOM, BENT_POST, BRACE, COVER_POST, ROOF, LIGHT, TRACK -> 0xff987653;
+            };
+            float left = x + (float) band.start() * scale, top = y + (float) band.depth() * scale;
+            float right = left + (float) band.width() * scale, bottom = top + (float) band.height() * scale;
+            draw.addRectFilled(left, top, right, bottom, color);
+        }
+        float extra = 0;
+        float bottom = y + (float) depth * scale;
+        if (midSpan && BridgeSupports.active(view)) {
+            var spec = s.support();
+            float cx = x + (float) s.width() * scale / 2;
+            float hw = spec.capWidth() * scale / 2;
+            float h = spec.capHeight() * scale;
+            draw.addRectFilled(cx - hw, bottom, cx + hw, bottom + h, 0xff74b9e6);
+            int columns = spec.type() == Pier.DOUBLE ? 2 : 1;
+            for (int j = 0; j < columns; j++) {
+                float center = cx + (j - .5f) * spec.spacing() * scale;
+                float half = spec.width() * scale / 2;
+                draw.addRectFilled(center - half, bottom + h, center + half, bottom + h + 20, 0xffbaaa97);
+            }
+            extra = h + 20;
+        }
+        if (bridgeHead && BridgeAbutments.active(view)) {
+            var abut = s.abutment();
+            float cx = x + (float) s.width() * scale / 2;
+            float half = abut.width() * scale / 2;
+            draw.addRectFilled(cx - half, bottom, cx + half, bottom + 20, 0xff987653);
+            extra = 20;
+        }
+        ImGui.dummy(available, (float) depth * scale + 8 + extra);
+    }
+
+    // Keep material inputs visible while the user types a partial block ID.
+    private boolean usesPiers() {
+        if (!piers.get()) return false;
+        if (!automatic.get()) return manual.get() > 1;
+        try {
+            double length = Math.hypot(number(coords[2])-number(coords[0]),number(coords[3])-number(coords[1]));
+            return preferred.get() > 0 && Math.round(length/preferred.get()) > 1;
+        } catch (NumberFormatException incomplete) {
+            return false;
+        }
+    }
+
+    private void componentControls() {
         if (!structure.straightLevelOnly()) {
             dirty |= ImGui.checkbox(tr("cover"), covered);
             if (covered.get()) {
@@ -1179,114 +1265,23 @@ public final class BridgePanel {
         }
         PluginSectionCard.render("bridge.support", tr("supports"), null,
             PluginSectionCard.SectionTone.LEVEL_1, true, this::pierControls);
-        PluginSectionCard.render("bridge.cap", tr("cap_group"), null,
+        if (piers.get()) PluginSectionCard.render("bridge.cap", tr("cap_group"), null,
             PluginSectionCard.SectionTone.LEVEL_2, true, this::capControls);
         PluginSectionCard.render("bridge.abutment", tr("abutments"), null,
             PluginSectionCard.SectionTone.LEVEL_1, true, this::abutmentControls);
-        PluginSectionCard.render("bridge.approach", tr("approach_group"), null,
+        if (approachOn.get() || structure != Structure.TRESTLE && (structure != Structure.ARCH || archWeb != BridgeArch.Web.HANGERS)) PluginSectionCard.render("bridge.approach", tr("approach_group"), null,
             PluginSectionCard.SectionTone.LEVEL_2, true, this::approachControls);
-        Design view = draftView();
-        if (view == null) {
-            try { edited(); }
-            catch (NumberFormatException invalid) { ImGui.textWrapped(tr("number_error")); }
-            catch (IllegalArgumentException invalid) { ImGui.textWrapped(tr("invalid_" + invalid.getMessage())); }
-            catch (ArithmeticException invalid) { ImGui.textWrapped(tr("invalid_revision")); }
-            return;
-        }
-        Section s = view.section();
-        diagnose(view);
-        if (geometryIssue == null || view.alignment() == null || view.alignment().shape() == null) elevation(view);
-        String label = tr("width") + " " + s.width();
-        if (s.girderHeight() > 0) label += "   " + tr("girder_height") + " " + s.girderHeight();
-        if (s.twin() != null) label += "   " + tr("clear_gap") + " " + (s.twin().spacing() - s.twin().flange());
-        if (s.box() != null && s.box().hollow())
-            label += "   " + tr("clear_gap") + " " + (s.box().width() - 2 * s.box().wall());
-        ImGui.textWrapped(label);
-        float available = Math.max(10, ImGui.getContentRegionAvailX() - 8);
-        boolean showMid = BridgeSupports.active(view) && geometryIssue == null;
-        boolean showHead = BridgeAbutments.active(view) && geometryIssue == null;
-        if (showMid && showHead) {
-            float halfW = (available - 8) / 2;
-            ImGui.beginGroup();
-            ImGui.textUnformatted(tr("section_midspan"));
-            drawSectionThumb(view, s, halfW, true, false);
-            ImGui.endGroup();
-            ImGui.sameLine(0, 8);
-            ImGui.beginGroup();
-            ImGui.textUnformatted(tr("section_bridgehead"));
-            drawSectionThumb(view, s, halfW, false, true);
-            ImGui.endGroup();
-        } else if (showMid) {
-            ImGui.textUnformatted(tr("section_midspan"));
-            drawSectionThumb(view, s, available, true, false);
-        } else if (showHead) {
-            ImGui.textUnformatted(tr("section_bridgehead"));
-            drawSectionThumb(view, s, available, false, true);
-        } else {
-            drawSectionThumb(view, s, available, false, false);
-        }
-        ImGui.textUnformatted(tr("total_depth") + " " + (s.thickness() + s.girderHeight()));
-        ImGui.textWrapped(tr("rules"));
-    }
-
-    /** Compact cross-section thumbnail. Mid-span shows pier/cap; bridge-head shows abutment. */
-    private void drawSectionThumb(Design view, Section s, float available, boolean midSpan, boolean bridgeHead) {
-        double depth = s.thickness() + s.girderHeight();
-        float scale = (float) Math.min(available / s.width(), 72 / Math.max(1, depth));
-        float x = ImGui.getCursorScreenPosX() + 2;
-        float y = ImGui.getCursorScreenPosY() + 4;
-        var draw = ImGui.getWindowDrawList();
-        for (var band : BridgePlanner.bands(s, BridgePlanner.cardinal(view.alignment()))) {
-            int color = switch (band.role()) {
-                case DECK_SURFACE, APPROACH_SURFACE -> 0xffa3b79b;
-                case DECK_BODY, APPROACH_FILL -> 0xffb5a290;
-                case APPROACH_CUT -> 0xff3e5a6b;
-                case MAIN_GIRDER, PIER, PIER_CAP, ABUTMENT_BODY, RAILING, ARCH_RING, ARCH_LINK, FRAME_LEG, TRUSS_CHORD, TRUSS_WEB, TRUSS_CROSS, TOWER, STAY, MAIN_CABLE, HANGER, ANCHORAGE, TRANSOM, BENT_POST, BRACE, COVER_POST, ROOF -> 0xff987653;
-            };
-            float left = x + (float) band.start() * scale, top = y + (float) band.depth() * scale;
-            float right = left + (float) band.width() * scale, bottom = top + (float) band.height() * scale;
-            draw.addRectFilled(left, top, right, bottom, color);
-        }
-        float extra = 0;
-        float bottom = y + (float) depth * scale;
-        if (midSpan && BridgeSupports.active(view)) {
-            var spec = s.support();
-            float cx = x + (float) s.width() * scale / 2;
-            float hw = spec.capWidth() * scale / 2;
-            float h = spec.capHeight() * scale;
-            draw.addRectFilled(cx - hw, bottom, cx + hw, bottom + h, 0xff74b9e6);
-            int columns = spec.type() == Pier.DOUBLE ? 2 : 1;
-            for (int j = 0; j < columns; j++) {
-                float center = cx + (j - .5f) * spec.spacing() * scale;
-                float half = spec.width() * scale / 2;
-                draw.addRectFilled(center - half, bottom + h, center + half, bottom + h + 20, 0xffbaaa97);
-            }
-            extra = h + 20;
-        }
-        if (bridgeHead && BridgeAbutments.active(view)) {
-            var abut = s.abutment();
-            float cx = x + (float) s.width() * scale / 2;
-            float half = abut.width() * scale / 2;
-            draw.addRectFilled(cx - half, bottom, cx + half, bottom + 20, 0xff987653);
-            extra = 20;
-        }
-        ImGui.dummy(available, (float) depth * scale + 8 + extra);
-    }
-
-    // Keep material inputs visible while the user types a partial block ID.
-    private boolean usesPiers() {
-        if (!piers.get()) return false;
-        if (!automatic.get()) return manual.get() > 1;
-        try {
-            double length = Math.hypot(number(coords[2])-number(coords[0]),number(coords[3])-number(coords[1]));
-            return preferred.get() > 0 && Math.round(length/preferred.get()) > 1;
-        } catch (NumberFormatException incomplete) {
-            return false;
-        }
     }
 
     private void components() {
         if (!hasDesign()) return;
+        dirty |= cross.render(dimensions[2], materials.get(Role.DECK_SURFACE).get());
+        componentControls();
+        PluginSectionCard.render("bridge.materials", tr("materials"), null,
+            PluginSectionCard.SectionTone.LEVEL_1, false, this::materialControls);
+    }
+
+    private void materialControls() {
         var roles = new java.util.ArrayList<>(structure.roles());
         if (usesPiers()) {
             roles.add(Role.PIER_CAP);
@@ -1460,7 +1455,11 @@ public final class BridgePanel {
         var terrain = runtime.terrain();
         int rails = runtime.roleCount(Role.RAILING);
         if (rails > 0) ImGui.textUnformatted(tr("RAILING") + " " + rails);
-        int upper = runtime.count() - rails;
+        int lights = runtime.roleCount(Role.LIGHT);
+        if (lights > 0) ImGui.textUnformatted(tr("LIGHT") + " " + lights);
+        int tracks = runtime.roleCount(Role.TRACK);
+        if (tracks > 0) ImGui.textUnformatted(tr("TRACK") + " " + tracks);
+        int upper = runtime.count() - rails - lights - tracks;
         int approachWrites = 0;
         if (terrain != null) {
             var abut = terrain.abutments();

@@ -182,11 +182,12 @@ final class BridgeBuild implements CommandService.AsyncReplay {
         planIndexByPos.clear();
         for (int i = 0; i < full.size(); i++) planIndexByPos.put(full.get(i).pos(), i);
         for (var entry : plan.roles().entrySet()) {
-            if (entry.getValue() != BridgeProject.Role.RAILING) continue;
+            boolean light = entry.getValue() == BridgeProject.Role.LIGHT;
+            if (!light && entry.getValue() != BridgeProject.Role.RAILING && entry.getValue() != BridgeProject.Role.TRACK) continue;
             var w = entry.getKey();
             var pos = new BlockPos(w.x(), w.y(), w.z());
             Integer support = planIndexByPos.get(pos.down());
-            if (support == null || plan.roles().get(plan.writes().get(support)) != BridgeProject.Role.DECK_SURFACE)
+            if (support == null || plan.roles().get(plan.writes().get(support)) != (light ? BridgeProject.Role.RAILING : BridgeProject.Role.DECK_SURFACE))
                 throw new IllegalStateException("railing_edge");
             if (!"minecraft:air".equals(access.before(pos)))
                 throw new BridgeSupports.Problem("clearance", new BridgeSupports.Cell(w.x(), w.z()));
@@ -341,6 +342,12 @@ final class BridgeBuild implements CommandService.AsyncReplay {
                 public String baseline(BlockWrite write) {
                     if (cancelled()) return null;
                     if ((building || "redo_action".equals(operation)) && !access.safeToPlace(write.pos())) {
+                        stop = true;
+                        return null;
+                    }
+                    // A newly attached rail must never be broken by restoring its supporting deck.
+                    if ("undo_action".equals(operation) && railSupports.containsKey(write.pos().up())
+                            && !"minecraft:air".equals(access.before(write.pos().up()))) {
                         stop = true;
                         return null;
                     }

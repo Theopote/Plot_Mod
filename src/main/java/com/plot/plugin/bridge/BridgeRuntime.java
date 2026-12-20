@@ -375,7 +375,7 @@ final class BridgeRuntime {
 
     static String diagnostic(RuntimeException e) {
         return switch (String.valueOf(e.getMessage())) {
-            case "cover_size", "trestle_size", "suspension_size", "stay_size", "stay_support", "truss_size", "truss_support", "frame_size", "arch_size", "arch_support", "arch_clearance", "member_alignment", "span_order", "span_zone", "span_main", "span_locked", "span_no_solution", "span_clearance",
+            case "track_path", "light_spacing", "cover_size", "trestle_size", "suspension_size", "stay_size", "stay_support", "truss_size", "truss_support", "frame_size", "arch_size", "arch_support", "arch_clearance", "member_alignment", "span_order", "span_zone", "span_main", "span_locked", "span_no_solution", "span_clearance",
                  "profile_grade", "profile_station", "profile_combination", "path_bend", "path_crossing", "path_combination", "railing_edge", "approach_taper", "approach_overlap", "pier_overlap", "contact", "terrain_budget", "no_ground", "pier_water", "pier_blocked", "terrain_changed", "separation", "review_writes", "journal_error", "bounds", "world", "projection", "chunk", "busy", "permission", "material", "protected",
                  "single", "path_required", "integer", "expired", "budget", "pick_line", "changed",
                  "abutment_overlap", "abutment_size", "abutment",
@@ -415,6 +415,13 @@ final class BridgeRuntime {
                     site.checkColumn(write.x(), write.z(), write.y(), write.y() + 1);
                 }
             }
+            var tracks = new HashMap<BlockPos, String>();
+            plan.roles().forEach((w, role) -> {
+                if (role == BridgeProject.Role.TRACK)
+                    tracks.put(new BlockPos(w.x(), w.y(), w.z()), w.state());
+            });
+            for (var pos : tracks.keySet())
+                if (!BridgeTrack.isolated(site, pos, tracks)) throw new IllegalArgumentException("clearance");
             var access = new BridgeBuild.Access() {
                 public boolean owns(BridgePlacementPlan.Key current) {
                     try {
@@ -511,7 +518,15 @@ final class BridgeRuntime {
                         .toList();
                     snapshot.admit(site, looking(), writes);
                 }
-                public String before(BlockPos pos) { return site.baseline(pos, snapshot); }
+                public String before(BlockPos pos) {
+                    String expected = tracks.get(pos);
+                    if (expected != null) {
+                        if (!BridgeTrack.isolated(site, pos, tracks) || !ctx.projection().canPlaceAt(pos)) return null;
+                        String current = site.observe(pos);
+                        return expected.equals(current) || "minecraft:air".equals(current) ? current : null;
+                    }
+                    return site.baseline(pos, snapshot);
+                }
                 public boolean observed(BlockPos pos, String state) {
                     return site.sameWorld(key) && site.matchesExpected(pos, state);
                 }

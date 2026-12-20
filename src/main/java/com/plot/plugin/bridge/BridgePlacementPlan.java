@@ -102,7 +102,7 @@ public record BridgePlacementPlan(Key key, UUID job, List<Write> writes, List<Di
      * automatically constructible while excavation lifecycle stays frozen for users.
      */
     public boolean isEligibleForConstruction(Key current, UUID activeJob) {
-        return isUsableForPreview(current, activeJob) && !hasFormalCuts();
+        return isUsableForPreview(current, activeJob) && !hasFormalCuts() && !diagnostics.contains(Diagnostic.IMPORT_ONLY);
     }
 
     public String writeHash() {

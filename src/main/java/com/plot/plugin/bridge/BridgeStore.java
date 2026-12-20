@@ -75,6 +75,7 @@ public final class BridgeStore {
     private static JsonElement encode(BridgeProject project) {
         JsonElement tree = JSON.toJsonTree(project);
         for (JsonElement design : tree.getAsJsonObject().getAsJsonArray("bridges")) {
+            if (design.getAsJsonObject().get("source").isJsonNull()) design.getAsJsonObject().remove("source");
             if (design.getAsJsonObject().get("spans").isJsonNull()) design.getAsJsonObject().remove("spans");
             if (design.getAsJsonObject().get("profile").isJsonNull()) design.getAsJsonObject().remove("profile");
             JsonElement alignment = design.getAsJsonObject().get("alignment");
@@ -122,7 +123,7 @@ public final class BridgeStore {
             if (section.has("crossSection") && section.get("crossSection").isJsonNull()) section.remove("crossSection");
             if (section.has("crossSection")) {
                 var cross = section.getAsJsonObject("crossSection");
-                for (String side : java.util.List.of("leftRailing", "rightRailing"))
+                for (String side : java.util.List.of("leftRailing", "rightRailing", "lights"))
                     if (cross.has(side) && cross.get(side).isJsonNull()) cross.remove(side);
             }
             if (section.get("box").isJsonNull()) section.remove("box");

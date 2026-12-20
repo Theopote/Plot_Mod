@@ -56,7 +56,7 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
     public enum Space { WORLD_XZ }
     public enum Role {
         DECK_SURFACE, DECK_BODY, MAIN_GIRDER, PIER_CAP, PIER, ABUTMENT_BODY,
-        APPROACH_SURFACE, APPROACH_FILL, APPROACH_CUT, RAILING, ARCH_RING, ARCH_LINK, FRAME_LEG, TRUSS_CHORD, TRUSS_WEB, TRUSS_CROSS, TOWER, STAY, MAIN_CABLE, HANGER, ANCHORAGE, TRANSOM, BENT_POST, BRACE, COVER_POST, ROOF
+        APPROACH_SURFACE, APPROACH_FILL, APPROACH_CUT, RAILING, ARCH_RING, ARCH_LINK, FRAME_LEG, TRUSS_CHORD, TRUSS_WEB, TRUSS_CROSS, TOWER, STAY, MAIN_CABLE, HANGER, ANCHORAGE, TRANSOM, BENT_POST, BRACE, COVER_POST, ROOF, LIGHT, TRACK
     }
     public enum AbutmentPlacement { NONE, START, END, BOTH }
     /** Phase 1.3A.2: straight wall, wing wall, and stepped abutments. */
@@ -631,7 +631,7 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
                 "minecraft:smooth_stone", "minecraft:stone_bricks"))));
 
     public enum Diagnostic {
-        PATH_REQUIRED(true), MATERIAL_UNVERIFIED(false);
+        PATH_REQUIRED(true), MATERIAL_UNVERIFIED(false), IMPORT_ONLY(false);
 
         public final boolean blocking;
 
@@ -642,7 +642,11 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
 
     /** Null alignment is the only unset-path representation. */
     public record Design(UUID id, long revision, String name, Alignment alignment, double elevation, Section section,
-                         BridgeProfile profile, BridgeSpans spans) {
+                         BridgeProfile profile, BridgeSpans spans, com.plot.api.world.RoadSectionView source) {
+        public Design(UUID id, long revision, String name, Alignment alignment, double elevation, Section section,
+                      BridgeProfile profile, BridgeSpans spans) {
+            this(id, revision, name, alignment, elevation, section, profile, spans, null);
+        }
         public Design(UUID id, long revision, String name, Alignment alignment, double elevation, Section section,
                       BridgeProfile profile) {
             this(id, revision, name, alignment, elevation, section, profile, null);
@@ -658,7 +662,7 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
 
         public Design edit(String title, Alignment path, double y, Section parameters,
                            BridgeProfile nextProfile, BridgeSpans nextSpans) {
-            return new Design(id, Math.incrementExact(revision), title, path, y, parameters, nextProfile, nextSpans);
+            return new Design(id, Math.incrementExact(revision), title, path, y, parameters, nextProfile, nextSpans, source);
         }
 
         public Design {
@@ -689,7 +693,7 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
         }
 
         public Design copy(String newName) {
-            return new Design(UUID.randomUUID(), 1, newName, alignment, elevation, section, profile, spans);
+            return new Design(UUID.randomUUID(), 1, newName, alignment, elevation, section, profile, spans, source);
         }
 
         public Design edit(String title, Alignment path, double y, Section parameters) {

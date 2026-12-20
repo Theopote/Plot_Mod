@@ -15,6 +15,9 @@ final class BridgeCrossSectionEditor {
     private static final String POPUP = "##bridge_cross_section";
     private final List<Row> rows = new ArrayList<>();
     private Use use;
+    private final ImBoolean illuminated = new ImBoolean();
+    private final ImInt spacing = new ImInt(8);
+    private LightsSide side = LightsSide.BOTH;
     private int selected;
     private String error;
     private BridgeCrossSection value;
@@ -50,6 +53,9 @@ final class BridgeCrossSectionEditor {
         selected = 0;
         error = null;
         use = value == null ? Use.GENERAL : value.use();
+        illuminated.set(value != null && value.lights() != null);
+        spacing.set(illuminated.get() ? value.lights().spacing() : 8);
+        side = illuminated.get() ? value.lights().side() : LightsSide.BOTH;
         left.set(value != null && value.leftRailing() != null);
         right.set(value != null && value.rightRailing() != null);
         leftState.set(left.get() ? value.leftRailing() : "minecraft:stone_bricks");
@@ -133,12 +139,22 @@ final class BridgeCrossSectionEditor {
             if (left.get()) ImGui.inputText(tr("RAILING") + "##left", leftState);
             ImGui.checkbox(tr("cross_right"), right);
             if (right.get()) ImGui.inputText(tr("RAILING") + "##right", rightState);
+            ImGui.checkbox(tr("LIGHT"), illuminated);
+            if (illuminated.get()) {
+                ImGui.sliderInt(tr("light_spacing"), spacing.getData(), 3, 64);
+                if (ImGui.beginCombo(tr("light_side"), tr("light_" + side))) {
+                    for (var candidate : LightsSide.values())
+                        if (ImGui.selectable(tr("light_" + candidate), side == candidate)) side = candidate;
+                    ImGui.endCombo();
+                }
+            }
             if (left.get() || right.get()) ImGui.textWrapped(tr("cross_edge_hint"));
             if (error != null) ImGui.textWrapped(tr("invalid_" + error));
             if (ImGui.button(tr("apply"))) {
                 try {
                     value = new BridgeCrossSection(use, rows.stream().map(Row::band).toList(),
-                        left.get() ? leftState.get().strip() : null, right.get() ? rightState.get().strip() : null);
+                        left.get() ? leftState.get().strip() : null, right.get() ? rightState.get().strip() : null,
+                        illuminated.get() ? new Lights(side, spacing.get()) : null);
                     deckWidth.set(Integer.toString(value.width()));
                     ImGui.closeCurrentPopup();
                     return true;

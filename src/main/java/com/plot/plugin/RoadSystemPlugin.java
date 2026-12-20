@@ -1,5 +1,7 @@
 package com.plot.plugin;
 
+import com.plot.api.world.RoadSectionView;
+
 import com.plot.api.geometry.Vec2d;
 import com.plot.api.plugin.PluginState;
 import com.plot.plugin.config.RoadSystemConfig;
@@ -31,7 +33,45 @@ import org.slf4j.LoggerFactory;
 public class RoadSystemPlugin extends Plugin implements RoadJunctionPropertyProvider {
     private static final Logger LOGGER = LoggerFactory.getLogger("Plot/RoadSystemPlugin");
 
+    private Runnable detachSectionReader;
     private RoadSystemConfig config;
+
+    /** Export only a current, flat, single straight edge. No preview refresh or selection change. */
+    private RoadSectionView readSelectedSection() {
+        if (networkManager == null || previewManager == null || !previewManager.isBuildPreviewCurrent()
+                || networkManager.getSelectedEdgeIds().size() != 1) return null;
+        var project = ctx().appState().getCurrentProject();
+        var world = ctx().clientWorld().currentWorld();
+        var projection = ctx().coordinates().captureProjection();
+        if (project == null || project.getFilePath() == null || project.getFilePath().isBlank()
+                || world == null || projection == null || !projection.isValid()) return null;
+        var network = networkManager.getNetwork();
+        String id = networkManager.getSelectedEdgeIds().getFirst();
+        var edge = network.getEdge(id);
+        var result = previewManager.getLastEdgeResults().get(id);
+        if (edge == null || edge.getRoadId() == null || edge.getCenterlinePoints().size() != 2
+                || result == null || !result.buildProfile.isActive() || result.profileBuildSamples.isEmpty()) return null;
+        var road = network.getRoad(edge.getRoadId());
+        if (road == null || !network.getStackCrossings().isEmpty()
+                || network.getCrossings().values().stream().anyMatch(c -> c.involvesRoad(road.getId()))) return null;
+        for (var nodeId : java.util.List.of(edge.getStartNodeId(), edge.getEndNodeId())) {
+            var node = network.getNode(nodeId);
+            if (node == null || node.isGradeSeparated() || node.isStackGradeSeparated()
+                    || node.getConnectedEdgeIds().size() > 2) return null;
+        }
+        var a = projection.toWorld(edge.getCenterlinePoints().getFirst());
+        var b = projection.toWorld(edge.getCenterlinePoints().getLast());
+        double length = Math.hypot(b.x - a.x, b.y - a.y);
+        if (length < 1 || Math.abs(length - result.buildProfile.endStation()) > .01) return null;
+        int y = result.buildProfile.endElevation();
+        if (result.profileBuildSamples.stream().anyMatch(s -> s.buildY() != y)) return null;
+        int width = road.getWidth() == null ? config.getRoadWidth()
+            : road.getCrossSection().copy().resolve(config).carriagewayWidth;
+        return new RoadSectionView(project.getId(), java.nio.file.Path.of(project.getFilePath())
+            .toAbsolutePath().normalize().toString(), ctx().clientWorld().worldSessionKey(),
+            world.getRegistryKey().getValue().toString(), projection.toString(), road.getId(), id,
+            networkManager.getNetworkRevision(), a.x, a.y, b.x, b.y, y, width, 0, length);
+    }
     private final RoadProjectStatus status = new RoadProjectStatus();
 
     private RoadNetworkManager networkManager;
@@ -108,6 +148,7 @@ public class RoadSystemPlugin extends Plugin implements RoadJunctionPropertyProv
                     networkManager.getHistory().clear();
                     networkManager.resetSelection();
                 });
+            detachSectionReader = RoadSectionView.register(this::readSelectedSection);
         } catch (Exception e) {
             ctx().events().unsubscribeOwner(this);
             rollbackEnablePartialState();
@@ -152,6 +193,8 @@ public class RoadSystemPlugin extends Plugin implements RoadJunctionPropertyProv
 
     @Override
     public void onDisable() {
+        if (detachSectionReader != null) detachSectionReader.run();
+        detachSectionReader = null;
         if (previewManager != null) {
             previewManager.shutdownAsyncExecutor();
         }

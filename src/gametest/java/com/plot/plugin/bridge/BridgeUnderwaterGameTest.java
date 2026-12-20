@@ -209,6 +209,109 @@ public final class BridgeUnderwaterGameTest {
             throw new IllegalStateException("sync placement left job running");
     }
 
+    @GameTest(structure = "plot_lamp_test:bridge_yard", maxTicks = 300)
+    public void x808_familyConstructionAndHistory(TestContext test) {
+        var origin = test.getAbsolutePos(new BlockPos(44, 19, 12));
+        var world = test.getWorld();
+        for (var p : BlockPos.iterate(origin.add(-41, -16, -9), origin.add(41, -16, 9)))
+            world.setBlockState(p, Blocks.DIRT.getDefaultState(), 3);
+        var sections = new ArrayList<Section>();
+        for (var id : List.of(SLAB, BridgeProject.BOX, BridgeProject.TWIN, BridgeProject.STONE_ARCH,
+                BridgeProject.STRAIGHT_FRAME, BridgeProject.WARREN, BridgeProject.STAY_PRESETS.getFirst(),
+                BridgeProject.SUSPENSION_PRESETS.getFirst(), BridgeProject.TRESTLE_PRESETS.getFirst(),
+                BridgeProject.COVER_PRESETS.getFirst())) sections.add(PRESETS.get(id));
+        var bed = PRESETS.get(BridgeProject.RAIL_BED);
+        var cross = bed.crossSection();
+        var rail = new BridgeCrossSection(BridgeCrossSection.Use.RAIL_TRACK, cross.bands(),
+            cross.leftRailing(), cross.rightRailing(), new BridgeCrossSection.Lights(BridgeCrossSection.LightsSide.BOTH, 8));
+        sections.add(new Section(bed.structure(), 1, bed.width(), bed.thickness(), bed.materials(),
+            null, null, bed.support(), null, null, rail));
+        for (int i = 0; i < sections.size(); i++) {
+            var section = sections.get(i);
+            test.runAtTick(2 + i * 3, () -> verifyFamily(test, origin, section));
+        }
+        test.runAtTick(3 + sections.size() * 3, test::complete);
+    }
+
+    private static void verifyFamily(TestContext test, BlockPos origin, Section section) {
+        int half = section.stay() == null ? 18 : 36;
+        var world = test.getWorld();
+        String name = section.structure().name();
+        var d = Design.draft(name).edit(name, new Alignment(Space.WORLD_XZ,
+            origin.getX() - half, origin.getZ(), origin.getX() + half, origin.getZ()), origin.getY(), section);
+        var key = new BridgePlacementPlan.Key("gt", d.id(), d.revision(), "world", "overworld",
+            "session", "projection", "flat", "palette", "family", "checked");
+        var land = serverLand(test);
+        var plan = BridgePlanner.plan(d, key, UUID.randomUUID(), land);
+        var expected = new HashMap<BlockPos, net.minecraft.block.BlockState>();
+        for (var w : plan.writes()) {
+            var p = new BlockPos(w.x(), w.y(), w.z());
+            test.assertTrue(Math.abs(p.getX() - origin.getX()) <= 41 && Math.abs(p.getZ() - origin.getZ()) <= 9
+                && p.getY() > origin.getY() - 16 && p.getY() < origin.getY() + 31 && world.getBlockState(p).isAir(),
+                Text.literal(name + " occupied or outside fixture " + p));
+            var state = BridgeSite.parse(w.state());
+            test.assertTrue(plan.roles().get(w) == BridgeProject.Role.TRACK || BridgeSite.stable(state, world, p),
+                Text.literal(name + " rejected material " + state));
+            expected.put(p, state);
+        }
+        var queue = new SyncServerPlacement((pos, value) -> {
+            var normalized = com.plot.core.block.BlockIdNormalizer.normalize(value, true);
+            return normalized.valid() && world.setBlockState(pos, BridgeSite.parse(normalized.normalized()), 3);
+        });
+        var job = new BridgeBuild(queue, serverAccess(test, plan, land), plan.key(), name);
+        var history = new ArrayList<Command>();
+        job.start(plan, plan.job(), history::add);
+        test.assertTrue(history.size() == 1, Text.literal(name + " missing history"));
+        for (int phase = 0; phase < 4; phase++) {
+            if (phase % 2 == 1) history.getFirst().undo();
+            else if (phase == 2) history.getFirst().redo();
+            drain(job, queue);
+            test.assertTrue(job.result().isFullSuccess(), Text.literal(name + " phase " + phase + " " + job.result()));
+            for (var entry : expected.entrySet()) {
+                var target = phase % 2 == 0 ? entry.getValue() : Blocks.AIR.getDefaultState();
+                if (!world.getBlockState(entry.getKey()).equals(target))
+                    throw new AssertionError(name + " phase " + phase + " mismatch " + entry.getKey());
+            }
+        }
+    }
+    private static net.minecraft.block.BlockState normalizedTrack(TestContext test, boolean alongX) {
+        String target = BridgeTrack.target(alongX);
+        var normalized = com.plot.core.block.BlockIdNormalizer.normalize(target, true);
+        test.assertTrue(normalized.valid(), Text.literal("Rejected track command " + target));
+        var state = BridgeSite.parse(normalized.normalized());
+        test.assertTrue(BridgeSite.describe(state).equals(target), Text.literal("Track command lost shape " + target));
+        return state;
+    }
+    @GameTest(structure = "plot_lamp_test:lamp_yard", maxTicks = 100)
+    public void x803_lampAndOrthogonalRailUpdates(TestContext test) {
+        var world = test.getWorld();
+        var origin = test.getAbsolutePos(new BlockPos(8, 6, 8));
+        var lamp = BridgeSite.parse("minecraft:sea_lantern");
+        test.assertTrue(BridgeSite.stable(lamp, world, origin), Text.literal("Lamp rejected by bridge material gate"));
+        world.setBlockState(origin.down(), Blocks.STONE_BRICKS.getDefaultState(), 3);
+        world.setBlockState(origin, lamp, 3);
+        var east = normalizedTrack(test, true);
+        var north = normalizedTrack(test, false);
+        for (int i = -2; i <= 2; i++) {
+            world.setBlockState(origin.south(3).east(i).down(), Blocks.STONE.getDefaultState(), 3);
+            world.setBlockState(origin.west(4).south(i).down(), Blocks.STONE.getDefaultState(), 3);
+        }
+        for (int i = -2; i <= 2; i++) {
+            world.setBlockState(origin.south(3).east(i), east, 3);
+            world.setBlockState(origin.west(4).south(i), north, 3);
+        }
+        test.runAtTick(5, () -> {
+            test.assertTrue(world.getBlockState(origin).equals(lamp), Text.literal("Lamp changed"));
+            for (int i = -2; i <= 2; i++) {
+                var x = origin.south(3).east(i);
+                var z = origin.west(4).south(i);
+                test.assertTrue(world.getBlockState(x).equals(east) && east.canPlaceAt(world, x)
+                    && world.getBlockState(z).equals(north) && north.canPlaceAt(world, z),
+                    Text.literal("Native rail shape or support mismatch at " + i));
+            }
+            test.complete();
+        });
+    }
     @GameTest(structure = "plot_lamp_test:lamp_yard", maxTicks = 200)
     public void w344_stillWaterSourceAndRiverbed(TestContext test) {
         BlockPos bed = new BlockPos(10, 3, 10);
