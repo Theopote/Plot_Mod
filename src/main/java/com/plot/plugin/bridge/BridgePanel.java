@@ -1607,6 +1607,10 @@ public final class BridgePanel {
                     + c.differingTargets() + " / " + c.unmatchedSurfaces());
                 ImGui.textWrapped(tr("road_expected") + " " + c.differentSurfaceMaterials() + " / "
                     + c.changedRoadTargets() + " / " + c.changedRoadLayers());
+                if (c.firstGap() != null) {
+                    var gap = c.firstGap();
+                    ImGui.textWrapped(tr("road_gap") + " " + gap.x() + ", " + gap.y() + ", " + gap.z());
+                }
                 if (c.firstOverlap() != null) {
                     var pos = c.firstOverlap();
                     ImGui.textUnformatted(pos.x() + ", " + pos.y() + ", " + pos.z() + "  " + c.firstRoles());

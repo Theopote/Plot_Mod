@@ -56,11 +56,15 @@ public final class RoadSectionSnapshot {
         double a = alongX ? s.x0() : s.z0(), b = alongX ? s.x1() : s.z1();
         double low = Math.min(a, b) + 1, high = Math.max(a, b) - 1;
         var rows = new HashMap<Integer, java.util.Set<Integer>>();
+        var elevations = new HashMap<Integer, Integer>();
+        boolean uniform = !s.heights().isEmpty() && a == Math.rint(a) && b == Math.rint(b);
         for (var surface : plan.expectedRoadSurfaces.values()) {
             if (!s.edge().equals(surface.roadId())) continue;
             var p = surface.position();
             int station = alongX ? p.getX() : p.getZ();
             if (station < low || station >= high) continue;
+            Integer previous = elevations.putIfAbsent(station, p.getY());
+            if (previous != null && previous != p.getY()) uniform = false;
             rows.computeIfAbsent(station, k -> new java.util.HashSet<>()).add(alongX ? p.getZ() : p.getX());
         }
         if (rows.size() != Math.ceil(high) - Math.ceil(low)) return s;
@@ -70,13 +74,30 @@ public final class RoadSectionSnapshot {
         if ((long) max - min + 1 != strip.size()) return s;
         double center = min + strip.size() * .5;
         double raw = alongX ? s.z0() : s.x0();
-        if (Math.abs(center - raw) > 1 || center == raw) return s;
+        if (Math.abs(center - raw) > 1) return s;
+        // A road sample at integer station i is not necessarily the deck cell containing
+        // i + 0.5, particularly in reverse. Require complete, level, same-edge rows.
+        var heights = s.heights();
+        if (uniform) {
+            var adjusted = new java.util.ArrayList<>(heights);
+            for (var row : elevations.entrySet()) {
+                int index = (int) Math.floor(Math.abs(row.getKey() + .5 - a));
+                if (index <= 0 || index >= heights.size() - 1
+                        || Math.abs((long) heights.get(index) - row.getValue()) > 1) {
+                    uniform = false;
+                    break;
+                }
+                adjusted.set(index, row.getValue());
+            }
+            if (uniform) heights = adjusted;
+        }
+        if (center == raw && heights.equals(s.heights())) return s;
         var old = s.bands();
         var bands = new RoadSectionView.Bands(old.shoulder(), old.bike(), old.sidewalk(), old.medianStart(),
             old.medianWidth(), old.theme(), old.palette(), center);
         return new RoadSectionView(s.project(), s.file(), s.world(), s.dimension(), s.projection(), s.road(),
             s.edge(), s.revision(), s.x0(), s.z0(), s.x1(), s.z1(), s.surfaceY(), s.carriagewayWidth(),
-            s.from(), s.to(), bands, s.heights(), s.via());
+            s.from(), s.to(), bands, heights, s.via());
     }
 
     private void copy(RoadGenerationResult plan, BlockPos pos) {

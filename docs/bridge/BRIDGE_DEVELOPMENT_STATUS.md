@@ -45,7 +45,7 @@
 | R10 | R10-01..05 性能、故障、回归、真机、交付 | PARTIAL | IN PROGRESS | BridgePerformanceTest 与交付文档 | 本地全量通过，真机与当前 CI 待验 |
 
 阶段停止点：R9 只读导入与预检
-下一最先可执行任务：R9-01 真实生成器斜交、坡段与组合断面逐站验证、R9-02 原子归属与接缝，R8-05 客户端验收，保留 R3-02 扩展验收项。R1 客户端与发布准入继续冻结。
+下一最先可执行任务：R9-01 斜交道路与桥面覆盖差异、反向检查道路独有格、R9-02 原子归属与接缝，R8-05 客户端验收，保留 R3-02 扩展验收项。R1 客户端与发布准入继续冻结。
 安全冻结是否变化：否（证据及确认人，不得提前解除）
 
 ### CUT 风险关闭记录
@@ -210,6 +210,10 @@
 | 2026-12-21 | 双轴正反向、奇偶宽及缺列 | BridgeRoadGenerationTest | 0 | 1/0/0 | bridge-r9-generator-axes.log | PASS，8 组合 |
 | 2026-12-21 | 实际生成器与桥梁专项 | 隔离桥梁 test | 0 | 443/0/0 | bridge-r9-generator-final.log | PASS |
 | 2026-12-21 | 05c488499 + 实际生成器校准版 | test build runServerSmoke runGameTest --continue | 0 | 8138/0/2 | bridge-r10-generator-full.log | PASS，24 GameTest 和冒烟通过 |
+| 2026-12-21 | 双向斜交、组合分带、坡段探测 | BridgeRoadGenerationTest | 0 | 2/0/0 | bridge-r9-sections.log | 诊断，反向坡道 24 格差异，斜交 39 格差异 |
+| 2026-12-21 | 纵坡按排校准 | BridgeRoadGenerationTest | 0 | 2/0/0 | bridge-r9-station-grid.log | 反向坡道未匹配归零 |
+| 2026-12-21 | bd25278c2 + 逐格断言及缺口坐标 | 隔离桥梁 test | 0 | 444/0/0 | bridge-r9-station-final.log | PASS，斜交差异已检出 |
+| 2026-12-21 | bd25278c2 + 纵坡校准与缺口提示 | test build runServerSmoke runGameTest --continue | 0 | 8139/0/2 | bridge-r10-station-full.log | PASS，24 GameTest 和冒烟通过 |
 
 JDK21 路径为 C:/Program Files/Eclipse Adoptium/jdk-21.0.4.7-hotspot。日志位于工作区根目录，未纳入 Git。git diff --check 返回 0（换行符提示）。基线全量结果不能替代修改后的全量验收。
 
@@ -300,6 +304,10 @@ BridgeStay 由已验证的支撑布局确定塔站，H/A 双侧使用边带，�
 - X808 独立 bridge_yard 中实测平板、箱梁、双梁、拱、刚构、桁架、斜拉、悬索、栈桥、廊桥及轨道带灯共 11 种配置。以正式 plan.key() 进入 BridgeBuild，使用同步 ServerWorld 写入与正常更新，逐格比对施工、撤销、重做、再次撤销。此项不覆盖客户端异步延迟或外部编辑竞态。
 - R8-04 设计面板按族筛选和真实投影卡片；适配按钮对适用结构计算拱高、面板数、塔索/吊杆、柱距、变截面过渡或等跨数，保留路径、断面、纵断面、材质与锁定点，prepare 失败不应用。不替代正式预览。R8-05 标高及纵断面在路径页，横断面、支撑、桥台、附属与材质在构件页。客户端窄窗、弹窗取消和双语手动未验。
 
+### R9-01 纵坡与组合断面（bd25278c2 加工作树）
+
+真实生成器的 80 格试段截取 16–64。组合断面两向各 768 个桥面格、坡道各 384 个桥面格同源匹配。反向坡道此前有 24 个高度错位，改用完整内部横排中心采样后消除。坡下另有 24 个不同写入目标，保留冲突。斜交两向各 425 个写入重叠、39 格未匹配，界面显示首个缺口。未裁掉桥面或改动道路生成。D902、D905–D909 未完成。
+
 ### R9-01 真实道路生成器验证（2026-12-21）
 
 - 真实生成器揭示 ExpectedRoadSurface.roadId 保存边 ID。仅所选边匹配，不能让同父道路的相邻边接替。8 格宽直路期望横排 -3 至 4，原桥面 -4 至 3，导致每排缺一格。新增有连续完整内排证据的正交直路校准，保留原始来源和里程。未修改道路生成器。
@@ -352,7 +360,7 @@ BridgeRoadImport.checked 在等坡未匹配时为分离的单格升降生成成�
 | F12 UI | PENDING MANUAL | 四标签与双语资源，M01、M10 待验 |
 | F13 预设 | PARTIAL | 30 个正式计划、真实投影，客户端与全部原生材质待验 |
 | F14 性能 | PARTIAL | BridgePerformanceTest，缺客户端帧、网络与连续峰值 |
-| F15 旧插件/服务端 | PENDING MANUAL | bridge-r10-generator-full.log 本地 8138 通过、2 跳过，服务端冒烟和 GameTest 24 通过，当前 CI 和手动未验 |
+| F15 旧插件/服务端 | PENDING MANUAL | bridge-r10-station-full.log 本地 8139 通过、2 跳过，服务端冒烟和 GameTest 24 通过，当前 CI 和手动未验 |
 | F16 文档/诊断 | PARTIAL | 六份交付快照，最终版本与客户端证据待补 |
 
 手工验收 M01–M15（主规范 §15.5）：目前均为 NOT RUN（此模板不代表后来测试结果）。为每项填写版本、fixture、截图/录屏或复现、预期/实际；无 GUI 不伪造。M06/M12 与挖方解冻相关；M13/M15 与道路接管相关。

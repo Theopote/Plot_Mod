@@ -438,6 +438,7 @@
   "plugin.bridge.fit_path": "Fit member spacing or spans to path",
   "plugin.bridge.road_compare": "Compare road plan (read only)",
   "plugin.bridge.road_last": "Last comparison · overlapping writes / differing targets / unmatched deck cells",
+  "plugin.bridge.road_gap": "First deck cell without matching road surface (XYZ)",
   "plugin.bridge.invalid_road_grade": "Deck heights do not match every road cell. Shorten the section or avoid closely spaced grade changes.",
   "plugin.bridge.road_compare_budget": "Road plan exceeds 32768 records. Import is available, comparison is disabled.",
   "plugin.bridge.road_space": "Road writes below / overhead solids / other overlapping designs",

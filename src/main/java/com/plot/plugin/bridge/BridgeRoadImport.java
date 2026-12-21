@@ -47,7 +47,7 @@ final class BridgeRoadImport {
 
     record Comparison(int overlappingWrites, int differingTargets, int unmatchedSurfaces,
                       int differentSurfaceMaterials, int changedRoadTargets, int changedRoadLayers,
-                      RoadSectionView.Position firstOverlap, String firstRoles) {}
+                      RoadSectionView.Position firstOverlap, String firstRoles, RoadSectionView.Position firstGap) {}
 
     /** Diagnostic only. No matches, even a perfect surface match, can grant ownership. */
     static Comparison compare(Design design, BridgePlacementPlan plan) {
@@ -60,6 +60,7 @@ final class BridgeRoadImport {
         int overlaps = 0, differs = 0, gaps = 0;
         int materials = 0, targets = 0, layers = 0;
         RoadSectionView.Position first = null;
+        RoadSectionView.Position firstGap = null;
         String firstRoles = "";
         for (var entry : positions.entrySet()) {
             var cell = cells.get(entry.getKey());
@@ -67,6 +68,7 @@ final class BridgeRoadImport {
             if (role == Role.DECK_SURFACE) {
                 if (cell == null || !design.source().road().equals(cell.surfaceRoad())) {
                     gaps++;
+                    if (firstGap == null) firstGap = entry.getKey();
                 } else {
                     if (cell.expectedMaterial() != null) {
                         if (!cell.expectedMaterial().equals(entry.getValue().state())) materials++;
@@ -83,7 +85,7 @@ final class BridgeRoadImport {
             overlaps++;
             if (!cell.target().equals(entry.getValue().state())) differs++;
         }
-        return new Comparison(overlaps, differs, gaps, materials, targets, layers, first, firstRoles);
+        return new Comparison(overlaps, differs, gaps, materials, targets, layers, first, firstRoles, firstGap);
     }
     private static int walk(RoadSectionView source) { return Math.addExact(source.surfaceAt(source.from()), 1); }
 

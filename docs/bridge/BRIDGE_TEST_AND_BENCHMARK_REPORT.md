@@ -2,9 +2,19 @@
 
 2026-12-21 工作树。以本机 Gradle 输出与 XML 为准。当前工作树无 CI 运行链接。旧基线 [CI 49964436997](https://github.com/Theopote/Plot_Mod/actions/runs/49964436997) 不能代替本轮验证。其他阶段命令、失败和复测见 [开发记录](BRIDGE_DEVELOPMENT_STATUS.md)。
 
+## 2026-12-21 双向纵坡、组合分带和斜交
+
+在 bd25278c2 加工作树上，BridgeRoadGenerationTest 使用 80 格道路的里程 16–64。bridge-r9-sections.log 和 bridge-r9-station-grid.log 各两项通过，用于定位差异。补齐逐格断言后 bridge-r9-station-final.log 共 444 项通过。全量 bridge-r10-station-full.log 退出 0，耗时 6 分 54 秒。XML 共 8141 项，8139 通过、2 跳过、0 失败、0 错误。构建、24 个必需 GameTest 和独立服务端冒烟通过。
+
+| 双向样例 | 每方向结果 |
+|---|---|
+| 人行道、非机动车道、路肩与车道 | 768 格桥面全部匹配，32 列接缝无缺列 |
+| 每 16 格升高 1 格 | 384 格桥面全部匹配，修复前反向有 24 格错位。桥下仍有 24 个道路写入，禁止据此接管 |
+| 48×64 斜交 | 425 个写入重叠，39 个未匹配桥面格。12 列端部接缝无缺列。测试对照道路期望逐格验证报告及首个缺口，不认定两计划等价 |
+
 ## 2026-12-21 真实道路生成器与桥梁计划
 
-最新全量 bridge-r10-generator-full.log 用时 6 分 19 秒，退出 0。XML 8140 项，8138 通过、2 跳过、0 失败、0 错误。含 BridgeRoadGenerationTest，构建、24 项必需 GameTest 和服务端冒烟通过。此前 bridge-r10-review-full.log 为 8137 通过、2 跳过，尚未包括真实生成器用例。
+此前全量 bridge-r10-generator-full.log 用时 6 分 19 秒，退出 0。XML 8140 项，8138 通过、2 跳过、0 失败、0 错误。含 BridgeRoadGenerationTest，构建、24 项必需 GameTest 和服务端冒烟通过。此前 bridge-r10-review-full.log 为 8137 通过、2 跳过，尚未包括真实生成器用例。
 
 BridgeRoadGenerationTest 采用单位投影、FlatTerrainSampler(64)、64 格道路，无标线或外侧分带。比较 16–48 格的内部桥面。bridge-r9-generator.log 初测 256 格被误判为其他来源。修复边 ID 后 bridge-r9-generator-edge.log 和 bridge-r9-generator-forward.log 各剩 32 格不符。8 格宽道路实际横排为 -3 至 4，原桥面为 -4 至 3。按内部横排校准后 bridge-r9-generator-grid.log 443 项通过。bridge-r9-generator-axes.log 通过 8 个组合，bridge-r9-generator-final.log 共 443 项通过。未执行世界写入。
 

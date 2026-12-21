@@ -24,7 +24,7 @@ RoadSectionSnapshot.bands 从 ResolvedCrossSection 复制行车道、路肩、�
 
 道路生成器的 ExpectedRoadSurface.roadId 实际携带边 ID。RoadSectionSnapshot.copy 只把匹配所选边的路面映射到父道路身份，其他边和路口不算匹配。它分别保存 expectedRoadSurfaces 的材质、图层和道路 ID，以及 placementRecords 与 placementLayers 的实际计划目标和图层。BridgeRoadImport.compare 保留全部写入重叠统计，仅在同源预期路面与桥面 XYZ 匹配时计算三类设计差异。缺失写入不等于缺失设计。
 
-RoadSectionSnapshot.alignRaster 在记录预算内核对至少 5 格长的正交直路。去掉两端各一格，要求所有内部横排都由同一边提供、覆盖列集合相同、连续且与断面宽度相符。把最小方块坐标加半宽作为桥梁横向中心，偏移超过一格就保留原线位。Bands.rasterCenter 参与摘要和存档，旧版本缺省不写。导入提示、正式路径与接缝判定共用 BridgeRoadImport.path。原始来源坐标和纵向里程不变。
+RoadSectionSnapshot.alignRaster 在记录预算内核对至少 5 格长的正交直路。去掉两端各一格，要求所有内部横排都由同一边提供、覆盖列集合相同、连续且与断面宽度相符。把最小方块坐标加半宽作为桥梁横向中心，偏移超过一格就保留原线位。Bands.rasterCenter 参与摘要和存档，旧版本缺省不写。导入提示、正式路径与接缝判定共用 BridgeRoadImport.path。原始来源坐标和纵向里程不变。对有纵坡数据且端点为整数的正交段，按各内部横排方块中心距起点的绝对距离向下取整，定位来源高度数组。仅在各排内部标高一致且所有校正量不超过一格时整体采用。首末采样保留。未通过时沿用原纵坡采样。
 
 RoadSectionView.Accent 记录行车道点缀材质和比例，参与来源摘要。旧存档缺省为空。BridgeRoadSeams 根据同源预期路面统计点缀列和净空内抬高的边缘列，不用随机采样重建路面。BridgeRuntime.RoadReview 绑定桥梁预览令牌、项目对象和道路快照实例。生成前后与展示时检查，几何相同的重新捕获也会使旧结果失效。
 

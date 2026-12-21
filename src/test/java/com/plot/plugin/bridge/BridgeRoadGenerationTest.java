@@ -17,6 +17,94 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 final class BridgeRoadGenerationTest {
+    @Test void diagonalGradeAndOuterBandsUseGeneratedSurfaces() {
+        for (var mode : List.of("diagonal", "bands", "grade")) for (int sign : new int[]{1, -1}) {
+            var config = new RoadSystemConfig("road_system");
+            config.setLaneCount(2);
+            config.setDefaultLaneWidth(4);
+            config.setCenterLineStyle(CenterLineStyle.NONE);
+            config.setLaneDividers(false);
+            config.setIncludeMedian(false);
+            config.setIncludeSidewalk(mode.equals("bands"));
+            config.setSidewalkWidth(2);
+            config.setIncludeBikeLane(mode.equals("bands"));
+            config.setBikeLaneWidth(1);
+            config.setIncludeShoulder(mode.equals("bands"));
+            config.setShoulderWidth(1);
+            config.setSelectedMaterial("minecraft:stone");
+            var network = new RoadNetwork();
+            var road = network.createRoadForAdopt(config);
+            var a = new Vec2d(0, 0);
+            var b = mode.equals("diagonal") ? new Vec2d(sign * 48, sign * 64) : new Vec2d(sign * 80, 0);
+            var start = network.createNode(a);
+            var end = network.createNode(b);
+            var edge = network.createEdge(start.getId(), end.getId(), List.of(a, b), road.getId());
+            var generator = new RoadGenerator(config, SnapshotCoordinateService.uniformScale(1),
+                BlockProjectionHandler.getInstance());
+            var terrain = new com.plot.core.terrain.TerrainSampler() {
+                public int sampleSurfaceY(Vec2d p) { return 64 + (int) Math.round(sign * p.x / 16); }
+                public boolean isSolidBlock(int x, int y, int z) { return y <= sampleSurfaceY(new Vec2d(x,z)); }
+            };
+            var outcome = generator.generateEdgeOutcome(network, edge, start, end,
+                mode.equals("grade") ? terrain : new FlatTerrainSampler(64), null);
+            assertTrue(outcome.isSuccess());
+            var result = outcome.geometry();
+            var section = road.getCrossSection().copy().resolve(config);
+            var levels = new java.util.ArrayList<Integer>();
+            for (int i = 0; i < 80; i++) levels.add(result.buildProfile.elevationAtWorldStation(i));
+            levels.add(result.buildProfile.endElevation());
+            if (mode.equals("grade")) assertNotEquals(levels.getFirst(), levels.getLast());
+            var view = new RoadSectionView("p", "a.plot", "w", "dim", "proj", road.getId(), edge.getId(),
+                1, 0, 0, b.x, b.y, levels.getFirst(), section.carriagewayWidth, 0, 80,
+                RoadSectionSnapshot.bands(section, "test"), levels);
+            var snapshot = new RoadSectionSnapshot(view, 1, result);
+            var design = BridgeRoadImport.create("sample", snapshot.current(1, 1).slice(16, 64));
+            var plan = BeamSectionTest.plan(design);
+            var detach = RoadSectionView.register(new RoadSectionView.Reader() {
+                public RoadSectionView get() { return snapshot.current(1, 1); }
+                public RoadSectionView.Cell inspect(RoadSectionView.Position p) { return snapshot.inspect(p); }
+                public Map<RoadSectionView.Position, RoadSectionView.Cell> columns(Set<RoadSectionView.Column> c) {
+                    return snapshot.columns(c);
+                }
+            });
+            try {
+                var report = BridgeRoadImport.compare(design, plan);
+                var seams = BridgeRoadSeams.inspect(BridgeProject.empty().add(design), design, plan);
+                var missing = new java.util.HashSet<RoadSectionView.Position>();
+                int deckCount = 0;
+                for (var w : plan.writes()) {
+                    if (plan.roles().get(w) != BridgeProject.Role.DECK_SURFACE) continue;
+                    deckCount++;
+                    var pos = new net.minecraft.util.math.BlockPos(w.x(), w.y(), w.z());
+                    var surface = result.expectedRoadSurfaces.get(pos);
+                    if (surface == null || !edge.getId().equals(surface.roadId()))
+                        missing.add(new RoadSectionView.Position(w.x(), w.y(), w.z()));
+                    else assertEquals(surface.materialId(), w.state(), pos::toString);
+                }
+                assertEquals(missing.size(), report.unmatchedSurfaces());
+                if (mode.equals("diagonal")) {
+                    // Supercover includes partial edge cells that the road stamps can omit.
+                    assertTrue(deckCount - missing.size() >= 48 * section.carriagewayWidth);
+                    if (!missing.isEmpty()) assertTrue(missing.contains(report.firstGap()));
+                } else {
+                    assertEquals(48 * section.totalHardSurfaceWidthBlocks(), deckCount);
+                    assertTrue(missing.isEmpty(), report::toString);
+                    assertNull(report.firstGap());
+                }
+                assertEquals(0, report.differentSurfaceMaterials());
+                assertEquals(0, report.changedRoadTargets());
+                assertEquals(0, report.changedRoadLayers());
+                assertTrue(seams.seamColumns() > 0);
+                assertEquals(0, seams.missing());
+                assertEquals(0, seams.steps());
+                assertEquals(0, seams.overhead());
+                if (mode.equals("grade")) assertTrue(seams.below() > 0);
+                assertFalse(plan.isEligibleForConstruction(plan.key(), plan.job()));
+            } finally {
+                detach.run();
+            }
+        }
+    }
     @Test void flatRoadPlanMatchesInteriorDeckInBothDirections() {
         for (int lanes : new int[]{1, 2}) for (boolean alongX : new boolean[]{true, false})
         for (int sign : new int[]{1, -1}) {
