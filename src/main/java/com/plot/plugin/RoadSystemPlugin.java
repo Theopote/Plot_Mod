@@ -209,6 +209,10 @@ public class RoadSystemPlugin extends Plugin implements RoadJunctionPropertyProv
                     if (exported == null) throw new IllegalArgumentException("road_source");
                     return exported.inspect(p);
                 }
+                public java.util.Optional<java.util.Set<RoadSectionView.Position>> surfaces() {
+                    if (exported == null) throw new IllegalArgumentException("road_source");
+                    return java.util.Optional.of(exported.surfaces());
+                }
             });
         } catch (Exception e) {
             ctx().events().unsubscribeOwner(this);

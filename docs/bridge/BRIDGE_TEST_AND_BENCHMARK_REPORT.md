@@ -2,6 +2,12 @@
 
 2026-12-21 工作树。以本机 Gradle 输出与 XML 为准。当前工作树无 CI 运行链接。旧基线 [CI 49964436997](https://github.com/Theopote/Plot_Mod/actions/runs/49964436997) 不能代替本轮验证。其他阶段命令、失败和复测见 [开发记录](BRIDGE_DEVELOPMENT_STATUS.md)。
 
+## 2026-12-21 从道路预期路面反查桥面
+
+全量 bridge-r10-reverse-full.log 退出 0，耗时 5 分 25 秒。XML 合计 8144 项，8142 通过、2 跳过、0 失败、0 错误。构建、24 项必需 GameTest 和服务端冒烟通过。
+
+d796875d4 加工作树。bridge-r9-reverse.log 两项真实生成器测试通过，以独立整数投影计算期望集合。斜交正反向各 413 个区段内路面格、组合断面各 768 格、坡道各 384 格均被桥面覆盖。此前发现的 39 格为桥面无对应道路的差异。桥面与道路双向比较采用不同的查询范围。bridge-r9-reverse-all.log 桥梁专项 447 项通过，包含半开区间两端、精确高程、折线等距冲突和同几何快照替换。
+
 ## 2026-12-21 双向纵坡、组合分带和斜交
 
 在 bd25278c2 加工作树上，BridgeRoadGenerationTest 使用 80 格道路的里程 16–64。bridge-r9-sections.log 和 bridge-r9-station-grid.log 各两项通过，用于定位差异。补齐逐格断言后 bridge-r9-station-final.log 共 444 项通过。全量 bridge-r10-station-full.log 退出 0，耗时 6 分 54 秒。XML 共 8141 项，8139 通过、2 跳过、0 失败、0 错误。构建、24 个必需 GameTest 和独立服务端冒烟通过。

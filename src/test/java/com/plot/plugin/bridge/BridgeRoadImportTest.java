@@ -12,6 +12,71 @@ final class BridgeRoadImportTest {
             "road", "edge", 1, -20, 0, 20, 0, y, 7, 0, 40, new RoadSectionView.Bands(1, 1, 2, 3, 1, "road"), java.util.List.of());
     }
 
+    @Test void reverseCoverageUsesHalfOpenSliceAndExactDeckHeight() {
+        var road = source("p", 63);
+        var design = BridgeRoadImport.create("slice", road.slice(5.5, 35.5));
+        var plan = BeamSectionTest.plan(design);
+        var first = new RoadSectionView.Position(-15, 64, 0);
+        var entries = java.util.Set.of(first,
+            new RoadSectionView.Position(-15, 63, 0), // exact start
+            new RoadSectionView.Position(-16, 63, 12), // before start
+            new RoadSectionView.Position(15, 63, 12), // exact end
+            new RoadSectionView.Position(14, 63, 12)); // outside deck width
+        var detach = RoadSectionView.register(new RoadSectionView.Reader() {
+            public RoadSectionView get() { return road; }
+            public RoadSectionView.Cell inspect(RoadSectionView.Position p) { return null; }
+            public java.util.Optional<java.util.Set<RoadSectionView.Position>> surfaces() {
+                return java.util.Optional.of(entries);
+            }
+        });
+        try {
+            var report = BridgeRoadImport.compare(design, plan);
+            assertEquals(new BridgeRoadImport.Coverage(3, 2, first), report.coverage().orElseThrow());
+            assertFalse(plan.isEligibleForConstruction(plan.key(), plan.job()));
+        } finally {
+            detach.run();
+        }
+    }
+
+    @Test void reverseCoverageDoesNotAssignEquidistantBendToEitherSlice() {
+        var road = new RoadSectionView("p", "a", "w", "d", "proj", "r", "edge", 1,
+            -30, 0, 0, 30, 63, 7, 0, 60, new RoadSectionView.Bands(0, 0, 0, 0, 0, "road"),
+            java.util.List.of(), java.util.List.of(new RoadSectionView.Vertex(0, 0, 30)));
+        var detach = RoadSectionView.register(new RoadSectionView.Reader() {
+            public RoadSectionView get() { return road; }
+            public RoadSectionView.Cell inspect(RoadSectionView.Position p) { return null; }
+            public java.util.Optional<java.util.Set<RoadSectionView.Position>> surfaces() {
+                return java.util.Optional.of(java.util.Set.of(new RoadSectionView.Position(-2, 63, 1)));
+            }
+        });
+        try {
+            for (var slice : java.util.List.of(road.slice(0, 30), road.slice(30, 60))) {
+                var d = BridgeRoadImport.create("bend", slice);
+                assertTrue(BridgeRoadImport.compare(d, BeamSectionTest.plan(d)).coverage().isEmpty());
+            }
+        } finally {
+            detach.run();
+        }
+    }
+
+    @Test void reverseCoverageRejectsSnapshotReplacementDuringEnumeration() {
+        var live = new java.util.concurrent.atomic.AtomicReference<>(source("p", 63));
+        var before = live.get();
+        var detach = RoadSectionView.register(new RoadSectionView.Reader() {
+            public RoadSectionView get() { return live.get(); }
+            public RoadSectionView.Cell inspect(RoadSectionView.Position p) { return null; }
+            public java.util.Optional<java.util.Set<RoadSectionView.Position>> surfaces() {
+                live.set(source("p", 63));
+                return java.util.Optional.of(java.util.Set.of());
+            }
+        });
+        try {
+            assertThrows(IllegalArgumentException.class, before::selectedSurfaces);
+        } finally {
+            detach.run();
+        }
+    }
+
     @Test void comparisonExpiresOnRecaptureOrCompetingDesignEvenWithSameGeometry() {
         var road = source("p", 63);
         var project = BridgeProject.empty().add(BridgeRoadImport.create("first", road));
@@ -409,6 +474,7 @@ final class BridgeRoadImportTest {
             assertEquals(600, result.overlappingWrites());
             assertEquals(600, result.differingTargets());
             assertEquals(300, result.unmatchedSurfaces());
+            assertTrue(result.coverage().isEmpty());
             assertEquals(plan.writes().size(), calls.get());
             live.set(source("other", 63));
             assertThrows(IllegalArgumentException.class, () -> BridgeRoadImport.compare(design, plan));

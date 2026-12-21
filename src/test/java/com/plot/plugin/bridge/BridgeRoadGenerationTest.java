@@ -62,6 +62,9 @@ final class BridgeRoadGenerationTest {
             var plan = BeamSectionTest.plan(design);
             var detach = RoadSectionView.register(new RoadSectionView.Reader() {
                 public RoadSectionView get() { return snapshot.current(1, 1); }
+                public java.util.Optional<Set<RoadSectionView.Position>> surfaces() {
+                    return java.util.Optional.of(snapshot.surfaces());
+                }
                 public RoadSectionView.Cell inspect(RoadSectionView.Position p) { return snapshot.inspect(p); }
                 public Map<RoadSectionView.Position, RoadSectionView.Cell> columns(Set<RoadSectionView.Column> c) {
                     return snapshot.columns(c);
@@ -82,6 +85,26 @@ final class BridgeRoadGenerationTest {
                     else assertEquals(surface.materialId(), w.state(), pos::toString);
                 }
                 assertEquals(missing.size(), report.unmatchedSurfaces());
+                var coverage = report.coverage().orElseThrow();
+                var deck = new java.util.HashSet<net.minecraft.util.math.BlockPos>();
+                for (var w : plan.writes()) if (plan.roles().get(w) == BridgeProject.Role.DECK_SURFACE)
+                    deck.add(new net.minecraft.util.math.BlockPos(w.x(), w.y(), w.z()));
+                int expected = 0;
+                var uncovered = new java.util.HashSet<RoadSectionView.Position>();
+                for (var cell : result.expectedRoadSurfaces.values()) {
+                    if (!edge.getId().equals(cell.roadId())) continue;
+                    var p = cell.position();
+                    int x = 2 * p.getX() + 1, z = 2 * p.getZ() + 1;
+                    int station10 = sign * (mode.equals("diagonal") ? 3 * x + 4 * z : 5 * x);
+                    if (station10 < 160 || station10 >= 640) continue;
+                    expected++;
+                    if (!deck.contains(p)) uncovered.add(new RoadSectionView.Position(p.getX(), p.getY(), p.getZ()));
+                }
+                assertEquals(expected, coverage.expected());
+                assertEquals(uncovered.size(), coverage.roadOnly());
+                if (uncovered.isEmpty()) assertNull(coverage.firstRoadOnly());
+                else assertTrue(uncovered.contains(coverage.firstRoadOnly()));
+                System.out.println(mode + sign + " " + coverage);
                 if (mode.equals("diagonal")) {
                     // Supercover includes partial edge cells that the road stamps can omit.
                     assertTrue(deckCount - missing.size() >= 48 * section.carriagewayWidth);
@@ -90,6 +113,7 @@ final class BridgeRoadGenerationTest {
                     assertEquals(48 * section.totalHardSurfaceWidthBlocks(), deckCount);
                     assertTrue(missing.isEmpty(), report::toString);
                     assertNull(report.firstGap());
+                    assertEquals(0, coverage.roadOnly());
                 }
                 assertEquals(0, report.differentSurfaceMaterials());
                 assertEquals(0, report.changedRoadTargets());
@@ -140,6 +164,9 @@ final class BridgeRoadGenerationTest {
             var plan = BeamSectionTest.plan(design);
             var detach = RoadSectionView.register(new RoadSectionView.Reader() {
                 public RoadSectionView get() { return snapshot.current(1, 1); }
+                public java.util.Optional<Set<RoadSectionView.Position>> surfaces() {
+                    return java.util.Optional.of(snapshot.surfaces());
+                }
                 public RoadSectionView.Cell inspect(RoadSectionView.Position p) { return snapshot.inspect(p); }
                 public Map<RoadSectionView.Position, RoadSectionView.Cell> columns(Set<RoadSectionView.Column> c) {
                     return snapshot.columns(c);
@@ -148,6 +175,8 @@ final class BridgeRoadGenerationTest {
             try {
                 var report = BridgeRoadImport.compare(design, plan);
                 assertEquals(0, report.unmatchedSurfaces(), report::toString);
+                assertEquals(new BridgeRoadImport.Coverage(32 * section.carriagewayWidth, 0, null),
+                    report.coverage().orElseThrow());
                 assertEquals(0, report.differentSurfaceMaterials(), report::toString);
                 assertEquals(0, report.changedRoadTargets(), report::toString);
                 assertEquals(0, report.changedRoadLayers(), report::toString);

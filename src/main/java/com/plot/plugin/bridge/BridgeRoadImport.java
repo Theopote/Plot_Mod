@@ -47,7 +47,61 @@ final class BridgeRoadImport {
 
     record Comparison(int overlappingWrites, int differingTargets, int unmatchedSurfaces,
                       int differentSurfaceMaterials, int changedRoadTargets, int changedRoadLayers,
-                      RoadSectionView.Position firstOverlap, String firstRoles, RoadSectionView.Position firstGap) {}
+                      RoadSectionView.Position firstOverlap, String firstRoles, RoadSectionView.Position firstGap,
+                      java.util.Optional<Coverage> coverage) {}
+
+    record Coverage(int expected, int roadOnly, RoadSectionView.Position firstRoadOnly) {}
+
+    // Project cell centers onto the original road, even after bridge edits. At a bend
+    // equally near legs can disagree on slice membership; do not claim coverage then.
+    private static Boolean inSlice(RoadSectionView s, RoadSectionView.Position p) {
+        double x = s.x0(), z = s.z0(), start = 0, best = Double.POSITIVE_INFINITY;
+        Boolean inside = null;
+        for (int i = 0; i <= s.via().size(); i++) {
+            var v = i == s.via().size() ? null : s.via().get(i);
+            double endX = v == null ? s.x1() : v.x(), endZ = v == null ? s.z1() : v.z();
+            double end = v == null ? s.length() : v.station();
+            double dx = endX - x, dz = endZ - z;
+            double px = p.x() + .5 - x, pz = p.z() + .5 - z;
+            double t = (px * dx + pz * dz) / (dx * dx + dz * dz);
+            double clamped = Math.clamp(t, 0, 1);
+            double ex = px - clamped * dx, ez = pz - clamped * dz;
+            double distance = ex * ex + ez * ez;
+            double station = start + clamped * (end - start);
+            boolean member = !(i == 0 && t < 0) && station >= s.from() && station < s.to();
+            if (distance < best - 1e-9) {
+                best = distance;
+                inside = member;
+            } else if (Math.abs(distance - best) <= 1e-9 && inside != null && inside != member) {
+                inside = null;
+            }
+            x = endX;
+            z = endZ;
+            start = end;
+        }
+        return inside;
+    }
+
+    private static java.util.Optional<Coverage> coverage(RoadSectionView source, BridgePlacementPlan plan,
+            java.util.Map<RoadSectionView.Position, BridgePlacementPlan.Write> writes) {
+        var surfaces = source.selectedSurfaces();
+        if (surfaces.isEmpty()) return java.util.Optional.empty();
+        var order = java.util.Comparator.comparingInt(RoadSectionView.Position::x)
+            .thenComparingInt(RoadSectionView.Position::y).thenComparingInt(RoadSectionView.Position::z);
+        int expected = 0, missing = 0;
+        RoadSectionView.Position first = null;
+        for (var p : surfaces.get()) {
+            Boolean member = inSlice(source, p);
+            if (member == null) return java.util.Optional.empty();
+            if (!member) continue;
+            expected++;
+            var w = writes.get(p);
+            if (w != null && plan.roles().get(w) == Role.DECK_SURFACE) continue;
+            missing++;
+            if (first == null || order.compare(p, first) < 0) first = p;
+        }
+        return java.util.Optional.of(new Coverage(expected, missing, first));
+    }
 
     /** Diagnostic only. No matches, even a perfect surface match, can grant ownership. */
     static Comparison compare(Design design, BridgePlacementPlan plan) {
@@ -85,7 +139,8 @@ final class BridgeRoadImport {
             overlaps++;
             if (!cell.target().equals(entry.getValue().state())) differs++;
         }
-        return new Comparison(overlaps, differs, gaps, materials, targets, layers, first, firstRoles, firstGap);
+        return new Comparison(overlaps, differs, gaps, materials, targets, layers, first, firstRoles, firstGap,
+            coverage(design.source(), plan, positions));
     }
     private static int walk(RoadSectionView source) { return Math.addExact(source.surfaceAt(source.from()), 1); }
 

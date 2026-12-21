@@ -129,4 +129,13 @@ public final class RoadSectionSnapshot {
         if (cells == null) throw new IllegalArgumentException("road_compare_budget");
         return cells.get(p);
     }
+
+    public java.util.Set<Position> surfaces() {
+        if (cells == null) throw new IllegalArgumentException("road_compare_budget");
+        var selected = new java.util.HashSet<Position>();
+        cells.forEach((pos, cell) -> {
+            if (section.road().equals(cell.surfaceRoad())) selected.add(pos);
+        });
+        return java.util.Set.copyOf(selected);
+    }
 }

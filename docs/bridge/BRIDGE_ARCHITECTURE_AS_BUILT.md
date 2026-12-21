@@ -26,6 +26,8 @@ RoadSectionSnapshot.bands 从 ResolvedCrossSection 复制行车道、路肩、�
 
 RoadSectionSnapshot.alignRaster 在记录预算内核对至少 5 格长的正交直路。去掉两端各一格，要求所有内部横排都由同一边提供、覆盖列集合相同、连续且与断面宽度相符。把最小方块坐标加半宽作为桥梁横向中心，偏移超过一格就保留原线位。Bands.rasterCenter 参与摘要和存档，旧版本缺省不写。导入提示、正式路径与接缝判定共用 BridgeRoadImport.path。原始来源坐标和纵向里程不变。对有纵坡数据且端点为整数的正交段，按各内部横排方块中心距起点的绝对距离向下取整，定位来源高度数组。仅在各排内部标高一致且所有校正量不超过一格时整体采用。首末采样保留。未通过时沿用原纵坡采样。
 
+RoadSectionSnapshot.surfaces 只导出所选边的预期路面坐标，最多 32768 条。RoadSectionView.selectedSurfaces 复核项目来源、版本、摘要和实例。BridgeRoadImport.coverage 以原始道路的最近线段投影、半开里程和精确 XYZ 检查桥面。等距线段对区间归属结论不一致时不输出覆盖统计。未匹配的首格按 X、Y、Z 排序，避免集合遍历顺序影响结果。反查只看区段内预期路面，正查遍历全部桥面。
+
 RoadSectionView.Accent 记录行车道点缀材质和比例，参与来源摘要。旧存档缺省为空。BridgeRoadSeams 根据同源预期路面统计点缀列和净空内抬高的边缘列，不用随机采样重建路面。BridgeRuntime.RoadReview 绑定桥梁预览令牌、项目对象和道路快照实例。生成前后与展示时检查，几何相同的重新捕获也会使旧结果失效。
 
 ## 线程与限制
