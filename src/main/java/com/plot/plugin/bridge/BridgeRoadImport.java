@@ -48,9 +48,32 @@ final class BridgeRoadImport {
     record Comparison(int overlappingWrites, int differingTargets, int unmatchedSurfaces,
                       int differentSurfaceMaterials, int changedRoadTargets, int changedRoadLayers,
                       RoadSectionView.Position firstOverlap, String firstRoles, RoadSectionView.Position firstGap,
-                      java.util.Optional<Coverage> coverage) {}
+                      java.util.Optional<Partition> partition) {
+        java.util.Optional<Coverage> coverage() { return partition.map(Partition::coverage); }
+    }
 
     record Coverage(int expected, int roadOnly, RoadSectionView.Position firstRoadOnly) {}
+
+    /** Evidence only. No category authorizes removal of a road write. */
+    enum Boundary { SHARED, ROAD_ONLY, END_SHARED, END_EXTRA, HEIGHT_MISMATCH, DECK_EXTRA }
+    static final class Partition {
+        private final Coverage coverage;
+        private final java.util.Map<RoadSectionView.Position, Boundary> cells;
+        private final java.util.Set<RoadSectionView.Position> otherOverlaps;
+        private final int[] counts = new int[Boundary.values().length];
+
+        private Partition(Coverage coverage, java.util.Map<RoadSectionView.Position, Boundary> cells,
+                          java.util.Set<RoadSectionView.Position> otherOverlaps) {
+            this.coverage = coverage;
+            this.cells = java.util.Map.copyOf(cells);
+            this.otherOverlaps = java.util.Set.copyOf(otherOverlaps);
+            for (var kind : cells.values()) counts[kind.ordinal()]++;
+        }
+        Coverage coverage() { return coverage; }
+        java.util.Map<RoadSectionView.Position, Boundary> cells() { return cells; }
+        java.util.Set<RoadSectionView.Position> otherOverlaps() { return otherOverlaps; }
+        int count(Boundary kind) { return counts[kind.ordinal()]; }
+    }
 
     // Project cell centers onto the original road, even after bridge edits. At a bend
     // equally near legs can disagree on slice membership; do not claim coverage then.
@@ -82,25 +105,51 @@ final class BridgeRoadImport {
         return inside;
     }
 
-    private static java.util.Optional<Coverage> coverage(RoadSectionView source, BridgePlacementPlan plan,
-            java.util.Map<RoadSectionView.Position, BridgePlacementPlan.Write> writes) {
+    private static java.util.Optional<Partition> partition(RoadSectionView source, BridgePlacementPlan plan,
+            java.util.Map<RoadSectionView.Position, BridgePlacementPlan.Write> writes,
+            java.util.Map<RoadSectionView.Position, RoadSectionView.Cell> targets) {
         var surfaces = source.selectedSurfaces();
         if (surfaces.isEmpty()) return java.util.Optional.empty();
         var order = java.util.Comparator.comparingInt(RoadSectionView.Position::x)
             .thenComparingInt(RoadSectionView.Position::y).thenComparingInt(RoadSectionView.Position::z);
         int expected = 0, missing = 0;
+        var cells = new java.util.HashMap<RoadSectionView.Position, Boundary>();
+        var columns = new java.util.HashSet<RoadSectionView.Column>();
+        var other = new java.util.HashSet<RoadSectionView.Position>();
         RoadSectionView.Position first = null;
         for (var p : surfaces.get()) {
             Boolean member = inSlice(source, p);
             if (member == null) return java.util.Optional.empty();
-            if (!member) continue;
-            expected++;
             var w = writes.get(p);
-            if (w != null && plan.roles().get(w) == Role.DECK_SURFACE) continue;
+            boolean deck = w != null && plan.roles().get(w) == Role.DECK_SURFACE;
+            if (!member) {
+                if (deck) cells.put(p, Boundary.END_SHARED);
+                continue;
+            }
+            expected++;
+            columns.add(p.column());
+            if (deck) {
+                cells.put(p, Boundary.SHARED);
+                continue;
+            }
+            cells.put(p, Boundary.ROAD_ONLY);
             missing++;
             if (first == null || order.compare(p, first) < 0) first = p;
         }
-        return java.util.Optional.of(new Coverage(expected, missing, first));
+        for (var entry : writes.entrySet()) {
+            var p = entry.getKey();
+            var target = targets.get(p);
+            boolean sameEdge = target != null && source.road().equals(target.surfaceRoad());
+            if (surfaces.get().contains(p) != sameEdge) throw new IllegalArgumentException("road_source");
+            boolean deck = plan.roles().get(entry.getValue()) == Role.DECK_SURFACE;
+            if (target != null && target.target() != null && (!deck || !sameEdge)) other.add(p);
+            if (!deck || cells.containsKey(p)) continue;
+            Boolean member = inSlice(source, p);
+            if (member == null) return java.util.Optional.empty();
+            cells.put(p, !member ? Boundary.END_EXTRA
+                : columns.contains(p.column()) ? Boundary.HEIGHT_MISMATCH : Boundary.DECK_EXTRA);
+        }
+        return java.util.Optional.of(new Partition(new Coverage(expected, missing, first), cells, other));
     }
 
     /** Diagnostic only. No matches, even a perfect surface match, can grant ownership. */
@@ -140,7 +189,7 @@ final class BridgeRoadImport {
             if (!cell.target().equals(entry.getValue().state())) differs++;
         }
         return new Comparison(overlaps, differs, gaps, materials, targets, layers, first, firstRoles, firstGap,
-            coverage(design.source(), plan, positions));
+            partition(design.source(), plan, positions, cells));
     }
     private static int walk(RoadSectionView source) { return Math.addExact(source.surfaceAt(source.from()), 1); }
 

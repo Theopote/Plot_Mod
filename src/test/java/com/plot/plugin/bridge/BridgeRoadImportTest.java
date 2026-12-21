@@ -24,7 +24,9 @@ final class BridgeRoadImportTest {
             new RoadSectionView.Position(14, 63, 12)); // outside deck width
         var detach = RoadSectionView.register(new RoadSectionView.Reader() {
             public RoadSectionView get() { return road; }
-            public RoadSectionView.Cell inspect(RoadSectionView.Position p) { return null; }
+            public RoadSectionView.Cell inspect(RoadSectionView.Position p) {
+                return entries.contains(p) ? new RoadSectionView.Cell("minecraft:stone", "ROAD", "road") : null;
+            }
             public java.util.Optional<java.util.Set<RoadSectionView.Position>> surfaces() {
                 return java.util.Optional.of(entries);
             }
@@ -32,6 +34,40 @@ final class BridgeRoadImportTest {
         try {
             var report = BridgeRoadImport.compare(design, plan);
             assertEquals(new BridgeRoadImport.Coverage(3, 2, first), report.coverage().orElseThrow());
+            var split = report.partition().orElseThrow();
+            assertEquals(BridgeRoadImport.Boundary.ROAD_ONLY, split.cells().get(first));
+            assertEquals(BridgeRoadImport.Boundary.SHARED, split.cells().get(new RoadSectionView.Position(-15, 63, 0)));
+            assertThrows(UnsupportedOperationException.class, split.cells()::clear);
+            assertFalse(plan.isEligibleForConstruction(plan.key(), plan.job()));
+        } finally {
+            detach.run();
+        }
+    }
+
+    @Test void partitionSeparatesHeightConflictAndRejectsInconsistentEdgeEvidence() {
+        var road = source("p", 63);
+        var design = BridgeRoadImport.create("sample", road.slice(5, 35));
+        var plan = BeamSectionTest.plan(design);
+        var upper = new RoadSectionView.Position(0, 64, 0);
+        var lower = new RoadSectionView.Position(0, 63, 0);
+        var inconsistent = new java.util.concurrent.atomic.AtomicBoolean();
+        var detach = RoadSectionView.register(new RoadSectionView.Reader() {
+            public RoadSectionView get() { return road; }
+            public RoadSectionView.Cell inspect(RoadSectionView.Position p) {
+                if (!p.equals(lower)) return null;
+                return new RoadSectionView.Cell("minecraft:air", "CUT", inconsistent.get() ? "road" : null);
+            }
+            public java.util.Optional<java.util.Set<RoadSectionView.Position>> surfaces() {
+                return java.util.Optional.of(java.util.Set.of(upper));
+            }
+        });
+        try {
+            var split = BridgeRoadImport.compare(design, plan).partition().orElseThrow();
+            assertEquals(BridgeRoadImport.Boundary.HEIGHT_MISMATCH, split.cells().get(lower));
+            assertEquals(BridgeRoadImport.Boundary.ROAD_ONLY, split.cells().get(upper));
+            assertEquals(java.util.Set.of(lower), split.otherOverlaps());
+            inconsistent.set(true);
+            assertThrows(IllegalArgumentException.class, () -> BridgeRoadImport.compare(design, plan));
             assertFalse(plan.isEligibleForConstruction(plan.key(), plan.job()));
         } finally {
             detach.run();

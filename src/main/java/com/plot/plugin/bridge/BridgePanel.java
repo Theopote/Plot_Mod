@@ -1610,6 +1610,13 @@ public final class BridgePanel {
                 if (c.coverage().isPresent()) {
                     var coverage = c.coverage().get();
                     ImGui.textWrapped(tr("road_reverse") + " " + coverage.expected() + " / " + coverage.roadOnly());
+                    var split = c.partition().orElseThrow();
+                    ImGui.textWrapped(tr("road_boundary") + " " + split.count(BridgeRoadImport.Boundary.SHARED)
+                        + " / " + split.count(BridgeRoadImport.Boundary.END_SHARED)
+                        + " / " + split.count(BridgeRoadImport.Boundary.END_EXTRA));
+                    ImGui.textWrapped(tr("road_extra") + " " + split.count(BridgeRoadImport.Boundary.DECK_EXTRA)
+                        + " / " + split.count(BridgeRoadImport.Boundary.HEIGHT_MISMATCH)
+                        + " / " + split.otherOverlaps().size());
                     var p = coverage.firstRoadOnly();
                     if (p != null) ImGui.textWrapped(tr("road_uncovered") + " " + p.x() + ", " + p.y() + ", " + p.z());
                 } else ImGui.textWrapped(tr("road_reverse_unknown"));

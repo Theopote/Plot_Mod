@@ -28,6 +28,8 @@ RoadSectionSnapshot.alignRaster 在记录预算内核对至少 5 格长的正交
 
 RoadSectionSnapshot.surfaces 只导出所选边的预期路面坐标，最多 32768 条。RoadSectionView.selectedSurfaces 复核项目来源、版本、摘要和实例。BridgeRoadImport.coverage 以原始道路的最近线段投影、半开里程和精确 XYZ 检查桥面。等距线段对区间归属结论不一致时不输出覆盖统计。未匹配的首格按 X、Y、Z 排序，避免集合遍历顺序影响结果。反查只看区段内预期路面，正查遍历全部桥面。
 
+BridgeRoadImport.Partition 对区段内预期路面与全桥桥面坐标的并集逐格分类。SHARED 与 ROAD_ONLY 分别表示同高共用和道路独有。END_SHARED 与 END_EXTRA 区分端外有无同源路面。区段内未匹配桥面按同列是否有其他高度的道路期望分为 HEIGHT_MISMATCH 与 DECK_EXTRA。otherOverlaps 单列非桥面或非同源路面的实际重叠写入，包括清空。分类与计数在比较时一次性生成。该结果没有写入或排除权限。
+
 RoadSectionView.Accent 记录行车道点缀材质和比例，参与来源摘要。旧存档缺省为空。BridgeRoadSeams 根据同源预期路面统计点缀列和净空内抬高的边缘列，不用随机采样重建路面。BridgeRuntime.RoadReview 绑定桥梁预览令牌、项目对象和道路快照实例。生成前后与展示时检查，几何相同的重新捕获也会使旧结果失效。
 
 ## 线程与限制

@@ -104,9 +104,31 @@ final class BridgeRoadGenerationTest {
                 assertEquals(uncovered.size(), coverage.roadOnly());
                 if (uncovered.isEmpty()) assertNull(coverage.firstRoadOnly());
                 else assertTrue(uncovered.contains(coverage.firstRoadOnly()));
-                System.out.println(mode + sign + " " + coverage);
+                var split = report.partition().orElseThrow();
+                assertEquals(deckCount + uncovered.size(), split.cells().size());
+                assertEquals(expected - uncovered.size(), split.count(BridgeRoadImport.Boundary.SHARED));
+                assertEquals(missing.size(), split.count(BridgeRoadImport.Boundary.END_EXTRA)
+                    + split.count(BridgeRoadImport.Boundary.DECK_EXTRA)
+                    + split.count(BridgeRoadImport.Boundary.HEIGHT_MISMATCH));
+                assertEquals(0, split.count(BridgeRoadImport.Boundary.HEIGHT_MISMATCH));
+                assertEquals(mode.equals("grade") ? 24 : 0, split.otherOverlaps().size());
+                for (var p : deck) {
+                    int x = 2 * p.getX() + 1, z = 2 * p.getZ() + 1;
+                    int station10 = sign * (mode.equals("diagonal") ? 3 * x + 4 * z : 5 * x);
+                    boolean inside = station10 >= 160 && station10 < 640;
+                    var surface = result.expectedRoadSurfaces.get(p);
+                    boolean shared = surface != null && edge.getId().equals(surface.roadId());
+                    var kind = inside
+                        ? (shared ? BridgeRoadImport.Boundary.SHARED : BridgeRoadImport.Boundary.DECK_EXTRA)
+                        : (shared ? BridgeRoadImport.Boundary.END_SHARED : BridgeRoadImport.Boundary.END_EXTRA);
+                    assertEquals(kind, split.cells().get(new RoadSectionView.Position(p.getX(), p.getY(), p.getZ())));
+                }
                 if (mode.equals("diagonal")) {
                     // Supercover includes partial edge cells that the road stamps can omit.
+                    assertEquals(413, split.count(BridgeRoadImport.Boundary.SHARED));
+                    assertEquals(39, split.count(BridgeRoadImport.Boundary.DECK_EXTRA));
+                    assertEquals(12, split.count(BridgeRoadImport.Boundary.END_SHARED));
+                    assertEquals(0, split.count(BridgeRoadImport.Boundary.END_EXTRA));
                     assertTrue(deckCount - missing.size() >= 48 * section.carriagewayWidth);
                     if (!missing.isEmpty()) assertTrue(missing.contains(report.firstGap()));
                 } else {
