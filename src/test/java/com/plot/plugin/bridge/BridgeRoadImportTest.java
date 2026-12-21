@@ -121,6 +121,50 @@ final class BridgeRoadImportTest {
             public RoadSectionView.Cell inspect(RoadSectionView.Position p) { return null; }
         };
     }
+    @Test void refusesCrowdedAndOverBudgetChangesWithoutFlattening() {
+        for (int spacing : new int[]{2, 4}) {
+            int changes = spacing == 2 ? 2 : 32;
+            int length = (changes + 1) * spacing;
+            var levels = new java.util.ArrayList<Integer>();
+            for (int i = 0; i <= length; i++)
+                levels.add(63 + Math.min(changes, i / spacing) % 2);
+            var road = new RoadSectionView("p", "a", "w", "d", "proj", "r", "edge", 1,
+                0, 0, length, 0, 63, 7, 0, length, source("p", 63).bands(), levels);
+            var failure = assertThrows(IllegalArgumentException.class,
+                () -> BridgeRoadImport.create("dense", road));
+            assertEquals("road_grade", failure.getMessage());
+        }
+    }
+
+    @Test void isolatedCrestAndDipMatchEveryColumnAfterSyncAndReload(@TempDir Path dir) throws Exception {
+        for (int sign : new int[]{-1, 1}) {
+            var levels = new java.util.ArrayList<Integer>();
+            for (int i = 0; i <= 40; i++)
+                levels.add(63 + (i >= 8 && i < 16 ? 1 : i >= 22 && i < 33 ? -1 : 0));
+            var road = new RoadSectionView("p", "a", "w", "d", "proj", "r", "edge", 1,
+                0, 0, sign * 40, 0, 63, 7, 0, 40, source("p", 63).bands(), levels);
+            var original = BridgeRoadImport.create("hills", road.slice(4, 36));
+            var synced = BridgeRoadImport.resync(original, road);
+            assertEquals(8, synced.profile().controls().size());
+            var store = new BridgeStore(dir.resolve("sign" + sign), "p", "a.plot");
+            var project = store.load().add(synced);
+            store.save(project);
+            assertEquals(project, store.load());
+            var plan = BeamSectionTest.plan(store.load().bridges().getFirst());
+            assertTrue(plan.importOnly());
+            assertFalse(plan.isEligibleForConstruction(plan.key(), plan.job()));
+            var columns = new java.util.HashSet<Integer>();
+            plan.roles().forEach((w, role) -> {
+                if (role == BridgeProject.Role.DECK_SURFACE) {
+                    int i = sign > 0 ? w.x() : -1 - w.x();
+                    columns.add(i);
+                    assertEquals(levels.get(i).intValue(), w.y());
+                }
+            });
+            assertEquals(32, columns.size());
+        }
+    }
+
     @Test void gradedSourcesRequireExactColumnAgreementInBothDirections() {
         var levels = new java.util.ArrayList<Integer>();
         for (int i = 0; i <= 32; i++) levels.add(63 + (i + 4) / 8);

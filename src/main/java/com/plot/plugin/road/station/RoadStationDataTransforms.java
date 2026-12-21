@@ -2406,6 +2406,13 @@ public final class RoadStationDataTransforms {
             if (seamSection == null) {
                 return null;
             }
+            // Equal resolved values today do not prove equivalence after a defaults edit.
+            // A synthetic key must not pin a previously inherited lamp interval.
+            var template = nearestKeyframeTemplate(sorted, defaultSection, shift);
+            if (template.getStreetFurniture().getStreetlightSpacing() == null
+                    && seamSection.getStreetFurniture().getStreetlightSpacing() != null) {
+                return null;
+            }
         }
         List<StationCrossSection> rotated = new ArrayList<>();
         rotated.add(StationCrossSection.at(0.0, seamSection.copy()));

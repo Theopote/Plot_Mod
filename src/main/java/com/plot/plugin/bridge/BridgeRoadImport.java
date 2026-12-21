@@ -77,20 +77,51 @@ final class BridgeRoadImport {
         return end == walk(s) ? null : new BridgeProfile(end, List.of());
     }
 
-    // Only accept a projected grade when every deck column agrees with the road raster.
     private static Design checked(Design design) {
         var s = design.source();
-        if (s.heights().isEmpty()) return design;
+        if (s.heights().isEmpty() || matches(design)) return design;
+        var controls = new java.util.ArrayList<BridgeProfile.Control>();
+        int y = walk(s);
+        // Bracket isolated unit changes symmetrically around the raster boundary.
+        // Leave a margin for millionth-station rounding and reject crowded transitions.
+        double last = s.from();
+        for (int i = (int) Math.floor(s.from()) + 1; i < s.to(); i++) {
+            int next = Math.addExact(s.surfaceAt(i), 1);
+            if (next == y) continue;
+            if (Math.abs((long) next - y) != 1 || i - .75 - last < 1.01 || s.to() - i < 1.76
+                    || controls.size() + 2 > BridgeProfile.MAX_CONTROLS)
+                throw new IllegalArgumentException("road_grade");
+            controls.add(control(s, i - .75, y));
+            controls.add(control(s, i + .75, next));
+            last = i + .75;
+            y = next;
+        }
+        if (controls.isEmpty() || y != Math.addExact(s.surfaceAt(s.to()), 1))
+            throw new IllegalArgumentException("road_grade");
+        var fitted = new Design(design.id(), design.revision(), design.name(), design.alignment(),
+            design.elevation(), design.section(), new BridgeProfile(y, controls), design.spans(), s);
+        if (!matches(fitted)) throw new IllegalArgumentException("road_grade");
+        return fitted;
+    }
+
+    private static BridgeProfile.Control control(RoadSectionView s, double station, int y) {
+        int fraction = (int) Math.round((station - s.from()) * BridgeProfile.SCALE / (s.to() - s.from()));
+        return new BridgeProfile.Control(fraction, y);
+    }
+
+    // Both linear and piecewise grades must match the actual planner's deck columns.
+    private static boolean matches(Design design) {
+        var s = design.source();
         var alignment = BridgePath.resolve(design.alignment(), s.totalWidth());
         for (var sweep : BridgePlanner.prepare(design).sweeps()) {
             if (sweep.role() != Role.DECK_SURFACE) continue;
             for (var row : sweep.rows()) for (int x = row.start(); x < row.end(); x++) {
                 double station = s.from() + alignment.nearestStation(x, row.z());
                 if (s.surfaceAt(Math.clamp(station, s.from(), s.to())) != sweep.top() - 1)
-                    throw new IllegalArgumentException("road_grade");
+                    return false;
             }
         }
-        return design;
+        return true;
     }
 
     private static Alignment path(RoadSectionView s) {

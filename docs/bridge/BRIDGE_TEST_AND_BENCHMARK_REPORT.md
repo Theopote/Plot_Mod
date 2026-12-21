@@ -1,6 +1,15 @@
 # 桥梁测试与性能报告
 
-2026-12-20 工作树。以本机 Gradle 输出与 XML 为准。当前工作树无 CI 运行链接。旧基线 [CI 49964436997](https://github.com/Theopote/Plot_Mod/actions/runs/49964436997) 不能代替本轮验证。其他阶段命令、失败和复测见 [开发记录](BRIDGE_DEVELOPMENT_STATUS.md)。
+2026-12-21 工作树。以本机 Gradle 输出与 XML 为准。当前工作树无 CI 运行链接。旧基线 [CI 49964436997](https://github.com/Theopote/Plot_Mod/actions/runs/49964436997) 不能代替本轮验证。其他阶段命令、失败和复测见 [开发记录](BRIDGE_DEVELOPMENT_STATUS.md)。
+
+## 2026-12-21 分段坡与全仓库回归
+
+- 6b365c336 加本地变更。bridge-r9-hills.log 435 项通过，bridge-r9-hills-limits.log 436 项通过。新增峰谷样例导入里程 4–36，按两个朝向逐格核对重载后的正式计划。两格间隔和 32 次升降均拒绝。
+- bridge-r10-hills-full.log 退出 1，8127 通过、4 失败、2 跳过。服务端冒烟与 24 个 GameTest 通过。PlotLangParityTest 检出 129 个英文键缺失，涉及道路、图案和建筑。补译并按中文核对格式占位符。
+- bridge-r10-seam-diag.log 与 bridge-r10-seam-stations.log 均为 31 通过、3 失败。Phase243LoopSeamInvariantTest 的 gen09 在周长 40、移动 5 格时将旧里程 40 的四车道与新里程 35 的单车道比较。闭环横断面以 [0,L) 为准，比较时将精确终点归零。ls07、gen06 在平滑插值将继承的路灯间隔固化时未拒绝，现已加保护。临时诊断输出已移除。
+- bridge-r10-seam-repair.log 定向 34 项通过。随后为 gen09 增加 5 个位置的撤销、重做后重载断面对照。
+
+- bridge-r10-hills-recheck.log 全量复验成功，用时 7 分 37 秒。XML 合计 8133 项，8131 通过、2 跳过、0 失败、0 错误。Phase243LoopSeamInvariantTest 27 项通过，构建、24 项 GameTest 与服务端冒烟通过。未运行当前远程 CI 或客户端验收。
 
 ## 环境和复现
 

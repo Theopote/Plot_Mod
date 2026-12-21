@@ -811,6 +811,15 @@ class Phase243LoopSeamInvariantTest {
         assertEquals(
             manager.getNetwork().getRoad("loop").getVariableCrossSections().getTransitionMode(),
             restored.getRoad("loop").getVariableCrossSections().getTransitionMode());
+        // The old seam moves to L - 5. Both sides of its STEP must survive redo and reload.
+        var defaults = new RoadSystemConfig("test");
+        var original = RoadNetwork.parseSnapshot(jsonBefore);
+        for (double station : new double[]{0, .01, L / 2 - .01, L / 2, L - .01}) {
+            var expected = VariableCrossSectionResolver.resolve(original, original.getRoad("loop"), station, defaults);
+            double shifted = station < 5 ? station + L - 5 : station - 5;
+            var actual = VariableCrossSectionResolver.resolve(restored, restored.getRoad("loop"), shifted, defaults);
+            assertTrue(expected.displayEquals(actual), "physical section at " + station);
+        }
     }
 
     private static RoadSystemConfig flatWidthConfig() {

@@ -2569,10 +2569,14 @@ public final class RoadNetworkManager {
                 if (beforeRoad.getVariableCrossSections() != null
                         && !beforeRoad.getVariableCrossSections().isEmpty()
                         && afterRoad.getVariableCrossSections() != null) {
+                    // A closed loop owns [0, length). An edge end can denote the same
+                    // physical boundary as the next edge start, including a STEP change.
+                    double beforeChainage = beforeStation.get().chainageMeters();
+                    double afterChainage = afterStation.get().chainageMeters();
                     var beforeCs = com.plot.plugin.road.model.section.VariableCrossSectionResolver.resolve(
-                        beforeNetwork, beforeRoad, beforeStation.get().chainageMeters(), resolveDefaults);
+                        beforeNetwork, beforeRoad, beforeChainage == loopLength ? 0.0 : beforeChainage, resolveDefaults);
                     var afterCs = com.plot.plugin.road.model.section.VariableCrossSectionResolver.resolve(
-                        afterNetwork, afterRoad, afterStation.get().chainageMeters(), resolveDefaults);
+                        afterNetwork, afterRoad, afterChainage == afterLength ? 0.0 : afterChainage, resolveDefaults);
                     if (!beforeCs.displayEquals(afterCs)) {
                         return false;
                     }

@@ -40,12 +40,12 @@
 | R8 | R8-01 栈桥、R8-02 廊桥 | NOT STARTED | IN PROGRESS | BridgeTrestleTest、BridgeCoverTest、RailingTest | 已实现栈桥、廊桥，客户端待验 |
 | R8 | R8-03 附属、R8-04 预设 | PARTIAL | IN PROGRESS | RailingTest、BridgeCatalogTest | 30 项模拟场地，正交平坡单轨 |
 | R8 | R8-05 四标签最终 UI | PARTIAL | IN PROGRESS | | |
-| R9 | R9-01 只读道路导入 | PARTIAL | IN PROGRESS | BridgeRoadImportTest | 有效预览、已保存项目、2–64 点开放中心线，含逐格匹配的等坡 |
+| R9 | R9-01 只读道路导入 | PARTIAL | IN PROGRESS | BridgeRoadImportTest | 有效预览、已保存项目、2–64 点开放中心线，含逐格匹配的等坡及分段坡 |
 | R9 | R9-02 独占归属和接缝 | PARTIAL | IN PROGRESS | BridgeRoadImportTest | 只读 XYZ、桥下、净空、同源重叠及正交接缝预检，未接管 |
 | R10 | R10-01..05 性能、故障、回归、真机、交付 | PARTIAL | IN PROGRESS | BridgePerformanceTest 与交付文档 | 本地全量通过，真机与当前 CI 待验 |
 
 阶段停止点：R9 只读导入与预检
-下一最先可执行任务：R9-01 非线性纵断面与道路真实断面映射、R9-02 原子归属与接缝，R8-05 客户端验收，保留 R3-02 扩展验收项。R1 客户端与发布准入继续冻结。
+下一最先可执行任务：R9-01 道路真实断面映射与斜交坡道验证、R9-02 原子归属与接缝，R8-05 客户端验收，保留 R3-02 扩展验收项。R1 客户端与发布准入继续冻结。
 安全冻结是否变化：否（证据及确认人，不得提前解除）
 
 ### CUT 风险关闭记录
@@ -189,6 +189,12 @@
 | 2026-12-20 | R9 接缝预检 | test 定向 | 0 | 434/0/0 | bridge-r9-seams.log | PASS |
 | 2026-12-20 | R10 基准复测 | benchmarkTest | 0 | 1/0/0 | bridge-r10-bench-recheck.log | PASS |
 | 2026-12-20 | 079a64b56 + 道路预检与 B06 语义测试 | JDK21 -I .gradle/bridge-r3/all.gradle test build runServerSmoke runGameTest --continue | 0 | 8116/0/2 | bridge-r10-recheck.log | PASS，24 GameTest 与冒烟通过 |
+| 2026-12-21 | 6b365c336 + R9 分段坡 | 隔离桥梁 test | 0 | 435/0/0 | bridge-r9-hills.log | PASS |
+| 2026-12-21 | R9 坡变间隔与控制点预算 | 隔离桥梁 test | 0 | 436/0/0 | bridge-r9-hills-limits.log | PASS |
+| 2026-12-21 | R10 分段坡首轮全量 | test build runServerSmoke runGameTest --continue | 1 | 8127/4/2 | bridge-r10-hills-full.log | FAIL，语言键与道路闭环，24 GameTest 与冒烟通过 |
+| 2026-12-21 | R10 补译后定位闭环 | Phase243LoopSeamInvariantTest、PlotLangParityTest、CrossSectionAuditRegressionTest | 1 | 31/3/0 | bridge-r10-seam-diag.log、bridge-r10-seam-stations.log | FAIL，闭环 3 项 |
+| 2026-12-21 | R10 闭环修复 | 同上 | 0 | 34/0/0 | bridge-r10-seam-repair.log | PASS |
+| 2026-12-21 | 6b365c336 + 本地分段坡、闭环、语言资源与重载验证 | test build runServerSmoke runGameTest --continue | 0 | 8131/0/2 | bridge-r10-hills-recheck.log | PASS，24 GameTest 与冒烟通过 |
 
 JDK21 路径为 C:/Program Files/Eclipse Adoptium/jdk-21.0.4.7-hotspot。日志位于工作区根目录，未纳入 Git。git diff --check 返回 0（换行符提示）。基线全量结果不能替代修改后的全量验收。
 
@@ -279,6 +285,10 @@ BridgeStay 由已验证的支撑布局确定塔站，H/A 双侧使用边带，�
 - X808 独立 bridge_yard 中实测平板、箱梁、双梁、拱、刚构、桁架、斜拉、悬索、栈桥、廊桥及轨道带灯共 11 种配置。以正式 plan.key() 进入 BridgeBuild，使用同步 ServerWorld 写入与正常更新，逐格比对施工、撤销、重做、再次撤销。此项不覆盖客户端异步延迟或外部编辑竞态。
 - R8-04 设计面板按族筛选和真实投影卡片；适配按钮对适用结构计算拱高、面板数、塔索/吊杆、柱距、变截面过渡或等跨数，保留路径、断面、纵断面、材质与锁定点，prepare 失败不应用。不替代正式预览。R8-05 标高及纵断面在路径页，横断面、支撑、桥台、附属与材质在构件页。客户端窄窗、弹窗取消和双语手动未验。
 
+### R9-01 分段纵坡（2026-12-21）
+
+BridgeRoadImport.checked 在等坡未匹配时为分离的单格升降生成成对控制点，正式计划逐格复核。isolatedCrestAndDipMatchEveryColumnAfterSyncAndReload 验证正反向各 32 列、重同步、存档和禁建。refusesCrowdedAndOverBudgetChangesWithoutFlattening 验证间隔 2 格与 32 次升降明确拒绝。未放宽世界写入、History 或接管权限。尚未验证真实道路插件斜交坡道的全部横断面。
+
 ### R9-01/02 复测（079a64b56 加工作树）
 
 - 中心线按累计里程裁切，最多保留 62 个内部转点。旧直线存档兼容。按最近投影逐格验证等坡，拒绝无法复现的标高。仅导入，禁止施工。
@@ -310,7 +320,7 @@ BridgeStay 由已验证的支撑布局确定塔站，H/A 双侧使用边带，�
 | F12 UI | PENDING MANUAL | 四标签与双语资源，M01、M10 待验 |
 | F13 预设 | PARTIAL | 30 个正式计划、真实投影，客户端与全部原生材质待验 |
 | F14 性能 | PARTIAL | BridgePerformanceTest，缺客户端帧、网络与连续峰值 |
-| F15 旧插件/服务端 | PENDING MANUAL | bridge-r10-recheck.log 本地 8116 通过、2 跳过，服务端冒烟和 GameTest 24 通过，当前 CI 和手动未验 |
+| F15 旧插件/服务端 | PENDING MANUAL | bridge-r10-hills-recheck.log 本地 8131 通过、2 跳过，服务端冒烟和 GameTest 24 通过，当前 CI 和手动未验 |
 | F16 文档/诊断 | PARTIAL | 六份交付快照，最终版本与客户端证据待补 |
 
 手工验收 M01–M15（主规范 §15.5）：目前均为 NOT RUN（此模板不代表后来测试结果）。为每项填写版本、fixture、截图/录屏或复现、预期/实际；无 GUI 不伪造。M06/M12 与挖方解冻相关；M13/M15 与道路接管相关。
