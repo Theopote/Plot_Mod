@@ -90,11 +90,9 @@ public class ExtendToolOptionRenderer extends AbstractToolOptionRenderer {
         float height = 0;
         UITheme.ThemeColors theme = ThemeManager.getInstance().getCurrentTheme();
         
-        // 在两列表格内规范开启行与内容列，避免文本溢出或被裁切
+        // 状态内容直接写入内容列；勿再画缺失的 option.plot.status 左栏标签（会显示生 key）
         ImGui.tableNextRow();
         ImGui.tableNextColumn();
-        ImGui.alignTextToFramePadding();
-        ImGui.text(PlotI18n.tr("option.plot.status"));
         ImGui.tableNextColumn();
 
         // 显示当前工具状态信息
