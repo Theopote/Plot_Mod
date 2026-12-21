@@ -404,8 +404,9 @@ public final class BridgePanel {
         try {
             var slice = source.slice(number(roadStart), number(roadEnd));
             if (slice.bands().palette() != null) ImGui.textWrapped(tr("road_palette"));
+            var alignment = BridgeRoadImport.path(slice);
             ImGui.textUnformatted(String.format(Locale.ROOT, "XZ (%.1f, %.1f) → (%.1f, %.1f)   Y %d → %d",
-                slice.x(slice.from()), slice.z(slice.from()), slice.x(slice.to()), slice.z(slice.to()), slice.surfaceAt(slice.from()), slice.surfaceAt(slice.to())));
+                alignment.x1(), alignment.z1(), alignment.x2(), alignment.z2(), slice.surfaceAt(slice.from()), slice.surfaceAt(slice.to())));
             if (ImGui.button(tr("road_import"))) {
                 if (source.equals(runtime.selectedRoad()))
                     add(BridgeRoadImport.create(tr("default_name") + " " + (session.project().bridges().size() + 1), slice));
@@ -1599,6 +1600,7 @@ public final class BridgePanel {
                 var report = lastComparison.seams();
                 ImGui.textWrapped(tr("road_space") + " " + report.below() + " / " + report.overhead()
                     + " / " + report.competingDesigns());
+                ImGui.textWrapped(tr("road_detail") + " " + report.accentColumns() + " / " + report.raisedEdges());
                 ImGui.textWrapped(report.seamColumns() == 0 ? tr("road_seam_unknown")
                     : tr("road_seam") + " " + report.seamColumns() + " / " + report.missing() + " / " + report.steps());
                 ImGui.textWrapped(tr("road_last") + " " + c.overlappingWrites() + " / "

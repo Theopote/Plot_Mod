@@ -12,6 +12,20 @@ final class BridgeRoadImportTest {
             "road", "edge", 1, -20, 0, 20, 0, y, 7, 0, 40, new RoadSectionView.Bands(1, 1, 2, 3, 1, "road"), java.util.List.of());
     }
 
+    @Test void comparisonExpiresOnRecaptureOrCompetingDesignEvenWithSameGeometry() {
+        var road = source("p", 63);
+        var project = BridgeProject.empty().add(BridgeRoadImport.create("first", road));
+        var job = java.util.UUID.randomUUID();
+        var review = new BridgeRuntime.RoadReview(job, project, road, null, null);
+        assertTrue(review.matches(job, project, road));
+        assertFalse(review.matches(job, project, null));
+        assertFalse(review.matches(java.util.UUID.randomUUID(), project, road));
+        var recaptured = source("p", 63);
+        assertEquals(road, recaptured);
+        assertFalse(review.matches(job, project, recaptured));
+        assertFalse(review.matches(job, project.add(BridgeRoadImport.create("second", road)), road));
+    }
+
     @Test void reportsSeamsAndMultiLevelConflictsWithoutTakingOwnership() {
         var view = source("p", 63);
         var design = BridgeRoadImport.create("bridge", view.slice(5, 35));
@@ -40,13 +54,60 @@ final class BridgeRoadImportTest {
         });
         try {
             var report = BridgeRoadSeams.inspect(project, design, plan);
-            assertEquals(new BridgeRoadSeams.Report(1, 1, 30, 1, 1, 1), report);
+            assertEquals(new BridgeRoadSeams.Report(1, 1, 30, 1, 1, 1, 0, 0), report);
             assertFalse(plan.isEligibleForConstruction(plan.key(), plan.job()));
             assertThrows(IllegalArgumentException.class, () -> BridgeRoadSeams.inspect(BridgeProject.empty(), design, plan));
         } finally {
             detach.run();
         }
     }
+    @Test void foldedSourceUsesEachEndTangentAndCountsOnlyItsOwnDetails(@TempDir Path dir) throws Exception {
+        var palette = new RoadSectionView.Palette("minecraft:stone", "minecraft:stone", "minecraft:stone",
+            "minecraft:stone", "minecraft:stone", new RoadSectionView.Accent("minecraft:andesite", .25f));
+        var road = new RoadSectionView("p", "a", "w", "d", "proj", "r", "edge", 1, -30, 0,
+            0, 30, 63, 7, 0, 60, new RoadSectionView.Bands(0, 0, 0, 0, 0, "road", palette),
+            java.util.List.of(), java.util.List.of(new RoadSectionView.Vertex(0, 0, 30)));
+        var d = BridgeRoadImport.create("bend", road.slice(5, 50));
+        var plan = BeamSectionTest.plan(d);
+        var store = new BridgeStore(dir, "p", "a.plot");
+        var project = store.load().add(d);
+        store.save(project);
+        assertEquals(project, store.load());
+        var entries = new java.util.HashMap<RoadSectionView.Position, RoadSectionView.Cell>();
+        var paving = new RoadSectionView.Cell("minecraft:stone", "ROAD", "r");
+        for (int k = -3; k <= 3; k++) {
+            entries.put(new RoadSectionView.Position(-26, 63, k), paving);
+            entries.put(new RoadSectionView.Position(k, 63, 20), paving);
+        }
+        entries.put(new RoadSectionView.Position(-15, 63, 0), new RoadSectionView.Cell(
+            "minecraft:white_concrete", "MARKING", "r", "minecraft:andesite", "ROAD"));
+        for (int y = 64; y <= 65; y++) entries.put(new RoadSectionView.Position(-15, y, 2),
+            new RoadSectionView.Cell("minecraft:stone", "SIDEWALK", "r", "minecraft:stone", "SIDEWALK"));
+        entries.put(new RoadSectionView.Position(-16, 64, 2), new RoadSectionView.Cell(
+            "minecraft:stone", "SIDEWALK", "other", "minecraft:stone", "SIDEWALK"));
+        var detach = RoadSectionView.register(new RoadSectionView.Reader() {
+            public RoadSectionView get() { return road; }
+            public RoadSectionView.Cell inspect(RoadSectionView.Position p) { return entries.get(p); }
+            public java.util.Map<RoadSectionView.Position, RoadSectionView.Cell> columns(
+                    java.util.Set<RoadSectionView.Column> columns) {
+                var selected = new java.util.HashMap<RoadSectionView.Position, RoadSectionView.Cell>();
+                entries.forEach((p, cell) -> { if (columns.contains(p.column())) selected.put(p, cell); });
+                return selected;
+            }
+        });
+        try {
+            var result = BridgeRoadSeams.inspect(project, d, plan);
+            assertEquals(14, result.seamColumns());
+            assertEquals(0, result.missing());
+            assertEquals(1, result.accentColumns());
+            assertEquals(1, result.raisedEdges());
+            assertEquals(3, result.overhead());
+            assertFalse(plan.isEligibleForConstruction(plan.key(), plan.job()));
+        } finally {
+            detach.run();
+        }
+    }
+
     @Test void polylineSlicePreservesStationsAndPersistsOnlyActualBends(@TempDir Path dir) throws Exception {
         var via = java.util.List.of(new RoadSectionView.Vertex(0, 0, 30));
         var road = new RoadSectionView("p", "a", "w", "d", "proj", "r", "edge", 1, -30, 0,
@@ -76,7 +137,7 @@ final class BridgeRoadImportTest {
         road.placementRecords.put(p, new com.plot.core.command.BlockRecord(p, "minecraft:air", "minecraft:stone"));
         road.placementLayers.put(p, layer);
         road.expectedRoadSurfaces.put(p, new com.plot.plugin.road.pipeline.corridor.ExpectedRoadSurface(
-            p, "minecraft:stone", layer, "road"));
+            p, "minecraft:stone", layer, "edge"));
         var captured = new com.plot.plugin.road.RoadSectionSnapshot(source, 11, road);
         road.placementRecords.clear();
         road.placementLayers.clear();
@@ -130,6 +191,15 @@ final class BridgeRoadImportTest {
         var synced = BridgeRoadImport.resync(d, live);
         assertEquals(d.section(), synced.section());
         assertEquals("minecraft:granite", synced.source().bands().palette().travel());
+        config.setSelectedMaterial(new com.plot.core.material.MaterialMix(
+            "minecraft:granite", "minecraft:andesite", .25f));
+        var mixed = com.plot.plugin.road.model.section.ResolvedCrossSection.fromConfig(config);
+        var mixedBands = com.plot.plugin.road.RoadSectionSnapshot.bands(mixed, "test");
+        assertEquals(new RoadSectionView.Accent("minecraft:andesite", .25f), mixedBands.palette().accent());
+        var mixedSource = new RoadSectionView("p", "a", "w", "d", "proj", "r", "edge", 1,
+            0, 0, 32, 0, 63, mixed.carriagewayWidth, 0, 32, mixedBands, java.util.List.of());
+        assertNotEquals(live.digest(), mixedSource.digest());
+        assertThrows(IllegalArgumentException.class, () -> new RoadSectionView.Accent("minecraft:stone", Float.NaN));
     }
 
     @Test void diagonalSeamCountsExteriorColumnsOnceAndExcludesSideEdges() {
@@ -297,7 +367,7 @@ final class BridgeRoadImportTest {
             var w = deck.get(i);
             var p = new net.minecraft.util.math.BlockPos(w.x(), w.y(), w.z());
             road.expectedRoadSurfaces.put(p, new com.plot.plugin.road.pipeline.corridor.ExpectedRoadSurface(
-                p, i == 2 ? "minecraft:gold_block" : w.state(), pavement, i == 3 ? "other" : "road"));
+                p, i == 2 ? "minecraft:gold_block" : w.state(), pavement, i == 3 ? "road" : "edge"));
             if (i == 1) continue;
             road.placementRecords.put(p, new com.plot.core.command.BlockRecord(p, "minecraft:air",
                 i == 2 ? "minecraft:gold_block" : "minecraft:white_concrete"));

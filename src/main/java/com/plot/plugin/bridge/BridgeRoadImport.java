@@ -139,10 +139,14 @@ final class BridgeRoadImport {
         return true;
     }
 
-    private static Alignment path(RoadSectionView s) {
+    static Alignment path(RoadSectionView s) {
         var via = s.via().stream().filter(p -> p.station() > s.from() && p.station() < s.to())
             .map(p -> new BridgePath.Point(p.x(), p.z())).toList();
-        var a = new Alignment(Space.WORLD_XZ, s.x(s.from()), s.z(s.from()), s.x(s.to()), s.z(s.to()),
+        Double center = s.bands().rasterCenter();
+        boolean snapX = center != null && s.x0() == s.x1();
+        boolean snapZ = center != null && s.z0() == s.z1();
+        var a = new Alignment(Space.WORLD_XZ, snapX ? center : s.x(s.from()), snapZ ? center : s.z(s.from()),
+            snapX ? center : s.x(s.to()), snapZ ? center : s.z(s.to()),
             via.isEmpty() ? null : new BridgePath.Shape(via, 0));
         if (!via.isEmpty()) BridgePath.construction(a, s.totalWidth());
         return a;

@@ -443,6 +443,7 @@
   "plugin.bridge.road_space": "Road writes below / overhead solids / other overlapping designs",
   "plugin.bridge.road_seam": "Seam columns / missing surfaces / ambiguous or high steps",
   "plugin.bridge.road_seam_unknown": "No verifiable exterior seam for this section.",
+  "plugin.bridge.road_detail": "Road design columns with accent material / raised sidewalks, shoulders or medians",
   "plugin.bridge.road_expected": "Differences from road design: deck materials / road targets / road layers",
   "plugin.bridge.road_only": "Preview only. The road retains construction ownership.",
   "plugin.bridge.road_palette": "New imports use each band's primary material. Markings and mixed accents are omitted. Sync keeps bridge materials.",

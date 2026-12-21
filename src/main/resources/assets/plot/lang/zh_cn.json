@@ -314,6 +314,7 @@
   "plugin.bridge.road_space": "桥面下道路写入 / 净空内实体 / 同区间其他设计",
   "plugin.bridge.road_seam": "接缝检查列 / 缺路面 / 多层或高差过大",
   "plugin.bridge.road_seam_unknown": "当前区段无可核验的外接缝。",
+  "plugin.bridge.road_detail": "道路设计点缀材质列 / 抬高的人行道、路肩或分隔带列",
   "plugin.bridge.road_expected": "与原道路设计不符的桥面材质 / 道路写入目标 / 道路图层",
   "plugin.bridge.road_only": "只读导入，施工归属道路。仅可预览。",
   "plugin.bridge.road_palette": "新建时采用各分带主材质，不复制标线或混合点缀。同步时保留桥梁材质。",

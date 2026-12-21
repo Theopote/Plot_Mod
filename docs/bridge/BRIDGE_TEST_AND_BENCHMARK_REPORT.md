@@ -2,6 +2,16 @@
 
 2026-12-21 工作树。以本机 Gradle 输出与 XML 为准。当前工作树无 CI 运行链接。旧基线 [CI 49964436997](https://github.com/Theopote/Plot_Mod/actions/runs/49964436997) 不能代替本轮验证。其他阶段命令、失败和复测见 [开发记录](BRIDGE_DEVELOPMENT_STATUS.md)。
 
+## 2026-12-21 真实道路生成器与桥梁计划
+
+最新全量 bridge-r10-generator-full.log 用时 6 分 19 秒，退出 0。XML 8140 项，8138 通过、2 跳过、0 失败、0 错误。含 BridgeRoadGenerationTest，构建、24 项必需 GameTest 和服务端冒烟通过。此前 bridge-r10-review-full.log 为 8137 通过、2 跳过，尚未包括真实生成器用例。
+
+BridgeRoadGenerationTest 采用单位投影、FlatTerrainSampler(64)、64 格道路，无标线或外侧分带。比较 16–48 格的内部桥面。bridge-r9-generator.log 初测 256 格被误判为其他来源。修复边 ID 后 bridge-r9-generator-edge.log 和 bridge-r9-generator-forward.log 各剩 32 格不符。8 格宽道路实际横排为 -3 至 4，原桥面为 -4 至 3。按内部横排校准后 bridge-r9-generator-grid.log 443 项通过。bridge-r9-generator-axes.log 通过 8 个组合，bridge-r9-generator-final.log 共 443 项通过。未执行世界写入。
+
+## 2026-12-21 折线端部与快照失效
+
+基线 05c488499 加工作树。bridge-r9-folded.log 首次 440 通过、1 失败。七格宽直角折线期望两端合计 14 列，半格吸附缺失导致仅 12 列。修复后 bridge-r9-folded-grid.log 441 通过。bridge-r9-review.log 442 通过。新增夹具覆盖标线下的点缀、同列两层人行道、异源障碍和相同几何的快照替换。未运行真实客户端，夹具不证明生产接管。
+
 ## 2026-12-21 道路材质、斜交和分层比较
 
 基线 df3b9cc94 加本地工作树。三个专项依次为 bridge-r9-palette.log 438 项、bridge-r9-oblique.log 439 项、bridge-r9-targets.log 440 项，均无失败、无跳过。

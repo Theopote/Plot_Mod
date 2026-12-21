@@ -4,8 +4,8 @@
 
 ## 审查范围
 
-- 开发基线 630b08ff0c71ec53e0b9b9b5d7818dafb8690e54。复测 HEAD 为 df3b9cc949e397d64af20b54519a04648a53782c，另有未提交的代码、资源、测试和文档。没有最终发布 SHA。远程只看 HEAD 会漏掉后续改动。
-- 从开发基线到本轮工作树，限定桥梁生产、测试、GameTest 三个 Java 包的已跟踪 diff 为 70 个文件，7336 行新增，399 行删除。宿主接口、道路插件、语言文件及文档另计。其他开发者的并行提交不应归入桥梁变更。
+- 开发基线 630b08ff0c71ec53e0b9b9b5d7818dafb8690e54。复测 HEAD 为 05c488499386469c891065bae6dfe77394e5b224，另有未提交的代码、资源、测试和文档。没有最终发布 SHA。远程只看 HEAD 会漏掉后续改动。
+- 从开发基线到本轮工作树，限定桥梁生产、测试、GameTest 三个 Java 包的已跟踪 diff 为 70 个文件，7475 行新增，399 行删除。新增未跟踪测试 BridgeRoadGenerationTest.java、宿主接口、道路插件、语言文件及文档另计。其他开发者的并行提交不应归入桥梁变更。
 - 新增道路读取端 [RoadSectionView](../../src/main/java/com/plot/api/world/RoadSectionView.java) 和 [RoadSectionSnapshot](../../src/main/java/com/plot/plugin/road/RoadSectionSnapshot.java)。测试入口为 [BridgeRoadImportTest](../../src/test/java/com/plot/plugin/bridge/BridgeRoadImportTest.java)、[BridgePerformanceTest](../../src/test/java/com/plot/plugin/bridge/BridgePerformanceTest.java) 与 [BridgeUnderwaterGameTest](../../src/gametest/java/com/plot/plugin/bridge/BridgeUnderwaterGameTest.java)。
 
 ## 重点复核
@@ -29,6 +29,12 @@
 ### df3b9cc94 后的只读道路协作
 
 审查 RoadSectionSnapshot.bands 和 copy 的材质与来源字段、BridgeStore 的旧版空字段兼容、BridgeRoadSeams 的斜交外列及 BridgeRoadImport.compare 的比较范围。预期路面可以存在而没有对应写入，标线覆盖可能改变图层和目标。只读预检不授予接管。用 BridgeRoadImportTest 的 resolvedRoadPalette、diagonalGrade、diagonalSeam、expectedPavement 四个用例定位。
+
+### 05c488499 后增量
+
+重点检查 RoadReview.matches 对道路快照与项目对象的引用比较。道路插件同次导出持续返回同一实例，重新捕获即废弃旧比较。BridgeRoadSeams.endFrame 只统计未改线、远离转点的折线端部，注意单端覆盖和奇数宽吸附。点缀与抬高列由预期路面识别，不能证明最终写入安全。未变更世界写入和 History。
+
+BridgeRoadGenerationTest 以真实 RoadGenerator 和平坦模拟地形检查两种宽度、两轴及反向。复核路面提供者为边 ID、异源排除以及 RoadSectionSnapshot.alignRaster 的连续性条件。源中心线与桥面栅格中心分开保存，不能将该校准用于修改原道路。该测试未经过 UI 选边或真实世界写入。
 
 ## 接续工作
 

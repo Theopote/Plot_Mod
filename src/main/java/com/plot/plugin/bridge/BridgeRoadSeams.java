@@ -12,7 +12,8 @@ import java.util.*;
 final class BridgeRoadSeams {
     private BridgeRoadSeams() {}
 
-    record Report(int below, int overhead, int seamColumns, int missing, int steps, int competingDesigns) {}
+    record Report(int below, int overhead, int seamColumns, int missing, int steps, int competingDesigns,
+                  int accentColumns, int raisedEdges) {}
     private record Boundary(Column outside, int deckY) {}
 
     static Report inspect(BridgeProject project, Design design, BridgePlacementPlan plan) {
@@ -25,11 +26,12 @@ final class BridgeRoadSeams {
             if (role == Role.DECK_SURFACE) deck.put(new Column(w.x(), w.z()), w.y());
         });
         var boundaries = new ArrayList<Boundary>();
-        // Only inspect unchanged straight sections. Bends require a local station frame.
+        // The original source must still describe both end frames.
         var a = design.alignment();
-        if (a != null && a.shape() == null && source.via().isEmpty()
-                && a.x1() == source.x(source.from()) && a.z1() == source.z(source.from())
-                && a.x2() == source.x(source.to()) && a.z2() == source.z(source.to())) {
+        if (!source.via().isEmpty() && BridgeRoadImport.path(source).equals(a)) {
+            endFrame(source, deck, boundaries, source.from(), -1);
+            endFrame(source, deck, boundaries, source.to(), 1);
+        } else if (source.via().isEmpty() && BridgeRoadImport.path(source).equals(a)) {
             int dx = (int) Math.signum(a.x2() - a.x1()), dz = (int) Math.signum(a.z2() - a.z1());
             for (var e : deck.entrySet()) {
                 var c = e.getKey();
@@ -48,11 +50,23 @@ final class BridgeRoadSeams {
         for (var b : boundaries) columns.add(b.outside);
         var cells = source.inspectColumns(columns);
         int below = 0, overhead = 0;
+        var palette = source.bands().palette();
+        var accent = palette == null ? null : palette.accent();
+        int accents = 0;
+        var raised = new HashSet<Column>();
         var outside = new HashMap<Column, Set<Integer>>();
         for (Map.Entry<Position, Cell> item : cells.entrySet()) {
             var p = item.getKey();
             var cell = item.getValue();
             var surface = deck.get(p.column());
+            if (surface != null && source.road().equals(cell.surfaceRoad())) {
+                if (p.y() == surface && accent != null && !accent.material().equals(palette.travel())
+                        && "ROAD".equals(cell.expectedLayer()) && accent.material().equals(cell.expectedMaterial()))
+                    accents++;
+                if (p.y() > surface && p.y() <= surface + BridgeApproachAnalysis.CLEARANCE
+                        && ("SIDEWALK".equals(cell.expectedLayer()) || "MEDIAN".equals(cell.expectedLayer())
+                            || "SHOULDER".equals(cell.expectedLayer()))) raised.add(p.column());
+            }
             if (surface == null) {
                 if (source.road().equals(cell.surfaceRoad()) && cell.target() != null && !isAir(cell.target()))
                     outside.computeIfAbsent(p.column(), ignored -> new HashSet<>()).add(p.y());
@@ -78,7 +92,41 @@ final class BridgeRoadSeams {
             if (!other.id().equals(design.id()) && source.sameSource(link)
                     && source.from() < link.to() && link.from() < source.to()) competitors++;
         }
-        return new Report(below, overhead, inspected.size(), missing.size(), steps.size(), competitors);
+        return new Report(below, overhead, inspected.size(), missing.size(), steps.size(), competitors,
+            accents, raised.size());
+    }
+
+    private static void endFrame(RoadSectionView source, Map<Column, Integer> deck,
+                                 List<Boundary> boundaries, double at, int direction) {
+        double available = direction < 0 ? at : source.length() - at;
+        if (available < 1) return;
+        // Skip a cut at a turn or too close to one for an unambiguous exterior neighbor.
+        for (var v : source.via()) if (Math.abs(v.station() - at) < 2) return;
+        double ox = source.x(at), oz = source.z(at);
+        double tx = source.x(at + direction) - ox, tz = source.z(at + direction) - oz;
+        double norm = Math.hypot(tx, tz);
+        if (!(norm > 0)) return;
+        tx /= norm;
+        tz /= norm;
+        // Match the construction grid on cardinal legs, including odd widths.
+        double half = source.totalWidth() * .5;
+        if (tx == 0) ox = Math.floor(ox - half + .5) + half;
+        if (tz == 0) oz = Math.floor(oz - half + .5) + half;
+        for (var entry : deck.entrySet()) {
+            var c = entry.getKey();
+            for (int axis = 0; axis < 2; axis++) {
+                int dx = axis == 0 ? (int) Math.signum(tx) : 0;
+                int dz = axis == 1 ? (int) Math.signum(tz) : 0;
+                if (dx == 0 && dz == 0) continue;
+                var out = new Column(c.x() + dx, c.z() + dz);
+                if (deck.containsKey(out)) continue;
+                double x = out.x() + .5 - ox, z = out.z() + .5 - oz;
+                double along = x * tx + z * tz;
+                if (along < 0 || along >= 2 || along > available
+                        || Math.abs(z * tx - x * tz) >= half) continue;
+                boundaries.add(new Boundary(out, entry.getValue()));
+            }
+        }
     }
 
     // Use face neighbors only. A stair-stepped end can touch one exterior column twice.

@@ -56,20 +56,30 @@ final class BridgeRuntime {
         return plan.count(BridgeProject.Role.MAIN_GIRDER);
     }
 
-    record RoadReview(java.util.UUID token, BridgeRoadImport.Comparison comparison, BridgeRoadSeams.Report seams) {}
+    record RoadReview(java.util.UUID token, BridgeProject project, com.plot.api.world.RoadSectionView snapshot,
+                      BridgeRoadImport.Comparison comparison, BridgeRoadSeams.Report seams) {
+        boolean matches(java.util.UUID job, BridgeProject current, com.plot.api.world.RoadSectionView live) {
+            // A recapture can have identical geometry and different placement records.
+            return token.equals(job) && project == current && live != null && snapshot == live;
+        }
+    }
 
     boolean current(RoadReview review) {
-        return review != null && preview != null && review.token().equals(preview.token());
+        return review != null && preview != null && review.matches(preview.token(), session.project(), selectedRoad());
     }
 
     RoadReview compareRoad(Design d) {
-        if (selectedRoad() == null || preview == null || preview.current() == null)
+        var snapshot = selectedRoad();
+        var project = session.project();
+        if (snapshot == null || preview == null || preview.current() == null)
             throw new IllegalArgumentException("road_source");
         var key = site.key(session, d);
         var bound = terrain() == null ? key : terrain().bind(key);
         var plan = preview.require(bound);
-        return new RoadReview(plan.job(), BridgeRoadImport.compare(d, plan),
-            BridgeRoadSeams.inspect(session.project(), d, plan));
+        var review = new RoadReview(plan.job(), project, snapshot, BridgeRoadImport.compare(d, plan),
+            BridgeRoadSeams.inspect(project, d, plan));
+        if (!current(review)) throw new IllegalArgumentException("road_source");
+        return review;
     }
     int roleCount(BridgeProject.Role role) {
         return preview == null || preview.current() == null ? 0 : preview.current().count(role);

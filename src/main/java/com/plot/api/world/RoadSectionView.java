@@ -26,8 +26,18 @@ public record RoadSectionView(String project, String file, String world, String 
         }
     }
 
-    /** Resolved base states only. Markings and per-cell accents remain in the road plan. */
-    public record Palette(String travel, String shoulder, String bike, String sidewalk, String median) {
+    public record Accent(String material, float ratio) {
+        public Accent {
+            if (material == null || material.isBlank() || material.length() > 512 || !(ratio > 0 && ratio <= .5f))
+                throw new IllegalArgumentException("road_source");
+        }
+    }
+
+    /** Per-cell accent selection remains authoritative in the road plan. */
+    public record Palette(String travel, String shoulder, String bike, String sidewalk, String median, Accent accent) {
+        public Palette(String travel, String shoulder, String bike, String sidewalk, String median) {
+            this(travel, shoulder, bike, sidewalk, median, null);
+        }
         public Palette {
             for (String state : new String[]{travel, shoulder, bike, sidewalk, median})
                 if (state == null || state.isBlank() || state.length() > 512)
@@ -36,11 +46,16 @@ public record RoadSectionView(String project, String file, String world, String 
     }
 
     public record Bands(int shoulder, int bike, int sidewalk, int medianStart, int medianWidth, String theme,
-                        Palette palette) {
+                        Palette palette, Double rasterCenter) {
+        public Bands(int shoulder, int bike, int sidewalk, int medianStart, int medianWidth, String theme,
+                     Palette palette) {
+            this(shoulder, bike, sidewalk, medianStart, medianWidth, theme, palette, null);
+        }
         public Bands(int shoulder, int bike, int sidewalk, int medianStart, int medianWidth, String theme) {
             this(shoulder, bike, sidewalk, medianStart, medianWidth, theme, null);
         }
         public Bands {
+            if (rasterCenter != null && !Double.isFinite(rasterCenter)) throw new IllegalArgumentException("road_source");
             if (shoulder < 0 || bike < 0 || sidewalk < 0 || medianStart < 0 || medianWidth < 0
                     || theme == null || theme.length() > 512) throw new IllegalArgumentException("road_source");
         }
@@ -48,6 +63,12 @@ public record RoadSectionView(String project, String file, String world, String 
 
     public int totalWidth() { return carriagewayWidth + 2 * (bands.shoulder + bands.bike + bands.sidewalk); }
     public RoadSectionView {
+        if (bands != null && bands.rasterCenter != null) {
+            double center = x0 == x1 ? x0 : z0;
+            if ((x0 != x1 && z0 != z1) || (via != null && !via.isEmpty())
+                    || Math.abs(center - bands.rasterCenter) > 1)
+                throw new IllegalArgumentException("road_source");
+        }
         for (String s : List.of(project, file, world, dimension, projection, road, edge))
             if (s.isBlank() || s.length() > 4096) throw new IllegalArgumentException("road_source");
         if (bands == null || bands.medianStart + (long) bands.medianWidth > carriagewayWidth

@@ -80,7 +80,12 @@ public final class BridgeStore {
             else {
                 if (source.getAsJsonObject().getAsJsonArray("via").isEmpty()) source.getAsJsonObject().remove("via");
                 var bands = source.getAsJsonObject().getAsJsonObject("bands");
+                if (bands.get("rasterCenter").isJsonNull()) bands.remove("rasterCenter");
                 if (bands.get("palette").isJsonNull()) bands.remove("palette");
+                else {
+                    var palette = bands.getAsJsonObject("palette");
+                    if (palette.get("accent").isJsonNull()) palette.remove("accent");
+                }
             }
             if (design.getAsJsonObject().get("spans").isJsonNull()) design.getAsJsonObject().remove("spans");
             if (design.getAsJsonObject().get("profile").isJsonNull()) design.getAsJsonObject().remove("profile");

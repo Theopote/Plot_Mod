@@ -20,38 +20,75 @@ public final class RoadSectionSnapshot {
         int median = section.includeMedian ? section.medianWidth : 0;
         int start = median == 0 ? 0 : RoadDimensionUtils.maxLateralOffset(section.carriagewayWidth)
             - section.medianMaxLateral;
-        String travel = section.carriagewayMaterial.getPrimaryMaterial();
+        var mix = section.carriagewayMaterial;
+        String travel = mix.getPrimaryMaterial();
         var palette = new RoadSectionView.Palette(travel,
             section.includeShoulder ? section.shoulderMaterial : travel,
             section.includeBikeLane ? section.bikeLaneMaterial : travel,
             section.includeSidewalk ? section.sidewalkMaterial : travel,
-            median > 0 ? section.medianMaterial : travel);
+            median > 0 ? section.medianMaterial : travel,
+            mix.hasAccent() ? new RoadSectionView.Accent(mix.getAccentMaterial(), mix.getAccentRatio()) : null);
         return new RoadSectionView.Bands(section.includeShoulder ? section.shoulderWidth : 0,
             section.includeBikeLane ? section.bikeLaneWidth : 0, section.includeSidewalk ? section.sidewalkWidth : 0,
             start, median, theme, palette);
     }
 
     public RoadSectionSnapshot(RoadSectionView section, long epoch, RoadGenerationResult plan) {
-        this.section = section;
         this.epoch = epoch;
         if ((long) plan.placementRecords.size() + plan.expectedRoadSurfaces.size() > MAX_RECORDS) {
             // Preserve import, but do not present a truncated comparison.
             cells = null;
+            this.section = section;
             return;
         }
+        this.section = alignRaster(section, plan);
         cells = new HashMap<>();
         for (var p : plan.placementRecords.keySet()) copy(plan, p);
         for (var p : plan.expectedRoadSurfaces.keySet())
             if (!plan.placementRecords.containsKey(p)) copy(plan, p);
     }
 
+    // Road coordinates denote block indices, whereas bridge outlines bound whole cells.
+    // Only infer a transverse center when every interior row proves the same complete strip.
+    private static RoadSectionView alignRaster(RoadSectionView s, RoadGenerationResult plan) {
+        boolean alongX = s.z0() == s.z1();
+        if (!s.via().isEmpty() || (!alongX && s.x0() != s.x1()) || s.length() < 5) return s;
+        double a = alongX ? s.x0() : s.z0(), b = alongX ? s.x1() : s.z1();
+        double low = Math.min(a, b) + 1, high = Math.max(a, b) - 1;
+        var rows = new HashMap<Integer, java.util.Set<Integer>>();
+        for (var surface : plan.expectedRoadSurfaces.values()) {
+            if (!s.edge().equals(surface.roadId())) continue;
+            var p = surface.position();
+            int station = alongX ? p.getX() : p.getZ();
+            if (station < low || station >= high) continue;
+            rows.computeIfAbsent(station, k -> new java.util.HashSet<>()).add(alongX ? p.getZ() : p.getX());
+        }
+        if (rows.size() != Math.ceil(high) - Math.ceil(low)) return s;
+        var strip = rows.values().iterator().next();
+        if (strip.size() != s.totalWidth() || !rows.values().stream().allMatch(strip::equals)) return s;
+        int min = java.util.Collections.min(strip), max = java.util.Collections.max(strip);
+        if ((long) max - min + 1 != strip.size()) return s;
+        double center = min + strip.size() * .5;
+        double raw = alongX ? s.z0() : s.x0();
+        if (Math.abs(center - raw) > 1 || center == raw) return s;
+        var old = s.bands();
+        var bands = new RoadSectionView.Bands(old.shoulder(), old.bike(), old.sidewalk(), old.medianStart(),
+            old.medianWidth(), old.theme(), old.palette(), center);
+        return new RoadSectionView(s.project(), s.file(), s.world(), s.dimension(), s.projection(), s.road(),
+            s.edge(), s.revision(), s.x0(), s.z0(), s.x1(), s.z1(), s.surfaceY(), s.carriagewayWidth(),
+            s.from(), s.to(), bands, s.heights(), s.via());
+    }
+
     private void copy(RoadGenerationResult plan, BlockPos pos) {
         var record = plan.placementRecords.get(pos);
         var layer = plan.placementLayers.get(pos);
         var surface = plan.expectedRoadSurfaces.get(pos);
+        // ExpectedRoadSurface.roadId carries the generating edge ID, not the parent road.
+        // Junction carriers and sibling edges must never count as selected-edge pavement.
+        boolean selected = surface != null && section.edge().equals(surface.roadId());
         cells.put(new Position(pos.getX(), pos.getY(), pos.getZ()),
             new Cell(record == null ? null : record.newBlockId, layer == null ? "" : layer.name(),
-                surface == null ? null : surface.roadId(), surface == null ? null : surface.materialId(),
+                selected ? section.road() : null, surface == null ? null : surface.materialId(),
                 surface == null ? null : surface.layer().name()));
     }
 
