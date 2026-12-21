@@ -403,6 +403,7 @@ public final class BridgePanel {
         ImGui.inputText(tr("road_to"), roadEnd);
         try {
             var slice = source.slice(number(roadStart), number(roadEnd));
+            if (slice.bands().palette() != null) ImGui.textWrapped(tr("road_palette"));
             ImGui.textUnformatted(String.format(Locale.ROOT, "XZ (%.1f, %.1f) → (%.1f, %.1f)   Y %d → %d",
                 slice.x(slice.from()), slice.z(slice.from()), slice.x(slice.to()), slice.z(slice.to()), slice.surfaceAt(slice.from()), slice.surfaceAt(slice.to())));
             if (ImGui.button(tr("road_import"))) {
@@ -1602,6 +1603,8 @@ public final class BridgePanel {
                     : tr("road_seam") + " " + report.seamColumns() + " / " + report.missing() + " / " + report.steps());
                 ImGui.textWrapped(tr("road_last") + " " + c.overlappingWrites() + " / "
                     + c.differingTargets() + " / " + c.unmatchedSurfaces());
+                ImGui.textWrapped(tr("road_expected") + " " + c.differentSurfaceMaterials() + " / "
+                    + c.changedRoadTargets() + " / " + c.changedRoadLayers());
                 if (c.firstOverlap() != null) {
                     var pos = c.firstOverlap();
                     ImGui.textUnformatted(pos.x() + ", " + pos.y() + ", " + pos.z() + "  " + c.firstRoles());

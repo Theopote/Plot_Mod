@@ -12,15 +12,18 @@ final class BridgeRoadImport {
     static Design create(String name, RoadSectionView source) {
         int width = source.totalWidth();
         var b = source.bands();
+        var palette = b.palette() != null ? b.palette() : new RoadSectionView.Palette(
+            "minecraft:smooth_stone", "minecraft:andesite", "minecraft:green_concrete",
+            "minecraft:stone_bricks", "minecraft:stone_bricks");
         var outer = new java.util.ArrayList<BridgeCrossSection.Band>();
-        add(outer, BridgeCrossSection.Kind.WALK, b.sidewalk(), "minecraft:stone_bricks");
-        add(outer, BridgeCrossSection.Kind.TRAVEL, b.bike(), "minecraft:green_concrete");
-        add(outer, BridgeCrossSection.Kind.EDGE, b.shoulder(), "minecraft:andesite");
+        add(outer, BridgeCrossSection.Kind.WALK, b.sidewalk(), palette.sidewalk());
+        add(outer, BridgeCrossSection.Kind.TRAVEL, b.bike(), palette.bike());
+        add(outer, BridgeCrossSection.Kind.EDGE, b.shoulder(), palette.shoulder());
         var bands = new java.util.ArrayList<>(outer);
-        add(bands, BridgeCrossSection.Kind.TRAVEL, b.medianStart(), "minecraft:smooth_stone");
-        add(bands, BridgeCrossSection.Kind.MEDIAN, b.medianWidth(), "minecraft:stone_bricks");
+        add(bands, BridgeCrossSection.Kind.TRAVEL, b.medianStart(), palette.travel());
+        add(bands, BridgeCrossSection.Kind.MEDIAN, b.medianWidth(), palette.median());
         add(bands, BridgeCrossSection.Kind.TRAVEL,
-            source.carriagewayWidth() - b.medianStart() - b.medianWidth(), "minecraft:smooth_stone");
+            source.carriagewayWidth() - b.medianStart() - b.medianWidth(), palette.travel());
         bands.addAll(outer.reversed());
         var cross = new BridgeCrossSection(BridgeCrossSection.Use.ROAD, bands);
         var slab = BridgeProject.PRESETS.get(BridgeProject.SLAB);
@@ -43,6 +46,7 @@ final class BridgeRoadImport {
     }
 
     record Comparison(int overlappingWrites, int differingTargets, int unmatchedSurfaces,
+                      int differentSurfaceMaterials, int changedRoadTargets, int changedRoadLayers,
                       RoadSectionView.Position firstOverlap, String firstRoles) {}
 
     /** Diagnostic only. No matches, even a perfect surface match, can grant ownership. */
@@ -54,12 +58,23 @@ final class BridgeRoadImport {
         for (var w : plan.writes()) positions.put(new RoadSectionView.Position(w.x(), w.y(), w.z()), w);
         var cells = design.source().inspect(positions.keySet());
         int overlaps = 0, differs = 0, gaps = 0;
+        int materials = 0, targets = 0, layers = 0;
         RoadSectionView.Position first = null;
         String firstRoles = "";
         for (var entry : positions.entrySet()) {
             var cell = cells.get(entry.getKey());
             var role = plan.roles().get(entry.getValue());
-            if (role == Role.DECK_SURFACE && (cell == null || !design.source().road().equals(cell.surfaceRoad()))) gaps++;
+            if (role == Role.DECK_SURFACE) {
+                if (cell == null || !design.source().road().equals(cell.surfaceRoad())) {
+                    gaps++;
+                } else {
+                    if (cell.expectedMaterial() != null) {
+                        if (!cell.expectedMaterial().equals(entry.getValue().state())) materials++;
+                        if (!cell.expectedMaterial().equals(cell.target())) targets++;
+                    }
+                    if (cell.expectedLayer() != null && !cell.expectedLayer().equals(cell.role())) layers++;
+                }
+            }
             if (cell == null || cell.target() == null) continue;
             if (first == null) {
                 first = entry.getKey();
@@ -68,7 +83,7 @@ final class BridgeRoadImport {
             overlaps++;
             if (!cell.target().equals(entry.getValue().state())) differs++;
         }
-        return new Comparison(overlaps, differs, gaps, first, firstRoles);
+        return new Comparison(overlaps, differs, gaps, materials, targets, layers, first, firstRoles);
     }
     private static int walk(RoadSectionView source) { return Math.addExact(source.surfaceAt(source.from()), 1); }
 

@@ -2,6 +2,16 @@
 
 2026-12-21 工作树。以本机 Gradle 输出与 XML 为准。当前工作树无 CI 运行链接。旧基线 [CI 49964436997](https://github.com/Theopote/Plot_Mod/actions/runs/49964436997) 不能代替本轮验证。其他阶段命令、失败和复测见 [开发记录](BRIDGE_DEVELOPMENT_STATUS.md)。
 
+## 2026-12-21 道路材质、斜交和分层比较
+
+基线 df3b9cc94 加本地工作树。三个专项依次为 bridge-r9-palette.log 438 项、bridge-r9-oblique.log 439 项、bridge-r9-targets.log 440 项，均无失败、无跳过。
+
+- resolvedRoadPalette 从道路解析断面取主材质，核验分带、写入、来源摘要、重载及显式同步。
+- diagonalGrade 使用独立 3:4 投影检查正反向斜交桥面标高。diagonalSeam 在 100×100 格内枚举外接列进行集合对照。
+- expectedPavement 在道路生成结果夹具中设置标线覆盖、缺失写入、材质不同、其他道路四种情形。桥面材质差异 1、道路目标差异 2、图层差异 2、实际重叠写入 3。没有执行接管。
+- 首轮全量 bridge-r10-oblique-full.log 退出 0，用时 6 分 19 秒。8134 通过、2 跳过，24 个 GameTest、服务端冒烟和构建通过。该轮编译不含后加的分层比较。
+- 最新 bridge-r10-targets-full.log 退出 0，用时 6 分 21 秒。XML 共 8137 项，8135 通过、2 跳过、0 失败、0 错误，含 BridgeRoadImportTest 全部 14 项。24 个 GameTest、服务端冒烟与构建通过。中英文桥梁键各 509 个且集合相同。33 个本地文档链接有效。
+
 ## 2026-12-21 分段坡与全仓库回归
 
 - 6b365c336 加本地变更。bridge-r9-hills.log 435 项通过，bridge-r9-hills-limits.log 436 项通过。新增峰谷样例导入里程 4–36，按两个朝向逐格核对重载后的正式计划。两格间隔和 32 次升降均拒绝。

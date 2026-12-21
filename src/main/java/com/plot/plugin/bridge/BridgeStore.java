@@ -77,7 +77,11 @@ public final class BridgeStore {
         for (JsonElement design : tree.getAsJsonObject().getAsJsonArray("bridges")) {
             var source = design.getAsJsonObject().get("source");
             if (source.isJsonNull()) design.getAsJsonObject().remove("source");
-            else if (source.getAsJsonObject().getAsJsonArray("via").isEmpty()) source.getAsJsonObject().remove("via");
+            else {
+                if (source.getAsJsonObject().getAsJsonArray("via").isEmpty()) source.getAsJsonObject().remove("via");
+                var bands = source.getAsJsonObject().getAsJsonObject("bands");
+                if (bands.get("palette").isJsonNull()) bands.remove("palette");
+            }
             if (design.getAsJsonObject().get("spans").isJsonNull()) design.getAsJsonObject().remove("spans");
             if (design.getAsJsonObject().get("profile").isJsonNull()) design.getAsJsonObject().remove("profile");
             JsonElement alignment = design.getAsJsonObject().get("alignment");

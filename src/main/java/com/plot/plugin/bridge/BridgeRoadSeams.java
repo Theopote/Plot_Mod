@@ -25,15 +25,21 @@ final class BridgeRoadSeams {
             if (role == Role.DECK_SURFACE) deck.put(new Column(w.x(), w.z()), w.y());
         });
         var boundaries = new ArrayList<Boundary>();
-        // Only cardinal, unchanged straight sections have an unambiguous one-cell exterior here.
+        // Only inspect unchanged straight sections. Bends require a local station frame.
         var a = design.alignment();
         if (a != null && a.shape() == null && source.via().isEmpty()
                 && a.x1() == source.x(source.from()) && a.z1() == source.z(source.from())
-                && a.x2() == source.x(source.to()) && a.z2() == source.z(source.to())
-                && (a.x1() == a.x2() || a.z1() == a.z2())) {
+                && a.x2() == source.x(source.to()) && a.z2() == source.z(source.to())) {
             int dx = (int) Math.signum(a.x2() - a.x1()), dz = (int) Math.signum(a.z2() - a.z1());
             for (var e : deck.entrySet()) {
                 var c = e.getKey();
+                if (dx != 0 && dz != 0) {
+                    for (int sign : new int[]{-1, 1}) {
+                        oblique(source, deck, boundaries, c, e.getValue(), sign * dx, 0);
+                        oblique(source, deck, boundaries, c, e.getValue(), 0, sign * dz);
+                    }
+                    continue;
+                }
                 if (source.from() >= 1) add(deck, boundaries, c, e.getValue(), -dx, -dz);
                 if (source.length() - source.to() >= 1) add(deck, boundaries, c, e.getValue(), dx, dz);
             }
@@ -56,11 +62,15 @@ final class BridgeRoadSeams {
                     overhead++;
             }
         }
-        int missing = 0, steps = 0;
+        var missing = new HashSet<Column>();
+        var steps = new HashSet<Column>();
+        var inspected = new HashSet<Column>();
         for (var b : boundaries) {
+            inspected.add(b.outside);
             var levels = outside.get(b.outside);
-            if (levels == null) missing++;
-            else if (levels.size() != 1 || Math.abs((long) levels.iterator().next() - b.deckY) > 1) steps++;
+            if (levels == null) missing.add(b.outside);
+            else if (levels.size() != 1 || Math.abs((long) levels.iterator().next() - b.deckY) > 1)
+                steps.add(b.outside);
         }
         int competitors = 0;
         for (var other : project.bridges()) {
@@ -68,7 +78,23 @@ final class BridgeRoadSeams {
             if (!other.id().equals(design.id()) && source.sameSource(link)
                     && source.from() < link.to() && link.from() < source.to()) competitors++;
         }
-        return new Report(below, overhead, boundaries.size(), missing, steps, competitors);
+        return new Report(below, overhead, inspected.size(), missing.size(), steps.size(), competitors);
+    }
+
+    // Use face neighbors only. A stair-stepped end can touch one exterior column twice.
+    private static void oblique(RoadSectionView source, Map<Column, Integer> deck, List<Boundary> boundaries,
+                                Column c, int y, int dx, int dz) {
+        var outside = new Column(c.x() + dx, c.z() + dz);
+        if (deck.containsKey(outside)) return;
+        double length = source.length();
+        double tx = (source.x1() - source.x0()) / length, tz = (source.z1() - source.z0()) / length;
+        double x = outside.x() + .5 - source.x0(), z = outside.z() + .5 - source.z0();
+        double station = x * tx + z * tz;
+        if (station < 0 || station >= length || Math.abs(z * tx - x * tz) >= source.totalWidth() * .5)
+            return;
+        if ((station < source.from() && source.from() >= 1)
+                || (station >= source.to() && length - source.to() >= 1))
+            boundaries.add(new Boundary(outside, y));
     }
 
     private static void add(Map<Column, Integer> deck, List<Boundary> boundaries, Column c, int y, int dx, int dz) {

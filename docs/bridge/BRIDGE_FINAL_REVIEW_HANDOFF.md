@@ -4,8 +4,8 @@
 
 ## 审查范围
 
-- 开发基线 630b08ff0c71ec53e0b9b9b5d7818dafb8690e54。复测 HEAD 为 079a64b5635df8f0a426339939bfb8cc3f7f1642，另有未提交的代码、资源、测试和文档。没有最终发布 SHA。远程只看 HEAD 会漏掉后续改动。
-- 从开发基线到本轮工作树，限定桥梁生产、测试、GameTest 三个 Java 包的已跟踪 diff 为 69 个文件，6995 行新增，399 行删除。未跟踪的 BridgeRoadSeams.java 不在该统计中。宿主接口、道路插件、语言文件及文档另计。其他开发者的并行提交不应归入桥梁变更。
+- 开发基线 630b08ff0c71ec53e0b9b9b5d7818dafb8690e54。复测 HEAD 为 df3b9cc949e397d64af20b54519a04648a53782c，另有未提交的代码、资源、测试和文档。没有最终发布 SHA。远程只看 HEAD 会漏掉后续改动。
+- 从开发基线到本轮工作树，限定桥梁生产、测试、GameTest 三个 Java 包的已跟踪 diff 为 70 个文件，7336 行新增，399 行删除。宿主接口、道路插件、语言文件及文档另计。其他开发者的并行提交不应归入桥梁变更。
 - 新增道路读取端 [RoadSectionView](../../src/main/java/com/plot/api/world/RoadSectionView.java) 和 [RoadSectionSnapshot](../../src/main/java/com/plot/plugin/road/RoadSectionSnapshot.java)。测试入口为 [BridgeRoadImportTest](../../src/test/java/com/plot/plugin/bridge/BridgeRoadImportTest.java)、[BridgePerformanceTest](../../src/test/java/com/plot/plugin/bridge/BridgePerformanceTest.java) 与 [BridgeUnderwaterGameTest](../../src/gametest/java/com/plot/plugin/bridge/BridgeUnderwaterGameTest.java)。
 
 ## 重点复核
@@ -25,6 +25,10 @@
 以 6b365c336 加工作树复核 BridgeRoadImport.checked。重点检查等坡匹配优先、分段坡控制点量化、反向坡和同步后的逐格核验。BridgeRoadImportTest 补充峰谷与超限拒绝。跨插件语言回归发现 129 个现有中文键缺少英文翻译，补齐道路、图案和建筑资源，未改断言。上文统计为上一轮快照。
 
 道路宿主修复涉及 RoadNetworkManager.loopSeamMigratePhysicallySound 与 RoadStationDataTransforms.rotateSmoothVariableCrossSections。前者仅在横断面比较时规范化闭环精确终点，后者阻止合成关键帧固定继承的路灯间隔。请复核 STEP 断点左右极限、SMOOTH 原关键帧和默认配置变化。未改道路写入器。
+
+### df3b9cc94 后的只读道路协作
+
+审查 RoadSectionSnapshot.bands 和 copy 的材质与来源字段、BridgeStore 的旧版空字段兼容、BridgeRoadSeams 的斜交外列及 BridgeRoadImport.compare 的比较范围。预期路面可以存在而没有对应写入，标线覆盖可能改变图层和目标。只读预检不授予接管。用 BridgeRoadImportTest 的 resolvedRoadPalette、diagonalGrade、diagonalSeam、expectedPavement 四个用例定位。
 
 ## 接续工作
 

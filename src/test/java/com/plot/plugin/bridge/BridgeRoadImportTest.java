@@ -85,7 +85,8 @@ final class BridgeRoadImportTest {
         assertNull(captured.current(2, 11));
         assertNull(captured.current(1, 12));
         var pos = new RoadSectionView.Position(3, 63, 0);
-        assertEquals(new RoadSectionView.Cell("minecraft:stone", "ROAD", "road"), captured.inspect(pos));
+        assertEquals(new RoadSectionView.Cell("minecraft:stone", "ROAD", "road", "minecraft:stone", "ROAD"),
+            captured.inspect(pos));
         for (int i = 0; i <= 32768; i++) {
             var block = p.east(i);
             road.placementRecords.put(block, new com.plot.core.command.BlockRecord(block, "minecraft:air", "minecraft:stone"));
@@ -94,6 +95,105 @@ final class BridgeRoadImportTest {
         assertSame(source, large.current(1, 11));
         assertThrows(IllegalArgumentException.class, () -> large.inspect(pos));
     }
+    @Test void resolvedRoadPaletteSurvivesReloadAndExplicitSync(@TempDir Path dir) throws Exception {
+        var config = new com.plot.plugin.config.RoadSystemConfig("road_system");
+        config.setSelectedMaterial("minecraft:bricks");
+        config.setIncludeShoulder(true);
+        config.setShoulderWidth(1);
+        config.setIncludeBikeLane(true);
+        config.setBikeLaneWidth(1);
+        config.setIncludeSidewalk(true);
+        config.setSidewalkWidth(2);
+        config.setSelectedSidewalkMaterial("minecraft:quartz_block");
+        var section = com.plot.plugin.road.model.section.ResolvedCrossSection.fromConfig(config);
+        var bands = com.plot.plugin.road.RoadSectionSnapshot.bands(section, "test");
+        var road = new RoadSectionView("p", "a", "w", "d", "proj", "r", "edge", 1,
+            0, 0, 32, 0, 63, section.carriagewayWidth, 0, 32, bands, java.util.List.of());
+        var d = BridgeRoadImport.create("palette", road);
+        assertEquals(section.totalHardSurfaceWidthBlocks(), d.section().width());
+        var materials = d.section().crossSection().bands().stream().map(BridgeCrossSection.Band::material).toList();
+        assertEquals(java.util.List.of("minecraft:quartz_block", section.bikeLaneMaterial,
+            section.shoulderMaterial, "minecraft:bricks", section.shoulderMaterial,
+            section.bikeLaneMaterial, "minecraft:quartz_block"), materials);
+        var store = new BridgeStore(dir, "p", "a.plot");
+        var project = store.load().add(d);
+        store.save(project);
+        assertEquals(project, store.load());
+        var plan = BeamSectionTest.plan(d);
+        for (var state : materials) assertTrue(plan.writes().stream().anyMatch(w -> state.equals(w.state())));
+        config.setSelectedMaterial("minecraft:granite");
+        var changed = com.plot.plugin.road.model.section.ResolvedCrossSection.fromConfig(config);
+        var live = new RoadSectionView("p", "a", "w", "d", "proj", "r", "edge", 1,
+            0, 0, 32, 0, 63, changed.carriagewayWidth, 0, 32,
+            com.plot.plugin.road.RoadSectionSnapshot.bands(changed, "test"), java.util.List.of());
+        assertNotEquals(road.digest(), live.digest());
+        var synced = BridgeRoadImport.resync(d, live);
+        assertEquals(d.section(), synced.section());
+        assertEquals("minecraft:granite", synced.source().bands().palette().travel());
+    }
+
+    @Test void diagonalSeamCountsExteriorColumnsOnceAndExcludesSideEdges() {
+        for (int sign : new int[]{-1, 1}) {
+            var road = new RoadSectionView("p", "a", "w", "d", "proj", "r", "edge", 1,
+                0, 0, sign * 30, sign * 40, 63, 7, 0, 50, source("p", 63).bands(), java.util.List.of());
+            var d = BridgeRoadImport.create("seam", road.slice(10, 40));
+            var plan = BeamSectionTest.plan(d);
+            var deck = new java.util.HashSet<RoadSectionView.Column>();
+            plan.roles().forEach((w, role) -> {
+                if (role == BridgeProject.Role.DECK_SURFACE) deck.add(new RoadSectionView.Column(w.x(), w.z()));
+            });
+            var expected = new java.util.HashSet<RoadSectionView.Column>();
+            // Scan the full source rectangle independently of the boundary walker.
+            for (int x = -50; x < 50; x++) for (int z = -50; z < 50; z++) {
+                int station10 = sign * (3 * (2*x+1) + 4 * (2*z+1));
+                if (station10 < 0 || station10 >= 500 || (station10 >= 100 && station10 < 400)) continue;
+                if (Math.abs(3 * (2*z+1) - 4 * (2*x+1)) >= 75) continue;
+                var c = new RoadSectionView.Column(x, z);
+                if (!deck.contains(c) && deck.stream().anyMatch(p ->
+                        Math.abs(c.x()-p.x()) + Math.abs(c.z()-p.z()) == 1)) expected.add(c);
+            }
+            assertFalse(expected.isEmpty());
+            var detach = RoadSectionView.register(new RoadSectionView.Reader() {
+                public RoadSectionView get() { return road; }
+                public RoadSectionView.Cell inspect(RoadSectionView.Position p) { return null; }
+                public java.util.Map<RoadSectionView.Position, RoadSectionView.Cell> columns(
+                        java.util.Set<RoadSectionView.Column> columns) {
+                    var actual = new java.util.HashSet<>(columns);
+                    actual.removeAll(deck);
+                    assertEquals(expected, actual);
+                    return java.util.Map.of();
+                }
+            });
+            try {
+                var report = BridgeRoadSeams.inspect(BridgeProject.empty().add(d), d, plan);
+                assertEquals(expected.size(), report.seamColumns());
+                assertEquals(expected.size(), report.missing());
+            } finally {
+                detach.run();
+            }
+        }
+    }
+
+    @Test void diagonalGradeMatchesIndependentCenterProjection() {
+        var levels = new java.util.ArrayList<Integer>();
+        for (int i = 0; i <= 50; i++) levels.add(i >= 17 && i < 34 ? 64 : 63);
+        for (int sign : new int[]{-1, 1}) {
+            var road = new RoadSectionView("p", "a", "w", "d", "proj", "r", "edge", 1,
+                0, 0, sign * 30, sign * 40, 63, 7, 0, 50, source("p", 63).bands(), levels);
+            var plan = BeamSectionTest.plan(BridgeRoadImport.create("diagonal", road.slice(5, 45)));
+            var heights = new java.util.HashSet<Integer>();
+            plan.roles().forEach((w, role) -> {
+                if (role == BridgeProject.Role.DECK_SURFACE) {
+                    double station = sign * (3 * (w.x() + .5) + 4 * (w.z() + .5)) / 5;
+                    assertEquals(station >= 17 && station < 34 ? 64 : 63, w.y());
+                    heights.add(w.y());
+                }
+            });
+            assertEquals(java.util.Set.of(63, 64), heights);
+            assertTrue(plan.importOnly());
+        }
+    }
+
     @Test void diagonalSlicePreservesDirectionAndProviderReplacementCannotLeak() {
         var bands = source("p", 63).bands();
         var diagonal = new RoadSectionView("p", "a", "w", "d", "proj", "r", "edge", 1, 30, 40,
@@ -185,6 +285,42 @@ final class BridgeRoadImportTest {
             32, 0, 63, 7, 0, 32, bands, levels);
         assertThrows(IllegalArgumentException.class, () -> BridgeRoadImport.create("broken", broken));
     }
+    @Test void expectedPavementIsIndependentOfOverlaysAndMissingWrites() {
+        var view = source("p", 63);
+        var d = BridgeRoadImport.create("compare", view);
+        var plan = BeamSectionTest.plan(d);
+        var road = new com.plot.plugin.road.solid.RoadGenerationResult(40);
+        var pavement = com.plot.plugin.road.solid.RoadSolidLayer.ROAD;
+        var marking = com.plot.plugin.road.solid.RoadSolidLayer.MARKING;
+        var deck = plan.writes().stream().filter(w -> plan.roles().get(w) == BridgeProject.Role.DECK_SURFACE).toList();
+        for (int i = 0; i < 4; i++) {
+            var w = deck.get(i);
+            var p = new net.minecraft.util.math.BlockPos(w.x(), w.y(), w.z());
+            road.expectedRoadSurfaces.put(p, new com.plot.plugin.road.pipeline.corridor.ExpectedRoadSurface(
+                p, i == 2 ? "minecraft:gold_block" : w.state(), pavement, i == 3 ? "other" : "road"));
+            if (i == 1) continue;
+            road.placementRecords.put(p, new com.plot.core.command.BlockRecord(p, "minecraft:air",
+                i == 2 ? "minecraft:gold_block" : "minecraft:white_concrete"));
+            road.placementLayers.put(p, i == 2 ? pavement : marking);
+        }
+        var snapshot = new com.plot.plugin.road.RoadSectionSnapshot(view, 11, road);
+        var detach = RoadSectionView.register(new RoadSectionView.Reader() {
+            public RoadSectionView get() { return snapshot.current(1, 11); }
+            public RoadSectionView.Cell inspect(RoadSectionView.Position pos) { return snapshot.inspect(pos); }
+        });
+        try {
+            var result = BridgeRoadImport.compare(d, plan);
+            assertEquals(deck.size() - 3, result.unmatchedSurfaces());
+            assertEquals(1, result.differentSurfaceMaterials());
+            assertEquals(2, result.changedRoadTargets());
+            assertEquals(2, result.changedRoadLayers());
+            assertEquals(3, result.overlappingWrites());
+            assertFalse(plan.isEligibleForConstruction(plan.key(), plan.job()));
+        } finally {
+            detach.run();
+        }
+    }
+
     @Test void exactCellComparisonIsReadOnlyAndRefusesStaleSelections() {
         var live = new java.util.concurrent.atomic.AtomicReference<>(source("p", 63));
         var design = BridgeRoadImport.create("test", live.get());

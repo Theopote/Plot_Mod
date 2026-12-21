@@ -110,12 +110,7 @@ public class RoadSystemPlugin extends Plugin implements RoadJunctionPropertyProv
         if (variable != null && !variable.getStations().isEmpty()) return null;
         var section = road.getCrossSection().copy().resolve(config);
         int width = section.carriagewayWidth;
-        int median = section.includeMedian ? section.medianWidth : 0;
-        int start = median == 0 ? 0 : com.plot.plugin.road.RoadDimensionUtils.maxLateralOffset(width)
-            - section.medianMaxLateral;
-        var bands = new RoadSectionView.Bands(section.includeShoulder ? section.shoulderWidth : 0,
-            section.includeBikeLane ? section.bikeLaneWidth : 0, section.includeSidewalk ? section.sidewalkWidth : 0,
-            start, median, road.getEffectiveThemeId(config));
+        var bands = RoadSectionSnapshot.bands(section, road.getEffectiveThemeId(config));
         return new RoadSectionView(project.getId(), java.nio.file.Path.of(project.getFilePath())
             .toAbsolutePath().normalize().toString(), ctx().clientWorld().worldSessionKey(),
             world.getRegistryKey().getValue().toString(), projection.toString(), road.getId(), id,

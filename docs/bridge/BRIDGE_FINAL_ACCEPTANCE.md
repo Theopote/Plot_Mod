@@ -22,7 +22,7 @@
 | F12 UI | PENDING MANUAL | 四标签与双语资源，M01、M10 待验 |
 | F13 预设 | PARTIAL | 30 个正式计划、真实投影，客户端与全部原生材质待验 |
 | F14 性能 | PARTIAL | BridgePerformanceTest，缺客户端帧、网络与连续峰值 |
-| F15 旧插件/服务端 | PENDING MANUAL | bridge-r10-hills-recheck.log 本地 8131 通过、2 跳过，服务端冒烟和 GameTest 24 通过，当前 CI 和手动未验 |
+| F15 旧插件/服务端 | PENDING MANUAL | bridge-r10-targets-full.log 本地 8135 通过、2 跳过，服务端冒烟和 GameTest 24 通过，当前 CI 和手动未验 |
 | F16 文档/诊断 | PARTIAL | 六份交付快照，最终版本与客户端证据待补 |
 
 ## 阶段对应
@@ -52,7 +52,7 @@ IMPLEMENTED 表示代码存在，未代替手动验收。具体测试及失败�
 | R8-03 附属、R8-04 预设 | IN PROGRESS | RailingTest、BridgeCatalogTest | 30 项模拟场地，正交平坡单轨 |
 | R8-05 四标签最终 UI | IN PROGRESS | | |
 | R9-01 只读道路导入 | IN PROGRESS | BridgeRoadImportTest | 有效预览、已保存项目、2–64 点开放中心线，含逐格匹配的等坡及分段坡 |
-| R9-02 独占归属和接缝 | IN PROGRESS | BridgeRoadImportTest | 只读 XYZ、桥下、净空、同源重叠及正交接缝预检，未接管 |
+| R9-02 独占归属和接缝 | IN PROGRESS | BridgeRoadImportTest | 只读 XYZ、桥下、净空、同源重叠及正交、斜交直线接缝预检，未接管 |
 | R10-01..05 性能、故障、回归、真机、交付 | IN PROGRESS | BridgePerformanceTest 与交付文档 | 本地全量通过，真机与当前 CI 待验 |
 
 ## 道路协作证据
@@ -62,11 +62,11 @@ IMPLEMENTED 表示代码存在，未代替手动验收。具体测试及失败�
 | 编号 | 状态 | 证据和缺口 |
 |---|---|---|
 | D901 | PARTIAL | 独立桥施工回归通过，待实机禁用道路插件后施工 |
-| D902 | PARTIAL | polylineSlice、diagonalSlice、gradedSources、isolatedCrestAndDip 覆盖裁切、方向、等坡和峰谷重载。复杂断面逐站等价待验 |
+| D902 | PARTIAL | polylineSlice、diagonalSlice、gradedSources、isolatedCrestAndDip 覆盖裁切、方向、等坡和峰谷重载。resolvedRoadPalette、diagonalGrade 验证主材质与双向斜交标高。复杂断面逐站等价待验 |
 | D903 | PARTIAL | exportedCells、sliceAndResync、importNeverGrants 覆盖失效与重载。待真实删除道路边和项目切换 |
 | D904 | PARTIAL | sliceAndResync 验证显式同步，待核对全部锁 |
 | D905 | BLOCKED | reportsSeams 检出一处竞争，端点相接不计。未实现事务回滚 |
-| D906 | BLOCKED | reportsSeams 检查 30 列，识别一处缺列、一处高差、桥下及净空各一处。无双侧排除后的计划 |
+| D906 | BLOCKED | reportsSeams 检查 30 列，识别一处缺列、一处高差、桥下及净空各一处。diagonalSeam 核对双向斜交接缝外列。expectedPavement 验证原设计与写入图层差异。无双侧排除后的计划 |
 | D907 | PARTIAL | 未增加道路写入路径，待同输入写入哈希和复杂交叉对照 |
 | D908 | BLOCKED | 未启用接管，无法验证已建重叠区的双方 History |
 | D909 | BLOCKED | exactCellComparison、importNeverGrants 验证过期拒绝与导入禁建。尚无持久化归属供双方复查 |

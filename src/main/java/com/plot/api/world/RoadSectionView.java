@@ -26,7 +26,20 @@ public record RoadSectionView(String project, String file, String world, String 
         }
     }
 
-    public record Bands(int shoulder, int bike, int sidewalk, int medianStart, int medianWidth, String theme) {
+    /** Resolved base states only. Markings and per-cell accents remain in the road plan. */
+    public record Palette(String travel, String shoulder, String bike, String sidewalk, String median) {
+        public Palette {
+            for (String state : new String[]{travel, shoulder, bike, sidewalk, median})
+                if (state == null || state.isBlank() || state.length() > 512)
+                    throw new IllegalArgumentException("road_source");
+        }
+    }
+
+    public record Bands(int shoulder, int bike, int sidewalk, int medianStart, int medianWidth, String theme,
+                        Palette palette) {
+        public Bands(int shoulder, int bike, int sidewalk, int medianStart, int medianWidth, String theme) {
+            this(shoulder, bike, sidewalk, medianStart, medianWidth, theme, null);
+        }
         public Bands {
             if (shoulder < 0 || bike < 0 || sidewalk < 0 || medianStart < 0 || medianWidth < 0
                     || theme == null || theme.length() > 512) throw new IllegalArgumentException("road_source");
@@ -116,7 +129,11 @@ public record RoadSectionView(String project, String file, String world, String 
     public record Position(int x, int y, int z) {
         public Column column() { return new Column(x, z); }
     }
-    public record Cell(String target, String role, String surfaceRoad) {}
+    public record Cell(String target, String role, String surfaceRoad, String expectedMaterial, String expectedLayer) {
+        public Cell(String target, String role, String surfaceRoad) {
+            this(target, role, surfaceRoad, null, null);
+        }
+    }
     public interface Reader extends Supplier<RoadSectionView> {
         Cell inspect(Position position);
         default java.util.Map<Position, Cell> columns(java.util.Set<Column> columns) {
