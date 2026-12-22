@@ -107,10 +107,12 @@ public final class RoadSectionSnapshot {
         // ExpectedRoadSurface.roadId carries the generating edge ID, not the parent road.
         // Junction carriers and sibling edges must never count as selected-edge pavement.
         boolean selected = surface != null && section.edge().equals(surface.roadId());
+        var purpose = plan.placementClearancePurposes.get(pos);
         cells.put(new Position(pos.getX(), pos.getY(), pos.getZ()),
             new Cell(record == null ? null : record.newBlockId, layer == null ? "" : layer.name(),
                 selected ? section.road() : null, surface == null ? null : surface.materialId(),
-                surface == null ? null : surface.layer().name()));
+                surface == null ? null : surface.layer().name(),
+                purpose == null ? RoadSectionView.Clearance.UNKNOWN : RoadSectionView.Clearance.valueOf(purpose.name())));
     }
 
     public RoadSectionView current(long revision, long terrainEpoch) {

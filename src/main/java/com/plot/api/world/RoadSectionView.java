@@ -150,7 +150,12 @@ public record RoadSectionView(String project, String file, String world, String 
     public record Position(int x, int y, int z) {
         public Column column() { return new Column(x, z); }
     }
-    public record Cell(String target, String role, String surfaceRoad, String expectedMaterial, String expectedLayer) {
+    public enum Clearance { ROAD_HEADROOM, SLOPE_EXCAVATION, TUNNEL_INTERIOR, GRADE_SEPARATION, UNKNOWN }
+    public record Cell(String target, String role, String surfaceRoad, String expectedMaterial, String expectedLayer,
+                       Clearance clearance) {
+        public Cell(String target, String role, String surfaceRoad, String expectedMaterial, String expectedLayer) {
+            this(target, role, surfaceRoad, expectedMaterial, expectedLayer, Clearance.UNKNOWN);
+        }
         public Cell(String target, String role, String surfaceRoad) {
             this(target, role, surfaceRoad, null, null);
         }

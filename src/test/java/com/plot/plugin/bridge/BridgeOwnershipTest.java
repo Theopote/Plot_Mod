@@ -1,6 +1,8 @@
 package com.plot.plugin.bridge;
 
 import com.plot.api.world.RoadSectionView;
+import com.plot.core.context.ApplicationContext;
+import com.plot.plugin.bridge.BridgeOwnership.Change;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -22,6 +24,141 @@ final class BridgeOwnershipTest {
 
     private BridgeSession open() throws IOException {
         return new BridgeSession(dir, "project", dir.resolve("a.plot").toString());
+    }
+
+    @Test void historyResetDuringStagingAbortsAndReleasesReservation() throws Exception {
+        var host = ApplicationContext.getInstance().getCommandService();
+        host.clear();
+        try {
+            var s = open();
+            var road = source("world", 1);
+            var d = BridgeRoadImport.create("A", road);
+            s.commit(s.project().add(d));
+            var store = s.ownership(road);
+            var before = store.read();
+            var history = store.new History(host, () -> road);
+            assertFalse(history.submit(d, Change.TAKE, () -> {
+                assertFalse(host.editsAllowed());
+                assertFalse(history.submit(d, Change.TAKE, () -> {}));
+                host.clear();
+            }));
+            assertEquals(before, store.read());
+            assertEquals(0, host.size());
+            assertTrue(host.editsAllowed());
+            assertFalse(history.submit(d, Change.TAKE, () -> {}));
+            var fresh = store.new History(host, () -> road);
+            assertTrue(fresh.submit(d, Change.TAKE, () -> {}));
+            assertEquals(1, host.size());
+            assertEquals(1, store.review(d).active());
+        } finally {
+            host.clear();
+        }
+    }
+
+    @Test void hostReplaysMultipleClaimsAndRefusesExternalPublication() throws Exception {
+        var host = ApplicationContext.getInstance().getCommandService();
+        host.clear();
+        try {
+            var s = open();
+            var road = source("world", 1);
+            var a = BridgeRoadImport.create("A", road.slice(0, 30));
+            var b = BridgeRoadImport.create("B", road.slice(30, 60));
+            s.commit(s.project().add(a).add(b));
+            var store = s.ownership(road);
+            var history = store.new History(host, () -> road);
+            assertTrue(history.submit(a, Change.TAKE, () -> {}));
+            assertTrue(history.submit(b, Change.TAKE, () -> {}));
+            assertEquals(2, host.size());
+            assertTrue(host.undo());
+            assertEquals(1, store.review(a).active());
+            assertTrue(host.undo());
+            assertTrue(store.read().active().isEmpty());
+            assertTrue(host.redo());
+            assertTrue(host.redo());
+            assertEquals(2, open().ownership(road).read().active().size());
+            var other = open().ownership(road);
+            var external = other.commit(other.read(), a, RELEASE, () -> road, () -> {});
+            int index = host.getCurrentIndex();
+            assertFalse(host.undo());
+            assertEquals(index, host.getCurrentIndex());
+            assertEquals(external, store.read());
+            host.clear();
+            assertFalse(history.submit(b, Change.RELEASE, () -> {}));
+        } finally {
+            host.clear();
+        }
+    }
+
+    @Test void relinkIsOneHistoryStepAndOneAtomicPublication() throws Exception {
+        var host = ApplicationContext.getInstance().getCommandService();
+        host.clear();
+        try {
+            var s = open();
+            var original = source("world", 1);
+            var d = BridgeRoadImport.create("A", original.slice(0, 30));
+            s.commit(s.project().add(d));
+            var store = s.ownership(original);
+            var before = store.commit(store.read(), d, TAKE, () -> original, () -> {});
+            var updated = source("world", 2);
+            var synced = BridgeRoadImport.resync(d, updated);
+            s.commit(s.project().replace(synced));
+            assertTrue(store.review(synced).stale());
+            var history = store.new History(host, () -> updated);
+            assertFalse(history.submit(synced, Change.RELINK, () -> { throw new IOException("disk"); }));
+            assertEquals(0, host.size());
+            assertEquals(before, store.read());
+            assertTrue(history.submit(synced, Change.RELINK, () -> {}));
+            assertEquals(1, host.size());
+            assertEquals(3, store.read().events().size());
+            assertEquals(1, store.review(synced).active());
+            assertTrue(host.undo());
+            assertTrue(store.review(synced).stale());
+            assertEquals(before.active(), store.read().active());
+            assertTrue(host.redo());
+            assertEquals(1, store.review(synced).active());
+            assertTrue(history.submit(synced, Change.RELEASE, () -> {}));
+            assertTrue(store.read().active().isEmpty());
+            assertTrue(host.undo());
+            assertTrue(host.undo());
+            assertTrue(history.submit(synced, Change.RELEASE, () -> {}));
+            assertFalse(host.canRedo());
+            assertTrue(open().ownership(updated).read().active().isEmpty());
+            assertEquals(s.project(), open().project());
+        } finally {
+            host.clear();
+        }
+    }
+
+    @Test void refusedReplayPreservesPointerAndDataOnFailureOrRecapture() throws Exception {
+        var host = ApplicationContext.getInstance().getCommandService();
+        host.clear();
+        try {
+            var s = open();
+            var live = new AtomicReference<>(source("world", 1));
+            var d = BridgeRoadImport.create("A", live.get());
+            s.commit(s.project().add(d));
+            var store = s.ownership(live.get());
+            var history = store.new History(host, live::get);
+            var fail = new java.util.concurrent.atomic.AtomicBoolean();
+            assertTrue(history.submit(d, Change.TAKE, () -> {
+                if (fail.get()) throw new IOException("save failed");
+            }));
+            var active = store.read();
+            int index = host.getCurrentIndex();
+            fail.set(true);
+            assertFalse(host.undo());
+            assertEquals(index, host.getCurrentIndex());
+            assertEquals(active, store.read());
+            fail.set(false);
+            assertTrue(host.undo());
+            var released = store.read();
+            live.set(source("world", 1));
+            assertFalse(host.redo());
+            assertEquals(index - 1, host.getCurrentIndex());
+            assertEquals(released, store.read());
+        } finally {
+            host.clear();
+        }
     }
 
     @Test void serializesCompetingClaimsPreservesAdjacentAndRecordsRelease() throws Exception {

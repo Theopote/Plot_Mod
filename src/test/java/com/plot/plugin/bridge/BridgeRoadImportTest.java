@@ -39,6 +39,7 @@ final class BridgeRoadImportTest {
             assertEquals(points, pair.road());
             assertEquals(java.util.Set.of(clear), pair.protectedWrites());
             assertEquals(1, pair.protectedClears());
+            assertEquals(java.util.Map.of(RoadSectionView.Clearance.UNKNOWN, 1), pair.clearCounts());
             assertEquals(clear, pair.firstConflict());
             assertEquals(java.util.Set.of(mark), pair.duplicates());
             assertEquals(java.util.Set.of(mark), pair.unresolved());

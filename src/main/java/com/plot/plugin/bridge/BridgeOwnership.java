@@ -4,6 +4,8 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.Strictness;
 import com.plot.api.world.RoadSectionView;
+import com.plot.core.command.Command;
+import com.plot.core.command.CommandService;
 import com.plot.plugin.bridge.BridgeProject.Design;
 import java.io.IOException;
 import java.nio.channels.FileChannel;
@@ -151,10 +153,14 @@ final class BridgeOwnership {
     // Deliberately not called by the production UI or writers until D905–D909 are accepted.
     Journal commit(Journal expected, Design d, Action action, Supplier<RoadSectionView> live,
                    BeforePublish beforePublish) throws IOException {
+        return publish(expected, d, expected.append(action, Claim.of(d)), live, beforePublish);
+    }
+
+    private Journal publish(Journal expected, Design d, Journal next, Supplier<RoadSectionView> live,
+                            BeforePublish beforePublish) throws IOException {
         var project = session.project();
         var snapshot = live.get();
         verify(expected, d, snapshot);
-        var next = expected.append(action, Claim.of(d));
         Files.createDirectories(file.getParent());
         // Create the empty baseline without replacing another publisher's journal.
         // Once the lock exists, a missing journal is evidence loss, not an empty project.
@@ -184,6 +190,67 @@ final class BridgeOwnership {
             }
         } catch (java.nio.channels.OverlappingFileLockException busy) {
             throw new IOException("Ownership journal busy", busy);
+        }
+    }
+
+    enum Change { TAKE, RELEASE, RELINK }
+
+    /** One cursor per open ownership journal. Inverse events preserve release evidence. */
+    final class History {
+        private final CommandService host;
+        private final long generation;
+        private final Supplier<RoadSectionView> live;
+        private Journal cursor;
+
+        History(CommandService host, Supplier<RoadSectionView> live) throws IOException {
+            this.host = host;
+            generation = host.generation();
+            this.live = live;
+            cursor = read();
+        }
+
+        boolean submit(Design design, Change change, BeforePublish guard) {
+            if (design.source() == null || change == null || host.generation() != generation
+                    || host.isInTransaction() || !host.editsAllowed()) return false;
+            var snapshot = live.get();
+            if (snapshot == null || !design.source().sameSource(snapshot)) return false;
+            var prior = cursor.active().get(design.id());
+            var current = Claim.of(design);
+            if (change == Change.TAKE ? prior != null : prior == null) return false;
+            if (prior != null && (!prior.edge().equals(current.edge()) || !prior.road().equals(current.road())))
+                return false;
+            if (change == Change.RELINK && current.equals(prior)) return false;
+            var target = change == Change.RELEASE ? null : current;
+            var project = session.project();
+            return host.execute(new Command() {
+                private void apply(Claim from, Claim to) {
+                    if (host.generation() != generation || session.project() != project || live.get() != snapshot
+                            || !Objects.equals(cursor.active().get(design.id()), from))
+                        throw new IllegalStateException("Stale ownership history");
+                    var next = cursor;
+                    if (from != null) next = next.append(Action.RELEASE, from);
+                    if (to != null) next = next.append(Action.TAKE, to);
+                    // Prevent a nested edit from moving the host cursor during the disk commit.
+                    host.reservePlacement(this);
+                    try {
+                        cursor = publish(cursor, design, next, live, () -> {
+                            guard.check();
+                            if (host.generation() != generation || host.isInTransaction() || live.get() != snapshot)
+                                throw new IOException("Ownership history changed");
+                        });
+                    } catch (IOException failure) {
+                        throw new java.io.UncheckedIOException(failure);
+                    } finally {
+                        host.releasePlacement(this);
+                    }
+                }
+                @Override public void execute() { apply(prior, target); }
+                @Override public void undo() { apply(target, prior); }
+                @Override public void redo() { apply(prior, target); }
+                @Override public boolean supportsHistoryJump() { return false; }
+                @Override public String getDescription() { return "Bridge ownership " + change; }
+                @Override public String getDetailedDescription() { return getDescription() + " " + design.id(); }
+            });
         }
     }
 }

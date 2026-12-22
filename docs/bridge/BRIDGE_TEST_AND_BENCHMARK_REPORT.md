@@ -2,6 +2,16 @@
 
 2026-12-22 工作树。以本机 Gradle 输出与 XML 为准。当前工作树无 CI 运行链接。旧基线 [CI 49964436997](https://github.com/Theopote/Plot_Mod/actions/runs/49964436997) 不能代替本轮验证。其他阶段命令、失败和复测见 [开发记录](BRIDGE_DEVELOPMENT_STATUS.md)。
 
+## R9-02 D906 保护空间清空用途（2026-12-22）
+
+RoadSectionSnapshot 复制最终 placementClearancePurposes。候选按实际 AIR 目标汇总用途，旧读取器缺失用途时归为未知。双向坡道各有 112 个 TUNNEL 层空气目标，其中 84 个为行车净空，28 个为边坡开挖。另有 24 个路基重叠，斜线样例有 12 个片段外板体。所有冲突保留。用途不证明边归属，下一步核对单边与聚合计划、排除其他边和隧道保护，再验证板体边界与双侧正式计划。
+
+bridge-r9-purpose.log 首轮误将 112 个空气目标全计为行车净空，1 项失败。改为核对生成器最终用途和只读计数后，bridge-r9-purpose-check.log 459 项全部通过。中英文各 529 个桥梁词条。bridge-r10-purpose-full.log 全量 8154 通过，2 跳过，0 失败，构建、24 项 GameTest 和独立服务端冒烟通过，用时 5 分 50 秒。
+
+## 2026-12-22 宿主历史回放
+
+JDK 21，bridge-r9-history-guards.log 桥梁 459 项通过，含归属 10 项。bridge-r10-history-full.log 全量 8154 通过、2 跳过、0 失败，构建、服务端冒烟和 24 项 GameTest 通过。未验证生产接管。
+
 ## 2026-12-22 设计归属事务
 
 bridge-r10-ownership-full.log 退出 0，耗时 4 分 20 秒。XML 共 8152 项，8150 通过、2 跳过、0 失败、0 错误，包含全部六个归属事务测试。构建、24 项必需 GameTest 和独立服务端冒烟通过。

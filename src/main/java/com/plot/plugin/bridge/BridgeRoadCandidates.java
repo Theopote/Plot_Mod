@@ -12,7 +12,7 @@ import java.util.*;
 record BridgeRoadCandidates(Map<Position, Cell> road, Map<Position, BridgePlacementPlan.Write> bridge,
                             Map<Position, BridgePlacementPlan.Write> heldOutside,
                             Set<Position> duplicates, Set<Position> protectedWrites,
-                            Set<Position> unresolved, int protectedClears, Position firstConflict) {
+                            Set<Position> unresolved, Map<RoadSectionView.Clearance, Integer> clearCounts, Position firstConflict) {
     private static final Set<String> SURFACE_LAYERS = Set.of("ROAD", "SHOULDER", "SIDEWALK", "BIKE_LANE", "MEDIAN");
     private static final Set<String> AIR = Set.of("minecraft:air", "minecraft:cave_air", "minecraft:void_air", "air");
     BridgeRoadCandidates {
@@ -22,6 +22,11 @@ record BridgeRoadCandidates(Map<Position, Cell> road, Map<Position, BridgePlacem
         duplicates = Set.copyOf(duplicates);
         protectedWrites = Set.copyOf(protectedWrites);
         unresolved = Set.copyOf(unresolved);
+        clearCounts = Map.copyOf(clearCounts);
+    }
+
+    int protectedClears() {
+        return clearCounts.values().stream().mapToInt(Integer::intValue).sum();
     }
 
     static BridgeRoadCandidates derive(RoadSectionView source, BridgePlacementPlan plan,
@@ -82,8 +87,12 @@ record BridgeRoadCandidates(Map<Position, Cell> road, Map<Position, BridgePlacem
             if (top != null && p.y() != top && p.y() <= top + BridgeApproachAnalysis.CLEARANCE)
                 protectedWrites.add(p);
         }
-        int clears = 0;
-        for (var p : protectedWrites) if (AIR.contains(road.get(p).target())) clears++;
+        var clears = new EnumMap<RoadSectionView.Clearance, Integer>(RoadSectionView.Clearance.class);
+        for (var p : protectedWrites) {
+            var cell = road.get(p);
+            if (AIR.contains(cell.target()))
+                clears.merge(Objects.requireNonNullElse(cell.clearance(), RoadSectionView.Clearance.UNKNOWN), 1, Integer::sum);
+        }
         var first = java.util.stream.Stream.of(duplicates, protectedWrites, unresolved, held.keySet())
             .flatMap(Set::stream).min(Comparator.comparingInt(Position::x).thenComparingInt(Position::y)
                 .thenComparingInt(Position::z)).orElse(null);

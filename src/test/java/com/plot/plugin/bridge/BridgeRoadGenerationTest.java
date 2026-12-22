@@ -127,6 +127,11 @@ final class BridgeRoadGenerationTest {
                 assertEquals(split.otherOverlaps(), pair.duplicates());
                 assertEquals(mode.equals("grade") ? 136 : 0, pair.protectedWrites().size());
                 assertEquals(mode.equals("grade") ? 112 : 0, pair.protectedClears());
+                if (mode.equals("grade")) {
+                    assertEquals(java.util.Map.of(RoadSectionView.Clearance.ROAD_HEADROOM, 84,
+                        RoadSectionView.Clearance.SLOPE_EXCAVATION, 28), pair.clearCounts());
+                    assertThrows(UnsupportedOperationException.class, pair.clearCounts()::clear);
+                }
                 assertEquals(mode.equals("bands"), pair.firstConflict() == null);
                 assertEquals(mode.equals("grade") ? 112 : 0, pair.protectedWrites().stream()
                     .map(pair.road()::get).filter(c -> "TUNNEL".equals(c.role()) && "minecraft:air".equals(c.target())).count());
