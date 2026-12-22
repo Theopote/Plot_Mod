@@ -1,0 +1,99 @@
+package com.plot.plugin.bridge;
+
+import com.plot.api.world.RoadSectionView;
+import com.plot.api.world.RoadSectionView.Cell;
+import com.plot.api.world.RoadSectionView.Column;
+import com.plot.api.world.RoadSectionView.Position;
+import com.plot.plugin.bridge.BridgeProject.Role;
+import com.plot.plugin.bridge.BridgeRoadImport.Boundary;
+import java.util.*;
+
+/** Non-executable projections of the two plans. Unproven writes stay visible as conflicts. */
+record BridgeRoadCandidates(Map<Position, Cell> road, Map<Position, BridgePlacementPlan.Write> bridge,
+                            Map<Position, BridgePlacementPlan.Write> heldOutside,
+                            Set<Position> duplicates, Set<Position> protectedWrites,
+                            Set<Position> unresolved, int protectedClears, Position firstConflict) {
+    private static final Set<String> SURFACE_LAYERS = Set.of("ROAD", "SHOULDER", "SIDEWALK", "BIKE_LANE", "MEDIAN");
+    private static final Set<String> AIR = Set.of("minecraft:air", "minecraft:cave_air", "minecraft:void_air", "air");
+    BridgeRoadCandidates {
+        road = Map.copyOf(road);
+        bridge = Map.copyOf(bridge);
+        heldOutside = Map.copyOf(heldOutside);
+        duplicates = Set.copyOf(duplicates);
+        protectedWrites = Set.copyOf(protectedWrites);
+        unresolved = Set.copyOf(unresolved);
+    }
+
+    static BridgeRoadCandidates derive(RoadSectionView source, BridgePlacementPlan plan,
+                                       BridgeRoadImport.Partition split, Map<Position, Cell> full,
+                                       Map<Position, Cell> inspected) {
+        if (!plan.importOnly()) throw new IllegalArgumentException("road_source");
+        var road = new HashMap<Position, Cell>();
+        var bridge = new HashMap<Position, BridgePlacementPlan.Write>();
+        var held = new HashMap<Position, BridgePlacementPlan.Write>();
+        var deck = new HashMap<Column, Integer>();
+        var unresolved = new HashSet<Position>();
+        for (var entry : full.entrySet()) {
+            var p = entry.getKey();
+            var cell = entry.getValue();
+            if (cell.target() != null) road.put(p, cell);
+            if (source.road().equals(cell.surfaceRoad()) && Boolean.TRUE.equals(BridgeRoadImport.inSlice(source, p))
+                    && !split.cells().containsKey(p)) throw new IllegalArgumentException("road_source");
+        }
+        for (var entry : split.cells().entrySet()) {
+            var p = entry.getKey();
+            var kind = entry.getValue();
+            if (kind == Boundary.ROAD_ONLY || kind == Boundary.END_EXTRA || kind == Boundary.HEIGHT_MISMATCH)
+                unresolved.add(p);
+            if (kind == Boundary.ROAD_ONLY && (!full.containsKey(p)
+                    || !source.road().equals(full.get(p).surfaceRoad()))) throw new IllegalArgumentException("road_source");
+        }
+        for (var write : plan.writes()) {
+            var p = new Position(write.x(), write.y(), write.z());
+            var cell = full.get(p);
+            if (!Objects.equals(cell, inspected.get(p))) throw new IllegalArgumentException("road_source");
+            var role = plan.roles().get(write);
+            if (role == Role.DECK_SURFACE) {
+                var kind = split.cells().get(p);
+                if (kind == null) throw new IllegalArgumentException("road_source");
+                if (kind == Boundary.SHARED || kind == Boundary.END_SHARED) {
+                    // Never discard markings, clears, foreign layers or different states by XYZ alone.
+                    if (!identicalSurface(source, cell, write.state())) unresolved.add(p);
+                    else if (kind == Boundary.END_SHARED) continue;
+                    else road.remove(p);
+                }
+                if (kind == Boundary.END_EXTRA || kind == Boundary.END_SHARED) {
+                    held.put(p, write);
+                    continue;
+                }
+                if (deck.put(p.column(), p.y()) != null) unresolved.add(p);
+            } else if (!Boolean.TRUE.equals(BridgeRoadImport.inSlice(source, p))) {
+                held.put(p, write);
+                continue;
+            }
+            bridge.put(p, write);
+        }
+        var duplicates = new HashSet<>(road.keySet());
+        duplicates.retainAll(bridge.keySet());
+        var protectedWrites = new HashSet<Position>();
+        for (var p : road.keySet()) {
+            var top = deck.get(p.column());
+            // Do not suppress a lower crossing, fill or excavation without provenance.
+            if (top != null && p.y() != top && p.y() <= top + BridgeApproachAnalysis.CLEARANCE)
+                protectedWrites.add(p);
+        }
+        int clears = 0;
+        for (var p : protectedWrites) if (AIR.contains(road.get(p).target())) clears++;
+        var first = java.util.stream.Stream.of(duplicates, protectedWrites, unresolved, held.keySet())
+            .flatMap(Set::stream).min(Comparator.comparingInt(Position::x).thenComparingInt(Position::y)
+                .thenComparingInt(Position::z)).orElse(null);
+        return new BridgeRoadCandidates(road, bridge, held, duplicates, protectedWrites, unresolved, clears, first);
+    }
+
+    private static boolean identicalSurface(RoadSectionView source, Cell cell, String state) {
+        return cell != null && !AIR.contains(state) && source.road().equals(cell.surfaceRoad())
+            && state.equals(cell.expectedMaterial()) && state.equals(cell.target())
+            && cell.role() != null && cell.role().equals(cell.expectedLayer())
+            && SURFACE_LAYERS.contains(cell.role());
+    }
+}

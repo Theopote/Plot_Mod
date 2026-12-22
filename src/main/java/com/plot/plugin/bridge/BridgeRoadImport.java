@@ -48,7 +48,7 @@ final class BridgeRoadImport {
     record Comparison(int overlappingWrites, int differingTargets, int unmatchedSurfaces,
                       int differentSurfaceMaterials, int changedRoadTargets, int changedRoadLayers,
                       RoadSectionView.Position firstOverlap, String firstRoles, RoadSectionView.Position firstGap,
-                      java.util.Optional<Partition> partition) {
+                      java.util.Optional<Partition> partition, java.util.Optional<BridgeRoadCandidates> candidates) {
         java.util.Optional<Coverage> coverage() { return partition.map(Partition::coverage); }
     }
 
@@ -77,7 +77,7 @@ final class BridgeRoadImport {
 
     // Project cell centers onto the original road, even after bridge edits. At a bend
     // equally near legs can disagree on slice membership; do not claim coverage then.
-    private static Boolean inSlice(RoadSectionView s, RoadSectionView.Position p) {
+    static Boolean inSlice(RoadSectionView s, RoadSectionView.Position p) {
         double x = s.x0(), z = s.z0(), start = 0, best = Double.POSITIVE_INFINITY;
         Boolean inside = null;
         for (int i = 0; i <= s.via().size(); i++) {
@@ -188,8 +188,11 @@ final class BridgeRoadImport {
             overlaps++;
             if (!cell.target().equals(entry.getValue().state())) differs++;
         }
+        var split = partition(design.source(), plan, positions, cells);
+        var candidates = split.flatMap(parts -> design.source().planCells().map(full ->
+            BridgeRoadCandidates.derive(design.source(), plan, parts, full, cells)));
         return new Comparison(overlaps, differs, gaps, materials, targets, layers, first, firstRoles, firstGap,
-            partition(design.source(), plan, positions, cells));
+            split, candidates);
     }
     private static int walk(RoadSectionView source) { return Math.addExact(source.surfaceAt(source.from()), 1); }
 

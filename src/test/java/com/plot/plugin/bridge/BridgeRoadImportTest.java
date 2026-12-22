@@ -12,6 +12,45 @@ final class BridgeRoadImportTest {
             "road", "edge", 1, -20, 0, 20, 0, y, 7, 0, 40, new RoadSectionView.Bands(1, 1, 2, 3, 1, "road"), java.util.List.of());
     }
 
+    @Test void candidatesPreserveOverlaysAndForeignClearsAndRefuseChangedEvidence() {
+        var road = source("p", 63);
+        var d = BridgeRoadImport.create("conflict", road.slice(5, 35));
+        var plan = BeamSectionTest.plan(d);
+        var mark = new RoadSectionView.Position(0, 63, 0);
+        var clear = new RoadSectionView.Position(0, 50, 0);
+        var outside = new RoadSectionView.Position(19, 63, 0);
+        var overlay = new RoadSectionView.Cell("minecraft:white_concrete", "MARKING", "road", "minecraft:stone", "ROAD");
+        var cut = new RoadSectionView.Cell("minecraft:air", "CUT", null);
+        var other = new RoadSectionView.Cell("minecraft:stone", "ROAD", "other");
+        var full = new java.util.HashMap<>(java.util.Map.of(mark, overlay, clear, cut, outside, other));
+        var points = java.util.Map.copyOf(full);
+        var detach = RoadSectionView.register(new RoadSectionView.Reader() {
+            public RoadSectionView get() { return road; }
+            public RoadSectionView.Cell inspect(RoadSectionView.Position p) { return points.get(p); }
+            public java.util.Optional<java.util.Set<RoadSectionView.Position>> surfaces() {
+                return java.util.Optional.of(java.util.Set.of(mark));
+            }
+            public java.util.Optional<java.util.Map<RoadSectionView.Position, RoadSectionView.Cell>> planCells() {
+                return java.util.Optional.of(full);
+            }
+        });
+        try {
+            var pair = BridgeRoadImport.compare(d, plan).candidates().orElseThrow();
+            assertEquals(points, pair.road());
+            assertEquals(java.util.Set.of(clear), pair.protectedWrites());
+            assertEquals(1, pair.protectedClears());
+            assertEquals(clear, pair.firstConflict());
+            assertEquals(java.util.Set.of(mark), pair.duplicates());
+            assertEquals(java.util.Set.of(mark), pair.unresolved());
+            full.remove(mark);
+            assertEquals(overlay, pair.road().get(mark));
+            assertThrows(IllegalArgumentException.class, () -> BridgeRoadImport.compare(d, plan));
+            assertFalse(plan.isEligibleForConstruction(plan.key(), plan.job()));
+        } finally {
+            detach.run();
+        }
+    }
+
     @Test void reverseCoverageUsesHalfOpenSliceAndExactDeckHeight() {
         var road = source("p", 63);
         var design = BridgeRoadImport.create("slice", road.slice(5.5, 35.5));

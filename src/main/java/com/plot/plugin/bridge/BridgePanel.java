@@ -1620,6 +1620,20 @@ public final class BridgePanel {
                     var p = coverage.firstRoadOnly();
                     if (p != null) ImGui.textWrapped(tr("road_uncovered") + " " + p.x() + ", " + p.y() + ", " + p.z());
                 } else ImGui.textWrapped(tr("road_reverse_unknown"));
+                if (c.candidates().isPresent()) {
+                    var pair = c.candidates().get();
+                    ImGui.textWrapped(tr("road_candidates") + " " + pair.road().size() + " / " + pair.bridge().size()
+                        + " / " + pair.heldOutside().size());
+                    ImGui.textWrapped(tr("road_candidate_conflicts") + " " + pair.duplicates().size()
+                        + " / " + pair.protectedWrites().size() + " / " + pair.unresolved().size());
+                    if (!pair.protectedWrites().isEmpty()) {
+                        ImGui.textWrapped(tr("road_protected_detail") + " " + pair.protectedClears()
+                            + " / " + (pair.protectedWrites().size() - pair.protectedClears()));
+                    }
+                    var conflict = pair.firstConflict();
+                    if (conflict != null) ImGui.textWrapped(tr("road_candidate_xyz") + " "
+                        + conflict.x() + ", " + conflict.y() + ", " + conflict.z());
+                } else ImGui.textWrapped(tr("road_candidate_unknown"));
                 if (c.firstGap() != null) {
                     var gap = c.firstGap();
                     ImGui.textWrapped(tr("road_gap") + " " + gap.x() + ", " + gap.y() + ", " + gap.z());

@@ -159,6 +159,7 @@ public record RoadSectionView(String project, String file, String world, String 
         Cell inspect(Position position);
         /** All design surface coordinates of the selected edge, including absent writes. */
         default java.util.Optional<java.util.Set<Position>> surfaces() { return java.util.Optional.empty(); }
+        default java.util.Optional<java.util.Map<Position, Cell>> planCells() { return java.util.Optional.empty(); }
         default java.util.Map<Position, Cell> columns(java.util.Set<Column> columns) {
             throw new IllegalArgumentException("road_source");
         }
@@ -178,6 +179,19 @@ public record RoadSectionView(String project, String file, String world, String 
     public static RoadSectionView selected() {
         var current = source;
         return current == null ? null : current.get();
+    }
+
+    public java.util.Optional<java.util.Map<Position, Cell>> planCells() {
+        var reader = source;
+        var live = reader == null ? null : reader.get();
+        if (!sameSource(live) || revision != live.revision || !digest().equals(live.digest()))
+            throw new IllegalArgumentException("road_source");
+        var result = reader.planCells().map(cells -> {
+            if (cells.size() > 32768) throw new IllegalArgumentException("road_compare_budget");
+            return java.util.Map.copyOf(cells);
+        });
+        if (source != reader || live != reader.get()) throw new IllegalArgumentException("road_source");
+        return result;
     }
 
     public java.util.Optional<java.util.Set<Position>> selectedSurfaces() {

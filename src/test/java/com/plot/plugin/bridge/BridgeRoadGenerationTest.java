@@ -65,6 +65,9 @@ final class BridgeRoadGenerationTest {
                 public java.util.Optional<Set<RoadSectionView.Position>> surfaces() {
                     return java.util.Optional.of(snapshot.surfaces());
                 }
+                public java.util.Optional<Map<RoadSectionView.Position, RoadSectionView.Cell>> planCells() {
+                    return java.util.Optional.of(snapshot.planCells());
+                }
                 public RoadSectionView.Cell inspect(RoadSectionView.Position p) { return snapshot.inspect(p); }
                 public Map<RoadSectionView.Position, RoadSectionView.Cell> columns(Set<RoadSectionView.Column> c) {
                     return snapshot.columns(c);
@@ -105,6 +108,33 @@ final class BridgeRoadGenerationTest {
                 if (uncovered.isEmpty()) assertNull(coverage.firstRoadOnly());
                 else assertTrue(uncovered.contains(coverage.firstRoadOnly()));
                 var split = report.partition().orElseThrow();
+                var pair = report.candidates().orElseThrow();
+                var originalRoad = snapshot.planCells();
+                var union = new java.util.HashSet<RoadSectionView.Position>();
+                originalRoad.forEach((p, cell) -> { if (cell.target() != null) union.add(p); });
+                for (var w : plan.writes()) union.add(new RoadSectionView.Position(w.x(), w.y(), w.z()));
+                var combined = new java.util.HashSet<>(pair.bridge().keySet());
+                combined.addAll(pair.road().keySet());
+                assertEquals(mode.equals("diagonal") ? 12 : 0, pair.heldOutside().size());
+                for (var held : pair.heldOutside().values()) {
+                    assertEquals(BridgeProject.Role.DECK_BODY, plan.roles().get(held));
+                    int station10 = sign * (3 * (2 * held.x() + 1) + 4 * (2 * held.z() + 1));
+                    assertTrue(station10 < 160 || station10 >= 640);
+                }
+                combined.addAll(pair.heldOutside().keySet());
+                assertEquals(union, combined);
+                assertTrue(pair.unresolved().isEmpty());
+                assertEquals(split.otherOverlaps(), pair.duplicates());
+                assertEquals(mode.equals("grade") ? 136 : 0, pair.protectedWrites().size());
+                assertEquals(mode.equals("grade") ? 112 : 0, pair.protectedClears());
+                assertEquals(mode.equals("bands"), pair.firstConflict() == null);
+                assertEquals(mode.equals("grade") ? 112 : 0, pair.protectedWrites().stream()
+                    .map(pair.road()::get).filter(c -> "TUNNEL".equals(c.role()) && "minecraft:air".equals(c.target())).count());
+                assertEquals(seams.below(), pair.protectedWrites().stream()
+                    .map(pair.road()::get).filter(c -> "SUBGRADE".equals(c.role()) && "minecraft:coarse_dirt".equals(c.target())).count());
+                assertTrue(pair.road().keySet().containsAll(pair.protectedWrites()));
+                assertEquals(originalRoad, snapshot.planCells());
+                assertThrows(UnsupportedOperationException.class, pair.bridge()::clear);
                 assertEquals(deckCount + uncovered.size(), split.cells().size());
                 assertEquals(expected - uncovered.size(), split.count(BridgeRoadImport.Boundary.SHARED));
                 assertEquals(missing.size(), split.count(BridgeRoadImport.Boundary.END_EXTRA)
@@ -121,7 +151,11 @@ final class BridgeRoadGenerationTest {
                     var kind = inside
                         ? (shared ? BridgeRoadImport.Boundary.SHARED : BridgeRoadImport.Boundary.DECK_EXTRA)
                         : (shared ? BridgeRoadImport.Boundary.END_SHARED : BridgeRoadImport.Boundary.END_EXTRA);
-                    assertEquals(kind, split.cells().get(new RoadSectionView.Position(p.getX(), p.getY(), p.getZ())));
+                    var xyz = new RoadSectionView.Position(p.getX(), p.getY(), p.getZ());
+                    assertEquals(kind, split.cells().get(xyz));
+                    assertEquals(inside, pair.bridge().containsKey(xyz));
+                    assertEquals(!inside, pair.road().containsKey(xyz));
+                    if (!inside) assertEquals(originalRoad.get(xyz), pair.road().get(xyz));
                 }
                 if (mode.equals("diagonal")) {
                     // Supercover includes partial edge cells that the road stamps can omit.
@@ -189,6 +223,9 @@ final class BridgeRoadGenerationTest {
                 public java.util.Optional<Set<RoadSectionView.Position>> surfaces() {
                     return java.util.Optional.of(snapshot.surfaces());
                 }
+                public java.util.Optional<Map<RoadSectionView.Position, RoadSectionView.Cell>> planCells() {
+                    return java.util.Optional.of(snapshot.planCells());
+                }
                 public RoadSectionView.Cell inspect(RoadSectionView.Position p) { return snapshot.inspect(p); }
                 public Map<RoadSectionView.Position, RoadSectionView.Cell> columns(Set<RoadSectionView.Column> c) {
                     return snapshot.columns(c);
@@ -197,6 +234,12 @@ final class BridgeRoadGenerationTest {
             try {
                 var report = BridgeRoadImport.compare(design, plan);
                 assertEquals(0, report.unmatchedSurfaces(), report::toString);
+                var pair = report.candidates().orElseThrow();
+                assertEquals(plan.writes().size(), pair.bridge().size());
+                assertTrue(pair.duplicates().isEmpty());
+                assertTrue(pair.protectedWrites().isEmpty());
+                assertNull(pair.firstConflict());
+                assertTrue(pair.unresolved().isEmpty());
                 assertEquals(new BridgeRoadImport.Coverage(32 * section.carriagewayWidth, 0, null),
                     report.coverage().orElseThrow());
                 assertEquals(0, report.differentSurfaceMaterials(), report::toString);

@@ -130,6 +130,11 @@ public final class RoadSectionSnapshot {
         return cells.get(p);
     }
 
+    public Map<Position, Cell> planCells() {
+        if (cells == null) throw new IllegalArgumentException("road_compare_budget");
+        return Map.copyOf(cells);
+    }
+
     public java.util.Set<Position> surfaces() {
         if (cells == null) throw new IllegalArgumentException("road_compare_budget");
         var selected = new java.util.HashSet<Position>();

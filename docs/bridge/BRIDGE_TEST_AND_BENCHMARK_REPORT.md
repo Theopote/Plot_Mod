@@ -1,6 +1,16 @@
 # 桥梁测试与性能报告
 
-2026-12-21 工作树。以本机 Gradle 输出与 XML 为准。当前工作树无 CI 运行链接。旧基线 [CI 49964436997](https://github.com/Theopote/Plot_Mod/actions/runs/49964436997) 不能代替本轮验证。其他阶段命令、失败和复测见 [开发记录](BRIDGE_DEVELOPMENT_STATUS.md)。
+2026-12-22 工作树。以本机 Gradle 输出与 XML 为准。当前工作树无 CI 运行链接。旧基线 [CI 49964436997](https://github.com/Theopote/Plot_Mod/actions/runs/49964436997) 不能代替本轮验证。其他阶段命令、失败和复测见 [开发记录](BRIDGE_DEVELOPMENT_STATUS.md)。
+
+## 2026-12-22 双侧只读候选
+
+bridge-r10-candidate-full.log 退出 0，耗时 5 分 26 秒。XML 共 8146 项，8144 通过、2 跳过、0 失败、0 错误。构建、24 项 GameTest 和独立服务端冒烟通过。
+
+基线 b8542ec29 加工作树。bridge-r9-candidate.log 和 bridge-r9-candidate-diagnose.log 各 1 通过、1 失败，定位斜交桥面下 12 个 DECK_BODY 越界。暂扣后 bridge-r9-candidate-hold.log 仍有 1 项失败，预期 24 个保护区写入，实测 136。bridge-r9-candidate-space.log 两项通过，确认另有 112 个空气写入。bridge-r9-candidate-final.log 和 bridge-r9-candidate-detail.log 均为 449 通过、0 失败、0 跳过。
+
+- 斜交样例每方向区段外 12 格原路面保留，12 个越界板体进入暂扣集合。按世界坐标核对道路候选、桥梁候选与暂扣集合的并集，没有遗漏原计划的坐标。
+- 坡段每方向 24 个 SUBGRADE 粗泥土写入与桥体重复，另有 112 个 TUNNEL 空气目标。两类均保留在道路候选和保护区报告，未执行清空。
+- 注入标线覆盖、异源路面、桥下清空及读取过程中内容变化。保留冲突与不可变快照，不一致时拒绝比较。尚未验证跨插件持久化、原子提交和撤销恢复。
 
 ## 2026-12-21 斜交外缘与区段端部
 
