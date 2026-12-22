@@ -4,8 +4,8 @@
 
 ## 审查范围
 
-- 开发基线 630b08ff0c71ec53e0b9b9b5d7818dafb8690e54。复测 HEAD 为 b8542ec2981b7c0759e920cc9bcc84200556d7a5，另有未提交的代码、资源、测试和文档。没有最终发布 SHA。远程只看 HEAD 会漏掉后续改动。
-- 从开发基线到本轮工作树，限定桥梁生产、测试、GameTest 三个 Java 包的已跟踪 diff 为 71 个文件，8021 行新增，399 行删除。未跟踪的 BridgeRoadCandidates.java、宿主接口、道路插件、语言文件及文档另计。其他开发者的并行提交不应归入桥梁变更。
+- 开发基线 630b08ff0c71ec53e0b9b9b5d7818dafb8690e54。复测 HEAD 为 bf204f39caa4ca720973e052c67b33a66acdd19a，另有未提交的代码、资源、测试和文档。没有最终发布 SHA。远程只看 HEAD 会漏掉后续改动。
+- 从开发基线到本轮工作树，限定桥梁生产、测试、GameTest 三个 Java 包的已跟踪 diff 为 73 个文件，8136 行新增，399 行删除。未跟踪的 BridgeOwnership.java 和 BridgeOwnershipTest.java、宿主接口、道路插件、语言文件及文档另计。其他开发者的并行提交不应归入桥梁变更。
 - 新增道路读取端 [RoadSectionView](../../src/main/java/com/plot/api/world/RoadSectionView.java) 和 [RoadSectionSnapshot](../../src/main/java/com/plot/plugin/road/RoadSectionSnapshot.java)。测试入口为 [BridgeRoadImportTest](../../src/test/java/com/plot/plugin/bridge/BridgeRoadImportTest.java)、[BridgePerformanceTest](../../src/test/java/com/plot/plugin/bridge/BridgePerformanceTest.java) 与 [BridgeUnderwaterGameTest](../../src/gametest/java/com/plot/plugin/bridge/BridgeUnderwaterGameTest.java)。
 
 ## 重点复核
@@ -52,9 +52,13 @@ RoadSectionView.Reader.surfaces 与 RoadSectionSnapshot.surfaces 提供只读坐
 
 检查 BridgeRoadCandidates.derive 是否保留不可证明归属的写入及原始材料。特别检查 END_SHARED 下方 12 格板体、TUNNEL 层空气目标和非所选道路。候选映射不供施工使用，禁止将计数归零作为授权。BridgeRoadGenerationTest 和 candidatesPreserveOverlaysAndForeignClearsAndRefuseChangedEvidence 覆盖真实样例和故障注入。
 
+### bf204f39c 上的归属日志
+
+复核 BridgeOwnership 的作用域、半开区间冲突、同边不同版本、损坏文件、文件锁和提交前复查。BridgeOwnershipTest 在临时目录触发提交与故障。生产仅在比较时读取，界面状态为上次比较快照，不能用作提交凭证。未解决的问题包括既有项目文件与归属日志之间的并发窗口、旧版本重关联、丢失全部记录和宿主撤销重做。提交后尚无世界写入权限。
+
 ## 接续工作
 
 1. 在已保存的测试项目上走 M13 只读部分。核对路面期望、方向、边界、主题和真实断面。扩展区间映射时保留可拒绝路径，避免从一条线推断所有交叉关系。
-2. D905–D909 需要双侧规划器和写入器共同消费的持久化归属记录、原子提交/回滚、版本复查和释放后的旧结构保护。现阶段没有该协议。不要通过删除 importOnly 或修改道路自动架空来模拟接管。
+2. D905–D909 需要双侧规划器和写入器共同消费的持久化归属记录、原子提交/回滚、版本复查和释放后的旧结构保护。已有设计归属日志和测试提交入口，尚无双方生产事务。不要通过删除 importOnly 或修改道路自动架空来模拟接管。
 3. 在隔离测试世界按 M01–M15 留存证据。生产解锁需单独发布确认。无法取得真机或 CI 证据时保留 NOT RUN。
 4. 核对最新分支提交和未跟踪文件，重跑全量、冒烟、GameTest、基准与差异检查，补齐报告的最新 SHA 与 CI 任务链接。用户未授权发布。

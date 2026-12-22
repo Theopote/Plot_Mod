@@ -1592,12 +1592,18 @@ public final class BridgePanel {
                 try {
                     lastComparison = runtime.compareRoad(selected);
                 } catch (RuntimeException stale) {
-                    error = "road_compare_budget".equals(stale.getMessage()) ? "road_compare_budget" : "road_source";
+                    error = "road_ownership_invalid".equals(stale.getMessage()) ? "road_ownership_invalid"
+                        : "road_compare_budget".equals(stale.getMessage()) ? "road_compare_budget" : "road_source";
                 }
             }
             if (runtime.current(lastComparison)) {
                 var c = lastComparison.comparison();
                 var report = lastComparison.seams();
+                var ownership = lastComparison.ownership();
+                ImGui.textWrapped(tr("road_ownership") + " " + ownership.active() + " / "
+                    + ownership.competing() + " / " + ownership.released());
+                if (ownership.stale() || ownership.released() > 0)
+                    ImGui.textWrapped(tr("road_ownership_protect"));
                 ImGui.textWrapped(tr("road_space") + " " + report.below() + " / " + report.overhead()
                     + " / " + report.competingDesigns());
                 ImGui.textWrapped(tr("road_detail") + " " + report.accentColumns() + " / " + report.raisedEdges());

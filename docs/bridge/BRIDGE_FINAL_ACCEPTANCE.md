@@ -22,7 +22,7 @@
 | F12 UI | PENDING MANUAL | 四标签与双语资源，M01、M10 待验 |
 | F13 预设 | PARTIAL | 30 个正式计划、真实投影，客户端与全部原生材质待验 |
 | F14 性能 | PARTIAL | BridgePerformanceTest，缺客户端帧、网络与连续峰值 |
-| F15 旧插件/服务端 | PENDING MANUAL | bridge-r10-candidate-full.log 本地 8144 通过、2 跳过，服务端冒烟和 GameTest 24 通过，当前 CI 和手动未验 |
+| F15 旧插件/服务端 | PENDING MANUAL | bridge-r10-ownership-full.log 本地 8150 通过、2 跳过，服务端冒烟和 GameTest 24 通过，当前 CI 和手动未验 |
 | F16 文档/诊断 | PARTIAL | 六份交付快照，最终版本与客户端证据待补 |
 
 ## 阶段对应
@@ -65,11 +65,11 @@ IMPLEMENTED 表示代码存在，未代替手动验收。具体测试及失败�
 | D902 | PARTIAL | polylineSlice、diagonalSlice、gradedSources、isolatedCrestAndDip 覆盖裁切、方向、等坡和峰谷重载。resolvedRoadPalette、diagonalGrade 验证主材质与双向斜交标高。BridgeRoadGenerationTest 使用真实生成器验证 X/Z 正反向各 5、8 格宽平路内部 32 格及两端。diagonalGradeAndOuterBandsUseGeneratedSurfaces 双向组合分带和纵坡逐格匹配，斜交每向 413 格区段内道路均有桥面，另有 39 格桥面无同源路面，D902 保持部分完成 |
 | D903 | PARTIAL | exportedCells、sliceAndResync、importNeverGrants 覆盖失效与重载。待真实删除道路边和项目切换 |
 | D904 | PARTIAL | sliceAndResync 验证显式同步，待核对全部锁 |
-| D905 | BLOCKED | reportsSeams 检出一处竞争，端点相接不计。未实现事务回滚 |
+| D905 | PARTIAL | BridgeOwnershipTest 6 项通过，验证独立归属文件的抢占、相邻、释放、重载、保存失败和并发拒绝。真实双方设计与宿主 History 尚未联动 |
 | D906 | BLOCKED | reportsSeams 检查 30 列，识别一处缺列、一处高差、桥下及净空各一处。diagonalSeam 核对双向斜交接缝外列。expectedPavement 验证原设计与写入图层差异。foldedSource 验证折线两端 14 列、点缀与抬高列。反查覆盖半开边界、上下层和折线等距拒绝。Partition 按 XYZ 核验正反向各 413 区段内共用、12 端外共用、39 区段内额外桥面。只读候选保留 12 格端外道路、暂扣 12 格板体。坡段 24 个路基和 112 个空气写入尚未在正式计划中安全分责 |
 | D907 | PARTIAL | 未增加道路写入路径，待同输入写入哈希和复杂交叉对照 |
 | D908 | BLOCKED | 未启用接管，无法验证已建重叠区的双方 History |
-| D909 | BLOCKED | exactCellComparison、importNeverGrants 验证过期拒绝与导入禁建。尚无持久化归属供双方复查 |
+| D909 | BLOCKED | exactCellComparison、importNeverGrants 验证过期拒绝与导入禁建。归属日志在发布前复查项目和来源，双方生产写入器尚未接入 |
 | D910 | NOT RUN | M13 仅可执行只读步骤 |
 
 ## 客户端脚本

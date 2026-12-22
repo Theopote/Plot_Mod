@@ -156,7 +156,7 @@ final class BridgeRoadImportTest {
         var road = source("p", 63);
         var project = BridgeProject.empty().add(BridgeRoadImport.create("first", road));
         var job = java.util.UUID.randomUUID();
-        var review = new BridgeRuntime.RoadReview(job, project, road, null, null);
+        var review = new BridgeRuntime.RoadReview(job, project, road, null, null, null);
         assertTrue(review.matches(job, project, road));
         assertFalse(review.matches(job, project, null));
         assertFalse(review.matches(java.util.UUID.randomUUID(), project, road));

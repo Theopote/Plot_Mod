@@ -39,6 +39,9 @@ public final class BridgeSession {
     }
 
     BridgeRecovery recovery() { return new BridgeRecovery(directory.resolve("recovery")); }
+    BridgeOwnership ownership(com.plot.api.world.RoadSectionView source) {
+        return new BridgeOwnership(this, directory.resolve("ownership"), source);
+    }
     public Identity identity() { return identity; }
     public boolean temporary() { return identity.temporary(); }
     public BridgeProject project() { return project; }

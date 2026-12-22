@@ -2,6 +2,12 @@
 
 2026-12-22 工作树。以本机 Gradle 输出与 XML 为准。当前工作树无 CI 运行链接。旧基线 [CI 49964436997](https://github.com/Theopote/Plot_Mod/actions/runs/49964436997) 不能代替本轮验证。其他阶段命令、失败和复测见 [开发记录](BRIDGE_DEVELOPMENT_STATUS.md)。
 
+## 2026-12-22 设计归属事务
+
+bridge-r10-ownership-full.log 退出 0，耗时 4 分 20 秒。XML 共 8152 项，8150 通过、2 跳过、0 失败、0 错误，包含全部六个归属事务测试。构建、24 项必需 GameTest 和独立服务端冒烟通过。
+
+bf204f39c 加工作树。bridge-r9-ownership.log 453 项通过，bridge-r9-ownership-guards.log 455 项通过。BridgeOwnershipTest 六项在临时目录运行，覆盖竞争、端点相接、释放后重载、旧日志提交、保存失败、快照替换、文件锁竞争、项目切换、同会话编辑、损坏与丢失、同边版本不兼容。故障注入点在暂存文件同步后、原子替换前。未模拟真实进程断电，未验证双方生产写入、宿主 History 或客户端确认。
+
 ## 2026-12-22 双侧只读候选
 
 bridge-r10-candidate-full.log 退出 0，耗时 5 分 26 秒。XML 共 8146 项，8144 通过、2 跳过、0 失败、0 错误。构建、24 项 GameTest 和独立服务端冒烟通过。

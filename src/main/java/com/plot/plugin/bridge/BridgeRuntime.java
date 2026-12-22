@@ -57,7 +57,8 @@ final class BridgeRuntime {
     }
 
     record RoadReview(java.util.UUID token, BridgeProject project, com.plot.api.world.RoadSectionView snapshot,
-                      BridgeRoadImport.Comparison comparison, BridgeRoadSeams.Report seams) {
+                      BridgeRoadImport.Comparison comparison, BridgeRoadSeams.Report seams,
+                      BridgeOwnership.Review ownership) {
         boolean matches(java.util.UUID job, BridgeProject current, com.plot.api.world.RoadSectionView live) {
             // A recapture can have identical geometry and different placement records.
             return token.equals(job) && project == current && live != null && snapshot == live;
@@ -76,8 +77,14 @@ final class BridgeRuntime {
         var key = site.key(session, d);
         var bound = terrain() == null ? key : terrain().bind(key);
         var plan = preview.require(bound);
+        BridgeOwnership.Review ownership;
+        try {
+            ownership = session.ownership(snapshot).review(d);
+        } catch (java.io.IOException invalid) {
+            throw new IllegalArgumentException("road_ownership_invalid", invalid);
+        }
         var review = new RoadReview(plan.job(), project, snapshot, BridgeRoadImport.compare(d, plan),
-            BridgeRoadSeams.inspect(project, d, plan));
+            BridgeRoadSeams.inspect(project, d, plan), ownership);
         if (!current(review)) throw new IllegalArgumentException("road_source");
         return review;
     }

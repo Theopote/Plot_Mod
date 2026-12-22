@@ -45,7 +45,7 @@
 | R10 | R10-01..05 性能、故障、回归、真机、交付 | PARTIAL | IN PROGRESS | BridgePerformanceTest 与交付文档 | 本地全量通过，真机与当前 CI 待验 |
 
 阶段停止点：R9 只读导入与预检
-下一最先可执行任务：R9-02 D905 持久化原子归属、释放与回滚，D906 解决板体越界及保护区写入后再验证双方正式计划，R8-05 客户端验收，保留 R3-02 扩展验收项。R1 客户端与发布准入继续冻结。
+下一最先可执行任务：R9-02 D905 接入双方设计版本和宿主 History，验证过期记录解除与重新关联，D906 解决板体越界及保护区写入后验证双方正式计划，R8-05 客户端验收，保留 R3-02 扩展验收项。R1 客户端与发布准入继续冻结。
 安全冻结是否变化：否（证据及确认人，不得提前解除）
 
 ### CUT 风险关闭记录
@@ -226,6 +226,9 @@
 | 2026-12-22 | b8542ec29 + 双侧只读候选 | 隔离桥梁 test | 0 | 449/0/0 | bridge-r9-candidate-final.log | PASS |
 | 2026-12-22 | 保护区清空和首个冲突定位 | 隔离桥梁 test | 0 | 449/0/0 | bridge-r9-candidate-detail.log | PASS |
 | 2026-12-22 | b8542ec29 + 双侧候选明细 | test build runServerSmoke runGameTest --continue | 0 | 8144/0/2 | bridge-r10-candidate-full.log | PASS，24 GameTest 和冒烟通过 |
+| 2026-12-22 | 归属日志抢占与回滚初测 | 隔离桥梁 test | 0 | 453/0/0 | bridge-r9-ownership.log | PASS |
+| 2026-12-22 | bf204f39c + 归属日志丢失、项目变化与同边版本冲突 | 隔离桥梁 test | 0 | 455/0/0 | bridge-r9-ownership-guards.log | PASS，含 6 项 BridgeOwnershipTest |
+| 2026-12-22 | bf204f39c + 归属日志 | test build runServerSmoke runGameTest --continue | 0 | 8150/0/2 | bridge-r10-ownership-full.log | PASS，24 GameTest 和冒烟通过 |
 
 JDK21 路径为 C:/Program Files/Eclipse Adoptium/jdk-21.0.4.7-hotspot。日志位于工作区根目录，未纳入 Git。git diff --check 返回 0（换行符提示）。基线全量结果不能替代修改后的全量验收。
 
@@ -316,6 +319,12 @@ BridgeStay 由已验证的支撑布局确定塔站，H/A 双侧使用边带，�
 - X808 独立 bridge_yard 中实测平板、箱梁、双梁、拱、刚构、桁架、斜拉、悬索、栈桥、廊桥及轨道带灯共 11 种配置。以正式 plan.key() 进入 BridgeBuild，使用同步 ServerWorld 写入与正常更新，逐格比对施工、撤销、重做、再次撤销。此项不覆盖客户端异步延迟或外部编辑竞态。
 - R8-04 设计面板按族筛选和真实投影卡片；适配按钮对适用结构计算拱高、面板数、塔索/吊杆、柱距、变截面过渡或等跨数，保留路径、断面、纵断面、材质与锁定点，prepare 失败不应用。不替代正式预览。R8-05 标高及纵断面在路径页，横断面、支撑、桥台、附属与材质在构件页。客户端窄窗、弹窗取消和双语手动未验。
 
+### R9-02 D905 设计归属日志（2026-12-22，bf204f39c 加工作树）
+
+- BridgeOwnership 将项目文件、项目 ID、世界与维度绑定到单一归属文件。每次 TAKE/RELEASE 保存桥梁 ID 和版本、道路和边、来源版本、投影、摘要及半开里程。比较页仅读取本桥、竞争和历史释放信息。
+- 测试使用隔离临时目录。文件互斥锁、预期日志比对、会话项目和道路快照复查、同步暂存、原子替换验证通过。故障前原归属保留。日志损坏或建立锁文件后丢失时拒绝读取。拒绝同边版本混用、重叠抢占与跨项目使用。
+- D905 仍为 PARTIAL。生产未调用提交方法，尚无双方写入器复查或宿主 History 事务。旧记录重新关联、进程崩溃恢复、已建结构与红线场景待补。不得开启接管或挖方。
+
 ### R9-02 双侧候选计划（2026-12-22，b8542ec29 加工作树）
 
 - BridgeRoadCandidates 保存全道路、桥梁及暂扣写入，检查重复、保护区和未解决的边界。RoadSectionSnapshot.planCells 导出有界不可变映射。BridgePanel 显示只读统计、清空数量和首个冲突坐标。
@@ -389,7 +398,7 @@ BridgeRoadImport.checked 在等坡未匹配时为分离的单格升降生成成�
 | F12 UI | PENDING MANUAL | 四标签与双语资源，M01、M10 待验 |
 | F13 预设 | PARTIAL | 30 个正式计划、真实投影，客户端与全部原生材质待验 |
 | F14 性能 | PARTIAL | BridgePerformanceTest，缺客户端帧、网络与连续峰值 |
-| F15 旧插件/服务端 | PENDING MANUAL | bridge-r10-candidate-full.log 本地 8144 通过、2 跳过，服务端冒烟和 GameTest 24 通过，当前 CI 和手动未验 |
+| F15 旧插件/服务端 | PENDING MANUAL | bridge-r10-ownership-full.log 本地 8150 通过、2 跳过，服务端冒烟和 GameTest 24 通过，当前 CI 和手动未验 |
 | F16 文档/诊断 | PARTIAL | 六份交付快照，最终版本与客户端证据待补 |
 
 手工验收 M01–M15（主规范 §15.5）：目前均为 NOT RUN（此模板不代表后来测试结果）。为每项填写版本、fixture、截图/录屏或复现、预期/实际；无 GUI 不伪造。M06/M12 与挖方解冻相关；M13/M15 与道路接管相关。
