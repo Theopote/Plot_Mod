@@ -115,14 +115,39 @@ final class BridgeRoadGenerationTest {
                 for (var w : plan.writes()) union.add(new RoadSectionView.Position(w.x(), w.y(), w.z()));
                 var combined = new java.util.HashSet<>(pair.bridge().keySet());
                 combined.addAll(pair.road().keySet());
-                assertEquals(mode.equals("diagonal") ? 12 : 0, pair.heldOutside().size());
-                for (var held : pair.heldOutside().values()) {
+                assertTrue(pair.heldOutside().isEmpty());
+                assertEquals(mode.equals("diagonal") ? 12 : 0, pair.clippedBody().size());
+                assertThrows(UnsupportedOperationException.class, pair.clippedBody()::clear);
+                for (var held : pair.clippedBody().values()) {
+                    var top = new RoadSectionView.Position(held.x(), held.y() + 1, held.z());
+                    assertEquals(BridgeRoadImport.Boundary.END_SHARED, split.cells().get(top));
+                    assertEquals(originalRoad.get(top), pair.road().get(top));
+                    assertFalse(pair.bridge().containsKey(top));
                     assertEquals(BridgeProject.Role.DECK_BODY, plan.roles().get(held));
                     int station10 = sign * (3 * (2 * held.x() + 1) + 4 * (2 * held.z() + 1));
                     assertTrue(station10 < 160 || station10 >= 640);
                 }
-                combined.addAll(pair.heldOutside().keySet());
+                combined.addAll(pair.clippedBody().keySet());
                 assertEquals(union, combined);
+                if (mode.equals("diagonal")) {
+                    var body = pair.clippedBody().keySet().iterator().next();
+                    var top = new RoadSectionView.Position(body.x(), body.y() + 1, body.z());
+                    var changed = new java.util.HashMap<>(originalRoad);
+                    var surface = originalRoad.get(top);
+                    changed.put(top, new RoadSectionView.Cell("minecraft:air", surface.role(),
+                        surface.surfaceRoad(), surface.expectedMaterial(), surface.expectedLayer()));
+                    var mismatch = BridgeRoadCandidates.derive(design.source(), plan, split, changed, changed);
+                    assertTrue(mismatch.unresolved().contains(top));
+                    assertTrue(mismatch.heldOutside().containsKey(body));
+                    assertFalse(mismatch.clippedBody().containsKey(body));
+                    changed.put(top, surface);
+                    changed.put(body, new RoadSectionView.Cell("minecraft:stone", "ROAD", null,
+                        "minecraft:stone", "ROAD"));
+                    var crossing = BridgeRoadCandidates.derive(design.source(), plan, split, changed, changed);
+                    assertTrue(crossing.heldOutside().containsKey(body));
+                    assertEquals(changed.get(body), crossing.road().get(body));
+                    assertEquals(body, crossing.firstConflict());
+                }
                 assertTrue(pair.unresolved().isEmpty());
                 assertEquals(split.otherOverlaps(), pair.duplicates());
                 assertEquals(mode.equals("grade") ? 136 : 0, pair.protectedWrites().size());
@@ -132,7 +157,7 @@ final class BridgeRoadGenerationTest {
                         RoadSectionView.Clearance.SLOPE_EXCAVATION, 28), pair.clearCounts());
                     assertThrows(UnsupportedOperationException.class, pair.clearCounts()::clear);
                 }
-                assertEquals(mode.equals("bands"), pair.firstConflict() == null);
+                assertEquals(!mode.equals("grade"), pair.firstConflict() == null);
                 assertEquals(mode.equals("grade") ? 112 : 0, pair.protectedWrites().stream()
                     .map(pair.road()::get).filter(c -> "TUNNEL".equals(c.role()) && "minecraft:air".equals(c.target())).count());
                 assertEquals(seams.below(), pair.protectedWrites().stream()

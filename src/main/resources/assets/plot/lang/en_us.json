@@ -442,7 +442,7 @@
   "plugin.bridge.road_reverse": "Expected road cells in section / not covered by deck",
   "plugin.bridge.road_uncovered": "First uncovered road cell (XYZ)",
   "plugin.bridge.road_reverse_unknown": "Road coverage unavailable or ambiguous at a bend.",
-  "plugin.bridge.road_candidates": "Read-only candidates: whole road / bridge / held outside section",
+  "plugin.bridge.road_candidates": "Read-only candidates: whole road / bridge / held outside section / clipped slab",
   "plugin.bridge.road_candidate_conflicts": "Duplicate writes / protected space writes / unresolved boundaries",
   "plugin.bridge.road_candidate_unknown": "Cannot derive both candidate plans.",
   "plugin.bridge.road_ownership": "Ownership records · matching / conflicting / past releases",

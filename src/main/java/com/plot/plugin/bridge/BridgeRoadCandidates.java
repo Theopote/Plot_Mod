@@ -11,6 +11,7 @@ import java.util.*;
 /** Non-executable projections of the two plans. Unproven writes stay visible as conflicts. */
 record BridgeRoadCandidates(Map<Position, Cell> road, Map<Position, BridgePlacementPlan.Write> bridge,
                             Map<Position, BridgePlacementPlan.Write> heldOutside,
+                            Map<Position, BridgePlacementPlan.Write> clippedBody,
                             Set<Position> duplicates, Set<Position> protectedWrites,
                             Set<Position> unresolved, Map<RoadSectionView.Clearance, Integer> clearCounts, Position firstConflict) {
     private static final Set<String> SURFACE_LAYERS = Set.of("ROAD", "SHOULDER", "SIDEWALK", "BIKE_LANE", "MEDIAN");
@@ -19,6 +20,7 @@ record BridgeRoadCandidates(Map<Position, Cell> road, Map<Position, BridgePlacem
         road = Map.copyOf(road);
         bridge = Map.copyOf(bridge);
         heldOutside = Map.copyOf(heldOutside);
+        clippedBody = Map.copyOf(clippedBody);
         duplicates = Set.copyOf(duplicates);
         protectedWrites = Set.copyOf(protectedWrites);
         unresolved = Set.copyOf(unresolved);
@@ -36,6 +38,7 @@ record BridgeRoadCandidates(Map<Position, Cell> road, Map<Position, BridgePlacem
         var road = new HashMap<Position, Cell>();
         var bridge = new HashMap<Position, BridgePlacementPlan.Write>();
         var held = new HashMap<Position, BridgePlacementPlan.Write>();
+        var retainedEnds = new HashSet<Position>();
         var deck = new HashMap<Column, Integer>();
         var unresolved = new HashSet<Position>();
         for (var entry : full.entrySet()) {
@@ -64,7 +67,12 @@ record BridgeRoadCandidates(Map<Position, Cell> road, Map<Position, BridgePlacem
                 if (kind == Boundary.SHARED || kind == Boundary.END_SHARED) {
                     // Never discard markings, clears, foreign layers or different states by XYZ alone.
                     if (!identicalSurface(source, cell, write.state())) unresolved.add(p);
-                    else if (kind == Boundary.END_SHARED) continue;
+                    else if (kind == Boundary.END_SHARED) {
+                        if (!Boolean.FALSE.equals(BridgeRoadImport.inSlice(source, p)))
+                            throw new IllegalArgumentException("road_source");
+                        retainedEnds.add(p);
+                        continue;
+                    }
                     else road.remove(p);
                 }
                 if (kind == Boundary.END_EXTRA || kind == Boundary.END_SHARED) {
@@ -77,6 +85,20 @@ record BridgeRoadCandidates(Map<Position, Cell> road, Map<Position, BridgePlacem
                 continue;
             }
             bridge.put(p, write);
+        }
+        // Clip only contiguous slab beneath an identical road-owned end surface.
+        // Keep the excluded writes for audit. Never trim girders, supports or gaps.
+        var clipped = new HashMap<Position, BridgePlacementPlan.Write>();
+        for (var end : retainedEnds) {
+            for (int y = end.y(); y > Integer.MIN_VALUE; ) {
+                var p = new Position(end.x(), --y, end.z());
+                var body = held.get(p);
+                var lower = full.get(p);
+                if (body == null || plan.roles().get(body) != Role.DECK_BODY) break;
+                if (lower != null && (lower.surfaceRoad() != null || lower.expectedLayer() != null
+                        || lower.expectedMaterial() != null)) break;
+                clipped.put(p, held.remove(p));
+            }
         }
         var duplicates = new HashSet<>(road.keySet());
         duplicates.retainAll(bridge.keySet());
@@ -96,7 +118,7 @@ record BridgeRoadCandidates(Map<Position, Cell> road, Map<Position, BridgePlacem
         var first = java.util.stream.Stream.of(duplicates, protectedWrites, unresolved, held.keySet())
             .flatMap(Set::stream).min(Comparator.comparingInt(Position::x).thenComparingInt(Position::y)
                 .thenComparingInt(Position::z)).orElse(null);
-        return new BridgeRoadCandidates(road, bridge, held, duplicates, protectedWrites, unresolved, clears, first);
+        return new BridgeRoadCandidates(road, bridge, held, clipped, duplicates, protectedWrites, unresolved, clears, first);
     }
 
     private static boolean identicalSurface(RoadSectionView source, Cell cell, String state) {
