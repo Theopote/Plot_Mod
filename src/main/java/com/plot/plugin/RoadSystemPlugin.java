@@ -43,7 +43,8 @@ public class RoadSystemPlugin extends Plugin implements RoadJunctionPropertyProv
         try {
             var view = readSelectedSection();
             if (view != null) exported = new RoadSectionSnapshot(view, previewManager.previewWorldTerrainEpoch(),
-                previewManager.getLastGenerationResult());
+                previewManager.getLastGenerationResult(), networkManager.getNetwork(),
+                previewManager.getLastNetworkGenerationResult());
         } catch (RuntimeException unavailable) {
             LOGGER.warn("Unable to capture road section before preview cleanup", unavailable);
         }

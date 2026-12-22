@@ -1630,6 +1630,8 @@ public final class BridgePanel {
                     var pair = c.candidates().get();
                     ImGui.textWrapped(tr("road_candidates") + " " + pair.road().size() + " / " + pair.bridge().size()
                         + " / " + pair.heldOutside().size() + " / " + pair.clippedBody().size());
+                    if (!pair.excludedSubgrade().isEmpty())
+                        ImGui.textWrapped(tr("road_excluded_subgrade") + " " + pair.excludedSubgrade().size());
                     ImGui.textWrapped(tr("road_candidate_conflicts") + " " + pair.duplicates().size()
                         + " / " + pair.protectedWrites().size() + " / " + pair.unresolved().size());
                     if (!pair.protectedWrites().isEmpty()) {

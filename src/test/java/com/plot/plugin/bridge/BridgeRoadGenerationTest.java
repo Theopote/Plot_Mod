@@ -150,6 +150,25 @@ final class BridgeRoadGenerationTest {
                 }
                 assertTrue(pair.unresolved().isEmpty());
                 assertEquals(split.otherOverlaps(), pair.duplicates());
+                assertTrue(pair.excludedSubgrade().isEmpty());
+                if (mode.equals("grade")) {
+                    var aggregate = new com.plot.plugin.road.solid.RoadGenerationResult(80);
+                    aggregate.mergeFrom(result);
+                    var generated = com.plot.plugin.road.BridgePreviewFixture.single(edge.getId(), outcome);
+                    var verified = new RoadSectionSnapshot(view, 1, aggregate, network, generated).planCells();
+                    var resolved = BridgeRoadCandidates.derive(design.source(), plan, split, verified, verified);
+                    assertEquals(24, resolved.excludedSubgrade().size());
+                    assertEquals(pair.duplicates(), resolved.excludedSubgrade().keySet());
+                    assertTrue(resolved.duplicates().isEmpty());
+                    assertEquals(112, resolved.protectedWrites().size());
+                    assertEquals(pair.clearCounts(), resolved.clearCounts());
+                    assertThrows(UnsupportedOperationException.class, resolved.excludedSubgrade()::clear);
+                    for (var p : resolved.excludedSubgrade().keySet()) {
+                        assertEquals(verified.get(p), resolved.excludedSubgrade().get(p));
+                        assertTrue(resolved.bridge().containsKey(p));
+                        assertFalse(resolved.road().containsKey(p));
+                    }
+                }
                 assertEquals(mode.equals("grade") ? 136 : 0, pair.protectedWrites().size());
                 assertEquals(mode.equals("grade") ? 112 : 0, pair.protectedClears());
                 if (mode.equals("grade")) {

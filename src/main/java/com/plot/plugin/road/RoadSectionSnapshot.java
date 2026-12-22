@@ -4,6 +4,7 @@ import com.plot.api.world.RoadSectionView;
 import com.plot.api.world.RoadSectionView.Cell;
 import com.plot.api.world.RoadSectionView.Position;
 import com.plot.plugin.road.solid.RoadGenerationResult;
+import com.plot.plugin.road.model.RoadNetwork;
 import com.plot.plugin.road.model.section.ResolvedCrossSection;
 import java.util.HashMap;
 import java.util.Map;
@@ -34,6 +35,11 @@ public final class RoadSectionSnapshot {
     }
 
     public RoadSectionSnapshot(RoadSectionView section, long epoch, RoadGenerationResult plan) {
+        this(section, epoch, plan, null, null);
+    }
+
+    public RoadSectionSnapshot(RoadSectionView section, long epoch, RoadGenerationResult plan,
+                               RoadNetwork network, RoadNetworkGenerator.NetworkGenerationResult generated) {
         this.epoch = epoch;
         if ((long) plan.placementRecords.size() + plan.expectedRoadSurfaces.size() > MAX_RECORDS) {
             // Preserve import, but do not present a truncated comparison.
@@ -43,9 +49,27 @@ public final class RoadSectionSnapshot {
         }
         this.section = alignRaster(section, plan);
         cells = new HashMap<>();
-        for (var p : plan.placementRecords.keySet()) copy(plan, p);
+        var edge = singleEdge(section, network, generated, plan);
+        for (var p : plan.placementRecords.keySet()) copy(plan, p, edge);
         for (var p : plan.expectedRoadSurfaces.keySet())
-            if (!plan.placementRecords.containsKey(p)) copy(plan, p);
+            if (!plan.placementRecords.containsKey(p)) copy(plan, p, null);
+    }
+
+    private static RoadGenerationResult singleEdge(RoadSectionView view, RoadNetwork network,
+            RoadNetworkGenerator.NetworkGenerationResult generated, RoadGenerationResult plan) {
+        if (network == null || generated == null || generated.hasPartialFailure() || !generated.getErrors().isEmpty()
+                || network.getEdges().size() != 1 || !network.getStackCrossings().isEmpty() || !network.getCrossings().isEmpty()
+                || !generated.getJunctionResults().isEmpty() || generated.getEdgeResults().size() != 1) return null;
+        var edge = network.getEdge(view.edge());
+        var result = generated.getEdgeResults().get(view.edge());
+        if (edge == null || !view.road().equals(edge.getRoadId()) || result == null
+                || !view.edge().equals(result.edgeId) || hasTunnel(plan) || hasTunnel(result)) return null;
+        return result;
+    }
+
+    private static boolean hasTunnel(RoadGenerationResult plan) {
+        return !plan.expectedTunnelCavity.isEmpty() || !plan.expectedTunnelLining.isEmpty()
+            || !plan.expectedTunnelCavityOwners.isEmpty() || !plan.expectedTunnelLiningOwners.isEmpty();
     }
 
     // Road coordinates denote block indices, whereas bridge outlines bound whole cells.
@@ -100,7 +124,7 @@ public final class RoadSectionSnapshot {
             s.from(), s.to(), bands, heights, s.via());
     }
 
-    private void copy(RoadGenerationResult plan, BlockPos pos) {
+    private void copy(RoadGenerationResult plan, BlockPos pos, RoadGenerationResult edge) {
         var record = plan.placementRecords.get(pos);
         var layer = plan.placementLayers.get(pos);
         var surface = plan.expectedRoadSurfaces.get(pos);
@@ -108,11 +132,17 @@ public final class RoadSectionSnapshot {
         // Junction carriers and sibling edges must never count as selected-edge pavement.
         boolean selected = surface != null && section.edge().equals(surface.roadId());
         var purpose = plan.placementClearancePurposes.get(pos);
+        var raw = edge == null ? null : edge.placementRecords.get(pos);
+        boolean matched = raw != null && record != null && record.newBlockId != null
+            && record.newBlockId.equals(raw.newBlockId) && layer != null && layer == edge.placementLayers.get(pos)
+            && purpose == edge.placementClearancePurposes.get(pos) && surface == null
+            && !edge.expectedRoadSurfaces.containsKey(pos);
         cells.put(new Position(pos.getX(), pos.getY(), pos.getZ()),
             new Cell(record == null ? null : record.newBlockId, layer == null ? "" : layer.name(),
                 selected ? section.road() : null, surface == null ? null : surface.materialId(),
                 surface == null ? null : surface.layer().name(),
-                purpose == null ? RoadSectionView.Clearance.UNKNOWN : RoadSectionView.Clearance.valueOf(purpose.name())));
+                purpose == null ? RoadSectionView.Clearance.UNKNOWN : RoadSectionView.Clearance.valueOf(purpose.name()),
+                matched ? section.edge() : null));
     }
 
     public RoadSectionView current(long revision, long terrainEpoch) {

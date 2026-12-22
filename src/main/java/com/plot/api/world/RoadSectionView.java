@@ -152,7 +152,11 @@ public record RoadSectionView(String project, String file, String world, String 
     }
     public enum Clearance { ROAD_HEADROOM, SLOPE_EXCAVATION, TUNNEL_INTERIOR, GRADE_SEPARATION, UNKNOWN }
     public record Cell(String target, String role, String surfaceRoad, String expectedMaterial, String expectedLayer,
-                       Clearance clearance) {
+                       Clearance clearance, String matchedEdge) {
+        public Cell(String target, String role, String surfaceRoad, String expectedMaterial, String expectedLayer,
+                    Clearance clearance) {
+            this(target, role, surfaceRoad, expectedMaterial, expectedLayer, clearance, null);
+        }
         public Cell(String target, String role, String surfaceRoad, String expectedMaterial, String expectedLayer) {
             this(target, role, surfaceRoad, expectedMaterial, expectedLayer, Clearance.UNKNOWN);
         }

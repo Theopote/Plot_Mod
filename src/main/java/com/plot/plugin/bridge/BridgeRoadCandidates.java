@@ -12,6 +12,7 @@ import java.util.*;
 record BridgeRoadCandidates(Map<Position, Cell> road, Map<Position, BridgePlacementPlan.Write> bridge,
                             Map<Position, BridgePlacementPlan.Write> heldOutside,
                             Map<Position, BridgePlacementPlan.Write> clippedBody,
+                            Map<Position, Cell> excludedSubgrade,
                             Set<Position> duplicates, Set<Position> protectedWrites,
                             Set<Position> unresolved, Map<RoadSectionView.Clearance, Integer> clearCounts, Position firstConflict) {
     private static final Set<String> SURFACE_LAYERS = Set.of("ROAD", "SHOULDER", "SIDEWALK", "BIKE_LANE", "MEDIAN");
@@ -21,6 +22,7 @@ record BridgeRoadCandidates(Map<Position, Cell> road, Map<Position, BridgePlacem
         bridge = Map.copyOf(bridge);
         heldOutside = Map.copyOf(heldOutside);
         clippedBody = Map.copyOf(clippedBody);
+        excludedSubgrade = Map.copyOf(excludedSubgrade);
         duplicates = Set.copyOf(duplicates);
         protectedWrites = Set.copyOf(protectedWrites);
         unresolved = Set.copyOf(unresolved);
@@ -100,6 +102,20 @@ record BridgeRoadCandidates(Map<Position, Cell> road, Map<Position, BridgePlacem
                 clipped.put(p, held.remove(p));
             }
         }
+        var excluded = new HashMap<Position, Cell>();
+        for (var entry : bridge.entrySet()) {
+            var p = entry.getKey();
+            var cell = road.get(p);
+            if (cell == null || plan.roles().get(entry.getValue()) != Role.DECK_BODY
+                    || !source.edge().equals(cell.matchedEdge()) || !"SUBGRADE".equals(cell.role())
+                    || AIR.contains(cell.target()) || cell.clearance() != RoadSectionView.Clearance.UNKNOWN
+                    || cell.expectedMaterial() != null || cell.expectedLayer() != null || cell.surfaceRoad() != null) continue;
+            var y = deck.get(p.column());
+            if (y == null || y - 1 != p.y()) continue;
+            var top = new Position(p.x(), y, p.z());
+            if (split.cells().get(top) == Boundary.SHARED && !road.containsKey(top) && !unresolved.contains(top))
+                excluded.put(p, road.remove(p));
+        }
         var duplicates = new HashSet<>(road.keySet());
         duplicates.retainAll(bridge.keySet());
         var protectedWrites = new HashSet<Position>();
@@ -118,7 +134,7 @@ record BridgeRoadCandidates(Map<Position, Cell> road, Map<Position, BridgePlacem
         var first = java.util.stream.Stream.of(duplicates, protectedWrites, unresolved, held.keySet())
             .flatMap(Set::stream).min(Comparator.comparingInt(Position::x).thenComparingInt(Position::y)
                 .thenComparingInt(Position::z)).orElse(null);
-        return new BridgeRoadCandidates(road, bridge, held, clipped, duplicates, protectedWrites, unresolved, clears, first);
+        return new BridgeRoadCandidates(road, bridge, held, clipped, excluded, duplicates, protectedWrites, unresolved, clears, first);
     }
 
     private static boolean identicalSurface(RoadSectionView source, Cell cell, String state) {
