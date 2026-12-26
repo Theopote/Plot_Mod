@@ -47,13 +47,23 @@ final class BridgeRoadBatchChecks {
                     done.accept(result);
                 });
             }, mode -> guard);
-            assertThrows(IllegalStateException.class, () -> history.start(host, writes));
+            var complete = joint.completePlan();
+            assertEquals(pair.bridge().size() + pair.road().size() - clear.omittedClears().size(), complete.size());
+            assertThrows(IllegalArgumentException.class, () -> history.start(host, writes));
+            assertThrows(IllegalArgumentException.class, () -> history.start(host, complete.reversed()));
+            var altered = new ArrayList<>(complete);
+            altered.set(0, new BlockWrite(complete.getFirst().pos(), "minecraft:diamond_block"));
+            assertThrows(IllegalArgumentException.class, () -> history.start(host, altered));
+            assertThrows(IllegalStateException.class, () -> history.start(host, complete));
             assertTrue(host.editsAllowed());
             assertEquals(0, host.size());
             assertTrue(world.isEmpty());
-            history.start(host, writes);
+            history.start(host, complete);
             assertFalse(host.editsAllowed());
-            for (int i = 0; i < 4 && queue.isBusy(); i++) queue.tickForTest();
+            drain(queue);
+            var actual = complete.stream().filter(w -> !"minecraft:air".equals(w.blockId())).toList();
+            assertTrue(actual.stream().allMatch(guard::observed));
+            assertFalse(world.containsKey(protectedPos));
             assertEquals(1, host.size());
             assertEquals(0, host.getCurrentIndex());
             assertTrue(host.undo());
@@ -63,30 +73,55 @@ final class BridgeRoadBatchChecks {
             queue.tickForTest();
             assertTrue(host.recoveryRequired());
             assertEquals(0, host.getCurrentIndex());
-            assertEquals(1, joint.remaining(true).size());
-            assertEquals(writes.getFirst().pos(), joint.remaining(true).getFirst().pos());
+            assertEquals(actual.size() - 40, joint.remaining(true).size());
+            assertEquals(actual.get(actual.size() - 41).pos(), joint.remaining(true).getFirst().pos());
             assertEquals("minecraft:gold_block", world.remove(protectedPos));
             reject.set(true);
             assertFalse(host.retryRecovery());
             assertTrue(host.recoveryRequired());
             assertEquals(0, host.getCurrentIndex());
-            assertEquals(1, joint.remaining(true).size());
+            assertEquals(actual.size() - 40, joint.remaining(true).size());
             assertTrue(host.retryRecovery());
-            queue.tickForTest();
-            queue.tickForTest();
+            drain(queue);
             assertEquals(-1, host.getCurrentIndex());
             assertFalse(host.recoveryRequired());
-            assertEquals(writes, joint.remaining(false));
+            assertEquals(actual, joint.remaining(false));
             assertTrue(host.redo());
-            for (int i = 0; i < 4 && queue.isBusy(); i++) queue.tickForTest();
+            drain(queue);
             assertEquals(0, host.getCurrentIndex());
-            assertTrue(writes.stream().allMatch(guard::observed));
+            assertTrue(actual.stream().allMatch(guard::observed));
             assertTrue(host.undo());
             host.clear();
             queue.tickForTest();
-            assertTrue(writes.stream().allMatch(guard::observed));
+            assertTrue(actual.stream().allMatch(guard::observed));
             assertEquals(0, host.size());
             assertTrue(host.editsAllowed());
+            world.clear();
+            var switched = new BridgeRoadBatch(plan, full, split, pair, clear, valid::get,
+                p -> Occupancy.AIR);
+            var interrupted = switched.new History((attempt, done) ->
+                queue.enqueueChecked(attempt.writes(), attempt, done), mode -> guard);
+            interrupted.start(host, switched.completePlan());
+            queue.tickForTest();
+            queue.tickForTest();
+            assertThrows(IllegalStateException.class, switched::receipt);
+            var sent = Map.copyOf(world);
+            valid.set(false);
+            drain(queue);
+            valid.set(true);
+            var receipt = switched.receipt();
+            assertTrue(receipt.detached());
+            assertTrue(receipt.uncertain());
+            assertEquals(plan.job(), receipt.job());
+            assertEquals(plan.key(), receipt.key());
+            assertEquals(40, receipt.applied().size());
+            assertEquals(40, receipt.originals().size());
+            assertEquals(40, receipt.unresolved().size());
+            assertThrows(UnsupportedOperationException.class, receipt.originals()::clear);
+            assertEquals(sent, world);
+            assertEquals(0, host.size());
+            assertTrue(host.editsAllowed());
+            assertThrows(IllegalStateException.class, () -> switched.remaining(true));
             world.clear();
         } finally {
             host.clear();
@@ -127,9 +162,6 @@ final class BridgeRoadBatchChecks {
         assertFalse(queue.isBusy());
         assertEquals("minecraft:diamond_block", world.get(confirmed.getFirst().pos()));
         assertTrue(world.values().stream().noneMatch("minecraft:air"::equals));
-        valid.set(false);
-        assertThrows(IllegalStateException.class, () -> batch.begin(UNDO, confirmed, guard));
-        valid.set(true);
         var tail = List.of(writes.getLast());
         queue.setBlockWriterForTest((p, state) -> true); // Dispatch succeeds but readback never confirms.
         var pending = batch.begin(BUILD, tail, guard);
@@ -138,6 +170,11 @@ final class BridgeRoadBatchChecks {
         assertFalse(queue.isBusy());
         assertThrows(IllegalStateException.class, () -> batch.begin(BUILD, tail, guard));
         assertThrows(IllegalStateException.class, () -> batch.begin(UNDO, confirmed, guard));
+    }
+
+    private static void drain(BlockPlacementScheduler queue) {
+        for (int i = 0; i < 2000 && queue.isBusy(); i++) queue.tickForTest();
+        assertFalse(queue.isBusy());
     }
 
     private static BlockPos pos(Position p) { return new BlockPos(p.x(), p.y(), p.z()); }

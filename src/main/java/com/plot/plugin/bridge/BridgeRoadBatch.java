@@ -5,6 +5,9 @@ import com.plot.api.world.IBlockPlacementService.ExecutionResult;
 import com.plot.api.world.IBlockPlacementService.WriteGuard;
 import com.plot.api.world.RoadSectionView.Cell;
 import com.plot.api.world.RoadSectionView.Position;
+import com.plot.core.command.BlockRecord;
+import com.plot.core.command.commands.GenerateRoadCommand;
+import net.minecraft.util.math.BlockPos;
 import com.plot.plugin.bridge.BridgeRoadCandidates.Occupancy;
 import java.util.*;
 import java.util.function.*;
@@ -13,6 +16,11 @@ import java.util.function.*;
 final class BridgeRoadBatch {
     private final Map<Position, String> targets = new HashMap<>();
     private final Set<Position> protectedAir;
+    private final List<BlockWrite> complete;
+    private final BridgePlacementPlan.Key key;
+    private final UUID job;
+    private List<BlockWrite> unresolved = List.of();
+    private boolean detached;
     private final Map<Position, String> originals = new LinkedHashMap<>();
     private final Set<Position> applied = new HashSet<>();
     private boolean uncertain;
@@ -25,6 +33,8 @@ final class BridgeRoadBatch {
                     BridgeRoadCandidates pair, BridgeRoadCandidates.Recheck check,
                     BooleanSupplier current, Function<Position, Occupancy> inspect) {
         BridgeRoadAudit.verify(plan, full, split, pair, check);
+        key = plan.key();
+        job = plan.job();
         this.current = Objects.requireNonNull(current);
         this.inspect = Objects.requireNonNull(inspect);
         protectedAir = check.omittedClears();
@@ -32,6 +42,33 @@ final class BridgeRoadBatch {
             if (!protectedAir.contains(p)) targets.put(p, cell.target());
         });
         pair.bridge().forEach((p, write) -> targets.put(p, write.state()));
+        var road = new ArrayList<BlockRecord>();
+        full.forEach((p, cell) -> {
+            if (pair.road().containsKey(p) && !protectedAir.contains(p))
+                road.add(new BlockRecord(new BlockPos(p.x(), p.y(), p.z()), null, cell.target()));
+        });
+        var ordered = new ArrayList<BlockWrite>();
+        for (var record : GenerateRoadCommand.orderForWorldConstruction(road))
+            ordered.add(new BlockWrite(record.pos, record.newBlockId));
+        var bridge = BridgeBuild.writes(plan);
+        for (var wave : BridgeBuild.executionWaves(plan))
+            for (int i : wave) {
+                var write = bridge.get(i);
+                if (pair.bridge().containsKey(at(write))) ordered.add(write);
+            }
+        if (ordered.size() != targets.size()) throw new IllegalArgumentException("road_source");
+        complete = List.copyOf(ordered);
+    }
+
+    List<BlockWrite> completePlan() { return complete; }
+
+    /** Diagnostic only. Never use a detached receipt to resume writes in a new session. */
+    record Receipt(BridgePlacementPlan.Key key, UUID job, Map<Position, String> originals,
+                   Set<Position> applied, List<BlockWrite> unresolved, boolean detached, boolean uncertain) {}
+
+    Receipt receipt() {
+        if (active != null) throw new IllegalStateException("busy");
+        return new Receipt(key, job, Map.copyOf(originals), Set.copyOf(applied), unresolved, !live(), uncertain);
     }
 
     private static Position at(BlockWrite write) {
@@ -54,7 +91,9 @@ final class BridgeRoadBatch {
     private long generation;
 
     private boolean live() {
-        return (owner == null || owner.generation() == generation) && current.getAsBoolean();
+        if (!detached && ((owner != null && owner.generation() != generation) || !current.getAsBoolean()))
+            detached = true;
+        return !detached;
     }
 
     /** One history entry for both sides. The caller supplies a checked, authorized transport. */
@@ -69,11 +108,12 @@ final class BridgeRoadBatch {
 
         void start(com.plot.core.command.CommandService host, List<BlockWrite> writes) {
             if (owner != null || active != null || !originals.isEmpty()) throw new IllegalStateException("expired");
+            if (!complete.equals(writes)) throw new IllegalArgumentException("road_source");
             host.reservePlacement(this);
             owner = host;
             generation = host.generation();
             try {
-                submit(Mode.BUILD, writes, ignored -> {
+                submit(Mode.BUILD, complete, ignored -> {
                     try {
                         if (!originals.isEmpty() && live()) host.recordIndependent(this, generation);
                     } finally {
@@ -196,7 +236,7 @@ final class BridgeRoadBatch {
         }
 
         public boolean observed(BlockWrite write) {
-            if (active != this || !delegate.observed(write)) return false;
+            if (active != this || !live() || !delegate.observed(write)) return false;
             confirmed.add(write);
             return true;
         }
@@ -221,7 +261,8 @@ final class BridgeRoadBatch {
                 if (mode == Mode.UNDO) applied.remove(p);
                 else applied.add(p);
             }
-            uncertain = !result.unconfirmedIndices().isEmpty();
+            unresolved = result.unconfirmedIndices().stream().map(writes::get).toList();
+            uncertain = !unresolved.isEmpty();
         }
     }
 }

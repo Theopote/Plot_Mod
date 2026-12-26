@@ -4,8 +4,8 @@
 
 ## 审查范围
 
-- 开发基线 630b08ff0c71ec53e0b9b9b5d7818dafb8690e54。复测 HEAD 为 b94ab5908eb5706b05ede33d3bec43b21ffc3594，另有未提交的代码、资源、测试和文档。没有最终发布 SHA。远程只看 HEAD 会漏掉后续改动。
-- 从开发基线到本轮工作树，限定桥梁生产、测试、GameTest 三个 Java 包的已跟踪 diff 为 78 个文件，9367 行新增，402 行删除。未跟踪的 BridgeRoadBatch.java 和 BridgeRoadBatchChecks.java 另计。共用调度器、宿主接口、道路插件、语言文件及文档另计。其他开发者的并行提交不应归入桥梁变更。
+- 开发基线 630b08ff0c71ec53e0b9b9b5d7818dafb8690e54。复测 HEAD 为 cd9cb3c92349c63fff0a42d429a1b5ef4035a15f，另有未提交的代码、资源、测试和文档。没有最终发布 SHA。远程只看 HEAD 会漏掉后续改动。
+- 从开发基线到本轮工作树，限定桥梁生产、测试、GameTest 三个 Java 包的已跟踪 diff 为 80 个文件，9816 行新增，402 行删除。共用调度器、宿主接口、道路插件、语言文件及文档另计。其他开发者的并行提交不应归入桥梁变更。
 - 新增道路读取端 [RoadSectionView](../../src/main/java/com/plot/api/world/RoadSectionView.java) 和 [RoadSectionSnapshot](../../src/main/java/com/plot/plugin/road/RoadSectionSnapshot.java)。测试入口为 [BridgeRoadImportTest](../../src/test/java/com/plot/plugin/bridge/BridgeRoadImportTest.java)、[BridgePerformanceTest](../../src/test/java/com/plot/plugin/bridge/BridgePerformanceTest.java) 与 [BridgeUnderwaterGameTest](../../src/gametest/java/com/plot/plugin/bridge/BridgeUnderwaterGameTest.java)。
 
 ## 重点复核
@@ -55,6 +55,12 @@ RoadSectionView.Reader.surfaces 与 RoadSectionSnapshot.surfaces 提供只读坐
 ### bf204f39c 上的归属日志
 
 复核 BridgeOwnership 的作用域、半开区间冲突、同边不同版本、损坏文件、文件锁和提交前复查。BridgeOwnershipTest 在临时目录触发提交与故障。生产仅在比较时读取，界面状态为上次比较快照，不能用作提交凭证。未解决的问题包括既有项目文件与归属日志之间的并发窗口、旧版本重关联、丢失全部记录和宿主撤销重做。提交后尚无世界写入权限。
+
+### R9-02 D906 完整清单与任务失效（2026-12-26，cd9cb3c92 加工作树）
+
+道路快照保留原始记录迭代顺序，联合历史复用 GenerateRoadCommand.orderForWorldConstruction，随后按 BridgeBuild.executionWaves 展开保留的桥梁写入。启动时逐项核对完整清单并发送冻结副本，拒绝子集、乱序和目标替换。保留批次顺序尚不等同于强制各依赖阶段之间单独等待回读。
+
+双向纵坡联合测试使用完整清单。模拟上下文失效后停止读取新世界作为旧任务的确认依据。前 40 格已确认，后 40 格超时未确认，旧任务无法恢复发送且不在新历史登记。Receipt 仅在任务结算后提供计划键、任务 ID、原值、已应用位置和未确认目标的不可变内存快照。尚未验证真实客户端项目切换、重启后恢复和生产接管。
 
 ### R9-02 D906 联合批次宿主异步历史（2026-12-26，b94ab5908 加工作树）
 

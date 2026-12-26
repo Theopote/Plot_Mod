@@ -302,7 +302,7 @@ public class GenerateRoadCommand implements Command {
      * Final placement records alone cannot express multi-phase construction; this restores
      * a support-before-cut sequence for gravity-safe tunnel builds.
      */
-    static List<BlockRecord> orderForWorldConstruction(List<BlockRecord> source) {
+    public static List<BlockRecord> orderForWorldConstruction(List<BlockRecord> source) {
         if (source == null || source.isEmpty()) {
             return List.of();
         }

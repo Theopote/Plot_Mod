@@ -197,7 +197,7 @@ public record RoadSectionView(String project, String file, String world, String 
             throw new IllegalArgumentException("road_source");
         var result = reader.planCells().map(cells -> {
             if (cells.size() > 32768) throw new IllegalArgumentException("road_compare_budget");
-            return java.util.Map.copyOf(cells);
+            return java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(cells));
         });
         if (source != reader || live != reader.get()) throw new IllegalArgumentException("road_source");
         return result;

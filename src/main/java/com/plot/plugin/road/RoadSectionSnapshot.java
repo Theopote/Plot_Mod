@@ -48,7 +48,7 @@ public final class RoadSectionSnapshot {
             return;
         }
         this.section = alignRaster(section, plan);
-        cells = new HashMap<>();
+        cells = new java.util.LinkedHashMap<>();
         var edge = singleEdge(section, network, generated, plan);
         for (var p : plan.placementRecords.keySet()) copy(plan, p, edge);
         for (var p : plan.expectedRoadSurfaces.keySet())
@@ -177,7 +177,7 @@ public final class RoadSectionSnapshot {
 
     public Map<Position, Cell> planCells() {
         if (cells == null) throw new IllegalArgumentException("road_compare_budget");
-        return Map.copyOf(cells);
+        return java.util.Collections.unmodifiableMap(cells);
     }
 
     public java.util.Set<Position> surfaces() {
