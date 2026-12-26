@@ -59,10 +59,10 @@ final class BridgeRuntime {
     record RoadReview(java.util.UUID token, BridgeProject project, com.plot.api.world.RoadSectionView snapshot,
                       BridgeRoadImport.Comparison comparison, BridgeRoadSeams.Report seams,
                       BridgeOwnership.BoundReview binding, BridgeRoadCandidates.Survey survey,
-                      BridgePlacementPlan plan) {
+                      BridgePlacementPlan plan, long generation) {
         BridgeOwnership.Review ownership() { return binding.summary(); }
         boolean sameInputs(RoadReview next) {
-            return next != null && matches(next.token, next.project, next.snapshot) && plan == next.plan
+            return next != null && generation == next.generation && matches(next.token, next.project, next.snapshot) && plan == next.plan
                 && binding.equals(next.binding) && comparison.equals(next.comparison) && seams.equals(next.seams);
         }
         boolean matches(java.util.UUID job, BridgeProject current, com.plot.api.world.RoadSectionView live) {
@@ -73,6 +73,7 @@ final class BridgeRuntime {
 
     boolean current(RoadReview review) {
         return review != null && preview != null && preview.current() != null
+            && ctx.commands().generation() == review.generation()
             && preview.current() == review.plan() && site.sameWorld(review.plan().key())
             && review.matches(preview.token(), session.project(), selectedRoad());
     }
@@ -81,6 +82,10 @@ final class BridgeRuntime {
 
     RoadRecheck recheckRoad(Design d, RoadReview previous) {
         if (!current(previous)) throw new IllegalArgumentException("road_source");
+        return BridgeRoadWindow.check(ctx.commands(), previous.generation(), () -> recheckReserved(d, previous));
+    }
+
+    private RoadRecheck recheckReserved(Design d, RoadReview previous) {
         site.ready();
         var fresh = compareRoad(d, false);
         if (!current(previous) || !previous.sameInputs(fresh))
@@ -102,7 +107,7 @@ final class BridgeRuntime {
         site.ready();
         if (!fresh.sameInputs(compareRoad(d, false))) throw new IllegalArgumentException("road_source");
         return new RoadRecheck(new RoadReview(fresh.token(), fresh.project(), fresh.snapshot(),
-            fresh.comparison(), fresh.seams(), fresh.binding(), result.observed(), fresh.plan()), result, audit);
+            fresh.comparison(), fresh.seams(), fresh.binding(), result.observed(), fresh.plan(), fresh.generation()), result, audit);
     }
 
     RoadReview compareRoad(Design d) {
@@ -110,6 +115,7 @@ final class BridgeRuntime {
     }
 
     private RoadReview compareRoad(Design d, boolean surveyWorld) {
+        long generation = ctx.commands().generation();
         var snapshot = selectedRoad();
         var project = session.project();
         if (snapshot == null || preview == null || preview.current() == null)
@@ -127,7 +133,7 @@ final class BridgeRuntime {
         if (!site.sameWorld(key)) throw new IllegalArgumentException("road_source");
         var survey = surveyWorld ? comparison.candidates().map(pair -> pair.survey(site::clearanceOccupancy)).orElse(null) : null;
         var review = new RoadReview(plan.job(), project, snapshot, comparison,
-            BridgeRoadSeams.inspect(project, d, plan), ownership, survey, plan);
+            BridgeRoadSeams.inspect(project, d, plan), ownership, survey, plan, generation);
         if (!current(review)) throw new IllegalArgumentException("road_source");
         return review;
     }

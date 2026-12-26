@@ -4,8 +4,8 @@
 
 ## 审查范围
 
-- 开发基线 630b08ff0c71ec53e0b9b9b5d7818dafb8690e54。复测 HEAD 为 cd3cff9af6a6fc0aaa3a6e4ec01a6179493dc076，另有未提交的代码、资源、测试和文档。没有最终发布 SHA。远程只看 HEAD 会漏掉后续改动。
-- 从开发基线到本轮工作树，限定桥梁生产、测试、GameTest 三个 Java 包的已跟踪 diff 为 76 个文件，9131 行新增，399 行删除。宿主接口、道路插件、语言文件及文档另计。其他开发者的并行提交不应归入桥梁变更。
+- 开发基线 630b08ff0c71ec53e0b9b9b5d7818dafb8690e54。复测 HEAD 为 97e5bc254cd72671eac7845cdac083705dae8cf2，另有未提交的代码、资源、测试和文档。没有最终发布 SHA。远程只看 HEAD 会漏掉后续改动。
+- 从开发基线到本轮工作树，限定桥梁生产、测试、GameTest 三个 Java 包的已跟踪 diff 为 76 个文件，9204 行新增，402 行删除。新增未跟踪的 BridgeRoadWindow.java 和 BridgeDispatchTest.java、宿主接口、道路插件、语言文件及文档另计。其他开发者的并行提交不应归入桥梁变更。
 - 新增道路读取端 [RoadSectionView](../../src/main/java/com/plot/api/world/RoadSectionView.java) 和 [RoadSectionSnapshot](../../src/main/java/com/plot/plugin/road/RoadSectionSnapshot.java)。测试入口为 [BridgeRoadImportTest](../../src/test/java/com/plot/plugin/bridge/BridgeRoadImportTest.java)、[BridgePerformanceTest](../../src/test/java/com/plot/plugin/bridge/BridgePerformanceTest.java) 与 [BridgeUnderwaterGameTest](../../src/gametest/java/com/plot/plugin/bridge/BridgeUnderwaterGameTest.java)。
 
 ## 重点复核
@@ -55,6 +55,18 @@ RoadSectionView.Reader.surfaces 与 RoadSectionSnapshot.surfaces 提供只读坐
 ### bf204f39c 上的归属日志
 
 复核 BridgeOwnership 的作用域、半开区间冲突、同边不同版本、损坏文件、文件锁和提交前复查。BridgeOwnershipTest 在临时目录触发提交与故障。生产仅在比较时读取，界面状态为上次比较快照，不能用作提交凭证。未解决的问题包括既有项目文件与归属日志之间的并发窗口、旧版本重关联、丢失全部记录和宿主撤销重做。提交后尚无世界写入权限。
+
+### R9-02 D906 桥梁异步分批保护（2026-12-26，97e5bc254 加工作树）
+
+BridgeBuild 的施工、撤销和重做共享批次入口。每批检查历史代次与取消状态，限定当前批次的坐标及目标状态。读取原方块和地形证据后再次核对任务、世界及权限。停止状态只在新操作开始时复位。已发送写入仍保留回读与历史核对。
+
+BridgeDispatchTest 使用真实 BlockPlacementScheduler 和内存方块记录。首个原方块读取期间取消，零发送且无历史。撤销首格读取期间世界失效，回放失败且不改现场，恢复后重试撤销与重做均成功。仅覆盖桥梁执行路径，未连接道路异步写入器，不开放接管。
+
+### R9-02 D906 宿主施工预留（2026-12-26，97e5bc254 加工作树）
+
+RoadReview 记录宿主历史代次。BridgeRoadWindow.check 使用单次独立凭据预留 CommandService，从重新读取计划到现场复查、写入核对及末次输入校验都在同一个同步窗口内。异常退出按凭据释放，历史重置后拒绝旧结果。未创建可回放历史记录，未提交世界写入。同步预留不覆盖后续异步施工，也不锁定其他进程或玩家。
+
+真实命令服务测试覆盖重做分支保留、预留期间嵌套复查和归属提交拒绝、异常释放、代次过期拒读及重置后新任务预留不被旧任务释放。下一步仍需双侧实际执行时逐批校验和中断保护。
 
 ### R9-02 D906 复查输入绑定（2026-12-26，cd3cff9af 加工作树）
 

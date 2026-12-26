@@ -45,7 +45,7 @@
 | R10 | R10-01..05 性能、故障、回归、真机、交付 | PARTIAL | IN PROGRESS | BridgePerformanceTest 与交付文档 | 本地全量通过，真机与当前 CI 待验 |
 
 阶段停止点：R9 只读导入与预检
-下一最先可执行任务：R9-02 D906 验证双侧实际提交窗口内的计划锁定、保护区复查和写入约束，R8-05 客户端验收，保留 R3-02 扩展验收项。R1 客户端与发布准入继续冻结。
+下一最先可执行任务：R9-02 D906 验证道路与桥梁共享执行约束、保护区逐批校验及中断回放，R8-05 客户端验收，保留 R3-02 扩展验收项。R1 客户端与发布准入继续冻结。
 安全冻结是否变化：否（证据及确认人，不得提前解除）
 
 ### CUT 风险关闭记录
@@ -240,6 +240,10 @@
 | 2026-12-26 | 89f7208b8 + 只读复查 | 桥梁专项 | 0 | 460/0/0 | bridge-r9-recheck.log | PASS |
 | 2026-12-26 | 47b84d836 + 双方写入核对 | 桥梁专项 | 0 | 460/0/0 | bridge-r9-audit-final.log | PASS |
 | 2026-12-26 | cd3cff9af + 输入绑定 | 桥梁专项 | 0 | 460/0/0 | bridge-r9-binding.log | PASS |
+| 2026-12-26 | 97e5bc254 + 施工预留 | 桥梁专项 | 0 | 461/0/0 | bridge-r9-reserve.log | PASS |
+| 2026-12-26 | 97e5bc254 + 批次保护 | 桥梁专项 | 0 | 463/0/0 | bridge-r9-dispatch.log | PASS |
+| 2026-12-26 | 97e5bc254 + 批次保护 | test build runServerSmoke runGameTest --continue | 0 | 8158/0/2 | bridge-r10-dispatch-full.log | PASS，25 GameTest 和冒烟通过 |
+| 2026-12-26 | 97e5bc254 + 施工预留 | test build runServerSmoke runGameTest --continue | 0 | 8156/0/2 | bridge-r10-reserve-full.log | PASS，25 GameTest 和冒烟通过 |
 | 2026-12-26 | cd3cff9af + 输入绑定 | test build runServerSmoke runGameTest --continue | 0 | 8155/0/2 | bridge-r10-binding-full.log | PASS，25 GameTest 和冒烟通过 |
 | 2026-12-26 | 47b84d836 + 双方写入核对 | test build runServerSmoke runGameTest --continue | 0 | 8155/0/2 | bridge-r10-audit-full.log | PASS，25 GameTest 和冒烟通过 |
 | 2026-12-26 | 89f7208b8 + 只读复查 | test build runServerSmoke runGameTest --continue | 0 | 8155/0/2 | bridge-r10-recheck-full.log | PASS，25 GameTest 和冒烟通过 |
@@ -335,6 +339,18 @@ BridgeStay 由已验证的支撑布局确定塔站，H/A 双侧使用边带，�
 
 - X808 独立 bridge_yard 中实测平板、箱梁、双梁、拱、刚构、桁架、斜拉、悬索、栈桥、廊桥及轨道带灯共 11 种配置。以正式 plan.key() 进入 BridgeBuild，使用同步 ServerWorld 写入与正常更新，逐格比对施工、撤销、重做、再次撤销。此项不覆盖客户端异步延迟或外部编辑竞态。
 - R8-04 设计面板按族筛选和真实投影卡片；适配按钮对适用结构计算拱高、面板数、塔索/吊杆、柱距、变截面过渡或等跨数，保留路径、断面、纵断面、材质与锁定点，prepare 失败不应用。不替代正式预览。R8-05 标高及纵断面在路径页，横断面、支撑、桥台、附属与材质在构件页。客户端窄窗、弹窗取消和双语手动未验。
+
+### R9-02 D906 桥梁异步分批保护（2026-12-26，97e5bc254 加工作树）
+
+BridgeBuild 的施工、撤销和重做共享批次入口。每批检查历史代次与取消状态，限定当前批次的坐标及目标状态。读取原方块和地形证据后再次核对任务、世界及权限。停止状态只在新操作开始时复位。已发送写入仍保留回读与历史核对。
+
+BridgeDispatchTest 使用真实 BlockPlacementScheduler 和内存方块记录。首个原方块读取期间取消，零发送且无历史。撤销首格读取期间世界失效，回放失败且不改现场，恢复后重试撤销与重做均成功。仅覆盖桥梁执行路径，未连接道路异步写入器，不开放接管。
+
+### R9-02 D906 宿主施工预留（2026-12-26，97e5bc254 加工作树）
+
+RoadReview 记录宿主历史代次。BridgeRoadWindow.check 使用单次独立凭据预留 CommandService，从重新读取计划到现场复查、写入核对及末次输入校验都在同一个同步窗口内。异常退出按凭据释放，历史重置后拒绝旧结果。未创建可回放历史记录，未提交世界写入。同步预留不覆盖后续异步施工，也不锁定其他进程或玩家。
+
+真实命令服务测试覆盖重做分支保留、预留期间嵌套复查和归属提交拒绝、异常释放、代次过期拒读及重置后新任务预留不被旧任务释放。下一步仍需双侧实际执行时逐批校验和中断保护。
 
 ### R9-02 D906 复查输入绑定（2026-12-26，cd3cff9af 加工作树）
 
@@ -457,7 +473,7 @@ BridgeRoadImport.checked 在等坡未匹配时为分离的单格升降生成成�
 | F12 UI | PENDING MANUAL | 四标签与双语资源，M01、M10 待验 |
 | F13 预设 | PARTIAL | 30 个正式计划、真实投影，客户端与全部原生材质待验 |
 | F14 性能 | PARTIAL | BridgePerformanceTest，缺客户端帧、网络与连续峰值 |
-| F15 旧插件/服务端 | PENDING MANUAL | bridge-r10-binding-full.log 本地 8155 通过、2 跳过，服务端冒烟和 GameTest 25 通过，当前 CI 和手动未验 |
+| F15 旧插件/服务端 | PENDING MANUAL | bridge-r10-dispatch-full.log 本地 8158 通过、2 跳过，服务端冒烟和 GameTest 25 通过，当前 CI 和手动未验 |
 | F16 文档/诊断 | PARTIAL | 六份交付快照，最终版本与客户端证据待补 |
 
 手工验收 M01–M15（主规范 §15.5）：目前均为 NOT RUN（此模板不代表后来测试结果）。为每项填写版本、fixture、截图/录屏或复现、预期/实际；无 GUI 不伪造。M06/M12 与挖方解冻相关；M13/M15 与道路接管相关。

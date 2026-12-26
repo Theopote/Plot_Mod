@@ -215,7 +215,11 @@ final class BridgeBuild implements CommandService.AsyncReplay {
                          boolean[] planSuccess, String[] planBaselines, int[] counts,
                          List<BlockWrite> after, List<BlockWrite> before,
                          Runnable onComplete, Consumer<Boolean> onAbort) {
-        if (stop || waveIndex >= waves.size()) {
+        if (stop || !current()) {
+            onAbort.accept(true);
+            return;
+        }
+        if (waveIndex >= waves.size()) {
             onComplete.run();
             return;
         }
@@ -324,7 +328,9 @@ final class BridgeBuild implements CommandService.AsyncReplay {
                         Consumer<ExecutionResult> complete) {
         boolean building = expected == null;
         if (running || scheduler.isBusy() || !scheduler.supportsCheckedWrites()) throw new IllegalStateException("busy");
-        if (!access.valid(key, building) || request.isEmpty()) throw new IllegalStateException("expired");
+        if (stop || !current() || !access.valid(key, building) || request.isEmpty()) throw new IllegalStateException("expired");
+        var allowed = Set.copyOf(request);
+        if (allowed.size() != request.size()) throw new IllegalStateException("changed");
         Map<BlockPos, String> match = new HashMap<>();
         if (!building) {
             for (BlockWrite w : expected) {
@@ -332,15 +338,23 @@ final class BridgeBuild implements CommandService.AsyncReplay {
                 match.put(w.pos(), w.blockId());
             }
         }
-        stop = false;
+        if (stop || !current()) throw new IllegalStateException("expired");
         running = true;
         if (total == 0) total = request.size();
         try {
             long ticket = ++submission;
             scheduler.enqueueChecked(request, new WriteGuard() {
-                public boolean cancelled() { return ticket != submission || stop || !current() || !access.valid(key, building); }
+                public boolean cancelled() {
+                    if (ticket != submission) return true;
+                    if (!stop && (!current() || !access.valid(key, building))) stop = true;
+                    return stop;
+                }
                 public String baseline(BlockWrite write) {
                     if (cancelled()) return null;
+                    if (!allowed.contains(write)) {
+                        stop = true;
+                        return null;
+                    }
                     if ((building || "redo_action".equals(operation)) && !access.safeToPlace(write.pos())) {
                         stop = true;
                         return null;
@@ -363,6 +377,8 @@ final class BridgeBuild implements CommandService.AsyncReplay {
                         stop = true;
                         return null;
                     }
+                    // Reading terrain or the baseline can invalidate the session before dispatch.
+                    if (cancelled()) return null;
                     return building || Objects.equals(value, match.get(write.pos())) ? value : null;
                 }
                 public boolean observed(BlockWrite write) {

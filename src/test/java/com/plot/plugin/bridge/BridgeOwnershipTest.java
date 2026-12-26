@@ -26,6 +26,52 @@ final class BridgeOwnershipTest {
         return new BridgeSession(dir, "project", dir.resolve("a.plot").toString());
     }
 
+    @Test void verificationReservationPreservesRedoAndRejectsNestedEdits() throws Exception {
+        var host = ApplicationContext.getInstance().getCommandService();
+        host.clear();
+        try {
+            var s = open();
+            var road = source("world", 1);
+            var d = BridgeRoadImport.create("A", road);
+            s.commit(s.project().add(d));
+            var store = s.ownership(road);
+            var history = store.new History(host, () -> road);
+            assertTrue(history.submit(d, Change.TAKE, () -> {}));
+            assertTrue(host.undo());
+            var before = store.read();
+            var generation = host.generation();
+            var index = host.getCurrentIndex();
+            assertEquals("checked", BridgeRoadWindow.check(host, generation, () -> {
+                assertFalse(host.editsAllowed());
+                assertFalse(history.submit(d, Change.TAKE, () -> {}));
+                assertFalse(host.redo());
+                assertThrows(IllegalStateException.class, () ->
+                    BridgeRoadWindow.check(host, generation, () -> fail("nested read")));
+                return "checked";
+            }));
+            assertThrows(IllegalArgumentException.class, () -> BridgeRoadWindow.check(host, generation,
+                () -> { throw new IllegalArgumentException("road_source"); }));
+            assertTrue(host.editsAllowed());
+            assertEquals(index, host.getCurrentIndex());
+            assertEquals(before, store.read());
+            assertTrue(host.redo());
+            assertEquals(1, store.review(d).active());
+            var replacement = host.peekUndoCommand();
+            assertThrows(IllegalArgumentException.class, () -> BridgeRoadWindow.check(host, generation, () -> {
+                host.clear();
+                host.reservePlacement(replacement);
+                return "stale";
+            }));
+            assertFalse(host.editsAllowed());
+            host.releasePlacement(replacement);
+            assertThrows(IllegalArgumentException.class, () ->
+                BridgeRoadWindow.check(host, generation, () -> fail("expired read")));
+            assertTrue(host.editsAllowed());
+        } finally {
+            host.clear();
+        }
+    }
+
     @Test void historyResetDuringStagingAbortsAndReleasesReservation() throws Exception {
         var host = ApplicationContext.getInstance().getCommandService();
         host.clear();
