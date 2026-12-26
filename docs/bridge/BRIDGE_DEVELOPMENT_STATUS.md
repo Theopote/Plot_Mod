@@ -45,7 +45,7 @@
 | R10 | R10-01..05 性能、故障、回归、真机、交付 | PARTIAL | IN PROGRESS | BridgePerformanceTest 与交付文档 | 本地全量通过，真机与当前 CI 待验 |
 
 阶段停止点：R9 只读导入与预检
-下一最先可执行任务：R9-02 D906 在双方正式计划验证保护区写入约束和实际提交时复查，在双方正式计划验证端部裁剪与接缝，R8-05 客户端验收，保留 R3-02 扩展验收项。R1 客户端与发布准入继续冻结。
+下一最先可执行任务：R9-02 D906 验证双侧提交前的正式计划绑定、保护区复查和写入约束，R8-05 客户端验收，保留 R3-02 扩展验收项。R1 客户端与发布准入继续冻结。
 安全冻结是否变化：否（证据及确认人，不得提前解除）
 
 ### CUT 风险关闭记录
@@ -238,6 +238,8 @@
 | 2026-12-26 | a09cbbf0d + 快照来源 | 桥梁专项 | 0 | 459/0/0 | bridge-r9-edge-snapshot.log | PASS |
 | 2026-12-26 | a09cbbf0d + 占用检查 | 桥梁专项 | 0 | 460/0/0 | bridge-r9-survey.log | PASS |
 | 2026-12-26 | 89f7208b8 + 只读复查 | 桥梁专项 | 0 | 460/0/0 | bridge-r9-recheck.log | PASS |
+| 2026-12-26 | 47b84d836 + 双方写入核对 | 桥梁专项 | 0 | 460/0/0 | bridge-r9-audit-final.log | PASS |
+| 2026-12-26 | 47b84d836 + 双方写入核对 | test build runServerSmoke runGameTest --continue | 0 | 8155/0/2 | bridge-r10-audit-full.log | PASS，25 GameTest 和冒烟通过 |
 | 2026-12-26 | 89f7208b8 + 只读复查 | test build runServerSmoke runGameTest --continue | 0 | 8155/0/2 | bridge-r10-recheck-full.log | PASS，25 GameTest 和冒烟通过 |
 | 2026-12-26 | 89f7208b8 + 占用检查 | test build runServerSmoke runGameTest --continue | 0 | 8155/0/2 | bridge-r10-survey-final.log | PASS，25 GameTest 和冒烟通过 |
 | 2026-12-26 | a09cbbf0d + 快照来源 | test build runServerSmoke runGameTest --continue | 0 | 8154/0/2 | bridge-r10-edge-full.log | PASS，24 GameTest 和冒烟通过 |
@@ -331,6 +333,12 @@ BridgeStay 由已验证的支撑布局确定塔站，H/A 双侧使用边带，�
 
 - X808 独立 bridge_yard 中实测平板、箱梁、双梁、拱、刚构、桁架、斜拉、悬索、栈桥、廊桥及轨道带灯共 11 种配置。以正式 plan.key() 进入 BridgeBuild，使用同步 ServerWorld 写入与正常更新，逐格比对施工、撤销、重做、再次撤销。此项不覆盖客户端异步延迟或外部编辑竞态。
 - R8-04 设计面板按族筛选和真实投影卡片；适配按钮对适用结构计算拱高、面板数、塔索/吊杆、柱距、变截面过渡或等跨数，保留路径、断面、纵断面、材质与锁定点，prepare 失败不应用。不替代正式预览。R8-05 标高及纵断面在路径页，横断面、支撑、桥台、附属与材质在构件页。客户端窄窗、弹窗取消和双语手动未验。
+
+### R9-02 D906 双方写入核对（2026-12-26，47b84d836 加工作树）
+
+RoadSectionSnapshot 检查 BlockRecord.pos 与道路计划索引一致。BridgeRoadAudit 从道路全量快照和 BridgeBuild.writes 的施工输入重算模拟分工，检查共享路面的目标、原图层、接缝归属、双方写入交集和原始坐标覆盖。裁去板体和复查通过的清空位置单独核销。输出仅含计数，不创建命令。存在接缝缺列、台阶、竞争设计、暂扣或未解决冲突时不展示通过计数。
+
+正反向斜交、外侧分带、纵坡验证计数。注入错位道路记录、目标或图层改变、缺失清空目标、末格阻塞均拒绝。仍未验证生产提交、撤销重做期间的双侧原子约束，未开放接管。
 
 ### R9-02 D906 保护区只读复查（2026-12-26，89f7208b8 加工作树）
 
@@ -441,7 +449,7 @@ BridgeRoadImport.checked 在等坡未匹配时为分离的单格升降生成成�
 | F12 UI | PENDING MANUAL | 四标签与双语资源，M01、M10 待验 |
 | F13 预设 | PARTIAL | 30 个正式计划、真实投影，客户端与全部原生材质待验 |
 | F14 性能 | PARTIAL | BridgePerformanceTest，缺客户端帧、网络与连续峰值 |
-| F15 旧插件/服务端 | PENDING MANUAL | bridge-r10-recheck-full.log 本地 8155 通过、2 跳过，服务端冒烟和 GameTest 25 通过，当前 CI 和手动未验 |
+| F15 旧插件/服务端 | PENDING MANUAL | bridge-r10-audit-full.log 本地 8155 通过、2 跳过，服务端冒烟和 GameTest 25 通过，当前 CI 和手动未验 |
 | F16 文档/诊断 | PARTIAL | 六份交付快照，最终版本与客户端证据待补 |
 
 手工验收 M01–M15（主规范 §15.5）：目前均为 NOT RUN（此模板不代表后来测试结果）。为每项填写版本、fixture、截图/录屏或复现、预期/实际；无 GUI 不伪造。M06/M12 与挖方解冻相关；M13/M15 与道路接管相关。

@@ -127,6 +127,10 @@ public final class RoadSectionSnapshot {
 
     private void copy(RoadGenerationResult plan, BlockPos pos, RoadGenerationResult edge) {
         var record = plan.placementRecords.get(pos);
+        // GenerateRoadCommand consumes record.pos, not the placement map key.
+        if (plan.placementRecords.containsKey(pos)
+                && (record == null || !pos.equals(record.pos) || record.newBlockId == null))
+            throw new IllegalArgumentException("road_source");
         var layer = plan.placementLayers.get(pos);
         var surface = plan.expectedRoadSurfaces.get(pos);
         // ExpectedRoadSurface.roadId carries the generating edge ID, not the parent road.

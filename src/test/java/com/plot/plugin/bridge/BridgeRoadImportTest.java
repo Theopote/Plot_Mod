@@ -12,7 +12,7 @@ final class BridgeRoadImportTest {
         for (int i = 0; i <= 4096; i++) cells.put(new RoadSectionView.Position(i, 64, 0),
             new RoadSectionView.Cell("minecraft:air", "TUNNEL", null));
         var pair = new BridgeRoadCandidates(java.util.Map.copyOf(cells), java.util.Map.of(), java.util.Map.of(),
-            java.util.Map.of(), java.util.Map.of(), java.util.Set.of(), cells.keySet(), java.util.Set.of(),
+            java.util.Map.of(), java.util.Map.of(), java.util.Map.of(), java.util.Set.of(), cells.keySet(), java.util.Set.of(),
             java.util.Map.of(RoadSectionView.Clearance.UNKNOWN, cells.size()), null);
         assertEquals(new BridgeRoadCandidates.Survey(0, 0, cells.size(), new RoadSectionView.Position(0, 64, 0)),
             pair.survey(p -> fail("over-budget survey must not read the world")));

@@ -13,6 +13,7 @@ record BridgeRoadCandidates(Map<Position, Cell> road, Map<Position, BridgePlacem
                             Map<Position, BridgePlacementPlan.Write> heldOutside,
                             Map<Position, BridgePlacementPlan.Write> clippedBody,
                             Map<Position, Cell> excludedSubgrade,
+                            Map<Position, Cell> sharedPavement,
                             Set<Position> duplicates, Set<Position> protectedWrites,
                             Set<Position> unresolved, Map<RoadSectionView.Clearance, Integer> clearCounts, Position firstConflict) {
     private static final Set<String> SURFACE_LAYERS = Set.of("ROAD", "SHOULDER", "SIDEWALK", "BIKE_LANE", "MEDIAN");
@@ -23,6 +24,7 @@ record BridgeRoadCandidates(Map<Position, Cell> road, Map<Position, BridgePlacem
         heldOutside = Map.copyOf(heldOutside);
         clippedBody = Map.copyOf(clippedBody);
         excludedSubgrade = Map.copyOf(excludedSubgrade);
+        sharedPavement = Map.copyOf(sharedPavement);
         duplicates = Set.copyOf(duplicates);
         protectedWrites = Set.copyOf(protectedWrites);
         unresolved = Set.copyOf(unresolved);
@@ -77,6 +79,7 @@ record BridgeRoadCandidates(Map<Position, Cell> road, Map<Position, BridgePlacem
                                        Map<Position, Cell> inspected) {
         if (!plan.importOnly()) throw new IllegalArgumentException("road_source");
         var road = new HashMap<Position, Cell>();
+        var shared = new HashMap<Position, Cell>();
         var bridge = new HashMap<Position, BridgePlacementPlan.Write>();
         var held = new HashMap<Position, BridgePlacementPlan.Write>();
         var retainedEnds = new HashSet<Position>();
@@ -114,7 +117,7 @@ record BridgeRoadCandidates(Map<Position, Cell> road, Map<Position, BridgePlacem
                         retainedEnds.add(p);
                         continue;
                     }
-                    else road.remove(p);
+                    else shared.put(p, road.remove(p));
                 }
                 if (kind == Boundary.END_EXTRA || kind == Boundary.END_SHARED) {
                     held.put(p, write);
@@ -173,7 +176,7 @@ record BridgeRoadCandidates(Map<Position, Cell> road, Map<Position, BridgePlacem
         var first = java.util.stream.Stream.of(duplicates, protectedWrites, unresolved, held.keySet())
             .flatMap(Set::stream).min(Comparator.comparingInt(Position::x).thenComparingInt(Position::y)
                 .thenComparingInt(Position::z)).orElse(null);
-        return new BridgeRoadCandidates(road, bridge, held, clipped, excluded, duplicates, protectedWrites, unresolved, clears, first);
+        return new BridgeRoadCandidates(road, bridge, held, clipped, excluded, shared, duplicates, protectedWrites, unresolved, clears, first);
     }
 
     private static boolean identicalSurface(RoadSectionView source, Cell cell, String state) {

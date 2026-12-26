@@ -70,7 +70,7 @@ final class BridgeRuntime {
             && site.sameWorld(preview.current().key()) && review.matches(preview.token(), session.project(), selectedRoad());
     }
 
-    record RoadRecheck(RoadReview review, BridgeRoadCandidates.Recheck result) {}
+    record RoadRecheck(RoadReview review, BridgeRoadCandidates.Recheck result, BridgeRoadAudit audit) {}
 
     RoadRecheck recheckRoad(Design d, RoadReview previous) {
         if (!current(previous)) throw new IllegalArgumentException("road_source");
@@ -82,8 +82,18 @@ final class BridgeRuntime {
             throw new IllegalArgumentException("road_source");
         var candidates = fresh.comparison().candidates().orElseThrow(() -> new IllegalArgumentException("road_source"));
         var result = candidates.recheck(site::clearanceOccupancy, () -> current(fresh));
+        BridgeRoadAudit audit = null;
+        if (result.omittedClears().size() == candidates.protectedWrites().size()
+                && candidates.duplicates().isEmpty() && candidates.unresolved().isEmpty()
+                && candidates.heldOutside().isEmpty() && fresh.seams().missing() == 0
+                && fresh.seams().steps() == 0 && fresh.seams().competingDesigns() == 0) {
+            var full = d.source().planCells().orElseThrow(() -> new IllegalArgumentException("road_source"));
+            if (!current(fresh)) throw new IllegalArgumentException("road_source");
+            audit = BridgeRoadAudit.verify(preview.current(), full, fresh.comparison().partition().orElseThrow(),
+                candidates, result);
+        }
         return new RoadRecheck(new RoadReview(fresh.token(), fresh.project(), fresh.snapshot(),
-            fresh.comparison(), fresh.seams(), fresh.ownership(), result.observed()), result);
+            fresh.comparison(), fresh.seams(), fresh.ownership(), result.observed()), result, audit);
     }
 
     RoadReview compareRoad(Design d) {

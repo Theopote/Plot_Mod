@@ -151,6 +151,24 @@ final class BridgeRoadGenerationTest {
                 assertTrue(pair.unresolved().isEmpty());
                 assertEquals(split.otherOverlaps(), pair.duplicates());
                 assertTrue(pair.excludedSubgrade().isEmpty());
+                if (!mode.equals("grade")) {
+                    var checked = pair.recheck(p -> fail("no clearance expected"), () -> true);
+                    var audit = BridgeRoadAudit.verify(plan, originalRoad, split, pair, checked);
+                    assertEquals(pair.road().size(), audit.roadWrites());
+                    assertEquals(pair.bridge().size(), audit.bridgeWrites());
+                    assertEquals(split.count(BridgeRoadImport.Boundary.SHARED), audit.sharedSurfaces());
+                    var shared = pair.sharedPavement().keySet().iterator().next();
+                    var pavement = originalRoad.get(shared);
+                    var altered = new java.util.HashMap<>(originalRoad);
+                    altered.put(shared, new RoadSectionView.Cell(pavement.target(), "MARKING",
+                        pavement.surfaceRoad(), pavement.expectedMaterial(), pavement.expectedLayer()));
+                    assertThrows(IllegalArgumentException.class, () ->
+                        BridgeRoadAudit.verify(plan, altered, split, pair, checked));
+                    altered.put(shared, new RoadSectionView.Cell("minecraft:air", pavement.role(),
+                        pavement.surfaceRoad(), pavement.expectedMaterial(), pavement.expectedLayer()));
+                    assertThrows(IllegalArgumentException.class, () ->
+                        BridgeRoadAudit.verify(plan, altered, split, pair, checked));
+                }
                 if (mode.equals("grade")) {
                     var aggregate = new com.plot.plugin.road.solid.RoadGenerationResult(80);
                     aggregate.mergeFrom(result);
@@ -174,12 +192,27 @@ final class BridgeRoadGenerationTest {
                     assertTrue(resolved.road().keySet().containsAll(sorted));
                     var clear = resolved.recheck(p -> BridgeRoadCandidates.Occupancy.AIR, () -> true);
                     assertEquals(resolved.protectedWrites(), clear.omittedClears());
+                    var audit = BridgeRoadAudit.verify(plan, verified, split, resolved, clear);
+                    assertEquals(resolved.road().size() - 112, audit.roadWrites());
+                    assertEquals(resolved.bridge().size(), audit.bridgeWrites());
+                    var incomplete = new java.util.HashMap<>(verified);
+                    incomplete.remove(sorted.getFirst());
+                    assertThrows(IllegalArgumentException.class, () ->
+                        BridgeRoadAudit.verify(plan, incomplete, split, resolved, clear));
+                    var corrupt = aggregate.copyForIncrementalReuse();
+                    var firstPos = corrupt.placementRecords.keySet().iterator().next();
+                    corrupt.placementRecords.put(firstPos, new com.plot.core.command.BlockRecord(
+                        firstPos.up(), "minecraft:air", "minecraft:stone"));
+                    assertThrows(IllegalArgumentException.class, () ->
+                        new RoadSectionSnapshot(view, 1, corrupt, network, generated));
                     assertThrows(UnsupportedOperationException.class, clear.omittedClears()::clear);
                     for (var changedState : List.of(BridgeRoadCandidates.Occupancy.OCCUPIED,
                             BridgeRoadCandidates.Occupancy.UNKNOWN)) {
                         var blocked = resolved.recheck(p -> p.equals(sorted.getLast()) ? changedState
                             : BridgeRoadCandidates.Occupancy.AIR, () -> true);
                         assertTrue(blocked.omittedClears().isEmpty());
+                        assertThrows(IllegalArgumentException.class, () ->
+                            BridgeRoadAudit.verify(plan, verified, split, resolved, blocked));
                         assertEquals(sorted.getLast(), blocked.observed().firstBlocked());
                     }
                     assertTrue(pair.recheck(p -> BridgeRoadCandidates.Occupancy.AIR, () -> true)
