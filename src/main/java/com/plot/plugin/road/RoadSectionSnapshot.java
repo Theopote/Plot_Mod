@@ -63,7 +63,8 @@ public final class RoadSectionSnapshot {
         var edge = network.getEdge(view.edge());
         var result = generated.getEdgeResults().get(view.edge());
         if (edge == null || !view.road().equals(edge.getRoadId()) || result == null
-                || !view.edge().equals(result.edgeId) || hasTunnel(plan) || hasTunnel(result)) return null;
+                || (result.edgeId != null && !view.edge().equals(result.edgeId))
+                || hasTunnel(plan) || hasTunnel(result)) return null;
         return result;
     }
 
@@ -133,10 +134,18 @@ public final class RoadSectionSnapshot {
         boolean selected = surface != null && section.edge().equals(surface.roadId());
         var purpose = plan.placementClearancePurposes.get(pos);
         var raw = edge == null ? null : edge.placementRecords.get(pos);
+        // Profile copying can clear the optional geometry ID. Require both the network result's
+        // edge key and the selected edge's identical pavement directly above the subgrade.
         boolean matched = raw != null && record != null && record.newBlockId != null
             && record.newBlockId.equals(raw.newBlockId) && layer != null && layer == edge.placementLayers.get(pos)
-            && purpose == edge.placementClearancePurposes.get(pos) && surface == null
-            && !edge.expectedRoadSurfaces.containsKey(pos);
+            && "SUBGRADE".equals(layer.name()) && purpose == null && edge.placementClearancePurposes.get(pos) == null
+            && surface == null && !edge.expectedRoadSurfaces.containsKey(pos);
+        if (matched) {
+            var above = pos.up();
+            var pavement = edge.expectedRoadSurfaces.get(above);
+            matched = pavement != null && section.edge().equals(pavement.roadId())
+                && pavement.equals(plan.expectedRoadSurfaces.get(above));
+        }
         cells.put(new Position(pos.getX(), pos.getY(), pos.getZ()),
             new Cell(record == null ? null : record.newBlockId, layer == null ? "" : layer.name(),
                 selected ? section.road() : null, surface == null ? null : surface.materialId(),

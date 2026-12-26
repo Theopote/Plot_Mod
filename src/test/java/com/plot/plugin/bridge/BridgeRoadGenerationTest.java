@@ -161,6 +161,17 @@ final class BridgeRoadGenerationTest {
                     assertEquals(pair.duplicates(), resolved.excludedSubgrade().keySet());
                     assertTrue(resolved.duplicates().isEmpty());
                     assertEquals(112, resolved.protectedWrites().size());
+                    var sorted = resolved.protectedWrites().stream().sorted(java.util.Comparator
+                        .comparingInt(RoadSectionView.Position::x).thenComparingInt(RoadSectionView.Position::y)
+                        .thenComparingInt(RoadSectionView.Position::z)).toList();
+                    var mixed = resolved.survey(p -> p.equals(sorted.get(1)) ? BridgeRoadCandidates.Occupancy.UNKNOWN
+                        : p.equals(sorted.get(2)) ? BridgeRoadCandidates.Occupancy.OCCUPIED
+                        : BridgeRoadCandidates.Occupancy.AIR);
+                    assertEquals(new BridgeRoadCandidates.Survey(110, 1, 1, sorted.get(1)), mixed);
+                    assertEquals(new BridgeRoadCandidates.Survey(112, 0, 0, null),
+                        resolved.survey(p -> BridgeRoadCandidates.Occupancy.AIR));
+                    assertEquals(112, resolved.protectedWrites().size());
+                    assertTrue(resolved.road().keySet().containsAll(sorted));
                     assertEquals(pair.clearCounts(), resolved.clearCounts());
                     assertThrows(UnsupportedOperationException.class, resolved.excludedSubgrade()::clear);
                     for (var p : resolved.excludedSubgrade().keySet()) {
@@ -168,6 +179,31 @@ final class BridgeRoadGenerationTest {
                         assertTrue(resolved.bridge().containsKey(p));
                         assertFalse(resolved.road().containsKey(p));
                     }
+                    var sample = pair.duplicates().iterator().next();
+                    var pos = new net.minecraft.util.math.BlockPos(sample.x(), sample.y(), sample.z());
+                    var changed = aggregate.copyForIncrementalReuse();
+                    changed.placementLayers.remove(pos);
+                    var mismatch = new RoadSectionSnapshot(view, 1, changed, network, generated).planCells();
+                    assertNull(mismatch.get(sample).matchedEdge());
+                    var missingSurface = aggregate.copyForIncrementalReuse();
+                    missingSurface.expectedRoadSurfaces.remove(pos.up());
+                    assertNull(new RoadSectionSnapshot(view, 1, missingSurface, network, generated)
+                        .planCells().get(sample).matchedEdge());
+                    assertEquals(Set.of(sample), BridgeRoadCandidates.derive(design.source(), plan, split,
+                        mismatch, mismatch).duplicates());
+                    var tunnel = aggregate.copyForIncrementalReuse();
+                    tunnel.expectedTunnelLining.add(pos);
+                    var guarded = new RoadSectionSnapshot(view, 1, tunnel, network, generated).planCells();
+                    assertEquals(pair.duplicates(), BridgeRoadCandidates.derive(design.source(), plan, split,
+                        guarded, guarded).duplicates());
+                    var preview = new com.plot.plugin.road.RoadNetworkGenerator(generator).generatePreview(network, terrain);
+                    var captured = new RoadSectionSnapshot(view, 1, preview.aggregate(), network, preview.networkResult());
+                    assertTrue(captured.planCells().values().stream().anyMatch(c ->
+                        "SUBGRADE".equals(c.role()) && edge.getId().equals(c.matchedEdge())));
+                    var extension = new Vec2d(sign * 100, 0);
+                    network.createEdge(end.getId(), network.createNode(extension).getId(), List.of(b, extension), road.getId());
+                    var multiple = new RoadSectionSnapshot(view, 1, aggregate, network, generated).planCells();
+                    assertTrue(multiple.values().stream().noneMatch(c -> c.matchedEdge() != null));
                 }
                 assertEquals(mode.equals("grade") ? 136 : 0, pair.protectedWrites().size());
                 assertEquals(mode.equals("grade") ? 112 : 0, pair.protectedClears());
