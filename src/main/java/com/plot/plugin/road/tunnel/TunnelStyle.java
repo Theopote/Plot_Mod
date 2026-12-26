@@ -391,7 +391,7 @@ public final class TunnelStyle {
         if (road == null || road.getStoredTunnelStyle() == null || road.getStoredTunnelStyle().inheritsAll()) {
             return ResolvedTunnelStyle.from(defaults);
         }
-        TunnelStyle override = road.getStoredTunnelStyle();
+        TunnelStyle override = road.getStoredTunnelStyle().copy();
         override.clamp();
         return new ResolvedTunnelStyle(
             override.shape != null ? override.shape : defaults.getShape(),
@@ -425,7 +425,7 @@ public final class TunnelStyle {
         style.lightMaterial = resolved.lightMaterial();
         style.lightSpacing = resolved.lightSpacing();
         style.lightMount = resolved.lightMount();
-        style.lightAnchors = resolved.lightAnchors() == null ? null : new ArrayList<>(resolved.lightAnchors());
+        style.lightAnchors = resolved.lightAnchors() == null ? null : List.copyOf(resolved.lightAnchors());
         style.accentRings = resolved.accentRings();
         style.accentMaterial = resolved.accentMaterial();
         style.accentSpacing = resolved.accentSpacing();

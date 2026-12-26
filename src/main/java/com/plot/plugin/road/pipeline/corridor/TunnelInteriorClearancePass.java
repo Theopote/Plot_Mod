@@ -230,7 +230,7 @@ public final class TunnelInteriorClearancePass {
             roadEnvelopeWidth,
             tunnelStyle.sideClearance(),
             tunnelStyle.clearHeight(),
-            lining,
+            tunnelStyle.liningThickness(),
             roadY,
             portalFrame);
         Vec2d normal = leftNormal.lengthSquared() > 1e-12
@@ -304,6 +304,10 @@ public final class TunnelInteriorClearancePass {
                 return;
             }
             if (!RoadCorridorClearancePass.hasObstruction(terrain, worldX, y, worldZ)) {
+                return;
+            }
+            if (!com.plot.plugin.road.tunnel.TunnelColumnConstruction.allowsClosedCavity(
+                    terrain, point, mask.outerTopY(lateral))) {
                 return;
             }
             Integer deckCap = gradeSeparation != null ? gradeSeparation.maxOpenClearTopY(point) : null;

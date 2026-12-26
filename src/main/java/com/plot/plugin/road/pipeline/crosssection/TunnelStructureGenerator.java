@@ -739,10 +739,7 @@ public final class TunnelStructureGenerator {
         if (useDirectLiningLookup && solids != null && solids.hasExpectedTunnelLiningAt(worldX, y, worldZ)) {
             return true;
         }
-        if (liningVoxels != null && liningVoxels.contains(packVoxelKey(worldX, y, worldZ))) {
-            return true;
-        }
-        return shouldPlaceLining(terrain, worldX, y, worldZ, fallbackPoint);
+        return liningVoxels != null && liningVoxels.contains(packVoxelKey(worldX, y, worldZ));
     }
 
     private static boolean liningWouldExistDirect(
@@ -1083,7 +1080,7 @@ public final class TunnelStructureGenerator {
             envelopeWidth,
             tunnelStyle.sideClearance(),
             tunnelStyle.clearHeight(),
-            lining,
+            tunnelStyle.liningThickness(),
             targetY,
             portalFrame);
         AcuteCornerSector.forEachTunnelNormal(fromNormal, toNormal, normal ->

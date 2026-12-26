@@ -53,31 +53,38 @@ public final class TunnelSegmentPreviewScene {
         int roadY = TunnelCrossSectionPreviewRenderer.PREVIEW_ROAD_Y;
         int accentSpacing = Math.max(TunnelStyle.MIN_ACCENT_SPACING, style.getAccentSpacing());
         int lightSpacing = Math.max(1, style.getLightSpacing());
-        int halfLen = Math.max(accentSpacing, lightSpacing) + 2;
+        // 限制预览半长不超过 12 格并复用最多 4 种切片模型，避免大间距下 69 切片卡顿。
+        int halfLen = Math.min(12, Math.max(accentSpacing, lightSpacing) + 2);
         boolean rings = style.hasEffectiveAccentRings();
+        boolean hasLights = style.getLightingMode() != TunnelLightingMode.NONE || style.hasCustomLightLayout();
         String lining = style.getLiningMaterial();
         String accent = blankTo(style.getAccentMaterial(), lining);
         String light = blankTo(style.getLightMaterial(), "minecraft:sea_lantern");
 
+        TunnelSectionDisplayModel[] sliceCache = new TunnelSectionDisplayModel[4];
         List<RoadLampCompiler.Voxel> scene = new ArrayList<>();
         for (int z = -halfLen; z <= halfLen; z++) {
             boolean accentStation = rings && hitsSpacing(z, accentSpacing);
-            boolean lightStation = style.getLightingMode() != TunnelLightingMode.NONE
-                && hitsSpacing(z, lightSpacing);
-            TunnelSectionDisplayModel model = TunnelSectionDisplayModel.build(
-                style.getShape(),
-                envelope,
-                style.getSideClearance(),
-                style.getClearHeight(),
-                style.getLiningThickness(),
-                roadY,
-                lightStation ? style.getLightingMode() : TunnelLightingMode.NONE,
-                style.getLightMount(),
-                lightStation ? style.getStoredLightAnchors() : null,
-                accentStation,
-                accentStation
-                    ? TunnelSectionDisplayModel.PreviewSectionKind.ACCENT_RING_SECTION
-                    : TunnelSectionDisplayModel.PreviewSectionKind.NORMAL_SECTION);
+            boolean lightStation = hasLights && hitsSpacing(z, lightSpacing);
+            int key = (accentStation ? 2 : 0) | (lightStation ? 1 : 0);
+            TunnelSectionDisplayModel model = sliceCache[key];
+            if (model == null) {
+                model = TunnelSectionDisplayModel.build(
+                    style.getShape(),
+                    envelope,
+                    style.getSideClearance(),
+                    style.getClearHeight(),
+                    style.getLiningThickness(),
+                    roadY,
+                    lightStation ? style.getLightingMode() : TunnelLightingMode.NONE,
+                    style.getLightMount(),
+                    lightStation ? style.getStoredLightAnchors() : null,
+                    accentStation,
+                    accentStation
+                        ? TunnelSectionDisplayModel.PreviewSectionKind.ACCENT_RING_SECTION
+                        : TunnelSectionDisplayModel.PreviewSectionKind.NORMAL_SECTION);
+                sliceCache[key] = model;
+            }
             appendSlice(scene, model, z, lining, accent, light);
         }
         return List.copyOf(scene);

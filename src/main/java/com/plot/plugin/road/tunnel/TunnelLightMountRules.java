@@ -177,7 +177,7 @@ public final class TunnelLightMountRules {
         String id = spec != null ? spec.blockId().toLowerCase(Locale.ROOT) : "";
 
         if (isLanternId(id)) {
-            if (resolvedMount == TunnelLightMount.EMBEDDED && !hasLiningAt.test(lateral, y)) {
+            if (resolvedMount == TunnelLightMount.EMBEDDED) {
                 return false;
             }
             String hanging = null;
@@ -193,13 +193,13 @@ public final class TunnelLightMountRules {
             return hasLiningAt.test(lateral, y + 1) || hasLiningAt.test(lateral, y - 1);
         }
         if (isFloorAttachedId(id)) {
-            if (resolvedMount == TunnelLightMount.EMBEDDED && !hasLiningAt.test(lateral, y)) {
+            if (resolvedMount == TunnelLightMount.EMBEDDED) {
                 return false;
             }
             return hasLiningAt.test(lateral, y - 1);
         }
         if (isWallAttachedId(id)) {
-            if (resolvedMount == TunnelLightMount.EMBEDDED && !hasLiningAt.test(lateral, y)) {
+            if (resolvedMount == TunnelLightMount.EMBEDDED) {
                 return false;
             }
             return hasLiningAt.test(lateral + 1, y) || hasLiningAt.test(lateral - 1, y);

@@ -78,7 +78,7 @@ public final class TunnelLightPlacementResolver {
         List<LightPosition> protruding = modeDefaultsProtruding(
             resolved, mask, roadEnvelopeWidth, side, clear, roadY, mode);
         if (resolvedMount == TunnelLightMount.PROTRUDING) {
-            return new ResolveResult(protruding, 0);
+            return new ResolveResult(dedupe(protruding), 0);
         }
         List<LightPosition> embedded = new ArrayList<>(protruding.size());
         for (LightPosition light : protruding) {
@@ -362,8 +362,10 @@ public final class TunnelLightPlacementResolver {
                         if (!isValidLightCell(mask, side, y, roadY, mount)) {
                             continue;
                         }
-                        if (mount == TunnelLightMount.EMBEDDED
-                                || mask.kindAt(side, y + 1) == TunnelCrossSectionMask.CellKind.LINING) {
+                        boolean ceilingMount = mount == TunnelLightMount.EMBEDDED
+                            ? mask.kindAt(side, y - 1) == TunnelCrossSectionMask.CellKind.AIR
+                            : mask.kindAt(side, y + 1) == TunnelCrossSectionMask.CellKind.LINING;
+                        if (ceilingMount) {
                             return new LightPosition(side, y, LightType.CEILING);
                         }
                     }

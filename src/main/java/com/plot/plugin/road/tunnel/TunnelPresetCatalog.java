@@ -95,7 +95,7 @@ public final class TunnelPresetCatalog {
             case INDUSTRIAL_MINING -> {
                 style.setShape(TunnelShape.HORSESHOE);
                 style.setClearHeight(5);
-                style.setSideClearance(0);
+                style.setSideClearance(1);
                 style.setLiningThickness(1);
                 style.setLiningMaterial("minecraft:stone");
                 style.setLightingMode(TunnelLightingMode.WALL_BANDS);
@@ -118,8 +118,25 @@ public final class TunnelPresetCatalog {
                 style.setAccentMaterial("minecraft:blue_ice");
                 style.setAccentSpacing(10);
             }
+            case URBAN_UNDERPASS -> {
+                style.setShape(TunnelShape.RECTANGULAR);
+                style.setClearHeight(4);
+                style.setSideClearance(1);
+                style.setLiningThickness(1);
+                style.setLiningMaterial("minecraft:smooth_quartz");
+                style.setLightingMode(TunnelLightingMode.CEILING_BAND);
+                style.setLightMaterial("minecraft:sea_lantern");
+                style.setLightSpacing(4);
+                style.setAccentRings(true);
+                style.setAccentMaterial("minecraft:polished_andesite");
+                style.setAccentSpacing(8);
+            }
         }
-        style.setLightMount(TunnelLightMount.PROTRUDING);
+        boolean embeddedPreset = preset == TunnelPreset.MODERN_HIGHWAY
+            || preset == TunnelPreset.METRO
+            || preset == TunnelPreset.UNDERWATER
+            || preset == TunnelPreset.URBAN_UNDERPASS;
+        style.setLightMount(embeddedPreset ? TunnelLightMount.EMBEDDED : TunnelLightMount.PROTRUDING);
         style.clearCustomLightLayout();
         style.clamp();
     }
@@ -148,18 +165,22 @@ public final class TunnelPresetCatalog {
     }
 
     private static boolean sameResolved(TunnelStyle expected, TunnelStyle actual) {
+        boolean lightMatch = expected.getLightingMode() == actual.getLightingMode()
+            && !actual.hasCustomLightLayout()
+            && (expected.getLightingMode() == TunnelLightingMode.NONE
+                || (java.util.Objects.equals(expected.getLightMaterial(), actual.getLightMaterial())
+                    && expected.getLightSpacing() == actual.getLightSpacing()
+                    && expected.getLightMount() == actual.getLightMount()));
+        boolean accentMatch = expected.isAccentRings() == actual.isAccentRings()
+            && (!expected.isAccentRings()
+                || (java.util.Objects.equals(expected.getAccentMaterial(), actual.getAccentMaterial())
+                    && expected.getAccentSpacing() == actual.getAccentSpacing()));
         return expected.getShape() == actual.getShape()
             && expected.getClearHeight() == actual.getClearHeight()
             && expected.getSideClearance() == actual.getSideClearance()
             && expected.getLiningThickness() == actual.getLiningThickness()
             && java.util.Objects.equals(expected.getLiningMaterial(), actual.getLiningMaterial())
-            && expected.getLightingMode() == actual.getLightingMode()
-            && java.util.Objects.equals(expected.getLightMaterial(), actual.getLightMaterial())
-            && expected.getLightSpacing() == actual.getLightSpacing()
-            && expected.getLightMount() == actual.getLightMount()
-            && !actual.hasCustomLightLayout()
-            && expected.isAccentRings() == actual.isAccentRings()
-            && java.util.Objects.equals(expected.getAccentMaterial(), actual.getAccentMaterial())
-            && expected.getAccentSpacing() == actual.getAccentSpacing();
+            && lightMatch
+            && accentMatch;
     }
 }
