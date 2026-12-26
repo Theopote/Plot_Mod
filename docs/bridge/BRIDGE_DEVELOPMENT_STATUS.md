@@ -238,6 +238,7 @@
 | 2026-12-26 | a09cbbf0d + 快照来源 | 桥梁专项 | 0 | 459/0/0 | bridge-r9-edge-snapshot.log | PASS |
 | 2026-12-26 | a09cbbf0d + 占用检查 | 桥梁专项 | 0 | 460/0/0 | bridge-r9-survey.log | PASS |
 | 2026-12-26 | 89f7208b8 + 只读复查 | 桥梁专项 | 0 | 460/0/0 | bridge-r9-recheck.log | PASS |
+| 2026-12-26 | 89f7208b8 + 只读复查 | test build runServerSmoke runGameTest --continue | 0 | 8155/0/2 | bridge-r10-recheck-full.log | PASS，25 GameTest 和冒烟通过 |
 | 2026-12-26 | 89f7208b8 + 占用检查 | test build runServerSmoke runGameTest --continue | 0 | 8155/0/2 | bridge-r10-survey-final.log | PASS，25 GameTest 和冒烟通过 |
 | 2026-12-26 | a09cbbf0d + 快照来源 | test build runServerSmoke runGameTest --continue | 0 | 8154/0/2 | bridge-r10-edge-full.log | PASS，24 GameTest 和冒烟通过 |
 | 2026-12-22 | 62e8f729a + 斜交裁剪 | test build runServerSmoke runGameTest --continue | 0 | 8154/0/2 | bridge-r10-clip-full.log | PASS，24 GameTest 和冒烟通过 |
@@ -440,7 +441,7 @@ BridgeRoadImport.checked 在等坡未匹配时为分离的单格升降生成成�
 | F12 UI | PENDING MANUAL | 四标签与双语资源，M01、M10 待验 |
 | F13 预设 | PARTIAL | 30 个正式计划、真实投影，客户端与全部原生材质待验 |
 | F14 性能 | PARTIAL | BridgePerformanceTest，缺客户端帧、网络与连续峰值 |
-| F15 旧插件/服务端 | PENDING MANUAL | bridge-r10-survey-final.log 本地 8155 通过、2 跳过，服务端冒烟和 GameTest 25 通过，当前 CI 和手动未验 |
+| F15 旧插件/服务端 | PENDING MANUAL | bridge-r10-recheck-full.log 本地 8155 通过、2 跳过，服务端冒烟和 GameTest 25 通过，当前 CI 和手动未验 |
 | F16 文档/诊断 | PARTIAL | 六份交付快照，最终版本与客户端证据待补 |
 
 手工验收 M01–M15（主规范 §15.5）：目前均为 NOT RUN（此模板不代表后来测试结果）。为每项填写版本、fixture、截图/录屏或复现、预期/实际；无 GUI 不伪造。M06/M12 与挖方解冻相关；M13/M15 与道路接管相关。
