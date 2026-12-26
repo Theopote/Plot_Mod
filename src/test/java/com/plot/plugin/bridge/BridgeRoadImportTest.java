@@ -7,6 +7,17 @@ import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;
 
 final class BridgeRoadImportTest {
+    @Test void oversizedClearanceSurveyReadsNothingAndPreservesUnknowns() {
+        var cells = new java.util.HashMap<RoadSectionView.Position, RoadSectionView.Cell>();
+        for (int i = 0; i <= 4096; i++) cells.put(new RoadSectionView.Position(i, 64, 0),
+            new RoadSectionView.Cell("minecraft:air", "TUNNEL", null));
+        var pair = new BridgeRoadCandidates(java.util.Map.copyOf(cells), java.util.Map.of(), java.util.Map.of(),
+            java.util.Map.of(), java.util.Map.of(), java.util.Set.of(), cells.keySet(), java.util.Set.of(),
+            java.util.Map.of(RoadSectionView.Clearance.UNKNOWN, cells.size()), null);
+        assertEquals(new BridgeRoadCandidates.Survey(0, 0, cells.size(), new RoadSectionView.Position(0, 64, 0)),
+            pair.survey(p -> fail("over-budget survey must not read the world")));
+    }
+
     private static RoadSectionView source(String project, int y) {
         return new RoadSectionView(project, "a.plot", "server", "overworld", "projection",
             "road", "edge", 1, -20, 0, 20, 0, y, 7, 0, 40, new RoadSectionView.Bands(1, 1, 2, 3, 1, "road"), java.util.List.of());
@@ -157,7 +168,7 @@ final class BridgeRoadImportTest {
         var road = source("p", 63);
         var project = BridgeProject.empty().add(BridgeRoadImport.create("first", road));
         var job = java.util.UUID.randomUUID();
-        var review = new BridgeRuntime.RoadReview(job, project, road, null, null, null);
+        var review = new BridgeRuntime.RoadReview(job, project, road, null, null, null, null);
         assertTrue(review.matches(job, project, road));
         assertFalse(review.matches(job, project, null));
         assertFalse(review.matches(java.util.UUID.randomUUID(), project, road));

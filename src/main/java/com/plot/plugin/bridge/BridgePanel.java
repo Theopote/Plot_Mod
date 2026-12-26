@@ -1637,6 +1637,14 @@ public final class BridgePanel {
                     if (!pair.protectedWrites().isEmpty()) {
                         ImGui.textWrapped(tr("road_protected_detail") + " " + pair.protectedClears()
                             + " / " + (pair.protectedWrites().size() - pair.protectedClears()));
+                        var survey = lastComparison.survey();
+                        if (survey != null && pair.protectedClears() > 0) {
+                            ImGui.textWrapped(tr("road_survey") + " " + survey.air() + " / "
+                                + survey.occupied() + " / " + survey.unknown());
+                            var blocked = survey.firstBlocked();
+                            if (blocked != null) ImGui.textWrapped(tr("road_survey_blocked") + " "
+                                + blocked.x() + ", " + blocked.y() + ", " + blocked.z());
+                        }
                         for (var purpose : RoadSectionView.Clearance.values()) {
                             var count = pair.clearCounts().get(purpose);
                             if (count != null) ImGui.textWrapped(tr("road_clear_" + purpose.name().toLowerCase(java.util.Locale.ROOT))

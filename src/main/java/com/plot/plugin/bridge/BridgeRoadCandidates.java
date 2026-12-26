@@ -33,6 +33,28 @@ record BridgeRoadCandidates(Map<Position, Cell> road, Map<Position, BridgePlacem
         return clearCounts.values().stream().mapToInt(Integer::intValue).sum();
     }
 
+    enum Occupancy { AIR, OCCUPIED, UNKNOWN }
+    record Survey(int air, int occupied, int unknown, Position firstBlocked) {}
+
+    // A point-in-time diagnostic only. Neither air nor a failed read removes a protected write.
+    Survey survey(java.util.function.Function<Position, Occupancy> read) {
+        var targets = protectedWrites.stream().filter(p -> AIR.contains(road.get(p).target()))
+            .sorted(Comparator.comparingInt(Position::x).thenComparingInt(Position::y)
+                .thenComparingInt(Position::z)).toList();
+        if (targets.size() > 4096) return new Survey(0, 0, targets.size(), targets.getFirst());
+        int air = 0, occupied = 0;
+        Position first = null;
+        for (var p : targets) {
+            var state = read.apply(p);
+            if (state == Occupancy.AIR) air++;
+            else {
+                if (first == null) first = p;
+                if (state == Occupancy.OCCUPIED) occupied++;
+            }
+        }
+        return new Survey(air, occupied, targets.size() - air - occupied, first);
+    }
+
     static BridgeRoadCandidates derive(RoadSectionView source, BridgePlacementPlan plan,
                                        BridgeRoadImport.Partition split, Map<Position, Cell> full,
                                        Map<Position, Cell> inspected) {

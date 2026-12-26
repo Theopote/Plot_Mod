@@ -5,6 +5,7 @@ import com.plot.core.block.BlockSpec;
 import com.plot.core.context.PluginContext;
 import com.plot.plugin.bridge.BridgePlacementPlan.Key;
 import com.plot.plugin.bridge.BridgeProject.Design;
+import com.plot.plugin.bridge.BridgeRoadCandidates.Occupancy;
 import com.plot.plugin.bridge.BridgeSupports.Cell;
 import com.plot.plugin.bridge.BridgeSupports.Kind;
 import com.plot.plugin.bridge.BridgeSupports.Sample;
@@ -64,6 +65,24 @@ final class BridgeSite implements BridgeSupports.Land {
         return w != null && key.world().equals(context.clientWorld().worldSessionKey())
             && key.dimension().equals(w.getRegistryKey().getValue().toString())
             && key.session().equals(key.world() + "/" + System.identityHashCode(w));
+    }
+
+    Occupancy clearanceOccupancy(com.plot.api.world.RoadSectionView.Position cell) {
+        try {
+            checkReachable(cell.x(), cell.z(), cell.y());
+            return readClearance(world(), new BlockPos(cell.x(), cell.y(), cell.z()));
+        } catch (RuntimeException unavailable) {
+            return Occupancy.UNKNOWN;
+        }
+    }
+
+    static Occupancy readClearance(World w, BlockPos p) {
+        if (p.getY() < w.getBottomY() || p.getY() >= w.getBottomY() + w.getHeight()
+                || !w.getWorldBorder().contains(p) || !w.isChunkLoaded(p.getX() >> 4, p.getZ() >> 4))
+            return Occupancy.UNKNOWN;
+        var state = w.getBlockState(p);
+        return state.isAir() && !state.hasBlockEntity() && state.getFluidState().isEmpty()
+            && w.getBlockEntity(p) == null ? Occupancy.AIR : Occupancy.OCCUPIED;
     }
 
     /** World bounds, chunk load, and placement reachability — never skips for water overlays. */

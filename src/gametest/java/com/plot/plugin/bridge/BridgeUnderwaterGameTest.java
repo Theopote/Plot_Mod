@@ -209,6 +209,28 @@ public final class BridgeUnderwaterGameTest {
             throw new IllegalStateException("sync placement left job running");
     }
 
+    @GameTest(structure = "plot_lamp_test:lamp_yard", maxTicks = 100)
+    public void d906_clearanceSurveyReadsCurrentWorldWithoutClearing(TestContext test) {
+        var local = new BlockPos(2, 2, 2);
+        var pos = test.getAbsolutePos(local);
+        var world = test.getWorld();
+        for (var block : List.of(Blocks.AIR, Blocks.STONE, Blocks.WATER, Blocks.CHEST, Blocks.AIR)) {
+            test.setBlockState(local, block.getDefaultState());
+            var before = world.getBlockState(pos);
+            var entity = world.getBlockEntity(pos);
+            var expected = block == Blocks.AIR ? BridgeRoadCandidates.Occupancy.AIR
+                : BridgeRoadCandidates.Occupancy.OCCUPIED;
+            test.assertTrue(before.isOf(block) && BridgeSite.readClearance(world, pos) == expected,
+                Text.literal("Wrong clearance classification for " + block));
+            test.assertTrue(world.getBlockState(pos).equals(before) && world.getBlockEntity(pos) == entity,
+                Text.literal("Clearance survey changed " + block));
+        }
+        var below = new BlockPos(pos.getX(), world.getBottomY() - 1, pos.getZ());
+        test.assertTrue(BridgeSite.readClearance(world, below) == BridgeRoadCandidates.Occupancy.UNKNOWN,
+            Text.literal("Out-of-bounds position reported as clear"));
+        test.complete();
+    }
+
     @GameTest(structure = "plot_lamp_test:bridge_yard", maxTicks = 300)
     public void x808_familyConstructionAndHistory(TestContext test) {
         var origin = test.getAbsolutePos(new BlockPos(44, 19, 12));

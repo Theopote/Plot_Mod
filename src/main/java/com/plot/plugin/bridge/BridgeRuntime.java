@@ -58,7 +58,7 @@ final class BridgeRuntime {
 
     record RoadReview(java.util.UUID token, BridgeProject project, com.plot.api.world.RoadSectionView snapshot,
                       BridgeRoadImport.Comparison comparison, BridgeRoadSeams.Report seams,
-                      BridgeOwnership.Review ownership) {
+                      BridgeOwnership.Review ownership, BridgeRoadCandidates.Survey survey) {
         boolean matches(java.util.UUID job, BridgeProject current, com.plot.api.world.RoadSectionView live) {
             // A recapture can have identical geometry and different placement records.
             return token.equals(job) && project == current && live != null && snapshot == live;
@@ -66,7 +66,8 @@ final class BridgeRuntime {
     }
 
     boolean current(RoadReview review) {
-        return review != null && preview != null && review.matches(preview.token(), session.project(), selectedRoad());
+        return review != null && preview != null && preview.current() != null
+            && site.sameWorld(preview.current().key()) && review.matches(preview.token(), session.project(), selectedRoad());
     }
 
     RoadReview compareRoad(Design d) {
@@ -83,8 +84,11 @@ final class BridgeRuntime {
         } catch (java.io.IOException invalid) {
             throw new IllegalArgumentException("road_ownership_invalid", invalid);
         }
-        var review = new RoadReview(plan.job(), project, snapshot, BridgeRoadImport.compare(d, plan),
-            BridgeRoadSeams.inspect(project, d, plan), ownership);
+        var comparison = BridgeRoadImport.compare(d, plan);
+        if (!site.sameWorld(key)) throw new IllegalArgumentException("road_source");
+        var survey = comparison.candidates().map(pair -> pair.survey(site::clearanceOccupancy)).orElse(null);
+        var review = new RoadReview(plan.job(), project, snapshot, comparison,
+            BridgeRoadSeams.inspect(project, d, plan), ownership, survey);
         if (!current(review)) throw new IllegalArgumentException("road_source");
         return review;
     }

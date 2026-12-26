@@ -315,6 +315,8 @@
   "plugin.bridge.road_reverse_unknown": "无法核验道路覆盖范围，或折线转角的里程归属不明确。",
   "plugin.bridge.road_candidates": "只读候选写入数 · 道路全计划 / 桥梁 / 区段外暂扣 / 端部裁去板体",
   "plugin.bridge.road_excluded_subgrade": "道路候选中由桥板替代的路基",
+  "plugin.bridge.road_survey": "比较时的清空位置 · 空气 / 已占用 / 未知",
+  "plugin.bridge.road_survey_blocked": "首个已占用或无法核实的清空位置（XYZ）",
   "plugin.bridge.road_candidate_conflicts": "重复写入 / 保护空间写入 / 未解决的边界格",
   "plugin.bridge.road_candidate_unknown": "当前数据无法生成双侧候选计划。",
   "plugin.bridge.road_ownership": "归属记录 · 本桥有效 / 冲突 / 历史释放次数",
