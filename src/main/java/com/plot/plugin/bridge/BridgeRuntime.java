@@ -70,7 +70,27 @@ final class BridgeRuntime {
             && site.sameWorld(preview.current().key()) && review.matches(preview.token(), session.project(), selectedRoad());
     }
 
+    record RoadRecheck(RoadReview review, BridgeRoadCandidates.Recheck result) {}
+
+    RoadRecheck recheckRoad(Design d, RoadReview previous) {
+        if (!current(previous)) throw new IllegalArgumentException("road_source");
+        site.ready();
+        var fresh = compareRoad(d, false);
+        if (!current(previous) || !previous.comparison().candidates().equals(fresh.comparison().candidates())
+                || !previous.comparison().coverage().equals(fresh.comparison().coverage())
+                || !previous.ownership().equals(fresh.ownership()) || !previous.seams().equals(fresh.seams()))
+            throw new IllegalArgumentException("road_source");
+        var candidates = fresh.comparison().candidates().orElseThrow(() -> new IllegalArgumentException("road_source"));
+        var result = candidates.recheck(site::clearanceOccupancy, () -> current(fresh));
+        return new RoadRecheck(new RoadReview(fresh.token(), fresh.project(), fresh.snapshot(),
+            fresh.comparison(), fresh.seams(), fresh.ownership(), result.observed()), result);
+    }
+
     RoadReview compareRoad(Design d) {
+        return compareRoad(d, true);
+    }
+
+    private RoadReview compareRoad(Design d, boolean surveyWorld) {
         var snapshot = selectedRoad();
         var project = session.project();
         if (snapshot == null || preview == null || preview.current() == null)
@@ -86,7 +106,7 @@ final class BridgeRuntime {
         }
         var comparison = BridgeRoadImport.compare(d, plan);
         if (!site.sameWorld(key)) throw new IllegalArgumentException("road_source");
-        var survey = comparison.candidates().map(pair -> pair.survey(site::clearanceOccupancy)).orElse(null);
+        var survey = surveyWorld ? comparison.candidates().map(pair -> pair.survey(site::clearanceOccupancy)).orElse(null) : null;
         var review = new RoadReview(plan.job(), project, snapshot, comparison,
             BridgeRoadSeams.inspect(project, d, plan), ownership, survey);
         if (!current(review)) throw new IllegalArgumentException("road_source");

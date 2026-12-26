@@ -172,6 +172,25 @@ final class BridgeRoadGenerationTest {
                         resolved.survey(p -> BridgeRoadCandidates.Occupancy.AIR));
                     assertEquals(112, resolved.protectedWrites().size());
                     assertTrue(resolved.road().keySet().containsAll(sorted));
+                    var clear = resolved.recheck(p -> BridgeRoadCandidates.Occupancy.AIR, () -> true);
+                    assertEquals(resolved.protectedWrites(), clear.omittedClears());
+                    assertThrows(UnsupportedOperationException.class, clear.omittedClears()::clear);
+                    for (var changedState : List.of(BridgeRoadCandidates.Occupancy.OCCUPIED,
+                            BridgeRoadCandidates.Occupancy.UNKNOWN)) {
+                        var blocked = resolved.recheck(p -> p.equals(sorted.getLast()) ? changedState
+                            : BridgeRoadCandidates.Occupancy.AIR, () -> true);
+                        assertTrue(blocked.omittedClears().isEmpty());
+                        assertEquals(sorted.getLast(), blocked.observed().firstBlocked());
+                    }
+                    assertTrue(pair.recheck(p -> BridgeRoadCandidates.Occupancy.AIR, () -> true)
+                        .omittedClears().isEmpty());
+                    var current = new java.util.concurrent.atomic.AtomicBoolean(true);
+                    assertThrows(IllegalArgumentException.class, () -> resolved.recheck(p -> {
+                        current.set(false);
+                        return BridgeRoadCandidates.Occupancy.AIR;
+                    }, current::get));
+                    assertThrows(IllegalArgumentException.class, () -> resolved.recheck(
+                        p -> fail("expired review must not read"), current::get));
                     assertEquals(pair.clearCounts(), resolved.clearCounts());
                     assertThrows(UnsupportedOperationException.class, resolved.excludedSubgrade()::clear);
                     for (var p : resolved.excludedSubgrade().keySet()) {

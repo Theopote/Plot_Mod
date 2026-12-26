@@ -437,6 +437,8 @@
   "plugin.bridge.track_path": "Use a level axis-aligned slab, odd width of at least 5, a central travel band and no approaches.",
   "plugin.bridge.fit_path": "Fit member spacing or spans to path",
   "plugin.bridge.road_compare": "Compare road plan (read only)",
+  "plugin.bridge.road_recheck": "Recheck clear targets (read only)",
+  "plugin.bridge.road_recheck_result": "Clears omitted in rehearsal only (no build authorization)",
   "plugin.bridge.road_last": "Last comparison · overlapping writes / differing targets / unmatched deck cells",
   "plugin.bridge.road_gap": "First deck cell without matching road surface (XYZ)",
   "plugin.bridge.road_reverse": "Expected road cells in section / not covered by deck",

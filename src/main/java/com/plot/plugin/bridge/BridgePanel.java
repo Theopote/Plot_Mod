@@ -97,6 +97,7 @@ public final class BridgePanel {
     private String error;
     private RoadSectionView roadView, pendingSync;
     private BridgeRuntime.RoadReview lastComparison;
+    private int omittedClears = -1;
     private final ImString roadStart = new ImString(48), roadEnd = new ImString(48);
     private record GeometryInput(Alignment path, double y, Section section, BridgeProfile profile, BridgeSpans spans) {}
     private GeometryInput checked;
@@ -1589,6 +1590,7 @@ public final class BridgePanel {
             ImGui.textWrapped(tr("road_only"));
             if (ImGui.button(tr("road_compare"))) {
                 lastComparison = null;
+                omittedClears = -1;
                 try {
                     lastComparison = runtime.compareRoad(selected);
                 } catch (RuntimeException stale) {
@@ -1596,7 +1598,24 @@ public final class BridgePanel {
                         : "road_compare_budget".equals(stale.getMessage()) ? "road_compare_budget" : "road_source";
                 }
             }
+            if (runtime.current(lastComparison) && lastComparison.survey() != null
+                    && lastComparison.comparison().candidates().orElseThrow().protectedClears() > 0
+                    && ImGui.button(tr("road_recheck"))) {
+                try {
+                    var check = runtime.recheckRoad(selected, lastComparison);
+                    lastComparison = check.review();
+                    omittedClears = check.result().omittedClears().size();
+                } catch (RuntimeException invalid) {
+                    lastComparison = null;
+                    omittedClears = -1;
+                    error = switch (String.valueOf(invalid.getMessage())) {
+                        case "permission", "busy", "road_ownership_invalid" -> invalid.getMessage();
+                        default -> "road_source";
+                    };
+                }
+            }
             if (runtime.current(lastComparison)) {
+                if (omittedClears >= 0) ImGui.textWrapped(tr("road_recheck_result") + " " + omittedClears);
                 var c = lastComparison.comparison();
                 var report = lastComparison.seams();
                 var ownership = lastComparison.ownership();

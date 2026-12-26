@@ -36,6 +36,23 @@ record BridgeRoadCandidates(Map<Position, Cell> road, Map<Position, BridgePlacem
     enum Occupancy { AIR, OCCUPIED, UNKNOWN }
     record Survey(int air, int occupied, int unknown, Position firstBlocked) {}
 
+    /** Read-only rehearsal. No excluded clear is ever handed to either writer. */
+    record Recheck(Survey observed, Set<Position> omittedClears) {
+        Recheck { omittedClears = Set.copyOf(omittedClears); }
+    }
+
+    Recheck recheck(java.util.function.Function<Position, Occupancy> read,
+                    java.util.function.BooleanSupplier current) {
+        if (!current.getAsBoolean()) throw new IllegalArgumentException("road_source");
+        var observed = survey(read);
+        if (!current.getAsBoolean()) throw new IllegalArgumentException("road_source");
+        // All or nothing. In particular, air at a bridge write is not a free clearance column.
+        if (observed.air() != protectedWrites.size() || !duplicates.isEmpty() || !heldOutside.isEmpty()
+                || !unresolved.isEmpty() || !Collections.disjoint(protectedWrites, bridge.keySet()))
+            return new Recheck(observed, Set.of());
+        return new Recheck(observed, protectedWrites);
+    }
+
     // A point-in-time diagnostic only. Neither air nor a failed read removes a protected write.
     Survey survey(java.util.function.Function<Position, Occupancy> read) {
         var targets = protectedWrites.stream().filter(p -> AIR.contains(road.get(p).target()))
