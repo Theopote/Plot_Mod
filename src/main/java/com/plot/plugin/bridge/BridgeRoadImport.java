@@ -73,6 +73,11 @@ final class BridgeRoadImport {
         java.util.Map<RoadSectionView.Position, Boundary> cells() { return cells; }
         java.util.Set<RoadSectionView.Position> otherOverlaps() { return otherOverlaps; }
         int count(Boundary kind) { return counts[kind.ordinal()]; }
+        @Override public boolean equals(Object obj) {
+            return obj instanceof Partition other && coverage.equals(other.coverage)
+                && cells.equals(other.cells) && otherOverlaps.equals(other.otherOverlaps);
+        }
+        @Override public int hashCode() { return java.util.Objects.hash(coverage, cells, otherOverlaps); }
     }
 
     // Project cell centers onto the original road, even after bridge edits. At a bend

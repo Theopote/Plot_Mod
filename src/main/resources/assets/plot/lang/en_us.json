@@ -439,7 +439,7 @@
   "plugin.bridge.road_compare": "Compare road plan (read only)",
   "plugin.bridge.road_recheck": "Recheck clearance and both write sets (read only)",
   "plugin.bridge.road_audit": "Rehearsal · road writes / bridge writes / shared pavement",
-  "plugin.bridge.road_audit_blocked": "Protected space or seam conflicts prevent write verification.",
+  "plugin.bridge.road_audit_blocked": "Write verification blocked. Check ownership, protected space and seams.",
   "plugin.bridge.road_recheck_result": "Clears omitted in rehearsal only (no build authorization)",
   "plugin.bridge.road_last": "Last comparison · overlapping writes / differing targets / unmatched deck cells",
   "plugin.bridge.road_gap": "First deck cell without matching road surface (XYZ)",

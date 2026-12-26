@@ -176,7 +176,12 @@ final class BridgeOwnershipTest {
         assertEquals(0, store.review(adjacent).competing());
         assertThrows(IOException.class, () -> store.commit(empty, adjacent, TAKE, () -> road, () -> {}));
         assertThrows(IllegalArgumentException.class, () -> store.commit(claimed, other, TAKE, () -> road, () -> {}));
+        var beforeAdjacent = store.bindReview(first);
         var both = store.commit(claimed, adjacent, TAKE, () -> road, () -> {});
+        var afterAdjacent = store.bindReview(first);
+        assertEquals(beforeAdjacent.summary(), afterAdjacent.summary());
+        assertNotEquals(beforeAdjacent, afterAdjacent);
+        assertEquals(afterAdjacent, open().ownership(road).bindReview(first));
         assertThrows(IllegalArgumentException.class, () -> store.commit(both, other, RELEASE, () -> road, () -> {}));
         var released = store.commit(both, first, RELEASE, () -> road, () -> {});
         assertEquals(1, released.active().size());

@@ -76,6 +76,15 @@ final class BridgeRoadGenerationTest {
             try {
                 var report = BridgeRoadImport.compare(design, plan);
                 var seams = BridgeRoadSeams.inspect(BridgeProject.empty().add(design), design, plan);
+                var project = BridgeProject.empty().add(design);
+                var journal = new BridgeOwnership.Journal(1, BridgeOwnership.Scope.of(view), List.of());
+                var binding = new BridgeOwnership.BoundReview(journal, new BridgeOwnership.Review(0, 0, 0, false));
+                var review = new BridgeRuntime.RoadReview(plan.job(), project, view, report, seams, binding, null, plan);
+                var repeated = BridgeRoadImport.compare(design, plan);
+                assertTrue(review.sameInputs(new BridgeRuntime.RoadReview(plan.job(), project, view, repeated,
+                    seams, binding, new BridgeRoadCandidates.Survey(0, 0, 0, null), plan)));
+                assertFalse(review.sameInputs(new BridgeRuntime.RoadReview(plan.job(), project, view, repeated,
+                    seams, binding, null, BeamSectionTest.plan(design))));
                 var missing = new java.util.HashSet<RoadSectionView.Position>();
                 int deckCount = 0;
                 for (var w : plan.writes()) {

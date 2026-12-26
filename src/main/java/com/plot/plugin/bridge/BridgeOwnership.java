@@ -119,6 +119,12 @@ final class BridgeOwnership {
     }
 
     Review review(Design d) throws IOException {
+        return bindReview(d).summary();
+    }
+
+    record BoundReview(Journal journal, Review summary) {}
+
+    BoundReview bindReview(Design d) throws IOException {
         checkDesign(d);
         var key = Claim.of(d);
         var journal = read();
@@ -134,7 +140,7 @@ final class BridgeOwnership {
         }
         for (var e : journal.events())
             if (e.action() == Action.RELEASE && key.overlaps(e.claim())) released++;
-        return new Review(active, competing, released, stale);
+        return new BoundReview(journal, new Review(active, competing, released, stale));
     }
 
     private void checkDesign(Design d) throws IOException {

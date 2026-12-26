@@ -58,7 +58,13 @@ final class BridgeRuntime {
 
     record RoadReview(java.util.UUID token, BridgeProject project, com.plot.api.world.RoadSectionView snapshot,
                       BridgeRoadImport.Comparison comparison, BridgeRoadSeams.Report seams,
-                      BridgeOwnership.Review ownership, BridgeRoadCandidates.Survey survey) {
+                      BridgeOwnership.BoundReview binding, BridgeRoadCandidates.Survey survey,
+                      BridgePlacementPlan plan) {
+        BridgeOwnership.Review ownership() { return binding.summary(); }
+        boolean sameInputs(RoadReview next) {
+            return next != null && matches(next.token, next.project, next.snapshot) && plan == next.plan
+                && binding.equals(next.binding) && comparison.equals(next.comparison) && seams.equals(next.seams);
+        }
         boolean matches(java.util.UUID job, BridgeProject current, com.plot.api.world.RoadSectionView live) {
             // A recapture can have identical geometry and different placement records.
             return token.equals(job) && project == current && live != null && snapshot == live;
@@ -67,7 +73,8 @@ final class BridgeRuntime {
 
     boolean current(RoadReview review) {
         return review != null && preview != null && preview.current() != null
-            && site.sameWorld(preview.current().key()) && review.matches(preview.token(), session.project(), selectedRoad());
+            && preview.current() == review.plan() && site.sameWorld(review.plan().key())
+            && review.matches(preview.token(), session.project(), selectedRoad());
     }
 
     record RoadRecheck(RoadReview review, BridgeRoadCandidates.Recheck result, BridgeRoadAudit audit) {}
@@ -76,24 +83,26 @@ final class BridgeRuntime {
         if (!current(previous)) throw new IllegalArgumentException("road_source");
         site.ready();
         var fresh = compareRoad(d, false);
-        if (!current(previous) || !previous.comparison().candidates().equals(fresh.comparison().candidates())
-                || !previous.comparison().coverage().equals(fresh.comparison().coverage())
-                || !previous.ownership().equals(fresh.ownership()) || !previous.seams().equals(fresh.seams()))
+        if (!current(previous) || !previous.sameInputs(fresh))
             throw new IllegalArgumentException("road_source");
         var candidates = fresh.comparison().candidates().orElseThrow(() -> new IllegalArgumentException("road_source"));
         var result = candidates.recheck(site::clearanceOccupancy, () -> current(fresh));
         BridgeRoadAudit audit = null;
-        if (result.omittedClears().size() == candidates.protectedWrites().size()
+        if (!fresh.ownership().stale() && fresh.ownership().competing() == 0 && fresh.ownership().released() == 0
+                && result.omittedClears().size() == candidates.protectedWrites().size()
                 && candidates.duplicates().isEmpty() && candidates.unresolved().isEmpty()
                 && candidates.heldOutside().isEmpty() && fresh.seams().missing() == 0
                 && fresh.seams().steps() == 0 && fresh.seams().competingDesigns() == 0) {
             var full = d.source().planCells().orElseThrow(() -> new IllegalArgumentException("road_source"));
             if (!current(fresh)) throw new IllegalArgumentException("road_source");
-            audit = BridgeRoadAudit.verify(preview.current(), full, fresh.comparison().partition().orElseThrow(),
+            audit = BridgeRoadAudit.verify(fresh.plan(), full, fresh.comparison().partition().orElseThrow(),
                 candidates, result);
         }
+        // Ownership may change without replacing the project, road snapshot or preview.
+        site.ready();
+        if (!fresh.sameInputs(compareRoad(d, false))) throw new IllegalArgumentException("road_source");
         return new RoadRecheck(new RoadReview(fresh.token(), fresh.project(), fresh.snapshot(),
-            fresh.comparison(), fresh.seams(), fresh.ownership(), result.observed()), result, audit);
+            fresh.comparison(), fresh.seams(), fresh.binding(), result.observed(), fresh.plan()), result, audit);
     }
 
     RoadReview compareRoad(Design d) {
@@ -108,9 +117,9 @@ final class BridgeRuntime {
         var key = site.key(session, d);
         var bound = terrain() == null ? key : terrain().bind(key);
         var plan = preview.require(bound);
-        BridgeOwnership.Review ownership;
+        BridgeOwnership.BoundReview ownership;
         try {
-            ownership = session.ownership(snapshot).review(d);
+            ownership = session.ownership(snapshot).bindReview(d);
         } catch (java.io.IOException invalid) {
             throw new IllegalArgumentException("road_ownership_invalid", invalid);
         }
@@ -118,7 +127,7 @@ final class BridgeRuntime {
         if (!site.sameWorld(key)) throw new IllegalArgumentException("road_source");
         var survey = surveyWorld ? comparison.candidates().map(pair -> pair.survey(site::clearanceOccupancy)).orElse(null) : null;
         var review = new RoadReview(plan.job(), project, snapshot, comparison,
-            BridgeRoadSeams.inspect(project, d, plan), ownership, survey);
+            BridgeRoadSeams.inspect(project, d, plan), ownership, survey, plan);
         if (!current(review)) throw new IllegalArgumentException("road_source");
         return review;
     }
