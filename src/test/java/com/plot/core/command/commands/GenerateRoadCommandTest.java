@@ -301,6 +301,33 @@ class GenerateRoadCommandTest {
     }
 
     @Test
+    void cancellationDuringSecondBaselineOnlyUndoesTheFirstWrite() {
+        var writer = new InMemoryBlockWriter();
+        var a = new BlockPos(0, 64, 0);
+        var b = new BlockPos(1, 64, 0);
+        writer.seed(a, "minecraft:dirt");
+        writer.seed(b, "minecraft:grass_block");
+        scheduler.setBlockWriterForTest(writer::setBlockAt);
+        var command = new GenerateRoadCommand(List.of(
+            new BlockRecord(a, "minecraft:air", "minecraft:stone"),
+            new BlockRecord(b, "minecraft:air", "minecraft:stone")), writer, p -> {
+                if (p.equals(b)) scheduler.cancelAll();
+                return writer.get(p);
+            }, true, scheduler);
+        command.execute();
+        drainScheduler();
+        assertTrue(command.getLastExecutionResult().cancelled());
+        assertEquals(1, command.getAppliedRecordCount());
+        assertEquals("minecraft:stone", writer.get(a));
+        assertEquals("minecraft:grass_block", writer.get(b));
+        writer.seed(b, "minecraft:gold_block");
+        command.undo();
+        drainScheduler();
+        assertEquals("minecraft:dirt", writer.get(a));
+        assertEquals("minecraft:gold_block", writer.get(b));
+    }
+
+    @Test
     void asyncPartialUndoMapsReverseWriteIndicesToRemainingRecords() {
         InMemoryBlockWriter writer = new InMemoryBlockWriter();
         BlockPos a = new BlockPos(0, 64, 0);

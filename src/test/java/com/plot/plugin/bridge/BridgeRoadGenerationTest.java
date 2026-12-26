@@ -206,6 +206,7 @@ final class BridgeRoadGenerationTest {
                     var audit = BridgeRoadAudit.verify(plan, verified, split, resolved, clear);
                     assertEquals(resolved.road().size() - 112, audit.roadWrites());
                     assertEquals(resolved.bridge().size(), audit.bridgeWrites());
+                    BridgeRoadBatchChecks.interrupt(plan, verified, split, resolved, clear);
                     var incomplete = new java.util.HashMap<>(verified);
                     incomplete.remove(sorted.getFirst());
                     assertThrows(IllegalArgumentException.class, () ->

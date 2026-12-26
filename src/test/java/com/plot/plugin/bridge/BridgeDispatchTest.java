@@ -14,9 +14,11 @@ final class BridgeDispatchTest {
         BridgeProject.PRESETS.get(BridgeProject.SLAB), 0, 0, 24, 0));
     private boolean valid = true;
     private Runnable onRead;
+    private int readsUntilBlocked = -1;
     private final BridgeBuild job = new BridgeBuild(queue, new BridgeBuild.Access() {
         public boolean valid(BridgePlacementPlan.Key key, boolean building) { return valid; }
         public String before(BlockPos pos) {
+            if (--readsUntilBlocked == 0) return null;
             if (onRead != null) {
                 var action = onRead;
                 onRead = null;
@@ -36,6 +38,24 @@ final class BridgeDispatchTest {
         assertFalse(job.running() || queue.isBusy());
     }
 
+    @Test void protectedCellLateInSecondBatchStopsWholeBatchAndPreservesUndo() {
+        job.start(plan, plan.job(), history::add);
+        queue.tickForTest();
+        assertEquals(40, world.size());
+        var first = Map.copyOf(world);
+        readsUntilBlocked = 35;
+        drain();
+        assertTrue(job.result().cancelled());
+        assertEquals(first, world);
+        assertEquals(1, history.size());
+        history.getFirst().undo();
+        drain();
+        assertTrue(world.values().stream().allMatch("minecraft:air"::equals));
+        history.getFirst().redo();
+        drain();
+        assertEquals(first, world);
+    }
+
     @Test void cancellationInsideBaselinePreventsEvenTheFirstSend() {
         job.start(plan, plan.job(), history::add);
         onRead = job::cancel;
@@ -43,6 +63,28 @@ final class BridgeDispatchTest {
         assertTrue(world.isEmpty());
         assertTrue(history.isEmpty());
         assertTrue(job.result().cancelled());
+    }
+
+    @Test void changedAfterBatchCheckIsNotOverwrittenOrIncludedInUndo() {
+        var order = BridgeBuild.executionWaves(plan).getFirst();
+        var writes = BridgeBuild.writes(plan);
+        var first = writes.get(order.getFirst()).pos();
+        var second = writes.get(order.get(1)).pos();
+        queue.setBlockWriterForTest((pos, state) -> {
+            world.put(pos.toImmutable(), state);
+            if (pos.equals(first) && !state.equals("minecraft:air")) world.put(second, "minecraft:gold_block");
+            return true;
+        });
+        job.start(plan, plan.job(), history::add);
+        drain();
+        assertTrue(job.result().cancelled());
+        assertEquals(1, history.size());
+        assertEquals(2, world.size());
+        assertEquals("minecraft:gold_block", world.get(second));
+        history.getFirst().undo();
+        drain();
+        assertEquals("minecraft:air", world.get(first));
+        assertEquals("minecraft:gold_block", world.get(second));
     }
 
     @Test void replayLosingWorldDuringDispatchDoesNotAdvanceAndCanRetry() {

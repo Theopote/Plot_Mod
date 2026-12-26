@@ -344,6 +344,22 @@ final class BridgeBuild implements CommandService.AsyncReplay {
         try {
             long ticket = ++submission;
             scheduler.enqueueChecked(request, new WriteGuard() {
+                private final Map<BlockPos, String> batch = new HashMap<>();
+                private boolean checkedBatch;
+
+                public boolean beforeBatch(List<BlockWrite> upcoming) {
+                    checkedBatch = true;
+                    batch.clear();
+                    if (cancelled()) return false;
+                    for (var write : upcoming) {
+                        if (!allowed.contains(write)) return false;
+                        String state = access.before(write.pos());
+                        if (stop || !current() || state == null || (!building && !state.equals(match.get(write.pos())))
+                                || batch.put(write.pos(), state) != null) return false;
+                    }
+                    return !cancelled();
+                }
+
                 public boolean cancelled() {
                     if (ticket != submission) return true;
                     if (!stop && (!current() || !access.valid(key, building))) stop = true;
@@ -366,6 +382,10 @@ final class BridgeBuild implements CommandService.AsyncReplay {
                         return null;
                     }
                     String value = access.before(write.pos());
+                    if (checkedBatch && (value == null || !value.equals(batch.remove(write.pos())))) {
+                        stop = true;
+                        return null;
+                    }
                     if (!"undo_action".equals(operation) && railSupports.containsKey(write.pos())) {
                         if (!"minecraft:air".equals(value)
                             || !railSupports.get(write.pos()).equals(access.before(write.pos().down()))) {

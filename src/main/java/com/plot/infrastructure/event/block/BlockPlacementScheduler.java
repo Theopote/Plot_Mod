@@ -29,6 +29,7 @@ public final class BlockPlacementScheduler implements IBlockPlacementService {
 
     private final Deque<PlacementJob> jobQueue = new ArrayDeque<>();
     private PlacementJob activeJob;
+    private boolean ticking;
     private boolean tickRegistered;
     private BlockWriter blockWriter = (pos, blockId) -> BlockProjectionHandler.getInstance().setBlockAt(pos, blockId);
 
@@ -96,19 +97,23 @@ public final class BlockPlacementScheduler implements IBlockPlacementService {
             return false;
         }
 
+        // Only cancel jobs present at entry. Completion callbacks may enqueue new work.
+        var queued = new ArrayList<>(jobQueue);
+        jobQueue.clear();
         int cancelledJobs = 0;
         if (activeJob != null) {
-            if (activeJob.guard != null && !activeJob.awaiting.isEmpty()) {
+            if (ticking || !activeJob.awaiting.isEmpty()) {
                 activeJob.stopped = true; // Keep ticking for readback, never send another batch.
             } else {
-                completeJob(activeJob, true);
+                var cancelled = activeJob;
                 activeJob = null;
+                completeJob(cancelled, true);
             }
             cancelledJobs++;
         }
 
-        while (!jobQueue.isEmpty()) {
-            completeJob(jobQueue.pollFirst(), true);
+        for (var pending : queued) {
+            completeJob(pending, true);
             cancelledJobs++;
         }
 
@@ -136,6 +141,16 @@ public final class BlockPlacementScheduler implements IBlockPlacementService {
     }
 
     private void tick() {
+        if (ticking) return;
+        ticking = true;
+        try {
+            dispatchTick();
+        } finally {
+            ticking = false;
+        }
+    }
+
+    private void dispatchTick() {
         if (activeJob == null) {
             activeJob = jobQueue.pollFirst();
             if (activeJob == null) {
@@ -145,7 +160,7 @@ public final class BlockPlacementScheduler implements IBlockPlacementService {
 
         if (activeJob.guard != null && !readyForNextBatch(activeJob)) return;
         int budget = BLOCKS_PER_TICK;
-        while (budget > 0 && activeJob.hasNext()) {
+        while (budget > 0 && !activeJob.stopped && activeJob.hasNext()) {
             int writeIndex = activeJob.index;
             BlockWrite write = activeJob.next();
             if (activeJob.guard != null) {
@@ -155,6 +170,7 @@ public final class BlockPlacementScheduler implements IBlockPlacementService {
                 continue;
             }
             activeJob.captureBaselineBeforeWrite(writeIndex, write.pos());
+            if (activeJob.stopped) break;
             if (blockWriter.setBlockAt(write.pos(), write.blockId())) {
                 activeJob.success++;
                 activeJob.successfulWriteIndices.add(writeIndex);
@@ -164,17 +180,17 @@ public final class BlockPlacementScheduler implements IBlockPlacementService {
             budget--;
         }
 
-        if (!activeJob.hasNext() && activeJob.awaiting.isEmpty()) {
+        if ((activeJob.stopped || !activeJob.hasNext()) && activeJob.awaiting.isEmpty()) {
             PlacementJob completed = activeJob;
-            if (completed.guard != null) activeJob = null; // Allow a settled jump to enqueue its next step.
-            completeJob(completed, false);
-            if (completed.guard == null) activeJob = null;
+            activeJob = null;
+            completeJob(completed, completed.stopped);
         }
     }
 
     private void submitChecked(PlacementJob job, int index, BlockWrite write) {
         try {
             String before = job.guard.baseline(write);
+            if (job.stopped) return;
             if (before != null && before.equals(write.blockId())) {
                 job.unchanged++;
                 return;
@@ -201,7 +217,7 @@ public final class BlockPlacementScheduler implements IBlockPlacementService {
     // Wait for the client to observe the last batch before issuing any more commands.
     private boolean readyForNextBatch(PlacementJob job) {
         try {
-            job.stopped |= job.guard.cancelled();
+            if (job.guard.cancelled()) job.stopped = true;
         } catch (RuntimeException unavailable) {
             job.stopped = true;
         }
@@ -226,6 +242,15 @@ public final class BlockPlacementScheduler implements IBlockPlacementService {
             job.stopped = true;
         }
         job.waitTicks = 0;
+        if (!job.stopped && job.hasNext()) {
+            int end = job.index + Math.min(BLOCKS_PER_TICK, job.writes.size() - job.index);
+            try {
+                if (!job.guard.beforeBatch(job.writes.subList(job.index, end)) || job.guard.cancelled())
+                    job.stopped = true;
+            } catch (RuntimeException unavailable) {
+                job.stopped = true;
+            }
+        }
         if (!job.stopped) return true;
         activeJob = null;
         completeJob(job, true);

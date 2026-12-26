@@ -1,5 +1,9 @@
 package com.plot.infrastructure.event.block;
 
+import com.plot.api.world.IBlockPlacementService.BlockWrite;
+import com.plot.api.world.IBlockPlacementService.ExecutionResult;
+import com.plot.api.world.IBlockPlacementService.WriteGuard;
+
 import net.minecraft.util.math.BlockPos;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -16,6 +20,66 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class BlockPlacementSchedulerTest {
 
     private BlockPlacementScheduler scheduler;
+
+    private static final List<BlockWrite> PAIR = List.of(new BlockWrite(new BlockPos(0, 64, 0), "minecraft:stone"),
+        new BlockWrite(new BlockPos(1, 64, 0), "minecraft:stone"));
+
+    @Test void roadCancellationDuringBaselineStopsBeforeDispatchAndKeepsReplacement() {
+        var sent = new ArrayList<BlockPos>();
+        var results = new ArrayList<ExecutionResult>();
+        scheduler.setBlockWriterForTest((p, id) -> sent.add(p));
+        scheduler.enqueue(PAIR, p -> {
+            scheduler.cancelAll();
+            return "minecraft:air";
+        }, result -> {
+            results.add(result);
+            scheduler.enqueue(List.of(PAIR.getLast()), results::add);
+        });
+        scheduler.tickForTest();
+        assertTrue(sent.isEmpty());
+        assertEquals(1, results.size());
+        assertTrue(results.getFirst().cancelled());
+        scheduler.tickForTest();
+        assertEquals(List.of(PAIR.getLast().pos()), sent);
+        assertEquals(2, results.size());
+        assertFalse(scheduler.isBusy());
+    }
+
+    @Test void checkedCancellationPreservesAlreadySentReadback() {
+        var sent = new ArrayList<BlockPos>();
+        var results = new ArrayList<ExecutionResult>();
+        scheduler.setBlockWriterForTest((p, id) -> sent.add(p));
+        scheduler.enqueueChecked(PAIR, new WriteGuard() {
+            public boolean cancelled() { return false; }
+            public String baseline(BlockWrite w) {
+                if (w.equals(PAIR.getLast())) scheduler.cancelAll();
+                return "minecraft:air";
+            }
+            public boolean observed(BlockWrite w) { return sent.contains(w.pos()); }
+        }, results::add);
+        scheduler.tickForTest();
+        assertEquals(List.of(PAIR.getFirst().pos()), sent);
+        assertTrue(results.isEmpty());
+        scheduler.tickForTest();
+        assertEquals(1, results.size());
+        assertTrue(results.getFirst().cancelled());
+        assertEquals(List.of(0), results.getFirst().successfulWriteIndices());
+        assertFalse(scheduler.isBusy());
+    }
+
+    @Test void cancellationInsideRoadWriterAccountsForInFlightWriteOnce() {
+        var results = new ArrayList<ExecutionResult>();
+        scheduler.setBlockWriterForTest((p, id) -> {
+            scheduler.cancelAll();
+            return true;
+        });
+        scheduler.enqueue(PAIR, results::add);
+        scheduler.tickForTest();
+        assertEquals(1, results.size());
+        assertTrue(results.getFirst().cancelled());
+        assertEquals(List.of(0), results.getFirst().successfulWriteIndices());
+        assertFalse(scheduler.isBusy());
+    }
 
     @BeforeEach
     void setUp() {

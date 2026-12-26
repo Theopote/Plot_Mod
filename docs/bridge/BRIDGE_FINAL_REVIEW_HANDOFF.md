@@ -4,8 +4,8 @@
 
 ## 审查范围
 
-- 开发基线 630b08ff0c71ec53e0b9b9b5d7818dafb8690e54。复测 HEAD 为 97e5bc254cd72671eac7845cdac083705dae8cf2，另有未提交的代码、资源、测试和文档。没有最终发布 SHA。远程只看 HEAD 会漏掉后续改动。
-- 从开发基线到本轮工作树，限定桥梁生产、测试、GameTest 三个 Java 包的已跟踪 diff 为 76 个文件，9204 行新增，402 行删除。新增未跟踪的 BridgeRoadWindow.java 和 BridgeDispatchTest.java、宿主接口、道路插件、语言文件及文档另计。其他开发者的并行提交不应归入桥梁变更。
+- 开发基线 630b08ff0c71ec53e0b9b9b5d7818dafb8690e54。复测 HEAD 为 b94ab5908eb5706b05ede33d3bec43b21ffc3594，另有未提交的代码、资源、测试和文档。没有最终发布 SHA。远程只看 HEAD 会漏掉后续改动。
+- 从开发基线到本轮工作树，限定桥梁生产、测试、GameTest 三个 Java 包的已跟踪 diff 为 78 个文件，9367 行新增，402 行删除。未跟踪的 BridgeRoadBatch.java 和 BridgeRoadBatchChecks.java 另计。共用调度器、宿主接口、道路插件、语言文件及文档另计。其他开发者的并行提交不应归入桥梁变更。
 - 新增道路读取端 [RoadSectionView](../../src/main/java/com/plot/api/world/RoadSectionView.java) 和 [RoadSectionSnapshot](../../src/main/java/com/plot/plugin/road/RoadSectionSnapshot.java)。测试入口为 [BridgeRoadImportTest](../../src/test/java/com/plot/plugin/bridge/BridgeRoadImportTest.java)、[BridgePerformanceTest](../../src/test/java/com/plot/plugin/bridge/BridgePerformanceTest.java) 与 [BridgeUnderwaterGameTest](../../src/gametest/java/com/plot/plugin/bridge/BridgeUnderwaterGameTest.java)。
 
 ## 重点复核
@@ -55,6 +55,30 @@ RoadSectionView.Reader.surfaces 与 RoadSectionSnapshot.surfaces 提供只读坐
 ### bf204f39c 上的归属日志
 
 复核 BridgeOwnership 的作用域、半开区间冲突、同边不同版本、损坏文件、文件锁和提交前复查。BridgeOwnershipTest 在临时目录触发提交与故障。生产仅在比较时读取，界面状态为上次比较快照，不能用作提交凭证。未解决的问题包括既有项目文件与归属日志之间的并发窗口、旧版本重关联、丢失全部记录和宿主撤销重做。提交后尚无世界写入权限。
+
+### R9-02 D906 联合批次宿主异步历史（2026-12-26，b94ab5908 加工作树）
+
+BridgeRoadBatch.History 实现 CommandService.AsyncReplay。初次发送预留宿主施工窗口，按已确认索引和实际原值组成一条历史。撤销逆序、重做正序，部分回放后仅重试剩余位置。历史代次改变后停止发送。启动异常且未发送时释放预留并允许重试，重复完成回调不再结算。
+
+双向坡道以真实宿主、调度器和内存方块验证 41 格混合任务。撤销 40 格后保护区受阻，指针不动且仅余一格。第一次重试模拟队列拒绝，第二次恢复完成，随后正序重做全部 41 格。另验首次启动异常、重复回调、回放排队后清空历史。仅测试路径注入发送器，未接生产世界、双侧文件事务或重启恢复。
+
+### R9-02 D906 联合批次中断与回放（2026-12-26，b94ab5908 加工作树）
+
+BridgeRoadBatch 在双方写入核对后限定目标坐标和状态，保护区清空目标不进入允许集合。每批通过 WriteGuard.beforeBatch 重读保护区空气状态，保留底层写入守卫和上下文检查。按调度器成功索引、原值及实际回读确认登记可撤销位置。未确认写入使本次联合记录冻结，不允许自动重发或回放。
+
+双向坡道使用真实调度器、模拟世界、20 个道路目标和 21 个桥梁目标。第一批确认 40 格后保护区出现方块，末格停止。保护区恢复后只撤销、重做已确认的 40 格。另验越权清空、外部替换、上下文失效和回读超时。仅测试入口使用联合守卫，未接生产命令、宿主联合历史或跨会话恢复。导入设计仍禁止施工。
+
+### R9-02 D906 逐批原方块校验（2026-12-26，b94ab5908 加工作树）
+
+共用调度器在上一批回读完成后、下一批首次发送前调用 WriteGuard.beforeBatch。桥梁施工、撤销和重做按批读取原状态，拒绝不可读位置、非计划写入、重复坐标和历史预期不符。每格实际发送前再核对本批读数，变化即停止。每批最多 40 格，未更改普通道路的非检查队列。
+
+BridgeDispatchTest 验证第二批第 35 格不可读时仅第一批 40 格可撤销重做。另在首格发送时将第二格改为金块，确认后续写入停止且撤销保留金块。测试使用真实调度器及内存方块。未接入道路接管的联合写入器，清空保护区的双侧约束仍待验。
+
+### R9-02 D906 共用调度器取消与部分撤销（2026-12-26，b94ab5908 加工作树）
+
+BlockPlacementScheduler 在调度回调内收到取消时先标记停止，读取原方块后再次判断。发送中的写入先计入结果，已发送且等待回读的写入继续确认，后续写入停止。取消只覆盖调用时已有的任务，完成回调新建的任务保留。调度期间拒绝重入 tick。
+
+GenerateRoadCommand 实测第二格读取时取消，仅第一格进入成功记录，撤销恢复第一格的实际原值，第二格后放的金块保持不变。带回读任务验证只确认首格，另测发送中取消和替代任务。使用内存方块写入器，未开放生产接管或更改常规道路计划。双侧保护区逐批校验仍待验。
 
 ### R9-02 D906 桥梁异步分批保护（2026-12-26，97e5bc254 加工作树）
 
