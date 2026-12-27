@@ -73,4 +73,20 @@ public final class RoadStationFacilities {
         }
         return new RoadStationFacilities(copied);
     }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) {
+            return true;
+        }
+        if (!(o instanceof RoadStationFacilities other)) {
+            return false;
+        }
+        return java.util.Objects.equals(sortedRuns(), other.sortedRuns());
+    }
+
+    @Override
+    public int hashCode() {
+        return java.util.Objects.hash(sortedRuns());
+    }
 }

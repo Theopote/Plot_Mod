@@ -199,7 +199,7 @@ abstract class AbstractRoadFloatingEditor implements RoadFloatingEditor {
                         this::undoEditorStep,
                         this::redoEditorStep,
                         this::restoreSession,
-                        () -> discard(ctx),
+                        () -> handleWindowCloseRequest(ctx),
                         () -> confirm(ctx));
                 }
                 RoadFloatingEditorShell.applyPendingContentWidthGrow();

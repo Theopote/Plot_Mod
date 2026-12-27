@@ -18,6 +18,8 @@ import com.plot.utils.PlotI18n;
 import imgui.ImDrawList;
 import imgui.ImGui;
 import imgui.flag.ImGuiCol;
+import imgui.flag.ImGuiFocusedFlags;
+import imgui.flag.ImGuiKey;
 import imgui.flag.ImGuiMouseButton;
 import imgui.flag.ImGuiSelectableFlags;
 import imgui.flag.ImGuiWindowFlags;
@@ -49,6 +51,12 @@ public final class StationFacilityEditor {
     private int selectedIndex = -1;
     /** 沿路浏览位置（画布/canonical 域）；拖滑条默认 scrub，Shift 时平移选中区间。 */
     private float playheadStation;
+    /** Shift+拖平移区间时，本次拖动是否已压入撤销检查点。 */
+    private boolean intervalDragCheckpointPushed;
+    /** 详情滑块（start/end/height）是否已压入撤销检查点（避免单击不拖空压栈）。 */
+    private boolean startSliderCheckpointPushed;
+    private boolean endSliderCheckpointPushed;
+    private boolean heightSliderCheckpointPushed;
     /** 仅在草稿实际变更时触发 applyDraftsIfChanged，避免静止帧深度比较。 */
     private boolean draftsDirty;
 
@@ -57,6 +65,7 @@ public final class StationFacilityEditor {
     private ICoordinateService lengthCoordinates;
     private float canvasLength;
     private float worldLength;
+    private float cachedWorldPerCanvas = 1f;
 
     public void reset() {
         syncedRoad = null;
@@ -64,7 +73,27 @@ public final class StationFacilityEditor {
         drafts.clear();
         selectedIndex = -1;
         playheadStation = 0f;
+        intervalDragCheckpointPushed = false;
+        startSliderCheckpointPushed = false;
+        endSliderCheckpointPushed = false;
+        heightSliderCheckpointPushed = false;
         draftsDirty = false;
+    }
+
+    /** 撤销/重做后重新同步，尽量保留当前选中索引与游标位置。 */
+    public void resyncPreservingSelection() {
+        int prevSelected = selectedIndex;
+        float prevPlayhead = playheadStation;
+        syncedRoad = null;
+        syncedFacilities = null;
+        drafts.clear();
+        draftsDirty = false;
+        intervalDragCheckpointPushed = false;
+        startSliderCheckpointPushed = false;
+        endSliderCheckpointPushed = false;
+        heightSliderCheckpointPushed = false;
+        selectedIndex = prevSelected;
+        playheadStation = prevPlayhead;
     }
 
     void markDraftsDirty() {
@@ -98,12 +127,15 @@ public final class StationFacilityEditor {
         canvasLength = (float) RoadStationing.canonicalLength(network, road);
         worldLength = (float) RoadLengthDisplay.canvasToBlocks(
             canvasLength, network, road, lengthCoordinates);
+        cachedWorldPerCanvas = (canvasLength > 1e-6f && worldLength > 1e-6f)
+            ? (worldLength / canvasLength)
+            : 1f;
         validationLength = canvasLength;
         syncDrafts(road);
         clampSelection();
 
         // 通长滑动条置顶；平面示意与设施列表同宽落在左列。
-        renderOverviewScrub(canvasLength, chainageDisplay, onHistory);
+        renderOverviewScrub(road, canvasLength, chainageDisplay, onHistory);
         ImGui.spacing();
 
         float totalWidth = ImGui.getContentRegionAvailX();
@@ -136,20 +168,45 @@ public final class StationFacilityEditor {
             ImGui.endChild();
         }
 
+        if (ImGui.isWindowFocused(ImGuiFocusedFlags.RootAndChildWindows)
+                && !ImGui.getIO().getWantTextInput()
+                && selectedIndex >= 0 && selectedIndex < drafts.size()
+                && ImGui.isKeyPressed(ImGuiKey.Delete)) {
+            deleteSelectedRun(road, onHistory);
+        }
+
         if (draftsDirty) {
             applyDraftsIfChanged(road);
         }
     }
 
+    private float fastCanvasToWorld(float canvasStation) {
+        return canvasStation * cachedWorldPerCanvas;
+    }
+
+    private float fastWorldToCanvas(float worldStation) {
+        return cachedWorldPerCanvas > 1e-6f ? (worldStation / cachedWorldPerCanvas) : worldStation;
+    }
+
     private void renderPlanSchematic(RoadNetwork network, Road road, float roadLength) {
         float canvasMax = Math.max(0.001f, roadLength);
         playheadStation = Math.clamp(playheadStation, 0f, canvasMax);
+        // 先画非选中区间，最后画选中区间避免被遮挡。
         List<RoadStationPlanSchematicRenderer.StationInterval> intervals = new ArrayList<>(drafts.size());
         for (int i = 0; i < drafts.size(); i++) {
+            if (i == selectedIndex) {
+                continue;
+            }
             FacilityRunDraft draft = drafts.get(i);
             float end = draft.openEnded ? canvasMax : draft.endStation;
             intervals.add(new RoadStationPlanSchematicRenderer.StationInterval(
-                draft.startStation, end, i == selectedIndex));
+                draft.startStation, end, false));
+        }
+        if (selectedIndex >= 0 && selectedIndex < drafts.size()) {
+            FacilityRunDraft draft = drafts.get(selectedIndex);
+            float end = draft.openEnded ? canvasMax : draft.endStation;
+            intervals.add(new RoadStationPlanSchematicRenderer.StationInterval(
+                draft.startStation, end, true));
         }
         // 左列窄宽：示意高度随列宽收敛，给下方设施列表留空间。
         float planHeight = Math.clamp(ImGui.getContentRegionAvailX() * 0.9f, 96f, 132f);
@@ -172,32 +229,36 @@ public final class StationFacilityEditor {
     }
 
     private void renderOverviewScrub(
+            Road road,
             float roadLength,
             ChainageDisplayContext chainageDisplay,
             Runnable onHistory) {
         float canvasMax = Math.max(0.001f, roadLength);
         playheadStation = Math.clamp(playheadStation, 0f, canvasMax);
         float worldMax = Math.max(0.001f, worldLength > 0f ? worldLength : canvasMax);
-        float worldPlayhead = (float) RoadLengthDisplay.canvasToBlocks(
-            playheadStation, lengthNetwork, lengthRoad, lengthCoordinates);
-        worldPlayhead = Math.clamp(worldPlayhead, 0f, worldMax);
+        float worldPlayhead = Math.clamp(fastCanvasToWorld(playheadStation), 0f, worldMax);
+        float avail = ImGui.getContentRegionAvailX();
+        float spacing = ImGui.getStyle().getItemSpacingX();
+        float templateW = Math.clamp(avail * 0.24f, 108f, 156f);
+        float sliderW = Math.max(80f, avail - spacing - templateW);
         float[] station = {worldPlayhead};
-        ImGui.setNextItemWidth(ImGui.getContentRegionAvailX());
+        ImGui.setNextItemWidth(sliderW);
         boolean sliderChanged = ImGui.sliderFloat(
             "##facility_playhead", station, 0, worldMax, RoadUiFormat.SLIDER_METERS);
         boolean sliderActive = ImGui.isItemActive();
-        boolean sliderActivated = ImGui.isItemActivated();
+        boolean sliderHovered = ImGui.isItemHovered();
         if (sliderChanged) {
-            playheadStation = (float) RoadLengthDisplay.blocksToCanvas(
-                station[0], lengthNetwork, lengthRoad, lengthCoordinates);
-            playheadStation = Math.clamp(playheadStation, 0f, canvasMax);
+            playheadStation = Math.clamp(fastWorldToCanvas(station[0]), 0f, canvasMax);
         }
 
         boolean moveSelected = ImGui.getIO().getKeyShift();
-        if (sliderActivated && moveSelected && onHistory != null) {
-            onHistory.run();
-        }
         if (sliderActive && moveSelected && selectedIndex >= 0 && selectedIndex < drafts.size()) {
+            if (!intervalDragCheckpointPushed) {
+                if (onHistory != null) {
+                    onHistory.run();
+                }
+                intervalDragCheckpointPushed = true;
+            }
             if (translateSelectedInterval(playheadStation, canvasMax)) {
                 markDraftsDirty();
             }
@@ -207,14 +268,67 @@ public final class StationFacilityEditor {
                 selectIndex(owner, false);
             }
         }
-        drawIntervalMarkersOnSlider(roadLength, chainageDisplay);
-        if (ImGui.isItemHovered() && !sliderActive) {
+        if (!sliderActive) {
+            intervalDragCheckpointPushed = false;
+        }
+        boolean markerHovered = drawIntervalMarkersOnSlider(roadLength, chainageDisplay, sliderActive);
+        if (sliderHovered && !sliderActive && !markerHovered) {
             UIUtils.setTooltip(PlotI18n.tr("plugin.road.station_facility_playhead_hint"));
         }
-        // 桩号数值已在滑条上显示，不再重复一行灰字。
+
+        ImGui.sameLine(0f, spacing);
+        ImGui.setNextItemWidth(templateW);
+        if (ImGui.beginCombo("##facility_templates", PlotI18n.tr("plugin.road.station_facility_template"))) {
+            if (ImGui.selectable(PlotI18n.tr("plugin.road.station_facility_template.full_guardrail"))) {
+                applyQuickTemplate(road, onHistory, RoadFacilityKind.GUARDRAIL, RoadFacilitySide.BOTH, 2f);
+            }
+            if (ImGui.selectable(PlotI18n.tr("plugin.road.station_facility_template.left_wall"))) {
+                applyQuickTemplate(road, onHistory, RoadFacilityKind.RETAINING_WALL, RoadFacilitySide.LEFT, 3f);
+            }
+            if (ImGui.selectable(PlotI18n.tr("plugin.road.station_facility_template.right_wall"))) {
+                applyQuickTemplate(road, onHistory, RoadFacilityKind.RETAINING_WALL, RoadFacilitySide.RIGHT, 3f);
+            }
+            ImGui.separator();
+            if (ImGui.selectable(PlotI18n.tr("plugin.road.station_facility_template.clear_all"))) {
+                if (!drafts.isEmpty()) {
+                    if (onHistory != null) {
+                        onHistory.run();
+                    }
+                    drafts.clear();
+                    selectedIndex = -1;
+                    markDraftsDirty();
+                    applyDraftsIfChanged(road);
+                }
+            }
+            ImGui.endCombo();
+        }
+        // 为滑块下方选中三角预留空间。
+        ImGui.dummy(0f, 6f);
     }
 
-    /** Shift+拖：闭区间保持长度平移；open-end 只移 start。返回是否实际改动。 */
+    private void applyQuickTemplate(
+            Road road,
+            Runnable onHistory,
+            RoadFacilityKind kind,
+            RoadFacilitySide side,
+            float height) {
+        if (onHistory != null) {
+            onHistory.run();
+        }
+        FacilityRunDraft draft = new FacilityRunDraft();
+        draft.startStation = 0f;
+        draft.endStation = Math.max(1f, canvasLength);
+        draft.openEnded = true;
+        draft.kind = kind;
+        draft.side = side;
+        draft.height = height;
+        drafts.add(draft);
+        selectIndex(drafts.size() - 1, true);
+        markDraftsDirty();
+        applyDraftsIfChanged(road);
+    }
+
+    /** Shift+拖：闭区间保持长度平移；open-end 只移 start（禁止移到终点形成零长区间）。 */
     private boolean translateSelectedInterval(float newPlayhead, float canvasMax) {
         FacilityRunDraft draft = drafts.get(selectedIndex);
         float oldStart = draft.startStation;
@@ -222,20 +336,22 @@ public final class StationFacilityEditor {
         if (Math.abs(delta) < 1e-6f) {
             return false;
         }
+        float minStep = Math.min(fastWorldToCanvas(0.1f), canvasMax * 0.5f);
         if (draft.openEnded) {
-            draft.startStation = Math.clamp(newPlayhead, 0f, canvasMax);
+            draft.startStation = Math.clamp(newPlayhead, 0f, Math.max(0f, canvasMax - minStep));
             return Math.abs(draft.startStation - oldStart) > 1e-6f;
         }
-        float span = Math.max(0.1f, draft.endStation - draft.startStation);
+        float span = Math.max(minStep, draft.endStation - draft.startStation);
         float newStart = Math.clamp(oldStart + delta, 0f, Math.max(0f, canvasMax - span));
         draft.startStation = newStart;
         draft.endStation = Math.min(canvasMax, newStart + span);
         return true;
     }
 
-    private void drawIntervalMarkersOnSlider(float roadLength, ChainageDisplayContext chainageDisplay) {
+    private boolean drawIntervalMarkersOnSlider(
+            float roadLength, ChainageDisplayContext chainageDisplay, boolean sliderActive) {
         if (drafts.isEmpty() || roadLength <= 1e-6f) {
-            return;
+            return false;
         }
         float x0 = ImGui.getItemRectMinX();
         float y0 = ImGui.getItemRectMinY();
@@ -244,7 +360,7 @@ public final class StationFacilityEditor {
         float trackW = x1 - x0;
         float trackH = y1 - y0;
         if (trackW < 8f || trackH < 4f) {
-            return;
+            return false;
         }
         float pad = Math.min(6f, trackW * 0.02f);
         float usable0 = x0 + pad;
@@ -262,38 +378,43 @@ public final class StationFacilityEditor {
         float markBot = y1 - 2f;
         float midY = (markTop + markBot) * 0.5f;
 
-        for (int i = 0; i < drafts.size(); i++) {
-            FacilityRunDraft draft = drafts.get(i);
-            float worldStart = (float) RoadLengthDisplay.canvasToBlocks(
-                draft.startStation, lengthNetwork, lengthRoad, lengthCoordinates);
-            float endCanvas = draft.openEnded ? roadLength : draft.endStation;
-            float worldEnd = (float) RoadLengthDisplay.canvasToBlocks(
-                endCanvas, lengthNetwork, lengthRoad, lengthCoordinates);
-            float t0 = Math.clamp(worldStart / worldMax, 0f, 1f);
-            float t1 = Math.clamp(worldEnd / worldMax, 0f, 1f);
-            float mx0 = usable0 + usableW * t0;
-            float mx1 = usable0 + usableW * Math.max(t0, t1);
+        // 先画非选中区间，最后画选中区间置顶。
+        for (int pass = 0; pass < 2; pass++) {
+            boolean drawSelectedPass = pass == 1;
+            for (int i = 0; i < drafts.size(); i++) {
+                boolean selected = i == selectedIndex;
+                if (selected != drawSelectedPass) {
+                    continue;
+                }
+                FacilityRunDraft draft = drafts.get(i);
+                float worldStart = fastCanvasToWorld(draft.startStation);
+                float endCanvas = draft.openEnded ? roadLength : draft.endStation;
+                float worldEnd = fastCanvasToWorld(endCanvas);
+                float t0 = Math.clamp(worldStart / worldMax, 0f, 1f);
+                float t1 = Math.clamp(worldEnd / worldMax, 0f, 1f);
+                float mx0 = usable0 + usableW * t0;
+                float mx1 = usable0 + usableW * Math.max(t0, t1);
 
-            String validation = validateDraft(draft, roadLength);
-            boolean selected = i == selectedIndex;
-            int color = validation != null
-                ? PluginUiColors.WARNING
-                : (selected ? PluginUiColors.ACCENT_BLUE : PluginUiColors.HINT_GRAY);
+                String validation = validateDraft(draft, roadLength);
+                int color = validation != null
+                    ? PluginUiColors.WARNING
+                    : (selected ? PluginUiColors.ACCENT_BLUE : PluginUiColors.HINT_GRAY);
 
-            drawList.addLine(mx0, midY, mx1, midY, color, selected ? 3f : 2f);
-            drawList.addLine(mx0, markTop, mx0, markBot, color, selected ? 2.5f : 1.5f);
-            drawList.addLine(mx1, markTop, mx1, markBot, color, selected ? 2.5f : 1.5f);
-            if (selected) {
-                float tipY = y1 + 1f;
-                float baseY = tipY + 6f;
-                float midX = (mx0 + mx1) * 0.5f;
-                drawList.addTriangleFilled(midX, tipY, midX - 4.5f, baseY, midX + 4.5f, baseY, color);
-            }
+                drawList.addLine(mx0, midY, mx1, midY, color, selected ? 3f : 2f);
+                drawList.addLine(mx0, markTop, mx0, markBot, color, selected ? 2.5f : 1.5f);
+                drawList.addLine(mx1, markTop, mx1, markBot, color, selected ? 2.5f : 1.5f);
+                if (selected) {
+                    float tipY = y1 + 1f;
+                    float baseY = tipY + 6f;
+                    float midX = (mx0 + mx1) * 0.5f;
+                    drawList.addTriangleFilled(midX, tipY, midX - 4.5f, baseY, midX + 4.5f, baseY, color);
+                }
 
-            float hitPad = 6f;
-            if (mouseX >= mx0 - hitPad && mouseX <= mx1 + hitPad
-                    && mouseY >= y0 - 2f && mouseY <= y1 + 8f) {
-                hoveredIndex = i;
+                float hitPad = 6f;
+                if (!sliderActive && mouseX >= mx0 - hitPad && mouseX <= mx1 + hitPad
+                        && mouseY >= y0 - 2f && mouseY <= y1 + 8f) {
+                    hoveredIndex = i;
+                }
             }
         }
 
@@ -306,10 +427,12 @@ public final class StationFacilityEditor {
                 tip = tip + "\n" + validation;
             }
             UIUtils.setTooltip(tip);
-            if (click && hoveredIndex != selectedIndex && !ImGui.isItemActive()) {
+            if (click && hoveredIndex != selectedIndex && !ImGui.isMouseDragging(ImGuiMouseButton.Left)) {
                 selectIndex(hoveredIndex, true);
             }
+            return true;
         }
+        return false;
     }
 
     private void renderFacilityRail(
@@ -366,8 +489,10 @@ public final class StationFacilityEditor {
     private void renderFacilityRailFooter(Road road, float roadLength, Runnable onHistory) {
         float avail = ImGui.getContentRegionAvailX();
         float spacing = ImGui.getStyle().getItemSpacingX();
-        float deleteW = Math.clamp(avail * 0.34f, 56f, 88f);
-        float addW = Math.max(72f, avail - spacing - deleteW);
+        boolean canCopyOrDelete = selectedIndex >= 0 && selectedIndex < drafts.size();
+        float deleteW = Math.clamp(avail * 0.26f, 44f, 64f);
+        float copyW = Math.clamp(avail * 0.26f, 44f, 64f);
+        float addW = Math.max(60f, avail - spacing * 2f - deleteW - copyW);
 
         if (ImGui.button(PlotI18n.tr("plugin.road.station_facility_add") + "##facility_add", addW, 0)) {
             if (onHistory != null) {
@@ -380,21 +505,57 @@ public final class StationFacilityEditor {
         }
         ImGui.sameLine(0f, spacing);
 
-        boolean canDelete = selectedIndex >= 0 && selectedIndex < drafts.size();
-        if (!canDelete) {
+        if (!canCopyOrDelete) {
             ImGui.beginDisabled();
         }
+        if (ImGui.button(PlotI18n.tr("plugin.road.station_facility_duplicate") + "##facility_dup", copyW, 0)
+                && canCopyOrDelete) {
+            if (onHistory != null) {
+                onHistory.run();
+            }
+            FacilityRunDraft src = drafts.get(selectedIndex);
+            FacilityRunDraft copy = duplicateRun(src, roadLength);
+            drafts.add(copy);
+            selectIndex(drafts.size() - 1, true);
+            markDraftsDirty();
+            applyDraftsIfChanged(road);
+        }
+        if (ImGui.isItemHovered()) {
+            UIUtils.setTooltip(PlotI18n.tr("plugin.road.station_facility_duplicate_hint"));
+        }
+        ImGui.sameLine(0f, spacing);
+
         ImGui.pushStyleColor(ImGuiCol.Button, PluginUiColors.DELETE);
         ImGui.pushStyleColor(ImGuiCol.ButtonHovered, PluginUiColors.DELETE_HOVER);
         ImGui.pushStyleColor(ImGuiCol.ButtonActive, PluginUiColors.DELETE_ACTIVE);
         boolean deleted = ImGui.button(PlotI18n.tr("plugin.road.delete") + "##facility_delete", deleteW, 0);
         ImGui.popStyleColor(3);
-        if (!canDelete) {
+        if (!canCopyOrDelete) {
             ImGui.endDisabled();
         }
-        if (deleted && canDelete) {
+        if (deleted && canCopyOrDelete) {
             deleteSelectedRun(road, onHistory);
         }
+    }
+
+    private FacilityRunDraft duplicateRun(FacilityRunDraft src, float roadLength) {
+        FacilityRunDraft copy = new FacilityRunDraft();
+        float span = src.openEnded
+            ? Math.max(fastWorldToCanvas(10f), roadLength * 0.1f)
+            : Math.max(fastWorldToCanvas(1f), src.endStation - src.startStation);
+        float start = src.openEnded ? src.startStation : Math.min(roadLength - Math.min(span, roadLength), src.endStation);
+        copy.startStation = Math.max(0f, start);
+        copy.endStation = Math.min(roadLength, copy.startStation + span);
+        if (copy.endStation <= copy.startStation + 1e-4f) {
+            copy.startStation = Math.max(0f, roadLength - Math.min(span, roadLength));
+            copy.endStation = roadLength;
+        }
+        copy.openEnded = false;
+        copy.kind = src.kind;
+        copy.side = src.side;
+        copy.height = src.height;
+        copy.materialBuffer.set(src.materialBuffer.get());
+        return copy;
     }
 
     private void renderDetailPane(
@@ -440,142 +601,215 @@ public final class StationFacilityEditor {
             float roadLength,
             ChainageDisplayContext chainageDisplay,
             Runnable onHistory) {
-        float canvasMax = Math.max(0.001f, roadLength);
-        float worldMax = Math.max(0.001f, worldLength > 0f ? worldLength : canvasMax);
+        // 每条草稿独立 ImGui ID：避免 Ctrl+Click 文本编辑滑块时点选另一条区间发生串写。
+        ImGui.pushID(System.identityHashCode(draft));
+        try {
+            float canvasMax = Math.max(0.001f, roadLength);
+            float worldMax = Math.max(0.001f, worldLength > 0f ? worldLength : canvasMax);
+            float minWorldStep = Math.min(0.1f, worldMax * 0.5f);
+            float minCanvasStep = fastWorldToCanvas(minWorldStep);
 
-        float worldStart = (float) RoadLengthDisplay.canvasToBlocks(
-            draft.startStation, lengthNetwork, lengthRoad, lengthCoordinates);
-        worldStart = Math.clamp(worldStart, 0f, Math.max(0f, worldMax - 0.1f));
-        float[] start = {worldStart};
-        ImGui.setNextItemWidth(ImGui.getContentRegionAvailX());
-        boolean startEdited = ImGui.sliderFloat(
-            PlotI18n.tr("plugin.road.station_facility_start") + "##start", start,
-            0, Math.max(0f, worldMax - 0.1f), RoadUiFormat.SLIDER_METERS);
-        if (ImGui.isItemActivated() && onHistory != null) {
-            onHistory.run();
-        }
-        if (startEdited) {
-            draft.startStation = (float) RoadLengthDisplay.blocksToCanvas(
-                start[0], lengthNetwork, lengthRoad, lengthCoordinates);
-            draft.startStation = Math.clamp(draft.startStation, 0f, canvasMax);
-            if (!draft.openEnded && draft.endStation <= draft.startStation + 1e-6f) {
-                draft.endStation = Math.min(canvasMax, draft.startStation + 1f);
-            }
-            markDraftsDirty();
-        }
-
-        ImBoolean openEnded = new ImBoolean(draft.openEnded);
-        if (ImGui.checkbox(PlotI18n.tr("plugin.road.station_facility_open_end") + "##open", openEnded)) {
-            if (onHistory != null) {
-                onHistory.run();
-            }
-            draft.openEnded = openEnded.get();
-            markDraftsDirty();
-        }
-
-        if (!draft.openEnded) {
-            float worldEnd = (float) RoadLengthDisplay.canvasToBlocks(
-                draft.endStation, lengthNetwork, lengthRoad, lengthCoordinates);
-            float worldStartMin = (float) RoadLengthDisplay.canvasToBlocks(
-                draft.startStation, lengthNetwork, lengthRoad, lengthCoordinates);
-            float endMin = Math.min(worldMax, worldStartMin + Math.min(0.1f, worldMax));
-            worldEnd = Math.clamp(worldEnd, endMin, worldMax);
-            float[] end = {worldEnd};
+            float worldStart = Math.clamp(fastCanvasToWorld(draft.startStation), 0f, Math.max(0f, worldMax - minWorldStep));
+            float[] start = {worldStart};
             ImGui.setNextItemWidth(ImGui.getContentRegionAvailX());
-            boolean endEdited = ImGui.sliderFloat(
-                PlotI18n.tr("plugin.road.station_facility_end") + "##end",
-                end,
-                endMin,
-                worldMax,
-                RoadUiFormat.SLIDER_METERS);
-            if (ImGui.isItemActivated() && onHistory != null) {
-                onHistory.run();
-            }
-            if (endEdited) {
-                draft.endStation = (float) RoadLengthDisplay.blocksToCanvas(
-                    end[0], lengthNetwork, lengthRoad, lengthCoordinates);
-                draft.endStation = Math.clamp(draft.endStation, 0f, canvasMax);
+            boolean startEdited = ImGui.sliderFloat(
+                PlotI18n.tr("plugin.road.station_facility_start") + "##start", start,
+                0, Math.max(0f, worldMax - minWorldStep), RoadUiFormat.SLIDER_METERS);
+            if (startEdited) {
+                if (!startSliderCheckpointPushed && onHistory != null) {
+                    onHistory.run();
+                    startSliderCheckpointPushed = true;
+                }
+                draft.startStation = Math.clamp(fastWorldToCanvas(start[0]), 0f, canvasMax);
+                if (!draft.openEnded && draft.endStation <= draft.startStation + 1e-6f) {
+                    draft.endStation = Math.min(canvasMax, draft.startStation + Math.max(minCanvasStep, fastWorldToCanvas(1f)));
+                }
                 markDraftsDirty();
             }
-        }
-
-        ImInt kindIndex = new ImInt(draft.kind.ordinal());
-        ImGui.setNextItemWidth(ImGui.getContentRegionAvailX());
-        if (ImGui.combo(
-            PlotI18n.tr("plugin.road.station_facility_kind") + "##kind",
-            kindIndex,
-            kindLabels())) {
-            if (onHistory != null) {
-                onHistory.run();
+            if (!ImGui.isItemActive()) {
+                startSliderCheckpointPushed = false;
             }
-            draft.kind = KINDS[kindIndex.get()];
-            markDraftsDirty();
-        }
 
-        ImInt sideIndex = new ImInt(draft.side.ordinal());
-        ImGui.setNextItemWidth(ImGui.getContentRegionAvailX());
-        if (ImGui.combo(
-            PlotI18n.tr("plugin.road.station_facility_side") + "##side",
-            sideIndex,
-            sideLabels())) {
-            if (onHistory != null) {
-                onHistory.run();
-            }
-            draft.side = SIDES[sideIndex.get()];
-            markDraftsDirty();
-        }
-
-        renderMaterialPicker(ctx, draft, onHistory);
-
-        if (draft.kind == RoadFacilityKind.RETAINING_WALL) {
-            float[] height = {draft.height};
-            ImGui.setNextItemWidth(ImGui.getContentRegionAvailX());
-            boolean heightEdited = ImGui.sliderFloat(
-                PlotI18n.tr("plugin.road.station_facility_height") + "##height",
-                height,
-                1f,
-                8f,
-                RoadUiFormat.SLIDER);
-            if (ImGui.isItemActivated() && onHistory != null) {
-                onHistory.run();
-            }
-            if (heightEdited) {
-                draft.height = height[0];
+            ImBoolean openEnded = new ImBoolean(draft.openEnded);
+            if (ImGui.checkbox(PlotI18n.tr("plugin.road.station_facility_open_end") + "##open", openEnded)) {
+                if (onHistory != null) {
+                    onHistory.run();
+                }
+                draft.openEnded = openEnded.get();
+                if (!draft.openEnded) {
+                    // 取消勾选「至道路终点」时确保 endStation 合法落在 (startStation, canvasMax]。
+                    float defaultSpan = Math.max(minCanvasStep, fastWorldToCanvas(10f));
+                    if (draft.startStation >= canvasMax - minCanvasStep) {
+                        draft.startStation = Math.max(0f, canvasMax - minCanvasStep);
+                    }
+                    if (!Float.isFinite(draft.endStation)
+                            || draft.endStation <= draft.startStation + 1e-4f
+                            || draft.endStation > canvasMax + 1e-4f) {
+                        draft.endStation = Math.min(canvasMax, draft.startStation + defaultSpan);
+                    }
+                }
                 markDraftsDirty();
             }
-        }
 
-        String validation = validateDraft(draft, roadLength);
-        if (validation != null) {
-            RoadUiWidgets.textWrappedColored(PluginUiColors.INVALID, validation);
-        } else {
-            RoadUiWidgets.textWrappedColored(
-                PluginUiColors.HINT_GRAY,
-                describeDraft(draft, chainageDisplay, roadLength));
+            if (!draft.openEnded) {
+                float worldEnd = fastCanvasToWorld(draft.endStation);
+                float worldStartMin = fastCanvasToWorld(draft.startStation);
+                float endMin = Math.min(worldMax, worldStartMin + minWorldStep);
+                worldEnd = Math.clamp(worldEnd, endMin, worldMax);
+                float[] end = {worldEnd};
+                ImGui.setNextItemWidth(ImGui.getContentRegionAvailX());
+                boolean endEdited = ImGui.sliderFloat(
+                    PlotI18n.tr("plugin.road.station_facility_end") + "##end",
+                    end,
+                    endMin,
+                    worldMax,
+                    RoadUiFormat.SLIDER_METERS);
+                if (endEdited) {
+                    if (!endSliderCheckpointPushed && onHistory != null) {
+                        onHistory.run();
+                        endSliderCheckpointPushed = true;
+                    }
+                    draft.endStation = Math.clamp(fastWorldToCanvas(end[0]), 0f, canvasMax);
+                    markDraftsDirty();
+                }
+                if (!ImGui.isItemActive()) {
+                    endSliderCheckpointPushed = false;
+                }
+            }
+
+            ImInt kindIndex = new ImInt(draft.kind.ordinal());
+            ImGui.setNextItemWidth(ImGui.getContentRegionAvailX());
+            if (ImGui.combo(
+                PlotI18n.tr("plugin.road.station_facility_kind") + "##kind",
+                kindIndex,
+                kindLabels())) {
+                if (onHistory != null) {
+                    onHistory.run();
+                }
+                draft.kind = KINDS[kindIndex.get()];
+                markDraftsDirty();
+            }
+
+            ImInt sideIndex = new ImInt(draft.side.ordinal());
+            ImGui.setNextItemWidth(ImGui.getContentRegionAvailX());
+            if (ImGui.combo(
+                PlotI18n.tr("plugin.road.station_facility_side") + "##side",
+                sideIndex,
+                sideLabels())) {
+                if (onHistory != null) {
+                    onHistory.run();
+                }
+                draft.side = SIDES[sideIndex.get()];
+                markDraftsDirty();
+            }
+
+            renderMaterialPicker(ctx, draft, onHistory);
+
+            if (draft.kind == RoadFacilityKind.RETAINING_WALL) {
+                float[] height = {draft.height};
+                ImGui.setNextItemWidth(ImGui.getContentRegionAvailX());
+                boolean heightEdited = ImGui.sliderFloat(
+                    PlotI18n.tr("plugin.road.station_facility_height") + "##height",
+                    height,
+                    1f,
+                    8f,
+                    RoadUiFormat.SLIDER);
+                if (heightEdited) {
+                    if (!heightSliderCheckpointPushed && onHistory != null) {
+                        onHistory.run();
+                        heightSliderCheckpointPushed = true;
+                    }
+                    draft.height = height[0];
+                    markDraftsDirty();
+                }
+                if (!ImGui.isItemActive()) {
+                    heightSliderCheckpointPushed = false;
+                }
+            }
+
+            String validation = validateDraft(draft, roadLength);
+            if (validation != null) {
+                RoadUiWidgets.textWrappedColored(PluginUiColors.INVALID, validation);
+            } else {
+                RoadUiWidgets.textWrappedColored(
+                    PluginUiColors.HINT_GRAY,
+                    describeDraft(draft, chainageDisplay, roadLength));
+                int overlapIdx = findOverlappingConflictIndex(selectedIndex, roadLength);
+                if (overlapIdx >= 0) {
+                    RoadUiWidgets.textWrappedColored(
+                        PluginUiColors.WARNING,
+                        PlotI18n.tr("plugin.road.station_facility_overlap_warning", overlapIdx + 1));
+                }
+            }
+        } finally {
+            ImGui.popID();
         }
+    }
+
+    private int findOverlappingConflictIndex(int index, float roadLength) {
+        if (index < 0 || index >= drafts.size()) {
+            return -1;
+        }
+        FacilityRunDraft a = drafts.get(index);
+        float aEnd = a.openEnded ? roadLength : a.endStation;
+        for (int i = 0; i < drafts.size(); i++) {
+            if (i == index) {
+                continue;
+            }
+            FacilityRunDraft b = drafts.get(i);
+            if (b.kind != a.kind || !sidesConflict(a.side, b.side)) {
+                continue;
+            }
+            float bEnd = b.openEnded ? roadLength : b.endStation;
+            if (aEnd > b.startStation + 1e-4f && bEnd > a.startStation + 1e-4f) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static boolean sidesConflict(RoadFacilitySide a, RoadFacilitySide b) {
+        return a == b || a == RoadFacilitySide.BOTH || b == RoadFacilitySide.BOTH;
     }
 
     /** 材质覆盖：按钮打开方块选择器；空值表示沿用默认。 */
     private void renderMaterialPicker(RoadUiContext ctx, FacilityRunDraft draft, Runnable onHistory) {
         String raw = draft.materialBuffer.get();
         boolean hasOverride = raw != null && !raw.isBlank();
+        String defaultBlockId = draft.kind == RoadFacilityKind.RETAINING_WALL
+            ? "minecraft:cobblestone"
+            : "minecraft:oak_fence";
+        String effectiveBlockId = hasOverride ? raw.trim() : defaultBlockId;
         RoadUiWidgets.textWrappedColored(
             PluginUiColors.HINT_GRAY,
             PlotI18n.tr("plugin.road.station_facility_material"));
         String display = hasOverride
             ? RoadMaterialUtils.getDisplayName(raw.trim())
-            : PlotI18n.tr("plugin.road.station_facility_material_hint");
+            : PlotI18n.tr("plugin.road.station_facility_material_default",
+                RoadMaterialUtils.getDisplayName(defaultBlockId));
+        String resetLabel = PlotI18n.tr("plugin.road.station_facility_material_reset");
         float avail = ImGui.getContentRegionAvailX();
-        float clearW = hasOverride ? ImGui.calcTextSize(PlotI18n.tr("plugin.road.style.max_slope_reset_default")).x + 16f : 0f;
-        float gap = hasOverride ? ImGui.getStyle().getItemSpacingX() : 0f;
-        float pickW = Math.max(48f, avail - clearW - gap);
+        float swatchSize = ImGui.getFrameHeight();
+        float gap = ImGui.getStyle().getItemSpacingX();
+        float clearW = hasOverride ? ImGui.calcTextSize(resetLabel).x + 16f : 0f;
+        float pickW = Math.max(48f, avail - swatchSize - gap - (hasOverride ? clearW + gap : 0f));
+
+        RoadUiWidgets.renderMaterialSwatch(effectiveBlockId, swatchSize);
+        ImGui.sameLine(0f, gap);
         if (ImGui.button(display + "##facility_material_pick", pickW, 0)) {
             String current = hasOverride ? raw.trim() : "";
             RoadUiWidgets.openBlockPicker(current, blockId -> {
+                if (!drafts.contains(draft)) {
+                    return;
+                }
+                String next = blockId != null ? blockId.trim() : "";
+                if (Objects.equals(next, draft.materialBuffer.get().trim())) {
+                    return;
+                }
                 if (onHistory != null) {
                     onHistory.run();
                 }
-                draft.materialBuffer.set(blockId != null ? blockId : "");
+                draft.materialBuffer.set(next);
                 markDraftsDirty();
             });
         }
@@ -584,10 +818,7 @@ public final class StationFacilityEditor {
         }
         if (hasOverride) {
             ImGui.sameLine(0f, gap);
-            if (ImGui.button(
-                    PlotI18n.tr("plugin.road.style.max_slope_reset_default") + "##facility_material_clear",
-                    clearW,
-                    0)) {
+            if (ImGui.button(resetLabel + "##facility_material_clear", clearW, 0)) {
                 if (onHistory != null) {
                     onHistory.run();
                 }
@@ -601,13 +832,16 @@ public final class StationFacilityEditor {
             FacilityRunDraft draft,
             ChainageDisplayContext chainageDisplay,
             float roadLength) {
-        String start = RoadLengthDisplay.formatChainage(
-            chainageDisplay, draft.startStation, lengthNetwork, lengthRoad, lengthCoordinates);
+        String start = com.plot.plugin.road.station.RoadStationing.format(
+            fastCanvasToWorld(draft.startStation),
+            com.plot.plugin.road.station.RoadStationFormat.DISTANCE_METERS);
         String end = draft.openEnded
-            ? RoadLengthDisplay.formatChainage(
-                chainageDisplay, roadLength, lengthNetwork, lengthRoad, lengthCoordinates)
-            : RoadLengthDisplay.formatChainage(
-                chainageDisplay, draft.endStation, lengthNetwork, lengthRoad, lengthCoordinates);
+            ? com.plot.plugin.road.station.RoadStationing.format(
+                fastCanvasToWorld(roadLength),
+                com.plot.plugin.road.station.RoadStationFormat.DISTANCE_METERS)
+            : com.plot.plugin.road.station.RoadStationing.format(
+                fastCanvasToWorld(draft.endStation),
+                com.plot.plugin.road.station.RoadStationFormat.DISTANCE_METERS);
         return StationFacilityResolver.describeLabels(
             start,
             end,
@@ -668,18 +902,20 @@ public final class StationFacilityEditor {
         return -1;
     }
 
-    private static String formatRailLabel(
+    private String formatRailLabel(
             FacilityRunDraft draft,
             ChainageDisplayContext chainageDisplay,
             RoadNetwork network,
             Road road,
             ICoordinateService coordinates) {
-        String start = RoadLengthDisplay.formatChainage(
-            chainageDisplay, draft.startStation, network, road, coordinates);
+        String start = com.plot.plugin.road.station.RoadStationing.format(
+            fastCanvasToWorld(draft.startStation),
+            com.plot.plugin.road.station.RoadStationFormat.DISTANCE_METERS);
         String end = draft.openEnded
             ? "…"
-            : RoadLengthDisplay.formatChainage(
-                chainageDisplay, draft.endStation, network, road, coordinates);
+            : com.plot.plugin.road.station.RoadStationing.format(
+                fastCanvasToWorld(draft.endStation),
+                com.plot.plugin.road.station.RoadStationFormat.DISTANCE_METERS);
         return start + "-" + end + " "
             + kindLabel(draft.kind) + " · " + sideLabel(draft.side);
     }
@@ -715,8 +951,10 @@ public final class StationFacilityEditor {
             drafts.add(FacilityRunDraft.fromRun(run));
         }
         if (!drafts.isEmpty()) {
-            selectedIndex = 0;
-            playheadStation = drafts.getFirst().startStation;
+            if (selectedIndex < 0 || selectedIndex >= drafts.size()) {
+                selectedIndex = 0;
+                playheadStation = drafts.getFirst().startStation;
+            }
         } else {
             selectedIndex = -1;
         }
@@ -730,6 +968,9 @@ public final class StationFacilityEditor {
             return;
         }
         List<StationFacilityRun> built = buildRuns(drafts);
+        built.sort(java.util.Comparator
+            .comparingDouble(StationFacilityRun::getStartStation)
+            .thenComparing(run -> run.getEndStation() == null ? Double.MAX_VALUE : run.getEndStation()));
         List<StationFacilityRun> current = road.getStationFacilities() != null
             ? road.getStationFacilities().sortedRuns()
             : List.of();
@@ -768,13 +1009,13 @@ public final class StationFacilityEditor {
         if (!Float.isFinite(draft.startStation) || (!draft.openEnded && !Float.isFinite(draft.endStation))
                 || draft.startStation < 0.0f
                 || draft.startStation > roadLength + 1e-6f) {
-            return PlotI18n.tr("plugin.road.station_facility_range_invalid");
+            return PlotI18n.tr("plugin.road.station_facility_out_of_range");
         }
         if (!draft.openEnded && draft.endStation <= draft.startStation + 1e-6f) {
-            return PlotI18n.tr("plugin.road.station_facility_range_invalid");
+            return PlotI18n.tr("plugin.road.station_facility_end_before_start");
         }
         if (!draft.openEnded && draft.endStation > roadLength + 1e-6f) {
-            return PlotI18n.tr("plugin.road.station_facility_range_invalid");
+            return PlotI18n.tr("plugin.road.station_facility_out_of_range");
         }
         if (draft.kind == RoadFacilityKind.RETAINING_WALL
                 && (!Float.isFinite(draft.height) || draft.height < 1f || draft.height > 8f)) {

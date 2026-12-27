@@ -333,15 +333,26 @@ public final class RoadStationMirroring {
             double totalLength,
             double rangeStart,
             double rangeEnd) {
-        if (run == null || totalLength <= EPSILON) {
+        if (run == null || !Double.isFinite(totalLength) || totalLength <= EPSILON
+                || !Double.isFinite(rangeStart) || !Double.isFinite(rangeEnd)) {
+            return List.of();
+        }
+        double clampedRangeStart = Math.clamp(rangeStart, 0.0, totalLength);
+        double clampedRangeEnd = Math.clamp(rangeEnd, 0.0, totalLength);
+        if (clampedRangeEnd <= clampedRangeStart + EPSILON) {
             return List.of();
         }
         double runStart = run.getStartStation();
-        double runEnd = run.getEndStation() != null ? run.getEndStation() : totalLength;
+        double runEnd = run.getEndStation() != null
+            ? Math.min(run.getEndStation(), totalLength)
+            : totalLength;
+        if (runStart >= totalLength - EPSILON || runEnd <= runStart + EPSILON) {
+            return List.of();
+        }
         List<StationFacilityRun> parts = new ArrayList<>();
 
-        if (runStart < rangeStart - EPSILON) {
-            double end = Math.min(runEnd, rangeStart);
+        if (runStart < clampedRangeStart - EPSILON) {
+            double end = Math.min(runEnd, clampedRangeStart);
             if (end > runStart + EPSILON) {
                 StationFacilityRun part = copyFacilityRun(run, runStart, end, totalLength, run.getSide());
                 if (part != null) {
@@ -350,12 +361,13 @@ public final class RoadStationMirroring {
             }
         }
 
-        double midStart = Math.max(runStart, rangeStart);
-        double midEnd = Math.min(runEnd, rangeEnd);
+        double midStart = Math.max(runStart, clampedRangeStart);
+        double midEnd = Math.min(runEnd, clampedRangeEnd);
         if (midEnd > midStart + EPSILON) {
-            double newStart = rangeStart + rangeEnd - midEnd;
-            double newEnd = rangeStart + rangeEnd - midStart;
-            Double endStation = newEnd >= totalLength - EPSILON ? null : newEnd;
+            double newStart = clampedRangeStart + clampedRangeEnd - midEnd;
+            double newEnd = clampedRangeStart + clampedRangeEnd - midStart;
+            Double endStation = (run.getEndStation() == null && newEnd >= totalLength - EPSILON)
+                ? null : newEnd;
             parts.add(new StationFacilityRun(
                 Math.max(0.0, newStart),
                 endStation,
@@ -365,8 +377,8 @@ public final class RoadStationMirroring {
                 run.getHeight()));
         }
 
-        if (runEnd > rangeEnd + EPSILON) {
-            double start = Math.max(runStart, rangeEnd);
+        if (runEnd > clampedRangeEnd + EPSILON) {
+            double start = Math.max(runStart, clampedRangeEnd);
             if (runEnd > start + EPSILON) {
                 StationFacilityRun part = copyFacilityRun(run, start, runEnd, totalLength, run.getSide());
                 if (part != null) {
@@ -386,12 +398,8 @@ public final class RoadStationMirroring {
         if (end <= start + EPSILON) {
             return null;
         }
-        Double endStation = end;
-        if (run.getEndStation() == null && end >= totalLength - EPSILON) {
-            endStation = null;
-        } else if (end >= totalLength - EPSILON) {
-            endStation = null;
-        }
+        Double endStation = (run.getEndStation() == null && end >= totalLength - EPSILON)
+            ? null : end;
         if (endStation != null && endStation <= start + EPSILON) {
             return null;
         }

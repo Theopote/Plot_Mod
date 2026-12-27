@@ -64,15 +64,21 @@ public final class StationFacilityPersistence {
                 continue;
             }
             try {
-                RoadFacilityKind kind = RoadFacilityKind.valueOf(runData.kind);
-                RoadFacilitySide side = RoadFacilitySide.valueOf(runData.side);
+                RoadFacilityKind kind = RoadFacilityKind.valueOf(
+                    runData.kind.trim().toUpperCase(java.util.Locale.ROOT));
+                RoadFacilitySide side = RoadFacilitySide.valueOf(
+                    runData.side.trim().toUpperCase(java.util.Locale.ROOT));
+                Double safeHeight = runData.height;
+                if (safeHeight != null && (!Double.isFinite(safeHeight) || safeHeight <= 0.0)) {
+                    safeHeight = null;
+                }
                 facilities.addRun(new StationFacilityRun(
                     runData.startStation,
                     runData.endStation,
                     kind,
                     side,
                     runData.material,
-                    runData.height
+                    safeHeight
                 ));
             } catch (IllegalArgumentException e) {
                 LOGGER.debug("跳过非法设施区间: kind={} side={} ({})", runData.kind, runData.side, e.toString());

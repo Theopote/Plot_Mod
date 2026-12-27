@@ -164,18 +164,7 @@ public final class RoadUiWidgets {
             Runnable beforeChange) {
         textWrappedColored(PluginUiColors.HINT_GRAY, label);
         String displayName = RoadMaterialUtils.getDisplayName(currentValue);
-        int argb = com.plot.core.material.BlockColorRegistry.colorFor(currentValue);
-        int abgr = ((argb >>> 24) << 24)
-            | ((argb & 0xFF) << 16)
-            | (((argb >> 8) & 0xFF) << 8)
-            | ((argb >> 16) & 0xFF);
-        imgui.ImVec2 sp = ImGui.getCursorScreenPos();
-        float fh = ImGui.getFrameHeight();
-        float sw = Math.max(12f, fh - 6f);
-        float sy = sp.y + (fh - sw) * 0.5f;
-        ImGui.getWindowDrawList().addRectFilled(sp.x, sy, sp.x + sw, sy + sw, abgr, 2f);
-        ImGui.getWindowDrawList().addRect(sp.x, sy, sp.x + sw, sy + sw, 0x88FFFFFF, 2f);
-        ImGui.dummy(sw, fh);
+        renderMaterialSwatch(currentValue, ImGui.getFrameHeight());
         ImGui.sameLine(0f, 5f);
         if (ImGui.button(displayName + buttonId, Math.max(40f, ImGui.getContentRegionAvailX()), 0)) {
             UIUtils.openBlockPicker(currentValue, blockId -> {
@@ -188,6 +177,21 @@ public final class RoadUiWidgets {
         if (ImGui.isItemHovered()) {
             UIUtils.setTooltip(PlotI18n.tr("plugin.road.select_block_hint"));
         }
+    }
+
+    public static void renderMaterialSwatch(String blockId, float frameHeight) {
+        int argb = com.plot.core.material.BlockColorRegistry.colorFor(blockId);
+        int abgr = ((argb >>> 24) << 24)
+            | ((argb & 0xFF) << 16)
+            | (((argb >> 8) & 0xFF) << 8)
+            | ((argb >> 16) & 0xFF);
+        imgui.ImVec2 sp = ImGui.getCursorScreenPos();
+        float fh = Math.max(12f, frameHeight);
+        float sw = Math.max(12f, fh - 6f);
+        float sy = sp.y + (fh - sw) * 0.5f;
+        ImGui.getWindowDrawList().addRectFilled(sp.x, sy, sp.x + sw, sy + sw, abgr, 2f);
+        ImGui.getWindowDrawList().addRect(sp.x, sy, sp.x + sw, sy + sw, 0x88FFFFFF, 2f);
+        ImGui.dummy(sw, fh);
     }
 
     public static void renderMaterialMixPicker(

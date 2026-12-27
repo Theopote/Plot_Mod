@@ -130,8 +130,11 @@ public final class BatchStationDataMapper {
     private static MapResult<RoadVariableCrossSections> mapVariableAbsolute(
             RoadVariableCrossSections source,
             double targetLength) {
-        List<StationCrossSection> sorted = new ArrayList<>(source.getStations());
         int inputCount = source.stationCount();
+        if (!Double.isFinite(targetLength) || targetLength < 0.0) {
+            return MapResult.rejected(inputCount);
+        }
+        List<StationCrossSection> sorted = new ArrayList<>(source.getStations());
         sorted.removeIf(s -> s == null || !Double.isFinite(s.getStation()) || s.getStation() < 0.0);
         sorted.sort(Comparator.comparingDouble(StationCrossSection::getStation));
 
@@ -166,6 +169,7 @@ public final class BatchStationDataMapper {
         }
         List<StationFacilityRun> mapped = new ArrayList<>();
         int dropped = 0;
+        int clamped = 0;
         double limit = targetLength;
         for (StationFacilityRun run : source.getRuns()) {
             if (run == null) {
@@ -178,19 +182,27 @@ public final class BatchStationDataMapper {
                 ? null
                 : mapStation(
                     run.getEndStation(), sourceLength, targetLength, BatchStationMappingMode.PROPORTIONAL);
+            boolean needsClamp = end != null && Double.isFinite(end) && end > limit + EPSILON;
             StationFacilityRun remapped = clampFacilityRun(run, start, end, limit);
             if (remapped == null) {
                 dropped++;
             } else {
                 mapped.add(remapped);
+                if (needsClamp) {
+                    clamped++;
+                }
             }
         }
-        return MapResult.ok(new RoadStationFacilities(mapped), dropped, 0);
+        return MapResult.ok(new RoadStationFacilities(mapped), dropped, clamped);
     }
 
     private static MapResult<RoadStationFacilities> mapFacilitiesAbsolute(
             RoadStationFacilities source,
             double targetLength) {
+        int inputCount = source.runCount();
+        if (!Double.isFinite(targetLength) || targetLength < 0.0) {
+            return MapResult.rejected(inputCount);
+        }
         List<StationFacilityRun> mapped = new ArrayList<>();
         int dropped = 0;
         int clamped = 0;
@@ -241,6 +253,8 @@ public final class BatchStationDataMapper {
             if (clampedEnd <= clampedStart + EPSILON) {
                 return null;
             }
+        } else if (clampedStart >= limit - EPSILON) {
+            return null;
         }
         try {
             return new StationFacilityRun(

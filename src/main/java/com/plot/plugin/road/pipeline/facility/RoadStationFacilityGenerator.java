@@ -219,7 +219,8 @@ public final class RoadStationFacilityGenerator {
                             .isStructure()) {
                     return;
                 }
-                ResolvedCrossSection crossSection = crossSections.resolve(chainage);
+                double sectionChainage = crossSections.sectionStationAtGeometryLocal(geometryLocal);
+                ResolvedCrossSection crossSection = crossSections.resolve(sectionChainage);
                 int leftLat = RoadDimensionUtils.maxLateralOffset(crossSection.carriagewayWidth)
                     + crossSection.outerBandBlockCount();
                 int rightLat = RoadDimensionUtils.minLateralOffset(crossSection.carriagewayWidth)
@@ -299,7 +300,7 @@ public final class RoadStationFacilityGenerator {
                     solids, center, leftNormal, targetY, run, leftOffset, rightOffset, scale,
                     materialResolver, corridorPlan, columnResolver);
                 case RETAINING_WALL -> placeRetainingWall(
-                    solids, center, leftNormal, targetY, run, leftOffset, rightOffset,
+                    solids, center, leftNormal, targetY, run, leftOffset, rightOffset, scale,
                     materialResolver, terrain, corridorPlan, columnResolver, supportLookup);
                 default -> {
                 }
@@ -401,6 +402,7 @@ public final class RoadStationFacilityGenerator {
             StationFacilityRun run,
             double leftOffset,
             double rightOffset,
+            double scale,
             MaterialResolver materialResolver,
             TerrainSampler terrain,
             RoadCorridorPlan corridorPlan,
@@ -408,9 +410,12 @@ public final class RoadStationFacilityGenerator {
             StructuralSupportLookup supportLookup) {
         String blockId = resolveMaterial(run, DEFAULT_RETAINING_WALL_MATERIAL, materialResolver);
         double height = run.getHeight() != null ? run.getHeight() : DEFAULT_RETAINING_WALL_HEIGHT;
-        int blockCount = Math.max(1, (int) Math.ceil(height));
+        int blockCount = Math.clamp(
+            (int) Math.ceil(Double.isFinite(height) ? height : DEFAULT_RETAINING_WALL_HEIGHT),
+            1,
+            (int) StationFacilityRun.MAX_RETAINING_WALL_HEIGHT);
         placeRetainingWallSide(solids, center, leftNormal, targetY, run.getSide(),
-            leftOffset, rightOffset, blockCount, blockId, terrain, corridorPlan, columnResolver,
+            leftOffset, rightOffset, scale, blockCount, blockId, terrain, corridorPlan, columnResolver,
             supportLookup);
     }
 
@@ -422,6 +427,7 @@ public final class RoadStationFacilityGenerator {
             RoadFacilitySide side,
             double leftOffset,
             double rightOffset,
+            double scale,
             int blockCount,
             String blockId,
             TerrainSampler terrain,
@@ -429,21 +435,60 @@ public final class RoadStationFacilityGenerator {
             ColumnResolver columnResolver,
             StructuralSupportLookup supportLookup) {
         switch (side) {
-            case LEFT -> stackRetainingWall(
-                solids, center.add(leftNormal.multiply(leftOffset)), targetY, blockCount, blockId,
+            case LEFT -> placeRetainingWallWithInwardProbe(
+                solids, center, leftNormal, leftOffset, scale, targetY, blockCount, blockId,
                 terrain, corridorPlan, columnResolver, supportLookup);
-            case RIGHT -> stackRetainingWall(
-                solids, center.add(leftNormal.multiply(rightOffset)), targetY, blockCount, blockId,
+            case RIGHT -> placeRetainingWallWithInwardProbe(
+                solids, center, leftNormal, rightOffset, scale, targetY, blockCount, blockId,
                 terrain, corridorPlan, columnResolver, supportLookup);
             case BOTH -> {
-                stackRetainingWall(
-                    solids, center.add(leftNormal.multiply(leftOffset)), targetY, blockCount, blockId,
+                placeRetainingWallWithInwardProbe(
+                    solids, center, leftNormal, leftOffset, scale, targetY, blockCount, blockId,
                     terrain, corridorPlan, columnResolver, supportLookup);
-                stackRetainingWall(
-                    solids, center.add(leftNormal.multiply(rightOffset)), targetY, blockCount, blockId,
+                placeRetainingWallWithInwardProbe(
+                    solids, center, leftNormal, rightOffset, scale, targetY, blockCount, blockId,
                     terrain, corridorPlan, columnResolver, supportLookup);
             }
             default -> {
+            }
+        }
+    }
+
+    private static void placeRetainingWallWithInwardProbe(
+            RoadSolidModel solids,
+            Vec2d center,
+            Vec2d leftNormal,
+            double lateralOffset,
+            double scale,
+            int targetY,
+            int blockCount,
+            String blockId,
+            TerrainSampler terrain,
+            RoadCorridorPlan corridorPlan,
+            ColumnResolver columnResolver,
+            StructuralSupportLookup supportLookup) {
+        if (corridorPlan == null || columnResolver == null) {
+            stackRetainingWall(
+                solids, center.add(leftNormal.multiply(lateralOffset)), targetY, blockCount, blockId,
+                terrain, corridorPlan, columnResolver, supportLookup);
+            return;
+        }
+        double sign = lateralOffset >= 0.0 ? 1.0 : -1.0;
+        double[] inwardProbes = {0.0, 0.5, 1.0};
+        for (double inward : inwardProbes) {
+            double adjusted = lateralOffset - sign * inward * scale;
+            if (Math.signum(adjusted) != 0.0 && Math.signum(adjusted) != Math.signum(lateralOffset)) {
+                continue;
+            }
+            Vec2d planPoint = center.add(leftNormal.multiply(adjusted));
+            if (isProtectedEdge(planPoint, corridorPlan, columnResolver)) {
+                return;
+            }
+            if (resolveOwnedSurfaceY(planPoint, targetY, corridorPlan, columnResolver) != null) {
+                stackRetainingWall(
+                    solids, planPoint, targetY, blockCount, blockId,
+                    terrain, corridorPlan, columnResolver, supportLookup);
+                return;
             }
         }
     }
@@ -895,8 +940,8 @@ public final class RoadStationFacilityGenerator {
             StationFacilityRun run,
             String defaultMaterial,
             MaterialResolver materialResolver) {
-        String material = run.getMaterial();
-        if (material == null || material.isBlank()) {
+        String material = StationFacilityRun.sanitizeMaterial(run.getMaterial());
+        if (material == null || material.indexOf(':') <= 0) {
             material = defaultMaterial;
         }
         return materialResolver.resolve(material);

@@ -88,13 +88,15 @@ public final class StationFacilityResolver {
         if (!RoadStationing.isStationable(network, road)) {
             return List.of();
         }
-        return RoadStationing.orientedSegment(network, road, edge.getId())
-            .map(oriented -> activeInRange(
-                road,
-                oriented.startStation(),
-                oriented.endStation(),
-                RoadStationing.canonicalLength(network, road)))
-            .orElse(List.of());
+        double roadEnd = RoadStationing.canonicalLength(network, road);
+        java.util.LinkedHashSet<StationFacilityRun> matched = new java.util.LinkedHashSet<>();
+        for (var oriented : RoadStationing.orientedSegments(network, road)) {
+            if (!edge.getId().equals(oriented.edgeId())) {
+                continue;
+            }
+            matched.addAll(activeInRange(road, oriented.startStation(), oriented.endStation(), roadEnd));
+        }
+        return List.copyOf(matched);
     }
 
     public static boolean hasActiveKind(
@@ -170,10 +172,13 @@ public final class StationFacilityResolver {
             .append(' ')
             .append(sideLabel(side));
         if (height != null) {
-            line.append(" H=").append(formatHeight(height));
+            line.append(' ').append(PlotI18n.tr(
+                "plugin.road.station_facility_summary_height", formatHeight(height)));
         }
         if (material != null && !material.isBlank()) {
-            line.append(" M=").append(material);
+            line.append(' ').append(PlotI18n.tr(
+                "plugin.road.station_facility_summary_material",
+                com.plot.plugin.road.RoadMaterialUtils.getDisplayName(material.trim())));
         }
         return line.toString();
     }

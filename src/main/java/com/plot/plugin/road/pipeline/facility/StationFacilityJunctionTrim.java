@@ -31,6 +31,9 @@ public final class StationFacilityJunctionTrim {
             if (!Double.isFinite(localDistance) || !Double.isFinite(edgeLength) || edgeLength < 0.0) {
                 return false;
             }
+            if (skipStart + skipEnd >= edgeLength - EPSILON) {
+                return false;
+            }
             if (localDistance + EPSILON < skipStart) {
                 return false;
             }
