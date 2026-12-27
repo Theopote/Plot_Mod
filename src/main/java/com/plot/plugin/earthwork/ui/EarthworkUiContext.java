@@ -71,6 +71,12 @@ public final class EarthworkUiContext {
     private final Map<String, EarthworkSectionCutSpec> sectionCutByZone = new LinkedHashMap<>();
     /** 会话级：各分区剖面结果（预览就绪后重建）。 */
     private final Map<String, EarthworkSectionProfile> sectionProfileByZone = new LinkedHashMap<>();
+    /** 剖面图悬停联动到画布剖切线的世界坐标。 */
+    private String hoveredSectionZoneId = "";
+    private double hoveredSectionWorldX = Double.NaN;
+    private double hoveredSectionWorldZ = Double.NaN;
+    private int hoveredSectionFrame = -1;
+    private boolean profileChartExpanded = false;
     /** 场地分区重叠分析缓存（区域 Tab 与编辑 Tab 共享，避免编辑 Tab 每帧重算）。 */
     private com.plot.plugin.earthwork.model.EarthworkSite cachedOverlapSite;
     private int cachedOverlapSignature;
@@ -357,6 +363,44 @@ public final class EarthworkUiContext {
 
     public void nudgeSectionBlocks(double blocks) {
         mutateSelectedZoneCut(center -> ensureManualSpec(selectedRegionId, center).nudgeBlocks(blocks));
+    }
+
+    public void setSectionAngleDegrees(double degrees) {
+        mutateSelectedZoneCut(center -> {
+            EarthworkSectionCutSpec cur = ensureManualSpec(selectedRegionId, center);
+            return new EarthworkSectionCutSpec(
+                cur.originX(), cur.originZ(), Math.toRadians(degrees), cur.viewSign(), true);
+        });
+    }
+
+    public void setHoveredSectionWorldPoint(String zoneId, double worldX, double worldZ) {
+        if (zoneId == null || zoneId.isBlank() || !Double.isFinite(worldX) || !Double.isFinite(worldZ)) {
+            return;
+        }
+        hoveredSectionZoneId = zoneId;
+        hoveredSectionWorldX = worldX;
+        hoveredSectionWorldZ = worldZ;
+        hoveredSectionFrame = ImGui.getFrameCount();
+    }
+
+    public double[] hoveredSectionWorldPoint(String zoneId) {
+        if (zoneId == null || !zoneId.equals(hoveredSectionZoneId)) {
+            return null;
+        }
+        if (Math.abs(ImGui.getFrameCount() - hoveredSectionFrame) > 1
+                || !Double.isFinite(hoveredSectionWorldX)
+                || !Double.isFinite(hoveredSectionWorldZ)) {
+            return null;
+        }
+        return new double[] {hoveredSectionWorldX, hoveredSectionWorldZ};
+    }
+
+    public boolean isProfileChartExpanded() {
+        return profileChartExpanded;
+    }
+
+    public void toggleProfileChartExpanded() {
+        profileChartExpanded = !profileChartExpanded;
     }
 
     public void flipSectionView() {

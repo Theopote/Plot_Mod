@@ -270,7 +270,8 @@ public class EarthworkPlugin extends Plugin implements IBuildingPadElevationServ
                         continue;
                     }
                     EarthworkSectionProfileCanvasRenderer.render(
-                        drawList, camera, entry.getValue(), uiContext.host().coordinates(), false);
+                        drawList, camera, entry.getValue(), uiContext.host().coordinates(), false,
+                        uiContext.hoveredSectionWorldPoint(entry.getKey()));
                 }
                 if (selectedZoneId != null && !selectedZoneId.isBlank()) {
                     EarthworkSectionProfileCanvasRenderer.render(
@@ -278,7 +279,8 @@ public class EarthworkPlugin extends Plugin implements IBuildingPadElevationServ
                         camera,
                         uiContext.sectionProfileForZone(selectedZoneId),
                         uiContext.host().coordinates(),
-                        true);
+                        true,
+                        uiContext.hoveredSectionWorldPoint(selectedZoneId));
                 }
             }
         }

@@ -22,6 +22,10 @@ public final class EarthworkSectionProfileCanvasRenderer {
     private static final float HEAD_LENGTH = 14f;
     private static final float TRI_SIZE = 9f;
 
+    private static final int LABEL_BG_COLOR = 0xCC181B22;
+    private static final int HOVER_DOT_COLOR = 0xFFFFFF66; // bright cyan-yellow ABGR
+    private static final int HOVER_RING_COLOR = 0xFFFFFFFF;
+
     private EarthworkSectionProfileCanvasRenderer() {
     }
 
@@ -30,7 +34,7 @@ public final class EarthworkSectionProfileCanvasRenderer {
             CanvasCamera camera,
             EarthworkSectionProfile profile,
             ICoordinateService coordinates) {
-        render(drawList, camera, profile, coordinates, true);
+        render(drawList, camera, profile, coordinates, true, null);
     }
 
     public static void render(
@@ -39,12 +43,23 @@ public final class EarthworkSectionProfileCanvasRenderer {
             EarthworkSectionProfile profile,
             ICoordinateService coordinates,
             boolean selected) {
+        render(drawList, camera, profile, coordinates, selected, null);
+    }
+
+    public static void render(
+            ImDrawList drawList,
+            CanvasCamera camera,
+            EarthworkSectionProfile profile,
+            ICoordinateService coordinates,
+            boolean selected,
+            double[] hoveredWorldXZ) {
         if (drawList == null || camera == null || profile == null || !profile.hasDrawableCutLine()) {
             return;
         }
+        WorldProjectionSnapshot projection = captureProjectionOnce(coordinates);
         EarthworkSectionProfile.SectionCutLine line = profile.sectionCutLine();
-        Vec2d startCanvas = worldToCanvas(line.startWorldX(), line.startWorldZ(), coordinates);
-        Vec2d endCanvas = worldToCanvas(line.endWorldX(), line.endWorldZ(), coordinates);
+        Vec2d startCanvas = worldToCanvas(line.startWorldX(), line.startWorldZ(), projection);
+        Vec2d endCanvas = worldToCanvas(line.endWorldX(), line.endWorldZ(), projection);
         if (startCanvas == null || endCanvas == null) {
             return;
         }
@@ -64,14 +79,14 @@ public final class EarthworkSectionProfileCanvasRenderer {
         float uy = dy / len;
 
         // 看向法向：世界 → 画布差分再投到屏幕，避免仅用屏幕旋转近似
-        Vec2d midCanvas = new Vec2d(
+        Vec2d midWorld = new Vec2d(
             (line.startWorldX() + line.endWorldX()) * 0.5,
             (line.startWorldZ() + line.endWorldZ()) * 0.5);
         Vec2d viewTipWorld = new Vec2d(
-            midCanvas.x + line.viewNx(),
-            midCanvas.y + line.viewNz());
-        Vec2d midCanvasPos = worldToCanvas(midCanvas.x, midCanvas.y, coordinates);
-        Vec2d tipCanvas = worldToCanvas(viewTipWorld.x, viewTipWorld.y, coordinates);
+            midWorld.x + line.viewNx(),
+            midWorld.y + line.viewNz());
+        Vec2d midCanvasPos = worldToCanvas(midWorld.x, midWorld.y, projection);
+        Vec2d tipCanvas = worldToCanvas(viewTipWorld.x, viewTipWorld.y, projection);
         float vnx;
         float vny;
         if (midCanvasPos != null && tipCanvas != null) {
@@ -105,6 +120,43 @@ public final class EarthworkSectionProfileCanvasRenderer {
             drawList, x0 + ux * headLen * 0.55f, y0 + uy * headLen * 0.55f, vnx, vny, color, triSize);
         drawViewTriangle(
             drawList, x1 - ux * headLen * 0.55f, y1 - uy * headLen * 0.55f, vnx, vny, color, triSize);
+
+        // 标注 A / A'：与剖面图左右端严格一致（翻转看向后 A/A' 对调）
+        if (selected && len >= 24f) {
+            boolean flipped = profile.viewSign() < 0;
+            String startLabel = flipped ? "A'" : "A";
+            String endLabel = flipped ? "A" : "A'";
+            drawEndpointTag(drawList, x0 - ux * 12f, y0 - uy * 12f, startLabel, color);
+            drawEndpointTag(drawList, x1 + ux * 12f, y1 + uy * 12f, endLabel, color);
+        }
+
+        // 剖面图悬停点在画布剖切线上的联动指示圆点
+        if (hoveredWorldXZ != null && hoveredWorldXZ.length >= 2
+                && Double.isFinite(hoveredWorldXZ[0]) && Double.isFinite(hoveredWorldXZ[1])) {
+            Vec2d hoverCanvas = worldToCanvas(hoveredWorldXZ[0], hoveredWorldXZ[1], projection);
+            if (hoverCanvas != null) {
+                Vec2d hoverScreen = camera.worldToScreen(hoverCanvas);
+                float hx = (float) hoverScreen.x;
+                float hy = (float) hoverScreen.y;
+                drawList.addCircleFilled(hx, hy, 5.0f, HOVER_DOT_COLOR);
+                drawList.addCircle(hx, hy, 5.5f, PluginUiColors.RING_DARK, 16, 1.6f);
+                drawList.addCircle(hx, hy, 8.5f, HOVER_RING_COLOR, 16, 1.4f);
+            }
+        }
+    }
+
+    private static void drawEndpointTag(
+            ImDrawList drawList, float cx, float cy, String text, int color) {
+        imgui.ImVec2 size = imgui.ImGui.calcTextSize(text);
+        float padX = 4f;
+        float padY = 1.5f;
+        float bx0 = cx - size.x * 0.5f - padX;
+        float by0 = cy - size.y * 0.5f - padY;
+        float bx1 = cx + size.x * 0.5f + padX;
+        float by1 = cy + size.y * 0.5f + padY;
+        drawList.addRectFilled(bx0, by0, bx1, by1, LABEL_BG_COLOR, 3f);
+        drawList.addRect(bx0, by0, bx1, by1, color, 3f);
+        drawList.addText(cx - size.x * 0.5f, cy - size.y * 0.5f, color, text);
     }
 
     private static void drawSectionHead(
@@ -155,16 +207,21 @@ public final class EarthworkSectionProfileCanvasRenderer {
             color);
     }
 
-    private static Vec2d worldToCanvas(double worldX, double worldZ, ICoordinateService coordinates) {
+    private static WorldProjectionSnapshot captureProjectionOnce(ICoordinateService coordinates) {
         if (coordinates == null) {
-            return new Vec2d(worldX, worldZ);
+            return null;
         }
         try {
             WorldProjectionSnapshot projection = coordinates.captureProjection();
-            if (projection != null && projection.isValid()) {
-                return projection.toCanvas(new Vec2d(worldX, worldZ));
-            }
+            return projection != null && projection.isValid() ? projection : null;
         } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    private static Vec2d worldToCanvas(double worldX, double worldZ, WorldProjectionSnapshot projection) {
+        if (projection != null) {
+            return projection.toCanvas(new Vec2d(worldX, worldZ));
         }
         return new Vec2d(worldX, worldZ);
     }
