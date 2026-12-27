@@ -1,6 +1,6 @@
 # 桥梁设计器实现架构
 
-2026-12-20 工作树快照。生产挖方与道路接管均冻结。交付边界见 [验收矩阵](BRIDGE_FINAL_ACCEPTANCE.md)。
+2026-12-27 工作树快照。生产挖方与道路接管均冻结。交付边界见 [验收矩阵](BRIDGE_FINAL_ACCEPTANCE.md)。
 
 ## 数据与作用域
 
@@ -12,7 +12,7 @@ BridgeProject.schemaVersion 为 1。Design 保存 UUID、revision、名称、世
 
 1. BridgePanel 保存未提交输入。BridgePath 处理有方向的中心线，BridgeProfile 计算标高，BridgeSpans 保留人工站点、锁与排除区。BridgePathFit 只调整可适配的尺寸，经过 prepare 后交还草稿。预设卡片由测试场景生成，不作施工证据。
 2. BridgePlanner.prepare 计算桥面、构件离散和支撑布局。梁式及栈桥可用的路径组合由实际校验决定。拱、刚构、桁架、斜拉、悬索使用直线平坡约束。BridgeRod 离散杆件，BridgeCrossSection.Partition 分配桥面单元。
-3. Layout.finish 经 BridgeSite 验证材质与世界列，BridgeSupports、BridgeApproachPlanner 等共享地形预算。栏杆、灯、轨道与廊桥并入同一批 writes 和角色表。地形快照绑定 key，调用方必须使用最终 plan.key()。每个位置只有一个目标。写入哈希不替代项目、版本、世界连接、维度、投影、地形、材质、算法和策略校验。
+3. Layout.finish 经 BridgeSite 验证材质与世界列，BridgeSupports、BridgeApproachPlanner 等共享地形预算。栏杆、灯、轨道与廊桥并入同一批 writes 和角色表。地形快照绑定 key，调用方必须使用最终 plan.key()。每个位置只有一个目标。BridgePlacementPlan 在复制和排序前按 SlabPlanner.MAX_WRITES 检查 8192 写入上限，含 AIR。缺失角色的旧快照仅供预览。普通施工与联合核对都要求角色表完整，且有地形快照时 key 必须包含该快照摘要。服务端原生材料回归与客户端共享 BridgeSite.verifyMaterial。写入哈希不替代项目、版本、世界连接、维度、投影、地形、材质、算法和策略校验。
 4. BridgePreview 用服务实例和 UUID 限定 Ghost 所有者。过期 token 不得重新发布。AIR 切挖仅显示轮廓。BridgePlacementPlan.isUsableForPreview 与 isEligibleForConstruction 分开，含正式切挖或 importOnly 均不可施工。
 5. BridgeRuntime.build 再验项目、权限、世界、快照和可达性。BridgeBuild.startOwned 进入共享 History 与 checked placement，按 executionWaves 等待前置确认。基础先于上部，塔和锚先于索，柱先于屋顶，桥面先于栏杆和轨道，灯最后。撤销逆批次，重做复查。只有可确认的成功位置进入可回放范围。BridgeRecovery 保存需核对记录，重叠操作受阻。客户端观察不等同于服务端归属证明。
 
@@ -29,6 +29,10 @@ RoadSectionSnapshot.alignRaster 在记录预算内核对至少 5 格长的正交
 RoadSectionSnapshot.surfaces 只导出所选边的预期路面坐标，最多 32768 条。RoadSectionView.selectedSurfaces 复核项目来源、版本、摘要和实例。BridgeRoadImport.coverage 以原始道路的最近线段投影、半开里程和精确 XYZ 检查桥面。等距线段对区间归属结论不一致时不输出覆盖统计。未匹配的首格按 X、Y、Z 排序，避免集合遍历顺序影响结果。反查只看区段内预期路面，正查遍历全部桥面。
 
 BridgeRoadImport.Partition 对区段内预期路面与全桥桥面坐标的并集逐格分类。SHARED 与 ROAD_ONLY 分别表示同高共用和道路独有。END_SHARED 与 END_EXTRA 区分端外有无同源路面。区段内未匹配桥面按同列是否有其他高度的道路期望分为 HEIGHT_MISMATCH 与 DECK_EXTRA。otherOverlaps 单列非桥面或非同源路面的实际重叠写入，包括清空。分类与计数在比较时一次性生成。该结果没有写入或排除权限。
+
+BridgeOwnership.Watch 只负责显示失效。比较面板每秒最多启动一次日志读取，已有读取未完成时不再提交。后台只读取路径和不可变归属记录，面板在后续帧消费结果。重新比较后不再消费旧任务的结果。轮询不提供写入许可。
+
+BridgeOwnership.Reservation 只绑定已有归属。BridgeRoadBatch.History 先锁定归属日志并核验完整记录，再申请恢复记录，最后提交调度器。调度结束并处理恢复日志后关闭归属锁通道。重新捕获相同几何的道路也会使旧任务失效。该路径没有向客户端授予施工权限。
 
 BridgeOwnership.History 通过 CommandService 预留提交窗口，按项目、快照、历史代次和完整日志校验回放。撤销与重做追加逆向或正向事件，重新关联在一次发布中替换归属。生产界面仍只读取检查结果。BridgeOwnership 保存设计归属事件，生产比较入口 BridgeRuntime.compareRoad 只读取并显示状态。BridgeSession.ownership 按当前项目身份建立访问端。作用域包含项目 ID、已保存项目路径、世界和维度。每条事件保存桥梁版本、道路边身份、网络版本、投影、来源几何摘要和半开区间。释放必须与活动声明完全一致，保留历史，不删除世界结构。单个日志最多 1024 条事件、4 MiB。
 

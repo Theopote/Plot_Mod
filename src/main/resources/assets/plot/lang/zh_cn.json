@@ -324,6 +324,7 @@
   "plugin.bridge.road_candidate_conflicts": "重复写入 / 保护空间写入 / 未解决的边界格",
   "plugin.bridge.road_candidate_unknown": "当前数据无法生成双侧候选计划。",
   "plugin.bridge.road_ownership": "归属记录 · 本桥有效 / 冲突 / 历史释放次数",
+  "plugin.bridge.road_ownership_changed": "道路归属记录已变化，请重新比较道路计划。",
   "plugin.bridge.road_ownership_invalid": "无法核验归属记录或桥梁存档，请保留原文件并检查项目。",
   "plugin.bridge.road_ownership_protect": "存在过期或已释放记录，旧结构可能仍在世界中。请核查现场。",
   "plugin.bridge.road_protected_detail": "保护空间内清空 / 非空气写入",

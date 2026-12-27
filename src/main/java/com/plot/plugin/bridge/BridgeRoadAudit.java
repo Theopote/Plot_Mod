@@ -11,7 +11,9 @@ record BridgeRoadAudit(int roadWrites, int bridgeWrites, int sharedSurfaces) {
     static BridgeRoadAudit verify(BridgePlacementPlan plan, Map<Position, Cell> full,
                                   BridgeRoadImport.Partition split, BridgeRoadCandidates pair,
                                   BridgeRoadCandidates.Recheck check) {
-        require(plan.importOnly() && pair.duplicates().isEmpty() && pair.unresolved().isEmpty()
+        require(plan.importOnly() && plan.isUsableForPreview(plan.key(), plan.job())
+            && plan.hasConstructionEvidence() && !plan.hasFormalCuts()
+            && pair.duplicates().isEmpty() && pair.unresolved().isEmpty()
             && pair.heldOutside().isEmpty() && check.omittedClears().equals(pair.protectedWrites())
             && check.observed().air() == pair.protectedWrites().size()
             && check.observed().occupied() == 0 && check.observed().unknown() == 0);

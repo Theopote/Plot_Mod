@@ -60,9 +60,11 @@ public record BridgePlacementPlan(Key key, UUID job, List<Write> writes, List<Di
         Objects.requireNonNull(key);
         Objects.requireNonNull(job);
         Objects.requireNonNull(materialStatus);
+        // The design volume limit is much larger than the formal write budget.
+        if (writes.size() > SlabPlanner.MAX_WRITES) throw new IllegalArgumentException("budget");
+        if (roles.size() > writes.size()) throw new IllegalArgumentException("role_coverage");
         diagnostics = List.copyOf(diagnostics);
         roles = Map.copyOf(roles);
-        if (writes.size() > BridgeProject.MAX_VOLUME) throw new IllegalArgumentException("budget");
         Comparator<Write> order = terrain == null ? POSITION
             : Comparator.comparingInt((Write w) -> terrain.rank(w)).thenComparing(POSITION);
         writes = List.copyOf(writes).stream().sorted(order).toList();
@@ -106,7 +108,13 @@ public record BridgePlacementPlan(Key key, UUID job, List<Write> writes, List<Di
      * automatically constructible while excavation lifecycle stays frozen for users.
      */
     public boolean isEligibleForConstruction(Key current, UUID activeJob) {
-        return isUsableForPreview(current, activeJob) && !hasFormalCuts() && !importOnly;
+        return isUsableForPreview(current, activeJob) && hasConstructionEvidence() && !hasFormalCuts() && !importOnly;
+    }
+
+    /** Older snapshots without roles can be inspected, but cannot drive either writer. */
+    boolean hasConstructionEvidence() {
+        return !writes.isEmpty() && roles.size() == writes.size()
+            && (terrain == null || key.terrain().endsWith("/" + terrain.digest()));
     }
 
     public String writeHash() {

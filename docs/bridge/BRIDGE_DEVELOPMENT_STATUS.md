@@ -38,14 +38,14 @@
 | R6 | R6-01 斜拉塔/索/桥面 | NOT STARTED | IMPLEMENTED | BridgeStayTest、RailingTest | 见工作记录 |
 | R7 | R7-01 悬索主缆/吊索/锚 | NOT STARTED | IMPLEMENTED | BridgeSuspensionTest、RailingTest | 见工作记录 |
 | R8 | R8-01 栈桥、R8-02 廊桥 | NOT STARTED | IN PROGRESS | BridgeTrestleTest、BridgeCoverTest、RailingTest | 已实现栈桥、廊桥，客户端待验 |
-| R8 | R8-03 附属、R8-04 预设 | PARTIAL | IN PROGRESS | RailingTest、BridgeCatalogTest | 30 项模拟场地，正交平坡单轨 |
+| R8 | R8-03 附属、R8-04 预设 | PARTIAL | IN PROGRESS | RailingTest、BridgeCatalogTest | 30 项服务端建造和回放通过，附加正交平坡带灯单轨通过 |
 | R8 | R8-05 四标签最终 UI | PARTIAL | IN PROGRESS | | |
 | R9 | R9-01 只读道路导入 | PARTIAL | IN PROGRESS | BridgeRoadImportTest | 有效预览、已保存项目、2–64 点开放中心线，含逐格匹配的等坡及分段坡 |
 | R9 | R9-02 独占归属和接缝 | PARTIAL | IN PROGRESS | BridgeRoadImportTest | 只读 XYZ、桥下、净空、同源重叠及正交、斜交与折线端部预检，未接管 |
 | R10 | R10-01..05 性能、故障、回归、真机、交付 | PARTIAL | IN PROGRESS | BridgePerformanceTest 与交付文档 | 本地全量通过，真机与当前 CI 待验 |
 
 阶段停止点：R9 只读导入与预检
-下一最先可执行任务：R9-02 D906 复核双侧正式计划与生产准入条件，接续 D908–D909 生产归属与回放联验及 D910 客户端只读步骤，保留生产准入限制，R8-05 客户端验收，保留 R3-02 扩展验收项。R1 客户端与发布准入继续冻结。
+下一最先可执行任务：R9-02 D906 复核双侧正式计划与生产准入条件，接续 D908–D909 客户端归属与回放联验及 D910 客户端只读步骤，保留生产准入限制，R8-05 客户端验收，保留 R3-02 扩展验收项。R1 客户端与发布准入继续冻结。
 安全冻结是否变化：否（证据及确认人，不得提前解除）
 
 ### CUT 风险关闭记录
@@ -255,6 +255,14 @@
 | 2026-12-27 | 440d0730e | 导入前六组施工哈希 | 0 | 1/0/0 | bridge-r9-historical.log | PASS |
 | 2026-12-27 | 36ad67255 + D908 | 桥梁、调度器、道路命令 | 0 | 493/0/0 | bridge-r9-redo-exact.log | PASS |
 | 2026-12-27 | 20b320089 + D907–D909 | 路网快照、桥梁、调度器、道路命令 | 0 | 497/0/0 | bridge-r9-world-stale.log | PASS |
+| 2026-12-27 | 76dc3780a + 归属锁 | 路网快照、桥梁、调度器、道路命令 | 0 | 498/0/0 | bridge-r9-claim-verified.log | PASS |
+| 2026-12-27 | 47328f7eb + 面板失效保护 | 桥梁、道路、调度器和语言 | 0 | 500/0/0 | bridge-r9-watch.log | PASS |
+| 2026-12-27 | 47328f7eb + 面板失效保护 | test build runServerSmoke runGameTest --continue | 0 | 8192/0/2 | bridge-r10-watch-full.log | PASS，25 GameTest 和冒烟通过 |
+| 2026-12-27 | faf9004bf + 联合与曲线场地 | test build runServerSmoke runGameTest --continue | 0 | 8192/0/2 | bridge-r10-server-joint-full.log | 单测复用，27 GameTest 和冒烟通过 |
+| 2026-12-27 | 35f4c7554 + 全预设施工与目录校验 | test build runServerSmoke runGameTest --continue | 0 | 8192/0/2 | bridge-r10-catalog-final.log | PASS，27 GameTest 和冒烟通过 |
+| 2026-12-27 | cfcf43b3c + F03 | test build runServerSmoke runGameTest --continue | 0 | 8195/0/2 | bridge-f03-full.log | PASS，28 GameTest 和冒烟通过 |
+| 2026-12-27 | 76dc3780a + 归属锁 | 全仓首次 | 1 | 8190/1/2 | bridge-r10-claim-full.log | 路灯语言键和场地越界，已修复 |
+| 2026-12-27 | 76dc3780a + 归属锁与路灯修复 | test build runServerSmoke runGameTest --continue | 0 | 8191/0/2 | bridge-r10-claim-final.log | PASS，25 GameTest 和冒烟通过 |
 | 2026-12-27 | 9109f9df3 | test build runServerSmoke runGameTest --continue | 0 | 8177/0/2 | bridge-r10-world-full.log | PASS，25 GameTest 和冒烟通过 |
 | 2026-12-27 | 8260dd4b1 + 恢复目录保护 | test build runServerSmoke runGameTest --continue | 0 | 8173/0/2 | bridge-r10-recovery-lock-full.log | PASS，25 GameTest 和冒烟通过 |
 | 2026-12-27 | 82532d407 + 阶段校验 | 全量首次 | 1 | 8167/3/2 | bridge-r10-stages-full.log | 英文缺键及 R08、R09 隧道基准差异 |
@@ -363,6 +371,44 @@ BridgeStay 由已验证的支撑布局确定塔站，H/A 双侧使用边带，�
 
 - X808 独立 bridge_yard 中实测平板、箱梁、双梁、拱、刚构、桁架、斜拉、悬索、栈桥、廊桥及轨道带灯共 11 种配置。以正式 plan.key() 进入 BridgeBuild，使用同步 ServerWorld 写入与正常更新，逐格比对施工、撤销、重做、再次撤销。此项不覆盖客户端异步延迟或外部编辑竞态。
 - R8-04 设计面板按族筛选和真实投影卡片；适配按钮对适用结构计算拱高、面板数、塔索/吊杆、柱距、变截面过渡或等跨数，保留路径、断面、纵断面、材质与锁定点，prepare 失败不应用。不替代正式预览。R8-05 标高及纵断面在路径页，横断面、支撑、桥台、附属与材质在构件页。客户端窄窗、弹窗取消和双语手动未验。
+
+### F03 正式计划施工准入（2026-12-27，cfcf43b3c 加工作树）
+
+计划构造器原用设计体积限制，已改为复制与排序前按 8192 格正式预算拒绝，计入 AIR。普通施工和联合核对均要求完整角色及匹配的地形摘要。缺角色的兼容快照仍可预览。联合核对额外拒绝未验证材料和正式挖方计划，不改变接管权限。
+
+[BridgeAdmissionTest](../../src/test/java/com/plot/plugin/bridge/BridgeAdmissionTest.java) 覆盖 8192/8193、同位同材与异材、角色缺漏及替换。对 30 个预设注入材质或边界拒绝，验证缺角色、材料未验证和有地形时未绑定的计划无法投递，发送计数与历史项均为零。BridgeRoadGenerationTest 对正反向纵坡复核联合拒绝。BridgeCatalogTest 验证重复计划哈希，CutPlanBoundaryTest 与 CutEvidenceTest 核对 AIR、角色和证据。
+
+[unsafeMaterialsCannotProduceAFormalPlan](../../src/gametest/java/com/plot/plugin/bridge/BridgeUnderwaterGameTest.java) 与生产共用 BridgeSite.verifyMaterial，在真实注册表上拒绝 10 例非法材料，5 tick 后逐格核对见证区未改变。bridge-f03-world.log 专项 501 项和 28 项 GameTest 通过；追加重复目标和角色替换断言后 bridge-f03-full.log 全仓 8195 通过、2 跳过、0 失败、0 错误。构建、28 项 GameTest 和服务端冒烟通过，耗时 4 分 51 秒。F03 通过，F08/F11 保持冻结。
+
+### R8-04 / F13 全部预设的真实施工验证（2026-12-27，35f4c7554 加工作树）
+
+[BridgeCatalogTest](../../src/test/java/com/plot/plugin/bridge/BridgeCatalogTest.java) 验证 8 组共 30 个注册 ID、正式计划、角色、双语和存档往返。新增按相同基准位置比较所有写入的 XYZ 集合，忽略材料后仍有 30 种形状。按正式计划生成的目录行与 [预设矩阵](BRIDGE_PRESET_CATALOG.md) 逐行一致。专项日志 bridge-r8-preset-parity.log。
+
+[BridgeUnderwaterGameTest.x808_familyConstructionAndHistory](../../src/gametest/java/com/plot/plugin/bridge/BridgeUnderwaterGameTest.java) 从 11 个样例扩展到全部 30 个预设及 1 个附加带灯单轨配置。每项先核验绑定地形后的施工标识、批次覆盖、原生方块和坐标唯一性，再在 ServerWorld 中施工、撤销、重做、再次撤销。每个阶段立即和下一游戏刻分别逐格回读，历史只登记一次。S 弯正反向同步采用该检查。首次试验误用绑定地形前的标识，修正测试后 bridge-r8-catalog-bound.log 与 bridge-r8-catalog-ticks.log 均通过。27 项 GameTest 中 X808 是一个参数循环，附加单轨不计入预设数。F13 达到总纲要求。X807 与 M09–M10 客户端体验仍待实测。
+
+bridge-r10-catalog-final.log 全仓回归用时 4 分 53 秒，8192 通过、2 跳过、0 失败、0 错误。构建、27 项 GameTest 与独立服务端冒烟通过。
+
+### R9-02 D906/D908 与 R3-02 独立服务端验收（2026-12-27，faf9004bf 加工作树）
+
+jointRoadReplay 使用 80 格纵坡道路实际网络预览和里程 16 至 64 的导入桥正式计划。规划采用可重复的地形样本，方块读写仅限 bridge_yard。核对两端接缝、共用路面目标、唯一坐标和清空保护。复查后放入金块，首批在到达写入器前拒绝，方块及空账本保持不变。移除测试金块后按阶段施工、撤销、重做、再撤销，每阶段后等待 5 tick，比对 ServerWorld 全部目标状态和保护位置。采用同步测试端口与 BridgeRoadBatch.Attempt，未接入生产 History 或远程客户端。导入计划仍禁止普通建造。
+
+curvedSweepHistoryBothDirections 使用半径 12 的双转向平板桥，在真实服务端按正反方向分别执行建造、撤销、重做、再次撤销和逐格回读。首次编译引用类型错误已更正为 BridgePath.Shape 和 Point。bridge-r9-server-guard.log 26 项通过，bridge-r3-server-curve.log 27 项通过。bridge-r10-server-joint-full.log 构建、27 项 GameTest 和独立服务端冒烟通过，耗时 27 秒。单测任务 UP-TO-DATE，复核原 XML 为 8192 通过、2 跳过、0 失败、0 错误。
+
+### R9-02 D909–D910 道路比较面板失效保护（2026-12-27，47328f7eb 加工作树）
+
+面板显示比较结果时，BridgeOwnership.Watch 每秒最多发起一次后台读取，同一比较最多一个在途读取。只传路径和不可变日志，不访问世界、会话或 UI。另一个会话修改日志、日志损坏或无法读取时，面板清除比较、复查和写入核对结果，并区分需要重新比较与存档异常。选择或预览失效时丢弃旧观察对象。只读轮询存在刷新延迟，不能替代提交时的锁内验证。
+
+bridge-r9-watch.log 联合专项 500 通过，包含语言键一致性、双会话变更、慢读取合并、重建比较和损坏日志保留。D910/M13 客户端尚未执行，未开启接管。
+
+bridge-r10-watch-full.log 全仓回归用时 7 分 40 秒，8192 通过、2 跳过、0 失败、0 错误。构建、25 项 GameTest 与独立服务端冒烟通过。
+
+### R9-02 D908–D909 联合任务归属锁（2026-12-27，76dc3780a 加工作树）
+
+BridgeRoadBatch.History 在建造、撤销、重做和重试前都通过 BridgeOwnership.Reservation 获取归属日志发布锁。要求当前设计唯一匹配、没有竞争或释放记录。锁内核验项目存档、完整日志与道路切片，运行中复核项目对象、道路快照身份、桥梁版本、世界、维度和投影。结算恢复日志后释放归属锁，启动异常也释放。未增加客户端接管入口。
+
+BridgeOwnershipTest 使用两个独立会话，覆盖未接管、竞争释放、同内容换快照、过期日志和已释放。BridgeRoadGenerationTest 正反向纵坡使用临时目录中已提交的归属日志，复用调度器冲突、中断及重复回调场景。bridge-r9-claim-verified.log 联合专项 498 通过。真实客户端写入、跨进程强退和多人世界仍待验证。
+
+首次全仓 bridge-r10-claim-full.log 发现路灯缺 9 个英文键，预设排至 Z=42 超出原场地 Z=24 上界。补齐英文键，lamp_yard 从 49×28×25 扩为 49×28×49，并在放置前断言坐标范围。保留原有邻块更新、支撑与状态检查。bridge-r10-lamp-check.log 语言及 25 项 GameTest 通过。bridge-r10-claim-final.log 全仓用时 5 分 29 秒，8191 通过、2 跳过、0 失败、0 错误。构建、25 项 GameTest 与独立服务端冒烟通过。
 
 ### R9-02 D907–D909 路网预览、切换维度与版本失效（2026-12-27，20b320089 加工作树）
 
@@ -553,19 +599,19 @@ BridgeRoadImport.checked 在等坡未匹配时为分离的单格升降生成成�
 |---|---|---|
 | F01 数据/兼容 | PARTIAL | BridgeFoundationTest、BridgeRoadImportTest，M02 待验 |
 | F02 身份/生命周期 | PARTIAL | BridgePreview、BridgeRuntime、BridgeSession，M12 待验 |
-| F03 正式 plan | PARTIAL | BridgeCatalogTest 全预设、CutEvidenceTest、导入禁建，真实材质全覆盖待验 |
+| F03 正式 plan | PASS | [BridgeAdmissionTest](../../src/test/java/com/plot/plugin/bridge/BridgeAdmissionTest.java)、BridgeCatalogTest、CutPlanBoundaryTest、CutEvidenceTest 与 unsafeMaterialsCannotProduceAFormalPlan。全预设、预算、角色、重复、AIR、非法材料与越界零写入。bridge-f03-full.log |
 | F04 几何 | PARTIAL | BeamSectionTest、BridgeCurveTest，完整角度矩阵待核 |
 | F05 路径/纵断面 | PARTIAL | BridgeProfileTest、BridgeSpansTest，复杂曲坡仍受限 |
-| F06 构件 | PARTIAL | X808 服务端 11 种配置与专项测试，M03、M07–M09 待验 |
+| F06 构件 | PARTIAL | X808 服务端 30 个预设及带灯单轨与专项测试，M03、M07–M09 待验 |
 | F07 地形 | PARTIAL | BridgeUnderwaterGameTest，客户端区块与保护复验待做 |
 | F08 挖方 | BLOCKED | E07/E08 受控测试，生产冻结，M06、M12 待验 |
 | F09 Ghost | PARTIAL | BridgePreview、CutEvidenceTest，实际渲染待验 |
 | F10 施工/History | PARTIAL | RailingTest、X808、BridgeRecovery，M11–M12 待验 |
 | F11 道路协作 | BLOCKED | 只读导入和坐标预检，接管事务与 D905–D910 未通过 |
 | F12 UI | PENDING MANUAL | 四标签与双语资源，M01、M10 待验 |
-| F13 预设 | PARTIAL | 30 个正式计划、真实投影，客户端与全部原生材质待验 |
+| F13 预设 | PASS | [30 项矩阵](BRIDGE_PRESET_CATALOG.md) 与正式计划一致，8 组 30 种不同坐标集合，全部通过 ServerWorld 施工和回放。bridge-r8-preset-parity.log、bridge-r8-catalog-ticks.log |
 | F14 性能 | PARTIAL | BridgePerformanceTest，缺客户端帧、网络与连续峰值 |
-| F15 旧插件/服务端 | PENDING MANUAL | bridge-r10-world-full.log 本地 8177 通过、2 跳过，服务端冒烟和 GameTest 25 通过，当前 CI 和手动未验 |
+| F15 旧插件/服务端 | PENDING MANUAL | bridge-f03-full.log 本地 8195 通过、2 跳过，服务端冒烟和 GameTest 28 通过，当前 CI 和手动未验 |
 | F16 文档/诊断 | PARTIAL | 六份交付快照，最终版本与客户端证据待补 |
 
 手工验收 M01–M15（主规范 §15.5）：目前均为 NOT RUN（此模板不代表后来测试结果）。为每项填写版本、fixture、截图/录屏或复现、预期/实际；无 GUI 不伪造。M06/M12 与挖方解冻相关；M13/M15 与道路接管相关。

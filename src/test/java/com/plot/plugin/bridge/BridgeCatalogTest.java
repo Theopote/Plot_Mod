@@ -59,6 +59,8 @@ final class BridgeCatalogTest {
         var zh = JsonParser.parseString(Files.readString(root.resolve("zh_cn.json"))).getAsJsonObject();
         var views = new LinkedHashMap<String, String>();
         var rows = new ArrayList<String>();
+        record Voxel(int x, int y, int z) {}
+        var shapes = new HashMap<Set<Voxel>, String>();
         for (var id : ids) {
             var s = PRESETS.get(id);
             int length = s.stay() == null ? 36 : 72;
@@ -69,6 +71,10 @@ final class BridgeCatalogTest {
             assertTrue(p.isEligibleForConstruction(p.key(), p.job()), id);
             assertFalse(p.writes().isEmpty());
             assertEquals(p.writes().size(), p.roles().size());
+            var shape = new HashSet<Voxel>();
+            for (var w : p.writes()) shape.add(new Voxel(w.x(), w.y(), w.z()));
+            assertEquals(p.writes().size(), shape.size(), id);
+            assertNull(shapes.putIfAbsent(Set.copyOf(shape), id), id + " duplicates an existing shape");
             for (var role : s.structure().roles()) assertTrue(p.count(role) > 0, id + " " + role);
             var waves = BridgeBuild.executionWaves(p);
             BridgeSupports.assertWaveCover(p.writes().size(), waves);
@@ -91,6 +97,9 @@ final class BridgeCatalogTest {
         }
         store.save(project);
         assertEquals(project, store.load());
+        var catalog = Files.readAllLines(Path.of("docs/bridge/BRIDGE_PRESET_CATALOG.md")).stream()
+            .filter(line -> line.startsWith("| ") && line.contains(" | bridge.")).toList();
+        assertEquals(rows, catalog, "Regenerate the catalog from the verified plans");
         rows.forEach(System.out::println);
         views.forEach((id, view) -> assertEquals(view, BridgePresetViews.projection(id), id));
     }

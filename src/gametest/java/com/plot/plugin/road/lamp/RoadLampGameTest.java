@@ -165,9 +165,14 @@ public final class RoadLampGameTest {
         for (int i = 0; i < RoadLampPresets.ALL.size(); i++) {
             var preset = RoadLampPresets.ALL.get(i);
             BlockPos base = new BlockPos(6 + 12 * (i % 4), 2, 6 + 12 * (i / 4));
+            test.assertTrue(base.getZ() < 49, Text.literal("Expand lamp_yard for " + preset.id()));
             test.setBlockState(base.down(), Blocks.STONE);
             var lamp = RoadLampCompiler.position(RoadLampCompiler.compile(preset.style()), base, 1, 0);
             for (var voxel : lamp) {
+                var local = voxel.position();
+                test.assertTrue(local.getX() >= 0 && local.getX() < 49 && local.getZ() >= 0 && local.getZ() < 49
+                        && local.getY() >= 0 && local.getY() < 28,
+                    Text.literal("Outside lamp_yard: " + preset.id() + " at " + local));
                 var parsed = BlockArgumentParser.block(registry, voxel.block(), false);
                 test.assertTrue(expected.putIfAbsent(voxel.position(), parsed) == null,
                     Text.literal("Overlapping test position for " + preset.id()));

@@ -97,6 +97,7 @@ public final class BridgePanel {
     private String error;
     private RoadSectionView roadView, pendingSync;
     private BridgeRuntime.RoadReview lastComparison;
+    private BridgeOwnership.Watch ownershipWatch;
     private int omittedClears = -1;
     private BridgeRoadAudit roadAudit;
     private final ImString roadStart = new ImString(48), roadEnd = new ImString(48);
@@ -157,8 +158,15 @@ public final class BridgePanel {
         deleting = false;
     }
 
-    private void select(Design d) {
+    private void clearComparison() {
         lastComparison = null;
+        ownershipWatch = null;
+        omittedClears = -1;
+        roadAudit = null;
+    }
+
+    private void select(Design d) {
+        clearComparison();
         pendingSync = null;
         runtime.reset();
         selectionToken++;
@@ -1589,18 +1597,32 @@ public final class BridgePanel {
             && !terrain.approach().isEmpty() && terrain.approach().cutBlocks() > 0;
         if (selected.source() != null) {
             ImGui.textWrapped(tr("road_only"));
+            if (lastComparison != null) {
+                if (!runtime.current(lastComparison)) {
+                    clearComparison();
+                } else {
+                    var status = ownershipWatch.poll(System.nanoTime());
+                    if (status != BridgeOwnership.Watch.Status.CURRENT) {
+                        clearComparison();
+                        error = status == BridgeOwnership.Watch.Status.CHANGED
+                            ? "road_ownership_changed" : "road_ownership_invalid";
+                    }
+                }
+            }
             if (ImGui.button(tr("road_compare"))) {
-                lastComparison = null;
-                omittedClears = -1;
-                roadAudit = null;
+                clearComparison();
                 try {
-                    lastComparison = runtime.compareRoad(selected);
+                    var review = runtime.compareRoad(selected);
+                    ownershipWatch = new BridgeOwnership.Watch(session.ownership(review.snapshot()),
+                        review.binding(), java.util.concurrent.ForkJoinPool.commonPool());
+                    lastComparison = review;
+                    error = null;
                 } catch (RuntimeException stale) {
                     error = "road_ownership_invalid".equals(stale.getMessage()) ? "road_ownership_invalid"
                         : "road_compare_budget".equals(stale.getMessage()) ? "road_compare_budget" : "road_source";
                 }
             }
-            if (runtime.current(lastComparison) && lastComparison.survey() != null
+            if (lastComparison != null && lastComparison.survey() != null
                     && ImGui.button(tr("road_recheck"))) {
                 try {
                     var check = runtime.recheckRoad(selected, lastComparison);
@@ -1608,8 +1630,7 @@ public final class BridgePanel {
                     omittedClears = check.result().omittedClears().size();
                     roadAudit = check.audit();
                 } catch (RuntimeException invalid) {
-                    lastComparison = null;
-                    omittedClears = -1;
+                    clearComparison();
                     error = switch (String.valueOf(invalid.getMessage())) {
                         case "permission", "busy", "road_ownership_invalid" -> invalid.getMessage();
                         default -> "road_source";

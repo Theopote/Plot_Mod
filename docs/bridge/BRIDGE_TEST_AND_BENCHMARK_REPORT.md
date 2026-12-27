@@ -2,6 +2,44 @@
 
 2026-12-22 工作树。以本机 Gradle 输出与 XML 为准。当前工作树无 CI 运行链接。旧基线 [CI 49964436997](https://github.com/Theopote/Plot_Mod/actions/runs/49964436997) 不能代替本轮验证。其他阶段命令、失败和复测见 [开发记录](BRIDGE_DEVELOPMENT_STATUS.md)。
 
+## F03 正式计划施工准入（2026-12-27，cfcf43b3c 加工作树）
+
+计划构造器原用设计体积限制，已改为复制与排序前按 8192 格正式预算拒绝，计入 AIR。普通施工和联合核对均要求完整角色及匹配的地形摘要。缺角色的兼容快照仍可预览。联合核对额外拒绝未验证材料和正式挖方计划，不改变接管权限。
+
+[BridgeAdmissionTest](../../src/test/java/com/plot/plugin/bridge/BridgeAdmissionTest.java) 覆盖 8192/8193、同位同材与异材、角色缺漏及替换。对 30 个预设注入材质或边界拒绝，验证缺角色、材料未验证和有地形时未绑定的计划无法投递，发送计数与历史项均为零。BridgeRoadGenerationTest 对正反向纵坡复核联合拒绝。BridgeCatalogTest 验证重复计划哈希，CutPlanBoundaryTest 与 CutEvidenceTest 核对 AIR、角色和证据。
+
+[unsafeMaterialsCannotProduceAFormalPlan](../../src/gametest/java/com/plot/plugin/bridge/BridgeUnderwaterGameTest.java) 与生产共用 BridgeSite.verifyMaterial，在真实注册表上拒绝 10 例非法材料，5 tick 后逐格核对见证区未改变。bridge-f03-world.log 专项 501 项和 28 项 GameTest 通过；追加重复目标和角色替换断言后 bridge-f03-full.log 全仓 8195 通过、2 跳过、0 失败、0 错误。构建、28 项 GameTest 和服务端冒烟通过，耗时 4 分 51 秒。F03 通过，F08/F11 保持冻结。
+
+## R8-04 / F13 全部预设的真实施工验证（2026-12-27，35f4c7554 加工作树）
+
+[BridgeCatalogTest](../../src/test/java/com/plot/plugin/bridge/BridgeCatalogTest.java) 验证 8 组共 30 个注册 ID、正式计划、角色、双语和存档往返。新增按相同基准位置比较所有写入的 XYZ 集合，忽略材料后仍有 30 种形状。按正式计划生成的目录行与 [预设矩阵](BRIDGE_PRESET_CATALOG.md) 逐行一致。专项日志 bridge-r8-preset-parity.log。
+
+[BridgeUnderwaterGameTest.x808_familyConstructionAndHistory](../../src/gametest/java/com/plot/plugin/bridge/BridgeUnderwaterGameTest.java) 从 11 个样例扩展到全部 30 个预设及 1 个附加带灯单轨配置。每项先核验绑定地形后的施工标识、批次覆盖、原生方块和坐标唯一性，再在 ServerWorld 中施工、撤销、重做、再次撤销。每个阶段立即和下一游戏刻分别逐格回读，历史只登记一次。S 弯正反向同步采用该检查。首次试验误用绑定地形前的标识，修正测试后 bridge-r8-catalog-bound.log 与 bridge-r8-catalog-ticks.log 均通过。27 项 GameTest 中 X808 是一个参数循环，附加单轨不计入预设数。F13 达到总纲要求。X807 与 M09–M10 客户端体验仍待实测。
+
+bridge-r10-catalog-final.log 全仓回归用时 4 分 53 秒，8192 通过、2 跳过、0 失败、0 错误。构建、27 项 GameTest 与独立服务端冒烟通过。
+
+## R9-02 D906/D908 与 R3-02 独立服务端验收（2026-12-27，faf9004bf 加工作树）
+
+jointRoadReplay 使用 80 格纵坡道路实际网络预览和里程 16 至 64 的导入桥正式计划。规划采用可重复的地形样本，方块读写仅限 bridge_yard。核对两端接缝、共用路面目标、唯一坐标和清空保护。复查后放入金块，首批在到达写入器前拒绝，方块及空账本保持不变。移除测试金块后按阶段施工、撤销、重做、再撤销，每阶段后等待 5 tick，比对 ServerWorld 全部目标状态和保护位置。采用同步测试端口与 BridgeRoadBatch.Attempt，未接入生产 History 或远程客户端。导入计划仍禁止普通建造。
+
+curvedSweepHistoryBothDirections 使用半径 12 的双转向平板桥，在真实服务端按正反方向分别执行建造、撤销、重做、再次撤销和逐格回读。首次编译引用类型错误已更正为 BridgePath.Shape 和 Point。bridge-r9-server-guard.log 26 项通过，bridge-r3-server-curve.log 27 项通过。bridge-r10-server-joint-full.log 构建、27 项 GameTest 和独立服务端冒烟通过，耗时 27 秒。单测任务 UP-TO-DATE，复核原 XML 为 8192 通过、2 跳过、0 失败、0 错误。
+
+## R9-02 D909–D910 道路比较面板失效保护（2026-12-27，47328f7eb 加工作树）
+
+面板显示比较结果时，BridgeOwnership.Watch 每秒最多发起一次后台读取，同一比较最多一个在途读取。只传路径和不可变日志，不访问世界、会话或 UI。另一个会话修改日志、日志损坏或无法读取时，面板清除比较、复查和写入核对结果，并区分需要重新比较与存档异常。选择或预览失效时丢弃旧观察对象。只读轮询存在刷新延迟，不能替代提交时的锁内验证。
+
+bridge-r9-watch.log 联合专项 500 通过，包含语言键一致性、双会话变更、慢读取合并、重建比较和损坏日志保留。D910/M13 客户端尚未执行，未开启接管。
+
+bridge-r10-watch-full.log 全仓回归用时 7 分 40 秒，8192 通过、2 跳过、0 失败、0 错误。构建、25 项 GameTest 与独立服务端冒烟通过。
+
+## R9-02 D908–D909 联合任务归属锁（2026-12-27，76dc3780a 加工作树）
+
+BridgeRoadBatch.History 在建造、撤销、重做和重试前都通过 BridgeOwnership.Reservation 获取归属日志发布锁。要求当前设计唯一匹配、没有竞争或释放记录。锁内核验项目存档、完整日志与道路切片，运行中复核项目对象、道路快照身份、桥梁版本、世界、维度和投影。结算恢复日志后释放归属锁，启动异常也释放。未增加客户端接管入口。
+
+BridgeOwnershipTest 使用两个独立会话，覆盖未接管、竞争释放、同内容换快照、过期日志和已释放。BridgeRoadGenerationTest 正反向纵坡使用临时目录中已提交的归属日志，复用调度器冲突、中断及重复回调场景。bridge-r9-claim-verified.log 联合专项 498 通过。真实客户端写入、跨进程强退和多人世界仍待验证。
+
+首次全仓 bridge-r10-claim-full.log 发现路灯缺 9 个英文键，预设排至 Z=42 超出原场地 Z=24 上界。补齐英文键，lamp_yard 从 49×28×25 扩为 49×28×49，并在放置前断言坐标范围。保留原有邻块更新、支撑与状态检查。bridge-r10-lamp-check.log 语言及 25 项 GameTest 通过。bridge-r10-claim-final.log 全仓用时 5 分 29 秒，8191 通过、2 跳过、0 失败、0 错误。构建、25 项 GameTest 与独立服务端冒烟通过。
+
 ## R9-02 D907–D909 路网预览、切换维度与版本失效（2026-12-27，20b320089 加工作树）
 
 RoadBridgeSnapshotTest 通过 RoadNetworkGenerator 生成 R04 十字、R09 隧道、R11 立交与 R06 纵坡。核验无部分失败、无错误、边集齐全、逐边快照不改变施工记录顺序。复杂场景均无单边归属，R06 有归属。首次选用 R01 平路未获得肯定证据，改用 R06。测试用区段元数据，覆盖生成至快照，不含客户端选路或生产接管。

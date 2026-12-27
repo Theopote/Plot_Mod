@@ -11,7 +11,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class BridgeRoadBatchChecks {
     static void interrupt(BridgePlacementPlan plan, Map<Position, Cell> full, BridgeRoadImport.Partition split,
-                          BridgeRoadCandidates pair, BridgeRoadCandidates.Recheck clear, java.nio.file.Path directory) throws Exception {
+                          BridgeRoadCandidates pair, BridgeRoadCandidates.Recheck clear, java.nio.file.Path directory,
+                          BridgeOwnership.Reservation claim) throws Exception {
         var recovery = new BridgeRecovery(directory);
         var world = new HashMap<BlockPos, String>();
         var queue = new BlockPlacementScheduler();
@@ -41,7 +42,7 @@ final class BridgeRoadBatchChecks {
             var joint = new BridgeRoadBatch(plan, full, split, pair, clear, valid::get,
                 p -> world.containsKey(pos(p)) ? Occupancy.OCCUPIED : Occupancy.AIR);
             var reject = new java.util.concurrent.atomic.AtomicBoolean(true);
-            var history = joint.new History(recovery, (attempt, done) -> {
+            var history = joint.new History(claim, recovery, (attempt, done) -> {
                 if (reject.getAndSet(false)) throw new IllegalStateException("busy");
                 queue.enqueueChecked(attempt.writes(), attempt, result -> {
                     done.accept(result);
@@ -68,6 +69,7 @@ final class BridgeRoadBatchChecks {
             assertTrue(host.editsAllowed());
             recovery.release(old);
             history.start(host, complete);
+            assertThrows(java.nio.channels.OverlappingFileLockException.class, () -> claim.acquire(plan.key()));
             assertFalse(host.editsAllowed());
             var restart = new BridgeRecovery(directory);
             var key = plan.key();
@@ -155,7 +157,7 @@ final class BridgeRoadBatchChecks {
                 var selected = new java.util.concurrent.atomic.AtomicReference<>(key);
                 var replay = new BridgeRoadBatch(plan, full, split, pair, clear,
                     () -> key.equals(selected.get()), p -> Occupancy.AIR);
-                var command = replay.new History(journal, (attempt, done) ->
+                var command = replay.new History(claim, journal, (attempt, done) ->
                     queue.enqueueChecked(attempt.writes(), attempt, done), mode -> guard);
                 command.start(host, replay.completePlan());
                 drain(queue);
@@ -186,7 +188,7 @@ final class BridgeRoadBatchChecks {
             var revision = new java.util.concurrent.atomic.AtomicLong(1);
             var stale = new BridgeRoadBatch(plan, full, split, pair, clear,
                 () -> revision.get() == 1, p -> Occupancy.AIR);
-            var staleHistory = stale.new History(new BridgeRecovery(directory.resolve("stale")),
+            var staleHistory = stale.new History(claim, new BridgeRecovery(directory.resolve("stale")),
                 (attempt, done) -> queue.enqueueChecked(attempt.writes(), attempt, done), mode -> new WriteGuard() {
                     public boolean cancelled() { return false; }
                     public String baseline(BlockWrite w) {
@@ -205,7 +207,7 @@ final class BridgeRoadBatchChecks {
             assertTrue(host.editsAllowed());
             var switched = new BridgeRoadBatch(plan, full, split, pair, clear, valid::get,
                 p -> Occupancy.AIR);
-            var interrupted = switched.new History(recovery, (attempt, done) ->
+            var interrupted = switched.new History(claim, recovery, (attempt, done) ->
                 queue.enqueueChecked(attempt.writes(), attempt, done), mode -> guard);
             interrupted.start(host, switched.completePlan());
             queue.tickForTest();

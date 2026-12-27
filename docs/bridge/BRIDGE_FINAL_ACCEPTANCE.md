@@ -1,6 +1,6 @@
 # 桥梁设计器最终验收记录（未通过）
 
-2026-12-22 工作树。**不可发布**。生产挖方与道路接管继续冻结。R1、R9 和跨插件回归为高风险未闭环项。此文件记录当前证据，不能作为解锁授权。
+2026-12-27 工作树。**不可发布**。生产挖方与道路接管继续冻结。R1、R9 和跨插件回归为高风险未闭环项。此文件记录当前证据，不能作为解锁授权。
 
 [测试报告](BRIDGE_TEST_AND_BENCHMARK_REPORT.md) · [逐阶段证据](BRIDGE_DEVELOPMENT_STATUS.md) · [代码交接](BRIDGE_FINAL_REVIEW_HANDOFF.md)
 
@@ -10,19 +10,19 @@
 |---|---|---|
 | F01 数据/兼容 | PARTIAL | BridgeFoundationTest、BridgeRoadImportTest，M02 待验 |
 | F02 身份/生命周期 | PARTIAL | BridgePreview、BridgeRuntime、BridgeSession，M12 待验 |
-| F03 正式 plan | PARTIAL | BridgeCatalogTest 全预设、CutEvidenceTest、导入禁建，真实材质全覆盖待验 |
+| F03 正式 plan | PASS | [BridgeAdmissionTest](../../src/test/java/com/plot/plugin/bridge/BridgeAdmissionTest.java)、BridgeCatalogTest、CutPlanBoundaryTest、CutEvidenceTest 与 unsafeMaterialsCannotProduceAFormalPlan。全预设、预算、角色、重复、AIR、非法材料与越界零写入。bridge-f03-full.log |
 | F04 几何 | PARTIAL | BeamSectionTest、BridgeCurveTest，完整角度矩阵待核 |
 | F05 路径/纵断面 | PARTIAL | BridgeProfileTest、BridgeSpansTest，复杂曲坡仍受限 |
-| F06 构件 | PARTIAL | X808 服务端 11 种配置与专项测试，M03、M07–M09 待验 |
+| F06 构件 | PARTIAL | X808 服务端 30 个预设及带灯单轨与专项测试，M03、M07–M09 待验 |
 | F07 地形 | PARTIAL | BridgeUnderwaterGameTest，客户端区块与保护复验待做 |
 | F08 挖方 | BLOCKED | E07/E08 受控测试，生产冻结，M06、M12 待验 |
 | F09 Ghost | PARTIAL | BridgePreview、CutEvidenceTest，实际渲染待验 |
 | F10 施工/History | PARTIAL | RailingTest、X808、BridgeRecovery，M11–M12 待验 |
 | F11 道路协作 | BLOCKED | 只读导入和坐标预检，接管事务与 D905–D910 未通过 |
 | F12 UI | PENDING MANUAL | 四标签与双语资源，M01、M10 待验 |
-| F13 预设 | PARTIAL | 30 个正式计划、真实投影，客户端与全部原生材质待验 |
+| F13 预设 | PASS | [30 项矩阵](BRIDGE_PRESET_CATALOG.md) 与正式计划一致，8 组 30 种不同坐标集合，全部通过 ServerWorld 施工和回放。bridge-r8-preset-parity.log、bridge-r8-catalog-ticks.log |
 | F14 性能 | PARTIAL | BridgePerformanceTest，缺客户端帧、网络与连续峰值 |
-| F15 旧插件/服务端 | PENDING MANUAL | bridge-r10-world-full.log 本地 8177 通过、2 跳过，服务端冒烟和 GameTest 25 通过，当前 CI 和手动未验 |
+| F15 旧插件/服务端 | PENDING MANUAL | bridge-f03-full.log 本地 8195 通过、2 跳过，服务端冒烟和 GameTest 28 通过，当前 CI 和手动未验 |
 | F16 文档/诊断 | PARTIAL | 六份交付快照，最终版本与客户端证据待补 |
 
 ## 阶段对应
@@ -41,7 +41,7 @@ IMPLEMENTED 表示代码存在，未代替手动验收。具体测试及失败�
 | R2-03 墩台/引道组合 | IMPLEMENTED | ApproachTransitionTest 与既有墩台回归 | 保留 CUSTOM，TAPERED 显式启用居中渐变 |
 | R2-04 护栏与六样式 | IMPLEMENTED | RailingTest、BridgeRailings、BridgeBuild | 真机待测 |
 | R3-01 路径与 stationing | IMPLEMENTED | BridgePathTest、BridgeCurveTest | 客户端待测 |
-| R3-02 曲线扫掠 | IMPLEMENTED | BridgeCurvedLayout、BridgeCurveTest | 见工作记录 |
+| R3-02 曲线扫掠 | IMPLEMENTED | BridgeCurvedLayout、BridgeCurveTest | curvedSweepHistoryBothDirections 正反向 ServerWorld 施工及历史回放通过 |
 | R3-03 纵断面 | IMPLEMENTED | BridgeProfileTest、RailingTest | 真机待验 |
 | R3-04 主跨/手动/禁墩及净空 | IMPLEMENTED | BridgeSpansTest | 真机待验 |
 | R4-01 拱桥、R4-02 刚构 | IMPLEMENTED | BridgeArchTest、BridgeFrameTest、RailingTest | 真机待验 |
@@ -49,7 +49,7 @@ IMPLEMENTED 表示代码存在，未代替手动验收。具体测试及失败�
 | R6-01 斜拉塔/索/桥面 | IMPLEMENTED | BridgeStayTest、RailingTest | 见工作记录 |
 | R7-01 悬索主缆/吊索/锚 | IMPLEMENTED | BridgeSuspensionTest、RailingTest | 见工作记录 |
 | R8-01 栈桥、R8-02 廊桥 | IN PROGRESS | BridgeTrestleTest、BridgeCoverTest、RailingTest | 已实现栈桥、廊桥，客户端待验 |
-| R8-03 附属、R8-04 预设 | IN PROGRESS | RailingTest、BridgeCatalogTest | 30 项模拟场地，正交平坡单轨 |
+| R8-03 附属、R8-04 预设 | IN PROGRESS | RailingTest、BridgeCatalogTest | 30 项服务端建造和回放通过，附加正交平坡带灯单轨通过 |
 | R8-05 四标签最终 UI | IN PROGRESS | | |
 | R9-01 只读道路导入 | IN PROGRESS | BridgeRoadImportTest | 有效预览、已保存项目、2–64 点开放中心线，含逐格匹配的等坡及分段坡 |
 | R9-02 独占归属和接缝 | IN PROGRESS | BridgeRoadImportTest | 双侧候选、保护区与端部暂扣预检，未接管 |
@@ -66,11 +66,11 @@ IMPLEMENTED 表示代码存在，未代替手动验收。具体测试及失败�
 | D903 | PARTIAL | exportedCells、sliceAndResync、importNeverGrants 覆盖失效与重载。待真实删除道路边和项目切换 |
 | D904 | PARTIAL | sliceAndResync 验证显式同步，待核对全部锁 |
 | D905 | PARTIAL | BridgeOwnershipTest 10 项验证日志与宿主 CommandService 记录、撤销重做、重新关联和回滚。隔离验证，尚未联动真实生产双侧写入器 |
-| D906 | BLOCKED | reportsSeams 检查 30 列，识别一处缺列、一处高差、桥下及净空各一处。diagonalSeam 核对双向斜交接缝外列。expectedPavement 验证原设计与写入图层差异。foldedSource 验证折线两端 14 列、点缀与抬高列。反查覆盖半开边界、上下层和折线等距拒绝。Partition 按 XYZ 核验正反向各 413 区段内共用、12 端外共用、39 区段内额外桥面。只读候选保留 12 格端外道路、裁去并记录 12 格连续板体，端面清空或下层存在异源预期路面时仍暂扣。单边合并的双向坡段样例各在候选中排除 24 个重复路基，保留 112 个空气写入（84 行车净空、28 边坡开挖）。比较时占用分类与超限拒读通过模拟测试。只读复查验证末格占用、未知和读取期间失效时无法整组省略。新增 D906 服务端 GameTest 在同一坐标依次读取空气、石头、水、箱子、空气，验证方块状态和方块实体未被读取改变，低于世界底部返回未知。未覆盖真实客户端权限、卸载区块和施工前复查。双方施工输入的只读核对覆盖斜交、分带与坡道，错位、图层或目标改变、缺格均拒绝。只读复查绑定计划实例、分区和完整归属日志，验证摘要相同的日志变更与计划替换。同步复查预留已验嵌套拒绝、重做分支保留、异常释放和历史重置。桥梁执行器已验读取期间取消零发送、撤销失效后重试。共用调度器已验取消时保留在途回读、道路部分撤销不覆盖未发送位置。独立桥梁已验批次原值不可读及发送前变化时停止，部分撤销保留外部改动。隔离联合批次已验保护区中断、仅回放确认位置和超时冻结。宿主联合历史已通过模拟世界部分撤销、队列拒绝重试、重复回调与代次失效验证。联合历史已验完整清单、模拟上下文失效和内存中断记录。阶段间等待、异常结算日志重载及未确认位置阻断已验。回调前重开 PENDING 日志已验跨连接、跨项目重叠阻断和维度隔离。同进程多通道锁冲突、重复释放及异常记录保留已验。真实客户端异常退出及双侧生产提交与回放仍待验 |
+| D906 | BLOCKED | reportsSeams 检查 30 列，识别一处缺列、一处高差、桥下及净空各一处。diagonalSeam 核对双向斜交接缝外列。expectedPavement 验证原设计与写入图层差异。foldedSource 验证折线两端 14 列、点缀与抬高列。反查覆盖半开边界、上下层和折线等距拒绝。Partition 按 XYZ 核验正反向各 413 区段内共用、12 端外共用、39 区段内额外桥面。只读候选保留 12 格端外道路、裁去并记录 12 格连续板体，端面清空或下层存在异源预期路面时仍暂扣。单边合并的双向坡段样例各在候选中排除 24 个重复路基，保留 112 个空气写入（84 行车净空、28 边坡开挖）。比较时占用分类与超限拒读通过模拟测试。只读复查验证末格占用、未知和读取期间失效时无法整组省略。新增 D906 服务端 GameTest 在同一坐标依次读取空气、石头、水、箱子、空气，验证方块状态和方块实体未被读取改变，低于世界底部返回未知。未覆盖真实客户端权限、卸载区块和施工前复查。双方施工输入的只读核对覆盖斜交、分带与坡道，错位、图层或目标改变、缺格均拒绝。只读复查绑定计划实例、分区和完整归属日志，验证摘要相同的日志变更与计划替换。同步复查预留已验嵌套拒绝、重做分支保留、异常释放和历史重置。桥梁执行器已验读取期间取消零发送、撤销失效后重试。共用调度器已验取消时保留在途回读、道路部分撤销不覆盖未发送位置。独立桥梁已验批次原值不可读及发送前变化时停止，部分撤销保留外部改动。隔离联合批次已验保护区中断、仅回放确认位置和超时冻结。宿主联合历史已通过模拟世界部分撤销、队列拒绝重试、重复回调与代次失效验证。联合历史已验完整清单、模拟上下文失效和内存中断记录。阶段间等待、异常结算日志重载及未确认位置阻断已验。回调前重开 PENDING 日志已验跨连接、跨项目重叠阻断和维度隔离。同进程多通道锁冲突、重复释放及异常记录保留已验。jointRoadReplay 在 ServerWorld 验证保护区拦截、联合写入及两轮撤销逐格回读。真实客户端异常退出及双侧生产提交与回放仍待验 |
 | D907 | PARTIAL | 斜向、附属带、纵坡正反向六组施工顺序哈希在桥梁读取前后相同。平交、分层自交元数据与隧道衬砌均阻断单边归属。440d0730e 同输入六组全部匹配，R04/R09/R11 生成至快照均拒绝单边归属，R06 正向对照通过，待客户端联验 |
 | D908 | BLOCKED | 模拟世界中重做遇玩家改动、重复冲突、恢复后逐条发送无重复已验。模拟撤销与重做途中切换维度均停止，返回后旧任务拒绝重试。未启用接管，已建重叠区的生产双方 History 仍待验 |
-| D909 | BLOCKED | exactCellComparison、importNeverGrants 验证过期拒绝与导入禁建。模拟首个原值读取时来源失效，零写入且无历史项。归属日志在发布前复查项目和来源，双方生产写入器尚未接入 |
-| D910 | NOT RUN | M13 仅可执行只读步骤 |
+| D909 | BLOCKED | exactCellComparison、importNeverGrants 验证过期拒绝与导入禁建。模拟首个原值读取时来源失效，零写入且无历史项。联合 History 已在实际归属日志锁内复查，持锁期间第二会话不能解除归属。双方生产写入器尚未接入 |
+| D910 | NOT RUN | M13 仅可执行只读步骤。双会话日志变化与异常的后台检测已自动验证，界面提示和清除结果待真机确认 |
 
 ## 客户端脚本
 

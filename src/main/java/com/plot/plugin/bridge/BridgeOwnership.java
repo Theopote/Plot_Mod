@@ -11,6 +11,8 @@ import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.file.*;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 import java.util.function.Supplier;
 
 import static java.nio.file.StandardOpenOption.*;
@@ -100,6 +102,10 @@ final class BridgeOwnership {
     }
 
     Journal read() throws IOException {
+        return read(file, lockFile, scope);
+    }
+
+    private static Journal read(Path file, Path lockFile, Scope scope) throws IOException {
         if (Files.notExists(file, LinkOption.NOFOLLOW_LINKS)) {
             if (!Files.notExists(lockFile, LinkOption.NOFOLLOW_LINKS))
                 throw new IOException("Missing ownership journal");
@@ -118,11 +124,95 @@ final class BridgeOwnership {
         }
     }
 
+    /** Display invalidation only. Submission still verifies under the publication lock. */
+    static final class Watch {
+        enum Status { CURRENT, CHANGED, INVALID }
+        private final Path file, lockFile;
+        private final Journal expected;
+        private final Executor executor;
+        private CompletableFuture<Status> pending;
+        private Long next;
+        private Status status = Status.CURRENT;
+
+        Watch(BridgeOwnership store, BoundReview review, Executor executor) {
+            file = store.file;
+            lockFile = store.lockFile;
+            expected = review.journal();
+            this.executor = executor;
+            if (!store.scope.equals(expected.scope())) status = Status.INVALID;
+        }
+
+        Status poll(long now) {
+            if (pending != null && pending.isDone()) {
+                status = pending.getNow(Status.INVALID);
+                pending = null;
+            }
+            if (status == Status.CURRENT && pending == null && (next == null || now - next >= 0)) {
+                next = now + 1_000_000_000L;
+                try {
+                    pending = check(file, lockFile, expected, executor);
+                } catch (java.util.concurrent.RejectedExecutionException unavailable) {
+                    status = Status.INVALID;
+                }
+            }
+            return status;
+        }
+
+        private static CompletableFuture<Status> check(Path file, Path lockFile, Journal expected, Executor executor) {
+            return CompletableFuture.supplyAsync(() -> {
+                try {
+                    return expected.equals(read(file, lockFile, expected.scope())) ? Status.CURRENT : Status.CHANGED;
+                } catch (IOException | RuntimeException invalid) {
+                    return Status.INVALID;
+                }
+            }, executor);
+        }
+    }
+
     Review review(Design d) throws IOException {
         return bindReview(d).summary();
     }
 
     record BoundReview(Journal journal, Review summary) {}
+
+    /** Pins an already reviewed claim. Never creates a claim or authorizes world writes. */
+    final class Reservation {
+        private final Design design;
+        private final BoundReview expected;
+        private final Supplier<RoadSectionView> live;
+        private final RoadSectionView snapshot;
+        private final BridgeProject project = session.project();
+
+        Reservation(Design design, BoundReview expected, RoadSectionView reviewed, Supplier<RoadSectionView> live) {
+            this.design = design;
+            this.expected = expected;
+            this.live = live;
+            snapshot = Objects.requireNonNull(reviewed);
+        }
+
+        boolean current(BridgePlacementPlan.Key key) {
+            return live.get() == snapshot && session.project() == project && session.failure() == null
+                && key.bridge().equals(design.id()) && key.revision() == design.revision()
+                && key.project().equals(session.identity().toString()) && key.world().equals(snapshot.world())
+                && key.dimension().equals(snapshot.dimension()) && key.projection().equals(snapshot.projection());
+        }
+
+        FileChannel acquire(BridgePlacementPlan.Key key) throws IOException {
+            if (!current(key) || !expected.summary().equals(new Review(1, 0, 0, false)))
+                throw new IOException("Inactive ownership");
+            var channel = FileChannel.open(lockFile, WRITE, LinkOption.NOFOLLOW_LINKS);
+            try {
+                if (channel.tryLock() == null) throw new IOException("Ownership journal busy");
+                verify(expected.journal(), design, snapshot);
+                if (!expected.equals(bindReview(design)) || !current(key))
+                    throw new IOException("Ownership changed");
+                return channel;
+            } catch (IOException | RuntimeException error) {
+                try { channel.close(); } catch (IOException close) { error.addSuppressed(close); }
+                throw error;
+            }
+        }
+    }
 
     BoundReview bindReview(Design d) throws IOException {
         checkDesign(d);

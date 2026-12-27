@@ -26,6 +26,73 @@ final class BridgeOwnershipTest {
         return new BridgeSession(dir, "project", dir.resolve("a.plot").toString());
     }
 
+    @Test void displayWatchCoalescesReadsAndDetectsAnotherSessionChangingOwnership() throws Exception {
+        var session = open();
+        var road = source("world", 1);
+        var design = BridgeRoadImport.create("A", road);
+        session.commit(session.project().add(design));
+        var store = session.ownership(road);
+        var tasks = new java.util.ArrayDeque<Runnable>();
+        var watch = new BridgeOwnership.Watch(store, store.bindReview(design), tasks::add);
+        var current = BridgeOwnership.Watch.Status.CURRENT;
+        assertEquals(current, watch.poll(-10));
+        assertEquals(current, watch.poll(0));
+        assertEquals(1, tasks.size());
+        tasks.remove().run();
+        assertEquals(current, watch.poll(100));
+        assertTrue(tasks.isEmpty());
+        var other = open().ownership(road);
+        other.commit(other.read(), design, TAKE, () -> road, () -> {});
+        assertEquals(current, watch.poll(1_000_000_000L));
+        assertEquals(current, watch.poll(3_000_000_000L));
+        assertEquals(1, tasks.size());
+        tasks.remove().run();
+        assertEquals(BridgeOwnership.Watch.Status.CHANGED, watch.poll(3_000_000_001L));
+        assertTrue(tasks.isEmpty());
+        var refreshed = new BridgeOwnership.Watch(store, store.bindReview(design), Runnable::run);
+        refreshed.poll(0);
+        assertEquals(current, refreshed.poll(1));
+        try (var files = Files.walk(dir)) {
+            var journal = files.filter(p -> p.getParent().endsWith("ownership") && p.toString().endsWith(".json"))
+                .findFirst().orElseThrow();
+            Files.writeString(journal, "{");
+            refreshed.poll(1_000_000_000L);
+            assertEquals(BridgeOwnership.Watch.Status.INVALID, refreshed.poll(1_000_000_001L));
+            assertEquals("{", Files.readString(journal));
+        }
+    }
+
+    @Test void jointReservationSerializesReleaseAndRejectsReplacedInputs() throws Exception {
+        var session = open();
+        var road = source("world", 1);
+        var live = new AtomicReference<>(road);
+        var design = BridgeRoadImport.create("A", road);
+        session.commit(session.project().add(design));
+        var store = session.ownership(road);
+        var key = new BridgePlacementPlan.Key(session.identity().toString(), design.id(), design.revision(),
+            road.world(), road.dimension(), "session", road.projection(), "flat", "palette", "slab", "checked");
+        var inactive = store.new Reservation(design, store.bindReview(design), road, live::get);
+        assertThrows(IOException.class, () -> inactive.acquire(key));
+        var taken = store.commit(store.read(), design, TAKE, live::get, () -> {});
+        var expected = store.bindReview(design);
+        var claim = store.new Reservation(design, expected, road, live::get);
+        var second = open().ownership(road);
+        try (var held = claim.acquire(key)) {
+            assertTrue(held.isOpen());
+            assertThrows(IOException.class, () -> second.commit(taken, design, RELEASE, live::get, () -> {}));
+            assertEquals(taken, second.read());
+        }
+        live.set(source("world", 1));
+        assertEquals(road, live.get());
+        assertThrows(IOException.class, () -> claim.acquire(key));
+        live.set(road);
+        second.commit(taken, design, RELEASE, live::get, () -> {});
+        assertThrows(IOException.class, () -> claim.acquire(key));
+        var released = store.new Reservation(design, store.bindReview(design), road, live::get);
+        assertThrows(IOException.class, () -> released.acquire(key));
+        assertTrue(store.read().active().isEmpty());
+    }
+
     @Test void verificationReservationPreservesRedoAndRejectsNestedEdits() throws Exception {
         var host = ApplicationContext.getInstance().getCommandService();
         host.clear();
