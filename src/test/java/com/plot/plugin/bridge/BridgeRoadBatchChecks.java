@@ -110,9 +110,37 @@ final class BridgeRoadBatchChecks {
             assertEquals(-1, host.getCurrentIndex());
             assertFalse(host.recoveryRequired());
             assertEquals(actual, joint.remaining(false));
+            var replayed = new ArrayList<BlockWrite>();
+            queue.setBlockWriterForTest((p, state) -> {
+                replayed.add(new BlockWrite(p.toImmutable(), state));
+                world.put(p, state);
+                return true;
+            });
             assertTrue(host.redo());
             assertThrows(IllegalStateException.class, () -> restart.check(reconnect, complete));
+            queue.tickForTest();
+            // The history ledger settles only after the scheduler stops.
+            var outstanding = actual.stream().dropWhile(guard::observed).toList();
+            assertFalse(outstanding.isEmpty());
+            assertTrue(outstanding.size() < actual.size());
+            var occupied = outstanding.getFirst().pos();
+            world.put(occupied, "minecraft:gold_block");
             drain(queue);
+            assertTrue(host.recoveryRequired());
+            assertEquals(-1, host.getCurrentIndex());
+            assertEquals(outstanding, joint.remaining(false));
+            assertTrue(host.retryRecovery());
+            drain(queue);
+            assertTrue(host.recoveryRequired());
+            assertEquals(-1, host.getCurrentIndex());
+            assertEquals(outstanding, joint.remaining(false));
+            assertEquals("minecraft:gold_block", world.remove(occupied));
+            assertTrue(host.retryRecovery());
+            drain(queue);
+            assertFalse(host.recoveryRequired());
+            assertTrue(joint.remaining(false).isEmpty());
+            assertEquals(actual, replayed);
+            queue.setBlockWriterForTest((p, state) -> { world.put(p, state); return true; });
             assertEquals(0, host.getCurrentIndex());
             assertTrue(actual.stream().allMatch(guard::observed));
             assertTrue(host.undo());
