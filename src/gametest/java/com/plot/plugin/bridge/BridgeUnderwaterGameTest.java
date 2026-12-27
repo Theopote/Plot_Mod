@@ -236,28 +236,30 @@ public final class BridgeUnderwaterGameTest {
         test.complete();
     }
 
-    @GameTest(structure = "plot_lamp_test:bridge_yard", maxTicks = 300)
+    @GameTest(structure = "plot_lamp_test:bridge_yard", maxTicks = 420)
     public void x808_familyConstructionAndHistory(TestContext test) {
         var origin = test.getAbsolutePos(new BlockPos(44, 19, 12));
         var world = test.getWorld();
         for (var p : BlockPos.iterate(origin.add(-41, -16, -9), origin.add(41, -16, 9)))
             world.setBlockState(p, Blocks.DIRT.getDefaultState(), 3);
-        var sections = new ArrayList<Section>();
-        for (var id : List.of(SLAB, BridgeProject.BOX, BridgeProject.TWIN, BridgeProject.STONE_ARCH,
-                BridgeProject.STRAIGHT_FRAME, BridgeProject.WARREN, BridgeProject.STAY_PRESETS.getFirst(),
-                BridgeProject.SUSPENSION_PRESETS.getFirst(), BridgeProject.TRESTLE_PRESETS.getFirst(),
-                BridgeProject.COVER_PRESETS.getFirst())) sections.add(PRESETS.get(id));
+        var sections = new java.util.TreeMap<>(PRESETS);
+        test.assertTrue(sections.size() == 30, Text.literal("Expected 30 registered bridge presets"));
         var bed = PRESETS.get(BridgeProject.RAIL_BED);
         var cross = bed.crossSection();
         var rail = new BridgeCrossSection(BridgeCrossSection.Use.RAIL_TRACK, cross.bands(),
             cross.leftRailing(), cross.rightRailing(), new BridgeCrossSection.Lights(BridgeCrossSection.LightsSide.BOTH, 8));
-        sections.add(new Section(bed.structure(), 1, bed.width(), bed.thickness(), bed.materials(),
+        sections.put("rail_with_lights", new Section(bed.structure(), 1, bed.width(), bed.thickness(), bed.materials(),
             null, null, bed.support(), null, null, rail));
-        for (int i = 0; i < sections.size(); i++) {
-            var section = sections.get(i);
-            test.runAtTick(2 + i * 3, () -> verifyFamily(test, origin, section));
+        int tick = 2;
+        for (var entry : sections.entrySet()) {
+            var section = entry.getValue();
+            int half = section.stay() == null ? 18 : 36;
+            var path = new Alignment(Space.WORLD_XZ, origin.getX() - half, origin.getZ(),
+                origin.getX() + half, origin.getZ());
+            scheduleFamily(test, tick, origin, section, path, entry.getKey());
+            tick += 10;
         }
-        test.runAtTick(3 + sections.size() * 3, test::complete);
+        test.runAtTick(tick, test::complete);
     }
 
     @GameTest(structure = "plot_lamp_test:bridge_yard", maxTicks = 120)
@@ -269,25 +271,38 @@ public final class BridgeUnderwaterGameTest {
         var path = new Alignment(Space.WORLD_XZ, x - 32, z - 4, x + 32, z + 4,
             new BridgePath.Shape(List.of(new BridgePath.Point(x - 9, z - 4),
                 new BridgePath.Point(x + 9, z + 4)), 12));
-        test.runAtTick(2, () -> verifyFamily(test, origin, PRESETS.get(SLAB), path));
-        test.runAtTick(7, () -> verifyFamily(test, origin, PRESETS.get(SLAB), path.reversed()));
-        test.runAtTick(12, test::complete);
+        scheduleFamily(test, 2, origin, PRESETS.get(SLAB), path, "curve");
+        scheduleFamily(test, 12, origin, PRESETS.get(SLAB), path.reversed(), "reverse curve");
+        test.runAtTick(22, test::complete);
     }
 
-    private static void verifyFamily(TestContext test, BlockPos origin, Section section) {
-        int half = section.stay() == null ? 18 : 36;
-        verifyFamily(test, origin, section, new Alignment(Space.WORLD_XZ,
-            origin.getX() - half, origin.getZ(), origin.getX() + half, origin.getZ()));
+    private static void scheduleFamily(TestContext test, int start, BlockPos origin, Section section,
+                                       Alignment path, String name) {
+        // Prepare only after the previous fixture's last undo has settled.
+        var steps = new java.util.ArrayDeque<Runnable>();
+        test.runAtTick(start, () -> {
+            try {
+                prepareFamily(test, origin, section, path, name, steps);
+            } catch (RuntimeException | AssertionError failure) {
+                throw new IllegalStateException(name + ": " + failure.getMessage(), failure);
+            }
+        });
+        for (int i = 1; i <= 8; i++) test.runAtTick(start + i, () -> steps.removeFirst().run());
     }
 
-    private static void verifyFamily(TestContext test, BlockPos origin, Section section, Alignment path) {
+    private static void prepareFamily(TestContext test, BlockPos origin, Section section, Alignment path,
+                                      String name, java.util.Queue<Runnable> steps) {
         var world = test.getWorld();
-        String name = section.structure().name();
         var d = Design.draft(name).edit(name, path, origin.getY(), section);
         var key = new BridgePlacementPlan.Key("gt", d.id(), d.revision(), "world", "overworld",
             "session", "projection", "flat", "palette", "family", "checked");
         var land = serverLand(test);
-        var plan = BridgePlanner.plan(d, key, UUID.randomUUID(), land);
+        var jobId = UUID.randomUUID();
+        var plan = BridgePlanner.plan(d, key, jobId, land);
+        var bound = plan.terrain() == null ? key : plan.terrain().bind(key);
+        test.assertTrue(!plan.writes().isEmpty() && plan.isEligibleForConstruction(bound, jobId),
+            Text.literal(name + " missing or ineligible plan"));
+        BridgeSupports.assertWaveCover(plan.writes().size(), BridgeBuild.executionWaves(plan));
         var expected = new HashMap<BlockPos, net.minecraft.block.BlockState>();
         for (var w : plan.writes()) {
             var p = new BlockPos(w.x(), w.y(), w.z());
@@ -297,7 +312,7 @@ public final class BridgeUnderwaterGameTest {
             var state = BridgeSite.parse(w.state());
             test.assertTrue(plan.roles().get(w) == BridgeProject.Role.TRACK || BridgeSite.stable(state, world, p),
                 Text.literal(name + " rejected material " + state));
-            expected.put(p, state);
+            test.assertTrue(expected.put(p, state) == null, Text.literal(name + " duplicate target " + p));
         }
         var queue = new SyncServerPlacement((pos, value) -> {
             var normalized = com.plot.core.block.BlockIdNormalizer.normalize(value, true);
@@ -305,18 +320,27 @@ public final class BridgeUnderwaterGameTest {
         });
         var job = new BridgeBuild(queue, serverAccess(test, plan, land), plan.key(), name);
         var history = new ArrayList<Command>();
-        job.start(plan, plan.job(), history::add);
-        test.assertTrue(history.size() == 1, Text.literal(name + " missing history"));
-        for (int phase = 0; phase < 4; phase++) {
-            if (phase % 2 == 1) history.getFirst().undo();
-            else if (phase == 2) history.getFirst().redo();
-            drain(job, queue);
-            test.assertTrue(job.result().isFullSuccess(), Text.literal(name + " phase " + phase + " " + job.result()));
-            for (var entry : expected.entrySet()) {
-                var target = phase % 2 == 0 ? entry.getValue() : Blocks.AIR.getDefaultState();
-                if (!world.getBlockState(entry.getKey()).equals(target))
-                    throw new AssertionError(name + " phase " + phase + " mismatch " + entry.getKey());
-            }
+        for (int i = 0; i < 4; i++) {
+            int phase = i;
+            Runnable verify = () -> {
+                for (var entry : expected.entrySet()) {
+                    var target = phase % 2 == 0 ? entry.getValue() : Blocks.AIR.getDefaultState();
+                    var actual = world.getBlockState(entry.getKey());
+                    if (!actual.equals(target))
+                        throw new AssertionError(name + " phase " + phase + " at " + entry.getKey()
+                            + " expected " + target + " got " + actual);
+                }
+            };
+            steps.add(() -> {
+                if (phase == 0) job.start(plan, jobId, history::add);
+                else if (phase == 2) history.getFirst().redo();
+                else history.getFirst().undo();
+                drain(job, queue);
+                test.assertTrue(history.size() == 1, Text.literal(name + " expected one history entry"));
+                test.assertTrue(job.result().isFullSuccess(), Text.literal(name + " phase " + phase + " " + job.result()));
+                verify.run();
+            });
+            steps.add(verify);
         }
     }
     private static net.minecraft.block.BlockState normalizedTrack(TestContext test, boolean alongX) {

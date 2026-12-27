@@ -1,6 +1,6 @@
 # 桥梁设计器最终验收记录（未通过）
 
-2026-12-22 工作树。**不可发布**。生产挖方与道路接管继续冻结。R1、R9 和跨插件回归为高风险未闭环项。此文件记录当前证据，不能作为解锁授权。
+2026-12-27 工作树。**不可发布**。生产挖方与道路接管继续冻结。R1、R9 和跨插件回归为高风险未闭环项。此文件记录当前证据，不能作为解锁授权。
 
 [测试报告](BRIDGE_TEST_AND_BENCHMARK_REPORT.md) · [逐阶段证据](BRIDGE_DEVELOPMENT_STATUS.md) · [代码交接](BRIDGE_FINAL_REVIEW_HANDOFF.md)
 
@@ -10,19 +10,19 @@
 |---|---|---|
 | F01 数据/兼容 | PARTIAL | BridgeFoundationTest、BridgeRoadImportTest，M02 待验 |
 | F02 身份/生命周期 | PARTIAL | BridgePreview、BridgeRuntime、BridgeSession，M12 待验 |
-| F03 正式 plan | PARTIAL | BridgeCatalogTest 全预设、CutEvidenceTest、导入禁建，真实材质全覆盖待验 |
+| F03 正式 plan | PARTIAL | BridgeCatalogTest 全预设、CutEvidenceTest、导入禁建，30 个预设原生材质通过，非法输入零写入矩阵待复核 |
 | F04 几何 | PARTIAL | BeamSectionTest、BridgeCurveTest，完整角度矩阵待核 |
 | F05 路径/纵断面 | PARTIAL | BridgeProfileTest、BridgeSpansTest，复杂曲坡仍受限 |
-| F06 构件 | PARTIAL | X808 服务端 11 种配置与专项测试，M03、M07–M09 待验 |
+| F06 构件 | PARTIAL | X808 服务端 30 个预设及带灯单轨与专项测试，M03、M07–M09 待验 |
 | F07 地形 | PARTIAL | BridgeUnderwaterGameTest，客户端区块与保护复验待做 |
 | F08 挖方 | BLOCKED | E07/E08 受控测试，生产冻结，M06、M12 待验 |
 | F09 Ghost | PARTIAL | BridgePreview、CutEvidenceTest，实际渲染待验 |
 | F10 施工/History | PARTIAL | RailingTest、X808、BridgeRecovery，M11–M12 待验 |
 | F11 道路协作 | BLOCKED | 只读导入和坐标预检，接管事务与 D905–D910 未通过 |
 | F12 UI | PENDING MANUAL | 四标签与双语资源，M01、M10 待验 |
-| F13 预设 | PARTIAL | 30 个正式计划、真实投影，客户端与全部原生材质待验 |
+| F13 预设 | PASS | [30 项矩阵](BRIDGE_PRESET_CATALOG.md) 与正式计划一致，8 组 30 种不同坐标集合，全部通过 ServerWorld 施工和回放。bridge-r8-preset-parity.log、bridge-r8-catalog-ticks.log |
 | F14 性能 | PARTIAL | BridgePerformanceTest，缺客户端帧、网络与连续峰值 |
-| F15 旧插件/服务端 | PENDING MANUAL | bridge-r10-server-joint-full.log 单测复用 8192 通过、2 跳过，服务端冒烟和 GameTest 27 通过，当前 CI 和手动未验 |
+| F15 旧插件/服务端 | PENDING MANUAL | bridge-r10-catalog-final.log 本地 8192 通过、2 跳过，服务端冒烟和 GameTest 27 通过，当前 CI 和手动未验 |
 | F16 文档/诊断 | PARTIAL | 六份交付快照，最终版本与客户端证据待补 |
 
 ## 阶段对应
@@ -49,7 +49,7 @@ IMPLEMENTED 表示代码存在，未代替手动验收。具体测试及失败�
 | R6-01 斜拉塔/索/桥面 | IMPLEMENTED | BridgeStayTest、RailingTest | 见工作记录 |
 | R7-01 悬索主缆/吊索/锚 | IMPLEMENTED | BridgeSuspensionTest、RailingTest | 见工作记录 |
 | R8-01 栈桥、R8-02 廊桥 | IN PROGRESS | BridgeTrestleTest、BridgeCoverTest、RailingTest | 已实现栈桥、廊桥，客户端待验 |
-| R8-03 附属、R8-04 预设 | IN PROGRESS | RailingTest、BridgeCatalogTest | 30 项模拟场地，正交平坡单轨 |
+| R8-03 附属、R8-04 预设 | IN PROGRESS | RailingTest、BridgeCatalogTest | 30 项服务端建造和回放通过，附加正交平坡带灯单轨通过 |
 | R8-05 四标签最终 UI | IN PROGRESS | | |
 | R9-01 只读道路导入 | IN PROGRESS | BridgeRoadImportTest | 有效预览、已保存项目、2–64 点开放中心线，含逐格匹配的等坡及分段坡 |
 | R9-02 独占归属和接缝 | IN PROGRESS | BridgeRoadImportTest | 双侧候选、保护区与端部暂扣预检，未接管 |
