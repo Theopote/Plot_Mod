@@ -43,6 +43,11 @@ import static com.plot.plugin.bridge.BridgeProject.SLAB;
  * Delayed-writer / client async construction is covered by FinalClosureChecks (C359+), not here.
  */
 public final class BridgeUnderwaterGameTest {
+    @GameTest(structure = "plot_lamp_test:bridge_yard", maxTicks = 120)
+    public void jointRoadReplay(TestContext test) {
+        new BridgeRoadServerChecks(test).run();
+    }
+
 
     private static Sample classifyAbsolute(TestContext test, BlockPos absolute) {
         var world = test.getWorld();
@@ -255,12 +260,30 @@ public final class BridgeUnderwaterGameTest {
         test.runAtTick(3 + sections.size() * 3, test::complete);
     }
 
+    @GameTest(structure = "plot_lamp_test:bridge_yard", maxTicks = 120)
+    public void curvedSweepHistoryBothDirections(TestContext test) {
+        var origin = test.getAbsolutePos(new BlockPos(44, 19, 12));
+        for (var p : BlockPos.iterate(origin.add(-41, -16, -9), origin.add(41, -16, 9)))
+            test.getWorld().setBlockState(p, Blocks.DIRT.getDefaultState(), 3);
+        int x = origin.getX(), z = origin.getZ();
+        var path = new Alignment(Space.WORLD_XZ, x - 32, z - 4, x + 32, z + 4,
+            new BridgePath.Shape(List.of(new BridgePath.Point(x - 9, z - 4),
+                new BridgePath.Point(x + 9, z + 4)), 12));
+        test.runAtTick(2, () -> verifyFamily(test, origin, PRESETS.get(SLAB), path));
+        test.runAtTick(7, () -> verifyFamily(test, origin, PRESETS.get(SLAB), path.reversed()));
+        test.runAtTick(12, test::complete);
+    }
+
     private static void verifyFamily(TestContext test, BlockPos origin, Section section) {
         int half = section.stay() == null ? 18 : 36;
+        verifyFamily(test, origin, section, new Alignment(Space.WORLD_XZ,
+            origin.getX() - half, origin.getZ(), origin.getX() + half, origin.getZ()));
+    }
+
+    private static void verifyFamily(TestContext test, BlockPos origin, Section section, Alignment path) {
         var world = test.getWorld();
         String name = section.structure().name();
-        var d = Design.draft(name).edit(name, new Alignment(Space.WORLD_XZ,
-            origin.getX() - half, origin.getZ(), origin.getX() + half, origin.getZ()), origin.getY(), section);
+        var d = Design.draft(name).edit(name, path, origin.getY(), section);
         var key = new BridgePlacementPlan.Key("gt", d.id(), d.revision(), "world", "overworld",
             "session", "projection", "flat", "palette", "family", "checked");
         var land = serverLand(test);
