@@ -10,6 +10,8 @@ BridgeRoadBatchChecks 对正反向纵坡分别在撤销、重做首批后切换�
 
 bridge-r9-world-stale.log 联合专项 497 通过，零跳过、失败或错误。
 
+9109f9df3 对应工作树全仓回归 bridge-r10-world-full.log 用时 5 分 33 秒。8177 通过、2 跳过、0 失败、0 错误，构建、25 项 GameTest 与独立服务端冒烟通过。
+
 ## R9-02 D907 历史对照与 D908 重做冲突（2026-12-27，36ad67255 加工作树）
 
 以道路导入提交 1462312c8 的父提交 440d0730e 为对照。通过 git archive 单独导出 src/main/java，用当前构建环境编译旧生产源码。截取 BridgeRoadGenerationTest 的生成及哈希部分，移除桥梁依赖并调整测试包以调用旧版包内施工排序方法。斜向、附属带、纵坡正反向六组与当前固定值全部一致。bridge-r9-historical.log 通过 1 项，未覆盖复杂路网端到端。

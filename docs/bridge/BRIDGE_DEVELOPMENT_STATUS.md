@@ -255,6 +255,7 @@
 | 2026-12-27 | 440d0730e | 导入前六组施工哈希 | 0 | 1/0/0 | bridge-r9-historical.log | PASS |
 | 2026-12-27 | 36ad67255 + D908 | 桥梁、调度器、道路命令 | 0 | 493/0/0 | bridge-r9-redo-exact.log | PASS |
 | 2026-12-27 | 20b320089 + D907–D909 | 路网快照、桥梁、调度器、道路命令 | 0 | 497/0/0 | bridge-r9-world-stale.log | PASS |
+| 2026-12-27 | 9109f9df3 | test build runServerSmoke runGameTest --continue | 0 | 8177/0/2 | bridge-r10-world-full.log | PASS，25 GameTest 和冒烟通过 |
 | 2026-12-27 | 8260dd4b1 + 恢复目录保护 | test build runServerSmoke runGameTest --continue | 0 | 8173/0/2 | bridge-r10-recovery-lock-full.log | PASS，25 GameTest 和冒烟通过 |
 | 2026-12-27 | 82532d407 + 阶段校验 | 全量首次 | 1 | 8167/3/2 | bridge-r10-stages-full.log | 英文缺键及 R08、R09 隧道基准差异 |
 | 2026-12-27 | 82532d407 + 回归修复 | 道路基准及语言 | 0 | 16/0/0 | bridge-r9-gold-verified.log | PASS |
@@ -370,6 +371,8 @@ RoadBridgeSnapshotTest 通过 RoadNetworkGenerator 生成 R04 十字、R09 隧�
 BridgeRoadBatchChecks 对正反向纵坡分别在撤销、重做首批后切换模拟维度。新维度零写入，旧维度同位置被恢复日志保护，游标未移动，切回不能复用失效任务。另在首个原值读取期间改变有效版本，验证零写入、无原值入账、无历史项、宿主可编辑。有效性由测试回调提供，生产归属与客户端生命周期仍待联验。
 
 bridge-r9-world-stale.log 联合专项 497 通过，零跳过、失败或错误。
+
+9109f9df3 对应工作树全仓回归 bridge-r10-world-full.log 用时 5 分 33 秒。8177 通过、2 跳过、0 失败、0 错误，构建、25 项 GameTest 与独立服务端冒烟通过。
 
 ### R9-02 D907 历史对照与 D908 重做冲突（2026-12-27，36ad67255 加工作树）
 
@@ -562,7 +565,7 @@ BridgeRoadImport.checked 在等坡未匹配时为分离的单格升降生成成�
 | F12 UI | PENDING MANUAL | 四标签与双语资源，M01、M10 待验 |
 | F13 预设 | PARTIAL | 30 个正式计划、真实投影，客户端与全部原生材质待验 |
 | F14 性能 | PARTIAL | BridgePerformanceTest，缺客户端帧、网络与连续峰值 |
-| F15 旧插件/服务端 | PENDING MANUAL | bridge-r10-recovery-lock-full.log 本地 8173 通过、2 跳过，服务端冒烟和 GameTest 25 通过，当前 CI 和手动未验 |
+| F15 旧插件/服务端 | PENDING MANUAL | bridge-r10-world-full.log 本地 8177 通过、2 跳过，服务端冒烟和 GameTest 25 通过，当前 CI 和手动未验 |
 | F16 文档/诊断 | PARTIAL | 六份交付快照，最终版本与客户端证据待补 |
 
 手工验收 M01–M15（主规范 §15.5）：目前均为 NOT RUN（此模板不代表后来测试结果）。为每项填写版本、fixture、截图/录屏或复现、预期/实际；无 GUI 不伪造。M06/M12 与挖方解冻相关；M13/M15 与道路接管相关。
