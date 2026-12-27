@@ -37,6 +37,9 @@ final class BridgeRuntime {
     private Section cachedOverlaySection;
     private BridgePath cachedOverlayPath;
     private List<Double> cachedOverlayOffsets;
+    private Alignment cachedProfileGroundAlignment;
+    private double cachedProfileGroundWidth;
+    private double[] cachedProfileGroundValues;
     BridgeSupports.Cell problem() { return problem; }
     BridgeSupports.Snapshot terrain() {
         return preview == null || preview.current() == null ? null : preview.current().terrain();
@@ -177,6 +180,31 @@ final class BridgeRuntime {
         cachedOverlaySection = null;
         cachedOverlayPath = null;
         cachedOverlayOffsets = null;
+        cachedProfileGroundAlignment = null;
+        cachedProfileGroundValues = null;
+    }
+
+    double[] cachedProfileGround(Design d) {
+        if (d == null || d.alignment() == null) return null;
+        if (Objects.equals(cachedProfileGroundAlignment, d.alignment())
+            && cachedProfileGroundWidth == d.section().width()) {
+            return cachedProfileGroundValues;
+        }
+        return null;
+    }
+
+    double[] sampleProfileGround(Design d) {
+        if (d == null || d.alignment() == null) return null;
+        try {
+            var path = BridgePath.construction(d.alignment(), d.section().width());
+            double[] sampled = profileGround(path);
+            cachedProfileGroundAlignment = d.alignment();
+            cachedProfileGroundWidth = d.section().width();
+            cachedProfileGroundValues = sampled;
+            return sampled;
+        } catch (IllegalArgumentException invalid) {
+            return null;
+        }
     }
 
     /** Valid identity or null — never projection-only success. */

@@ -480,6 +480,15 @@ public final class BridgePanel {
                 PluginTabScrollUi.renderTab("plugin.bridge.generate", "##generate", this::generate);
                 ImGui.endTabBar();
             }
+            if (selected != null) {
+                var grade = profileEditor.renderPopup(this::draftView, runtime);
+                if (grade != null) {
+                    dimensions[0].set(Integer.toString(grade.start()));
+                    profile = grade.profile();
+                    dirty = true;
+                    invalidateDraftCache();
+                }
+            }
         } finally {
             // Do not clear geometry/analysis/Ghost every dirty frame — only on explicit discard/apply.
             ImGui.popID();
@@ -619,12 +628,10 @@ public final class BridgePanel {
             error = null;
         }
         dimension("elevation", 0);
-        var grade = structure.straightLevelOnly() && profile == null ? null
-            : profileEditor.render(this::draftView, runtime);
-        if (grade != null) {
-            dimensions[0].set(Integer.toString(grade.start()));
-            profile = grade.profile();
-            dirty = true;
+        if (!structure.straightLevelOnly() || profile != null) {
+            if (ImGui.button(tr("edit_profile"))) {
+                profileEditor.requestOpen();
+            }
         }
         length();
         if (dirty) {
@@ -1294,7 +1301,8 @@ public final class BridgePanel {
         Section s = view.section();
         diagnose(view);
         if (geometryIssue == null || view.alignment() == null || view.alignment().shape() == null) {
-            schematic.renderElevation(view, runtime, geometryIssue);
+            boolean canEditProfile = !structure.straightLevelOnly() || profile != null;
+            schematic.renderElevation(view, runtime, geometryIssue, canEditProfile, profileEditor::requestOpen);
         }
         String label = tr("width") + " " + s.width();
         if (s.girderHeight() > 0) label += "   " + tr("girder_height") + " " + s.girderHeight();

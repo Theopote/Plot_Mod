@@ -3,41 +3,181 @@ package com.plot.plugin.bridge;
 import com.plot.plugin.bridge.BridgeProject.Design;
 import com.plot.plugin.ui.PluginUiColors;
 import com.plot.utils.PlotI18n;
+import imgui.ImDrawList;
 import imgui.ImGui;
+import imgui.flag.ImGuiKey;
 import imgui.flag.ImGuiWindowFlags;
 import imgui.type.ImInt;
+
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.function.Supplier;
 
-/** Private graph draft. Only opening the popup samples terrain. Apply returns parameters to the panel. */
+/**
+ * 桥梁纵断面交互编辑器：展示桥面顶线、梁底包络带、地表线、桥下净空/冲突高亮、
+ * 墩位与墩高、三维净空盒/禁墩区、分段坡度 %、悬停读数与快捷纵坡模板。
+ */
 final class BridgeProfileEditor {
     private static final String POPUP_ID = "bridge_profile_editor";
-    private String popupTitle() { return tr("edit_profile") + "###" + POPUP_ID; }
-    private static final float WIDTH = 440, HEIGHT = 200;
+    private static final float WIDTH = 540f, HEIGHT = 240f;
     private static final int SCALE = BridgeProfile.SCALE;
+    private static final double STEEP_GRADE_PCT = 15.0;
+
     private final ArrayList<Integer> stations = new ArrayList<>(), levels = new ArrayList<>();
     private final ImInt field = new ImInt();
     private int selected, spans;
     private Design design;
-    private double length, low, high;
+    private double length, soffitDepth, low, high;
     private double[] ground;
+    private List<ProjectedZone> projectedZones = List.of();
     private String error;
+    private boolean openRequested;
 
     record Edit(int start, BridgeProfile profile) {}
 
+    record ProjectedZone(double t0, double t1, Integer y0, Integer y1) {
+        boolean isVolume() { return y0 != null && y1 != null; }
+    }
+
+    record ClearanceStats(double minClearance, double maxGradePct, boolean hasConflict, boolean hasInvalidGrade) {}
+
+    private String popupTitle() { return tr("edit_profile") + "###" + POPUP_ID; }
     private static String tr(String key) { return PlotI18n.tr("plugin.bridge." + key); }
+
+    void requestOpen() { openRequested = true; }
 
     void reset() {
         stations.clear();
         levels.clear();
         ground = null;
+        projectedZones = List.of();
         error = null;
+        openRequested = false;
+    }
+
+    static double segmentGradePercent(int y0, int y1, double horizontalDistance) {
+        if (!Double.isFinite(horizontalDistance) || horizontalDistance <= 1e-6) return 0.0;
+        return (y1 - y0) / horizontalDistance * 100.0;
+    }
+
+    static boolean isGradeInvalid(int y0, int y1, double horizontalDistance) {
+        return !Double.isFinite(horizontalDistance) || horizontalDistance < 1.0
+            || Math.abs(y1 - y0) > horizontalDistance;
+    }
+
+    static boolean isGradeSteep(int y0, int y1, double horizontalDistance) {
+        return Math.abs(segmentGradePercent(y0, y1, horizontalDistance)) > STEEP_GRADE_PCT;
+    }
+
+    static double interpolateGround(double[] ground, double ratio) {
+        if (ground == null || ground.length == 0 || !Double.isFinite(ratio)) return Double.NaN;
+        double clamped = Math.clamp(ratio, 0.0, 1.0);
+        if (ground.length == 1) return ground[0];
+        double idx = clamped * (ground.length - 1);
+        int i0 = (int) Math.floor(idx);
+        int i1 = Math.min(ground.length - 1, i0 + 1);
+        double g0 = ground[i0], g1 = ground[i1];
+        if (!Double.isFinite(g0) && !Double.isFinite(g1)) return Double.NaN;
+        if (!Double.isFinite(g0)) return g1;
+        if (!Double.isFinite(g1)) return g0;
+        double frac = idx - i0;
+        return g0 + (g1 - g0) * frac;
+    }
+
+    static List<ProjectedZone> projectZones(Design d) {
+        if (d == null || d.alignment() == null || d.spans() == null || d.spans().zones().isEmpty()) {
+            return List.of();
+        }
+        BridgePath path;
+        try {
+            path = BridgePath.construction(d.alignment(), d.section().width());
+        } catch (IllegalArgumentException invalid) {
+            return List.of();
+        }
+        double len = path.length();
+        double halfW = Math.max(0.5, d.section().width() * 0.5);
+        int samples = Math.clamp((int) Math.ceil(len * 2.0), 32, 160);
+        List<ProjectedZone> result = new ArrayList<>();
+        for (var zone : d.spans().zones()) {
+            double tMin = Double.POSITIVE_INFINITY;
+            double tMax = Double.NEGATIVE_INFINITY;
+            for (int i = 0; i <= samples; i++) {
+                double t = (double) i / samples;
+                var frame = path.at(len * t);
+                boolean hit = false;
+                for (double lat : new double[]{0.0, -halfW, halfW}) {
+                    var pt = frame.offset(lat);
+                    int bx = (int) Math.floor(pt.x());
+                    int bz = (int) Math.floor(pt.z());
+                    if (zone.covers(bx, bz)) {
+                        hit = true;
+                        break;
+                    }
+                }
+                if (hit) {
+                    tMin = Math.min(tMin, t);
+                    tMax = Math.max(tMax, t);
+                }
+            }
+            if (tMin <= tMax) {
+                result.add(new ProjectedZone(tMin, Math.max(tMax, Math.min(1.0, tMin + 0.01)), zone.y0(), zone.y1()));
+            }
+        }
+        return List.copyOf(result);
+    }
+
+    static ClearanceStats analyzeClearance(int startY, BridgeProfile profile, double soffitDepth,
+                                           double length, double[] ground) {
+        double minClear = Double.POSITIVE_INFINITY;
+        boolean hasConflict = false;
+        if (ground != null && ground.length > 0) {
+            int samples = Math.max(ground.length, 32);
+            for (int i = 0; i <= samples; i++) {
+                double r = (double) i / samples;
+                double g = interpolateGround(ground, r);
+                if (!Double.isFinite(g)) continue;
+                double deckY = profile == null ? startY : profile.continuous(startY, r);
+                double soffitY = deckY - soffitDepth;
+                double clear = soffitY - g;
+                minClear = Math.min(minClear, clear);
+                if (clear < 0.0) hasConflict = true;
+            }
+        }
+        double maxGrade = 0.0;
+        boolean invalidGrade = false;
+        if (profile != null && length > 0) {
+            int prevFrac = 0, prevY = startY;
+            for (int i = 0; i <= profile.controls().size(); i++) {
+                int nextFrac = i == profile.controls().size() ? SCALE : profile.controls().get(i).fraction();
+                int nextY = i == profile.controls().size() ? profile.endY() : profile.controls().get(i).y();
+                double dist = length * (nextFrac - prevFrac) / SCALE;
+                maxGrade = Math.max(maxGrade, Math.abs(segmentGradePercent(prevY, nextY, dist)));
+                if (isGradeInvalid(prevY, nextY, dist)) invalidGrade = true;
+                prevFrac = nextFrac;
+                prevY = nextY;
+            }
+        }
+        return new ClearanceStats(minClear, maxGrade, hasConflict, invalidGrade);
+    }
+
+    static int[] fitTerrainEnds(double[] ground, int fallbackStart, int fallbackEnd) {
+        int s = fallbackStart;
+        int e = fallbackEnd;
+        if (ground != null && ground.length > 0) {
+            for (double v : ground) {
+                if (Double.isFinite(v)) { s = (int) Math.round(v); break; }
+            }
+            for (int i = ground.length - 1; i >= 0; i--) {
+                if (Double.isFinite(ground[i])) { e = (int) Math.round(ground[i]); break; }
+            }
+        }
+        return new int[]{s, e};
     }
 
     private void select(int index) {
-        selected = index;
-        field.set(levels.get(index));
+        selected = Math.clamp(index, 0, Math.max(0, levels.size() - 1));
+        if (!levels.isEmpty()) field.set(levels.get(selected));
     }
 
     private void open(Design d, BridgeRuntime runtime) {
@@ -47,9 +187,11 @@ final class BridgeProfileEditor {
             throw new IllegalArgumentException("integer");
         var path = BridgePath.construction(d.alignment(), d.section().width());
         length = path.length();
+        soffitDepth = d.section().thickness() + d.section().girderHeight();
         design = d;
         spans = BridgeSpans.count(d);
         ground = runtime.profileGround(path);
+        projectedZones = projectZones(d);
         stations.add(0);
         levels.add((int) d.elevation());
         if (d.profile() != null) for (var point : d.profile().controls()) {
@@ -64,24 +206,87 @@ final class BridgeProfileEditor {
 
     private void fit() {
         var stats = levels.stream().mapToInt(Integer::intValue).summaryStatistics();
-        low = stats.getMin();
+        low = stats.getMin() - soffitDepth;
         high = stats.getMax();
-        for (double y : ground) if (Double.isFinite(y)) {
-            low = Math.min(low, y);
-            high = Math.max(high, y);
+        if (ground != null) {
+            for (double y : ground) if (Double.isFinite(y)) {
+                low = Math.min(low, y);
+                high = Math.max(high, y);
+            }
         }
-        low -= 5;
-        high += 5;
+        for (var z : projectedZones) {
+            if (z.isVolume()) {
+                low = Math.min(low, z.y0());
+                high = Math.max(high, z.y1());
+            }
+        }
+        low -= 4;
+        high += 4;
+        if (high - low < 8) {
+            double mid = (low + high) * 0.5;
+            low = mid - 4;
+            high = mid + 4;
+        }
     }
 
-    private float x(int i) { return WIDTH * stations.get(i) / SCALE; }
+    private float xAtFraction(int frac) { return WIDTH * frac / SCALE; }
+    private float x(int i) { return xAtFraction(stations.get(i)); }
     private float y(double v) { return (float) Math.clamp(HEIGHT * (high - v) / (high - low), 0, HEIGHT); }
 
+    private double deckAtRatio(double ratio) {
+        double pos = Math.clamp(ratio, 0.0, 1.0) * SCALE;
+        for (int i = 1; i < stations.size(); i++) {
+            int s0 = stations.get(i - 1), s1 = stations.get(i);
+            if (pos <= s1 || i == stations.size() - 1) {
+                double span = Math.max(1.0, s1 - s0);
+                return levels.get(i - 1) + (levels.get(i) - levels.get(i - 1)) * ((pos - s0) / span);
+            }
+        }
+        return levels.isEmpty() ? 0.0 : levels.getFirst();
+    }
+
+    private BridgeProfile draftProfileOrNull() {
+        if (levels.size() < 2) return null;
+        try {
+            var controls = new ArrayList<BridgeProfile.Control>();
+            for (int i = 1; i < levels.size() - 1; i++)
+                controls.add(new BridgeProfile.Control(stations.get(i), levels.get(i)));
+            return new BridgeProfile(levels.getLast(), controls);
+        } catch (IllegalArgumentException invalid) {
+            return null;
+        }
+    }
+
     private void chart() {
+        // 顶部纵断面指标摘要条
+        var stats = analyzeClearance(levels.getFirst(), draftProfileOrNull(), soffitDepth, length, ground);
+        String clearStr = Double.isFinite(stats.minClearance())
+            ? String.format(Locale.ROOT, "%.1fm", stats.minClearance()) : "—";
+        int badgeColor = stats.hasInvalidGrade() || stats.hasConflict() ? PluginUiColors.ERROR
+            : stats.maxGradePct() > STEEP_GRADE_PCT ? PluginUiColors.WARNING : PluginUiColors.STATUS_OK;
+        ImGui.textColored(badgeColor, String.format(Locale.ROOT, "%s %.1f%%   ·   %s %s%s",
+            tr("profile_max_grade"), stats.maxGradePct(),
+            tr("profile_min_clearance"), clearStr,
+            stats.hasConflict() ? "  (" + tr("profile_soffit_conflict") + ")" : ""));
+
         float ox = ImGui.getCursorScreenPosX(), oy = ImGui.getCursorScreenPosY();
         ImGui.invisibleButton("##profile_plot", WIDTH, HEIGHT);
+        boolean hovered = ImGui.isItemHovered();
         float mx = ImGui.getMousePosX() - ox, my = ImGui.getMousePosY() - oy;
-        if (ImGui.isItemClicked(0)) {
+
+        // 双击图面插入控制点
+        if (hovered && ImGui.isMouseDoubleClicked(0) && stations.size() < BridgeProfile.MAX_CONTROLS + 2) {
+            int frac = Math.clamp(Math.round(mx / WIDTH * SCALE), 1, SCALE - 1);
+            int targetY = (int) Math.round(high - Math.clamp(my, 0f, HEIGHT) / HEIGHT * (high - low));
+            int insertIdx = 1;
+            while (insertIdx < stations.size() - 1 && stations.get(insertIdx) < frac) insertIdx++;
+            if (frac > stations.get(insertIdx - 1) && frac < stations.get(insertIdx)) {
+                stations.add(insertIdx, frac);
+                levels.add(insertIdx, targetY);
+                select(insertIdx);
+                error = null;
+            }
+        } else if (ImGui.isItemClicked(0)) {
             int best = 0;
             for (int i = 1; i < stations.size(); i++)
                 if (Math.abs(mx - x(i)) < Math.abs(mx - x(best))) best = i;
@@ -96,31 +301,154 @@ final class BridgeProfileEditor {
             }
             levels.set(selected, (int) Math.round(high - clampedY / HEIGHT * (high - low)));
             select(selected);
+            error = null;
         }
-        var draw = ImGui.getWindowDrawList();
+        // Delete / Backspace 删除选中中间控制点
+        if (!ImGui.getIO().getWantTextInput() && selected > 0 && selected < levels.size() - 1
+                && (ImGui.isKeyPressed(ImGuiKey.Delete, false) || ImGui.isKeyPressed(ImGuiKey.Backspace, false))) {
+            stations.remove(selected);
+            levels.remove(selected);
+            select(Math.min(selected, levels.size() - 1));
+            error = null;
+        }
+
+        ImDrawList draw = ImGui.getWindowDrawList();
         draw.pushClipRect(ox, oy, ox + WIDTH, oy + HEIGHT, true);
-        draw.addRectFilled(ox, oy, ox + WIDTH, oy + HEIGHT, 0xff302821);
+        draw.addRectFilled(ox, oy, ox + WIDTH, oy + HEIGHT, PluginUiColors.MAP_BG, 4f);
+        draw.addRect(ox, oy, ox + WIDTH, oy + HEIGHT, PluginUiColors.PANEL_BORDER, 4f);
+
+        // 水平高程网格线
         for (int i = 0; i <= 4; i++) {
-            float v = oy + HEIGHT * i / 4;
-            draw.addLine(ox, v, ox + WIDTH, v, 0xff50483d);
-            draw.addText(ox + 3, v - (i == 4 ? 16 : 0), 0xffbdb1a2, Long.toString(Math.round(high - (high - low) * i / 4)));
+            float v = oy + HEIGHT * i / 4f;
+            draw.addLine(ox, v, ox + WIDTH, v, 0x33ffffff, 1f);
+            draw.addText(ox + 4, v - (i == 4 ? 14 : 0), PluginUiColors.LEGEND_DARK,
+                "Y" + Math.round(high - (high - low) * i / 4.0));
         }
-        if (spans <= 128) for (int i = 1; i < spans; i++) {
-            float u = ox + WIDTH * (float) BridgeSpans.ratio(design, i, spans);
-            draw.addLine(u, oy, u, oy + HEIGHT, 0xff756043);
+
+        // 三维净空盒 / 禁墩区叠加
+        for (var zone : projectedZones) {
+            float zx0 = ox + WIDTH * (float) zone.t0();
+            float zx1 = ox + WIDTH * (float) zone.t1();
+            if (zone.isVolume()) {
+                float zyTop = oy + y(zone.y1() + 1);
+                float zyBot = oy + y(zone.y0());
+                draw.addRectFilled(zx0, zyTop, zx1, zyBot, 0x443090ff);
+                draw.addRect(zx0, zyTop, zx1, zyBot, 0xcc40a8ff, 0f, 0, 1.5f);
+                if (zx1 - zx0 >= 32f) {
+                    draw.addText(zx0 + 3f, zyTop + 2f, 0xff80c8ff,
+                        tr("profile_clearance_box") + " " + zone.y0() + "–" + zone.y1());
+                }
+            } else {
+                draw.addRectFilled(zx0, oy, zx1, oy + HEIGHT, 0x224444ff);
+                if (zx1 - zx0 >= 24f) {
+                    draw.addText(zx0 + 2f, oy + HEIGHT - 15f, 0xbb8888ff, tr("profile_no_pier"));
+                }
+            }
         }
-        for (int i = 1; i < ground.length; i++) {
-            if (!Double.isFinite(ground[i - 1]) || !Double.isFinite(ground[i])) continue;
-            draw.addLine(ox + WIDTH * (i - 1) / (ground.length - 1), oy + y(ground[i - 1]),
-                ox + WIDTH * i / (ground.length - 1), oy + y(ground[i]), 0xff79bd87, 2f);
+
+        // 桥下净空与梁底冲突着色
+        if (ground != null && ground.length > 1) {
+            for (int i = 1; i < ground.length; i++) {
+                double g0 = ground[i - 1], g1 = ground[i];
+                if (!Double.isFinite(g0) || !Double.isFinite(g1)) continue;
+                double r0 = (double) (i - 1) / (ground.length - 1);
+                double r1 = (double) i / (ground.length - 1);
+                float x0 = ox + WIDTH * (float) r0;
+                float x1 = ox + WIDTH * (float) r1;
+                double s0 = deckAtRatio(r0) - soffitDepth;
+                double s1 = deckAtRatio(r1) - soffitDepth;
+                boolean conflict = s0 < g0 || s1 < g1;
+                int fillCol = conflict ? 0x553030ff : 0x2666cc88; // ABGR: red conflict / soft green clearance
+                draw.addQuadFilled(x0, oy + y(s0), x1, oy + y(s1), x1, oy + y(g1), x0, oy + y(g0), fillCol);
+            }
         }
+
+        // 墩位竖线与墩高标注
+        if (spans <= 64) {
+            for (int i = 1; i < spans; i++) {
+                double ratio = BridgeSpans.ratio(design, i, spans);
+                float u = ox + WIDTH * (float) ratio;
+                double soffit = deckAtRatio(ratio) - soffitDepth;
+                double gY = interpolateGround(ground, ratio);
+                float topY = oy + y(soffit);
+                float botY = Double.isFinite(gY) ? oy + y(gY) : oy + HEIGHT;
+                draw.addLine(u, topY, u, botY, 0xaa9c8260, 2f);
+                if (spans <= 12) {
+                    String pLabel = Double.isFinite(gY)
+                        ? String.format(Locale.ROOT, "P%d:%.0fm", i, Math.max(0.0, soffit - gY))
+                        : "P" + i;
+                    draw.addText(u + 2f, Math.min(oy + HEIGHT - 15f, topY + 4f), 0xffccb898, pLabel);
+                }
+            }
+        }
+
+        // 地表曲线
+        if (ground != null) {
+            for (int i = 1; i < ground.length; i++) {
+                if (!Double.isFinite(ground[i - 1]) || !Double.isFinite(ground[i])) continue;
+                draw.addLine(ox + WIDTH * (i - 1) / (ground.length - 1), oy + y(ground[i - 1]),
+                    ox + WIDTH * i / (ground.length - 1), oy + y(ground[i]), 0xff79bd87, 2f);
+            }
+        }
+
+        // 桥面顶线 + 梁底包络带 + 逐段坡度 %
+        for (int i = 1; i < stations.size(); i++) {
+            float sx0 = ox + x(i - 1), sx1 = ox + x(i);
+            float ty0 = oy + y(levels.get(i - 1)), ty1 = oy + y(levels.get(i));
+            float by0 = oy + y(levels.get(i - 1) - soffitDepth), by1 = oy + y(levels.get(i) - soffitDepth);
+            double segDist = length * (stations.get(i) - stations.get(i - 1)) / SCALE;
+            double gradePct = segmentGradePercent(levels.get(i - 1), levels.get(i), segDist);
+            boolean bad = isGradeInvalid(levels.get(i - 1), levels.get(i), segDist);
+            boolean steep = isGradeSteep(levels.get(i - 1), levels.get(i), segDist);
+
+            // 梁体结构带
+            draw.addQuadFilled(sx0, ty0, sx1, ty1, sx1, by1, sx0, by0, 0x55a89882);
+            draw.addLine(sx0, by0, sx1, by1, 0xaa988874, 1.2f);
+            int topColor = bad ? PluginUiColors.ERROR : steep ? PluginUiColors.WARNING : 0xffedd77b;
+            draw.addLine(sx0, ty0, sx1, ty1, topColor, 2.5f);
+
+            // 分段坡度标注
+            if (sx1 - sx0 >= 38f) {
+                String gText = String.format(Locale.ROOT, "%+.1f%%", gradePct);
+                float tw = ImGui.calcTextSize(gText).x;
+                float midX = (sx0 + sx1 - tw) * 0.5f;
+                float midY = Math.max(oy + 2f, (ty0 + ty1) * 0.5f - 15f);
+                draw.addText(midX, midY, topColor, gText);
+            }
+        }
+
+        // 控制点圆点
         for (int i = 0; i < stations.size(); i++) {
-            if (i > 0) draw.addLine(ox + x(i - 1), oy + y(levels.get(i - 1)),
-                ox + x(i), oy + y(levels.get(i)), 0xffedd77b, 2f);
-            draw.addCircleFilled(ox + x(i), oy + y(levels.get(i)), 5f, i == selected ? 0xff74b9ff : 0xffdae3ea);
+            draw.addCircleFilled(ox + x(i), oy + y(levels.get(i)), i == selected ? 6f : 4.5f,
+                i == selected ? PluginUiColors.ACCENT_BLUE : 0xffdae3ea);
+        }
+
+        // 悬停十字线与实时读数
+        String hoverReadout = null;
+        if (hovered && mx >= 0 && mx <= WIDTH && my >= 0 && my <= HEIGHT) {
+            float cx = ox + mx;
+            draw.addLine(cx, oy, cx, oy + HEIGHT, 0x77ffffff, 1f);
+            double ratio = Math.clamp(mx / WIDTH, 0.0, 1.0);
+            double deckY = deckAtRatio(ratio);
+            double soffitY = deckY - soffitDepth;
+            double gY = interpolateGround(ground, ratio);
+            draw.addCircleFilled(cx, oy + y(deckY), 3.5f, 0xffffffff);
+            hoverReadout = Double.isFinite(gY)
+                ? String.format(Locale.ROOT, "s = %.1fm  ·  %s Y %.1f  ·  %s Y %.1f  ·  %s Y %.1f  ·  %s %.1fm",
+                    length * ratio, tr("profile_deck"), deckY, tr("profile_soffit"), soffitY,
+                    tr("approach_ground"), gY, tr("profile_clearance"), soffitY - gY)
+                : String.format(Locale.ROOT, "s = %.1fm  ·  %s Y %.1f  ·  %s Y %.1f",
+                    length * ratio, tr("profile_deck"), deckY, tr("profile_soffit"), soffitY);
         }
         draw.popClipRect();
-        ImGui.textUnformatted(String.format(Locale.ROOT, "s = %.2f / %.2f", length * stations.get(selected) / SCALE, length));
+
+        if (hoverReadout != null) {
+            ImGui.textColored(PluginUiColors.STATUS_INFO, hoverReadout);
+        } else {
+            ImGui.textUnformatted(String.format(Locale.ROOT, "s = %.2f / %.2f   ·   %s Y %d (%s Y %.0f)",
+                length * stations.get(selected) / SCALE, length,
+                tr("profile_deck"), levels.get(selected), tr("profile_soffit"), levels.get(selected) - soffitDepth));
+        }
     }
 
     private Edit result() {
@@ -133,8 +461,16 @@ final class BridgeProfileEditor {
     }
 
     Edit render(Supplier<Design> current, BridgeRuntime runtime) {
-        String modalTitle = popupTitle();
         if (ImGui.button(tr("edit_profile"))) {
+            requestOpen();
+        }
+        return renderPopup(current, runtime);
+    }
+
+    Edit renderPopup(Supplier<Design> current, BridgeRuntime runtime) {
+        String modalTitle = popupTitle();
+        if (openRequested) {
+            openRequested = false;
             try {
                 open(current.get(), runtime);
                 ImGui.openPopup(modalTitle);
@@ -146,10 +482,14 @@ final class BridgeProfileEditor {
         }
         try {
             if (stations.isEmpty()) { ImGui.closeCurrentPopup(); return null; }
-            ImGui.textUnformatted(tr("profile_hint"));
+            ImGui.textColored(PluginUiColors.HINT_GRAY, tr("profile_hint_v2"));
             chart();
+
+            ImGui.setNextItemWidth(130f);
             if (ImGui.inputInt("Y##profile", field, 1, 5)) levels.set(selected, field.get());
-            if (ImGui.button(tr("path_insert")) && stations.size() < BridgeProfile.MAX_CONTROLS + 2) {
+            ImGui.sameLine();
+            ImGui.beginDisabled(stations.size() >= BridgeProfile.MAX_CONTROLS + 2);
+            if (ImGui.button(tr("path_insert"))) {
                 int i = Math.min(selected + 1, stations.size() - 1);
                 int mid = (stations.get(i - 1) + stations.get(i)) / 2;
                 if (mid > stations.get(i - 1)) {
@@ -158,19 +498,58 @@ final class BridgeProfileEditor {
                     select(i);
                 }
             }
+            ImGui.endDisabled();
             ImGui.sameLine();
-            if (ImGui.button(tr("path_remove")) && selected > 0 && selected < levels.size() - 1) {
+            ImGui.beginDisabled(selected <= 0 || selected >= levels.size() - 1);
+            if (ImGui.button(tr("path_remove"))) {
                 stations.remove(selected);
                 levels.remove(selected);
                 select(selected);
             }
+            ImGui.endDisabled();
             ImGui.sameLine();
             if (ImGui.button(tr("path_fit"))) fit();
-            if (ImGui.button(tr("profile_flat"))) {
+
+            // 快捷纵坡模板行
+            ImGui.textColored(PluginUiColors.HINT_GRAY, tr("profile_templates"));
+            ImGui.sameLine();
+            if (ImGui.smallButton(tr("profile_straight"))) {
+                int sY = levels.getFirst(), eY = levels.getLast();
+                stations.clear(); levels.clear();
+                stations.add(0); levels.add(sY);
+                stations.add(SCALE); levels.add(eY);
+                select(1);
+                error = null;
+            }
+            ImGui.sameLine();
+            if (ImGui.smallButton(tr("profile_fit_ground"))) {
+                int[] ends = fitTerrainEnds(ground, levels.getFirst(), levels.getLast());
+                stations.clear(); levels.clear();
+                stations.add(0); levels.add(ends[0]);
+                stations.add(SCALE); levels.add(ends[1]);
+                select(1);
+                fit();
+                error = null;
+            }
+            ImGui.sameLine();
+            if (ImGui.smallButton(tr("profile_crown"))) {
+                int sY = levels.getFirst(), eY = levels.getLast();
+                int midY = Math.max(sY, eY) + 3;
+                stations.clear(); levels.clear();
+                stations.add(0); levels.add(sY);
+                stations.add(SCALE / 2); levels.add(midY);
+                stations.add(SCALE); levels.add(eY);
+                select(1);
+                fit();
+                error = null;
+            }
+            ImGui.sameLine();
+            if (ImGui.smallButton(tr("profile_flat"))) {
                 ImGui.closeCurrentPopup();
                 return new Edit(levels.getFirst(), null);
             }
-            ImGui.sameLine();
+
+            if (error != null) ImGui.textColored(PluginUiColors.ERROR, tr(error));
             if (ImGui.button(tr("apply"))) {
                 var edit = result();
                 ImGui.closeCurrentPopup();
@@ -178,7 +557,6 @@ final class BridgeProfileEditor {
             }
             ImGui.sameLine();
             if (ImGui.button(tr("discard"))) ImGui.closeCurrentPopup();
-            if (error != null) ImGui.textColored(PluginUiColors.ERROR, tr(error));
         } catch (IllegalArgumentException e) {
             error = BridgeRuntime.diagnostic(e);
         } finally { ImGui.endPopup(); }

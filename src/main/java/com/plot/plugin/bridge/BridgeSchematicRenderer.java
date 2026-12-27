@@ -54,7 +54,8 @@ final class BridgeSchematicRenderer {
         return BridgeMaterialRow.swatchAbgr(mat);
     }
 
-    void renderElevation(Design d, BridgeRuntime runtime, String geometryIssue) {
+    void renderElevation(Design d, BridgeRuntime runtime, String geometryIssue,
+                         boolean canEditProfile, Runnable onOpenProfile) {
         if (d == null || d.alignment() == null) return;
         Section s = d.section();
         boolean piersOn = s.support() != null;
@@ -76,10 +77,32 @@ final class BridgeSchematicRenderer {
         }
         if (geometryIssue != null) return;
 
+        double[] sampledGround = runtime.cachedProfileGround(d);
+        double soffitDepth = s.thickness() + s.girderHeight();
+        var clearStats = BridgeProfileEditor.analyzeClearance((int) Math.floor(d.elevation()),
+            d.profile(), soffitDepth, length, sampledGround);
+        if (d.profile() != null || sampledGround != null) {
+            String clearStr = Double.isFinite(clearStats.minClearance())
+                ? String.format(Locale.ROOT, "%.1fm", clearStats.minClearance()) : "—";
+            int badgeCol = clearStats.hasInvalidGrade() || clearStats.hasConflict() ? PluginUiColors.ERROR
+                : clearStats.maxGradePct() > 15.0 ? PluginUiColors.WARNING : PluginUiColors.STATUS_INFO;
+            ImGui.textColored(badgeCol, String.format(Locale.ROOT, "%s %.1f%%   ·   %s %s",
+                tr("profile_max_grade"), clearStats.maxGradePct(), tr("profile_min_clearance"), clearStr));
+        }
+
         ImGui.textColored(PluginUiColors.HINT_GRAY, tr("theory"));
-        ImGui.sameLine();
         if (ImGui.smallButton(tr(expanded ? "elev_compact" : "elev_expand") + "##elev_size")) {
             expanded = !expanded;
+        }
+        ImGui.sameLine(0, 6);
+        if (ImGui.smallButton(tr("profile_sample_terrain") + "##elev_ground")) {
+            sampledGround = runtime.sampleProfileGround(d);
+        }
+        if (canEditProfile && onOpenProfile != null) {
+            ImGui.sameLine(0, 6);
+            if (ImGui.smallButton(tr("edit_profile") + "##elev_profile")) {
+                onOpenProfile.run();
+            }
         }
 
         float canvasH = elevationCanvasHeight(expanded);
@@ -97,7 +120,8 @@ final class BridgeSchematicRenderer {
 
         var layout = BridgePanel.elevationLayout(d, innerW);
         int deckWalk = (int) Math.floor(d.elevation());
-        double[] yRange = computeYRange(d, runtime, deckWalk);
+        List<BridgeProfileEditor.ProjectedZone> zones = BridgeProfileEditor.projectZones(d);
+        double[] yRange = computeYRange(d, runtime, deckWalk, sampledGround, zones);
         double yMin = yRange[0];
         double yMax = yRange[1];
         float yScale = (float) (bodyH / Math.max(4.0, yMax - yMin));
@@ -125,6 +149,40 @@ final class BridgeSchematicRenderer {
         int surfaceCol = roleColor(s, Role.DECK_SURFACE, 0xffa3b79b);
         int bodyCol = roleColor(s, Role.DECK_BODY, 0xffb5a290);
         int girderCol = roleColor(s, Role.MAIN_GIRDER, 0xff987653);
+
+        // 0. 3D clearance boxes / no-pier zones & sampled terrain profile
+        for (var zone : zones) {
+            float zx0 = deck0 + layout.bridgePx() * (float) zone.t0();
+            float zx1 = deck0 + layout.bridgePx() * (float) zone.t1();
+            if (zone.isVolume()) {
+                float zyTop = Math.clamp(elevY.screen(zone.y1() + 1), bodyTop, bodyBot);
+                float zyBot = Math.clamp(elevY.screen(zone.y0()), bodyTop, bodyBot);
+                draw.addRectFilled(zx0, zyTop, zx1, zyBot, 0x443090ff);
+                draw.addRect(zx0, zyTop, zx1, zyBot, 0xcc40a8ff, 0f, 0, 1.2f);
+            } else {
+                draw.addRectFilled(zx0, bodyTop, zx1, bodyBot, 0x224444ff);
+            }
+        }
+        if (sampledGround != null && sampledGround.length > 1) {
+            for (int i = 1; i < sampledGround.length; i++) {
+                double g0 = sampledGround[i - 1], g1 = sampledGround[i];
+                if (!Double.isFinite(g0) || !Double.isFinite(g1)) continue;
+                double r0 = (double) (i - 1) / (sampledGround.length - 1);
+                double r1 = (double) i / (sampledGround.length - 1);
+                float gx0 = deck0 + layout.bridgePx() * (float) r0;
+                float gx1 = deck0 + layout.bridgePx() * (float) r1;
+                float gy0 = Math.clamp(elevY.screen((int) Math.round(g0)), bodyTop, bodyBot);
+                float gy1 = Math.clamp(elevY.screen((int) Math.round(g1)), bodyTop, bodyBot);
+                double s0 = (d.profile() == null ? d.elevation() : d.profile().continuous(deckWalk, r0)) - soffitDepth;
+                double s1 = (d.profile() == null ? d.elevation() : d.profile().continuous(deckWalk, r1)) - soffitDepth;
+                if (s0 < g0 || s1 < g1) {
+                    float sy0 = Math.clamp(elevY.screen((int) Math.round(s0)), bodyTop, bodyBot);
+                    float sy1 = Math.clamp(elevY.screen((int) Math.round(s1)), bodyTop, bodyBot);
+                    draw.addQuadFilled(gx0, sy0, gx1, sy1, gx1, gy1, gx0, gy0, 0x443030ff);
+                }
+                draw.addLine(gx0, gy0, gx1, gy1, 0xff79bd87, 1.8f);
+            }
+        }
 
         // 1. Substructure: approaches & abutments & piers
         if (approachOn) {
@@ -204,9 +262,16 @@ final class BridgeSchematicRenderer {
             double ratio = layout.bridgePx() > 1e-3f ? Math.clamp((mx - deck0) / layout.bridgePx(), 0.0, 1.0) : 0.0;
             double sMeters = length * ratio;
             double deckYVal = d.profile() == null ? d.elevation() : d.profile().continuous(deckWalk, ratio);
+            double soffitYVal = deckYVal - soffitDepth;
+            double groundYVal = BridgeProfileEditor.interpolateGround(sampledGround, ratio);
             float dotY = deckYAt(d, deckWalk, ratio, elevY, bodyTop, bodyBot);
             draw.addCircleFilled(mx, dotY, 3.5f, PluginUiColors.ACCENT_BLUE);
-            hoverText = String.format(Locale.ROOT, "s = %.1fm   %s Y %.1f", sMeters, tr("elevation"), deckYVal);
+            hoverText = Double.isFinite(groundYVal)
+                ? String.format(Locale.ROOT, "s = %.1fm  ·  %s Y %.1f  ·  %s Y %.1f  ·  %s %.1fm",
+                    sMeters, tr("profile_deck"), deckYVal, tr("profile_soffit"), soffitYVal,
+                    tr("profile_clearance"), soffitYVal - groundYVal)
+                : String.format(Locale.ROOT, "s = %.1fm  ·  %s Y %.1f  ·  %s Y %.1f",
+                    sMeters, tr("profile_deck"), deckYVal, tr("profile_soffit"), soffitYVal);
         }
 
         draw.popClipRect();
@@ -221,7 +286,8 @@ final class BridgeSchematicRenderer {
         return Math.clamp(elevY.screen(yVal), bodyTop, bodyBot - 2);
     }
 
-    private static double[] computeYRange(Design d, BridgeRuntime runtime, int deckWalk) {
+    private static double[] computeYRange(Design d, BridgeRuntime runtime, int deckWalk,
+                                          double[] sampledGround, List<BridgeProfileEditor.ProjectedZone> zones) {
         Section s = d.section();
         double yMin = Math.min(deckWalk, d.endWalkY()) - s.thickness() - s.girderHeight();
         double yMax = Math.max(deckWalk, d.endWalkY()) + 2;
@@ -266,6 +332,22 @@ final class BridgeSchematicRenderer {
                         yMin = Math.min(yMin, diff.groundBlockY() + 1);
                         yMax = Math.max(yMax, diff.groundBlockY() + 1);
                     }
+                }
+            }
+        }
+        if (sampledGround != null) {
+            for (double g : sampledGround) {
+                if (Double.isFinite(g)) {
+                    yMin = Math.min(yMin, g - 2);
+                    yMax = Math.max(yMax, g + 2);
+                }
+            }
+        }
+        if (zones != null) {
+            for (var z : zones) {
+                if (z.isVolume()) {
+                    yMin = Math.min(yMin, z.y0() - 1);
+                    yMax = Math.max(yMax, z.y1() + 2);
                 }
             }
         }

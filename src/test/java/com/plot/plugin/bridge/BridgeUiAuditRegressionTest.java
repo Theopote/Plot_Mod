@@ -91,12 +91,63 @@ final class BridgeUiAuditRegressionTest {
             "open_preset_browser", "close_preset_browser",
             "preset_browser_title", "preset_search_hint", "preset_auto_close",
             "preset_all", "preset_no_match", "preset_apply_now",
-            "preset_footer_hint", "preset_done"
+            "preset_footer_hint", "preset_done",
+            "profile_hint_v2", "profile_max_grade", "profile_min_clearance",
+            "profile_soffit_conflict", "profile_clearance_box", "profile_no_pier",
+            "profile_deck", "profile_soffit", "profile_clearance",
+            "profile_templates", "profile_straight", "profile_fit_ground",
+            "profile_crown", "profile_sample_terrain"
         );
         for (String suffix : required) {
             String key = "plugin.bridge." + suffix;
             assertTrue(en.has(key) && !en.get(key).getAsString().isBlank(), "Missing en_us key: " + key);
             assertTrue(zh.has(key) && !zh.get(key).getAsString().isBlank(), "Missing zh_cn key: " + key);
         }
+    }
+
+    @Test
+    void profileVisualizationClearanceGradesZonesAndTemplatesWork() {
+        // Grade percent, steepness & validation limits
+        assertEquals(10.0, BridgeProfileEditor.segmentGradePercent(60, 62, 20.0), 1e-6);
+        assertFalse(BridgeProfileEditor.isGradeSteep(60, 62, 20.0));
+        assertTrue(BridgeProfileEditor.isGradeSteep(60, 64, 20.0)); // 20% > 15%
+        assertFalse(BridgeProfileEditor.isGradeInvalid(60, 65, 10.0));
+        assertTrue(BridgeProfileEditor.isGradeInvalid(60, 75, 10.0)); // |dY|=15 > 10
+
+        // Ground interpolation with NaN gaps
+        double[] ground = {50.0, Double.NaN, 54.0};
+        assertEquals(50.0, BridgeProfileEditor.interpolateGround(ground, 0.0), 1e-6);
+        assertEquals(54.0, BridgeProfileEditor.interpolateGround(ground, 1.0), 1e-6);
+        assertTrue(Double.isFinite(BridgeProfileEditor.interpolateGround(ground, 0.25)));
+
+        // Clearance analysis: soffit conflict detection
+        var profile = new BridgeProfile(64, List.of(new BridgeProfile.Control(500_000, 66)));
+        var okStats = BridgeProfileEditor.analyzeClearance(64, profile, 3.0, 40.0, new double[]{50.0, 52.0, 50.0});
+        assertFalse(okStats.hasConflict());
+        assertFalse(okStats.hasInvalidGrade());
+        assertTrue(okStats.minClearance() >= 10.0);
+        assertEquals(10.0, okStats.maxGradePct(), 1e-6);
+
+        var clashStats = BridgeProfileEditor.analyzeClearance(64, profile, 3.0, 40.0, new double[]{50.0, 65.0, 50.0});
+        assertTrue(clashStats.hasConflict());
+        assertTrue(clashStats.minClearance() < 0.0);
+
+        // Fit terrain ends template
+        int[] fitted = BridgeProfileEditor.fitTerrainEnds(new double[]{Double.NaN, 58.2, 60.0, 62.7, Double.NaN}, 64, 64);
+        assertArrayEquals(new int[]{58, 63}, fitted);
+
+        // 3D clearance zone projection onto bridge station axis
+        Section slab = BridgeProject.PRESETS.get(BridgeProject.SLAB);
+        var zone = new BridgeSpans.Zone(10, -4, 20, 4, 55, 60);
+        var spans = new BridgeSpans(List.of(), List.of(zone));
+        Design d = Design.draft("zone_test").edit("zone_test",
+            new Alignment(Space.WORLD_XZ, 0, 0, 40, 0), 64, slab, null, spans);
+        var projected = BridgeProfileEditor.projectZones(d);
+        assertEquals(1, projected.size());
+        assertTrue(projected.getFirst().isVolume());
+        assertEquals(55, projected.getFirst().y0());
+        assertEquals(60, projected.getFirst().y1());
+        assertTrue(projected.getFirst().t0() >= 0.20 && projected.getFirst().t0() <= 0.30);
+        assertTrue(projected.getFirst().t1() >= 0.45 && projected.getFirst().t1() <= 0.56);
     }
 }
