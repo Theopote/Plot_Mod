@@ -17,7 +17,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 final class BridgeRoadGenerationTest {
-    @Test void diagonalGradeAndOuterBandsUseGeneratedSurfaces() {
+    @Test void diagonalGradeAndOuterBandsUseGeneratedSurfaces(@org.junit.jupiter.api.io.TempDir java.nio.file.Path temp) throws Exception {
         for (var mode : List.of("diagonal", "bands", "grade")) for (int sign : new int[]{1, -1}) {
             var config = new RoadSystemConfig("road_system");
             config.setLaneCount(2);
@@ -206,7 +206,7 @@ final class BridgeRoadGenerationTest {
                     var audit = BridgeRoadAudit.verify(plan, verified, split, resolved, clear);
                     assertEquals(resolved.road().size() - 112, audit.roadWrites());
                     assertEquals(resolved.bridge().size(), audit.bridgeWrites());
-                    BridgeRoadBatchChecks.interrupt(plan, verified, split, resolved, clear);
+                    BridgeRoadBatchChecks.interrupt(plan, verified, split, resolved, clear, temp.resolve("grade-" + sign));
                     var incomplete = new java.util.HashMap<>(verified);
                     incomplete.remove(sorted.getFirst());
                     assertThrows(IllegalArgumentException.class, () ->

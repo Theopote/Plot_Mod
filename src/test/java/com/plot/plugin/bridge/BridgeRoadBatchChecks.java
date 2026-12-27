@@ -11,7 +11,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class BridgeRoadBatchChecks {
     static void interrupt(BridgePlacementPlan plan, Map<Position, Cell> full, BridgeRoadImport.Partition split,
-                          BridgeRoadCandidates pair, BridgeRoadCandidates.Recheck clear) {
+                          BridgeRoadCandidates pair, BridgeRoadCandidates.Recheck clear, java.nio.file.Path directory) throws Exception {
+        var recovery = new BridgeRecovery(directory);
         var world = new HashMap<BlockPos, String>();
         var queue = new BlockPlacementScheduler();
         queue.setBlockWriterForTest((p, state) -> { world.put(p, state); return true; });
@@ -40,7 +41,7 @@ final class BridgeRoadBatchChecks {
             var joint = new BridgeRoadBatch(plan, full, split, pair, clear, valid::get,
                 p -> world.containsKey(pos(p)) ? Occupancy.OCCUPIED : Occupancy.AIR);
             var reject = new java.util.concurrent.atomic.AtomicBoolean(true);
-            var history = joint.new History((attempt, done) -> {
+            var history = joint.new History(recovery, (attempt, done) -> {
                 if (reject.getAndSet(false)) throw new IllegalStateException("busy");
                 queue.enqueueChecked(attempt.writes(), attempt, result -> {
                     done.accept(result);
@@ -99,7 +100,7 @@ final class BridgeRoadBatchChecks {
             world.clear();
             var switched = new BridgeRoadBatch(plan, full, split, pair, clear, valid::get,
                 p -> Occupancy.AIR);
-            var interrupted = switched.new History((attempt, done) ->
+            var interrupted = switched.new History(recovery, (attempt, done) ->
                 queue.enqueueChecked(attempt.writes(), attempt, done), mode -> guard);
             interrupted.start(host, switched.completePlan());
             queue.tickForTest();
@@ -117,6 +118,25 @@ final class BridgeRoadBatchChecks {
             assertEquals(40, receipt.applied().size());
             assertEquals(40, receipt.originals().size());
             assertEquals(40, receipt.unresolved().size());
+            var reopened = new BridgeRecovery(directory);
+            try (var files = java.nio.file.Files.newDirectoryStream(directory, "*.json")) {
+                boolean found = false;
+                for (var path : files) {
+                    var entry = reopened.read(path);
+                    if (!entry.recoveryStatus().equals("DETACHED") || !entry.operationType().equals("joint_BUILD")) continue;
+                    assertTrue(entry.belongsTo(plan.key()));
+                    assertEquals(40, entry.confirmedWrites().size());
+                    assertEquals(40, entry.unconfirmedWrites().size());
+                    found = true;
+                }
+                assertTrue(found);
+            }
+            assertThrows(IllegalStateException.class, () -> reopened.check(plan.key(), switched.completePlan()));
+            var broken = java.nio.file.Files.createDirectory(directory.resolve("broken"));
+            java.nio.file.Files.writeString(broken.resolve("damaged.json"), "{");
+            var invalid = assertThrows(IllegalStateException.class, () ->
+                new BridgeRecovery(broken).check(plan.key(), switched.completePlan()));
+            assertEquals("journal_error", invalid.getMessage());
             assertThrows(UnsupportedOperationException.class, receipt.originals()::clear);
             assertEquals(sent, world);
             assertEquals(0, host.size());
@@ -128,17 +148,29 @@ final class BridgeRoadBatchChecks {
         }
         assertThrows(IllegalArgumentException.class, () -> batch.begin(BUILD,
             List.of(new BlockWrite(protectedPos, "minecraft:air")), guard));
-        var build = batch.begin(BUILD, writes, guard);
+        var delayed = new java.util.concurrent.atomic.AtomicBoolean(true);
+        var build = batch.begin(BUILD, writes, new WriteGuard() {
+            public boolean cancelled() { return false; }
+            public String baseline(BlockWrite w) { return guard.baseline(w); }
+            public boolean observed(BlockWrite w) {
+                return !(delayed.get() && w.equals(writes.get(19))) && guard.observed(w);
+            }
+        });
         queue.enqueueChecked(writes, build, build::settle);
         queue.tickForTest();
-        assertEquals(40, world.size());
+        assertEquals(20, world.size());
+        for (int i = 0; i < 3; i++) queue.tickForTest();
+        assertTrue(queue.isBusy());
+        assertEquals(20, world.size());
+        assertFalse(world.containsKey(writes.get(20).pos()));
+        delayed.set(false);
         world.put(protectedPos, "minecraft:gold_block");
         queue.tickForTest();
         assertFalse(queue.isBusy());
         assertFalse(world.containsKey(writes.getLast().pos()));
         var undo = writes.stream().map(w -> new BlockWrite(w.pos(), "minecraft:air")).toList();
         assertThrows(IllegalArgumentException.class, () -> batch.begin(UNDO, undo, guard));
-        var confirmed = undo.subList(0, 40).reversed();
+        var confirmed = undo.subList(0, 20).reversed();
         var blocked = batch.begin(UNDO, confirmed, guard);
         queue.enqueueChecked(confirmed, blocked, blocked::settle);
         queue.tickForTest();
@@ -149,7 +181,7 @@ final class BridgeRoadBatchChecks {
         queue.tickForTest();
         queue.tickForTest();
         assertTrue(world.values().stream().allMatch("minecraft:air"::equals));
-        var redo = writes.subList(0, 40);
+        var redo = writes.subList(0, 20);
         var forward = batch.begin(REDO, redo, guard);
         queue.enqueueChecked(redo, forward, forward::settle);
         queue.tickForTest();

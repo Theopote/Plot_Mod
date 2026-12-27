@@ -42,11 +42,12 @@ public final class RoadGoldenExpectations {
         188, 28, 40, 0, 0, 42, 0, 40, 28, 228, 0, 0, List.of());
 
     // GMA01：桥面承重层消费 surfaceMask（合法铺装列下方），不再独立横断面扫掠。
+    // R08/R09: the mask adds portal thickness once. Open columns no longer count as closed cavity cuts.
     public static final RoadGoldenMetrics R08 = new RoadGoldenMetrics(
-        217, 0, 7470, 0, 113, 1604, 0, 7470, 0, 1934, 1, 2, List.of());
+        217, 0, 6948, 0, 113, 1256, 0, 6948, 0, 1586, 1, 2, List.of());
 
     public static final RoadGoldenMetrics R09 = new RoadGoldenMetrics(
-        406, 0, 4892, 0, 0, 2252, 0, 4892, 0, 2658, 0, 1, List.of());
+        406, 0, 4682, 0, 0, 2112, 0, 4682, 0, 2518, 0, 1, List.of());
 
     // GMA01：跨水桥承重层同步改为 surfaceMask 权威。
     public static final RoadGoldenMetrics R10 = new RoadGoldenMetrics(

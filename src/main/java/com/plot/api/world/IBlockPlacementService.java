@@ -79,6 +79,8 @@ public interface IBlockPlacementService {
     /** Optional client-tick readback. Null baseline vetoes a write. Cancellation is job-local. */
     interface WriteGuard {
         boolean cancelled();
+        /** Select a nonempty prefix. Remaining writes wait for the next tick and readback. */
+        default int batchSize(List<BlockWrite> upcoming) { return upcoming.size(); }
         /** Called after prior readback and before any send in this tick. False stops the job. */
         default boolean beforeBatch(List<BlockWrite> upcoming) { return true; }
         String baseline(BlockWrite write);

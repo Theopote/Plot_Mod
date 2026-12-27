@@ -159,7 +159,7 @@ public final class BlockPlacementScheduler implements IBlockPlacementService {
         }
 
         if (activeJob.guard != null && !readyForNextBatch(activeJob)) return;
-        int budget = BLOCKS_PER_TICK;
+        int budget = activeJob.guard == null ? BLOCKS_PER_TICK : activeJob.batchSize;
         while (budget > 0 && !activeJob.stopped && activeJob.hasNext()) {
             int writeIndex = activeJob.index;
             BlockWrite write = activeJob.next();
@@ -245,7 +245,10 @@ public final class BlockPlacementScheduler implements IBlockPlacementService {
         if (!job.stopped && job.hasNext()) {
             int end = job.index + Math.min(BLOCKS_PER_TICK, job.writes.size() - job.index);
             try {
-                if (!job.guard.beforeBatch(job.writes.subList(job.index, end)) || job.guard.cancelled())
+                var upcoming = job.writes.subList(job.index, end);
+                job.batchSize = job.guard.batchSize(upcoming);
+                if (job.batchSize <= 0 || job.batchSize > upcoming.size() || job.stopped
+                        || !job.guard.beforeBatch(upcoming.subList(0, job.batchSize)) || job.guard.cancelled())
                     job.stopped = true;
             } catch (RuntimeException unavailable) {
                 job.stopped = true;
@@ -311,6 +314,7 @@ public final class BlockPlacementScheduler implements IBlockPlacementService {
         private final WriteGuard guard;
         private final List<Integer> awaiting = new ArrayList<>();
         private boolean stopped;
+        private int batchSize;
         private int unchanged;
         private int waitTicks;
         private int index;

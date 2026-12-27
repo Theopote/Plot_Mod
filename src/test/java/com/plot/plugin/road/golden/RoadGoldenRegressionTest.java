@@ -103,7 +103,14 @@ class RoadGoldenRegressionTest {
     @MethodSource("goldenCases")
     void regressionSnapshotMatchesExpected(RoadGoldenScenario scenario) {
         RoadGoldenMetrics expected = RoadGoldenExpectations.forCase(scenario.id());
-        RoadGoldenMetrics actual = RoadGoldenHarness.generate(scenario);
+        var run = RoadGoldenHarness.run(scenario);
+        RoadGoldenMetrics actual = run.metrics();
+        if (scenario.id().equals("R08") || scenario.id().equals("R09")) {
+            var aggregate = run.preview().aggregate();
+            assertEquals(0, aggregate.unclearedTunnelCavityCount, "blocked tunnel cavity");
+            assertEquals(0, aggregate.missingTunnelLiningCount, "missing tunnel lining");
+            assertEquals(0, aggregate.missingFinalBridgeSupportCount, "missing bridge support");
+        }
         RoadGoldenAssertions.assertMetrics(
             scenario.id(),
             expected,

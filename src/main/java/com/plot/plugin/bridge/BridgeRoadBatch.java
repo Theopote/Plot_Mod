@@ -17,8 +17,10 @@ final class BridgeRoadBatch {
     private final Map<Position, String> targets = new HashMap<>();
     private final Set<Position> protectedAir;
     private final List<BlockWrite> complete;
+    private final Map<Position, Integer> stages = new HashMap<>();
     private final BridgePlacementPlan.Key key;
     private final UUID job;
+    private final String planHash;
     private List<BlockWrite> unresolved = List.of();
     private boolean detached;
     private final Map<Position, String> originals = new LinkedHashMap<>();
@@ -48,16 +50,36 @@ final class BridgeRoadBatch {
                 road.add(new BlockRecord(new BlockPos(p.x(), p.y(), p.z()), null, cell.target()));
         });
         var ordered = new ArrayList<BlockWrite>();
-        for (var record : GenerateRoadCommand.orderForWorldConstruction(road))
+        for (var record : GenerateRoadCommand.orderForWorldConstruction(road)) {
             ordered.add(new BlockWrite(record.pos, record.newBlockId));
+            stages.put(at(ordered.getLast()), "minecraft:air".equals(record.newBlockId) ? 1 : 0);
+        }
         var bridge = BridgeBuild.writes(plan);
-        for (var wave : BridgeBuild.executionWaves(plan))
+        int stage = 1;
+        for (var wave : BridgeBuild.executionWaves(plan)) {
+            stage++;
             for (int i : wave) {
                 var write = bridge.get(i);
-                if (pair.bridge().containsKey(at(write))) ordered.add(write);
+                if (pair.bridge().containsKey(at(write))) {
+                    ordered.add(write);
+                    stages.put(at(write), stage);
+                }
             }
+        }
         if (ordered.size() != targets.size()) throw new IllegalArgumentException("road_source");
         complete = List.copyOf(ordered);
+        try {
+            var digest = java.security.MessageDigest.getInstance("SHA-256");
+            for (var w : complete) {
+                var p = w.pos();
+                var line = stages.get(at(w)) + ":" + p.getX() + "," + p.getY() + "," + p.getZ()
+                    + ":" + w.blockId() + "\n";
+                digest.update(line.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+            planHash = HexFormat.of().formatHex(digest.digest());
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new AssertionError(impossible);
+        }
     }
 
     List<BlockWrite> completePlan() { return complete; }
@@ -100,8 +122,10 @@ final class BridgeRoadBatch {
     final class History implements com.plot.core.command.CommandService.AsyncReplay {
         private final BiConsumer<Attempt, Consumer<ExecutionResult>> launch;
         private final Function<Mode, WriteGuard> guards;
+        private final BridgeRecovery recovery;
 
-        History(BiConsumer<Attempt, Consumer<ExecutionResult>> launch, Function<Mode, WriteGuard> guards) {
+        History(BridgeRecovery recovery, BiConsumer<Attempt, Consumer<ExecutionResult>> launch, Function<Mode, WriteGuard> guards) {
+            this.recovery = Objects.requireNonNull(recovery);
             this.launch = Objects.requireNonNull(launch);
             this.guards = Objects.requireNonNull(guards);
         }
@@ -128,6 +152,7 @@ final class BridgeRoadBatch {
         }
 
         private void submit(Mode mode, List<BlockWrite> writes, Consumer<Boolean> done) {
+            recovery.check(key, complete);
             var attempt = begin(mode, writes, guards.apply(mode));
             try {
                 launch.accept(attempt, result -> {
@@ -135,7 +160,15 @@ final class BridgeRoadBatch {
                     boolean ok = false;
                     try {
                         attempt.settle(result);
-                        ok = !uncertain && live() && result.isFullSuccess();
+                        boolean expired = !live();
+                        try {
+                            recovery.save(key, planHash, "joint_" + mode.name(), attempt.writes, result, expired);
+                        } catch (java.io.IOException | RuntimeException failure) {
+                            uncertain = true;
+                            System.getLogger(BridgeRoadBatch.class.getName()).log(System.Logger.Level.ERROR,
+                                "Joint recovery journal failed for " + job, failure);
+                        }
+                        ok = !uncertain && !expired && result.isFullSuccess();
                     } finally {
                         done.accept(ok);
                     }
@@ -212,7 +245,17 @@ final class BridgeRoadBatch {
             return stopped;
         }
 
+        public int batchSize(List<BlockWrite> upcoming) {
+            int limit = delegate.batchSize(upcoming);
+            if (limit < 1 || limit > upcoming.size()) return 0;
+            var stage = stages.get(at(upcoming.getFirst()));
+            for (int i = 1; i < limit; i++)
+                if (!Objects.equals(stage, stages.get(at(upcoming.get(i))))) return i;
+            return limit;
+        }
+
         public boolean beforeBatch(List<BlockWrite> upcoming) {
+            if (confirmed.size() != sent.size()) return false;
             if (cancelled() || next != end || upcoming.isEmpty() || upcoming.size() > writes.size() - next
                     || !writes.subList(next, next + upcoming.size()).equals(upcoming)) return false;
             for (var p : protectedAir) if (inspect.apply(p) != Occupancy.AIR) return false;
@@ -227,7 +270,8 @@ final class BridgeRoadBatch {
                 var p = at(write);
                 if (value != null && !value.isBlank() && !cancelled() && (mode == Mode.BUILD
                         || value.equals(mode == Mode.UNDO ? targets.get(p) : originals.get(p)))) {
-                    sent.put(next++, value);
+                    if (!value.equals(write.blockId())) sent.put(next, value);
+                    next++;
                     return value;
                 }
             }
