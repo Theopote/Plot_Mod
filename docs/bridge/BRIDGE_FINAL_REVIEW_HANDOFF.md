@@ -4,8 +4,8 @@
 
 ## 审查范围
 
-- 开发基线 630b08ff0c71ec53e0b9b9b5d7818dafb8690e54。本轮设计历史与纵断面复测基于 0803f8946 和工作树源码、测试及文档变更。没有最终发布 SHA。远程只看 HEAD 会漏掉后续改动。
-- 从开发基线到本轮工作树，限定桥梁生产、测试、GameTest 三个 Java 包的已跟踪 diff 为 89 个文件，13443 行新增，517 行删除。另计尚未跟踪的 BridgeDesignHistoryTest.java。共用调度器、宿主接口、道路插件、语言文件及文档另计。其他开发者的并行提交不应归入桥梁变更。
+- 开发基线 630b08ff0c71ec53e0b9b9b5d7818dafb8690e54。本轮几何复测基于 5d07e775d 和工作树测试及文档变更。没有最终发布 SHA。远程只看 HEAD 会漏掉后续改动。
+- 从开发基线到本轮工作树，限定桥梁生产、测试、GameTest 三个 Java 包的已跟踪 diff 为 90 个文件，13558 行新增，517 行删除。另计尚未跟踪的 BridgeGeometryMatrixTest.java。共用调度器、宿主接口、道路插件、语言文件及文档另计。其他开发者的并行提交不应归入桥梁变更。
 - 新增道路读取端 [RoadSectionView](../../src/main/java/com/plot/api/world/RoadSectionView.java) 和 [RoadSectionSnapshot](../../src/main/java/com/plot/plugin/road/RoadSectionSnapshot.java)。测试入口为 [BridgeRoadImportTest](../../src/test/java/com/plot/plugin/bridge/BridgeRoadImportTest.java)、[BridgePerformanceTest](../../src/test/java/com/plot/plugin/bridge/BridgePerformanceTest.java) 与 [BridgeUnderwaterGameTest](../../src/gametest/java/com/plot/plugin/bridge/BridgeUnderwaterGameTest.java)。
 
 ## 重点复核
@@ -55,6 +55,14 @@ RoadSectionView.Reader.surfaces 与 RoadSectionSnapshot.surfaces 提供只读坐
 ### bf204f39c 上的归属日志
 
 复核 BridgeOwnership 的作用域、半开区间冲突、同边不同版本、损坏文件、文件锁和提交前复查。BridgeOwnershipTest 在临时目录触发提交与故障。生产仅在比较时读取，界面状态为上次比较快照，不能用作提交凭证。未解决的问题包括既有项目文件与归属日志之间的并发窗口、旧版本重关联、丢失全部记录和宿主撤销重做。提交后尚无世界写入权限。
+
+### F04 几何验收矩阵（2026-12-27，5d07e775d 加工作树）
+
+[BridgeGeometryMatrixTest.referenceSectionsAndAnchors](../../src/test/java/com/plot/plugin/bridge/BridgeGeometryMatrixTest.java) 对 0°、30°、45°、60°、73.6°、90°、145° 各测 10 个设计。平板宽 3/14 格、长 8/96 格，箱梁和双梁长 12/64 格，48 格三跨墙墩采用对称主跨与非对称锁定站点。每组比较原位、反向、平移 (-137,-274) 及平移后反向的全部 XYZ、角色和方块状态，合计 280 份正式计划。另对箱梁和双梁测试中部净空区不改变计划、侵入桥面时拒绝。
+
+独立按分离轴判定单格与梁带的正面积相交，检查逐层覆盖、四邻连通分量、箱梁空腔、双梁间隙和墩帽、墩脚锚点。初次双精度参考计算漏掉 30° 短双梁 Y=58 的 (0,-2) 边角。按实际二进制端点构造 BigDecimal，用 DECIMAL128 计算长度和单位法向量后，严格逐格比对通过。未放宽误差或修改生产几何代码。bridge-f04-precise.log 和扩展后的 bridge-f04-clearance.log 各 7 项通过。曲线另见 BridgeCurveTest 与 curvedSweepHistoryBothDirections。
+
+bridge-f04-full.log 全仓用时 4 分 12 秒，8229 通过、2 跳过、0 失败、0 错误。构建、28 项 GameTest 和独立服务端冒烟通过。
 
 ### R8-05 设计撤销与纵断面净空（2026-12-27，0803f8946 加工作树）
 

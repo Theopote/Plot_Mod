@@ -263,6 +263,7 @@
 | 2026-12-27 | cfcf43b3c + F03 | test build runServerSmoke runGameTest --continue | 0 | 8195/0/2 | bridge-f03-full.log | PASS，28 GameTest 和冒烟通过 |
 | 2026-12-27 | 0803f8946 + 设计历史及净空 | 首轮全仓 | 1 | 8221/1/2 | bridge-r10-design-profile.log | 道路和土方缺英文键，已修复 |
 | 2026-12-27 | 0803f8946 + 设计历史、净空及语言 | test build runServerSmoke runGameTest --continue | 0 | 8222/0/2 | bridge-r10-design-profile-final.log | PASS，28 GameTest 和冒烟通过 |
+| 2026-12-27 | 5d07e775d + F04 几何矩阵 | test build runServerSmoke runGameTest --continue | 0 | 8229/0/2 | bridge-f04-full.log | PASS，28 GameTest 和冒烟通过 |
 | 2026-12-27 | 76dc3780a + 归属锁 | 全仓首次 | 1 | 8190/1/2 | bridge-r10-claim-full.log | 路灯语言键和场地越界，已修复 |
 | 2026-12-27 | 76dc3780a + 归属锁与路灯修复 | test build runServerSmoke runGameTest --continue | 0 | 8191/0/2 | bridge-r10-claim-final.log | PASS，25 GameTest 和冒烟通过 |
 | 2026-12-27 | 9109f9df3 | test build runServerSmoke runGameTest --continue | 0 | 8177/0/2 | bridge-r10-world-full.log | PASS，25 GameTest 和冒烟通过 |
@@ -373,6 +374,14 @@ BridgeStay 由已验证的支撑布局确定塔站，H/A 双侧使用边带，�
 
 - X808 独立 bridge_yard 中实测平板、箱梁、双梁、拱、刚构、桁架、斜拉、悬索、栈桥、廊桥及轨道带灯共 11 种配置。以正式 plan.key() 进入 BridgeBuild，使用同步 ServerWorld 写入与正常更新，逐格比对施工、撤销、重做、再次撤销。此项不覆盖客户端异步延迟或外部编辑竞态。
 - R8-04 设计面板按族筛选和真实投影卡片；适配按钮对适用结构计算拱高、面板数、塔索/吊杆、柱距、变截面过渡或等跨数，保留路径、断面、纵断面、材质与锁定点，prepare 失败不应用。不替代正式预览。R8-05 标高及纵断面在路径页，横断面、支撑、桥台、附属与材质在构件页。客户端窄窗、弹窗取消和双语手动未验。
+
+### F04 几何验收矩阵（2026-12-27，5d07e775d 加工作树）
+
+[BridgeGeometryMatrixTest.referenceSectionsAndAnchors](../../src/test/java/com/plot/plugin/bridge/BridgeGeometryMatrixTest.java) 对 0°、30°、45°、60°、73.6°、90°、145° 各测 10 个设计。平板宽 3/14 格、长 8/96 格，箱梁和双梁长 12/64 格，48 格三跨墙墩采用对称主跨与非对称锁定站点。每组比较原位、反向、平移 (-137,-274) 及平移后反向的全部 XYZ、角色和方块状态，合计 280 份正式计划。另对箱梁和双梁测试中部净空区不改变计划、侵入桥面时拒绝。
+
+独立按分离轴判定单格与梁带的正面积相交，检查逐层覆盖、四邻连通分量、箱梁空腔、双梁间隙和墩帽、墩脚锚点。初次双精度参考计算漏掉 30° 短双梁 Y=58 的 (0,-2) 边角。按实际二进制端点构造 BigDecimal，用 DECIMAL128 计算长度和单位法向量后，严格逐格比对通过。未放宽误差或修改生产几何代码。bridge-f04-precise.log 和扩展后的 bridge-f04-clearance.log 各 7 项通过。曲线另见 BridgeCurveTest 与 curvedSweepHistoryBothDirections。
+
+bridge-f04-full.log 全仓用时 4 分 12 秒，8229 通过、2 跳过、0 失败、0 错误。构建、28 项 GameTest 和独立服务端冒烟通过。
 
 ### R8-05 设计撤销与纵断面净空（2026-12-27，0803f8946 加工作树）
 
@@ -612,7 +621,7 @@ BridgeRoadImport.checked 在等坡未匹配时为分离的单格升降生成成�
 | F01 数据/兼容 | PARTIAL | BridgeFoundationTest、BridgeRoadImportTest，M02 待验 |
 | F02 身份/生命周期 | PARTIAL | BridgePreview、BridgeRuntime、BridgeSession，M12 待验 |
 | F03 正式 plan | PASS | [BridgeAdmissionTest](../../src/test/java/com/plot/plugin/bridge/BridgeAdmissionTest.java)、BridgeCatalogTest、CutPlanBoundaryTest、CutEvidenceTest 与 unsafeMaterialsCannotProduceAFormalPlan。全预设、预算、角色、重复、AIR、非法材料与越界零写入。bridge-f03-full.log |
-| F04 几何 | PARTIAL | BeamSectionTest、BridgeCurveTest，完整角度矩阵待核 |
+| F04 几何 | PASS | [BridgeGeometryMatrixTest](../../src/test/java/com/plot/plugin/bridge/BridgeGeometryMatrixTest.java) 七角度、70 组、四种方向与位置组合。逐层截面、连通、净空和多跨锚点通过，详见 bridge-f04-clearance.log 与 BridgeCurveTest |
 | F05 路径/纵断面 | PARTIAL | BridgeProfileTest、BridgeSpansTest、BridgeUiAuditRegressionTest 已验采样尖峰、控制点低谷和缺测区间，复杂曲坡仍受限 |
 | F06 构件 | PARTIAL | X808 服务端 30 个预设及带灯单轨与专项测试，M03、M07–M09 待验 |
 | F07 地形 | PARTIAL | BridgeUnderwaterGameTest，客户端区块与保护复验待做 |
@@ -623,7 +632,7 @@ BridgeRoadImport.checked 在等坡未匹配时为分离的单格升降生成成�
 | F12 UI | PENDING MANUAL | 四标签与双语资源，M01、M10 待验 |
 | F13 预设 | PASS | [30 项矩阵](BRIDGE_PRESET_CATALOG.md) 与正式计划一致，8 组 30 种不同坐标集合，全部通过 ServerWorld 施工和回放。bridge-r8-preset-parity.log、bridge-r8-catalog-ticks.log |
 | F14 性能 | PARTIAL | BridgePerformanceTest，缺客户端帧、网络与连续峰值 |
-| F15 旧插件/服务端 | PENDING MANUAL | bridge-r10-design-profile-final.log 本地 8222 通过、2 跳过，服务端冒烟和 GameTest 28 通过，当前 CI 和手动未验 |
+| F15 旧插件/服务端 | PENDING MANUAL | bridge-f04-full.log 本地 8229 通过、2 跳过，服务端冒烟和 GameTest 28 通过，当前 CI 和手动未验 |
 | F16 文档/诊断 | PARTIAL | 六份交付快照，最终版本与客户端证据待补 |
 
 手工验收 M01–M15（主规范 §15.5）：目前均为 NOT RUN（此模板不代表后来测试结果）。为每项填写版本、fixture、截图/录屏或复现、预期/实际；无 GUI 不伪造。M06/M12 与挖方解冻相关；M13/M15 与道路接管相关。
