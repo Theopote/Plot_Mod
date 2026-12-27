@@ -127,22 +127,40 @@ final class BridgeProfileEditor {
         return List.copyOf(result);
     }
 
+    /** Include both curves' vertices so a narrow crest or sag cannot fall between samples. */
+    static double[] clearanceStations(BridgeProfile profile, int count) {
+        int n = Math.max(2, count);
+        double[] stations = new double[n + (profile == null ? 0 : profile.controls().size())];
+        for (int i = 0; i < n; i++) stations[i] = (double) i / (n - 1);
+        if (stations.length > n) {
+            for (var point : profile.controls()) stations[n++] = (double) point.fraction() / SCALE;
+            java.util.Arrays.sort(stations);
+        }
+        return stations;
+    }
+
+    static double groundAt(double[] ground, double ratio) {
+        if (ground == null || ground.length == 0 || !Double.isFinite(ratio)) return Double.NaN;
+        double index = Math.clamp(ratio, 0.0, 1.0) * (ground.length - 1);
+        int nearest = (int) Math.round(index);
+        if (Math.abs(index - nearest) < 1e-9) return ground[nearest];
+        if (!Double.isFinite(ground[(int) Math.floor(index)]) || !Double.isFinite(ground[(int) Math.ceil(index)]))
+            return Double.NaN;
+        return interpolateGround(ground, ratio);
+    }
+
     static ClearanceStats analyzeClearance(int startY, BridgeProfile profile, double soffitDepth,
                                            double length, double[] ground) {
         double minClear = Double.POSITIVE_INFINITY;
         boolean hasConflict = false;
         if (ground != null && ground.length > 0) {
-            int samples = Math.max(ground.length, 32);
-            for (int i = 0; i <= samples; i++) {
-                double r = (double) i / samples;
-                double g = interpolateGround(ground, r);
+            for (double r : clearanceStations(profile, ground.length)) {
+                double g = groundAt(ground, r);
                 if (!Double.isFinite(g)) continue;
                 double deckY = profile == null ? startY : profile.continuous(startY, r);
-                double soffitY = deckY - soffitDepth;
-                double clear = soffitY - g;
-                minClear = Math.min(minClear, clear);
-                if (clear < 0.0) hasConflict = true;
+                minClear = Math.min(minClear, deckY - soffitDepth - g);
             }
+            hasConflict = minClear < 0;
         }
         double maxGrade = 0.0;
         boolean invalidGrade = false;
@@ -190,7 +208,7 @@ final class BridgeProfileEditor {
         soffitDepth = d.section().thickness() + d.section().girderHeight();
         design = d;
         spans = BridgeSpans.count(d);
-        ground = runtime.profileGround(path);
+        ground = runtime.sampleProfileGround(d);
         projectedZones = projectZones(d);
         stations.add(0);
         levels.add((int) d.elevation());
@@ -348,11 +366,12 @@ final class BridgeProfileEditor {
 
         // 桥下净空与梁底冲突着色
         if (ground != null && ground.length > 1) {
-            for (int i = 1; i < ground.length; i++) {
-                double g0 = ground[i - 1], g1 = ground[i];
+            var ratios = clearanceStations(draftProfileOrNull(), ground.length);
+            for (int i = 1; i < ratios.length; i++) {
+                double r0 = ratios[i - 1], r1 = ratios[i];
+                if (r0 == r1) continue;
+                double g0 = groundAt(ground, r0), g1 = groundAt(ground, r1);
                 if (!Double.isFinite(g0) || !Double.isFinite(g1)) continue;
-                double r0 = (double) (i - 1) / (ground.length - 1);
-                double r1 = (double) i / (ground.length - 1);
                 float x0 = ox + WIDTH * (float) r0;
                 float x1 = ox + WIDTH * (float) r1;
                 double s0 = deckAtRatio(r0) - soffitDepth;
@@ -369,7 +388,7 @@ final class BridgeProfileEditor {
                 double ratio = BridgeSpans.ratio(design, i, spans);
                 float u = ox + WIDTH * (float) ratio;
                 double soffit = deckAtRatio(ratio) - soffitDepth;
-                double gY = interpolateGround(ground, ratio);
+                double gY = groundAt(ground, ratio);
                 float topY = oy + y(soffit);
                 float botY = Double.isFinite(gY) ? oy + y(gY) : oy + HEIGHT;
                 draw.addLine(u, topY, u, botY, 0xaa9c8260, 2f);
@@ -431,7 +450,7 @@ final class BridgeProfileEditor {
             double ratio = Math.clamp(mx / WIDTH, 0.0, 1.0);
             double deckY = deckAtRatio(ratio);
             double soffitY = deckY - soffitDepth;
-            double gY = interpolateGround(ground, ratio);
+            double gY = groundAt(ground, ratio);
             draw.addCircleFilled(cx, oy + y(deckY), 3.5f, 0xffffffff);
             hoverReadout = Double.isFinite(gY)
                 ? String.format(Locale.ROOT, "s = %.1fm  ·  %s Y %.1f  ·  %s Y %.1f  ·  %s Y %.1f  ·  %s %.1fm",
@@ -482,6 +501,7 @@ final class BridgeProfileEditor {
         }
         try {
             if (stations.isEmpty()) { ImGui.closeCurrentPopup(); return null; }
+            ground = runtime.cachedProfileGround(design);
             ImGui.textColored(PluginUiColors.HINT_GRAY, tr("profile_hint_v2"));
             chart();
 

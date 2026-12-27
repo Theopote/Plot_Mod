@@ -2,6 +2,16 @@
 
 2026-12-22 工作树。以本机 Gradle 输出与 XML 为准。当前工作树无 CI 运行链接。旧基线 [CI 49964436997](https://github.com/Theopote/Plot_Mod/actions/runs/49964436997) 不能代替本轮验证。其他阶段命令、失败和复测见 [开发记录](BRIDGE_DEVELOPMENT_STATUS.md)。
 
+## R8-05 设计撤销与纵断面净空（2026-12-27，0803f8946 加工作树）
+
+在 ad2d347b3 和 0803f8946 的编辑器改动上继续。BridgePanel 在保存成功后才更新设计历史，撤销和重做从目标快照恢复道路来源、纵断面和支撑，并增加设计版本。拒绝覆盖会话内已替换设计，宿主有待处理施工、回放或恢复时禁止编辑。未把设计历史写入世界施工 History。
+
+BridgeRuntime 以当前项目、世界会话、维度、世界对象、投影、路径和宽度检查纵断面地形缓存。BridgeProfileEditor 与 BridgeSchematicRenderer 按地形样点和纵坡控制点的并集计算、显示净空，缺测相邻区间不插值。地形仍为中心线采样，不能证明完整桥下空间安全。
+
+bridge-design-profile.log 联合专项 512 通过，包含 [BridgeDesignHistoryTest](../../src/test/java/com/plot/plugin/bridge/BridgeDesignHistoryTest.java) 的保存失败、道路同步回放、施工互斥和 BridgeUiAuditRegressionTest 的尖峰、低点及缺测。随后增加 40 步历史边界与会话替换测试。M04、M10–M12 仍需客户端操作。
+
+bridge-r10-design-profile.log 首轮仅 PlotLangParityTest 失败。补齐道路与土方的 31 个英文键，新增参数占位符与中文一致。bridge-r10-design-profile-final.log 全仓用时 4 分 33 秒，8222 通过、2 跳过、0 失败、0 错误，含 4 项设计历史测试。构建、28 项 GameTest 和独立服务端冒烟通过。
+
 ## F03 正式计划施工准入（2026-12-27，cfcf43b3c 加工作树）
 
 计划构造器原用设计体积限制，已改为复制与排序前按 8192 格正式预算拒绝，计入 AIR。普通施工和联合核对均要求完整角色及匹配的地形摘要。缺角色的兼容快照仍可预览。联合核对额外拒绝未验证材料和正式挖方计划，不改变接管权限。

@@ -164,11 +164,13 @@ final class BridgeSchematicRenderer {
             }
         }
         if (sampledGround != null && sampledGround.length > 1) {
-            for (int i = 1; i < sampledGround.length; i++) {
-                double g0 = sampledGround[i - 1], g1 = sampledGround[i];
+            var ratios = BridgeProfileEditor.clearanceStations(d.profile(), sampledGround.length);
+            for (int i = 1; i < ratios.length; i++) {
+                double r0 = ratios[i - 1], r1 = ratios[i];
+                if (r0 == r1) continue;
+                double g0 = BridgeProfileEditor.groundAt(sampledGround, r0);
+                double g1 = BridgeProfileEditor.groundAt(sampledGround, r1);
                 if (!Double.isFinite(g0) || !Double.isFinite(g1)) continue;
-                double r0 = (double) (i - 1) / (sampledGround.length - 1);
-                double r1 = (double) i / (sampledGround.length - 1);
                 float gx0 = deck0 + layout.bridgePx() * (float) r0;
                 float gx1 = deck0 + layout.bridgePx() * (float) r1;
                 float gy0 = Math.clamp(elevY.screen((int) Math.round(g0)), bodyTop, bodyBot);
@@ -263,7 +265,7 @@ final class BridgeSchematicRenderer {
             double sMeters = length * ratio;
             double deckYVal = d.profile() == null ? d.elevation() : d.profile().continuous(deckWalk, ratio);
             double soffitYVal = deckYVal - soffitDepth;
-            double groundYVal = BridgeProfileEditor.interpolateGround(sampledGround, ratio);
+            double groundYVal = BridgeProfileEditor.groundAt(sampledGround, ratio);
             float dotY = deckYAt(d, deckWalk, ratio, elevY, bodyTop, bodyBot);
             draw.addCircleFilled(mx, dotY, 3.5f, PluginUiColors.ACCENT_BLUE);
             hoverText = Double.isFinite(groundYVal)

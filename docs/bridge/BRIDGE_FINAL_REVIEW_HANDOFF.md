@@ -4,8 +4,8 @@
 
 ## 审查范围
 
-- 开发基线 630b08ff0c71ec53e0b9b9b5d7818dafb8690e54。本轮正式计划复测基于 cfcf43b3c 和工作树源码、测试及文档变更。没有最终发布 SHA。远程只看 HEAD 会漏掉后续改动。
-- 从开发基线到本轮工作树，限定桥梁生产、测试、GameTest 三个 Java 包的已跟踪 diff 为 83 个文件，10738 行新增，408 行删除。新增的 BridgeAdmissionTest.java 尚未跟踪，另计。共用调度器、宿主接口、道路插件、语言文件及文档另计。其他开发者的并行提交不应归入桥梁变更。
+- 开发基线 630b08ff0c71ec53e0b9b9b5d7818dafb8690e54。本轮设计历史与纵断面复测基于 0803f8946 和工作树源码、测试及文档变更。没有最终发布 SHA。远程只看 HEAD 会漏掉后续改动。
+- 从开发基线到本轮工作树，限定桥梁生产、测试、GameTest 三个 Java 包的已跟踪 diff 为 89 个文件，13443 行新增，517 行删除。另计尚未跟踪的 BridgeDesignHistoryTest.java。共用调度器、宿主接口、道路插件、语言文件及文档另计。其他开发者的并行提交不应归入桥梁变更。
 - 新增道路读取端 [RoadSectionView](../../src/main/java/com/plot/api/world/RoadSectionView.java) 和 [RoadSectionSnapshot](../../src/main/java/com/plot/plugin/road/RoadSectionSnapshot.java)。测试入口为 [BridgeRoadImportTest](../../src/test/java/com/plot/plugin/bridge/BridgeRoadImportTest.java)、[BridgePerformanceTest](../../src/test/java/com/plot/plugin/bridge/BridgePerformanceTest.java) 与 [BridgeUnderwaterGameTest](../../src/gametest/java/com/plot/plugin/bridge/BridgeUnderwaterGameTest.java)。
 
 ## 重点复核
@@ -55,6 +55,16 @@ RoadSectionView.Reader.surfaces 与 RoadSectionSnapshot.surfaces 提供只读坐
 ### bf204f39c 上的归属日志
 
 复核 BridgeOwnership 的作用域、半开区间冲突、同边不同版本、损坏文件、文件锁和提交前复查。BridgeOwnershipTest 在临时目录触发提交与故障。生产仅在比较时读取，界面状态为上次比较快照，不能用作提交凭证。未解决的问题包括既有项目文件与归属日志之间的并发窗口、旧版本重关联、丢失全部记录和宿主撤销重做。提交后尚无世界写入权限。
+
+### R8-05 设计撤销与纵断面净空（2026-12-27，0803f8946 加工作树）
+
+在 ad2d347b3 和 0803f8946 的编辑器改动上继续。BridgePanel 在保存成功后才更新设计历史，撤销和重做从目标快照恢复道路来源、纵断面和支撑，并增加设计版本。拒绝覆盖会话内已替换设计，宿主有待处理施工、回放或恢复时禁止编辑。未把设计历史写入世界施工 History。
+
+BridgeRuntime 以当前项目、世界会话、维度、世界对象、投影、路径和宽度检查纵断面地形缓存。BridgeProfileEditor 与 BridgeSchematicRenderer 按地形样点和纵坡控制点的并集计算、显示净空，缺测相邻区间不插值。地形仍为中心线采样，不能证明完整桥下空间安全。
+
+bridge-design-profile.log 联合专项 512 通过，包含 [BridgeDesignHistoryTest](../../src/test/java/com/plot/plugin/bridge/BridgeDesignHistoryTest.java) 的保存失败、道路同步回放、施工互斥和 BridgeUiAuditRegressionTest 的尖峰、低点及缺测。随后增加 40 步历史边界与会话替换测试。M04、M10–M12 仍需客户端操作。
+
+bridge-r10-design-profile.log 首轮仅 PlotLangParityTest 失败。补齐道路与土方的 31 个英文键，新增参数占位符与中文一致。bridge-r10-design-profile-final.log 全仓用时 4 分 33 秒，8222 通过、2 跳过、0 失败、0 错误，含 4 项设计历史测试。构建、28 项 GameTest 和独立服务端冒烟通过。
 
 ### F03 正式计划施工准入（2026-12-27，cfcf43b3c 加工作树）
 

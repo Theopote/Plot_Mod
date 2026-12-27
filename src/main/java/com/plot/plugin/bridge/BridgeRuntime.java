@@ -40,6 +40,7 @@ final class BridgeRuntime {
     private Alignment cachedProfileGroundAlignment;
     private double cachedProfileGroundWidth;
     private double[] cachedProfileGroundValues;
+    private String cachedProfileWorld;
     BridgeSupports.Cell problem() { return problem; }
     BridgeSupports.Snapshot terrain() {
         return preview == null || preview.current() == null ? null : preview.current().terrain();
@@ -180,12 +181,25 @@ final class BridgeRuntime {
         cachedOverlaySection = null;
         cachedOverlayPath = null;
         cachedOverlayOffsets = null;
+        clearProfileGround();
+    }
+
+    private void clearProfileGround() {
         cachedProfileGroundAlignment = null;
         cachedProfileGroundValues = null;
+        cachedProfileWorld = null;
+    }
+
+    private String profileWorld() {
+        return ctx.hasWorldServices() && sameProject() ? approachWorldKeyOrNull() : null;
     }
 
     double[] cachedProfileGround(Design d) {
-        if (d == null || d.alignment() == null) return null;
+        if (d == null || d.alignment() == null || cachedProfileGroundValues == null) return null;
+        if (!cachedProfileWorld.equals(profileWorld())) {
+            clearProfileGround();
+            return null;
+        }
         if (Objects.equals(cachedProfileGroundAlignment, d.alignment())
             && cachedProfileGroundWidth == d.section().width()) {
             return cachedProfileGroundValues;
@@ -194,10 +208,15 @@ final class BridgeRuntime {
     }
 
     double[] sampleProfileGround(Design d) {
+        clearProfileGround();
         if (d == null || d.alignment() == null) return null;
+        String world = profileWorld();
+        if (world == null) return null;
         try {
             var path = BridgePath.construction(d.alignment(), d.section().width());
             double[] sampled = profileGround(path);
+            if (!world.equals(profileWorld())) return null;
+            cachedProfileWorld = world;
             cachedProfileGroundAlignment = d.alignment();
             cachedProfileGroundWidth = d.section().width();
             cachedProfileGroundValues = sampled;
@@ -265,6 +284,10 @@ final class BridgeRuntime {
         if (active != null && active.running()) active.detach();
     }
 
+    boolean designEditsAllowed() {
+        return ctx.commands().editsAllowed() && (build == null || !build.running());
+    }
+
     void reset() {
         invalidate();
         issue = null;
@@ -309,6 +332,7 @@ final class BridgeRuntime {
     }
 
     void tick(Design d) {
+        if (cachedProfileGroundValues != null && !cachedProfileWorld.equals(profileWorld())) clearProfileGround();
         // Approach analysis must expire even without a formal Ghost.
         if (approachAnalysis != null) {
             if (d == null || !sameProject() || !approachAnalysisCurrent(d)) {

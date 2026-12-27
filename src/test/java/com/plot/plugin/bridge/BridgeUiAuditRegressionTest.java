@@ -106,6 +106,26 @@ final class BridgeUiAuditRegressionTest {
     }
 
     @Test
+    void clearanceIncludesNarrowPeaksControlPointsAndUnknownGaps() {
+        double[] terrain = new double[129];
+        java.util.Arrays.fill(terrain, 50);
+        terrain[64] = 62;
+        var peak = BridgeProfileEditor.analyzeClearance(64, null, 3, 128, terrain);
+        assertTrue(peak.hasConflict());
+        assertEquals(-1.0, peak.minClearance(), 1e-8);
+        var sag = new BridgeProfile(64, List.of(new BridgeProfile.Control(500_000, 64),
+            new BridgeProfile.Control(510_000, 52), new BridgeProfile.Control(520_000, 64)));
+        var flat = new double[]{50, 50};
+        var valley = BridgeProfileEditor.analyzeClearance(64, sag, 3, 128, flat);
+        assertTrue(valley.hasConflict());
+        assertEquals(-1.0, valley.minClearance(), 1e-8);
+        var gap = new double[]{50, Double.NaN, 50};
+        assertTrue(Double.isNaN(BridgeProfileEditor.groundAt(gap, 0.5)));
+        assertTrue(Double.isNaN(BridgeProfileEditor.groundAt(gap, 0.51)));
+        assertFalse(BridgeProfileEditor.analyzeClearance(64, sag, 3, 128, gap).hasConflict());
+    }
+
+    @Test
     void profileVisualizationClearanceGradesZonesAndTemplatesWork() {
         // Grade percent, steepness & validation limits
         assertEquals(10.0, BridgeProfileEditor.segmentGradePercent(60, 62, 20.0), 1e-6);

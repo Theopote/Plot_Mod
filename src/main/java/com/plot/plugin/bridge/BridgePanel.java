@@ -384,28 +384,33 @@ public final class BridgePanel {
         }
     }
 
-    boolean canUndoDesign() { return !dirty && !designUndoStack.isEmpty(); }
-    boolean canRedoDesign() { return !dirty && !designRedoStack.isEmpty(); }
+    boolean canUndoDesign() { return canReplayDesign(designUndoStack); }
+    boolean canRedoDesign() { return canReplayDesign(designRedoStack); }
+
+    private boolean canReplayDesign(Deque<Design> from) {
+        return !dirty && selected != null && !from.isEmpty() && selected.id().equals(from.peek().id())
+            && session.project().bridges().contains(selected) && runtime.designEditsAllowed();
+    }
 
     boolean undoDesign() {
-        if (!canUndoDesign() || selected == null) return false;
-        Design previous = designUndoStack.pop();
-        designRedoStack.push(selected);
-        return applyHistoryDesign(previous);
+        return applyHistoryDesign(designUndoStack, designRedoStack);
     }
 
     boolean redoDesign() {
-        if (!canRedoDesign() || selected == null) return false;
-        Design next = designRedoStack.pop();
-        designUndoStack.push(selected);
-        return applyHistoryDesign(next);
+        return applyHistoryDesign(designRedoStack, designUndoStack);
     }
 
-    private boolean applyHistoryDesign(Design target) {
+    private boolean applyHistoryDesign(Deque<Design> from, Deque<Design> to) {
+        if (!canReplayDesign(from)) return false;
+        var target = from.peek();
         try {
-            Design rewritten = selected.edit(target.name(), target.alignment(), target.elevation(),
-                target.section(), target.profile(), target.spans());
+            // A road sync changes the source snapshot together with the geometry.
+            Design rewritten = new Design(selected.id(), Math.incrementExact(selected.revision()),
+                target.name(), target.alignment(), target.elevation(), target.section(), target.profile(),
+                target.spans(), target.source());
             session.commit(session.project().replace(rewritten));
+            from.pop();
+            to.push(selected);
             select(rewritten);
             return true;
         } catch (IOException failure) {
@@ -1971,16 +1976,24 @@ public final class BridgePanel {
         return Double.parseDouble(field.get().strip());
     }
 
-    private void edit(Supplier<Design> action) {
+    void edit(Supplier<Design> action) {
+        if (!runtime.designEditsAllowed()) {
+            error = "busy";
+            return;
+        }
         try {
             Design previous = selected;
             Design next = action.get();
-            if (previous != null && !previous.equals(next)) {
-                designUndoStack.push(previous);
-                while (designUndoStack.size() > MAX_DESIGN_HISTORY) designUndoStack.removeLast();
-                designRedoStack.clear();
-            }
-            commit(session.project().replace(next), next);
+            if (previous == null || !previous.id().equals(next.id()) || !session.project().bridges().contains(previous))
+                throw new IllegalArgumentException("revision");
+            session.commit(session.project().replace(next));
+            designUndoStack.push(previous);
+            while (designUndoStack.size() > MAX_DESIGN_HISTORY) designUndoStack.removeLast();
+            designRedoStack.clear();
+            select(next);
+        } catch (IOException failure) {
+            error = "save_error";
+            LoggerFactory.getLogger(BridgePanel.class).error("Cannot save bridge edit", failure);
         } catch (NumberFormatException invalid) {
             error = "number_error";
         } catch (IllegalArgumentException invalid) {
@@ -1995,6 +2008,10 @@ public final class BridgePanel {
     }
 
     private void commit(BridgeProject project, Design next) {
+        if (!runtime.designEditsAllowed()) {
+            error = "busy";
+            return;
+        }
         try {
             session.commit(project);
             select(next);

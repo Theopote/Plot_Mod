@@ -8,6 +8,12 @@
 
 BridgeProject.schemaVersion 为 1。Design 保存 UUID、revision、名称、世界 XZ 路径、行走面 Y、Section、可选 profile、spans 和 source。Design.edit 增加版本，copy 创建新 UUID 并保留来源限制。Section 保存实际展开的结构尺寸、材质、横断面、支撑、桥台、引道、专用结构参数与廊桥。BridgeStore 省略空扩展，保持旧文件默认行为。不能据此推断旧插件可读取新字段。
 
+## 设计历史和地形示意
+
+BridgePanel 对当前桥保留 40 步设计历史。编辑和回放先持久化，再移动历史栈。版本递增，恢复时包含道路来源切片。世界施工仍由共享 CommandService 负责。设计编辑尊重宿主的施工、回放及恢复占用状态。
+
+BridgeRuntime 的纵断面缓存仅供显示，失去项目或世界身份即清除。净空计算对地形和纵坡两条分段直线的所有折点求值，缺测区间不作推断。现场改变后需要重新采样，不允许把示意缓存作为正式地形证据。
+
 ## 从草稿到世界
 
 1. BridgePanel 保存未提交输入。BridgePath 处理有方向的中心线，BridgeProfile 计算标高，BridgeSpans 保留人工站点、锁与排除区。BridgePathFit 只调整可适配的尺寸，经过 prepare 后交还草稿。预设卡片由测试场景生成，不作施工证据。
