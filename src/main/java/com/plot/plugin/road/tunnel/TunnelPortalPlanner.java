@@ -177,7 +177,7 @@ public final class TunnelPortalPlanner {
             RoadTerrainClearanceUtils.BlockColumnResolver columnResolver,
             PortalElevationSnapper elevationSnapper) {
         double direction = inwardTargetStation >= boundaryStation ? 1.0 : -1.0;
-        double step = Math.max(scale, 1.0);
+        double step = 1.0;
         int maxSteps = Math.min(
             MAX_PORTAL_SEARCH_STEPS,
             (int) Math.floor(Math.max(0.0, runLength) / (2.0 * step)));

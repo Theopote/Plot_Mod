@@ -93,7 +93,9 @@ public final class TunnelRoofGapSealer {
             ? leftNormal.normalize()
             : new Vec2d(0, 1);
         double resolvedScale = scale > 1e-9 ? scale : 1.0;
-        Set<Long> sealedColumns = new HashSet<>();
+        // 斜向隧道多列可能落入同一世界柱，先聚合每柱的最大 roofTop，避免低边提前去重漏封拱顶上方。
+        record ColumnTarget(Vec2d point, int worldX, int worldZ, int roofTop) {}
+        java.util.Map<Long, ColumnTarget> targets = new java.util.LinkedHashMap<>();
 
         for (int lateral = outerMin; lateral <= outerMax; lateral++) {
             int roofTop = columnRoofTop(mask, resolved, lateral, halfCavity, roadY, clearHeight, liningThickness);
@@ -105,12 +107,16 @@ public final class TunnelRoofGapSealer {
                 int worldX = columnResolver.worldX(point);
                 int worldZ = columnResolver.worldZ(point);
                 long columnKey = (((long) worldX) << 32) ^ (worldZ & 0xffffffffL);
-                if (!sealedColumns.add(columnKey)) {
-                    continue;
+                ColumnTarget existing = targets.get(columnKey);
+                if (existing == null || roofTop > existing.roofTop()) {
+                    targets.put(columnKey, new ColumnTarget(point, worldX, worldZ, roofTop));
                 }
-                sealColumn(
-                    solids, point, worldX, worldZ, roofTop, terrain, shellMaterialId, restoreId, gradeSeparation);
             }
+        }
+        for (ColumnTarget t : targets.values()) {
+            sealColumn(
+                solids, t.point(), t.worldX(), t.worldZ(), t.roofTop(),
+                terrain, shellMaterialId, restoreId, gradeSeparation);
         }
     }
 

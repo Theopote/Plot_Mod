@@ -250,26 +250,53 @@ public final class TunnelStyleEditor {
             int envelopeWidth,
             PreviewSession previewSession) {
         if (previewSession != null) {
-            boolean next = ImGui.checkbox(
-                PlotI18n.tr("plugin.road.tunnel.road_context"),
-                previewSession.segmentContext()) != previewSession.segmentContext();
-            previewSession.setSegmentContext(next);
+            boolean is3d = previewSession.segmentContext();
+            if (!is3d) {
+                ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, com.plot.plugin.ui.PluginUiColors.ACCENT_BLUE);
+            }
+            if (ImGui.smallButton(PlotI18n.tr("plugin.road.tunnel.view_2d") + "##tun_v2d")) {
+                previewSession.setSegmentContext(false);
+            }
+            if (!is3d) {
+                ImGui.popStyleColor();
+            }
+            ImGui.sameLine(0f, 4f);
+            if (is3d) {
+                ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, com.plot.plugin.ui.PluginUiColors.ACCENT_BLUE);
+            }
+            if (ImGui.smallButton(PlotI18n.tr("plugin.road.tunnel.view_3d") + "##tun_v3d")) {
+                previewSession.setSegmentContext(true);
+            }
+            if (is3d) {
+                ImGui.popStyleColor();
+            }
         }
-        if (previewSession != null && previewSession.segmentContext()) {
-            List<RoadLampCompiler.Voxel> scene = previewSession.sceneFor(style, envelopeWidth);
-            float height = Math.max(LIVE_PREVIEW_HEIGHT_MIN, ImGui.getContentRegionAvailY() - 8f);
-            previewSession.renderSegment(scene, height);
-        } else if (TunnelCrossSectionPreviewRenderer.renderLivePreview(style, envelopeWidth, true)) {
-            notifyChanged(style, onChanged, presetSelection);
-        }
+        int cavityW = envelopeWidth + style.getSideClearance() * 2;
+        int clearH = style.getShape() == TunnelShape.CIRCULAR
+            ? TunnelProfile.effectiveCircularClearHeight(cavityW / 2, style.getClearHeight())
+            : style.getClearHeight();
+        int outerW = cavityW + style.getLiningThickness() * 2;
+        int outerH = clearH + style.getLiningThickness();
+        RoadUiWidgets.textWrappedColored(
+            com.plot.plugin.ui.PluginUiColors.HINT_GRAY,
+            PlotI18n.tr("plugin.road.tunnel.dimension_summary", envelopeWidth, cavityW, clearH, outerW, outerH));
+
         TunnelLightPlacementResolver.ResolveResult lightResult =
             TunnelLightPlacementResolver.resolveDetailed(
                 ResolvedTunnelStyle.from(style), envelopeWidth,
                 TunnelCrossSectionPreviewRenderer.PREVIEW_ROAD_Y);
+        float reserveBottom = lightResult.unresolvedAnchors() > 0 ? 34f : 4f;
+        if (previewSession != null && previewSession.segmentContext()) {
+            List<RoadLampCompiler.Voxel> scene = previewSession.sceneFor(style, envelopeWidth);
+            float height = Math.max(LIVE_PREVIEW_HEIGHT_MIN, ImGui.getContentRegionAvailY() - reserveBottom);
+            previewSession.renderSegment(scene, height);
+        } else if (TunnelCrossSectionPreviewRenderer.renderLivePreview(style, envelopeWidth, true)) {
+            notifyChanged(style, onChanged, presetSelection);
+        }
         if (lightResult.unresolvedAnchors() > 0) {
-            ImGui.textDisabled(PlotI18n.tr(
-                "plugin.road.tunnel.light_unresolved",
-                lightResult.unresolvedAnchors()));
+            RoadUiWidgets.textWrappedColored(
+                com.plot.plugin.ui.PluginUiColors.WARNING,
+                PlotI18n.tr("plugin.road.tunnel.light_unresolved", lightResult.unresolvedAnchors()));
         }
     }
 
@@ -386,7 +413,9 @@ public final class TunnelStyleEditor {
                     style.setLightSpacing(lightSpacing[0]);
                     notifyChanged(style, onChanged, presetSelection);
                 }
-                ImGui.textDisabled(PlotI18n.tr("plugin.road.tunnel.light_custom_hint"));
+                RoadUiWidgets.textWrappedColored(
+                    com.plot.plugin.ui.PluginUiColors.HINT_GRAY,
+                    PlotI18n.tr("plugin.road.tunnel.light_custom_hint"));
                 if (style.hasCustomLightLayout()
                         && ImGui.button(PlotI18n.tr("plugin.road.tunnel.light_reset_defaults"))) {
                     style.clearCustomLightLayout();
@@ -404,6 +433,10 @@ public final class TunnelStyleEditor {
                 ImBoolean accentRings = new ImBoolean(style.isAccentRings());
                 if (ImGui.checkbox(PlotI18n.tr("plugin.road.tunnel.accent_rings"), accentRings)) {
                     style.setAccentRings(accentRings.get());
+                    if (accentRings.get()
+                            && (style.getAccentMaterial() == null || style.getAccentMaterial().isBlank())) {
+                        style.setAccentMaterial("minecraft:polished_deepslate");
+                    }
                     notifyChanged(style, onChanged, presetSelection);
                 }
                 if (!style.isAccentRings()) {

@@ -99,6 +99,10 @@ public final class TunnelStylePersistence {
         style.setAccentRings(data.accentRings);
         style.setAccentMaterial(data.accentMaterial);
         style.setAccentSpacing(data.accentSpacing);
-        return style.inheritsAll() ? null : style;
+        if (style.inheritsAll()) {
+            return null;
+        }
+        style.clamp();
+        return style;
     }
 }

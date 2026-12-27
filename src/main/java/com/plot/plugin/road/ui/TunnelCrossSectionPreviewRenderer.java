@@ -31,15 +31,21 @@ public final class TunnelCrossSectionPreviewRenderer {
     private static final float LIVE_PREVIEW_HEIGHT = 172f;
     private static final float LABEL_PADDING = 4f;
 
-    private static final int COLOR_AIR = 0xFF2A3545;
-    private static final int COLOR_LINING = 0xFF8FA8B8;
-    private static final int COLOR_ROAD = 0xFF4A5560;
-    private static final int COLOR_MOUNTAIN = 0x33446B3A;
-    private static final int COLOR_WALL_LIGHT = 0xFFFFC94A;
-    private static final int COLOR_CEILING_LIGHT = 0xFFFFE08A;
+    // ImDrawList 使用 ABGR（0xAABBGGRR），统一经 argbToAbgr 转换，避免 R/B 通道互换。
+    private static final int COLOR_AIR = PluginUiColors.argbToAbgr(0xFF2A3545);
+    private static final int COLOR_LINING = PluginUiColors.argbToAbgr(0xFF8FA8B8);
+    private static final int COLOR_ROAD = PluginUiColors.argbToAbgr(0xFF4A5560);
+    private static final int COLOR_MOUNTAIN = PluginUiColors.argbToAbgr(0x33446B3A);
+    private static final int COLOR_WALL_LIGHT = PluginUiColors.argbToAbgr(0xFFFFC94A);
+    private static final int COLOR_CEILING_LIGHT = PluginUiColors.argbToAbgr(0xFFFFE08A);
+    private static final int COLOR_ACCENT_FALLBACK = PluginUiColors.argbToAbgr(0xFFE07A3D);
+    private static final int COLOR_SELECTED_BG = PluginUiColors.argbToAbgr(0xFF263238);
     private static final int COLOR_LABEL = 0xFFE8E8E8;
     private static final int COLOR_LABEL_DIM = 0xFFB0B0B0;
     private static final int COLOR_CELL_EDGE = 0x33000000;
+
+    private static final java.util.Map<TunnelShape, TunnelSectionDisplayModel> STATIC_SHAPE_CACHE =
+        new java.util.EnumMap<>(TunnelShape.class);
 
     /** Screen-space layout of the live voxel grid for hit-testing. */
     public record PreviewGridLayout(
@@ -146,7 +152,7 @@ public final class TunnelCrossSectionPreviewRenderer {
         float x1 = x0 + PRESET_CARD_WIDTH;
         float y1 = y0 + PRESET_CARD_HEIGHT;
 
-        int bg = selected ? 0xFF263238 : PluginUiColors.MAP_BG;
+        int bg = selected ? COLOR_SELECTED_BG : PluginUiColors.MAP_BG;
         drawList.addRectFilled(x0, y0, x1, y1, bg, 4f);
         int borderColor = selected ? PluginUiColors.ACCENT_BLUE : PluginUiColors.PANEL_BORDER;
         float borderThickness = selected ? 2f : 1f;
@@ -232,7 +238,7 @@ public final class TunnelCrossSectionPreviewRenderer {
         }
 
         CellHit hover = null;
-        if (ImGui.isMouseHoveringRect(x0, y0, x1, y1)) {
+        if (ImGui.isWindowHovered() && ImGui.isMouseHoveringRect(x0, y0, x1, y1)) {
             ImVec2 mouse = ImGui.getMousePos();
             hover = hitTestCell(
                 new PreviewGridLayout(
@@ -240,12 +246,28 @@ public final class TunnelCrossSectionPreviewRenderer {
                 mouse.x, mouse.y);
         }
 
+        int liningColor = style != null && style.getLiningMaterial() != null && !style.getLiningMaterial().isBlank()
+            ? PluginUiColors.argbToAbgr(com.plot.core.material.BlockColorRegistry.colorFor(style.getLiningMaterial()))
+            : COLOR_LINING;
+        int lightColor = style != null && style.getLightMaterial() != null && !style.getLightMaterial().isBlank()
+            ? PluginUiColors.argbToAbgr(com.plot.core.material.BlockColorRegistry.colorFor(style.getLightMaterial()))
+            : COLOR_WALL_LIGHT;
+        int accentColor = style != null && style.getAccentMaterial() != null && !style.getAccentMaterial().isBlank()
+            ? PluginUiColors.argbToAbgr(com.plot.core.material.BlockColorRegistry.colorFor(style.getAccentMaterial()))
+            : COLOR_ACCENT_FALLBACK;
+
         for (TunnelSectionDisplayModel.Cell cell : model.cells()) {
             int col = cell.lateral() - model.minLateral();
             int row = model.displayMaxY() - cell.y();
             float bx = originX + col * block;
             float by = originY + row * block;
-            int color = colorFor(cell.kind());
+            int color = switch (cell.kind()) {
+                case LINING -> liningColor;
+                case WALL_LIGHT -> lightColor;
+                case CEILING_LIGHT -> lightColor;
+                case ACCENT -> accentColor;
+                default -> colorFor(cell.kind());
+            };
             drawList.addRectFilled(bx, by, bx + block, by + block, color, 0f);
             drawList.addRect(bx, by, bx + block, by + block, COLOR_CELL_EDGE, 0f, 0, 1f);
             if (hover != null && hover.lateral() == cell.lateral() && hover.y() == cell.y()) {
@@ -287,15 +309,20 @@ public final class TunnelCrossSectionPreviewRenderer {
             int clearHeight,
             int sideClearance,
             int liningThickness) {
-        TunnelSectionDisplayModel model = TunnelSectionDisplayModel.build(
-            shape != null ? shape : TunnelShape.ARCH,
-            PREVIEW_ENVELOPE_WIDTH,
-            Math.max(TunnelStyle.MIN_SIDE_CLEARANCE, sideClearance),
-            Math.max(TunnelStyle.MIN_CLEAR_HEIGHT, clearHeight),
-            Math.max(TunnelStyle.MIN_LINING_THICKNESS, liningThickness),
-            PREVIEW_ROAD_Y,
-            TunnelLightingMode.NONE,
-            false);
+        TunnelShape resolvedShape = shape != null ? shape : TunnelShape.ARCH;
+        int safeSide = Math.max(TunnelStyle.MIN_SIDE_CLEARANCE, sideClearance);
+        int safeClear = Math.max(TunnelStyle.MIN_CLEAR_HEIGHT, clearHeight);
+        int safeLining = Math.max(TunnelStyle.MIN_LINING_THICKNESS, liningThickness);
+        boolean isDefaultThumb = safeSide == presetDefaults().sideClearance()
+            && safeClear == presetDefaults().clearHeight()
+            && safeLining == presetDefaults().liningThickness();
+        TunnelSectionDisplayModel model = isDefaultThumb
+            ? STATIC_SHAPE_CACHE.computeIfAbsent(resolvedShape, s -> TunnelSectionDisplayModel.build(
+                s, PREVIEW_ENVELOPE_WIDTH, safeSide, safeClear, safeLining,
+                PREVIEW_ROAD_Y, TunnelLightingMode.NONE, false))
+            : TunnelSectionDisplayModel.build(
+                resolvedShape, PREVIEW_ENVELOPE_WIDTH, safeSide, safeClear, safeLining,
+                PREVIEW_ROAD_Y, TunnelLightingMode.NONE, false);
         if (model.cells().isEmpty()) {
             return;
         }
@@ -306,20 +333,26 @@ public final class TunnelCrossSectionPreviewRenderer {
         float availW = Math.max(1f, x1 - x0 - pad * 2f);
         float availH = Math.max(1f, y1 - y0 - pad * 2f);
         float block = Math.min(availW / cols, availH / rows);
-        block = Math.max(2f, (float) Math.floor(block));
+        float floored = (float) Math.floor(block);
+        block = floored >= 2f ? floored : Math.max(1f, block);
 
         float gridW = cols * block;
         float gridH = rows * block;
         float originX = x0 + (x1 - x0 - gridW) * 0.5f;
         float originY = y0 + (y1 - y0 - gridH) * 0.5f;
 
-        for (TunnelSectionDisplayModel.Cell cell : model.cells()) {
-            int col = cell.lateral() - model.minLateral();
-            int row = model.displayMaxY() - cell.y();
-            float bx = originX + col * block;
-            float by = originY + row * block;
-            int color = colorFor(cell.kind());
-            drawList.addRectFilled(bx, by, bx + block, by + block, color, 0f);
+        drawList.pushClipRect(x0, y0, x1, y1, true);
+        try {
+            for (TunnelSectionDisplayModel.Cell cell : model.cells()) {
+                int col = cell.lateral() - model.minLateral();
+                int row = model.displayMaxY() - cell.y();
+                float bx = originX + col * block;
+                float by = originY + row * block;
+                int color = colorFor(cell.kind());
+                drawList.addRectFilled(bx, by, bx + block, by + block, color, 0f);
+            }
+        } finally {
+            drawList.popClipRect();
         }
     }
 
@@ -342,7 +375,7 @@ public final class TunnelCrossSectionPreviewRenderer {
             case ROAD -> COLOR_ROAD;
             case WALL_LIGHT -> COLOR_WALL_LIGHT;
             case CEILING_LIGHT -> COLOR_CEILING_LIGHT;
-            case ACCENT -> 0xFFE07A3D;
+            case ACCENT -> COLOR_ACCENT_FALLBACK;
         };
     }
 

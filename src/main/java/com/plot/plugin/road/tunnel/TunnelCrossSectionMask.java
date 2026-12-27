@@ -26,22 +26,24 @@ public final class TunnelCrossSectionMask {
         LINING
     }
 
-    private final Map<Long, CellKind> cells = new HashMap<>();
     private final int roadMin;
     private final int roadMax;
     private final int minY;
     private final int maxY;
+    private final int yOffset;
+    private final Map<Long, CellKind> cells;
 
-    private TunnelCrossSectionMask(int roadMin, int roadMax, int minY, int maxY) {
+    private TunnelCrossSectionMask(int roadMin, int roadMax, int minY, int maxY, int yOffset, Map<Long, CellKind> cells) {
         this.roadMin = roadMin;
         this.roadMax = roadMax;
         this.minY = minY;
         this.maxY = maxY;
+        this.yOffset = yOffset;
+        this.cells = cells;
     }
 
-    // Geometry only; no terrain/world references. Bounded to avoid retaining a
-    // mask at every elevation along a long graded road.
-    private record Key(TunnelShape shape, int width, int side, int height, int lining, int y, boolean portal) { }
+    // 仅按相对 roadY=0 的几何参数缓存，坡道高程变化零重建。
+    private record Key(TunnelShape shape, int width, int side, int height, int lining, boolean portal) { }
     private static final Map<Key, TunnelCrossSectionMask> CACHE =
         new java.util.LinkedHashMap<>(32, 0.75f, true);
     private static final int MAX_CACHED_CELLS = 100_000;
@@ -50,20 +52,24 @@ public final class TunnelCrossSectionMask {
     public static synchronized TunnelCrossSectionMask build(
             TunnelShape shape, int roadEnvelopeWidth, int sideClearance,
             int clearHeight, int liningThickness, int roadY, boolean portalFrame) {
-        var key = new Key(shape, roadEnvelopeWidth, sideClearance, clearHeight, liningThickness, roadY, portalFrame);
-        var mask = CACHE.get(key);
-        if (mask != null) return mask;
-        mask = buildUncached(shape, roadEnvelopeWidth, sideClearance, clearHeight, liningThickness, roadY, portalFrame);
-        if (mask.cells.size() <= MAX_CACHED_CELLS) {
-            while (!CACHE.isEmpty() && (CACHE.size() >= 32 || cachedCells + mask.cells.size() > MAX_CACHED_CELLS)) {
-                var iterator = CACHE.entrySet().iterator();
-                cachedCells -= iterator.next().getValue().cells.size();
-                iterator.remove();
+        var key = new Key(shape, roadEnvelopeWidth, sideClearance, clearHeight, liningThickness, portalFrame);
+        var base = CACHE.get(key);
+        if (base == null) {
+            base = buildUncached(shape, roadEnvelopeWidth, sideClearance, clearHeight, liningThickness, 0, portalFrame);
+            if (base.cells.size() <= MAX_CACHED_CELLS) {
+                while (!CACHE.isEmpty() && (CACHE.size() >= 32 || cachedCells + base.cells.size() > MAX_CACHED_CELLS)) {
+                    var iterator = CACHE.entrySet().iterator();
+                    cachedCells -= iterator.next().getValue().cells.size();
+                    iterator.remove();
+                }
+                CACHE.put(key, base);
+                cachedCells += base.cells.size();
             }
-            CACHE.put(key, mask);
-            cachedCells += mask.cells.size();
         }
-        return mask;
+        return roadY == 0
+            ? base
+            : new TunnelCrossSectionMask(
+                base.roadMin, base.roadMax, base.minY + roadY, base.maxY + roadY, roadY, base.cells);
     }
 
     private static TunnelCrossSectionMask buildUncached(
@@ -108,6 +114,11 @@ public final class TunnelCrossSectionMask {
             boolean roadColumn = lateral >= roadMin && lateral <= roadMax;
             for (int y = minY; y <= maxY; y++) {
                 if (roadColumn && y == roadY) {
+                    continue;
+                }
+                // 保证路幅（含人行道/路缘）上方至少 2 格净空不被马蹄形/圆形/椭圆形内收衬砌侵占。
+                if (roadColumn && y >= roadY + 1 && y <= roadY + Math.min(clearHeight, 2)) {
+                    air.add(pack(lateral, y));
                     continue;
                 }
                 if (TunnelProfile.containsInner(
@@ -161,7 +172,8 @@ public final class TunnelCrossSectionMask {
             tightMinY = roadY;
             tightMaxY = roadY;
         }
-        TunnelCrossSectionMask mask = new TunnelCrossSectionMask(roadMin, roadMax, tightMinY, tightMaxY);
+        TunnelCrossSectionMask mask = new TunnelCrossSectionMask(
+            roadMin, roadMax, tightMinY, tightMaxY, 0, new HashMap<>());
         for (long key : air) {
             mask.put(unpackLateral(key), unpackY(key), CellKind.AIR);
         }
@@ -256,13 +268,13 @@ public final class TunnelCrossSectionMask {
     }
 
     public CellKind kindAt(int lateral, int y) {
-        return cells.getOrDefault(pack(lateral, y), CellKind.OUTSIDE);
+        return cells.getOrDefault(pack(lateral, y - yOffset), CellKind.OUTSIDE);
     }
 
     public void forEach(CellConsumer consumer) {
         cells.forEach((key, kind) -> {
             int lateral = unpackLateral(key);
-            int y = unpackY(key);
+            int y = unpackY(key) + yOffset;
             consumer.accept(lateral, y, kind);
         });
     }

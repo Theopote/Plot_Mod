@@ -12,7 +12,8 @@ public enum TunnelPreset {
     SERVICE_PASSAGE("service_passage"),
     LUXURY_SCENIC("luxury_scenic"),
     INDUSTRIAL_MINING("industrial_mining"),
-    ARCTIC_SNOW("arctic_snow");
+    ARCTIC_SNOW("arctic_snow"),
+    URBAN_UNDERPASS("urban_underpass");
 
     private final String id;
 

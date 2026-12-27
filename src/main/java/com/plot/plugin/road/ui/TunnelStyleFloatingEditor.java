@@ -101,10 +101,24 @@ public final class TunnelStyleFloatingEditor implements RoadFloatingEditor {
         close();
     }
 
+    private boolean batchAnyTargetHasOverride;
+    private boolean batchAnyTargetDiffersFromPrimary;
+    private boolean sliderUndoPushedForActiveDrag;
+
     public void openGlobal(RoadUiContext ctx) {
         if (ctx == null || ctx.networkManager().getConfig() == null) {
             return;
         }
+        if (open.get() && target == Target.GLOBAL) {
+            focusPending = true;
+            return;
+        }
+        if (open.get() && isDirty()) {
+            focusPending = true;
+            return;
+        }
+        batchAnyTargetHasOverride = false;
+        batchAnyTargetDiffersFromPrimary = false;
         TunnelStyle live = ctx.networkManager().getConfig().getTunnelStyle();
         beginSession(
             Target.GLOBAL,
@@ -137,13 +151,44 @@ public final class TunnelStyleFloatingEditor implements RoadFloatingEditor {
         if (targets.isEmpty()) {
             return;
         }
+        if (open.get() && target == Target.ROAD && batchRoadIds.equals(new ArrayList<>(targets))) {
+            focusPending = true;
+            return;
+        }
+        if (open.get() && isDirty()) {
+            focusPending = true;
+            return;
+        }
         String primaryId = targets.getFirst();
         Road road = ctx.networkManager().getNetwork().getRoad(primaryId);
         RoadSystemConfig config = ctx.networkManager().getConfig();
-        boolean inheriting = road.getStoredTunnelStyle() == null;
-        TunnelStyle seed = inheriting
-            ? TunnelStyle.fromResolved(TunnelStyle.resolve(road, config))
-            : road.getStoredTunnelStyle().copy();
+        boolean inheriting = road.getStoredTunnelStyle() == null || road.getStoredTunnelStyle().inheritsAll();
+        // 统一通过 resolve 展开部分 null 继承字段，避免 ensureConfigDefaults 用硬编码覆盖全局配置。
+        ResolvedTunnelStyle primaryResolved = TunnelStyle.resolve(road, config);
+        TunnelStyle seed = TunnelStyle.fromResolved(primaryResolved);
+
+        boolean anyOverride = !inheriting;
+        boolean anyDiffers = false;
+        if (targets.size() > 1) {
+            var net = ctx.networkManager().getNetwork();
+            for (String tid : targets) {
+                Road other = net.getRoad(tid);
+                if (other == null) {
+                    continue;
+                }
+                if (other.getStoredTunnelStyle() != null && !other.getStoredTunnelStyle().inheritsAll()) {
+                    anyOverride = true;
+                }
+                if (!tid.equals(primaryId)) {
+                    ResolvedTunnelStyle otherResolved = TunnelStyle.resolve(other, config);
+                    if (!primaryResolved.equals(otherResolved)) {
+                        anyDiffers = true;
+                    }
+                }
+            }
+        }
+        this.batchAnyTargetHasOverride = anyOverride;
+        this.batchAnyTargetDiffersFromPrimary = anyDiffers;
         beginSession(Target.ROAD, primaryId, inheriting, seed, onHistory, targets, ctx);
     }
 
@@ -158,12 +203,18 @@ public final class TunnelStyleFloatingEditor implements RoadFloatingEditor {
         openRevision = Long.MIN_VALUE;
         draft = null;
         baseline = null;
+        editMirror = null;
+        tunnelUndo.clear();
+        tunnelRedo.clear();
+        sliderUndoPushedForActiveDrag = false;
         presetSelection.clear();
         onHistory = null;
         roadId = "";
         batchRoadIds.clear();
         roadWasInheriting = false;
         inheritGlobal = false;
+        batchAnyTargetHasOverride = false;
+        batchAnyTargetDiffersFromPrimary = false;
     }
 
     public int batchTargetCount() {
@@ -177,9 +228,12 @@ public final class TunnelStyleFloatingEditor implements RoadFloatingEditor {
 
     @Override
     public boolean isDirty() {
-        // 勾选「使用全局」：仅当道路当前有显式覆盖时算脏（确认后清除覆盖）。
+        // 勾选「使用全局」：单路或批量中任意道路存在显式覆盖即算脏（确认后清除覆盖）。
         if (target == Target.ROAD && inheritGlobal) {
-            return !roadWasInheriting;
+            return !roadWasInheriting || batchAnyTargetHasOverride;
+        }
+        if (target == Target.ROAD && batchTargetCount() > 1 && batchAnyTargetDiffersFromPrimary) {
+            return true;
         }
         return draft != null && baseline != null && !draft.equals(baseline);
     }
@@ -604,14 +658,23 @@ public final class TunnelStyleFloatingEditor implements RoadFloatingEditor {
     }
 
     private void onTunnelDraftEdited() {
-        if (editMirror != null && ImGui.isItemActivated()) {
-            tunnelUndo.push(editMirror.copy());
-            tunnelRedo.clear();
-            while (tunnelUndo.size() > MAX_TUNNEL_UNDO) {
-                tunnelUndo.removeLast();
+        draft.clamp();
+        boolean activeDrag = ImGui.isAnyItemActive() && ImGui.isMouseDragging(0);
+        if (editMirror != null && !draft.equals(editMirror)) {
+            if (!activeDrag || !sliderUndoPushedForActiveDrag) {
+                tunnelUndo.push(editMirror.copy());
+                tunnelRedo.clear();
+                while (tunnelUndo.size() > MAX_TUNNEL_UNDO) {
+                    tunnelUndo.removeLast();
+                }
+                if (activeDrag) {
+                    sliderUndoPushedForActiveDrag = true;
+                }
             }
         }
-        draft.clamp();
+        if (!activeDrag) {
+            sliderUndoPushedForActiveDrag = false;
+        }
         editMirror = draft.copy();
         presetSelection.detectFromStyle(draft);
     }
@@ -646,7 +709,7 @@ public final class TunnelStyleFloatingEditor implements RoadFloatingEditor {
             }
         }
         if (batchTargetCount() > 1 && inheritGlobal) {
-            ImGui.textColored(
+            RoadUiWidgets.textWrappedColored(
                 com.plot.plugin.ui.PluginUiColors.HINT_GRAY,
                 PlotI18n.tr("plugin.road.tunnel.batch_inherit_hint", batchTargetCount()));
         }
@@ -654,21 +717,26 @@ public final class TunnelStyleFloatingEditor implements RoadFloatingEditor {
 
     private void renderInheritSummary(RoadUiContext ctx) {
         ImGui.textDisabled(PlotI18n.tr("plugin.road.tunnel.inherits_global"));
-        Road road = ctx != null && ctx.networkManager() != null
-            ? ctx.networkManager().getNetwork().getRoad(roadId)
-            : null;
         RoadSystemConfig config = ctx != null && ctx.networkManager() != null
             ? ctx.networkManager().getConfig()
             : null;
-        if (road == null || config == null) {
+        if (config == null) {
             return;
         }
-        var resolved = TunnelStyle.resolve(road, config);
-        ImGui.textDisabled(PlotI18n.tr(
-            "plugin.road.tunnel.compact_summary",
-            PlotI18n.tr(shapeTranslationKey(resolved.shape())),
-            resolved.clearHeight(),
-            resolved.lightSpacing()));
+        // 始终展示全局默认隧道参数，而非道路当前的旧覆盖。
+        var resolved = TunnelStyle.resolve(null, config);
+        String summary = resolved.lightingMode() == com.plot.plugin.road.tunnel.TunnelLightingMode.NONE
+                && (resolved.lightAnchors() == null || resolved.lightAnchors().isEmpty())
+            ? PlotI18n.tr(
+                "plugin.road.tunnel.compact_summary_no_light",
+                PlotI18n.tr(shapeTranslationKey(resolved.shape())),
+                resolved.clearHeight())
+            : PlotI18n.tr(
+                "plugin.road.tunnel.compact_summary",
+                PlotI18n.tr(shapeTranslationKey(resolved.shape())),
+                resolved.clearHeight(),
+                resolved.lightSpacing());
+        ImGui.textDisabled(summary);
     }
 
     private void restoreBaseline() {

@@ -13,7 +13,11 @@ public enum TunnelLightingMode {
         if (value == null || value.isBlank()) {
             return null;
         }
-        return valueOf(value.trim().toUpperCase());
+        try {
+            return valueOf(value.trim().toUpperCase());
+        } catch (IllegalArgumentException ignored) {
+            return null;
+        }
     }
 
     public boolean placesWallLights() {
