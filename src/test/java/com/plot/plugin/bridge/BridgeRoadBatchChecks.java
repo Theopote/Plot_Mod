@@ -149,7 +149,60 @@ final class BridgeRoadBatchChecks {
             assertTrue(actual.stream().allMatch(guard::observed));
             assertEquals(0, host.size());
             assertTrue(host.editsAllowed());
+            for (boolean undo : List.of(true, false)) {
+                world.clear();
+                var journal = new BridgeRecovery(directory.resolve(undo ? "leave-undo" : "leave-redo"));
+                var selected = new java.util.concurrent.atomic.AtomicReference<>(key);
+                var replay = new BridgeRoadBatch(plan, full, split, pair, clear,
+                    () -> key.equals(selected.get()), p -> Occupancy.AIR);
+                var command = replay.new History(journal, (attempt, done) ->
+                    queue.enqueueChecked(attempt.writes(), attempt, done), mode -> guard);
+                command.start(host, replay.completePlan());
+                drain(queue);
+                assertTrue(host.undo());
+                if (!undo) {
+                    drain(queue);
+                    assertTrue(host.redo());
+                }
+                var beforeReplay = Map.copyOf(world);
+                queue.tickForTest();
+                assertNotEquals(beforeReplay, world);
+                selected.set(otherDimension);
+                world.clear();
+                drain(queue);
+                assertTrue(world.isEmpty());
+                assertTrue(replay.receipt().detached());
+                assertTrue(host.recoveryRequired());
+                assertEquals(undo ? 0 : -1, host.getCurrentIndex());
+                journal.check(otherDimension, complete);
+                assertThrows(IllegalStateException.class, () -> journal.check(key, complete));
+                selected.set(key);
+                assertFalse(host.retryRecovery());
+                assertFalse(queue.isBusy());
+                assertTrue(world.isEmpty());
+                host.clear();
+            }
             world.clear();
+            var revision = new java.util.concurrent.atomic.AtomicLong(1);
+            var stale = new BridgeRoadBatch(plan, full, split, pair, clear,
+                () -> revision.get() == 1, p -> Occupancy.AIR);
+            var staleHistory = stale.new History(new BridgeRecovery(directory.resolve("stale")),
+                (attempt, done) -> queue.enqueueChecked(attempt.writes(), attempt, done), mode -> new WriteGuard() {
+                    public boolean cancelled() { return false; }
+                    public String baseline(BlockWrite w) {
+                        revision.incrementAndGet();
+                        return guard.baseline(w);
+                    }
+                    public boolean observed(BlockWrite w) { return guard.observed(w); }
+                });
+            staleHistory.start(host, stale.completePlan());
+            drain(queue);
+            assertEquals(2, revision.get());
+            assertTrue(stale.receipt().detached());
+            assertTrue(stale.receipt().originals().isEmpty());
+            assertTrue(world.isEmpty());
+            assertEquals(0, host.size());
+            assertTrue(host.editsAllowed());
             var switched = new BridgeRoadBatch(plan, full, split, pair, clear, valid::get,
                 p -> Occupancy.AIR);
             var interrupted = switched.new History(recovery, (attempt, done) ->
