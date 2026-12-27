@@ -21,6 +21,8 @@ public final class BridgeCutOutlineRenderer {
     private static final Logger LOGGER = LoggerFactory.getLogger("Plot/BridgeCutOutline");
     private static volatile boolean initialized;
     private static final int MAX_PER_FRAME = 8_192;
+    private static final double MAX_RENDER_DIST_SQ = 192.0 * 192.0;
+    private static BufferAllocator sharedAllocator;
     /** ImGui-ish excav unsafe red in linear RGB. */
     private static final float R = 1.0f, G = 0.30f, B = 0.25f, A = 0.45f;
 
@@ -34,7 +36,6 @@ public final class BridgeCutOutlineRenderer {
     }
 
     private static void render(WorldRenderContext context) {
-
         MinecraftClient client = MinecraftClient.getInstance();
         if (client == null || client.world == null || client.player == null) return;
         List<BlockPos> cuts = BridgeCutOutlineStore.forWorld(client.world.getRegistryKey().getValue().toString(),
@@ -43,8 +44,11 @@ public final class BridgeCutOutlineRenderer {
         MatrixStack matrices = context.matrices();
         if (matrices == null) return;
         Vec3d camera = cameraPos(context, client);
-        try (BufferAllocator allocator = new BufferAllocator(16384)) {
-            VertexConsumerProvider.Immediate consumers = VertexConsumerProvider.immediate(allocator);
+        try {
+            if (sharedAllocator == null) {
+                sharedAllocator = new BufferAllocator(16384);
+            }
+            VertexConsumerProvider.Immediate consumers = VertexConsumerProvider.immediate(sharedAllocator);
             matrices.push();
             try {
                 matrices.translate(-camera.x, -camera.y, -camera.z);
@@ -52,6 +56,10 @@ public final class BridgeCutOutlineRenderer {
                 for (BlockPos pos : cuts) {
                     if (pos == null) continue;
                     double x = pos.getX(), y = pos.getY(), z = pos.getZ();
+                    double dx = x + 0.5 - camera.x;
+                    double dy = y + 0.5 - camera.y;
+                    double dz = z + 0.5 - camera.z;
+                    if (dx * dx + dy * dy + dz * dz > MAX_RENDER_DIST_SQ) continue;
                     DebugRenderer.drawBox(matrices, consumers,
                         x, y, z, x + 1, y + 1, z + 1, R, G, B, A);
                     if (++n >= MAX_PER_FRAME) break;
@@ -59,6 +67,7 @@ public final class BridgeCutOutlineRenderer {
                 consumers.draw();
             } finally {
                 matrices.pop();
+                sharedAllocator.clear();
             }
         } catch (Throwable t) {
             LOGGER.debug("Bridge cut outline render skipped: {}", t.toString());

@@ -1,8 +1,10 @@
 package com.plot.plugin.bridge;
 
 import com.plot.plugin.bridge.BridgeProject.Design;
+import com.plot.plugin.ui.PluginUiColors;
 import com.plot.utils.PlotI18n;
 import imgui.ImGui;
+import imgui.flag.ImGuiWindowFlags;
 import imgui.type.ImInt;
 import java.util.ArrayList;
 import java.util.Locale;
@@ -10,7 +12,8 @@ import java.util.function.Supplier;
 
 /** Private graph draft. Only opening the popup samples terrain. Apply returns parameters to the panel. */
 final class BridgeProfileEditor {
-    private static final String POPUP = "##bridge_profile_editor";
+    private static final String POPUP_ID = "bridge_profile_editor";
+    private String popupTitle() { return tr("edit_profile") + "###" + POPUP_ID; }
     private static final float WIDTH = 440, HEIGHT = 200;
     private static final int SCALE = BridgeProfile.SCALE;
     private final ArrayList<Integer> stations = new ArrayList<>(), levels = new ArrayList<>();
@@ -84,15 +87,18 @@ final class BridgeProfileEditor {
                 if (Math.abs(mx - x(i)) < Math.abs(mx - x(best))) best = i;
             select(best);
         }
-        if (ImGui.isItemActive() && ImGui.isMouseDragging(0) && my >= 0 && my <= HEIGHT) {
+        if (ImGui.isItemActive() && ImGui.isMouseDragging(0)) {
+            float clampedX = Math.clamp(mx, 0f, WIDTH);
+            float clampedY = Math.clamp(my, 0f, HEIGHT);
             if (selected > 0 && selected < stations.size() - 1) {
-                int next = Math.round(mx / WIDTH * SCALE);
+                int next = Math.round(clampedX / WIDTH * SCALE);
                 if (next > stations.get(selected - 1) && next < stations.get(selected + 1)) stations.set(selected, next);
             }
-            levels.set(selected, (int) Math.round(high - my / HEIGHT * (high - low)));
+            levels.set(selected, (int) Math.round(high - clampedY / HEIGHT * (high - low)));
             select(selected);
         }
         var draw = ImGui.getWindowDrawList();
+        draw.pushClipRect(ox, oy, ox + WIDTH, oy + HEIGHT, true);
         draw.addRectFilled(ox, oy, ox + WIDTH, oy + HEIGHT, 0xff302821);
         for (int i = 0; i <= 4; i++) {
             float v = oy + HEIGHT * i / 4;
@@ -113,6 +119,7 @@ final class BridgeProfileEditor {
                 ox + x(i), oy + y(levels.get(i)), 0xffedd77b, 2f);
             draw.addCircleFilled(ox + x(i), oy + y(levels.get(i)), 5f, i == selected ? 0xff74b9ff : 0xffdae3ea);
         }
+        draw.popClipRect();
         ImGui.textUnformatted(String.format(Locale.ROOT, "s = %.2f / %.2f", length * stations.get(selected) / SCALE, length));
     }
 
@@ -126,14 +133,15 @@ final class BridgeProfileEditor {
     }
 
     Edit render(Supplier<Design> current, BridgeRuntime runtime) {
+        String modalTitle = popupTitle();
         if (ImGui.button(tr("edit_profile"))) {
             try {
                 open(current.get(), runtime);
-                ImGui.openPopup(POPUP);
+                ImGui.openPopup(modalTitle);
             } catch (IllegalArgumentException e) { error = BridgeRuntime.diagnostic(e); }
         }
-        if (!ImGui.beginPopup(POPUP)) {
-            if (error != null && stations.isEmpty()) ImGui.textWrapped(tr(error));
+        if (!ImGui.beginPopupModal(modalTitle, ImGuiWindowFlags.AlwaysAutoResize)) {
+            if (error != null && stations.isEmpty()) ImGui.textColored(PluginUiColors.WARNING, tr(error));
             return null;
         }
         try {
@@ -170,7 +178,7 @@ final class BridgeProfileEditor {
             }
             ImGui.sameLine();
             if (ImGui.button(tr("discard"))) ImGui.closeCurrentPopup();
-            if (error != null) ImGui.textWrapped(tr(error));
+            if (error != null) ImGui.textColored(PluginUiColors.ERROR, tr(error));
         } catch (IllegalArgumentException e) {
             error = BridgeRuntime.diagnostic(e);
         } finally { ImGui.endPopup(); }

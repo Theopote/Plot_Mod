@@ -2,14 +2,17 @@ package com.plot.plugin.bridge;
 
 import com.plot.plugin.bridge.BridgeProject.*;
 import com.plot.api.world.RoadSectionView;
+import com.plot.plugin.ui.PluginJobProgressUi;
 import com.plot.plugin.ui.PluginTabScrollUi;
 import com.plot.plugin.ui.PluginSectionCard;
-import com.plot.ui.component.BlockIconRenderer;
-import com.plot.ui.imgui.GuiOverlayRenderer;
+import com.plot.plugin.ui.PluginUiColors;
 import com.plot.utils.PlotI18n;
 import imgui.ImGui;
-import com.plot.ui.component.UIUtils;
+import imgui.flag.ImGuiFocusedFlags;
+import imgui.flag.ImGuiKey;
 import com.plot.core.context.PluginContext;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.EnumMap;
 import java.util.Locale;
 import imgui.type.ImString;
@@ -32,6 +35,9 @@ import java.util.function.Supplier;
 public final class BridgePanel {
     private final BridgeSession session;
     private final BridgeCrossSectionEditor cross = new BridgeCrossSectionEditor();
+    private final BridgeSchematicRenderer schematic = new BridgeSchematicRenderer();
+    private final BridgeOrbitPreviewRenderer orbitPreview = new BridgeOrbitPreviewRenderer();
+    private final BridgePresetBrowserPanel presetBrowser = new BridgePresetBrowserPanel();
     private Design selected;
     private final BridgeRuntime runtime;
     private boolean disposed;
@@ -95,12 +101,19 @@ public final class BridgePanel {
     private boolean deleting;
     private boolean dirty;
     private String error;
+    private static final int MAX_DESIGN_HISTORY = 40;
+    private final Deque<Design> designUndoStack = new ArrayDeque<>();
+    private final Deque<Design> designRedoStack = new ArrayDeque<>();
+    private Section pendingResetSection;
+    private String pendingResetPromptKey;
     private RoadSectionView roadView, pendingSync;
     private BridgeRuntime.RoadReview lastComparison;
     private BridgeOwnership.Watch ownershipWatch;
     private int omittedClears = -1;
     private BridgeRoadAudit roadAudit;
     private final ImString roadStart = new ImString(48), roadEnd = new ImString(48);
+    private Design frameDraftView;
+    private boolean frameDraftComputed;
     private record GeometryInput(Alignment path, double y, Section section, BridgeProfile profile, BridgeSpans spans) {}
     private GeometryInput checked;
     private String geometryIssue;
@@ -141,17 +154,26 @@ public final class BridgePanel {
     }
 
     public void overlay(imgui.ImDrawList draw, com.plot.ui.canvas.CanvasCamera camera) {
+        frameDraftComputed = false;
         runtime.tick(selected);
         runtime.overlay(draftView(), draw, camera);
     }
 
+    private void invalidateDraftCache() {
+        frameDraftComputed = false;
+        frameDraftView = null;
+    }
+
     private Design draftView() {
         if (!dirty || selected == null) return selected;
+        if (frameDraftComputed) return frameDraftView;
+        frameDraftComputed = true;
         try {
-            return edited();
+            frameDraftView = edited();
         } catch (IllegalArgumentException | ArithmeticException incomplete) {
-            return null;
+            frameDraftView = null;
         }
+        return frameDraftView;
     }
 
     public void cancelDelete() {
@@ -165,15 +187,38 @@ public final class BridgePanel {
         roadAudit = null;
     }
 
+    private static int familyIndexFor(Section section) {
+        if (section == null) return 0;
+        if (section.cover() != null) return 7;
+        return switch (section.structure()) {
+            case BEAM_SLAB, BEAM_BOX, BEAM_TWIN_GIRDER -> 0;
+            case ARCH -> 1;
+            case FRAME -> 2;
+            case TRUSS -> 3;
+            case STAYED -> 4;
+            case SUSPENSION -> 5;
+            case TRESTLE -> 6;
+        };
+    }
+
     private void select(Design d) {
+        boolean bridgeChanged = d == null || selected == null || !d.id().equals(selected.id());
+        if (bridgeChanged) {
+            designUndoStack.clear();
+            designRedoStack.clear();
+        }
         clearComparison();
         pendingSync = null;
+        pendingResetSection = null;
+        pendingResetPromptKey = null;
         runtime.reset();
         selectionToken++;
         selected = d;
         deleting = dirty = false;
         error = null;
+        invalidateDraftCache();
         if (d == null) return;
+        presetFamily = familyIndexFor(d.section());
         loadSection(d.section(), true);
         name.set(d.name());
         Alignment a = d.alignment();
@@ -339,20 +384,95 @@ public final class BridgePanel {
         }
     }
 
+    boolean canUndoDesign() { return !dirty && !designUndoStack.isEmpty(); }
+    boolean canRedoDesign() { return !dirty && !designRedoStack.isEmpty(); }
+
+    boolean undoDesign() {
+        if (!canUndoDesign() || selected == null) return false;
+        Design previous = designUndoStack.pop();
+        designRedoStack.push(selected);
+        return applyHistoryDesign(previous);
+    }
+
+    boolean redoDesign() {
+        if (!canRedoDesign() || selected == null) return false;
+        Design next = designRedoStack.pop();
+        designUndoStack.push(selected);
+        return applyHistoryDesign(next);
+    }
+
+    private boolean applyHistoryDesign(Design target) {
+        try {
+            Design rewritten = selected.edit(target.name(), target.alignment(), target.elevation(),
+                target.section(), target.profile(), target.spans());
+            session.commit(session.project().replace(rewritten));
+            select(rewritten);
+            return true;
+        } catch (IOException failure) {
+            error = "save_error";
+            LoggerFactory.getLogger(BridgePanel.class).error("Cannot save bridge history state", failure);
+            return false;
+        } catch (IllegalArgumentException | ArithmeticException invalid) {
+            error = "invalid_revision";
+            return false;
+        }
+    }
+
+    private void renderSummaryBar(Design view) {
+        if (view == null) return;
+        Section s = view.section();
+        var sb = new StringBuilder();
+        sb.append(tr(s.structure().name()));
+        if (view.alignment() != null) {
+            try {
+                double len = BridgePath.constructionLength(view.alignment(), s.width());
+                sb.append(" · ").append(String.format(Locale.ROOT, "%.0fm", len));
+            } catch (IllegalArgumentException ignored) {
+                sb.append(" · ").append(String.format(Locale.ROOT, "%.0fm", view.alignment().length()));
+            }
+            sb.append(" · ").append(BridgeSpans.count(view)).append(tr("summary_spans_unit"));
+        }
+        sb.append(" · ").append(tr("summary_width_prefix")).append(String.format(Locale.ROOT, "%.0f", s.width()));
+        sb.append(" · Y").append(String.format(Locale.ROOT, "%.0f", view.elevation()));
+        ImGui.textColored(PluginUiColors.STATUS_INFO, sb.toString());
+    }
+
     public void render() {
+        invalidateDraftCache();
         runtime.tick(selected);
-        if (session.temporary()) ImGui.textWrapped(tr("temporary"));
-        if (selected != null) ImGui.textUnformatted(selected.name());
+        if (session.temporary()) ImGui.textColored(PluginUiColors.HINT_GRAY, tr("temporary"));
         ImGui.pushID("bridge_designer");
         try {
+            if (selected != null) {
+                if (ImGui.isWindowFocused(ImGuiFocusedFlags.RootAndChildWindows)
+                        && !ImGui.getIO().getWantTextInput() && ImGui.getIO().getKeyCtrl()) {
+                    if (ImGui.isKeyPressed(ImGuiKey.Z, false)) {
+                        if (ImGui.getIO().getKeyShift()) redoDesign();
+                        else undoDesign();
+                    } else if (ImGui.isKeyPressed(ImGuiKey.Y, false)) {
+                        redoDesign();
+                    }
+                }
+                ImGui.textUnformatted(selected.name());
+                ImGui.sameLine();
+                ImGui.beginDisabled(!canUndoDesign());
+                if (ImGui.smallButton(tr("undo_action") + "##design_undo")) undoDesign();
+                ImGui.endDisabled();
+                ImGui.sameLine();
+                ImGui.beginDisabled(!canRedoDesign());
+                if (ImGui.smallButton(tr("redo_action") + "##design_redo")) redoDesign();
+                ImGui.endDisabled();
+                Design summaryView = draftView();
+                renderSummaryBar(summaryView != null ? summaryView : selected);
+            }
             if (dirty) {
-                ImGui.textWrapped(tr("pending"));
+                ImGui.textColored(PluginUiColors.WARNING, tr("pending"));
                 if (ImGui.button(tr("apply"))) edit(this::edited);
                 ImGui.sameLine();
                 if (ImGui.button(tr("discard"))) select(selected);
             }
             if ("save_error".equals(error) && session.failure() == null) error = null;
-            if (error != null) ImGui.textWrapped(tr(error));
+            if (error != null) ImGui.textColored(PluginUiColors.ERROR, tr(error));
             if (ImGui.beginTabBar("##bridge_tabs", 0)) {
                 PluginTabScrollUi.renderTab("plugin.bridge.path", "##path", this::path);
                 PluginTabScrollUi.renderTab("plugin.bridge.design", "##design", this::design);
@@ -363,6 +483,9 @@ public final class BridgePanel {
         } finally {
             // Do not clear geometry/analysis/Ghost every dirty frame — only on explicit discard/apply.
             ImGui.popID();
+        }
+        if (selected != null) {
+            presetBrowser.render(preset -> choose(preset, true));
         }
     }
 
@@ -463,7 +586,7 @@ public final class BridgePanel {
         if (pathEdit != null) {
             if (pathEdit.reversed() && profile != null) {
                 try {
-                    int start = new java.math.BigDecimal(dimensions[0].get()).intValueExact();
+                    int start = new java.math.BigDecimal(dimensions[0].get().strip()).intValueExact();
                     var flipped = profile.reversed(start);
                     dimensions[0].set(Integer.toString(profile.endY()));
                     profile = flipped;
@@ -529,29 +652,39 @@ public final class BridgePanel {
         }
     }
 
-    private void integer(String key, ImInt value) {
+    private void integer(String key, ImInt value, int min, int max) {
         ImGui.setNextItemWidth(Math.max(78, ImGui.getContentRegionAvailX() * .46f));
-        dirty |= ImGui.inputInt(tr(key), value, 1, 5);
+        if (ImGui.inputInt(tr(key), value, 1, 5)) {
+            value.set(Math.clamp(value.get(), min, max));
+            dirty = true;
+            invalidateDraftCache();
+        }
     }
 
     // Keep legacy decimal values editable without rounding them on selection.
     private void dimension(String key, int index) {
         ImString field = dimensions[index];
+        int min = index == 2 || index == 3 ? 1 : -30_000_000;
+        int max = index == 2 ? BridgeProject.MAX_WIDTH : index == 3 ? 256 : 30_000_000;
         try {
             double v = number(field);
             if (v == (int) v) {
                 ImInt input = new ImInt((int) v);
                 ImGui.setNextItemWidth(Math.max(78, ImGui.getContentRegionAvailX() * .46f));
                 if (ImGui.inputInt(tr(key), input, 1, 5)) {
-                    field.set(Integer.toString(input.get()));
+                    field.set(Integer.toString(Math.clamp(input.get(), min, max)));
                     dirty = true;
+                    invalidateDraftCache();
                 }
                 return;
             }
         } catch (NumberFormatException incomplete) {
             // Continue editing the original text.
         }
-        dirty |= ImGui.inputText(tr(key), field);
+        if (ImGui.inputText(tr(key), field)) {
+            dirty = true;
+            invalidateDraftCache();
+        }
     }
 
     private void diagnose(Design view) {
@@ -576,8 +709,8 @@ public final class BridgePanel {
             ImGui.textUnformatted(tr("span_edit") + " · " + (spans.marks().size() - 1));
         } else {
             dirty |= ImGui.checkbox(tr("auto_spans"), automatic);
-            if (automatic.get()) integer("preferred", preferred);
-            else integer("manual_spans", manual);
+            if (automatic.get()) integer("preferred", preferred, 1, 65536);
+            else integer("manual_spans", manual, 1, 4096);
         }
         if (ImGui.beginCombo(tr("pier_type"), tr(pierType.name()))) {
             for (Pier type : Pier.values()) if (ImGui.selectable(tr(type.name()), type == pierType)) {
@@ -591,9 +724,9 @@ public final class BridgePanel {
             }
             ImGui.endCombo();
         }
-        integer("pier_width", pierWidth);
-        integer("pier_depth", pierDepth);
-        if (pierType == Pier.DOUBLE) integer("pier_spacing", pierGap);
+        integer("pier_width", pierWidth, 1, 64);
+        integer("pier_depth", pierDepth, 1, 32);
+        if (pierType == Pier.DOUBLE) integer("pier_spacing", pierGap, 1, 64);
         dirty |= ImGui.checkbox(tr("allow_water"), allowWater);
         ImGui.textWrapped(tr(allowWater.get() ? "water_hint" : "dry_only"));
     }
@@ -620,17 +753,21 @@ public final class BridgePanel {
             }
             ImGui.endCombo();
         }
-        integer("abutment_width", abutWidth);
-        integer("abutment_depth", abutDepth);
+        integer("abutment_width", abutWidth, 1, 64);
+        integer("abutment_depth", abutDepth, 1, 32);
         if (abutType == AbutmentType.WING_WALL) {
-            integer("wing_length", wingLength);
+            integer("wing_length", wingLength, 1, 32);
             ImGui.setNextItemWidth(Math.max(78, ImGui.getContentRegionAvailX() * .46f));
-            dirty |= ImGui.inputFloat(tr("wing_angle"), wingAngle, 1f, 5f, "%.1f");
-            integer("wing_thickness", wingThickness);
+            if (ImGui.inputFloat(tr("wing_angle"), wingAngle, 1f, 5f, "%.1f")) {
+                wingAngle.set(Math.clamp(wingAngle.get(), 0f, 75f));
+                dirty = true;
+                invalidateDraftCache();
+            }
+            integer("wing_thickness", wingThickness, 1, 8);
         } else if (abutType == AbutmentType.STEPPED) {
-            integer("step_count", stepCount);
-            integer("step_run", stepRun);
-            integer("step_rise", stepRise);
+            integer("step_count", stepCount, 1, 16);
+            integer("step_run", stepRun, 1, 16);
+            integer("step_rise", stepRise, 1, 16);
         }
         ImGui.textWrapped(tr("abutment_height_auto"));
         if (geometryIssue == null && cachedLayout != null && cachedLayout.abutments() != null) {
@@ -668,7 +805,7 @@ public final class BridgePanel {
             }
             ImGui.endCombo();
         }
-        integer("approach_length", approachLength);
+        integer("approach_length", approachLength, 4, 32);
         if (ImGui.beginCombo(tr("approach_width_mode"), tr(approachWidthMode.name()))) {
             for (ApproachWidthMode m : ApproachWidthMode.values()) {
                 if (ImGui.selectable(tr(m.name()), m == approachWidthMode)) {
@@ -678,7 +815,7 @@ public final class BridgePanel {
             }
             ImGui.endCombo();
         }
-        if (approachWidthMode != ApproachWidthMode.INHERIT_DECK) integer("approach_width", approachWidth);
+        if (approachWidthMode != ApproachWidthMode.INHERIT_DECK) integer("approach_width", approachWidth, 1, 1024);
         if (ImGui.beginCombo(tr("approach_target_mode"), tr(approachTargetMode.name()))) {
             for (ApproachTargetMode m : ApproachTargetMode.values()) {
                 if (ImGui.selectable(tr(m.name()), m == approachTargetMode)) {
@@ -688,7 +825,7 @@ public final class BridgePanel {
             }
             ImGui.endCombo();
         }
-        if (approachTargetMode == ApproachTargetMode.MANUAL) integer("approach_target", approachTargetY);
+        if (approachTargetMode == ApproachTargetMode.MANUAL) integer("approach_target", approachTargetY, -2048, 2048);
         dirty |= ImGui.checkbox(tr("approach_pave"), approachPave);
         dirty |= ImGui.checkbox(tr("approach_excavate"), approachExcavate);
         if (approachExcavate.get())
@@ -701,9 +838,9 @@ public final class BridgePanel {
             ImGui.textWrapped(tr("cap_requires_piers"));
             return;
         }
-        integer("cap_width", capWidth);
-        integer("cap_depth", capDepth);
-        integer("cap_height", capHeight);
+        integer("cap_width", capWidth, 1, 64);
+        integer("cap_depth", capDepth, 1, 32);
+        integer("cap_height", capHeight, 1, 16);
         ImGui.textWrapped(tr("cap_dry"));
     }
 
@@ -733,6 +870,7 @@ public final class BridgePanel {
         var layout = elevationLayout(d, panelW);
         var draw = ImGui.getWindowDrawList();
         ElevY elevY = elevYFrame(d, panelY);
+        draw.pushClipRect(panelX, panelY, panelX + panelW, panelY + 40, true);
         float deck0 = panelX + layout.deck0();
         float deck1 = panelX + layout.deck1();
         int deckWalk = (int) Math.floor(d.elevation());
@@ -758,8 +896,11 @@ public final class BridgePanel {
                 float half = (float) Math.max(2, layout.scale() * s.support().capDepth() / 2);
                 if (d.profile() != null)
                     deckTop = elevY.screen((int) Math.round(d.profile().continuous(deckWalk, ratio)));
-                draw.addRectFilled(cx - half, deckTop + 6, cx + half, deckTop + 10, 0xff74b9e6);
-                draw.addRectFilled(cx - 1.5f, deckTop + 10, cx + 1.5f, elevY.bodyBot(), 0xffbaaa97);
+                float capTop = Math.min(elevY.bodyBot() - 2, deckTop + 6);
+                float capBot = Math.min(elevY.bodyBot() - 1, deckTop + 10);
+                draw.addRectFilled(cx - half, capTop, cx + half, capBot, 0xff74b9e6);
+                if (capBot < elevY.bodyBot())
+                    draw.addRectFilled(cx - 1.5f, capBot, cx + 1.5f, elevY.bodyBot(), 0xffbaaa97);
             }
         }
         if (abutOn) {
@@ -770,6 +911,7 @@ public final class BridgePanel {
             drawElevationApproach(draw, panelX, panelY, layout, d, true, elevY);
             drawElevationApproach(draw, panelX, panelY, layout, d, false, elevY);
         }
+        draw.popClipRect();
         ImGui.dummy(panelW, 40);
     }
 
@@ -906,9 +1048,8 @@ public final class BridgePanel {
         if (abut.type() == AbutmentType.STEPPED && abut.step() != null && abut.step().count() > 0 && extW > 0) {
             StepSpec step = abut.step();
             float runPx = extW / step.count();
-            float[] tops = stepElevationTops(step.count(), step.rise(), REF_ABUT_HEIGHT, ELEV_SPAN_PX);
             for (int i = 1; i <= step.count(); i++) {
-                float top = bodyTop + tops[i - 1];
+                float top = bodyTop + i * step.rise() * elevY.yScale();
                 if (top >= bodyBot - 1) top = bodyBot - 1;
                 float s0, s1;
                 if (start) {
@@ -979,7 +1120,7 @@ public final class BridgePanel {
                 if (gTop > bodyBot - 1) gTop = bodyBot - 1;
                 // Screen Y grows downward: gTop > top → fill (ground below walk); gTop < top → cut.
                 if (gTop > top)
-                    draw.addRectFilled(x0, top, x1, gTop, 0xff3a8cff); // fill blue
+                    draw.addRectFilled(x0, top, x1, gTop, 0xffff8c3a); // fill blue (#3A8CFF in ABGR)
                 else if (gTop < top) {
                     int cutColor = elevCutColor(excavByStation.get(i), 0xff3e5a6b);
                     draw.addRectFilled(x0, gTop, x1, top, cutColor);
@@ -1065,29 +1206,30 @@ public final class BridgePanel {
 
     private void design() {
         if (!hasDesign()) return;
-        var families = List.of(BridgeProject.BEAM_PRESETS, BridgeProject.ARCH_PRESETS, BridgeProject.FRAME_PRESETS,
-            BridgeProject.TRUSS_PRESETS, BridgeProject.STAY_PRESETS, BridgeProject.SUSPENSION_PRESETS,
-            BridgeProject.TRESTLE_PRESETS, BridgeProject.COVER_PRESETS);
-        var names = List.of("beam_preset", "arch_preset", "frame_preset", "truss_preset",
-            "STAYED", "SUSPENSION", "TRESTLE", "cover");
-        if (ImGui.beginCombo("##preset_family", tr(names.get(presetFamily)))) {
-            for (int i = 0; i < names.size(); i++)
-                if (ImGui.selectable(tr(names.get(i)), presetFamily == i)) presetFamily = i;
-            ImGui.endCombo();
+        Design liveView = draftView();
+        Section currentSection = liveView != null ? liveView.section() : selected.section();
+
+        // 实时 3D 轨道体素预览 + 独立预设浏览器入口
+        orbitPreview.render("design_3d_preview", currentSection, ImGui.getContentRegionAvailX(), 156f);
+        String matchedId = BridgePresetBrowserPanel.matchPresetId(currentSection);
+        ImGui.textColored(PluginUiColors.HINT_GRAY, tr("current_preset_label") + ": " + tr(matchedId));
+        if (ImGui.button(tr(presetBrowser.isOpen() ? "close_preset_browser" : "open_preset_browser"),
+                ImGui.getContentRegionAvailX(), 0)) {
+            if (presetBrowser.isOpen()) presetBrowser.close();
+            else presetBrowser.openFor(currentSection);
         }
-        float gridWidth = ImGui.getContentRegionAvailX();
-        int columns = Math.clamp((int) (gridWidth / 154), 1, 3);
-        float cardWidth = Math.max(40, (gridWidth - (columns - 1) * 8) / columns);
-        int card = 0;
-        for (String id : families.get(presetFamily)) {
-            if (card++ % columns != 0) ImGui.sameLine(0, 8);
-            if (BridgePresetViews.card(id, tr(id), cardWidth)) choose(BridgeProject.PRESETS.get(id), true);
-        }
+        ImGui.spacing();
         if (ImGui.beginCombo(tr("structure"), tr(structure.name()))) {
             for (String id : java.util.List.of(BridgeProject.SLAB, BridgeProject.BOX, BridgeProject.TWIN, BridgeProject.STONE_ARCH, BridgeProject.STRAIGHT_FRAME, BridgeProject.WARREN, BridgeProject.STAY_PRESETS.getFirst(), BridgeProject.SUSPENSION_PRESETS.getFirst(), BridgeProject.TRESTLE_PRESETS.getFirst())) {
                 Section preset = BridgeProject.PRESETS.get(id);
                 if (ImGui.selectable(tr(preset.structure().name()), structure == preset.structure())) {
-                    choose(preset, preset.structure().straightLevelOnly() || preset.trestle() != null);
+                    boolean willReset = preset.structure().straightLevelOnly() || preset.trestle() != null;
+                    if (willReset && structure != preset.structure() && hasCustomOverrides()) {
+                        pendingResetSection = preset;
+                        pendingResetPromptKey = "confirm_structure_reset";
+                    } else {
+                        choose(preset, willReset);
+                    }
                 }
             }
             ImGui.endCombo();
@@ -1103,7 +1245,28 @@ public final class BridgePanel {
         if (ImGui.button(tr("reset_section"))) {
             for (var id : List.of(BridgeProject.SLAB, BridgeProject.BOX, BridgeProject.TWIN, BridgeProject.STONE_ARCH, BridgeProject.STRAIGHT_FRAME, BridgeProject.WARREN, BridgeProject.STAY_PRESETS.getFirst(), BridgeProject.SUSPENSION_PRESETS.getFirst(), BridgeProject.TRESTLE_PRESETS.getFirst())) {
                 Section preset = BridgeProject.PRESETS.get(id);
-                if (preset.structure() == structure) choose(preset, true);
+                if (preset.structure() == structure) {
+                    if (hasCustomOverrides()) {
+                        pendingResetSection = preset;
+                        pendingResetPromptKey = "confirm_reset_section";
+                    } else {
+                        choose(preset, true);
+                    }
+                }
+            }
+        }
+        if (pendingResetSection != null) {
+            ImGui.textColored(PluginUiColors.WARNING, tr(pendingResetPromptKey));
+            if (ImGui.button(tr("confirm_continue") + "##reset_ok")) {
+                Section target = pendingResetSection;
+                pendingResetSection = null;
+                pendingResetPromptKey = null;
+                choose(target, true);
+            }
+            ImGui.sameLine();
+            if (ImGui.button(tr("cancel") + "##reset_cancel")) {
+                pendingResetSection = null;
+                pendingResetPromptKey = null;
             }
         }
         ImGui.textWrapped(tr(structure.straightLevelOnly() ? "member_alignment" : "slab_hint"));
@@ -1130,7 +1293,9 @@ public final class BridgePanel {
         }
         Section s = view.section();
         diagnose(view);
-        if (geometryIssue == null || view.alignment() == null || view.alignment().shape() == null) elevation(view);
+        if (geometryIssue == null || view.alignment() == null || view.alignment().shape() == null) {
+            schematic.renderElevation(view, runtime, geometryIssue);
+        }
         String label = tr("width") + " " + s.width();
         if (s.girderHeight() > 0) label += "   " + tr("girder_height") + " " + s.girderHeight();
         if (s.twin() != null) label += "   " + tr("clear_gap") + " " + (s.twin().spacing() - s.twin().flange());
@@ -1144,21 +1309,21 @@ public final class BridgePanel {
             float halfW = (available - 8) / 2;
             ImGui.beginGroup();
             ImGui.textUnformatted(tr("section_midspan"));
-            drawSectionThumb(view, s, halfW, true, false);
+            schematic.renderCrossSection(view, s, halfW, true, false);
             ImGui.endGroup();
             ImGui.sameLine(0, 8);
             ImGui.beginGroup();
             ImGui.textUnformatted(tr("section_bridgehead"));
-            drawSectionThumb(view, s, halfW, false, true);
+            schematic.renderCrossSection(view, s, halfW, false, true);
             ImGui.endGroup();
         } else if (showMid) {
             ImGui.textUnformatted(tr("section_midspan"));
-            drawSectionThumb(view, s, available, true, false);
+            schematic.renderCrossSection(view, s, available, true, false);
         } else if (showHead) {
             ImGui.textUnformatted(tr("section_bridgehead"));
-            drawSectionThumb(view, s, available, false, true);
+            schematic.renderCrossSection(view, s, available, false, true);
         } else {
-            drawSectionThumb(view, s, available, false, false);
+            schematic.renderCrossSection(view, s, available, false, false);
         }
         ImGui.textUnformatted(tr("total_depth") + " " + (s.thickness() + s.girderHeight()));
         ImGui.textWrapped(tr("rules"));
@@ -1171,6 +1336,11 @@ public final class BridgePanel {
         float x = ImGui.getCursorScreenPosX() + 2;
         float y = ImGui.getCursorScreenPosY() + 4;
         var draw = ImGui.getWindowDrawList();
+        float extra = 0;
+        if (midSpan && BridgeSupports.active(view)) extra = s.support().capHeight() * scale + 20;
+        else if (bridgeHead && BridgeAbutments.active(view)) extra = 20;
+        float totalH = (float) depth * scale + 8 + extra;
+        draw.pushClipRect(x - 2, y - 4, x - 2 + available, y - 4 + totalH, true);
         for (var band : BridgePlanner.bands(s, BridgePlanner.cardinal(view.alignment()))) {
             int color = switch (band.role()) {
                 case DECK_SURFACE, APPROACH_SURFACE -> 0xffa3b79b;
@@ -1182,7 +1352,6 @@ public final class BridgePanel {
             float right = left + (float) band.width() * scale, bottom = top + (float) band.height() * scale;
             draw.addRectFilled(left, top, right, bottom, color);
         }
-        float extra = 0;
         float bottom = y + (float) depth * scale;
         if (midSpan && BridgeSupports.active(view)) {
             var spec = s.support();
@@ -1196,28 +1365,37 @@ public final class BridgePanel {
                 float half = spec.width() * scale / 2;
                 draw.addRectFilled(center - half, bottom + h, center + half, bottom + h + 20, 0xffbaaa97);
             }
-            extra = h + 20;
         }
         if (bridgeHead && BridgeAbutments.active(view)) {
             var abut = s.abutment();
             float cx = x + (float) s.width() * scale / 2;
             float half = abut.width() * scale / 2;
             draw.addRectFilled(cx - half, bottom, cx + half, bottom + 20, 0xff987653);
-            extra = 20;
         }
-        ImGui.dummy(available, (float) depth * scale + 8 + extra);
+        draw.popClipRect();
+        ImGui.dummy(available, totalH);
     }
 
     // Keep material inputs visible while the user types a partial block ID.
     private boolean usesPiers() {
         if (!piers.get()) return false;
+        if (spans != null && spans.marks().size() > 2) return true;
         if (!automatic.get()) return manual.get() > 1;
         try {
-            double length = Math.hypot(number(coords[2])-number(coords[0]),number(coords[3])-number(coords[1]));
-            return preferred.get() > 0 && Math.round(length/preferred.get()) > 1;
-        } catch (NumberFormatException incomplete) {
+            Alignment a = draftAlignment();
+            if (a == null) return false;
+            double width = cross.value() != null ? cross.value().width() : number(dimensions[2]);
+            double length = a.shape() != null
+                ? BridgePath.constructionLength(a, width)
+                : a.length();
+            return preferred.get() > 0 && Math.round(length / preferred.get()) > 1;
+        } catch (IllegalArgumentException incomplete) {
             return false;
         }
+    }
+
+    private boolean hasCustomOverrides() {
+        return dirty || cross.value() != null || profile != null || spans != null;
     }
 
     private void componentControls() {
@@ -1226,16 +1404,19 @@ public final class BridgePanel {
             if (covered.get()) {
                 dirty |= ImGui.checkbox(tr("gabled"), gabled);
                 dirty |= ImGui.checkbox(tr("cover_walls"), walls);
-                integer("cover_height", coverHeight);
-                integer("cover_spacing", coverSpacing);
-                if (gabled.get()) integer("cover_pitch", coverPitch);
-                dirty |= ImGui.inputText(tr("COVER_POST"), postState);
-                dirty |= ImGui.inputText(tr("ROOF"), roofState);
+                integer("cover_height", coverHeight, 2, 64);
+                integer("cover_spacing", coverSpacing, 2, 64);
+                if (gabled.get()) integer("cover_pitch", coverPitch, 1, 32);
+                long coverTok = selectionToken;
+                dirty |= BridgeMaterialRow.render("cover_post", tr("COVER_POST"), postState,
+                    () -> disposed || coverTok != selectionToken, () -> { dirty = true; runtime.invalidate(); });
+                dirty |= BridgeMaterialRow.render("cover_roof", tr("ROOF"), roofState,
+                    () -> disposed || coverTok != selectionToken, () -> { dirty = true; runtime.invalidate(); });
             }
         }
         if (structure == Structure.TRESTLE) {
-            integer("bent_height", bentHeight);
-            integer("transom_depth", transomDepth);
+            integer("bent_height", bentHeight, 2, 64);
+            integer("transom_depth", transomDepth, 1, 16);
             if (ImGui.beginCombo(tr("BRACE"), tr("brace_" + brace.name()))) {
                 for (var mode : BridgeTrestle.Brace.values())
                     if (ImGui.selectable(tr("brace_" + mode.name()), mode == brace)) {
@@ -1245,15 +1426,23 @@ public final class BridgePanel {
                 ImGui.endCombo();
             }
         } else if (structure == Structure.SUSPENSION) {
-            integer("tower_height", towerHeight);
-            integer("sag", sag);
-            integer("hanger_spacing", hangerSpacing);
-            integer("anchor_height", anchorHeight);
-            integer("anchor_width", anchorWidth);
-            integer("anchor_depth", anchorDepth);
+            integer("tower_height", towerHeight, 4, 256);
+            integer("sag", sag, 1, 128);
+            integer("hanger_spacing", hangerSpacing, 2, 64);
+            integer("anchor_height", anchorHeight, 1, 64);
+            integer("anchor_width", anchorWidth, 1, 64);
+            integer("anchor_depth", anchorDepth, 1, 64);
         } else if (structure == Structure.STAYED) {
-            integer("tower_height", towerHeight);
-            integer("stay_count", stayCount);
+            if (ImGui.beginCombo(tr("stay_tower"), tr("tower_" + stayTower.name()))) {
+                for (var tower : BridgeStay.Tower.values())
+                    if (ImGui.selectable(tr("tower_" + tower.name()), tower == stayTower)) {
+                        stayTower = tower;
+                        dirty = true;
+                    }
+                ImGui.endCombo();
+            }
+            integer("tower_height", towerHeight, 4, 256);
+            integer("stay_count", stayCount, 1, 32);
             if (ImGui.beginCombo(tr("stay_pattern"), tr("stay_" + stayPattern.name()))) {
                 for (var style : BridgeStay.Pattern.values())
                     if (ImGui.selectable(tr("stay_" + style.name()), style == stayPattern)) {
@@ -1278,10 +1467,10 @@ public final class BridgePanel {
                     }
                 ImGui.endCombo();
             }
-            integer("truss_height", trussHeight);
-            integer("truss_panels", panels);
-            integer("chord_width", chordWidth);
-            integer("web_width", webWidth);
+            integer("truss_height", trussHeight, 2, 64);
+            integer("truss_panels", panels, 2, 64);
+            integer("chord_width", chordWidth, 1, 16);
+            integer("web_width", webWidth, 1, 16);
             dirty |= ImGui.checkbox(tr("overhead"), overhead);
         } else if (structure == Structure.FRAME) {
             ImGui.textWrapped(tr("frame_hint"));
@@ -1293,13 +1482,13 @@ public final class BridgePanel {
                 }
                 ImGui.endCombo();
             }
-            integer("frame_min", frameMin);
-            integer("frame_max", frameMax);
-            integer("frame_transition", transition);
-            integer("leg_height", legHeight);
-            integer("leg_width", legWidth);
-            integer("leg_depth", legDepth);
-            if (frameKind != BridgeFrame.Kind.STRAIGHT) integer("leg_spread", spread);
+            integer("frame_min", frameMin, 1, 64);
+            integer("frame_max", frameMax, 1, 128);
+            integer("frame_transition", transition, 1, 128);
+            integer("leg_height", legHeight, 2, 128);
+            integer("leg_width", legWidth, 1, 32);
+            integer("leg_depth", legDepth, 1, 32);
+            if (frameKind != BridgeFrame.Kind.STRAIGHT) integer("leg_spread", spread, 0, 128);
         } else if (structure == Structure.ARCH) {
             if (ImGui.beginCombo(tr("arch_shape"), tr(archShape.name()))) {
                 for (var shape : BridgeArch.Shape.values()) if (ImGui.selectable(tr(shape.name()), shape == archShape)) {
@@ -1315,23 +1504,23 @@ public final class BridgePanel {
                 }
                 ImGui.endCombo();
             }
-            integer("arch_rise", rise);
-            integer("arch_thickness", archThickness);
-            integer("rib_width", ribWidth);
+            integer("arch_rise", rise, 2, 128);
+            integer("arch_thickness", archThickness, 1, 32);
+            integer("rib_width", ribWidth, 1, 32);
             dirty |= ImGui.checkbox(tr("paired_ribs"), paired);
-            if (archWeb != BridgeArch.Web.SOLID) integer("arch_spacing", archSpacing);
+            if (archWeb != BridgeArch.Web.SOLID) integer("arch_spacing", archSpacing, 2, 64);
         } else if (structure != Structure.BEAM_SLAB) {
             PluginSectionCard.render("bridge.girder", tr("MAIN_GIRDER"), null,
                 PluginSectionCard.SectionTone.LEVEL_2, true, () -> {
-                    integer("girder_height", height);
+                    integer("girder_height", height, 1, 256);
                     if (structure == Structure.BEAM_BOX) {
-                        integer("box_width", boxWidth);
+                        integer("box_width", boxWidth, 1, 1024);
                         dirty |= ImGui.checkbox(tr("hollow"), hollow);
-                        if (hollow.get()) integer("wall", wall);
+                        if (hollow.get()) integer("wall", wall, 1, 128);
                     } else {
-                        integer("spacing", spacing);
-                        integer("web", web);
-                        integer("flange", flange);
+                        integer("spacing", spacing, 2, 1024);
+                        integer("web", web, 1, 128);
+                        integer("flange", flange, 1, 128);
                     }
                 });
         }
@@ -1364,44 +1553,20 @@ public final class BridgePanel {
             roles.add(Role.APPROACH_SURFACE);
             roles.add(Role.APPROACH_FILL);
         }
+        long token = selectionToken;
         for (Role role : roles) {
-            ImGui.pushID(role.name());
-            try {
-                ImGui.textColored(0xffb9d594, tr(role.name()));
-                ImString field = role == Role.PIER ? pierState
-                    : role == Role.PIER_CAP ? capState
-                    : role == Role.ABUTMENT_BODY ? abutState
-                    : role == Role.APPROACH_SURFACE ? approachSurfaceState
-                    : role == Role.APPROACH_FILL ? approachFillState
-                    : materials.get(role);
-                float iconX = ImGui.getCursorScreenPosX(), iconY = ImGui.getCursorScreenPosY();
-                ImGui.dummy(20, 20);
-                if (ImGui.isItemVisible()) {
-                    try {
-                        var block = BridgeSite.parse(field.get().strip()).getBlock();
-                        var stack = BlockIconRenderer.getItemStackForBlock(block);
-                        if (stack != null && !stack.isEmpty()) GuiOverlayRenderer.queueItem(stack, iconX, iconY, 1f);
-                    } catch (IllegalArgumentException incomplete) {
-                        // Leave the icon blank while editing an incomplete block state.
-                    }
-                }
-                ImGui.sameLine();
-                dirty |= ImGui.inputText("##state", field);
-                long token = selectionToken;
-                if (ImGui.button(tr("picker"))) {
-                    UIUtils.openBlockPicker(field.get(), id -> {
-                        if (disposed || token != selectionToken || id == null || id.isBlank()) return;
-                        field.set(id);
-                        dirty = true;
-                        runtime.invalidate();
-                    });
-                }
-                ImGui.separator();
-            } finally {
-                ImGui.popID();
-            }
+            ImString field = role == Role.PIER ? pierState
+                : role == Role.PIER_CAP ? capState
+                : role == Role.ABUTMENT_BODY ? abutState
+                : role == Role.APPROACH_SURFACE ? approachSurfaceState
+                : role == Role.APPROACH_FILL ? approachFillState
+                : materials.get(role);
+            dirty |= BridgeMaterialRow.render(role.name(), tr(role.name()), field,
+                () -> disposed || token != selectionToken,
+                () -> { dirty = true; runtime.invalidate(); });
+            ImGui.separator();
         }
-        ImGui.textWrapped(tr("materials_hint"));
+        ImGui.textColored(PluginUiColors.HINT_GRAY, tr("materials_hint"));
     }
 
     private void length() {
@@ -1430,29 +1595,39 @@ public final class BridgePanel {
         Section section = selected.section();
         ImGui.textColored(0xffb9d594, tr(section.structure().name()));
         length();
-        ImGui.textUnformatted(String.format(Locale.ROOT, "Y %.2f   W %.2f   T %.2f",
-            selected.elevation(), section.width(), section.thickness()));
+        ImGui.textUnformatted(String.format(Locale.ROOT, "%s %.2f   %s %.2f   %s %.2f",
+            tr("elevation"), selected.elevation(), tr("width"), section.width(), tr("thickness"), section.thickness()));
         ImGui.textWrapped(tr("rules"));
         ImGui.separator();
         BridgeBuild task = runtime.task();
         if (task != null && task.running()) {
             var p = task.progress();
-            ImGui.textUnformatted(tr(task.operation()));
+            int done = p == null ? 0 : p.success() + p.unchanged() + p.failed();
+            int total = p == null ? 0 : p.total();
+            PluginJobProgressUi.renderJobProgress(
+                tr(task.operation()) + (total > 0 ? "  " + PluginJobProgressUi.formatCounts(done, total) : ""),
+                done, total, ImGui.getContentRegionAvailX(), "plugin.bridge.stop", task::cancel);
             if (p != null) counts(p.total(), p.sent(), p.success(), p.unchanged(), p.failed(), p.awaiting());
-            if (ImGui.button(tr("stop"))) task.cancel();
             return;
         }
         if (task != null && task.result() != null) {
             var r = task.result();
-            if (task.journalFailed()) ImGui.textWrapped(tr("journal_error"));
-            ImGui.textWrapped(tr(task.operation()) + " " + tr(r.cancelled() ? "stopped" : "finished"));
+            if (task.journalFailed()) ImGui.textColored(PluginUiColors.ERROR, tr("journal_error"));
+            ImGui.textColored(r.cancelled() ? PluginUiColors.WARNING : PluginUiColors.STATUS_OK,
+                tr(task.operation()) + " " + tr(r.cancelled() ? "stopped" : "finished"));
             counts(r.total(), r.sent(), r.success(), r.unchanged(), r.failed(), r.unconfirmedIndices().size());
-            if (!r.unconfirmedIndices().isEmpty() || task.orphaned()) ImGui.textWrapped(tr("audit"));
-            if (!task.operation().equals("construction") && !r.isFullSuccess()) ImGui.textWrapped(tr("retry_history"));
+            if (!r.unconfirmedIndices().isEmpty() || task.orphaned()) ImGui.textColored(PluginUiColors.WARNING, tr("audit"));
+            if (!task.operation().equals("construction") && !r.isFullSuccess()) ImGui.textColored(PluginUiColors.WARNING, tr("retry_history"));
             if (task.operation().equals("construction") && r.success() > 0 && !task.orphaned())
-                ImGui.textWrapped(tr("undo_hint"));
+                ImGui.textColored(PluginUiColors.HINT_GRAY, tr("undo_hint"));
         }
-        if (dirty) return;
+        if (dirty) {
+            ImGui.textColored(PluginUiColors.WARNING, tr("generate_dirty_hint"));
+            if (ImGui.button(tr("apply_and_continue"))) edit(this::edited);
+            ImGui.sameLine();
+            if (ImGui.button(tr("discard") + "##gen_discard")) select(selected);
+            return;
+        }
         if (section.support() == null && section.spanCount() != 1) {
             ImGui.textWrapped(tr("single"));
             return;
@@ -1501,7 +1676,7 @@ public final class BridgePanel {
                             .filter(col -> col.verdict() != BridgeApproachExcavation.Verdict.SAFE)
                             .limit(6)
                             .forEach(col -> ImGui.textWrapped(String.format(Locale.ROOT, "  %s (%d,%d) %s",
-                                col.verdict().name(), col.cell().x(), col.cell().z(),
+                                trOrRaw("verdict_" + col.verdict().name()), col.cell().x(), col.cell().z(),
                                 col.reason() == null ? "" : trOrRaw(col.reason()))));
                     }
                     else
@@ -1706,7 +1881,12 @@ public final class BridgePanel {
                 }
                 if (c.firstOverlap() != null) {
                     var pos = c.firstOverlap();
-                    ImGui.textUnformatted(pos.x() + ", " + pos.y() + ", " + pos.z() + "  " + c.firstRoles());
+                    String rawRoles = c.firstRoles() == null ? "" : c.firstRoles();
+                    String rolesLabel = java.util.Arrays.stream(rawRoles.split("[,/\\s]+"))
+                        .filter(token -> !token.isBlank())
+                        .map(BridgePanel::trOrRaw)
+                        .collect(java.util.stream.Collectors.joining(" / "));
+                    ImGui.textUnformatted(pos.x() + ", " + pos.y() + ", " + pos.z() + "  " + rolesLabel);
                 }
             }
         } else if (cutFrozen) {
@@ -1785,7 +1965,13 @@ public final class BridgePanel {
 
     private void edit(Supplier<Design> action) {
         try {
+            Design previous = selected;
             Design next = action.get();
+            if (previous != null && !previous.equals(next)) {
+                designUndoStack.push(previous);
+                while (designUndoStack.size() > MAX_DESIGN_HISTORY) designUndoStack.removeLast();
+                designRedoStack.clear();
+            }
             commit(session.project().replace(next), next);
         } catch (NumberFormatException invalid) {
             error = "number_error";

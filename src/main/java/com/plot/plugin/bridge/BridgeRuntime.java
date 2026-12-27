@@ -29,8 +29,14 @@ final class BridgeRuntime {
     private int girders;
     private BridgeSupports.Cell problem;
     private BridgeApproachAnalysis.Result approachAnalysis;
+    private Map<BridgeSupports.Cell, BridgeApproachExcavation.Verdict> cachedExcavByCell = Map.of();
+    private BridgeApproachAnalysis.Result cachedExcavSource;
     private BridgeApproach.Footprint approachGeometry;
     private Design approachGeometryKey;
+    private Alignment cachedOverlayAlignment;
+    private Section cachedOverlaySection;
+    private BridgePath cachedOverlayPath;
+    private List<Double> cachedOverlayOffsets;
     BridgeSupports.Cell problem() { return problem; }
     BridgeSupports.Snapshot terrain() {
         return preview == null || preview.current() == null ? null : preview.current().terrain();
@@ -44,7 +50,8 @@ final class BridgeRuntime {
         }
         if (approachGeometryKey != null && approachGeometryKey.section().equals(d.section())
             && Objects.equals(approachGeometryKey.alignment(), d.alignment())
-            && approachGeometryKey.elevation() == d.elevation()) {
+            && approachGeometryKey.elevation() == d.elevation()
+            && Objects.equals(approachGeometryKey.profile(), d.profile())) {
             return approachGeometry;
         }
         approachGeometry = BridgeApproach.prepare(d);
@@ -159,11 +166,17 @@ final class BridgeRuntime {
 
     void clearApproachAnalysis() {
         approachAnalysis = null;
+        cachedExcavByCell = Map.of();
+        cachedExcavSource = null;
     }
 
     void clearApproachGeometry() {
         approachGeometry = null;
         approachGeometryKey = null;
+        cachedOverlayAlignment = null;
+        cachedOverlaySection = null;
+        cachedOverlayPath = null;
+        cachedOverlayOffsets = null;
     }
 
     /** Valid identity or null — never projection-only success. */
@@ -314,16 +327,33 @@ final class BridgeRuntime {
                 draw.addLine((float) a.x, (float) a.y, (float) b.x, (float) b.y, color, 2f);
             }
         };
+        BridgePath curvedPath = null;
         if (d.alignment().shape() != null) {
             try {
-                var path = BridgePath.construction(d.alignment(), d.section().width());
-                double half = d.section().width() / 2;
-                var offsets = new java.util.LinkedHashSet<Double>(java.util.List.of(0.0, half, -half));
-                for (var band : BridgePlanner.bands(d.section(), false)) {
-                    if (band.role() != Role.MAIN_GIRDER || band.depth() != d.section().thickness()) continue;
-                    offsets.add(half - band.start());
-                    offsets.add(half - band.start() - band.width());
+                BridgePath path;
+                List<Double> offsets;
+                if (Objects.equals(cachedOverlayAlignment, d.alignment())
+                    && Objects.equals(cachedOverlaySection, d.section())
+                    && cachedOverlayPath != null && cachedOverlayOffsets != null) {
+                    path = cachedOverlayPath;
+                    offsets = cachedOverlayOffsets;
+                } else {
+                    path = BridgePath.construction(d.alignment(), d.section().width());
+                    double half = d.section().width() / 2;
+                    var offsetSet = new java.util.LinkedHashSet<Double>(java.util.List.of(0.0, half, -half));
+                    for (var band : BridgePlanner.bands(d.section(), false)) {
+                        if (band.role() != Role.MAIN_GIRDER || band.depth() != d.section().thickness()) continue;
+                        offsetSet.add(half - band.start());
+                        offsetSet.add(half - band.start() - band.width());
+                    }
+                    offsets = List.copyOf(offsetSet);
+                    cachedOverlayAlignment = d.alignment();
+                    cachedOverlaySection = d.section();
+                    cachedOverlayPath = path;
+                    cachedOverlayOffsets = offsets;
                 }
+                curvedPath = path;
+                double half = d.section().width() / 2;
                 for (double u : offsets) {
                     Vec2d previous = null;
                     for (var frame : path.frames()) {
@@ -403,16 +433,22 @@ final class BridgeRuntime {
                 // Incomplete approach params while editing.
             }
             if (approachAnalysisCurrent(d) && approachAnalysis != null && approachAnalysis.ok()) {
-                var excavByCell = new HashMap<BridgeSupports.Cell, BridgeApproachExcavation.Verdict>();
-                if (approachAnalysis.excavation() != null)
-                    for (var col : approachAnalysis.excavation().columns())
-                        excavByCell.put(col.cell(), col.verdict());
+                if (cachedExcavSource != approachAnalysis) {
+                    var excavMap = new HashMap<BridgeSupports.Cell, BridgeApproachExcavation.Verdict>();
+                    if (approachAnalysis.excavation() != null)
+                        for (var col : approachAnalysis.excavation().columns())
+                            excavMap.put(col.cell(), col.verdict());
+                    cachedExcavByCell = excavMap;
+                    cachedExcavSource = approachAnalysis;
+                }
+                float viewW = imgui.ImGui.getIO().getDisplaySizeX();
+                float viewH = imgui.ImGui.getIO().getDisplaySizeY();
                 for (var diff : approachAnalysis.diffs()) {
-                    // ImGui ABGR: fill / cut safety / conflict legend colors
+                    // ImGui ABGR: fill blue / cut safety / conflict legend colors
                     int color;
                     if (diff.kind() == BridgeApproachAnalysis.CellClass.CUT
-                        && excavByCell.containsKey(diff.cell())) {
-                        color = switch (excavByCell.get(diff.cell())) {
+                        && cachedExcavByCell.containsKey(diff.cell())) {
+                        color = switch (cachedExcavByCell.get(diff.cell())) {
                             case SAFE -> 0xff3e5a6b;
                             case OVER_DEPTH -> 0xff2a2a9a;
                             case UNSAFE -> 0xff2a4cff;
@@ -420,7 +456,7 @@ final class BridgeRuntime {
                         };
                     } else {
                         color = switch (diff.kind()) {
-                            case FILL -> 0xff3a8cff;
+                            case FILL -> 0xffff8c3a; // ABGR for #3A8CFF fill blue
                             case CUT -> 0xff3e5a6b;
                             case ABUT_CONFLICT -> 0xff2a2add;
                             case UNSAFE -> 0xff2222aa;
@@ -431,6 +467,7 @@ final class BridgeRuntime {
                     if (color == 0) continue;
                     var p = camera.worldToScreen(projection.toCanvas(
                         new Vec2d(diff.cell().x() + 0.5, diff.cell().z() + 0.5)));
+                    if (p.x < -16 || p.x > viewW + 16 || p.y < -16 || p.y > viewH + 16) continue;
                     draw.addRectFilled((float) p.x - 3, (float) p.y - 3, (float) p.x + 3, (float) p.y + 3, color);
                 }
             }
@@ -438,10 +475,19 @@ final class BridgeRuntime {
         Alignment line = d.alignment();
         Vec2d a = camera.worldToScreen(projection.toCanvas(new Vec2d(line.x1(), line.z1())));
         Vec2d b = camera.worldToScreen(projection.toCanvas(new Vec2d(line.x2(), line.z2())));
-        draw.addLine((float) a.x, (float) a.y, (float) b.x, (float) b.y, 0xffedd77b, 2f);
+        if (curvedPath == null) {
+            draw.addLine((float) a.x, (float) a.y, (float) b.x, (float) b.y, 0xffedd77b, 2f);
+        }
         draw.addCircleFilled((float) a.x, (float) a.y, 4f, 0xff88f3ff);
         draw.addCircleFilled((float) b.x, (float) b.y, 4f, 0xffb9d594);
-        draw.addText((float) ((a.x + b.x) / 2 + 6), (float) ((a.y + b.y) / 2 + 6),
+        Vec2d midScreen;
+        if (curvedPath != null) {
+            var midPt = curvedPath.at(curvedPath.length() * 0.5).point();
+            midScreen = camera.worldToScreen(projection.toCanvas(new Vec2d(midPt.x(), midPt.z())));
+        } else {
+            midScreen = new Vec2d((a.x + b.x) / 2, (a.y + b.y) / 2);
+        }
+        draw.addText((float) (midScreen.x + 6), (float) (midScreen.y + 6),
             0xffffffff, String.format(Locale.ROOT, "W %.2f", d.section().width()));
     }
 

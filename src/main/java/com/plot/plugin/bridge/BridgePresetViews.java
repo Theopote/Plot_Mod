@@ -36,6 +36,7 @@ final class BridgePresetViews {
         var rows = VIEWS.get(id);
         if (rows != null) {
             var draw = ImGui.getWindowDrawList();
+            draw.pushClipRect(x + 2, y + 2, x + width - 2, y + height - 2, true);
             float scale = Math.min((width - 8) / rows[0].length(), (height - 8) / rows.length);
             float ox = x + (width - rows[0].length() * scale) / 2;
             float oy = y + (height - rows.length * scale) / 2;
@@ -49,10 +50,11 @@ final class BridgePresetViews {
                         ox + j * scale, oy + (r + 1) * scale, type == '2' ? 0xff7cd9ff : 0xffe6ceac);
                 }
             }
+            draw.popClipRect();
         }
         clicked |= ImGui.button(title + "##style_" + id, width, 0);
         ImGui.endGroup();
-        if (ImGui.isItemHovered()) ImGui.setTooltip(title + "\n" + id);
+        if (ImGui.isItemHovered()) ImGui.setTooltip(title);
         return clicked;
     }
 }

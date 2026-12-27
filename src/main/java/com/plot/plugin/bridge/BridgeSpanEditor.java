@@ -3,8 +3,10 @@ package com.plot.plugin.bridge;
 import com.plot.plugin.bridge.BridgeProject.Design;
 import com.plot.plugin.bridge.BridgeSpans.Mark;
 import com.plot.plugin.bridge.BridgeSpans.Zone;
+import com.plot.plugin.ui.PluginUiColors;
 import com.plot.utils.PlotI18n;
 import imgui.ImGui;
+import imgui.flag.ImGuiWindowFlags;
 import imgui.type.ImBoolean;
 import imgui.type.ImInt;
 import java.util.*;
@@ -12,7 +14,8 @@ import java.util.function.Supplier;
 
 /** Local draft; dragging never probes the world or commits a revision. */
 final class BridgeSpanEditor {
-    private static final String POPUP = "##bridge_spans";
+    private static final String POPUP_ID = "bridge_spans";
+    private String popupTitle() { return tr("span_edit") + "###" + POPUP_ID; }
     private static final float WIDTH = 440;
     private final ImInt main = new ImInt(50), count = new ImInt(3);
     private final ImInt x0 = new ImInt(), x1 = new ImInt(), z0 = new ImInt(), z1 = new ImInt();
@@ -74,12 +77,14 @@ final class BridgeSpanEditor {
                 if (Math.abs(marks.get(i).fraction() - at) < Math.abs(marks.get(selected).fraction() - at)) selected = i;
         }
         var current = marks.get(selected);
-        if (ImGui.isItemActive() && ImGui.isMouseDragging(0) && !current.locked()
+        if (ImGui.isItemActive() && ImGui.isMouseDragging(0)
+                && selected > 0 && selected < marks.size() - 1 && !current.locked()
                 && at > marks.get(selected - 1).fraction() && at < marks.get(selected + 1).fraction()) {
             change(new Mark(current.id(), at, false));
             marks = draft.marks();
         }
         var draw = ImGui.getWindowDrawList();
+        draw.pushClipRect(x, y, x + WIDTH, y + 66, true);
         draw.addRectFilled(x, y, x + WIDTH, y + 66, 0xff302821);
         draw.addLine(x, y + 26, x + WIDTH, y + 26, 0xffedd77b, 3);
         for (int i = 0; i < marks.size(); i++) {
@@ -89,6 +94,7 @@ final class BridgeSpanEditor {
             draw.addLine(u, y + 26, u, y + 52, color, 4);
             if (marks.size() <= 16 || selected == i) draw.addText(u, y + 4, color, "P" + i);
         }
+        draw.popClipRect();
         var m = marks.get(selected);
         ImGui.textUnformatted(String.format(Locale.ROOT, "P%d    s = %.2f / %.2f", selected,
             length * m.fraction() / BridgeSpans.SCALE, length));
@@ -129,14 +135,15 @@ final class BridgeSpanEditor {
     }
 
     Edit render(Supplier<Design> current) {
+        String modalTitle = popupTitle();
         if (ImGui.button(tr("span_edit"))) {
             try {
                 open(current.get());
-                ImGui.openPopup(POPUP);
+                ImGui.openPopup(modalTitle);
             } catch (IllegalArgumentException e) { error = BridgeRuntime.diagnostic(e); }
         }
-        if (!ImGui.beginPopup(POPUP)) {
-            if (base == null && error != null) ImGui.textWrapped(tr(error));
+        if (!ImGui.beginPopupModal(modalTitle, ImGuiWindowFlags.AlwaysAutoResize)) {
+            if (base == null && error != null) ImGui.textColored(PluginUiColors.WARNING, tr(error));
             return null;
         }
         try {
@@ -171,7 +178,7 @@ final class BridgeSpanEditor {
                 custom = true;
                 error = null;
             }
-            if (error != null) ImGui.textWrapped(tr(error));
+            if (error != null) ImGui.textColored(PluginUiColors.ERROR, tr(error));
             if (ImGui.button(tr("apply"))) {
                 var next = custom ? draft : draft.zones().isEmpty() ? null : new BridgeSpans(List.of(), draft.zones());
                 BridgePlanner.prepare(base.edit(base.name(), base.alignment(), base.elevation(),

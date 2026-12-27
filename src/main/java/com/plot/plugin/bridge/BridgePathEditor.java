@@ -3,8 +3,10 @@ package com.plot.plugin.bridge;
 import com.plot.plugin.bridge.BridgePath.Point;
 import com.plot.plugin.bridge.BridgeProject.Alignment;
 import com.plot.plugin.bridge.BridgeProject.Space;
+import com.plot.plugin.ui.PluginUiColors;
 import com.plot.utils.PlotI18n;
 import imgui.ImGui;
+import imgui.flag.ImGuiWindowFlags;
 import imgui.type.ImString;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -13,7 +15,8 @@ import java.util.function.Supplier;
 
 /** Screen-space drag edits only the private coordinate buffers; no world reads while dragging. */
 final class BridgePathEditor {
-    private static final String POPUP = "##bridge_path_editor";
+    private static final String POPUP_ID = "bridge_path_editor";
+    private String popupTitle() { return tr("edit_path") + "###" + POPUP_ID; }
     private final ArrayList<Point> points = new ArrayList<>();
     private final ImString x = new ImString(64), z = new ImString(64), radius = new ImString(64);
     private int selected;
@@ -25,7 +28,10 @@ final class BridgePathEditor {
     private static String tr(String key) { return PlotI18n.tr("plugin.bridge." + key); }
     record Edit(Alignment alignment, boolean reversed) {}
 
-    void reset() { points.clear(); }
+    void reset() {
+        points.clear();
+        error = null;
+    }
 
     void begin(Alignment a) {
         reset();
@@ -55,7 +61,7 @@ final class BridgePathEditor {
     }
 
     private void readFields() {
-        points.set(selected, new Point(Double.parseDouble(x.get()), Double.parseDouble(z.get())));
+        points.set(selected, new Point(Double.parseDouble(x.get().strip()), Double.parseDouble(z.get().strip())));
     }
 
     private float px(Point p) { return (float) ((p.x() - minX) * scale); }
@@ -74,11 +80,15 @@ final class BridgePathEditor {
             }
             select(nearest);
         }
-        if (ImGui.isItemActive() && ImGui.isMouseDragging(0) && mx >= 0 && mx <= W && mz >= 0 && mz <= H) {
-            points.set(selected, new Point(minX + mx / scale, minZ + mz / scale));
+        if (ImGui.isItemActive() && ImGui.isMouseDragging(0)) {
+            float clampedX = Math.clamp(mx, 0f, W);
+            float clampedZ = Math.clamp(mz, 0f, H);
+            points.set(selected, new Point(minX + clampedX / scale, minZ + clampedZ / scale));
             select(selected);
+            error = null;
         }
         var draw = ImGui.getWindowDrawList();
+        draw.pushClipRect(x0, z0, x0 + W, z0 + H, true);
         draw.addRectFilled(x0, z0, x0 + W, z0 + H, 0xff302821);
         for (int i = 0; i < points.size(); i++) {
             var p = points.get(i);
@@ -88,28 +98,37 @@ final class BridgePathEditor {
             }
             draw.addCircleFilled(x0 + px(p), z0 + pz(p), 5f, i == selected ? 0xff74b9ff : 0xffdae3ea);
         }
+        draw.popClipRect();
     }
 
     Edit render(Supplier<Alignment> current, Supplier<Alignment> pick) {
+        String modalTitle = popupTitle();
         if (ImGui.button(tr("edit_path"))) {
             try {
                 var a = current.get();
                 if (a == null) throw new IllegalArgumentException("PATH_REQUIRED");
                 begin(a);
-                ImGui.openPopup(POPUP);
+                ImGui.openPopup(modalTitle);
             } catch (IllegalArgumentException bad) {
                 error = "PATH_REQUIRED";
             }
         }
-        if (!ImGui.beginPopup(POPUP)) {
-            if ("PATH_REQUIRED".equals(error)) ImGui.textUnformatted(tr(error));
+        if (!ImGui.beginPopupModal(modalTitle, ImGuiWindowFlags.AlwaysAutoResize)) {
+            if ("PATH_REQUIRED".equals(error)) ImGui.textColored(PluginUiColors.WARNING, tr(error));
             return null;
         }
         try {
             if (points.isEmpty()) { ImGui.closeCurrentPopup(); return null; }
             plot();
             ImGui.textUnformatted(tr("path_node") + " " + (selected + 1) + "/" + points.size());
-            if (ImGui.inputText("X", x) | ImGui.inputText("Z", z)) readFields();
+            if (ImGui.inputText("X", x) | ImGui.inputText("Z", z)) {
+                try {
+                    readFields();
+                    if ("number_error".equals(error)) error = null;
+                } catch (NumberFormatException incomplete) {
+                    error = "number_error";
+                }
+            }
             if (ImGui.button(tr("path_insert")) && points.size() < BridgePath.MAX_INTERIOR + 2) {
                 int i = Math.min(selected + 1, points.size() - 1);
                 Point a = points.get(i - 1), b = points.get(i);
@@ -136,12 +155,12 @@ final class BridgePathEditor {
             ImGui.sameLine();
             if (ImGui.button(tr("path_fit"))) fit();
             if (points.size() > 2) ImGui.inputText(tr("path_radius"), radius);
-            if (error != null) ImGui.textWrapped(tr(error));
+            if (error != null) ImGui.textColored(PluginUiColors.ERROR, tr(error));
             if (ImGui.button(tr("apply"))) {
                 readFields();
                 Point a = points.getFirst(), b = points.getLast();
                 var shape = points.size() == 2 ? null : new BridgePath.Shape(
-                    List.copyOf(points.subList(1, points.size() - 1)), Double.parseDouble(radius.get()));
+                    List.copyOf(points.subList(1, points.size() - 1)), Double.parseDouble(radius.get().strip()));
                 var alignment = new Alignment(Space.WORLD_XZ, a.x(), a.z(), b.x(), b.z(), shape);
                 ImGui.closeCurrentPopup();
                 return new Edit(alignment, reversed);

@@ -1,8 +1,10 @@
 package com.plot.plugin.bridge;
 
 import com.plot.plugin.bridge.BridgeCrossSection.*;
+import com.plot.plugin.ui.PluginUiColors;
 import com.plot.utils.PlotI18n;
 import imgui.ImGui;
+import imgui.flag.ImGuiWindowFlags;
 import imgui.type.ImInt;
 import imgui.type.ImBoolean;
 import imgui.type.ImString;
@@ -12,7 +14,9 @@ import java.util.List;
 
 /** The popup edits a private copy. Only its Apply button updates the panel draft. */
 final class BridgeCrossSectionEditor {
-    private static final String POPUP = "##bridge_cross_section";
+    private static final String POPUP_ID = "bridge_cross_section";
+    private long editToken;
+    private String popupTitle() { return tr("cross_editor") + "###" + POPUP_ID; }
     private final List<Row> rows = new ArrayList<>();
     private Use use;
     private final ImBoolean illuminated = new ImBoolean();
@@ -40,6 +44,7 @@ final class BridgeCrossSectionEditor {
     private static String tr(String key) { return PlotI18n.tr("plugin.bridge." + key); }
 
     void load(BridgeCrossSection cross) {
+        editToken++;
         value = cross;
         rows.clear();
         error = null;
@@ -64,24 +69,26 @@ final class BridgeCrossSectionEditor {
             for (Band b : value.bands()) rows.add(new Row(b.kind(), b.width(), b.material()));
         } else {
             double width;
-            try { width = Double.parseDouble(deckWidth.get()); }
-            catch (NumberFormatException bad) { width = 0; }
-            int initial = width >= 1 && width <= BridgeProject.MAX_WIDTH && width == Math.rint(width)
-                ? (int) width : 0;
+            try { width = Double.parseDouble(deckWidth.get().strip()); }
+            catch (NumberFormatException bad) { width = 5; }
+            int initial = Double.isFinite(width) && width >= 1 && width <= BridgeProject.MAX_WIDTH
+                ? Math.clamp((int) Math.round(width), 1, BridgeProject.MAX_WIDTH) : 5;
             rows.add(new Row(Kind.TRAVEL, initial, surface));
         }
     }
 
     boolean render(ImString deckWidth, String surface) {
+        String modalTitle = popupTitle();
         if (ImGui.button(tr("cross_editor"))) {
+            editToken++;
             begin(deckWidth, surface);
-            ImGui.openPopup(POPUP);
+            ImGui.openPopup(modalTitle);
         }
         if (value != null) {
             ImGui.sameLine();
             ImGui.textUnformatted(tr("cross_" + value.use()) + " / " + value.bands().size());
         }
-        if (!ImGui.beginPopup(POPUP)) return false;
+        if (!ImGui.beginPopupModal(modalTitle, ImGuiWindowFlags.AlwaysAutoResize)) return false;
         try {
             if (rows.isEmpty()) { ImGui.closeCurrentPopup(); return false; }
             ImGui.textUnformatted(tr("cross_editor"));
@@ -103,32 +110,46 @@ final class BridgeCrossSectionEditor {
                     if (ImGui.selectable(tr("cross_" + kind), row.kind == kind)) row.kind = kind;
                 ImGui.endCombo();
             }
-            ImGui.inputInt(tr("cross_width"), row.width, 1, 5);
-            ImGui.inputText(tr("DECK_SURFACE"), row.material);
+            if (ImGui.inputInt(tr("cross_width"), row.width, 1, 5)) {
+                row.width.set(Math.clamp(row.width.get(), 1, BridgeProject.MAX_WIDTH));
+            }
+            long tok = editToken;
+            BridgeMaterialRow.render("band_mat_" + selected, tr("DECK_SURFACE"), row.material,
+                () -> tok != editToken, null);
             ImGui.popID();
-            if (ImGui.button(tr("cross_add")) && rows.size() < 32)
+            ImGui.beginDisabled(rows.size() >= 32);
+            if (ImGui.button(tr("cross_add")))
                 rows.add(++selected, new Row(Kind.WALK, 1, surface));
+            ImGui.endDisabled();
             ImGui.sameLine();
-            if (ImGui.button(tr("cross_remove")) && rows.size() > 1) {
+            ImGui.beginDisabled(rows.size() <= 1);
+            if (ImGui.button(tr("cross_remove"))) {
                 rows.remove(selected);
                 selected = Math.min(selected, rows.size() - 1);
             }
+            ImGui.endDisabled();
             ImGui.sameLine();
-            if (ImGui.button("<##before") && selected > 0) {
+            ImGui.beginDisabled(selected <= 0);
+            if (ImGui.button("<##before")) {
                 Collections.swap(rows, selected, selected - 1);
                 selected--;
             }
+            ImGui.endDisabled();
             ImGui.sameLine();
-            if (ImGui.button(">##after") && selected + 1 < rows.size()) {
+            ImGui.beginDisabled(selected + 1 >= rows.size());
+            if (ImGui.button(">##after")) {
                 Collections.swap(rows, selected, selected + 1);
                 selected++;
             }
-            if (ImGui.button(tr("cross_mirror")) && rows.size() <= 16) {
+            ImGui.endDisabled();
+            ImGui.beginDisabled(rows.size() > 16);
+            if (ImGui.button(tr("cross_mirror"))) {
                 for (int i = rows.size() - 1; i >= 0; i--) {
                     Row src = rows.get(i);
                     rows.add(new Row(src.kind, src.width.get(), src.material.get()));
                 }
             }
+            ImGui.endDisabled();
             ImGui.sameLine();
             if (ImGui.button(tr("cross_reset"))) {
                 value = null;
@@ -136,9 +157,17 @@ final class BridgeCrossSectionEditor {
                 return true;
             }
             ImGui.checkbox(tr("cross_left"), left);
-            if (left.get()) ImGui.inputText(tr("RAILING") + "##left", leftState);
+            if (left.get()) {
+                long tokL = editToken;
+                BridgeMaterialRow.render("rail_left", tr("RAILING") + " (" + tr("light_LEFT") + ")", leftState,
+                    () -> tokL != editToken, null);
+            }
             ImGui.checkbox(tr("cross_right"), right);
-            if (right.get()) ImGui.inputText(tr("RAILING") + "##right", rightState);
+            if (right.get()) {
+                long tokR = editToken;
+                BridgeMaterialRow.render("rail_right", tr("RAILING") + " (" + tr("light_RIGHT") + ")", rightState,
+                    () -> tokR != editToken, null);
+            }
             ImGui.checkbox(tr("LIGHT"), illuminated);
             if (illuminated.get()) {
                 ImGui.sliderInt(tr("light_spacing"), spacing.getData(), 3, 64);
@@ -149,7 +178,7 @@ final class BridgeCrossSectionEditor {
                 }
             }
             if (left.get() || right.get()) ImGui.textWrapped(tr("cross_edge_hint"));
-            if (error != null) ImGui.textWrapped(tr("invalid_" + error));
+            if (error != null) ImGui.textColored(PluginUiColors.ERROR, tr("invalid_" + error));
             if (ImGui.button(tr("apply"))) {
                 try {
                     value = new BridgeCrossSection(use, rows.stream().map(Row::band).toList(),
@@ -183,6 +212,7 @@ final class BridgeCrossSectionEditor {
         ImGui.invisibleButton("##cross_strip", width, 32);
         boolean click = ImGui.isItemClicked(0);
         var draw = ImGui.getWindowDrawList();
+        draw.pushClipRect(x, y, x + width, y + 32, true);
         long sum = 0;
         for (int i = 0; i < rows.size() && total > 0; i++) {
             var row = rows.get(i);
@@ -199,5 +229,6 @@ final class BridgeCrossSectionEditor {
             draw.addRectFilled(left, y, right, y + 26, color);
             if (selected == i) draw.addRectFilled(left, y + 28, right, y + 32, 0xffeeeeee);
         }
+        draw.popClipRect();
     }
 }
