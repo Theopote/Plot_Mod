@@ -11,6 +11,8 @@ import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.file.*;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 import java.util.function.Supplier;
 
 import static java.nio.file.StandardOpenOption.*;
@@ -100,6 +102,10 @@ final class BridgeOwnership {
     }
 
     Journal read() throws IOException {
+        return read(file, lockFile, scope);
+    }
+
+    private static Journal read(Path file, Path lockFile, Scope scope) throws IOException {
         if (Files.notExists(file, LinkOption.NOFOLLOW_LINKS)) {
             if (!Files.notExists(lockFile, LinkOption.NOFOLLOW_LINKS))
                 throw new IOException("Missing ownership journal");
@@ -115,6 +121,51 @@ final class BridgeOwnership {
             return journal;
         } catch (RuntimeException invalid) {
             throw new IOException("Invalid ownership journal", invalid);
+        }
+    }
+
+    /** Display invalidation only. Submission still verifies under the publication lock. */
+    static final class Watch {
+        enum Status { CURRENT, CHANGED, INVALID }
+        private final Path file, lockFile;
+        private final Journal expected;
+        private final Executor executor;
+        private CompletableFuture<Status> pending;
+        private Long next;
+        private Status status = Status.CURRENT;
+
+        Watch(BridgeOwnership store, BoundReview review, Executor executor) {
+            file = store.file;
+            lockFile = store.lockFile;
+            expected = review.journal();
+            this.executor = executor;
+            if (!store.scope.equals(expected.scope())) status = Status.INVALID;
+        }
+
+        Status poll(long now) {
+            if (pending != null && pending.isDone()) {
+                status = pending.getNow(Status.INVALID);
+                pending = null;
+            }
+            if (status == Status.CURRENT && pending == null && (next == null || now - next >= 0)) {
+                next = now + 1_000_000_000L;
+                try {
+                    pending = check(file, lockFile, expected, executor);
+                } catch (java.util.concurrent.RejectedExecutionException unavailable) {
+                    status = Status.INVALID;
+                }
+            }
+            return status;
+        }
+
+        private static CompletableFuture<Status> check(Path file, Path lockFile, Journal expected, Executor executor) {
+            return CompletableFuture.supplyAsync(() -> {
+                try {
+                    return expected.equals(read(file, lockFile, expected.scope())) ? Status.CURRENT : Status.CHANGED;
+                } catch (IOException | RuntimeException invalid) {
+                    return Status.INVALID;
+                }
+            }, executor);
         }
     }
 

@@ -30,6 +30,8 @@ RoadSectionSnapshot.surfaces 只导出所选边的预期路面坐标，最多 32
 
 BridgeRoadImport.Partition 对区段内预期路面与全桥桥面坐标的并集逐格分类。SHARED 与 ROAD_ONLY 分别表示同高共用和道路独有。END_SHARED 与 END_EXTRA 区分端外有无同源路面。区段内未匹配桥面按同列是否有其他高度的道路期望分为 HEIGHT_MISMATCH 与 DECK_EXTRA。otherOverlaps 单列非桥面或非同源路面的实际重叠写入，包括清空。分类与计数在比较时一次性生成。该结果没有写入或排除权限。
 
+BridgeOwnership.Watch 只负责显示失效。比较面板每秒最多启动一次日志读取，已有读取未完成时不再提交。后台只读取路径和不可变归属记录，面板在后续帧消费结果。重新比较后不再消费旧任务的结果。轮询不提供写入许可。
+
 BridgeOwnership.Reservation 只绑定已有归属。BridgeRoadBatch.History 先锁定归属日志并核验完整记录，再申请恢复记录，最后提交调度器。调度结束并处理恢复日志后关闭归属锁通道。重新捕获相同几何的道路也会使旧任务失效。该路径没有向客户端授予施工权限。
 
 BridgeOwnership.History 通过 CommandService 预留提交窗口，按项目、快照、历史代次和完整日志校验回放。撤销与重做追加逆向或正向事件，重新关联在一次发布中替换归属。生产界面仍只读取检查结果。BridgeOwnership 保存设计归属事件，生产比较入口 BridgeRuntime.compareRoad 只读取并显示状态。BridgeSession.ownership 按当前项目身份建立访问端。作用域包含项目 ID、已保存项目路径、世界和维度。每条事件保存桥梁版本、道路边身份、网络版本、投影、来源几何摘要和半开区间。释放必须与活动声明完全一致，保留历史，不删除世界结构。单个日志最多 1024 条事件、4 MiB。

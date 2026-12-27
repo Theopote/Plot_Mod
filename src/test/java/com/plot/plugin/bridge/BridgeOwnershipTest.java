@@ -26,6 +26,42 @@ final class BridgeOwnershipTest {
         return new BridgeSession(dir, "project", dir.resolve("a.plot").toString());
     }
 
+    @Test void displayWatchCoalescesReadsAndDetectsAnotherSessionChangingOwnership() throws Exception {
+        var session = open();
+        var road = source("world", 1);
+        var design = BridgeRoadImport.create("A", road);
+        session.commit(session.project().add(design));
+        var store = session.ownership(road);
+        var tasks = new java.util.ArrayDeque<Runnable>();
+        var watch = new BridgeOwnership.Watch(store, store.bindReview(design), tasks::add);
+        var current = BridgeOwnership.Watch.Status.CURRENT;
+        assertEquals(current, watch.poll(-10));
+        assertEquals(current, watch.poll(0));
+        assertEquals(1, tasks.size());
+        tasks.remove().run();
+        assertEquals(current, watch.poll(100));
+        assertTrue(tasks.isEmpty());
+        var other = open().ownership(road);
+        other.commit(other.read(), design, TAKE, () -> road, () -> {});
+        assertEquals(current, watch.poll(1_000_000_000L));
+        assertEquals(current, watch.poll(3_000_000_000L));
+        assertEquals(1, tasks.size());
+        tasks.remove().run();
+        assertEquals(BridgeOwnership.Watch.Status.CHANGED, watch.poll(3_000_000_001L));
+        assertTrue(tasks.isEmpty());
+        var refreshed = new BridgeOwnership.Watch(store, store.bindReview(design), Runnable::run);
+        refreshed.poll(0);
+        assertEquals(current, refreshed.poll(1));
+        try (var files = Files.walk(dir)) {
+            var journal = files.filter(p -> p.getParent().endsWith("ownership") && p.toString().endsWith(".json"))
+                .findFirst().orElseThrow();
+            Files.writeString(journal, "{");
+            refreshed.poll(1_000_000_000L);
+            assertEquals(BridgeOwnership.Watch.Status.INVALID, refreshed.poll(1_000_000_001L));
+            assertEquals("{", Files.readString(journal));
+        }
+    }
+
     @Test void jointReservationSerializesReleaseAndRejectsReplacedInputs() throws Exception {
         var session = open();
         var road = source("world", 1);
