@@ -52,6 +52,12 @@ import java.nio.file.Path;
 public class EarthworkPlugin extends Plugin implements IBuildingPadElevationService {
     private static final Logger LOGGER = LoggerFactory.getLogger("Plot/EarthworkPlugin");
     private static final String DEFAULT_PROJECT_FILE = "default.json";
+    private static final java.util.concurrent.ExecutorService ASYNC_PERSIST =
+        java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+            Thread t = new Thread(r, "Plot-EarthworkPersist");
+            t.setDaemon(true);
+            return t;
+        });
 
     private EarthworkConfig config;
     private final EarthworkProjectHistory projectHistory = new EarthworkProjectHistory();
@@ -156,7 +162,7 @@ public class EarthworkPlugin extends Plugin implements IBuildingPadElevationServ
     @Override
     public void onDeactivate() {
         if (isEnabled()) {
-            persistProject();
+            ASYNC_PERSIST.execute(this::persistProject);
         }
         hideCanvasPreviews();
         super.onDeactivate();

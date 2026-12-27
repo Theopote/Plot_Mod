@@ -83,10 +83,17 @@ public class PatternPlugin extends Plugin {
         loadProjectForCurrentProject();
     }
 
+    private static final java.util.concurrent.ExecutorService ASYNC_PERSIST =
+        java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+            Thread t = new Thread(r, "Plot-PatternPersist");
+            t.setDaemon(true);
+            return t;
+        });
+
     @Override
     public void onDeactivate() {
         // 无论插件是否启用都应该执行持久化操作，确保数据不丢失
-        persistProject();
+        ASYNC_PERSIST.execute(this::persistProject);
         hideCanvasPreviews();
         super.onDeactivate();
     }

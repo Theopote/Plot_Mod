@@ -180,11 +180,19 @@ public final class PolygonRegionUtils {
             }
         }
         RectBounds bounds = computeBounds(outerRing, holes);
-        int count = 0;
         int minX = (int) Math.floor(bounds.minX());
         int maxX = (int) Math.ceil(bounds.maxX());
         int minZ = (int) Math.floor(bounds.minZ());
         int maxZ = (int) Math.ceil(bounds.maxZ());
+        long spanX = (long) maxX - minX + 1L;
+        long spanZ = (long) maxZ - minZ + 1L;
+        if (spanX <= 0 || spanZ <= 0) {
+            return 0;
+        }
+        if (spanX * spanZ > 8_000L) {
+            return Math.max(0, (int) Math.round(Math.abs(computeSignedArea(outerRing, holes))));
+        }
+        int count = 0;
         for (int x = minX; x <= maxX; x++) {
             for (int z = minZ; z <= maxZ; z++) {
                 Vec2d center = new Vec2d(x + 0.5, z + 0.5);
@@ -269,8 +277,8 @@ public final class PolygonRegionUtils {
                 return 0;
             }
             long cells = spanX * spanZ;
-            if (cells > 2_000_000L) {
-                return countFootprintCells(outerPoints, holes);
+            if (cells > 8_000L) {
+                return estimateProjectedWorldBlocksByArea(outerPoints, holes, projection);
             }
 
             int count = 0;
@@ -330,13 +338,22 @@ public final class PolygonRegionUtils {
         double sx = Math.max(1e-6, stepX);
         double sz = Math.max(1e-6, stepZ);
         RectBounds bounds = computeBounds(outerRing, holes);
+        Polygon outer = toPolygon(outerRing);
+        List<Polygon> holePolygons = new ArrayList<>();
+        if (holes != null) {
+            for (List<Vec2d> hole : holes) {
+                if (hole != null && hole.size() >= 3) {
+                    holePolygons.add(toPolygon(hole));
+                }
+            }
+        }
         List<Vec2d> centers = new ArrayList<>();
         double startX = Math.floor(bounds.minX() / sx) * sx + sx * 0.5;
         double startZ = Math.floor(bounds.minZ() / sz) * sz + sz * 0.5;
         for (double x = startX; x <= bounds.maxX() + 1e-9; x += sx) {
             for (double z = startZ; z <= bounds.maxZ() + 1e-9; z += sz) {
                 Vec2d center = new Vec2d(x, z);
-                if (containsPoint(outerRing, holes, center)) {
+                if (containsInPolygons(outer, holePolygons, center)) {
                     centers.add(center);
                 }
             }
@@ -348,6 +365,15 @@ public final class PolygonRegionUtils {
             List<Vec2d> outerRing,
             List<List<Vec2d>> holes) {
         RectBounds bounds = computeBounds(outerRing, holes);
+        Polygon outer = toPolygon(outerRing);
+        List<Polygon> holePolygons = new ArrayList<>();
+        if (holes != null) {
+            for (List<Vec2d> hole : holes) {
+                if (hole != null && hole.size() >= 3) {
+                    holePolygons.add(toPolygon(hole));
+                }
+            }
+        }
         List<Vec2d> centers = new ArrayList<>();
         int minX = (int) Math.floor(bounds.minX());
         int maxX = (int) Math.ceil(bounds.maxX());
@@ -357,12 +383,55 @@ public final class PolygonRegionUtils {
         for (int x = minX; x <= maxX; x++) {
             for (int z = minZ; z <= maxZ; z++) {
                 Vec2d center = new Vec2d(x + 0.5, z + 0.5);
-                if (containsPoint(outerRing, holes, center)) {
+                if (containsInPolygons(outer, holePolygons, center)) {
                     centers.add(center);
                 }
             }
         }
         return centers;
+    }
+
+    private static boolean containsInPolygons(Polygon outer, List<Polygon> holePolygons, Vec2d point) {
+        if (!outer.contains(point)) {
+            return false;
+        }
+        for (Polygon hole : holePolygons) {
+            if (hole.contains(point)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static int estimateProjectedWorldBlocksByArea(
+            List<Vec2d> outerPoints,
+            List<List<Vec2d>> holes,
+            WorldProjectionSnapshot projection) {
+        List<Vec2d> worldOuter = new ArrayList<>(outerPoints.size());
+        for (Vec2d point : outerPoints) {
+            if (point != null) {
+                worldOuter.add(projection.toWorld(point));
+            }
+        }
+        List<List<Vec2d>> worldHoles = List.of();
+        if (holes != null && !holes.isEmpty()) {
+            worldHoles = new ArrayList<>(holes.size());
+            for (List<Vec2d> hole : holes) {
+                if (hole == null || hole.size() < 3) {
+                    continue;
+                }
+                List<Vec2d> projectedHole = new ArrayList<>(hole.size());
+                for (Vec2d point : hole) {
+                    if (point != null) {
+                        projectedHole.add(projection.toWorld(point));
+                    }
+                }
+                if (projectedHole.size() >= 3) {
+                    worldHoles.add(projectedHole);
+                }
+            }
+        }
+        return Math.max(0, (int) Math.round(Math.abs(computeSignedArea(worldOuter, worldHoles))));
     }
 
     public static List<Vec2d> collectFootprintCellCenters(RegionGeometry geometry) {

@@ -138,28 +138,37 @@ public final class ZoneOverlapAnalyzer {
     }
 
     private static int estimateOverlapCells(ZoneCandidate left, ZoneCandidate right) {
-        if (!boundsOverlap(left.polygon(), right.polygon())) {
+        var lb = left.polygon().getBoundingBox();
+        var rb = right.polygon().getBoundingBox();
+        if (!lb.intersects(rb)) {
             return 0;
         }
-        int overlap = countCellsInside(left.cells(), right);
-        if (overlap > 0) {
-            return overlap;
+        double minX = Math.max(lb.getMinX(), rb.getMinX());
+        double maxX = Math.min(lb.getMaxX(), rb.getMaxX());
+        double minZ = Math.max(lb.getMinY(), rb.getMinY());
+        double maxZ = Math.min(lb.getMaxY(), rb.getMaxY());
+        int x0 = (int) Math.floor(minX);
+        int x1 = (int) Math.ceil(maxX);
+        int z0 = (int) Math.floor(minZ);
+        int z1 = (int) Math.ceil(maxZ);
+        long spanX = (long) x1 - x0 + 1L;
+        long spanZ = (long) z1 - z0 + 1L;
+        if (spanX <= 0 || spanZ <= 0) {
+            return 0;
         }
-        return countCellsInside(right.cells(), left);
-    }
-
-    private static int countCellsInside(List<Vec2d> cells, ZoneCandidate other) {
-        int count = 0;
-        for (Vec2d cell : cells) {
-            if (cell != null && other.contains(cell)) {
-                count++;
+        long total = spanX * spanZ;
+        int step = total > 16_384L ? Math.max(2, (int) Math.ceil(Math.sqrt(total / 4096.0))) : 1;
+        int hits = 0;
+        for (int x = x0; x <= x1; x += step) {
+            double cx = x + 0.5 * step;
+            for (int z = z0; z <= z1; z += step) {
+                Vec2d probe = new Vec2d(cx, z + 0.5 * step);
+                if (left.contains(probe) && right.contains(probe)) {
+                    hits++;
+                }
             }
         }
-        return count;
-    }
-
-    private static boolean boundsOverlap(Polygon left, Polygon right) {
-        return left.getBoundingBox().intersects(right.getBoundingBox());
+        return hits * step * step;
     }
 
     private static final class ZoneCandidate {

@@ -445,8 +445,10 @@ public final class EarthworkEditPanel {
         if (zoneId == null || zoneId.isBlank() || ctx.project().getRegionCount() < 2) {
             return;
         }
-        List<ZoneOverlapAnalyzer.ZoneOverlap> overlaps =
-            ZoneOverlapAnalyzer.findOverlapsInvolving(ctx.project().getActiveSite(), zoneId);
+        List<ZoneOverlapAnalyzer.ZoneOverlap> overlaps = ctx.cachedSiteOverlaps(ctx.project().getActiveSite())
+            .stream()
+            .filter(overlap -> overlap.involves(zoneId))
+            .toList();
         if (overlaps.isEmpty()) {
             return;
         }

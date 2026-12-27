@@ -71,6 +71,10 @@ public final class EarthworkUiContext {
     private final Map<String, EarthworkSectionCutSpec> sectionCutByZone = new LinkedHashMap<>();
     /** 会话级：各分区剖面结果（预览就绪后重建）。 */
     private final Map<String, EarthworkSectionProfile> sectionProfileByZone = new LinkedHashMap<>();
+    /** 场地分区重叠分析缓存（区域 Tab 与编辑 Tab 共享，避免编辑 Tab 每帧重算）。 */
+    private com.plot.plugin.earthwork.model.EarthworkSite cachedOverlapSite;
+    private int cachedOverlapSignature;
+    private List<com.plot.plugin.earthwork.grading.ZoneOverlapAnalyzer.ZoneOverlap> cachedSiteOverlaps = List.of();
 
     public EarthworkUiContext(
             PluginContext host,
@@ -119,6 +123,45 @@ public final class EarthworkUiContext {
 
     public EarthworkRegionBlockCountCache regionBlockCountCache() {
         return regionBlockCountCache;
+    }
+
+    public List<com.plot.plugin.earthwork.grading.ZoneOverlapAnalyzer.ZoneOverlap> cachedSiteOverlaps(
+            com.plot.plugin.earthwork.model.EarthworkSite site) {
+        if (site == null || site.getZoneCount() < 2) {
+            return List.of();
+        }
+        int signature = computeOverlapSignature(site);
+        if (site != cachedOverlapSite || signature != cachedOverlapSignature) {
+            cachedOverlapSite = site;
+            cachedOverlapSignature = signature;
+            cachedSiteOverlaps = Collections.unmodifiableList(
+                com.plot.plugin.earthwork.grading.ZoneOverlapAnalyzer.findOverlaps(site));
+        }
+        return cachedSiteOverlaps;
+    }
+
+    private static int computeOverlapSignature(com.plot.plugin.earthwork.model.EarthworkSite site) {
+        int signature = 1;
+        for (var zone : site.getGradingZones().values()) {
+            if (zone == null) {
+                continue;
+            }
+            signature = 31 * signature + zone.getId().hashCode();
+            signature = 31 * signature + zone.getPriority();
+            signature = 31 * signature + Boolean.hashCode(zone.isEnabled());
+            for (var point : zone.getOuterPoints()) {
+                signature = 31 * signature + Double.hashCode(point.x);
+                signature = 31 * signature + Double.hashCode(point.y);
+            }
+            for (var hole : zone.getHoles()) {
+                signature = 31 * signature + hole.size();
+                for (var point : hole) {
+                    signature = 31 * signature + Double.hashCode(point.x);
+                    signature = 31 * signature + Double.hashCode(point.y);
+                }
+            }
+        }
+        return signature;
     }
 
     EarthworkCutFillHeatmapCache cutFillHeatmapCache() {

@@ -90,10 +90,17 @@ public class BuildingPlugin extends Plugin {
         loadProjectForCurrentProject();
     }
 
+    private static final java.util.concurrent.ExecutorService ASYNC_PERSIST =
+        java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+            Thread t = new Thread(r, "Plot-BuildingPersist");
+            t.setDaemon(true);
+            return t;
+        });
+
     @Override
     public void onDeactivate() {
         if (isEnabled()) {
-            persistProject();
+            ASYNC_PERSIST.execute(this::persistProject);
         }
         hideCanvasPreviews();
         super.onDeactivate();

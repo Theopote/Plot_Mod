@@ -424,13 +424,7 @@ public final class EarthworkRegionPanel {
     }
 
     private List<ZoneOverlapAnalyzer.ZoneOverlap> resolveOverlaps(EarthworkSite site) {
-        int signature = overlapSignature(site);
-        if (site != cachedOverlapSite || signature != cachedOverlapSignature) {
-            cachedOverlapSite = site;
-            cachedOverlapSignature = signature;
-            cachedOverlaps = Collections.unmodifiableList(ZoneOverlapAnalyzer.findOverlaps(site));
-        }
-        return cachedOverlaps;
+        return ctx.cachedSiteOverlaps(site);
     }
 
     private static int overlapSignature(EarthworkSite site) {
