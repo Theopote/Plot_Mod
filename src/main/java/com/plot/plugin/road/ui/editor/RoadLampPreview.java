@@ -23,15 +23,16 @@ public final class RoadLampPreview {
     public RoadLampPreview() {
     }
     private static final float MIN_ZOOM = 0.6f;
-    private static final float MAX_ZOOM = 2.0f;
+    private static final float MAX_ZOOM = 3.5f;
     private static final float DEFAULT_YAW = 30f;
     private static final float DEFAULT_ZOOM = 1f;
     private static final float YAW_DRAG_DEGREES_PER_PIXEL = 0.45f;
-    private static final float ZOOM_WHEEL_STEP = 0.12f;
+    private static final float ZOOM_WHEEL_STEP = 0.14f;
 
     private List<RoadLampCompiler.Voxel> cachedStructure;
     private final List<Part> parts = new ArrayList<>();
     private float sortedYaw = Float.NaN;
+    private float cachedMinX, cachedMaxX, cachedMinY, cachedMaxY;
 
     /**
      * @param yawDeg 可写长度 ≥1；悬停预览时左键左右拖动会改写；双击重置
@@ -76,25 +77,36 @@ public final class RoadLampPreview {
                 .thenComparingDouble(part -> part.x0)
                 .thenComparingDouble(part -> part.z0)
                 .thenComparingDouble(part -> part.y0));
+            float bMinX = Float.POSITIVE_INFINITY, bMinY = Float.POSITIVE_INFINITY;
+            float bMaxX = Float.NEGATIVE_INFINITY, bMaxY = Float.NEGATIVE_INFINITY;
+            for (var part : parts) {
+                float u00 = part.x0 * cosine - part.z0 * sine;
+                float u01 = part.x0 * cosine - part.z1 * sine;
+                float u10 = part.x1 * cosine - part.z0 * sine;
+                float u11 = part.x1 * cosine - part.z1 * sine;
+                float v00 = depth(part.x0, part.z0, sine, cosine) * 0.34f;
+                float v01 = depth(part.x0, part.z1, sine, cosine) * 0.34f;
+                float v10 = depth(part.x1, part.z0, sine, cosine) * 0.34f;
+                float v11 = depth(part.x1, part.z1, sine, cosine) * 0.34f;
+                bMinX = Math.min(bMinX, Math.min(Math.min(u00, u01), Math.min(u10, u11)));
+                bMaxX = Math.max(bMaxX, Math.max(Math.max(u00, u01), Math.max(u10, u11)));
+                bMinY = Math.min(bMinY, Math.min(Math.min(v00, v01), Math.min(v10, v11)) - part.y1);
+                bMaxY = Math.max(bMaxY, Math.max(Math.max(v00, v01), Math.max(v10, v11)) - part.y0);
+            }
+            cachedMinX = bMinX;
+            cachedMaxX = bMaxX;
+            cachedMinY = bMinY;
+            cachedMaxY = bMaxY;
             sortedYaw = yaw;
         }
-        for (var part : parts) {
-            // 展开四角比较，避免每帧 new float[]。
-            float u00 = part.x0 * cosine - part.z0 * sine;
-            float u01 = part.x0 * cosine - part.z1 * sine;
-            float u10 = part.x1 * cosine - part.z0 * sine;
-            float u11 = part.x1 * cosine - part.z1 * sine;
-            float v00 = depth(part.x0, part.z0, sine, cosine) * 0.34f;
-            float v01 = depth(part.x0, part.z1, sine, cosine) * 0.34f;
-            float v10 = depth(part.x1, part.z0, sine, cosine) * 0.34f;
-            float v11 = depth(part.x1, part.z1, sine, cosine) * 0.34f;
-            minX = Math.min(minX, Math.min(Math.min(u00, u01), Math.min(u10, u11)));
-            maxX = Math.max(maxX, Math.max(Math.max(u00, u01), Math.max(u10, u11)));
-            minY = Math.min(minY, Math.min(Math.min(v00, v01), Math.min(v10, v11)) - part.y1);
-            maxY = Math.max(maxY, Math.max(Math.max(v00, v01), Math.max(v10, v11)) - part.y0);
-        }
+        minX = cachedMinX;
+        maxX = cachedMaxX;
+        minY = cachedMinY;
+        maxY = cachedMaxY;
         if (parts.isEmpty()) return;
-        float size = zoomFactor * Math.min((width - 16) / (maxX - minX), (height - 16) / (maxY - minY));
+        float spanX = Math.max(1e-3f, maxX - minX);
+        float spanY = Math.max(1e-3f, maxY - minY);
+        float size = zoomFactor * Math.min((width - 16) / spanX, (height - 16) / spanY);
         if (size <= 0) return;
         var view = new View(sine, cosine, size,
             left + (width - (maxX + minX) * size) / 2f, top + (height - (maxY + minY) * size) / 2f);
@@ -104,10 +116,17 @@ public final class RoadLampPreview {
     }
 
     private static void handleOrbitControls(float[] yawDeg, float[] zoom) {
+        boolean dragging = ImGui.isItemActive() && ImGui.isMouseDragging(0);
+        if (dragging) {
+            // 移出预览框仍持续旋转，不卡停。
+            yawDeg[0] = normalizeYaw(yawDeg[0] - ImGui.getIO().getMouseDeltaX() * YAW_DRAG_DEGREES_PER_PIXEL);
+        }
         if (!ImGui.isItemHovered()) {
             return;
         }
-        UIUtils.setTooltip(PlotI18n.tr("plugin.road.lamp.preview_orbit_hint"));
+        if (!dragging) {
+            UIUtils.setTooltip(PlotI18n.tr("plugin.road.lamp.preview_orbit_hint"));
+        }
         if (ImGui.isMouseDoubleClicked(0)) {
             yawDeg[0] = DEFAULT_YAW;
             zoom[0] = DEFAULT_ZOOM;
@@ -117,10 +136,6 @@ public final class RoadLampPreview {
         if (wheel != 0f) {
             zoom[0] = Math.clamp(zoom[0] + wheel * ZOOM_WHEEL_STEP, MIN_ZOOM, MAX_ZOOM);
             ImGui.getIO().setMouseWheel(0f);
-        }
-        if (ImGui.isItemActive() && ImGui.isMouseDragging(0)) {
-            // 向左拖 → 模型随视角向左转（与拖动方向一致）。
-            yawDeg[0] = normalizeYaw(yawDeg[0] - ImGui.getIO().getMouseDeltaX() * YAW_DRAG_DEGREES_PER_PIXEL);
         }
     }
 
@@ -136,23 +151,19 @@ public final class RoadLampPreview {
 
     private void rebuildParts(List<RoadLampCompiler.Voxel> structure) {
         parts.clear();
-        // LinkedHashMap：后写覆盖先写（标线盖路面），并保持稳定遍历序。
-        var blocks = structure.stream().collect(Collectors.toMap(
-            RoadLampCompiler.Voxel::position,
-            RoadLampCompiler.Voxel::block,
-            (previous, next) -> next,
-            LinkedHashMap::new));
-        var levelByPos = structure.stream().collect(Collectors.toMap(
-            RoadLampCompiler.Voxel::position,
-            RoadLampCompiler.Voxel::levelIndex,
-            (previous, next) -> next,
-            LinkedHashMap::new));
-        // 不再沿 Z 合并长条：横断面预览纵深短，合并后画家算法会在斜视角出现阶梯/撕裂/错色条。
-        // mixed 检测仍保留给调用方/测试，作为「路表是否含异材质」信号。
+        var blocks = new LinkedHashMap<BlockPos, String>(structure.size() * 2);
+        var levelByPos = new LinkedHashMap<BlockPos, Integer>(structure.size() * 2);
+        var fixtureByPos = new LinkedHashMap<BlockPos, Boolean>(structure.size() * 2);
+        for (var v : structure) {
+            blocks.put(v.position(), v.block());
+            levelByPos.put(v.position(), v.levelIndex());
+            fixtureByPos.put(v.position(), v.fixture());
+        }
         blocks.forEach((pos, block) -> {
             BlockSpec spec = BlockSpec.parse(block);
             int levelIndex = levelByPos.getOrDefault(pos, -1);
-            addParts(parts, blocks, pos, spec, levelIndex);
+            boolean fixture = fixtureByPos.getOrDefault(pos, false);
+            addParts(parts, blocks, pos, spec, levelIndex, fixture);
         });
     }
 
@@ -177,56 +188,68 @@ public final class RoadLampPreview {
     }
 
     private static void addParts(List<Part> parts, Map<BlockPos, String> blocks, BlockPos pos,
-                                 BlockSpec block, int levelIndex) {
+                                 BlockSpec block, int levelIndex, boolean fixture) {
         String id = block.blockId();
-        // 与 2D 横断预览一致：先规范化 block id 再取色，减少别名/脏 id 落到哈希杂色。
-        int color = BlockColorRegistry.colorFor(RoadMaterialUtils.resolveBlockId(id));
+        // 与 2D 横断预览一致：先规范化 block id 再取色；点亮态红石灯/铜灯使用暖色发光色。
+        int color = resolveBlockPreviewColor(id, block);
         if (id.equals("minecraft:iron_chain") || id.equals("minecraft:chain")) {
-            parts.add(Part.at(pos, color, levelIndex, 0.41f, 0f, 0.41f, 0.59f, 1f, 0.59f));
+            parts.add(Part.at(pos, color, levelIndex, fixture, 0.41f, 0f, 0.41f, 0.59f, 1f, 0.59f));
         } else if (isLanternFixture(id)) {
             boolean hanging = "true".equals(block.property("hanging"));
             float base = hanging ? 0.12f : 0f;
-            parts.add(Part.at(pos, color, levelIndex, 0.31f, base, 0.31f, 0.69f, base + 0.45f, 0.69f));
-            parts.add(Part.at(pos, color, levelIndex, 0.39f, base + 0.45f, 0.39f, 0.61f, base + 0.58f, 0.61f));
+            parts.add(Part.at(pos, color, levelIndex, true, 0.31f, base, 0.31f, 0.69f, base + 0.45f, 0.69f));
+            parts.add(Part.at(pos, color, levelIndex, true, 0.39f, base + 0.45f, 0.39f, 0.61f, base + 0.58f, 0.61f));
             if (hanging) {
-                parts.add(Part.at(pos, 0xff676767, levelIndex, 0.45f, 0.70f, 0.45f, 0.55f, 1f, 0.55f));
+                parts.add(Part.at(pos, 0xff676767, levelIndex, false, 0.45f, 0.70f, 0.45f, 0.55f, 1f, 0.55f));
             }
         } else if (id.endsWith(":end_rod")) {
-            parts.add(Part.at(pos, color, levelIndex, 0.375f, 0f, 0.375f, 0.625f, 1f, 0.625f));
+            parts.add(Part.at(pos, color, levelIndex, true, 0.375f, 0f, 0.375f, 0.625f, 1f, 0.625f));
         } else if (id.endsWith("_torch") || id.endsWith(":torch")) {
-            parts.add(Part.at(pos, 0xff6b5840, levelIndex, 0.44f, 0f, 0.44f, 0.56f, 0.62f, 0.56f));
-            parts.add(Part.at(pos, color, levelIndex, 0.38f, 0.55f, 0.38f, 0.62f, 0.88f, 0.62f));
+            parts.add(Part.at(pos, 0xff6b5840, levelIndex, false, 0.44f, 0f, 0.44f, 0.56f, 0.62f, 0.56f));
+            parts.add(Part.at(pos, color, levelIndex, true, 0.38f, 0.55f, 0.38f, 0.62f, 0.88f, 0.62f));
         } else if (id.endsWith("_candle") || id.endsWith(":candle")) {
-            parts.add(Part.at(pos, color, levelIndex, 0.42f, 0f, 0.42f, 0.58f, 0.42f, 0.58f));
-            parts.add(Part.at(pos, 0xfff0d878, levelIndex, 0.45f, 0.42f, 0.45f, 0.55f, 0.62f, 0.55f));
+            parts.add(Part.at(pos, color, levelIndex, false, 0.42f, 0f, 0.42f, 0.58f, 0.42f, 0.58f));
+            parts.add(Part.at(pos, 0xfff0d878, levelIndex, true, 0.45f, 0.42f, 0.45f, 0.55f, 0.62f, 0.55f));
         } else if (id.endsWith("_campfire") || id.endsWith(":campfire")) {
-            parts.add(Part.at(pos, 0xff6b5840, levelIndex, 0.05f, 0f, 0.05f, 0.95f, 0.22f, 0.95f));
-            parts.add(Part.at(pos, color, levelIndex, 0.28f, 0.18f, 0.28f, 0.72f, 0.72f, 0.72f));
+            parts.add(Part.at(pos, 0xff6b5840, levelIndex, false, 0.05f, 0f, 0.05f, 0.95f, 0.22f, 0.95f));
+            parts.add(Part.at(pos, color, levelIndex, true, 0.28f, 0.18f, 0.28f, 0.72f, 0.72f, 0.72f));
         } else if (id.endsWith(":light")) {
             // 半透明小块，表示隐形光源而非实心一格。
-            parts.add(Part.at(pos, 0x66a8e8ff, levelIndex, 0.28f, 0.28f, 0.28f, 0.72f, 0.72f, 0.72f));
+            parts.add(Part.at(pos, 0x66a8e8ff, levelIndex, true, 0.28f, 0.28f, 0.28f, 0.72f, 0.72f, 0.72f));
         } else if (id.endsWith("_slab") && !"double".equals(block.property("type"))) {
             boolean top = "top".equals(block.property("type"));
-            parts.add(Part.at(pos, color, levelIndex, 0f, top ? 0.5f : 0f, 0f, 1f, top ? 1f : 0.5f, 1f));
+            parts.add(Part.at(pos, color, levelIndex, fixture, 0f, top ? 0.5f : 0f, 0f, 1f, top ? 1f : 0.5f, 1f));
         } else if (id.endsWith("_fence") || id.endsWith("_wall")) {
             boolean wall = id.endsWith("_wall");
             float inset = wall ? 0.25f : 0.375f;
-            parts.add(Part.at(pos, color, levelIndex, inset, 0f, inset, 1f - inset, 1f, 1f - inset));
+            parts.add(Part.at(pos, color, levelIndex, fixture, inset, 0f, inset, 1f - inset, 1f, 1f - inset));
             if (connects(blocks, pos.west())) {
-                parts.add(Part.at(pos, color, levelIndex, 0f, 0.28f, inset, inset, 0.88f, 1f - inset));
+                parts.add(Part.at(pos, color, levelIndex, fixture, 0f, 0.28f, inset, inset, 0.88f, 1f - inset));
             }
             if (connects(blocks, pos.east())) {
-                parts.add(Part.at(pos, color, levelIndex, 1f - inset, 0.28f, inset, 1f, 0.88f, 1f - inset));
+                parts.add(Part.at(pos, color, levelIndex, fixture, 1f - inset, 0.28f, inset, 1f, 0.88f, 1f - inset));
             }
             if (connects(blocks, pos.north())) {
-                parts.add(Part.at(pos, color, levelIndex, inset, 0.28f, 0f, 1f - inset, 0.88f, inset));
+                parts.add(Part.at(pos, color, levelIndex, fixture, inset, 0.28f, 0f, 1f - inset, 0.88f, inset));
             }
             if (connects(blocks, pos.south())) {
-                parts.add(Part.at(pos, color, levelIndex, inset, 0.28f, 1f - inset, 1f - inset, 0.88f, 1f));
+                parts.add(Part.at(pos, color, levelIndex, fixture, inset, 0.28f, 1f - inset, 1f - inset, 0.88f, 1f));
             }
         } else {
-            parts.add(Part.at(pos, color, levelIndex, 0f, 0f, 0f, 1f, 1f, 1f));
+            parts.add(Part.at(pos, color, levelIndex, fixture, 0f, 0f, 0f, 1f, 1f, 1f));
         }
+    }
+
+    private static int resolveBlockPreviewColor(String id, BlockSpec block) {
+        if ("true".equals(block.property("lit"))) {
+            if ("minecraft:redstone_lamp".equals(id)) {
+                return 0xFFFFDF88;
+            }
+            if (id != null && id.endsWith("_copper_bulb")) {
+                return 0xFFFFB866;
+            }
+        }
+        return BlockColorRegistry.colorFor(RoadMaterialUtils.resolveBlockId(id));
     }
 
     private static boolean isLanternFixture(String id) {
@@ -239,7 +262,17 @@ public final class RoadLampPreview {
         String block = blocks.get(pos);
         if (block == null) return false;
         String id = BlockSpec.parse(block).blockId();
-        return !isLanternFixture(id) && !id.endsWith("chain") && !id.endsWith("_slab");
+        return !isLanternFixture(id)
+            && !id.endsWith("chain")
+            && !id.endsWith("_slab")
+            && !id.endsWith(":light")
+            && !id.endsWith("_torch")
+            && !id.endsWith(":torch")
+            && !id.endsWith("_candle")
+            && !id.endsWith(":candle")
+            && !id.endsWith(":end_rod")
+            && !id.endsWith("_campfire")
+            && !id.endsWith(":campfire");
     }
 
     /** 侧/前略提亮，避免黑混凝土等在 PANEL_BG_DARK 上几乎看不见。 */
@@ -263,15 +296,18 @@ public final class RoadLampPreview {
             brightness = 0.72f;
             alphaMul = 0.55f;
         }
-        // 半透明光源等跳过棱边，避免边框把体素“弄脏”。
-        boolean bevel = ((p.color >>> 24) & 255) >= 200;
+        // 路面体素（y0 < 0）与半透明光源跳过棱边，大幅降低道路情境 draw call。
+        boolean bevel = p.y0 >= 0f && ((p.color >>> 24) & 255) >= 200;
+        float sideShade = p.fixture ? 0.96f : FACE_SHADE_SIDE;
+        float frontShade = p.fixture ? 1.04f : FACE_SHADE_FRONT;
+        float topShade = p.fixture ? 1.12f : FACE_SHADE_TOP;
         float fx = view.sine >= 0 ? p.x1 : p.x0;
         float fz = view.cosine >= 0 ? p.z1 : p.z0;
-        face(draw, view, p.color, FACE_SHADE_SIDE * brightness, alphaMul, bevel,
+        face(draw, view, p.color, sideShade * brightness, alphaMul, bevel,
             fx, p.y0, p.z0, fx, p.y0, p.z1, fx, p.y1, p.z1, fx, p.y1, p.z0);
-        face(draw, view, p.color, FACE_SHADE_FRONT * brightness, alphaMul, bevel,
+        face(draw, view, p.color, frontShade * brightness, alphaMul, bevel,
             p.x0, p.y0, fz, p.x1, p.y0, fz, p.x1, p.y1, fz, p.x0, p.y1, fz);
-        face(draw, view, p.color, FACE_SHADE_TOP * brightness, alphaMul, bevel,
+        face(draw, view, p.color, topShade * brightness, alphaMul, bevel,
             p.x0, p.y1, p.z0, p.x1, p.y1, p.z0, p.x1, p.y1, p.z1, p.x0, p.y1, p.z1);
         if (highlightLevelIndex >= 0 && p.levelIndex == highlightLevelIndex) {
             // 选中层描边：顶面外轮廓，便于与亮度提升一起辨认。
@@ -328,11 +364,12 @@ public final class RoadLampPreview {
         return (a << 24) | (r << 16) | (g << 8) | b;
     }
 
-    private record Part(float x0, float y0, float z0, float x1, float y1, float z1, int color, int levelIndex) {
-        static Part at(BlockPos p, int color, int levelIndex,
+    private record Part(float x0, float y0, float z0, float x1, float y1, float z1,
+                        int color, int levelIndex, boolean fixture) {
+        static Part at(BlockPos p, int color, int levelIndex, boolean fixture,
                        float x0, float y0, float z0, float x1, float y1, float z1) {
             return new Part(p.getX() + x0, p.getY() + y0, p.getZ() + z0,
-                p.getX() + x1, p.getY() + y1, p.getZ() + z1, color, levelIndex);
+                p.getX() + x1, p.getY() + y1, p.getZ() + z1, color, levelIndex, fixture);
         }
     }
 

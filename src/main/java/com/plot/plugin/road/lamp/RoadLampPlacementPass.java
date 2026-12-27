@@ -66,10 +66,14 @@ public final class RoadLampPlacementPass {
             var existingLayer = result.placementLayers.get(pos);
             var purpose = result.placementClearancePurposes.get(pos);
             // 路堑/开敞/桥梁自身清障空气中，灯柱（基座列或距基座 ≥3 格的悬臂）允许落位；
-            // 隧道洞腔（TUNNEL_INTERIOR）、边坡开挖（SLOPE_EXCAVATION）与下穿立交净空仍禁止。
-            boolean allowedClearanceAir = (purpose == ClearancePurpose.ROAD_HEADROOM
-                    || (lamp.bridgeDeck() && purpose == ClearancePurpose.GRADE_SEPARATION))
-                && (foundationColumn || pos.getY() >= lamp.support().getY() + 3);
+            // 挖方边坡（SLOPE_EXCAVATION）高空悬挑（非基座且距基座 ≥3 格）也允许伸出，避免挖方段双臂/挑臂路灯整盏丢弃；
+            // 隧道洞腔（TUNNEL_INTERIOR）与下穿立交净空仍严格禁止。
+            boolean allowedClearanceAir = ((purpose == ClearancePurpose.ROAD_HEADROOM
+                        || (lamp.bridgeDeck() && purpose == ClearancePurpose.GRADE_SEPARATION))
+                    && (foundationColumn || pos.getY() >= lamp.support().getY() + 3))
+                || (purpose == ClearancePurpose.SLOPE_EXCAVATION
+                    && !foundationColumn
+                    && pos.getY() >= lamp.support().getY() + 3);
             if (purpose != null && !allowedClearanceAir) break;
             if (reserved.getOrDefault(key, List.of()).stream().anyMatch(clearance -> {
                 if (!clearance.contains(pos) || pavementBase.equals(clearance.surface())) {
@@ -142,15 +146,38 @@ public final class RoadLampPlacementPass {
         }
         String id = BlockSpec.parse(block).blockId();
         return id.endsWith("_leaves")
+            || id.endsWith("_tulip")
+            || id.endsWith("_flower")
             || id.equals("minecraft:short_grass")
             || id.equals("minecraft:tall_grass")
+            || id.equals("minecraft:short_dry_grass")
+            || id.equals("minecraft:tall_dry_grass")
             || id.equals("minecraft:fern")
             || id.equals("minecraft:large_fern")
             || id.equals("minecraft:snow")
             || id.equals("minecraft:vine")
             || id.equals("minecraft:bush")
             || id.equals("minecraft:dead_bush")
+            || id.equals("minecraft:firefly_bush")
             || id.equals("minecraft:leaf_litter")
+            || id.equals("minecraft:pink_petals")
+            || id.equals("minecraft:wildflowers")
+            || id.equals("minecraft:moss_carpet")
+            || id.equals("minecraft:pale_hanging_moss")
+            || id.equals("minecraft:glow_lichen")
+            || id.equals("minecraft:hanging_roots")
+            || id.equals("minecraft:dandelion")
+            || id.equals("minecraft:poppy")
+            || id.equals("minecraft:blue_orchid")
+            || id.equals("minecraft:allium")
+            || id.equals("minecraft:azure_bluet")
+            || id.equals("minecraft:oxeye_daisy")
+            || id.equals("minecraft:cornflower")
+            || id.equals("minecraft:lily_of_the_valley")
+            || id.equals("minecraft:sunflower")
+            || id.equals("minecraft:lilac")
+            || id.equals("minecraft:rose_bush")
+            || id.equals("minecraft:peony")
             || id.equals("minecraft:red_mushroom_block")
             || id.equals("minecraft:brown_mushroom_block")
             || id.equals("minecraft:mushroom_stem");

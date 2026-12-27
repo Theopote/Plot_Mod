@@ -113,13 +113,17 @@ final class RoadLampDesignerWindow extends AbstractRoadFloatingEditor {
         }
     }
 
+    private String syncedNameDisplay = "";
+
     private void resetDraft(StreetFurniture furniture) {
         contextPlacement = null;
         contextSectionKey = null;
         failedCompileStyle = null;
+        hoveredOrFocusedLevelIndex = -1;
         placementDraft = furniture != null ? current(furniture) : null;
         draft = placementDraft != null ? RoadLampDraft.from(placementDraft.style()) : null;
-        name.set(draft != null ? localizedStyleName(draft.name()) : "");
+        syncedNameDisplay = draft != null ? localizedStyleName(draft.name()) : "";
+        name.set(syncedNameDisplay);
         if (placementDraft != null) {
             ensureCompiled(placementDraft.style());
         }
@@ -244,6 +248,9 @@ final class RoadLampDesignerWindow extends AbstractRoadFloatingEditor {
         if (furniture.getRoadLampPlacement() != null) {
             if (customId == null || ImGui.getContentRegionAvailX() >= 650f) ImGui.sameLine();
             if (ImGui.button(tr("clear_override"))) {
+                if (session != null) {
+                    session.pushUndoCheckpoint();
+                }
                 furniture.setRoadLampPlacement(null);
                 customId = null;
                 resetDraft(furniture);
@@ -410,9 +417,14 @@ final class RoadLampDesignerWindow extends AbstractRoadFloatingEditor {
                 setbackBox.value = slider("setback", setbackBox.value, 0, 32);
                 bridgeBox.value = toggle("bridge", bridgeBox.value);
                 if (furniture.getRoadLampPlacement() == null) {
-                    ImGui.textWrapped(tr("inactive_draft"));
+                    RoadUiWidgets.textWrapped(tr("inactive_draft"));
                     ImGui.beginDisabled(hasInvalidDrafts());
-                    applyBox.value = ImGui.button(tr("apply_defaults"));
+                    if (ImGui.button(tr("apply_defaults"))) {
+                        if (session != null) {
+                            session.pushUndoCheckpoint();
+                        }
+                        applyBox.value = true;
+                    }
                     ImGui.endDisabled();
                 }
             });
@@ -445,7 +457,11 @@ final class RoadLampDesignerWindow extends AbstractRoadFloatingEditor {
             true,
             () -> {
                 ImGui.setNextItemWidth(controlWidth());
-                ImGui.inputText(tr("name"), name);
+                boolean nameChanged = ImGui.inputText(tr("name"), name);
+                checkpointIfActivated();
+                if (nameChanged) {
+                    syncedNameDisplay = name.get();
+                }
                 heightBox.value = slider("height", heightBox.value, 5, 24);
                 materialBox.value = combo("material", materialBox.value, RoadLampStyle.Material.values());
                 renderMaterialOverrides(furniture, materialBox.value, materialOverrides);
@@ -463,6 +479,7 @@ final class RoadLampDesignerWindow extends AbstractRoadFloatingEditor {
 
         final int levelCount = levels.size();
         final int[] heightRef = {height};
+        hoveredOrFocusedLevelIndex = -1;
         PluginSectionCard.render(
             "##lamp_sec_levels",
             tr("section.levels"),
@@ -540,8 +557,11 @@ final class RoadLampDesignerWindow extends AbstractRoadFloatingEditor {
         var overridesForCandidate = draft.materialOverrides() == null
             ? RoadLampStyle.MaterialOverrides.NONE
             : draft.materialOverrides();
+        String effectiveName = Objects.equals(name.get(), syncedNameDisplay)
+            ? draft.name()
+            : name.get();
         var candidate = new RoadLampDraft(
-            name.get(),
+            effectiveName,
             height,
             materialBox.value,
             plinthBox.value,
@@ -570,6 +590,22 @@ final class RoadLampDesignerWindow extends AbstractRoadFloatingEditor {
 
     private void renderPreview(RoadLampPlacement placement, ResolvedCrossSection section) {
         contextView = toggle("road_context", contextView);
+        ImGui.sameLine(0f, 8f);
+        if (ImGui.smallButton(PlotI18n.tr("plugin.road.lamp.view_iso") + "##lamp_v_iso")) {
+            yaw[0] = 30f;
+            zoom[0] = 1f;
+        }
+        ImGui.sameLine(0f, 4f);
+        if (ImGui.smallButton(PlotI18n.tr("plugin.road.lamp.view_front") + "##lamp_v_front")) {
+            yaw[0] = 0f;
+        }
+        ImGui.sameLine(0f, 4f);
+        if (ImGui.smallButton(PlotI18n.tr("plugin.road.lamp.view_side") + "##lamp_v_side")) {
+            yaw[0] = 90f;
+        }
+        ImGui.sameLine(0f, 6f);
+        ImGui.textDisabled(String.format(Locale.ROOT, "%.0f%%", zoom[0] * 100f));
+
         ensureCompiled(placement.style());
         // LF02/LFA04: refresh when placement OR effective cross-section display params change.
         // Skip section-key work when situational preview is off.
@@ -582,18 +618,28 @@ final class RoadLampDesignerWindow extends AbstractRoadFloatingEditor {
             }
         }
         var scene = contextView ? contextScene : compiled;
-        float height = Math.clamp(ImGui.getContentRegionAvailY() - 36f, 180f, 380f);
+        float height = Math.clamp(ImGui.getContentRegionAvailY() - 42f, 180f, 420f);
         preview.render(scene, height, yaw, zoom, hoveredOrFocusedLevelIndex);
         int totalHeight = compiled.stream().mapToInt(voxel -> voxel.position().getY()).max().orElse(0) + 1;
-        // LFC05: show actual compiled fixture count, not layout enum arithmetic alone.
         int heads = RoadLampCompiler.compiledHeadCount(compiled);
-        ImGui.textWrapped(PlotI18n.tr(KEY + "structure_size", totalHeight, heads, compiled.size()));
+        RoadUiWidgets.textWrapped(PlotI18n.tr(KEY + "structure_size", totalHeight, heads, compiled.size()));
+        if (placement.sides() == RoadLampPlacement.Sides.BOTH && placement.style() != null) {
+            int maxReach = placement.style().levels().stream()
+                .mapToInt(l -> l.layout() == RoadLampStyle.Layout.SINGLE ? 0 : l.reach())
+                .max().orElse(0);
+            if (maxReach > 0 && maxReach * 2 >= section.carriagewayWidth) {
+                RoadUiWidgets.textWrappedColored(
+                    com.plot.plugin.ui.PluginUiColors.WARNING,
+                    PlotI18n.tr("plugin.road.lamp.narrow_both_warning"));
+            }
+        }
     }
 
     private List<RoadLampCompiler.Voxel> sectionScene(ResolvedCrossSection section, RoadLampPlacement placement) {
         var scene = new ArrayList<RoadLampCompiler.Voxel>();
-        int start = -placement.spacing() - 3;
-        int end = placement.spacing() + 3;
+        int halfZ = Math.min(placement.spacing() + 3, 24);
+        int start = -halfZ;
+        int end = halfZ;
         int left = RoadLampPlanner.lateralOffset(section, 1, 0);
         int right = RoadLampPlanner.lateralOffset(section, -1, 0);
         // Bound the local display when the road has a very wide section.
@@ -607,6 +653,9 @@ final class RoadLampDesignerWindow extends AbstractRoadFloatingEditor {
             }
         }
         for (int z = -placement.spacing(); placement.enabled() && z <= placement.spacing(); z += placement.spacing()) {
+            if (z < start || z > end) {
+                continue;
+            }
             switch (placement.sides()) {
                 case LEFT -> previewSide(scene, section, placement, 1, z);
                 case RIGHT -> previewSide(scene, section, placement, -1, z);
@@ -755,6 +804,9 @@ final class RoadLampDesignerWindow extends AbstractRoadFloatingEditor {
         if (Objects.equals(baseOverrides, nextOverrides)) {
             return;
         }
+        if (session != null) {
+            session.pushUndoCheckpoint();
+        }
         var nextDraft = new RoadLampDraft(
             draft.name(),
             draft.height(),
@@ -833,14 +885,23 @@ final class RoadLampDesignerWindow extends AbstractRoadFloatingEditor {
         if (!hasOverride) {
             display = tr("material_override_inherit") + " · " + RoadMaterialUtils.getDisplayName(themeFallback);
         } else if (fellBack) {
-            display = RoadMaterialUtils.getDisplayName(sanitized)
-                + " · " + PlotI18n.tr(KEY + "material_override_fallback",
-                    RoadMaterialUtils.getDisplayName(sanitized));
+            display = PlotI18n.tr(KEY + "material_override_fallback",
+                RoadMaterialUtils.getDisplayName(sanitized));
         } else {
             display = RoadMaterialUtils.getDisplayName(sanitized);
         }
         ImGui.text(tr(key));
         ImGui.sameLine();
+        int swatchAbgr = com.plot.plugin.ui.PluginUiColors.argbToAbgr(
+            com.plot.core.material.BlockColorRegistry.colorFor(sanitized));
+        imgui.ImVec2 sp = ImGui.getCursorScreenPos();
+        float fh = ImGui.getFrameHeight();
+        float sw = Math.max(12f, fh - 6f);
+        float sy = sp.y + (fh - sw) * 0.5f;
+        ImGui.getWindowDrawList().addRectFilled(sp.x, sy, sp.x + sw, sy + sw, swatchAbgr, 2f);
+        ImGui.getWindowDrawList().addRect(sp.x, sy, sp.x + sw, sy + sw, 0x88FFFFFF, 2f);
+        ImGui.dummy(sw, fh);
+        ImGui.sameLine(0f, 4f);
         if (ImGui.button(display + "##" + key + "_pick", 0, 0)) {
             UIUtils.openBlockPicker(sanitized, picked -> {
                 if (picked == null || picked.isBlank()) {
@@ -886,8 +947,9 @@ final class RoadLampDesignerWindow extends AbstractRoadFloatingEditor {
     private int slider(String key, int value, int min, int max) {
         int[] buffer = {value};
         ImGui.setNextItemWidth(controlWidth());
-        if (ImGui.sliderInt(tr(key), buffer, min, max)) {
-            checkpointIfActivated();
+        boolean changed = ImGui.sliderInt(tr(key), buffer, min, max);
+        checkpointIfActivated();
+        if (changed) {
             return Math.clamp(buffer[0], min, max);
         }
         return value;
@@ -939,18 +1001,26 @@ final class RoadLampDesignerWindow extends AbstractRoadFloatingEditor {
         ImGui.text(tr("light"));
         ImGui.sameLine(0f, ImGui.getStyle().getItemInnerSpacingX());
         if (ImGui.button("##lamp_light_trigger", btnW, btnH)) {
+            lightFilter.set("");
             ImGui.openPopup("##lamp_light_popup");
         }
+        boolean triggerVisible = ImGui.isItemVisible();
         float triggerX = ImGui.getItemRectMinX() + 4f;
         float triggerY = ImGui.getItemRectMinY() + (btnH - LIGHT_ICON_SIZE) * 0.5f;
+        float triggerMaxX = ImGui.getItemRectMaxX() - 4f;
+        float triggerMaxY = ImGui.getItemRectMaxY();
         paintLightSwatch(triggerX, triggerY, LIGHT_ICON_SIZE, current, true);
-        queueLightItemIcon(triggerX, triggerY, LIGHT_ICON_SIZE, current);
+        if (triggerVisible) {
+            queueLightItemIcon(triggerX, triggerY, LIGHT_ICON_SIZE, current);
+        }
         var draw = ImGui.getWindowDrawList();
+        draw.pushClipRect(triggerX + LIGHT_ICON_SIZE + 4f, ImGui.getItemRectMinY(), triggerMaxX, triggerMaxY, true);
         draw.addText(
             triggerX + LIGHT_ICON_SIZE + 6f,
             ImGui.getItemRectMinY() + (btnH - ImGui.getTextLineHeight()) * 0.5f,
             ImGui.getColorU32(imgui.flag.ImGuiCol.Text, 1f),
             currentLabel);
+        draw.popClipRect();
 
         ImGui.setNextWindowSizeConstraints(260f, 180f, 440f, 380f);
         if (ImGui.beginPopup("##lamp_light_popup")) {
@@ -987,6 +1057,9 @@ final class RoadLampDesignerWindow extends AbstractRoadFloatingEditor {
                         ImGui.pushID(value.name());
                         boolean selected = value == current;
                         if (ImGui.invisibleButton("##pick", LIGHT_ICON_SIZE, LIGHT_ICON_SIZE)) {
+                            if (value != current && session != null) {
+                                session.pushUndoCheckpoint();
+                            }
                             current = value;
                             ImGui.closeCurrentPopup();
                         }

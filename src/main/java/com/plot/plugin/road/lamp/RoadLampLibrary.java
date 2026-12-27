@@ -31,15 +31,37 @@ public final class RoadLampLibrary {
         this.path = path;
     }
 
-    public List<Entry> load() throws IOException {
+    public synchronized List<Entry> load() throws IOException {
         if (Files.notExists(path)) return List.of();
         try {
             String json = Files.readString(path);
             if (json.isBlank()) {
                 return List.of();
             }
-            Entry[] entries = GSON.fromJson(json, Entry[].class);
-            return entries == null ? List.of() : List.of(entries);
+            com.google.gson.JsonElement root = com.google.gson.JsonParser.parseString(json);
+            if (root == null || root.isJsonNull()) {
+                return List.of();
+            }
+            if (!root.isJsonArray()) {
+                throw new IOException("Invalid road lamp library");
+            }
+            List<Entry> result = new ArrayList<>();
+            for (com.google.gson.JsonElement elem : root.getAsJsonArray()) {
+                if (elem == null || elem.isJsonNull()) {
+                    continue;
+                }
+                try {
+                    Entry parsed = GSON.fromJson(elem, Entry.class);
+                    if (parsed != null && parsed.id() != null && parsed.style() != null) {
+                        result.add(parsed);
+                    }
+                } catch (RuntimeException ignored) {
+                    // 单条损坏或旧版废弃枚举不拖垮整套用户路灯库。
+                }
+            }
+            return List.copyOf(result);
+        } catch (IOException e) {
+            throw e;
         } catch (RuntimeException e) {
             throw new IOException("Invalid road lamp library", e);
         }

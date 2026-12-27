@@ -35,7 +35,7 @@ class RoadLampCompilerTest {
                 assertTrue(BlockStateValidator.isValid(BlockSpec.parse(voxel.block())), voxel.block());
             }
         }
-        assertEquals(8, shapes.size());
+        assertEquals(RoadLampPresets.ALL.size(), shapes.size());
     }
 
     @Test

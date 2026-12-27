@@ -20,7 +20,18 @@ public final class RoadLampPresets {
         preset("cross_four", "Four-way Plaza", 8, COPPER, true, CROSS, TOP, 2, 1, AMBER),
         preset("triple_center", "Three-head Garden", 7, METAL, true, TRIPLE, TOP, 1, 1, SOUL),
         preset("pavilion_twin", "Pavilion Twin", 8, DARK_WOOD, true, TWIN, HOOD, 2, 1, LANTERN, EAVES),
-        preset("stone_heritage", "Stone Heritage", 6, STONE, true, INWARD, TOP, 1, 1, AMBER, HERITAGE)
+        preset("stone_heritage", "Stone Heritage", 6, STONE, true, INWARD, TOP, 1, 1, AMBER, HERITAGE),
+        // ---- 扩展经典预设（双层、高杆、末地烛、1.21 铜灯与庭院矮灯）----
+        new Preset("avenue_dual_tier", new RoadLampStyle(
+            "Avenue Dual-Tier", 12, METAL, true,
+            List.of(
+                new RoadLampStyle.Level(6, OUTWARD, CHAIN, 1, 1, LANTERN),
+                new RoadLampStyle.Level(11, INWARD, TOP, 3, 1, SEA)),
+            URBAN)),
+        preset("highway_median_twin", "Highway High-Mast", 13, METAL, true, TWIN, TOP, 3, 1, SEA, URBAN),
+        preset("modern_end_rod", "Modern End Rod", 8, METAL, false, INWARD, TOP, 2, 1, END_ROD, URBAN),
+        preset("copper_bulb_arch", "Copper Bulb Arch", 8, COPPER, true, TWIN, HOOD, 2, 1, WAXED_COPPER_BULB, HERITAGE),
+        preset("garden_bollard", "Garden Bollard", 5, STONE, true, SINGLE, TOP, 1, 1, WAXED_COPPER_LANTERN, NONE)
     );
 
     private RoadLampPresets() {

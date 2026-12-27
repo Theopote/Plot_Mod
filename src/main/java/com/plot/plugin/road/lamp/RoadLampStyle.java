@@ -220,6 +220,9 @@ public record RoadLampStyle(
             if (this == RESPAWN_ANCHOR) {
                 return id + "[charges=0]";
             }
+            if (this == JACK_O_LANTERN) {
+                return id + "[facing=east]";
+            }
             return switch (kind) {
                 case HANGING_LANTERN -> hanging ? id + "[hanging=true]" : id;
                 case LIT_FULL, LIT_GROUND -> id + "[lit=true]";

@@ -51,7 +51,11 @@ public final class RoadLampMaterialSafety {
         "minecraft:detector_rail",
         "minecraft:activator_rail",
         "minecraft:ladder",
-        "minecraft:vine");
+        "minecraft:vine",
+        "minecraft:tnt",
+        "minecraft:respawn_anchor",
+        "minecraft:sculk_catalyst",
+        "minecraft:magma_block");
 
     private static final Set<String> STRUCTURAL_GLOW = Set.of(
         "minecraft:sea_lantern",
@@ -91,7 +95,7 @@ public final class RoadLampMaterialSafety {
     }
 
     public static String sanitize(String blockId, Slot slot, String fallback) {
-        return isAllowed(blockId, slot) ? blockId : fallback;
+        return isAllowed(blockId, slot) ? normalize(blockId) : fallback;
     }
 
     private static boolean isAllowedSlab(String id) {
@@ -130,7 +134,7 @@ public final class RoadLampMaterialSafety {
         if (state.isAir() || !state.getFluidState().isEmpty()) {
             return false;
         }
-        if (block instanceof FallingBlock) {
+        if (block instanceof FallingBlock || state.hasBlockEntity()) {
             return false;
         }
         if (isAttachmentDependent(block) || looksAttachmentDependent(id)) {
@@ -201,7 +205,7 @@ public final class RoadLampMaterialSafety {
     }
 
     private static boolean isGlassLike(String id) {
-        return id.contains("glass");
+        return id.contains("glass") && !id.contains("pane");
     }
 
     private static boolean isAttachmentDependent(Block block) {
@@ -239,7 +243,8 @@ public final class RoadLampMaterialSafety {
             || id.contains("rail")
             || id.equals("minecraft:anvil")
             || id.endsWith("_anvil")
-            || id.equals("minecraft:dragon_egg");
+            || id.equals("minecraft:dragon_egg")
+            || id.contains("infested_");
     }
 
     private static Block resolveBlock(String blockId) {
