@@ -10,7 +10,7 @@
 |---|---|---|
 | F01 数据/兼容 | PARTIAL | BridgeFoundationTest、BridgeRoadImportTest，M02 待验 |
 | F02 身份/生命周期 | PARTIAL | BridgePreview、BridgeRuntime、BridgeSession，M12 待验 |
-| F03 正式 plan | PARTIAL | BridgeCatalogTest 全预设、CutEvidenceTest、导入禁建，30 个预设原生材质通过，非法输入零写入矩阵待复核 |
+| F03 正式 plan | PASS | [BridgeAdmissionTest](../../src/test/java/com/plot/plugin/bridge/BridgeAdmissionTest.java)、BridgeCatalogTest、CutPlanBoundaryTest、CutEvidenceTest 与 unsafeMaterialsCannotProduceAFormalPlan。全预设、预算、角色、重复、AIR、非法材料与越界零写入。bridge-f03-full.log |
 | F04 几何 | PARTIAL | BeamSectionTest、BridgeCurveTest，完整角度矩阵待核 |
 | F05 路径/纵断面 | PARTIAL | BridgeProfileTest、BridgeSpansTest，复杂曲坡仍受限 |
 | F06 构件 | PARTIAL | X808 服务端 30 个预设及带灯单轨与专项测试，M03、M07–M09 待验 |
@@ -22,7 +22,7 @@
 | F12 UI | PENDING MANUAL | 四标签与双语资源，M01、M10 待验 |
 | F13 预设 | PASS | [30 项矩阵](BRIDGE_PRESET_CATALOG.md) 与正式计划一致，8 组 30 种不同坐标集合，全部通过 ServerWorld 施工和回放。bridge-r8-preset-parity.log、bridge-r8-catalog-ticks.log |
 | F14 性能 | PARTIAL | BridgePerformanceTest，缺客户端帧、网络与连续峰值 |
-| F15 旧插件/服务端 | PENDING MANUAL | bridge-r10-catalog-final.log 本地 8192 通过、2 跳过，服务端冒烟和 GameTest 27 通过，当前 CI 和手动未验 |
+| F15 旧插件/服务端 | PENDING MANUAL | bridge-f03-full.log 本地 8195 通过、2 跳过，服务端冒烟和 GameTest 28 通过，当前 CI 和手动未验 |
 | F16 文档/诊断 | PARTIAL | 六份交付快照，最终版本与客户端证据待补 |
 
 ## 阶段对应

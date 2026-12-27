@@ -311,8 +311,12 @@ final class BridgeSite implements BridgeSupports.Land {
 
     @Override
     public String verifyMaterial(String input) {
+        return verifyMaterial(input, world());
+    }
+
+    static String verifyMaterial(String input, World world) {
         BlockState state = parse(input);
-        if (!stable(state, world(), BlockPos.ORIGIN)) throw new IllegalArgumentException("material");
+        if (!stable(state, world, BlockPos.ORIGIN)) throw new IllegalArgumentException("material");
         return describe(state);
     }
 }

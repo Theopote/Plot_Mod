@@ -236,6 +236,14 @@ final class BridgeRoadGenerationTest {
                     var clear = resolved.recheck(p -> BridgeRoadCandidates.Occupancy.AIR, () -> true);
                     assertEquals(resolved.protectedWrites(), clear.omittedClears());
                     var audit = BridgeRoadAudit.verify(plan, verified, split, resolved, clear);
+                    var roleless = new BridgePlacementPlan(plan.key(), plan.job(), plan.writes(), List.of(),
+                        plan.materialStatus(), plan.terrain(), Map.of(), true);
+                    var unverified = new BridgePlacementPlan(plan.key(), plan.job(), plan.writes(), List.of(),
+                        BridgePlacementPlan.MaterialStatus.UNVERIFIED, plan.terrain(), plan.roles(), true);
+                    for (var invalid : List.of(roleless, unverified)) {
+                        assertThrows(IllegalArgumentException.class, () ->
+                            BridgeRoadAudit.verify(invalid, verified, split, resolved, clear));
+                    }
                     assertEquals(resolved.road().size() - 112, audit.roadWrites());
                     assertEquals(resolved.bridge().size(), audit.bridgeWrites());
                     session.commit(session.project().add(design));

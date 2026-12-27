@@ -84,7 +84,7 @@ public final class BridgeUnderwaterGameTest {
                 }
                 return fallback;
             }
-            public String verifyMaterial(String state) { return state; }
+            public String verifyMaterial(String state) { return BridgeSite.verifyMaterial(state, test.getWorld()); }
             public void checkColumn(int x, int z, int bottom, int top) {
                 var world = test.getWorld();
                 int maxY = world.getBottomY() + world.getHeight();
@@ -234,6 +234,40 @@ public final class BridgeUnderwaterGameTest {
         test.assertTrue(BridgeSite.readClearance(world, below) == BridgeRoadCandidates.Occupancy.UNKNOWN,
             Text.literal("Out-of-bounds position reported as clear"));
         test.complete();
+    }
+
+    @GameTest(structure = "plot_lamp_test:bridge_yard")
+    public void unsafeMaterialsCannotProduceAFormalPlan(TestContext test) {
+        var origin = test.getAbsolutePos(new BlockPos(44, 19, 12));
+        var path = new Alignment(Space.WORLD_XZ, origin.getX() - 12, origin.getZ(),
+            origin.getX() + 12, origin.getZ());
+        var base = PRESETS.get(SLAB);
+        var site = serverLand(test);
+        var witness = new HashMap<BlockPos, net.minecraft.block.BlockState>();
+        for (var p : BlockPos.iterate(origin.add(-13, -3, -5), origin.add(13, 1, 5)))
+            witness.put(p.toImmutable(), test.getWorld().getBlockState(p));
+        for (var material : List.of("minecraft:air", "minecraft:cave_air", "minecraft:void_air",
+                "minecraft:sand", "minecraft:chest", "minecraft:water", "minecraft:bedrock",
+                "minecraft:oak_log[axis=bad]", "minecraft:stone[fake=true]", "plot:missing_bridge_block")) {
+            var palette = new HashMap<>(base.materials());
+            palette.put(BridgeProject.Role.DECK_BODY, material);
+            var section = new Section(base.structure(), 1, base.width(), base.thickness(), palette);
+            var d = Design.draft("reject").edit("reject", path, origin.getY(), section);
+            var key = new BridgePlacementPlan.Key("gt", d.id(), d.revision(), "world", "overworld",
+                "session", "projection", "flat", "palette", "reject", "checked");
+            try {
+                BridgePlanner.plan(d, key, UUID.randomUUID(), site);
+                throw new AssertionError("Accepted " + material);
+            } catch (IllegalArgumentException rejected) {
+                if (!"material".equals(rejected.getMessage())) throw rejected;
+            }
+        }
+        test.runAtTick(5, () -> {
+            witness.forEach((pos, state) -> {
+                if (!test.getWorld().getBlockState(pos).equals(state)) throw new AssertionError("Changed " + pos);
+            });
+            test.complete();
+        });
     }
 
     @GameTest(structure = "plot_lamp_test:bridge_yard", maxTicks = 420)
