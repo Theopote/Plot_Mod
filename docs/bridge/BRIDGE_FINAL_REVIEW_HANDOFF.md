@@ -4,8 +4,8 @@
 
 ## 审查范围
 
-- 开发基线 630b08ff0c71ec53e0b9b9b5d7818dafb8690e54。复测 HEAD 为 82532d4073839556aee02d5129799f7b4364e8e6，另有未提交的代码、资源、测试和文档。没有最终发布 SHA。远程只看 HEAD 会漏掉后续改动。
-- 从开发基线到本轮工作树，限定桥梁生产、测试、GameTest 三个 Java 包的已跟踪 diff 为 80 个文件，9892 行新增，402 行删除。共用调度器、宿主接口、道路插件、语言文件及文档另计。其他开发者的并行提交不应归入桥梁变更。
+- 开发基线 630b08ff0c71ec53e0b9b9b5d7818dafb8690e54。复测 HEAD 为 8260dd4b177a9b45bc12049007d279c95eea3c6a，另有未提交的代码、资源、测试和文档。没有最终发布 SHA。远程只看 HEAD 会漏掉后续改动。
+- 从开发基线到本轮工作树，限定桥梁生产、测试、GameTest 三个 Java 包的已跟踪 diff 为 81 个文件，10057 行新增，405 行删除。未跟踪的 BridgeRecoveryReservationTest.java 另计。共用调度器、宿主接口、道路插件、语言文件及文档另计。其他开发者的并行提交不应归入桥梁变更。
 - 新增道路读取端 [RoadSectionView](../../src/main/java/com/plot/api/world/RoadSectionView.java) 和 [RoadSectionSnapshot](../../src/main/java/com/plot/plugin/road/RoadSectionSnapshot.java)。测试入口为 [BridgeRoadImportTest](../../src/test/java/com/plot/plugin/bridge/BridgeRoadImportTest.java)、[BridgePerformanceTest](../../src/test/java/com/plot/plugin/bridge/BridgePerformanceTest.java) 与 [BridgeUnderwaterGameTest](../../src/gametest/java/com/plot/plugin/bridge/BridgeUnderwaterGameTest.java)。
 
 ## 重点复核
@@ -55,6 +55,22 @@ RoadSectionView.Reader.surfaces 与 RoadSectionSnapshot.surfaces 提供只读坐
 ### bf204f39c 上的归属日志
 
 复核 BridgeOwnership 的作用域、半开区间冲突、同边不同版本、损坏文件、文件锁和提交前复查。BridgeOwnershipTest 在临时目录触发提交与故障。生产仅在比较时读取，界面状态为上次比较快照，不能用作提交凭证。未解决的问题包括既有项目文件与归属日志之间的并发窗口、旧版本重关联、丢失全部记录和宿主撤销重做。提交后尚无世界写入权限。
+
+### R9-02 D907 普通道路写入回归（2026-12-27，8260dd4b1 加工作树）
+
+BridgeRoadGenerationTest 对斜向、附属带、纵坡正反向共六组真实道路生成结果，在桥梁读取前和解绑后按 GenerateRoadCommand 施工顺序校验 XYZ、可空原状态与完整目标状态。六组 SHA-256 固定值取自本工作树首次读取前，独立复跑通过。单边预览具备归属证据，加入平交或分层自交元数据、隧道衬砌后不再提供单边归属。尚缺历史版本同输入对照和复杂路网端到端验证。D906、D908、D909 生产验证仍待完成，接管关闭。
+
+bridge-r9-road-golden.log 联合专项 493 通过，无失败或跳过。本次仅追加测试，上一轮全仓结果不含这些新增断言。
+
+### R9-02 D906 恢复目录并发与异常记录（2026-12-27，8260dd4b1 加工作树）
+
+BridgeRecovery 在同一目录锁内申请和释放待确认记录，仅允许删除内容完全匹配的 PENDING。拒绝空申请、越界和重复位置。读取时校验整数坐标、状态、原值、目标值和位置唯一性，遇到异常保留文件并阻止准入。BridgeRecoveryReservationTest 覆盖同进程双通道争锁、重复释放、独立记录保留及异常 JSON。跨进程强退与生产双侧回放仍待验，接管保持关闭。
+
+### R9-02 D906 联合任务发送前日志（2026-12-27，8260dd4b1 加工作树）
+
+联合施工、撤销、重做在调度前取得 recovery 目录锁，检查同世界同维度重叠后原子写入 PENDING 并回读验证。只把实际请求写入待确认列表，冲突检查额外覆盖已省略的保护区清空位置。结算先保存异常证据，再核对并移除本次待确认文件。若启动明确未发送则释放。丢失回调时按整份请求保守阻断，空原值不能用于恢复。
+
+双向坡道模拟回调前重开恢复目录。同一目录中换项目或连接仍拒绝重叠，其他维度通过。覆盖保护区旧记录、重复申请、正常结算、撤销和重做窗口。未实际强杀客户端或模拟断电，未自动恢复施工。生产接管仍未开放。
 
 ### R9-02 D906 阶段回读与中断日志（2026-12-27，82532d407 加工作树）
 

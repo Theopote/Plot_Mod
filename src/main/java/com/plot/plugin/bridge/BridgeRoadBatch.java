@@ -17,6 +17,7 @@ final class BridgeRoadBatch {
     private final Map<Position, String> targets = new HashMap<>();
     private final Set<Position> protectedAir;
     private final List<BlockWrite> complete;
+    private final List<BlockWrite> recoveryScope;
     private final Map<Position, Integer> stages = new HashMap<>();
     private final BridgePlacementPlan.Key key;
     private final UUID job;
@@ -68,6 +69,11 @@ final class BridgeRoadBatch {
         }
         if (ordered.size() != targets.size()) throw new IllegalArgumentException("road_source");
         complete = List.copyOf(ordered);
+        // Delayed packets at omitted clear targets can invalidate the clearance survey.
+        // Include them in conflict detection only, never in the dispatch list.
+        for (var p : protectedAir)
+            ordered.add(new BlockWrite(new BlockPos(p.x(), p.y(), p.z()), pair.road().get(p).target()));
+        recoveryScope = List.copyOf(ordered);
         try {
             var digest = java.security.MessageDigest.getInstance("SHA-256");
             for (var w : complete) {
@@ -152,9 +158,16 @@ final class BridgeRoadBatch {
         }
 
         private void submit(Mode mode, List<BlockWrite> writes, Consumer<Boolean> done) {
-            recovery.check(key, complete);
             var attempt = begin(mode, writes, guards.apply(mode));
+            BridgeRecovery.Entry pending;
             try {
+                pending = recovery.prepare(key, planHash, "joint_" + mode.name(), recoveryScope, attempt.writes);
+            } catch (RuntimeException failure) {
+                active = null;
+                throw failure;
+            }
+            try {
+                if (!live()) throw new IllegalStateException("road_source");
                 launch.accept(attempt, result -> {
                     if (active != attempt) return;
                     boolean ok = false;
@@ -163,6 +176,7 @@ final class BridgeRoadBatch {
                         boolean expired = !live();
                         try {
                             recovery.save(key, planHash, "joint_" + mode.name(), attempt.writes, result, expired);
+                            recovery.release(pending);
                         } catch (java.io.IOException | RuntimeException failure) {
                             uncertain = true;
                             System.getLogger(BridgeRoadBatch.class.getName()).log(System.Logger.Level.ERROR,
@@ -177,6 +191,14 @@ final class BridgeRoadBatch {
                 if (active == attempt) {
                     active = null;
                     uncertain = !attempt.sent.isEmpty();
+                    if (!uncertain) {
+                        try {
+                            recovery.release(pending);
+                        } catch (java.io.IOException failure) {
+                            uncertain = true;
+                            error.addSuppressed(failure);
+                        }
+                    }
                 }
                 throw error;
             }

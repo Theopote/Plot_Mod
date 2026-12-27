@@ -17,6 +17,33 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 final class BridgeRoadGenerationTest {
+    private static final Map<String, String> ROAD_WRITES = Map.of(
+        "diagonal/1", "4283e36c2f930c67768d88b2a363db2a94b2fc40febd1650ad45fd05ceb4080f",
+        "diagonal/-1", "450ef8d30d5d630a5143125817b4ea59e84225fea2b75c8486309f5abea0b52a",
+        "bands/1", "3eff9faed34b2df5a83e66baa97fa82e404a7b9c085451314642d5d6470dabd4",
+        "bands/-1", "4bb1d12ca6231d10012b8dde4d427a6becedb0ebfcc350dc88e7f3a216275825",
+        "grade/1", "660475f796860b4f18166d710be369647cb7d5ab7d6a7d7699a6e0256716fcab",
+        "grade/-1", "81554ee9c3caecd33dd3eca3dcac76898ebfe9bdb6c6a953bb169b98d8762461");
+
+    private static String roadWrites(com.plot.plugin.road.solid.RoadGenerationResult result) throws Exception {
+        var ordered = com.plot.core.command.commands.GenerateRoadCommand.orderForWorldConstruction(
+            List.copyOf(result.placementRecords.values()));
+        assertFalse(ordered.isEmpty());
+        var digest = java.security.MessageDigest.getInstance("SHA-256");
+        try (var out = new java.io.DataOutputStream(new java.security.DigestOutputStream(
+                java.io.OutputStream.nullOutputStream(), digest))) {
+            for (var record : ordered) {
+                out.writeInt(record.pos.getX());
+                out.writeInt(record.pos.getY());
+                out.writeInt(record.pos.getZ());
+                out.writeBoolean(record.previousBlockId != null);
+                if (record.previousBlockId != null) out.writeUTF(record.previousBlockId);
+                out.writeUTF(record.newBlockId);
+            }
+        }
+        return java.util.HexFormat.of().formatHex(digest.digest());
+    }
+
     @Test void diagonalGradeAndOuterBandsUseGeneratedSurfaces(@org.junit.jupiter.api.io.TempDir java.nio.file.Path temp) throws Exception {
         for (var mode : List.of("diagonal", "bands", "grade")) for (int sign : new int[]{1, -1}) {
             var config = new RoadSystemConfig("road_system");
@@ -49,6 +76,8 @@ final class BridgeRoadGenerationTest {
                 mode.equals("grade") ? terrain : new FlatTerrainSampler(64), null);
             assertTrue(outcome.isSuccess());
             var result = outcome.geometry();
+            var originalWrites = roadWrites(result);
+            assertEquals(ROAD_WRITES.get(mode + "/" + sign), originalWrites, mode + "/" + sign);
             var section = road.getCrossSection().copy().resolve(config);
             var levels = new java.util.ArrayList<Integer>();
             for (int i = 0; i < 80; i++) levels.add(result.buildProfile.elevationAtWorldStation(i));
@@ -258,12 +287,26 @@ final class BridgeRoadGenerationTest {
                     var tunnel = aggregate.copyForIncrementalReuse();
                     tunnel.expectedTunnelLining.add(pos);
                     var guarded = new RoadSectionSnapshot(view, 1, tunnel, network, generated).planCells();
+                    assertTrue(guarded.values().stream().noneMatch(c -> c.matchedEdge() != null));
                     assertEquals(pair.duplicates(), BridgeRoadCandidates.derive(design.source(), plan, split,
                         guarded, guarded).duplicates());
                     var preview = new com.plot.plugin.road.RoadNetworkGenerator(generator).generatePreview(network, terrain);
                     var captured = new RoadSectionSnapshot(view, 1, preview.aggregate(), network, preview.networkResult());
                     assertTrue(captured.planCells().values().stream().anyMatch(c ->
                         "SUBGRADE".equals(c.role()) && edge.getId().equals(c.matchedEdge())));
+                    var at = new Vec2d(sign * 32, 0);
+                    network.registerCrossing(new com.plot.plugin.road.crossing.RoadCrossing(
+                        "cross", road.getId(), 32, "other", 16, at,
+                        com.plot.plugin.road.crossing.CrossingType.AT_GRADE, null, null, 64.0, null));
+                    assertTrue(new RoadSectionSnapshot(view, 1, preview.aggregate(), network, preview.networkResult())
+                        .planCells().values().stream().noneMatch(c -> c.matchedEdge() != null));
+                    network.removeCrossing("cross");
+                    network.registerStackCrossing(new com.plot.plugin.road.crossing.RoadStackCrossing(
+                        "stack", road.getId(), at, 32, 64,
+                        com.plot.plugin.road.crossing.CrossingType.GRADE_SEPARATED, 32.0, 64.0, 8.0, null));
+                    assertTrue(new RoadSectionSnapshot(view, 1, preview.aggregate(), network, preview.networkResult())
+                        .planCells().values().stream().noneMatch(c -> c.matchedEdge() != null));
+                    network.removeStackCrossing("stack");
                     var extension = new Vec2d(sign * 100, 0);
                     network.createEdge(end.getId(), network.createNode(extension).getId(), List.of(b, extension), road.getId());
                     var multiple = new RoadSectionSnapshot(view, 1, aggregate, network, generated).planCells();
@@ -332,6 +375,7 @@ final class BridgeRoadGenerationTest {
             } finally {
                 detach.run();
             }
+            assertEquals(originalWrites, roadWrites(result), mode + "/" + sign);
         }
     }
     @Test void flatRoadPlanMatchesInteriorDeckInBothDirections() {

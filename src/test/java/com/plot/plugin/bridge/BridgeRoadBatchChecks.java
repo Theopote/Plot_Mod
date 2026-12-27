@@ -59,9 +59,31 @@ final class BridgeRoadBatchChecks {
             assertTrue(host.editsAllowed());
             assertEquals(0, host.size());
             assertTrue(world.isEmpty());
+            recovery.check(plan.key(), complete);
+            var delayedAtClearance = List.of(new BlockWrite(protectedPos, "minecraft:stone"));
+            var old = recovery.prepare(plan.key(), "older-plan", "joint_BUILD", delayedAtClearance, delayedAtClearance);
+            assertEquals("review_writes", assertThrows(IllegalStateException.class,
+                () -> history.start(host, complete)).getMessage());
+            assertFalse(queue.isBusy());
+            assertTrue(host.editsAllowed());
+            recovery.release(old);
             history.start(host, complete);
             assertFalse(host.editsAllowed());
+            var restart = new BridgeRecovery(directory);
+            var key = plan.key();
+            var reconnect = new BridgePlacementPlan.Key("another-project", java.util.UUID.randomUUID(), 1,
+                key.world().replaceFirst("#c[0-9]+$", "") + "#c999", key.dimension(), "reconnected",
+                key.projection(), key.terrain(), key.materials(), key.algorithm(), key.policy());
+            assertEquals("review_writes", assertThrows(IllegalStateException.class,
+                () -> restart.check(reconnect, List.of(complete.getLast()))).getMessage());
+            var otherDimension = new BridgePlacementPlan.Key(key.project(), key.bridge(), key.revision(),
+                key.world(), key.dimension() + "_other", key.session(), key.projection(), key.terrain(),
+                key.materials(), key.algorithm(), key.policy());
+            restart.check(otherDimension, complete);
+            assertThrows(IllegalStateException.class, () ->
+                restart.prepare(key, "collision", "joint_BUILD", complete, complete));
             drain(queue);
+            restart.check(reconnect, complete);
             var actual = complete.stream().filter(w -> !"minecraft:air".equals(w.blockId())).toList();
             assertTrue(actual.stream().allMatch(guard::observed));
             assertFalse(world.containsKey(protectedPos));
@@ -69,6 +91,7 @@ final class BridgeRoadBatchChecks {
             assertEquals(0, host.getCurrentIndex());
             assertTrue(host.undo());
             queue.tickForTest();
+            assertThrows(IllegalStateException.class, () -> restart.check(reconnect, complete));
             assertEquals(0, host.getCurrentIndex());
             world.put(protectedPos, "minecraft:gold_block");
             queue.tickForTest();
@@ -88,6 +111,7 @@ final class BridgeRoadBatchChecks {
             assertFalse(host.recoveryRequired());
             assertEquals(actual, joint.remaining(false));
             assertTrue(host.redo());
+            assertThrows(IllegalStateException.class, () -> restart.check(reconnect, complete));
             drain(queue);
             assertEquals(0, host.getCurrentIndex());
             assertTrue(actual.stream().allMatch(guard::observed));
