@@ -568,7 +568,7 @@ public final class BridgeStructureGenerator {
         Vec2d leftNormal = PathSegmentGeometry.chainLeftNormal(
             segment,
             crossSections.samplingOriented().forward());
-        double chainage = crossSections.chainageAtGeometryLocal(location.geometryLocal());
+        double chainage = crossSections.sectionStationAtGeometryLocal(location.geometryLocal());
         ResolvedCrossSection crossSection = crossSections.resolve(chainage);
         if (kind == StructureKind.ABUTMENT) {
             placeAbutment(

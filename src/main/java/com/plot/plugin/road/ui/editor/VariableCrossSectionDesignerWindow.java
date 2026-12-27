@@ -76,8 +76,7 @@ public final class VariableCrossSectionDesignerWindow extends AbstractRoadFloati
         return RoadNetworkEditorSession.open(
             live,
             ctx.networkManager().getNetworkRevision(),
-            (open, working) -> VariableCrossSectionEditorApplier.hasChanges(open, working, roadId)
-                || hasMultiTargetDifferences(open, working, roadId, targetRoadIds));
+            (open, working) -> VariableCrossSectionEditorApplier.hasChanges(open, working, roadId));
     }
 
     private static boolean hasMultiTargetDifferences(

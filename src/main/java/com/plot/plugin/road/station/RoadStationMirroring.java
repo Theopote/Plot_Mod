@@ -261,15 +261,29 @@ public final class RoadStationMirroring {
 
         RoadCrossSection defaultSection = roadDefault != null ? roadDefault : new RoadCrossSection();
         if (source.getTransitionMode() == com.plot.plugin.road.model.section.VariableCrossSectionTransitionMode.SMOOTH) {
-            List<StationCrossSection> keys = new ArrayList<>();
-            if (sorted.getLast().getStation() < totalLength - EPSILON) {
-                keys.add(StationCrossSection.at(0, sorted.getLast().getCrossSection().mirroredForReverseDirection()));
+            List<StationCrossSection> inRange = new ArrayList<>();
+            for (StationCrossSection key : sorted) {
+                if (key.getStation() <= totalLength + EPSILON) {
+                    inRange.add(key);
+                }
             }
-            for (StationCrossSection key : sorted.reversed()) {
-                keys.add(StationCrossSection.at(Math.max(0, totalLength - key.getStation()),
+            if (inRange.isEmpty()) {
+                return new RoadVariableCrossSections(List.of(), source.getTransitionMode());
+            }
+            List<StationCrossSection> keys = new ArrayList<>();
+            if (inRange.getLast().getStation() < totalLength - EPSILON) {
+                keys.add(StationCrossSection.at(0, inRange.getLast().getCrossSection().mirroredForReverseDirection()));
+            }
+            for (StationCrossSection key : inRange.reversed()) {
+                double mirroredStation = Math.max(0.0, totalLength - key.getStation());
+                if (!keys.isEmpty() && Math.abs(keys.getLast().getStation() - mirroredStation) <= EPSILON) {
+                    continue;
+                }
+                keys.add(StationCrossSection.at(mirroredStation,
                     key.getCrossSection().mirroredForReverseDirection()));
             }
-            if (sorted.getFirst().getStation() > EPSILON) {
+            if (inRange.getFirst().getStation() > EPSILON
+                    && (keys.isEmpty() || Math.abs(keys.getLast().getStation() - totalLength) > EPSILON)) {
                 keys.add(StationCrossSection.at(totalLength, defaultSection.mirroredForReverseDirection()));
             }
             return new RoadVariableCrossSections(keys, source.getTransitionMode());
@@ -392,11 +406,15 @@ public final class RoadStationMirroring {
         double previous = 0.0;
         RoadCrossSection active = defaultSection;
         for (StationCrossSection entry : sorted) {
-            if (entry.getStation() > previous + EPSILON) {
-                intervals.add(new Interval(previous, entry.getStation(), active));
+            double station = Math.min(entry.getStation(), totalLength);
+            if (station > previous + EPSILON) {
+                intervals.add(new Interval(previous, station, active));
             }
-            previous = entry.getStation();
+            previous = station;
             active = entry.getCrossSection();
+            if (previous >= totalLength - EPSILON) {
+                break;
+            }
         }
         if (totalLength > previous + EPSILON) {
             intervals.add(new Interval(previous, totalLength, active));

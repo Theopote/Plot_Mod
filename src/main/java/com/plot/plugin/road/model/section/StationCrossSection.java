@@ -17,7 +17,7 @@ public final class StationCrossSection {
         if (crossSection == null) {
             throw new IllegalArgumentException("crossSection is required");
         }
-        this.station = station;
+        this.station = station == 0.0 ? 0.0 : station;
         this.crossSection = crossSection;
     }
 

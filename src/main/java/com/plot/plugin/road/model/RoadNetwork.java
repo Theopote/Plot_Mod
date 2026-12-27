@@ -1078,7 +1078,7 @@ public class RoadNetwork {
         if (road.getVerticalAlignment() != null && road.getVerticalAlignment().pviCount() > 0) {
             return true;
         }
-        if (road.getVariableCrossSections() != null) {
+        if (road.getVariableCrossSections() != null && !road.getVariableCrossSections().isEmpty()) {
             return true;
         }
         return road.getStationFacilities() != null && !road.getStationFacilities().isEmpty();

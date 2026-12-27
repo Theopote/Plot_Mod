@@ -109,6 +109,33 @@ public final class RoadGenerationPipeline {
             ctx.request().gradeSeparation());
     }
 
+    private static int resolveMaxGradingEnvelopeWidth(
+            RoadGenerationBuildRequest request,
+            java.util.List<com.plot.plugin.road.pipeline.geometry.PathSegment> segments) {
+        int width = RoadCorridorWidth.gradingEnvelopeWidthBlocks(request.crossSection());
+        CrossSectionBuildContext crossSections = request.crossSections();
+        if (crossSections == null || !crossSections.isVariable()) {
+            return width;
+        }
+        double totalLocal = 0.0;
+        if (segments != null) {
+            for (var segment : segments) {
+                if (segment != null) {
+                    totalLocal += segment.distance;
+                }
+            }
+        }
+        int endWidth = RoadCorridorWidth.gradingEnvelopeWidthBlocks(
+            crossSections.resolve(crossSections.sectionStationAtGeometryLocal(totalLocal)));
+        width = Math.max(width, endWidth);
+        for (double local : crossSections.mandatoryGeometryLocals()) {
+            double station = crossSections.sectionStationAtGeometryLocal(local);
+            int localWidth = RoadCorridorWidth.gradingEnvelopeWidthBlocks(crossSections.resolve(station));
+            width = Math.max(width, localWidth);
+        }
+        return width;
+    }
+
     public RoadGenerationResult execute(
             RoadGenerationBuildRequest request,
             RoadGenerationPipelineContext.Host host) {
@@ -122,7 +149,7 @@ public final class RoadGenerationPipeline {
 
         ctx.setUnitsPerBlock(host.estimateCanvasUnitsPerBlock(request.pathPoints(), ctx.segments()));
 
-        int gradingEnvelopeWidth = RoadCorridorWidth.gradingEnvelopeWidthBlocks(request.crossSection());
+        int gradingEnvelopeWidth = resolveMaxGradingEnvelopeWidth(request, ctx.segments());
         ConstructionDetection detection = RoadConstructionClassifier.classify(
             ctx.segments(),
             request.heightInfos(),

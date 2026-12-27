@@ -104,9 +104,21 @@ public final class VariableCrossSectionResolver {
         if (stations == null || stations.isEmpty()) {
             return base.resolve(defaults);
         }
+        if (!Double.isFinite(chainage)) {
+            return base.resolve(defaults);
+        }
         List<StationCrossSection> sorted = stations.stream()
+            .filter(java.util.Objects::nonNull)
             .sorted(Comparator.comparingDouble(StationCrossSection::getStation))
             .toList();
+        if (sorted.isEmpty()) {
+            return base.resolve(defaults);
+        }
+        for (int i = 1; i < sorted.size(); i++) {
+            if (sorted.get(i).getStation() <= sorted.get(i - 1).getStation() + EPSILON) {
+                return ResolvedCrossSection.fromConfig(defaults);
+            }
+        }
 
         if (mode != VariableCrossSectionTransitionMode.SMOOTH) {
             StationCrossSection active = null;
@@ -182,6 +194,9 @@ public final class VariableCrossSectionResolver {
         }
 
         public ResolvedCrossSection resolve(double chainage) {
+            if (!Double.isFinite(chainage)) {
+                return base;
+            }
             int next = firstAfter(chainage);
             ResolvedCrossSection from = next == 0 ? base : sections[next - 1];
             double t = blendFraction(chainage, next);
@@ -189,6 +204,9 @@ public final class VariableCrossSectionResolver {
         }
 
         public int carriagewayWidth(double chainage) {
+            if (!Double.isFinite(chainage)) {
+                return base.carriagewayWidth;
+            }
             int next = firstAfter(chainage);
             ResolvedCrossSection from = next == 0 ? base : sections[next - 1];
             double t = blendFraction(chainage, next);

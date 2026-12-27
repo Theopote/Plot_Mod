@@ -11,6 +11,9 @@ public final class CrossSectionStationEvents {
 
     public static List<Double> between(
             RoadVariableCrossSections variable, double start, double end, boolean includeStepApproach) {
+        if (variable == null || !Double.isFinite(start) || !Double.isFinite(end) || end < start) {
+            return List.of();
+        }
         TreeSet<Double> stations = new TreeSet<>();
         stations.add(start);
         stations.add(end);

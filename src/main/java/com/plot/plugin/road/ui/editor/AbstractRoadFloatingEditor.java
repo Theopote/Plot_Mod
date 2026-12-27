@@ -174,6 +174,13 @@ abstract class AbstractRoadFloatingEditor implements RoadFloatingEditor {
                     if (!isReadOnlyShell()) {
                         renderRevisionConflictBanner(ctx);
                     }
+                    if (!hasInvalidDrafts()
+                            && !revisionConflictPending
+                            && panelStatus != null
+                            && !panelStatus.isEmpty()
+                            && PlotI18n.tr("plugin.road.floating_editor.invalid_draft").equals(panelStatus.message())) {
+                        panelStatus = RoadStatus.empty();
+                    }
                     if (showPanelStatusInBodyHeader()) {
                         renderPanelStatus();
                     }

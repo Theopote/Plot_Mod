@@ -105,12 +105,17 @@ public final class RoadVariableCrossSections {
         if (!(obj instanceof RoadVariableCrossSections other)) {
             return false;
         }
-        return getTransitionMode() == other.getTransitionMode()
-            && Objects.equals(stations, other.stations);
+        if (getTransitionMode() != other.getTransitionMode()) {
+            return false;
+        }
+        List<StationCrossSection> left = isValid() ? sortedStations() : stations;
+        List<StationCrossSection> right = other.isValid() ? other.sortedStations() : other.stations;
+        return Objects.equals(left, right);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(getTransitionMode(), stations);
+        List<StationCrossSection> canonical = isValid() ? sortedStations() : stations;
+        return Objects.hash(getTransitionMode(), canonical);
     }
 }

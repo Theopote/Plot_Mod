@@ -308,7 +308,16 @@ public final class RoadEdgeBuildOrchestrator {
         if (networkNodeElevations == null || networkNodeElevations.isEmpty()) {
             return null;
         }
-        double halfWidth = RoadDimensionUtils.halfExtentFromCenter(crossSection.carriagewayWidth) * unitsPerBlock;
+        ResolvedCrossSection startSection = startNode != null
+            ? RoadModelUtils.resolveCrossSectionAtNode(network, edge, startNode.getId(), host.config())
+            : crossSection;
+        ResolvedCrossSection endSection = endNode != null
+            ? RoadModelUtils.resolveCrossSectionAtNode(network, edge, endNode.getId(), host.config())
+            : crossSection;
+        double startHalfWidth = RoadDimensionUtils.halfExtentFromCenter(
+            (startSection != null ? startSection : crossSection).carriagewayWidth) * unitsPerBlock;
+        double endHalfWidth = RoadDimensionUtils.halfExtentFromCenter(
+            (endSection != null ? endSection : crossSection).carriagewayWidth) * unitsPerBlock;
         JunctionEndpointSnapTargets.ElevatedRoadIdResolver elevatedResolver = host::resolveElevatedRoadId;
         Integer startY = endpointSnapElevation(
             startNode, edge, network, networkNodeElevations, heightInfos, true, elevatedResolver);
@@ -320,11 +329,12 @@ public final class RoadEdgeBuildOrchestrator {
         double skipEnd = trim.endpointTrim().skipEnd();
         double scale = unitsPerBlock > 1e-9 ? unitsPerBlock : 1.0;
         double transition = RoadCorridorWidth.PORTAL_TRANSITION_CLEAR_BAND_BLOCKS * scale;
-        double fallbackBlend = EndpointElevationSnapResolver.blendRadius(halfWidth, unitsPerBlock);
+        double startFallbackBlend = EndpointElevationSnapResolver.blendRadius(startHalfWidth, unitsPerBlock);
+        double endFallbackBlend = EndpointElevationSnapResolver.blendRadius(endHalfWidth, unitsPerBlock);
         double startCore = skipStart > 1e-9 ? skipStart : 0.0;
         double endCore = skipEnd > 1e-9 ? skipEnd : 0.0;
-        double startBlend = startCore > 1e-9 ? startCore + transition : fallbackBlend;
-        double endBlend = endCore > 1e-9 ? endCore + transition : fallbackBlend;
+        double startBlend = startCore > 1e-9 ? startCore + transition : startFallbackBlend;
+        double endBlend = endCore > 1e-9 ? endCore + transition : endFallbackBlend;
         return EndpointElevationSnapResolver.resolveForEdge(
             startNode,
             endNode,

@@ -62,10 +62,12 @@ public final class StationFacilityJunctionTrim {
         double skipEnd = 0.0;
 
         if (startNode != null && shouldTrimAtEndpoint(network, road, edge, startNode)) {
-            skipStart = skipDistanceAtNode(network, startNode, edge, crossSection, config, unitsPerBlock);
+            ResolvedCrossSection startSection = resolveSectionAtNode(network, road, edge, startNode, crossSection, config);
+            skipStart = skipDistanceAtNode(network, startNode, edge, startSection, config, unitsPerBlock);
         }
         if (endNode != null && shouldTrimAtEndpoint(network, road, edge, endNode)) {
-            skipEnd = skipDistanceAtNode(network, endNode, edge, crossSection, config, unitsPerBlock);
+            ResolvedCrossSection endSection = resolveSectionAtNode(network, road, edge, endNode, crossSection, config);
+            skipEnd = skipDistanceAtNode(network, endNode, edge, endSection, config, unitsPerBlock);
         }
 
         skipStart = clampSkip(skipStart, edgeLength);
@@ -136,13 +138,28 @@ public final class StationFacilityJunctionTrim {
                     RoadJunctionGeometry.resolveEffectiveJunctionRadius(
                         connected,
                         connectedEdge -> RoadDimensionUtils.halfExtentFromCenter(
-                            RoadModelUtils.resolveCrossSection(network, connectedEdge, config)
+                            RoadModelUtils.resolveCrossSectionAtNode(network, connectedEdge, node.getId(), config)
                                 .totalHardSurfaceWidthBlocks()),
                         RoadJunctionGeometry.DEFAULT_JUNCTION_RADIUS));
             }
         }
 
         return baseSkipBlocks * scale;
+    }
+
+    private static ResolvedCrossSection resolveSectionAtNode(
+            RoadNetwork network,
+            Road road,
+            RoadEdge edge,
+            RoadNode node,
+            ResolvedCrossSection fallback,
+            RoadSystemConfig config) {
+        if (!com.plot.plugin.road.model.section.VariableCrossSectionResolver.hasVariableSections(road)) {
+            return fallback;
+        }
+        ResolvedCrossSection resolved = RoadModelUtils.resolveCrossSectionAtNode(
+            network, edge, node.getId(), config);
+        return resolved != null ? resolved : fallback;
     }
 
     private static List<RoadEdge> connectedEdges(RoadNetwork network, RoadNode node) {

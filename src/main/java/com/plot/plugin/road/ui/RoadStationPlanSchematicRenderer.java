@@ -5,6 +5,8 @@ import com.plot.plugin.road.RoadEdgeListHelper;
 import com.plot.plugin.road.model.Road;
 import com.plot.plugin.road.model.RoadEdge;
 import com.plot.plugin.road.model.RoadNetwork;
+import com.plot.plugin.road.station.OrientedRoadSegment;
+import com.plot.plugin.road.station.RoadStationing;
 import com.plot.plugin.ui.PluginUiColors;
 import com.plot.utils.PlotI18n;
 import imgui.ImColor;
@@ -15,6 +17,7 @@ import imgui.flag.ImGuiMouseButton;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.ToDoubleFunction;
 
 /**
  * 道路级平面示意：整路折线 + 播放头 + 桩号/区间标记；点击折线可设置画布域桩号。
@@ -35,6 +38,8 @@ public final class RoadStationPlanSchematicRenderer {
     private static final int COLOR_MARKER_SELECTED = PluginUiColors.WARNING;
     private static final int COLOR_INTERVAL = ImColor.rgba(77, 166, 255, 160);
     private static final int COLOR_INTERVAL_SELECTED = ImColor.rgba(255, 176, 64, 200);
+    private static final int COLOR_WIDTH_RIBBON = ImColor.rgba(77, 166, 255, 52);
+    private static final int COLOR_WIDTH_RIBBON_EDGE = ImColor.rgba(120, 195, 255, 110);
 
     /** 点状桩号标记（变截面等）。 */
     public record StationMarker(float canvasStation, boolean selected) {
@@ -71,6 +76,19 @@ public final class RoadStationPlanSchematicRenderer {
             List<StationMarker> markers,
             List<StationInterval> intervals,
             float previewHeight) {
+        return renderWithWidths(
+            network, road, playheadCanvas, canvasLength, markers, intervals, previewHeight, null);
+    }
+
+    public static Float renderWithWidths(
+            RoadNetwork network,
+            Road road,
+            float playheadCanvas,
+            float canvasLength,
+            List<StationMarker> markers,
+            List<StationInterval> intervals,
+            float previewHeight,
+            ToDoubleFunction<Float> widthBlocksAtCanvasStation) {
         if (network == null || road == null || canvasLength <= 1e-6f) {
             return null;
         }
@@ -107,53 +125,70 @@ public final class RoadStationPlanSchematicRenderer {
         float cy = (y0 + y1) * 0.5f;
 
         List<ImVec2> screen = new ArrayList<>(points.size());
-        for (Vec2d p : points) {
-            screen.add(new ImVec2(
+        double[] cumArc = new double[points.size()];
+        for (int i = 0; i < points.size(); i++) {
+            Vec2d p = points.get(i);
+            ImVec2 sp = new ImVec2(
                 cx + (float) ((p.x - midX) * scale),
-                cy - (float) ((p.y - midY) * scale)));
-        }
-
-        for (int i = 0; i < screen.size() - 1; i++) {
-            ImVec2 a = screen.get(i);
-            ImVec2 b = screen.get(i + 1);
-            drawList.addLine(a.x, a.y, b.x, b.y, COLOR_LINE, 2.2f);
-        }
-
-        if (intervals != null) {
-            for (StationInterval interval : intervals) {
-                drawIntervalAlongPolyline(
-                    drawList,
-                    screen,
-                    canvasLength,
-                    interval.startCanvas(),
-                    interval.endCanvas(),
-                    interval.selected() ? COLOR_INTERVAL_SELECTED : COLOR_INTERVAL,
-                    interval.selected() ? 4.5f : 3.2f);
+                cy - (float) ((p.y - midY) * scale));
+            screen.add(sp);
+            if (i > 0) {
+                ImVec2 prev = screen.get(i - 1);
+                cumArc[i] = cumArc[i - 1] + Math.hypot(sp.x - prev.x, sp.y - prev.y);
             }
         }
 
-        ImVec2 start = screen.getFirst();
-        ImVec2 end = screen.getLast();
-        drawList.addCircleFilled(start.x, start.y, 4.5f, COLOR_START);
-        drawList.addCircleFilled(end.x, end.y, 4.5f, COLOR_END);
+        drawList.pushClipRect(x0 + 1f, y0 + 1f, x1 - 1f, y1 - 1f, true);
+        try {
+            if (widthBlocksAtCanvasStation != null) {
+                drawVariableWidthRibbon(drawList, screen, cumArc, canvasLength, widthBlocksAtCanvasStation);
+            }
 
-        if (markers != null) {
-            for (StationMarker marker : markers) {
-                ImVec2 p = screenPointAtStation(screen, canvasLength, marker.canvasStation());
-                if (p == null) {
-                    continue;
+            for (int i = 0; i < screen.size() - 1; i++) {
+                ImVec2 a = screen.get(i);
+                ImVec2 b = screen.get(i + 1);
+                drawList.addLine(a.x, a.y, b.x, b.y, COLOR_LINE, 2.2f);
+            }
+
+            if (intervals != null) {
+                for (StationInterval interval : intervals) {
+                    drawIntervalAlongPolyline(
+                        drawList,
+                        screen,
+                        cumArc,
+                        canvasLength,
+                        interval.startCanvas(),
+                        interval.endCanvas(),
+                        interval.selected() ? COLOR_INTERVAL_SELECTED : COLOR_INTERVAL,
+                        interval.selected() ? 4.5f : 3.2f);
                 }
-                int color = marker.selected() ? COLOR_MARKER_SELECTED : COLOR_MARKER;
-                float r = marker.selected() ? 5f : 3.5f;
-                drawList.addCircleFilled(p.x, p.y, r, color);
             }
-        }
 
-        ImVec2 cursor = screenPointAtStation(screen, canvasLength, playheadCanvas);
-        if (cursor != null) {
-            // 只画当前位置圆点；跟随文字与图例重复，不再绘制。
-            drawList.addCircleFilled(cursor.x, cursor.y, 4.5f, COLOR_CURSOR);
-            drawList.addCircle(cursor.x, cursor.y, 7f, COLOR_CURSOR, 0, 1.5f);
+            ImVec2 start = screen.getFirst();
+            ImVec2 end = screen.getLast();
+            drawList.addCircleFilled(start.x, start.y, 4.5f, COLOR_START);
+            drawList.addCircleFilled(end.x, end.y, 4.5f, COLOR_END);
+
+            if (markers != null) {
+                for (StationMarker marker : markers) {
+                    ImVec2 p = screenPointAtStation(screen, cumArc, canvasLength, marker.canvasStation());
+                    if (p == null) {
+                        continue;
+                    }
+                    int color = marker.selected() ? COLOR_MARKER_SELECTED : COLOR_MARKER;
+                    float r = marker.selected() ? 5f : 3.5f;
+                    drawList.addCircleFilled(p.x, p.y, r, color);
+                }
+            }
+
+            ImVec2 cursor = screenPointAtStation(screen, cumArc, canvasLength, playheadCanvas);
+            if (cursor != null) {
+                // 只画当前位置圆点；跟随文字与图例重复，不再绘制。
+                drawList.addCircleFilled(cursor.x, cursor.y, 4.5f, COLOR_CURSOR);
+                drawList.addCircle(cursor.x, cursor.y, 7f, COLOR_CURSOR, 0, 1.5f);
+            }
+        } finally {
+            drawList.popClipRect();
         }
 
         drawLegend(drawList, x0, y1, width);
@@ -168,6 +203,65 @@ public final class RoadStationPlanSchematicRenderer {
             return null;
         }
         return Math.clamp(frac, 0f, 1f) * Math.max(0.001f, canvasLength);
+    }
+
+    private static void drawVariableWidthRibbon(
+            ImDrawList drawList,
+            List<ImVec2> screen,
+            double[] cumArc,
+            float canvasLength,
+            ToDoubleFunction<Float> widthBlocksAtCanvasStation) {
+        double totalArc = cumArc[cumArc.length - 1];
+        if (totalArc <= 1e-6) {
+            return;
+        }
+        int samples = 36;
+        double[] widths = new double[samples + 1];
+        double maxWidth = 1.0;
+        for (int i = 0; i <= samples; i++) {
+            float station = canvasLength * (i / (float) samples);
+            double w = widthBlocksAtCanvasStation.applyAsDouble(station);
+            widths[i] = Double.isFinite(w) && w > 0.0 ? w : 1.0;
+            maxWidth = Math.max(maxWidth, widths[i]);
+        }
+        float maxHalfPx = 9.0f;
+        ImVec2[] leftPts = new ImVec2[samples + 1];
+        ImVec2[] rightPts = new ImVec2[samples + 1];
+        for (int i = 0; i <= samples; i++) {
+            float frac = i / (float) samples;
+            ImVec2 center = pointAtFractionScreen(screen, cumArc, frac);
+            ImVec2 prev = pointAtFractionScreen(screen, cumArc, Math.max(0f, frac - 0.01f));
+            ImVec2 next = pointAtFractionScreen(screen, cumArc, Math.min(1f, frac + 0.01f));
+            if (center == null || prev == null || next == null) {
+                continue;
+            }
+            float dx = next.x - prev.x;
+            float dy = next.y - prev.y;
+            float len = (float) Math.hypot(dx, dy);
+            if (len <= 1e-5f) {
+                leftPts[i] = center;
+                rightPts[i] = center;
+                continue;
+            }
+            float nx = -dy / len;
+            float ny = dx / len;
+            float halfPx = (float) Math.max(2.0, (widths[i] / maxWidth) * maxHalfPx);
+            leftPts[i] = new ImVec2(center.x + nx * halfPx, center.y + ny * halfPx);
+            rightPts[i] = new ImVec2(center.x - nx * halfPx, center.y - ny * halfPx);
+        }
+        for (int i = 0; i < samples; i++) {
+            if (leftPts[i] == null || leftPts[i + 1] == null) {
+                continue;
+            }
+            drawList.addQuadFilled(
+                leftPts[i].x, leftPts[i].y,
+                leftPts[i + 1].x, leftPts[i + 1].y,
+                rightPts[i + 1].x, rightPts[i + 1].y,
+                rightPts[i].x, rightPts[i].y,
+                COLOR_WIDTH_RIBBON);
+            drawList.addLine(leftPts[i].x, leftPts[i].y, leftPts[i + 1].x, leftPts[i + 1].y, COLOR_WIDTH_RIBBON_EDGE, 1f);
+            drawList.addLine(rightPts[i].x, rightPts[i].y, rightPts[i + 1].x, rightPts[i + 1].y, COLOR_WIDTH_RIBBON_EDGE, 1f);
+        }
     }
 
     /**
@@ -231,6 +325,27 @@ public final class RoadStationPlanSchematicRenderer {
 
     static List<Vec2d> buildRoadPolyline(RoadNetwork network, Road road) {
         List<Vec2d> out = new ArrayList<>();
+        if (RoadStationing.isStationable(network, road)) {
+            for (OrientedRoadSegment segment : RoadStationing.orientedSegments(network, road)) {
+                RoadEdge edge = network.getEdge(segment.edgeId());
+                if (edge == null) {
+                    continue;
+                }
+                List<Vec2d> pts = edge.getCenterlinePoints();
+                if (pts == null || pts.isEmpty()) {
+                    continue;
+                }
+                List<Vec2d> oriented = segment.forward() ? pts : pts.reversed();
+                int start = (!out.isEmpty() && near(out.getLast(), oriented.getFirst())) ? 1 : 0;
+                for (int i = start; i < oriented.size(); i++) {
+                    out.add(oriented.get(i));
+                }
+            }
+            if (out.size() >= 2) {
+                return out;
+            }
+            out.clear();
+        }
         for (String id : RoadEdgeListHelper.orderedSegmentIds(network, road)) {
             RoadEdge edge = network.getEdge(id);
             if (edge == null) {
@@ -254,6 +369,7 @@ public final class RoadStationPlanSchematicRenderer {
     private static void drawIntervalAlongPolyline(
             ImDrawList drawList,
             List<ImVec2> screen,
+            double[] cumArc,
             float canvasLength,
             float startCanvas,
             float endCanvas,
@@ -271,7 +387,7 @@ public final class RoadStationPlanSchematicRenderer {
         ImVec2 prev = null;
         for (int i = 0; i <= samples; i++) {
             float t = a + (b - a) * (i / (float) samples);
-            ImVec2 p = screenPointAtStation(screen, canvasLength, t);
+            ImVec2 p = screenPointAtStation(screen, cumArc, canvasLength, t);
             if (p == null) {
                 continue;
             }
@@ -284,42 +400,41 @@ public final class RoadStationPlanSchematicRenderer {
 
     private static ImVec2 screenPointAtStation(
             List<ImVec2> screen,
+            double[] cumArc,
             float canvasLength,
             float canvasStation) {
         float clamped = Math.clamp(canvasStation, 0f, Math.max(0.001f, canvasLength));
         // 示意坐标按折线屏上弧长比例映射，与点击回写一致。
         float frac = clamped / Math.max(0.001f, canvasLength);
-        return pointAtFractionScreen(screen, frac);
+        return pointAtFractionScreen(screen, cumArc, frac);
     }
 
-    private static ImVec2 pointAtFractionScreen(List<ImVec2> screen, float fraction) {
-        if (screen == null || screen.size() < 2) {
+    private static ImVec2 pointAtFractionScreen(List<ImVec2> screen, double[] cumArc, float fraction) {
+        if (screen == null || screen.size() < 2 || cumArc == null || cumArc.length != screen.size()) {
             return null;
         }
-        double total = 0.0;
-        for (int i = 0; i < screen.size() - 1; i++) {
-            ImVec2 a = screen.get(i);
-            ImVec2 b = screen.get(i + 1);
-            total += Math.hypot(b.x - a.x, b.y - a.y);
-        }
+        double total = cumArc[cumArc.length - 1];
         if (total <= 1e-9) {
             return screen.getFirst();
         }
         double target = Math.clamp(fraction, 0f, 1f) * total;
-        double acc = 0.0;
-        for (int i = 0; i < screen.size() - 1; i++) {
-            ImVec2 a = screen.get(i);
-            ImVec2 b = screen.get(i + 1);
-            double seg = Math.hypot(b.x - a.x, b.y - a.y);
-            if (acc + seg >= target - 1e-9) {
-                double u = seg <= 1e-9 ? 0.0 : (target - acc) / seg;
-                return new ImVec2(
-                    (float) (a.x + (b.x - a.x) * u),
-                    (float) (a.y + (b.y - a.y) * u));
+        int lo = 0;
+        int hi = cumArc.length - 1;
+        while (lo + 1 < hi) {
+            int mid = (lo + hi) >>> 1;
+            if (cumArc[mid] <= target) {
+                lo = mid;
+            } else {
+                hi = mid;
             }
-            acc += seg;
         }
-        return screen.getLast();
+        double seg = cumArc[hi] - cumArc[lo];
+        double u = seg <= 1e-9 ? 0.0 : Math.clamp((target - cumArc[lo]) / seg, 0.0, 1.0);
+        ImVec2 a = screen.get(lo);
+        ImVec2 b = screen.get(hi);
+        return new ImVec2(
+            (float) (a.x + (b.x - a.x) * u),
+            (float) (a.y + (b.y - a.y) * u));
     }
 
     static float nearestFractionOnPolyline(List<ImVec2> screen, float mx, float my) {

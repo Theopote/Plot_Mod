@@ -21,6 +21,8 @@ import com.plot.utils.PlotI18n;
 import imgui.ImDrawList;
 import imgui.ImGui;
 import imgui.flag.ImGuiCol;
+import imgui.flag.ImGuiFocusedFlags;
+import imgui.flag.ImGuiKey;
 import imgui.flag.ImGuiMouseButton;
 import imgui.flag.ImGuiSelectableFlags;
 import imgui.flag.ImGuiWindowFlags;
@@ -53,6 +55,8 @@ public final class VariableCrossSectionEditor {
     private boolean stationMoveCheckpointPushed;
     private final ImFloat stationInputBuffer = new ImFloat(0f);
     private boolean stationInputActive;
+    private StationDraft editingStationDraft;
+    private float stationInputInitialWorld = Float.NaN;
 
     /** 本帧长度展示上下文：内部桩号为画布域，滑条/文案为世界投影（与路径面板一致，1m=1格）。 */
     private RoadNetwork lengthNetwork;
@@ -60,6 +64,8 @@ public final class VariableCrossSectionEditor {
     private ICoordinateService lengthCoordinates;
     private float canvasLength;
     private float worldLength;
+    private float cachedWorldPerCanvas = 1f;
+    private float lastRailSiblingWidth;
 
     private final CrossSectionDesignerPanel detailPanel = new CrossSectionDesignerPanel();
     private CrossSectionDraftMutator cachedMutator;
@@ -81,6 +87,8 @@ public final class VariableCrossSectionEditor {
         stationMoveCheckpointPushed = false;
         stationInputBuffer.set(0f);
         stationInputActive = false;
+        editingStationDraft = null;
+        stationInputInitialWorld = Float.NaN;
         draftsDirty = false;
         invalidateSmoothPreviewCache();
         cachedMutator = null;
@@ -127,11 +135,14 @@ public final class VariableCrossSectionEditor {
         canvasLength = (float) RoadStationing.canonicalLength(network, road);
         worldLength = (float) RoadLengthDisplay.canvasToBlocks(
             canvasLength, network, road, lengthCoordinates);
+        cachedWorldPerCanvas = (canvasLength > 1e-6f && worldLength > 1e-6f)
+            ? (worldLength / canvasLength)
+            : 1f;
         validationLength = canvasLength;
         syncDrafts(road, config);
         clampSelection();
 
-        renderTransitionMode(onHistory);
+        renderTransitionMode(road, canvasLength, onHistory, config);
         ImGui.spacing();
 
         float totalWidth = ImGui.getContentRegionAvailX();
@@ -142,6 +153,7 @@ public final class VariableCrossSectionEditor {
             + ImGui.getStyle().getWindowPaddingX() * 2f;
         float railWidth = Math.max(legendRailMin, (totalWidth - spacing) * STATION_RAIL_WIDTH_FRACTION);
         railWidth = Math.min(railWidth, Math.max(legendRailMin, totalWidth - spacing - 160f));
+        lastRailSiblingWidth = railWidth + spacing;
         float detailWidth = Math.max(160f, totalWidth - spacing - railWidth);
         float startX = ImGui.getCursorPosX();
         float startY = ImGui.getCursorPosY();
@@ -150,7 +162,7 @@ public final class VariableCrossSectionEditor {
         ImGui.setCursorPos(startX, startY);
         ImGui.beginChild("##vcs_station_rail", railWidth, bodyHeight, true, ImGuiWindowFlags.None);
         try {
-            renderPlanSchematic(network, road, canvasLength);
+            renderPlanSchematic(network, road, canvasLength, config);
             ImGui.spacing();
             renderStationRail(road, canvasLength, chainageDisplay, onHistory, config);
         } finally {
@@ -165,12 +177,31 @@ public final class VariableCrossSectionEditor {
             ImGui.endChild();
         }
 
+        if (ImGui.isWindowFocused(ImGuiFocusedFlags.RootAndChildWindows)
+                && !ImGui.getIO().getWantTextInput()
+                && selectedIndex >= 0 && selectedIndex < drafts.size()
+                && ImGui.isKeyPressed(ImGuiKey.Delete)) {
+            deleteSelectedStation(road, onHistory, config);
+        }
+
         if (draftsDirty) {
             applyDraftsIfChanged(road, config);
         }
     }
 
-    private void renderTransitionMode(Runnable onHistory) {
+    private float fastCanvasToWorld(float canvasStation) {
+        return canvasStation * cachedWorldPerCanvas;
+    }
+
+    private float fastWorldToCanvas(float worldStation) {
+        return cachedWorldPerCanvas > 1e-6f ? (worldStation / cachedWorldPerCanvas) : worldStation;
+    }
+
+    private void renderTransitionMode(
+            Road road,
+            float roadLength,
+            Runnable onHistory,
+            RoadSystemConfig config) {
         ImInt index = new ImInt(draftTransitionMode == VariableCrossSectionTransitionMode.SMOOTH ? 1 : 0);
         String[] labels = {
             PlotI18n.tr("plugin.road.variable_cross_section_transition.step"),
@@ -180,7 +211,7 @@ public final class VariableCrossSectionEditor {
         float comboW = Math.max(
             96f,
             ImGui.calcTextSize(labels[0]).x + ImGui.calcTextSize(labels[1]).x + 40f);
-        ImGui.setNextItemWidth(Math.min(comboW, ImGui.getContentRegionAvailX() * 0.45f));
+        ImGui.setNextItemWidth(Math.min(comboW, ImGui.getContentRegionAvailX() * 0.42f));
         if (ImGui.combo(
                 PlotI18n.tr("plugin.road.variable_cross_section_transition") + "##vcs_transition",
                 index,
@@ -199,9 +230,116 @@ public final class VariableCrossSectionEditor {
                     ? PlotI18n.tr("plugin.road.variable_cross_section_hint_smooth")
                     : PlotI18n.tr("plugin.road.variable_cross_section_hint"));
         }
+
+        ImGui.sameLine(0f, 12f);
+        float templateW = Math.clamp(ImGui.getContentRegionAvailX(), 96f, 180f);
+        ImGui.setNextItemWidth(templateW);
+        if (ImGui.beginCombo("##vcs_templates", PlotI18n.tr("plugin.road.variable_cross_section_template"))) {
+            if (ImGui.selectable(PlotI18n.tr("plugin.road.variable_cross_section_template.bus_bay"))) {
+                applyQuickTemplate(road, roadLength, onHistory, config, QuickTemplate.BUS_BAY);
+            }
+            if (ImGui.selectable(PlotI18n.tr("plugin.road.variable_cross_section_template.toll_widen"))) {
+                applyQuickTemplate(road, roadLength, onHistory, config, QuickTemplate.TOLL_WIDEN);
+            }
+            if (ImGui.selectable(PlotI18n.tr("plugin.road.variable_cross_section_template.narrow_middle"))) {
+                applyQuickTemplate(road, roadLength, onHistory, config, QuickTemplate.NARROW_MIDDLE);
+            }
+            ImGui.endCombo();
+        }
     }
 
-    private void renderPlanSchematic(RoadNetwork network, Road road, float roadLength) {
+    private enum QuickTemplate {
+        BUS_BAY,
+        TOLL_WIDEN,
+        NARROW_MIDDLE
+    }
+
+    private void applyQuickTemplate(
+            Road road,
+            float roadLength,
+            Runnable onHistory,
+            RoadSystemConfig config,
+            QuickTemplate template) {
+        if (road == null || roadLength <= 4f) {
+            return;
+        }
+        if (onHistory != null) {
+            onHistory.run();
+        }
+        RoadCrossSection base = road.getCrossSection() != null ? road.getCrossSection() : new RoadCrossSection();
+        CrossSectionDraft baseDraft = CrossSectionDraft.fromCrossSection(base, config);
+        int baseLanes = Math.max(1, baseDraft.laneCount());
+
+        drafts.clear();
+        draftTransitionMode = VariableCrossSectionTransitionMode.SMOOTH;
+        switch (template) {
+            case BUS_BAY -> {
+                float center = Math.clamp(
+                    playheadStation > 1f && playheadStation < roadLength - 1f
+                        ? playheadStation : roadLength * 0.5f,
+                    roadLength * 0.15f,
+                    roadLength * 0.85f);
+                float taper = Math.min(fastWorldToCanvas(10f), roadLength * 0.12f);
+                float bayHalf = Math.min(fastWorldToCanvas(12f), roadLength * 0.18f);
+                float s0 = Math.max(0f, center - bayHalf - taper);
+                float s1 = Math.max(s0 + 1f, center - bayHalf);
+                float s2 = Math.min(roadLength - 1f, center + bayHalf);
+                float s3 = Math.min(roadLength, s2 + taper);
+                RoadCrossSection wide = base.copy();
+                CrossSectionDraft wideDraft = CrossSectionDraft.fromCrossSection(wide, config);
+                wideDraft.setLaneCount(Math.min(8, baseLanes + 1));
+                RoadCrossSection wideSec = wideDraft.toCrossSection();
+                addTemplateDraft(s0, base, config);
+                addTemplateDraft(s1, wideSec, config);
+                if (s2 > s1 + 0.5f) {
+                    addTemplateDraft(s2, wideSec, config);
+                }
+                if (s3 > s2 + 0.5f) {
+                    addTemplateDraft(s3, base, config);
+                }
+            }
+            case TOLL_WIDEN -> {
+                float s0 = roadLength * 0.65f;
+                float s1 = roadLength * 0.85f;
+                RoadCrossSection wide = base.copy();
+                CrossSectionDraft wideDraft = CrossSectionDraft.fromCrossSection(wide, config);
+                wideDraft.setLaneCount(Math.min(8, baseLanes + 2));
+                addTemplateDraft(s0, base, config);
+                addTemplateDraft(s1, wideDraft.toCrossSection(), config);
+            }
+            case NARROW_MIDDLE -> {
+                float s0 = roadLength * 0.25f;
+                float s1 = roadLength * 0.35f;
+                float s2 = roadLength * 0.65f;
+                float s3 = roadLength * 0.75f;
+                RoadCrossSection narrow = base.copy();
+                CrossSectionDraft narrowDraft = CrossSectionDraft.fromCrossSection(narrow, config);
+                narrowDraft.setLaneCount(Math.min(2, baseLanes));
+                RoadCrossSection narrowSec = narrowDraft.toCrossSection();
+                addTemplateDraft(s0, base, config);
+                addTemplateDraft(s1, narrowSec, config);
+                addTemplateDraft(s2, narrowSec, config);
+                addTemplateDraft(s3, base, config);
+            }
+        }
+        selectedIndex = drafts.isEmpty() ? -1 : 0;
+        sortDraftsKeepingSelection();
+        if (selectedIndex >= 0) {
+            selectIndex(selectedIndex, true);
+        }
+        markDraftsDirty();
+        applyDraftsIfChanged(road, config);
+    }
+
+    private void addTemplateDraft(float station, RoadCrossSection section, RoadSystemConfig config) {
+        StationDraft d = new StationDraft();
+        d.station = Math.max(0f, station);
+        d.crossSectionDraft = CrossSectionDraft.fromCrossSection(section.copy(), config);
+        drafts.add(d);
+    }
+
+    private void renderPlanSchematic(
+            RoadNetwork network, Road road, float roadLength, RoadSystemConfig config) {
         float canvasMax = Math.max(0.001f, roadLength);
         playheadStation = Math.clamp(playheadStation, 0f, canvasMax);
         List<RoadStationPlanSchematicRenderer.StationMarker> markers = new ArrayList<>(drafts.size());
@@ -209,16 +347,28 @@ public final class VariableCrossSectionEditor {
             markers.add(new RoadStationPlanSchematicRenderer.StationMarker(
                 drafts.get(i).station, i == selectedIndex));
         }
+        List<StationCrossSection> ribbonStations = !drafts.isEmpty() && !hasInvalidDrafts()
+            ? currentStationsForPreview(road, config)
+            : List.of();
+        java.util.function.ToDoubleFunction<Float> widthFn = ribbonStations.isEmpty()
+            ? null
+            : station -> VariableCrossSectionResolver.resolve(
+                road.getCrossSection(),
+                ribbonStations,
+                draftTransitionMode,
+                station,
+                config).totalHardSurfaceWidthBlocks();
         // 左列窄宽：示意高度随列宽收敛，给下方桩号列表留空间。
         float planHeight = Math.clamp(ImGui.getContentRegionAvailX() * 0.9f, 96f, 132f);
-        Float clicked = RoadStationPlanSchematicRenderer.render(
+        Float clicked = RoadStationPlanSchematicRenderer.renderWithWidths(
             network,
             road,
             playheadStation,
             canvasMax,
             markers,
             List.of(),
-            planHeight);
+            planHeight,
+            widthFn);
         if (clicked == null) {
             return;
         }
@@ -282,7 +432,7 @@ public final class VariableCrossSectionEditor {
         renderStationRailFooter(road, roadLength, onHistory, config);
     }
 
-    /** 左轨底栏：添加与删除并排，窄栏时删除仍可读。 */
+    /** 左轨底栏：添加、复制、删除并排。 */
     private void renderStationRailFooter(
             Road road,
             float roadLength,
@@ -290,15 +440,18 @@ public final class VariableCrossSectionEditor {
             RoadSystemConfig config) {
         float avail = ImGui.getContentRegionAvailX();
         float spacing = ImGui.getStyle().getItemSpacingX();
-        float deleteW = Math.clamp(avail * 0.34f, 56f, 88f);
-        float addW = Math.max(72f, avail - spacing - deleteW);
+        boolean canCopyOrDelete = selectedIndex >= 0 && selectedIndex < drafts.size();
+        float deleteW = Math.clamp(avail * 0.26f, 44f, 64f);
+        float copyW = Math.clamp(avail * 0.26f, 44f, 64f);
+        float addW = Math.max(60f, avail - spacing * 2f - deleteW - copyW);
 
         if (ImGui.button(PlotI18n.tr("plugin.road.variable_cross_section_add") + "##vcs_add", addW, 0)) {
             if (onHistory != null) {
                 onHistory.run();
             }
+            float preferred = (drafts.isEmpty() && playheadStation <= 1e-4f) ? Float.NaN : playheadStation;
             StationDraft added = StationDraft.defaultEntry(
-                road, config, roadLength, drafts, playheadStation, templateDraftForAdd(playheadStation));
+                road, config, roadLength, drafts, preferred, templateDraftForAdd(playheadStation));
             drafts.add(added);
             selectedIndex = drafts.size() - 1;
             sortDraftsKeepingSelection();
@@ -308,19 +461,39 @@ public final class VariableCrossSectionEditor {
         }
         ImGui.sameLine(0f, spacing);
 
-        boolean canDelete = selectedIndex >= 0 && selectedIndex < drafts.size();
-        if (!canDelete) {
+        if (!canCopyOrDelete) {
             ImGui.beginDisabled();
         }
+        if (ImGui.button(PlotI18n.tr("plugin.road.variable_cross_section_duplicate_action") + "##vcs_dup", copyW, 0)
+                && canCopyOrDelete) {
+            if (onHistory != null) {
+                onHistory.run();
+            }
+            StationDraft source = drafts.get(selectedIndex);
+            float suggested = Math.min(roadLength, source.station + Math.max(1f, Math.min(10f, roadLength * 0.05f)));
+            StationDraft copied = StationDraft.defaultEntry(
+                road, config, roadLength, drafts, suggested, source);
+            drafts.add(copied);
+            selectedIndex = drafts.size() - 1;
+            sortDraftsKeepingSelection();
+            selectIndex(selectedIndex, true);
+            markDraftsDirty();
+            applyDraftsIfChanged(road, config);
+        }
+        if (ImGui.isItemHovered()) {
+            UIUtils.setTooltip(PlotI18n.tr("plugin.road.variable_cross_section_duplicate_hint"));
+        }
+        ImGui.sameLine(0f, spacing);
+
         ImGui.pushStyleColor(ImGuiCol.Button, PluginUiColors.DELETE);
         ImGui.pushStyleColor(ImGuiCol.ButtonHovered, PluginUiColors.DELETE_HOVER);
         ImGui.pushStyleColor(ImGuiCol.ButtonActive, PluginUiColors.DELETE_ACTIVE);
         boolean deleted = ImGui.button(PlotI18n.tr("plugin.road.delete") + "##var_xs_delete", deleteW, 0);
         ImGui.popStyleColor(3);
-        if (!canDelete) {
+        if (!canCopyOrDelete) {
             ImGui.endDisabled();
         }
-        if (deleted && canDelete) {
+        if (deleted && canCopyOrDelete) {
             deleteSelectedStation(road, onHistory, config);
         }
     }
@@ -356,26 +529,56 @@ public final class VariableCrossSectionEditor {
             mutator.setInheritRoadLighting(true);
             mutator.setInheritedStationLighting(road.getCrossSection().getStreetFurniture().getRoadLampPlacement());
 
-            ResolvedCrossSection smoothPreview = null;
+            ResolvedCrossSection previewOverride = null;
+            boolean inDefaultRegion = !drafts.isEmpty()
+                && playheadStation + 1e-4f < drafts.getFirst().station;
             if (draftTransitionMode == VariableCrossSectionTransitionMode.SMOOTH
                     && !hasInvalidDrafts()
                     && !stationMoveCheckpointPushed) {
-                smoothPreview = smoothPreviewAtPlayhead(road, config);
-                if (smoothPreview != null) {
+                previewOverride = smoothPreviewAtPlayhead(road, config);
+                if (previewOverride != null) {
+                    float worldPlayhead = fastCanvasToWorld(playheadStation);
+                    String stationText = com.plot.plugin.road.station.RoadStationing.format(
+                        worldPlayhead,
+                        com.plot.plugin.road.station.RoadStationFormat.DISTANCE_METERS);
                     RoadUiWidgets.textWrappedColored(
                         PluginUiColors.HINT_GRAY,
-                        VariableCrossSectionResolver.describeResolved(
-                            playheadStation, smoothPreview, chainageDisplay));
+                        PlotI18n.tr(
+                            "plugin.road.variable_cross_section_summary",
+                            stationText,
+                            previewOverride.carriagewayWidth,
+                            previewOverride.laneCount));
                 }
+            } else if (draftTransitionMode == VariableCrossSectionTransitionMode.STEP
+                    && inDefaultRegion
+                    && !stationMoveCheckpointPushed) {
+                previewOverride = road.getCrossSection() != null
+                    ? road.getCrossSection().resolve(config)
+                    : ResolvedCrossSection.fromConfig(config);
+                RoadUiWidgets.textWrappedColored(
+                    PluginUiColors.HINT_GRAY,
+                    PlotI18n.tr("plugin.road.variable_cross_section_default_region_hint"));
             }
             float maxSlope = draft.crossSectionDraft != null && draft.crossSectionDraft.maxSlope() > 0f
                 ? draft.crossSectionDraft.maxSlope()
                 : config.getMaxSlope();
             detailPanel.renderForDraft(
-                ctx, mutator, draft.crossSectionDraft, config, smoothPreview, maxSlope);
+                ctx, mutator, draft.crossSectionDraft, config, previewOverride, maxSlope,
+                onHistory, lastRailSiblingWidth);
         } finally {
             ImGui.popID();
         }
+    }
+
+    private List<StationCrossSection> currentStationsForPreview(Road road, RoadSystemConfig config) {
+        if (cachedSmoothStations == null) {
+            if (draftsDirty || road.getVariableCrossSections() == null) {
+                cachedSmoothStations = buildStations(drafts, config);
+            } else {
+                cachedSmoothStations = road.getVariableCrossSections().sortedStations();
+            }
+        }
+        return cachedSmoothStations;
     }
 
     /**
@@ -385,15 +588,7 @@ public final class VariableCrossSectionEditor {
         if (Float.compare(cachedSmoothPlayhead, playheadStation) == 0 && cachedSmoothPreview != null) {
             return cachedSmoothPreview;
         }
-        List<StationCrossSection> stations = cachedSmoothStations;
-        if (stations == null) {
-            if (draftsDirty || road.getVariableCrossSections() == null) {
-                stations = buildStations(drafts, config);
-            } else {
-                stations = road.getVariableCrossSections().sortedStations();
-            }
-            cachedSmoothStations = stations;
-        }
+        List<StationCrossSection> stations = currentStationsForPreview(road, config);
         cachedSmoothPreview = VariableCrossSectionResolver.resolve(
             road.getCrossSection(),
             stations,
@@ -416,9 +611,7 @@ public final class VariableCrossSectionEditor {
         float canvasMax = Math.max(0.001f, roadLength);
         playheadStation = Math.clamp(playheadStation, 0f, canvasMax);
         float worldMax = Math.max(0.001f, worldLength > 0f ? worldLength : canvasMax);
-        float worldPlayhead = (float) RoadLengthDisplay.canvasToBlocks(
-            playheadStation, lengthNetwork, lengthRoad, lengthCoordinates);
-        worldPlayhead = Math.clamp(worldPlayhead, 0f, worldMax);
+        float worldPlayhead = Math.clamp(fastCanvasToWorld(playheadStation), 0f, worldMax);
         float avail = ImGui.getContentRegionAvailX();
         float spacing = ImGui.getStyle().getItemSpacingX();
         float inputW = Math.clamp(avail * 0.28f, 64f, 96f);
@@ -428,10 +621,9 @@ public final class VariableCrossSectionEditor {
         boolean sliderChanged = ImGui.sliderFloat(
             "##vcs_station_slider", station, 0, worldMax, RoadUiFormat.SLIDER_METERS);
         boolean sliderActive = ImGui.isItemActive();
+        boolean sliderHovered = ImGui.isItemHovered();
         if (sliderChanged) {
-            playheadStation = (float) RoadLengthDisplay.blocksToCanvas(
-                station[0], lengthNetwork, lengthRoad, lengthCoordinates);
-            playheadStation = Math.clamp(playheadStation, 0f, canvasMax);
+            playheadStation = Math.clamp(fastWorldToCanvas(station[0]), 0f, canvasMax);
         }
 
         boolean moveSelected = ImGui.getIO().getKeyShift();
@@ -462,8 +654,8 @@ public final class VariableCrossSectionEditor {
         }
         index = selectedIndex;
         // 桩号标记固定在各 draft.station；播放头由滑块抓手表示。
-        drawStationMarkersOnSlider(roadLength, chainageDisplay);
-        if (ImGui.isItemHovered() && !sliderActive) {
+        boolean markerHovered = drawStationMarkersOnSlider(roadLength, chainageDisplay, sliderActive);
+        if (sliderHovered && !sliderActive && !markerHovered) {
             UIUtils.setTooltip(PlotI18n.tr("plugin.road.variable_cross_section_playhead_hint"));
         }
 
@@ -471,14 +663,12 @@ public final class VariableCrossSectionEditor {
         float selectedCanvasStation = (index >= 0 && index < drafts.size())
             ? drafts.get(index).station
             : playheadStation;
-        float worldStationValue = Math.clamp(
-            (float) RoadLengthDisplay.canvasToBlocks(
-                selectedCanvasStation, lengthNetwork, lengthRoad, lengthCoordinates),
-            0f,
-            worldMax);
+        float worldStationValue = Math.clamp(fastCanvasToWorld(selectedCanvasStation), 0f, worldMax);
         // 输入框绑定当前选中桩号（非播放头）；回车或失焦时才提交，避免键入中途跳变及污染撤销栈。
         if (!stationInputActive) {
             stationInputBuffer.set(worldStationValue);
+            editingStationDraft = null;
+            stationInputInitialWorld = worldStationValue;
         }
         ImGui.setNextItemWidth(inputW);
         boolean enterCommitted = ImGui.inputFloat(
@@ -488,29 +678,46 @@ public final class VariableCrossSectionEditor {
             0f,
             "%.2f",
             imgui.flag.ImGuiInputTextFlags.EnterReturnsTrue);
-        stationInputActive = ImGui.isItemActive();
+        boolean nowActive = ImGui.isItemActive();
+        if (nowActive && !stationInputActive && index >= 0 && index < drafts.size()) {
+            editingStationDraft = drafts.get(index);
+            stationInputInitialWorld = stationInputBuffer.get();
+        }
+        stationInputActive = nowActive;
         boolean committed = enterCommitted || ImGui.isItemDeactivatedAfterEdit();
-        if (committed && index >= 0 && index < drafts.size()) {
-            float canvasStation = (float) RoadLengthDisplay.blocksToCanvas(
-                Math.clamp(stationInputBuffer.get(), 0f, worldMax),
-                lengthNetwork, lengthRoad, lengthCoordinates);
-            canvasStation = Math.clamp(canvasStation, 0f, canvasMax);
-            if (Math.abs(canvasStation - drafts.get(index).station) > 1e-4f) {
-                if (onHistory != null) {
-                    onHistory.run();
+        if (committed) {
+            StationDraft targetDraft = editingStationDraft != null && drafts.contains(editingStationDraft)
+                ? editingStationDraft
+                : (index >= 0 && index < drafts.size() ? drafts.get(index) : null);
+            editingStationDraft = null;
+            boolean valueActuallyEdited = !Float.isFinite(stationInputInitialWorld)
+                || Math.abs(stationInputBuffer.get() - stationInputInitialWorld) > 1e-3f;
+            if (targetDraft != null && valueActuallyEdited) {
+                float canvasStation = Math.clamp(
+                    fastWorldToCanvas(Math.clamp(stationInputBuffer.get(), 0f, worldMax)),
+                    0f,
+                    canvasMax);
+                if (Math.abs(canvasStation - targetDraft.station) > 1e-4f) {
+                    if (onHistory != null) {
+                        onHistory.run();
+                    }
+                    targetDraft.station = canvasStation;
+                    if (index >= 0 && index < drafts.size() && drafts.get(index) == targetDraft) {
+                        playheadStation = canvasStation;
+                    }
+                    sortDraftsKeepingSelection();
+                    markDraftsDirty();
+                    applyDraftsIfChanged(road, config);
+                    index = selectedIndex;
                 }
-                playheadStation = canvasStation;
-                drafts.get(index).station = canvasStation;
-                sortDraftsKeepingSelection();
-                markDraftsDirty();
-                applyDraftsIfChanged(road, config);
-                index = selectedIndex;
             }
         }
         if (ImGui.isItemHovered()) {
-            UIUtils.setTooltip(PlotI18n.tr("plugin.road.variable_cross_section_station"));
+            UIUtils.setTooltip(PlotI18n.tr("plugin.road.variable_cross_section_station_input_hint"));
         }
 
+        // 为滑块下方选中三角预留垂直空间，避免遮挡下方错误提示。
+        ImGui.dummy(0f, 6f);
         if (index >= 0 && index < drafts.size()) {
             String validation = validateDraft(drafts.get(index), drafts, index, roadLength);
             if (validation != null) {
@@ -544,9 +751,10 @@ public final class VariableCrossSectionEditor {
      * 在刚渲染的桩号滑条轨道上绘制各桩号标记。
      * 选中：强调色三角；其它：灰色竖线；无效：警告色。点击标记切换选中。
      */
-    private void drawStationMarkersOnSlider(float roadLength, ChainageDisplayContext chainageDisplay) {
+    private boolean drawStationMarkersOnSlider(
+            float roadLength, ChainageDisplayContext chainageDisplay, boolean sliderActive) {
         if (drafts.isEmpty() || roadLength <= 1e-6f) {
-            return;
+            return false;
         }
         float x0 = ImGui.getItemRectMinX();
         float y0 = ImGui.getItemRectMinY();
@@ -555,7 +763,7 @@ public final class VariableCrossSectionEditor {
         float trackW = x1 - x0;
         float trackH = y1 - y0;
         if (trackW < 8f || trackH < 4f) {
-            return;
+            return false;
         }
         // 滑块抓手有内边距，标记按可用行程近似映射。
         float pad = Math.min(6f, trackW * 0.02f);
@@ -572,8 +780,7 @@ public final class VariableCrossSectionEditor {
         float worldMax = Math.max(0.001f, worldLength > 0f ? worldLength : roadLength);
         for (int i = 0; i < drafts.size(); i++) {
             StationDraft entry = drafts.get(i);
-            float worldStation = (float) RoadLengthDisplay.canvasToBlocks(
-                entry.station, lengthNetwork, lengthRoad, lengthCoordinates);
+            float worldStation = fastCanvasToWorld(entry.station);
             float t = Math.clamp(worldStation / worldMax, 0f, 1f);
             float mx = usable0 + usableW * t;
             String validation = validateDraft(entry, drafts, i, roadLength);
@@ -595,7 +802,7 @@ public final class VariableCrossSectionEditor {
             }
 
             float hitPad = 6f;
-            if (mouseX >= mx - hitPad && mouseX <= mx + hitPad && mouseY >= y0 - 2f && mouseY <= y1 + 8f) {
+            if (!sliderActive && mouseX >= mx - hitPad && mouseX <= mx + hitPad && mouseY >= y0 - 2f && mouseY <= y1 + 8f) {
                 hoveredIndex = i;
             }
         }
@@ -613,7 +820,9 @@ public final class VariableCrossSectionEditor {
                 // 允许单击标记直接选中该桩号（拖动滑块时不触发）。
                 selectIndex(hoveredIndex, true);
             }
+            return true;
         }
+        return false;
     }
 
     private CrossSectionDraftMutator mutatorFor(StationDraft draft, Runnable onHistory) {
@@ -694,19 +903,20 @@ public final class VariableCrossSectionEditor {
         return best;
     }
 
-    private static String formatRailLabel(
+    private String formatRailLabel(
             StationDraft draft,
             ChainageDisplayContext chainageDisplay,
             RoadNetwork network,
             Road road,
             ICoordinateService coordinates) {
-        String stationText = RoadLengthDisplay.formatChainage(
-            chainageDisplay, draft.station, network, road, coordinates);
-        return stationText
-            + "  W="
-            + draft.crossSectionDraft.width()
-            + " L="
-            + draft.crossSectionDraft.laneCount();
+        String stationText = com.plot.plugin.road.station.RoadStationing.format(
+            fastCanvasToWorld(draft.station),
+            com.plot.plugin.road.station.RoadStationFormat.DISTANCE_METERS);
+        return PlotI18n.tr(
+            "plugin.road.variable_cross_section_rail_label",
+            stationText,
+            draft.crossSectionDraft.width(),
+            draft.crossSectionDraft.laneCount());
     }
 
     private void syncDrafts(Road road, RoadSystemConfig config) {

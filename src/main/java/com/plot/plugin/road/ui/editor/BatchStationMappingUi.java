@@ -50,24 +50,22 @@ final class BatchStationMappingUi {
         if (preview == null) {
             return;
         }
+        String text = preview.clampedItems() > 0
+            ? PlotI18n.tr(
+                "plugin.road.floating_editor.batch_mapping.preview_stats",
+                preview.appliedTargets(),
+                preview.skippedTargets(),
+                preview.droppedItems(),
+                preview.clampedItems())
+            : PlotI18n.tr(
+                "plugin.road.floating_editor.batch_mapping.preview_stats_no_clamp",
+                preview.appliedTargets(),
+                preview.skippedTargets(),
+                preview.droppedItems());
         if (preview.hasWarnings()) {
-            ImGui.textColored(
-                PluginUiColors.WARNING,
-                PlotI18n.tr(
-                    "plugin.road.floating_editor.batch_mapping.preview_stats",
-                    preview.appliedTargets(),
-                    preview.skippedTargets(),
-                    preview.droppedItems(),
-                    preview.clampedItems()));
+            ImGui.textColored(PluginUiColors.WARNING, text);
         } else if (preview.appliedTargets() > 0) {
-            ImGui.textColored(
-                PluginUiColors.HINT_GRAY,
-                PlotI18n.tr(
-                    "plugin.road.floating_editor.batch_mapping.preview_stats",
-                    preview.appliedTargets(),
-                    preview.skippedTargets(),
-                    preview.droppedItems(),
-                    preview.clampedItems()));
+            ImGui.textColored(PluginUiColors.HINT_GRAY, text);
         }
     }
 

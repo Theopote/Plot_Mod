@@ -118,8 +118,20 @@ public final class VariableCrossSectionEditorApplier {
             RoadVariableCrossSections source,
             Set<String> targetRoadIds,
             BatchStationMappingMode mappingMode) {
-        if (network == null || sourceRoad == null || source == null || targetRoadIds == null) {
+        if (network == null || sourceRoad == null || targetRoadIds == null) {
             return BatchApplyReport.empty();
+        }
+        if (source == null) {
+            int applied = 0;
+            int skipped = 0;
+            for (String targetId : targetRoadIds) {
+                if (network.getRoad(targetId) != null) {
+                    applied++;
+                } else {
+                    skipped++;
+                }
+            }
+            return new BatchApplyReport(applied, skipped, 0, 0);
         }
         BatchStationMappingMode mode = mappingMode != null
             ? mappingMode

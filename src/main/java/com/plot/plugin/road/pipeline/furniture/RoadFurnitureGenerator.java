@@ -110,7 +110,7 @@ public final class RoadFurnitureGenerator {
             segments,
             heightInfos,
             crossSections.samplingOriented().forward(),
-            crossSections::chainageAtGeometryLocal,
+            crossSections::sectionStationAtGeometryLocal,
             unitsPerBlock,
             designElevation,
             buildProfile,
@@ -145,11 +145,15 @@ public final class RoadFurnitureGenerator {
                     }
                 }
                 double skipDistance = crossSection.carriagewayWidth * unitsPerBlock;
+                double spacingCanvas = placeSpacing * (unitsPerBlock > 1e-9 ? unitsPerBlock : 1.0);
                 if (traveledHolder[0] + 1e-6 < nextPlacementHolder[0]) {
                     return;
                 }
-                nextPlacementHolder[0] = traveledHolder[0] + Math.max(placeSpacing, skipDistance);
-                double offset = (RoadDimensionUtils.maxLateralOffset(crossSection.carriagewayWidth)
+                nextPlacementHolder[0] = traveledHolder[0] + Math.max(spacingCanvas, skipDistance);
+                double lateralBlocks = placeLeftHolder[0]
+                    ? RoadDimensionUtils.maxLateralOffset(crossSection.carriagewayWidth)
+                    : Math.abs(RoadDimensionUtils.minLateralOffset(crossSection.carriagewayWidth));
+                double offset = (lateralBlocks
                     + crossSection.outerBandBlockCount()
                     + 0.5) * unitsPerBlock;
                 double side = placeLeftHolder[0] ? offset : -offset;

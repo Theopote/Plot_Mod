@@ -32,7 +32,7 @@ public final class VariableCrossSectionPersistence {
         }
         List<StationCrossSection> sorted = variable.sortedStations();
         if (sorted.isEmpty()) {
-            sorted = variable.getStations();
+            sorted = deduplicateAndSort(variable.getStations());
         }
         if (sorted.isEmpty()) {
             return null;
@@ -52,18 +52,42 @@ public final class VariableCrossSectionPersistence {
         if (data == null || data.stations == null || data.stations.isEmpty()) {
             return null;
         }
-        RoadVariableCrossSections variable = new RoadVariableCrossSections();
-        variable.setTransitionMode(VariableCrossSectionTransitionMode.fromStorage(data.transitionMode));
+        List<StationCrossSection> parsed = new ArrayList<>();
         for (StationEntryData entryData : data.stations) {
             if (entryData == null || entryData.crossSection == null
                     || !Double.isFinite(entryData.station) || entryData.station < 0.0) {
                 continue;
             }
-            variable.addStation(StationCrossSection.at(
+            parsed.add(StationCrossSection.at(
                 entryData.station,
                 entryData.crossSection.toCrossSection()
             ));
         }
-        return variable.isEmpty() ? null : variable;
+        List<StationCrossSection> clean = deduplicateAndSort(parsed);
+        if (clean.isEmpty()) {
+            return null;
+        }
+        return new RoadVariableCrossSections(
+            clean,
+            VariableCrossSectionTransitionMode.fromStorage(data.transitionMode));
+    }
+
+    private static List<StationCrossSection> deduplicateAndSort(List<StationCrossSection> raw) {
+        if (raw == null || raw.isEmpty()) {
+            return List.of();
+        }
+        java.util.TreeMap<Double, StationCrossSection> byStation = new java.util.TreeMap<>();
+        for (StationCrossSection entry : raw) {
+            if (entry == null || !Double.isFinite(entry.getStation()) || entry.getStation() < 0.0) {
+                continue;
+            }
+            double s = entry.getStation();
+            Double existing = byStation.floorKey(s + 1e-9);
+            if (existing != null && Math.abs(existing - s) <= 1e-9) {
+                byStation.remove(existing);
+            }
+            byStation.put(s, entry);
+        }
+        return List.copyOf(byStation.values());
     }
 }

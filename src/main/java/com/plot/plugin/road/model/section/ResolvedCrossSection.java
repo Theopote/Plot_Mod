@@ -694,17 +694,14 @@ public final class ResolvedCrossSection {
         if (from == null) {
             return to;
         }
-        if (to == null || t <= 0.0) {
+        if (to == null || !Double.isFinite(t) || t <= 0.0) {
             return from;
         }
         if (t >= 1.0) {
             return to;
         }
         ResolvedCrossSection discrete = t < 0.5 ? from : to;
-
-        int markingWidth = CarriagewayWidthRules.derivedCarriagewayWidth(
-            discrete.laneWidths, discrete.centerLineStyle, discrete.laneDividers, 0)
-            - discrete.laneWidths.stream().mapToInt(Integer::intValue).sum();
+        int markingWidth = markingWidthOf(discrete);
         int interpolatedWidth = interpolateCarriagewayWidth(from, to, t);
         // Single-lane sections also represent legacy undivided roads with an authored total width.
         int carriagewayWidth = discrete.laneCount == 1 ? interpolatedWidth : Math.clamp(interpolatedWidth,
@@ -808,6 +805,12 @@ public final class ResolvedCrossSection {
             discrete.retainingWallMaterial,
             slopeBatterMaxRun
         );
+    }
+
+    private static int markingWidthOf(ResolvedCrossSection section) {
+        return CarriagewayWidthRules.derivedCarriagewayWidth(
+            section.laneWidths, section.centerLineStyle, section.laneDividers, 0)
+            - section.laneWidths.stream().mapToInt(Integer::intValue).sum();
     }
 
     private static int effectiveWidth(boolean enabled, int width) {

@@ -203,6 +203,7 @@ public final class RoadCorridorPlanBuilder {
             Set<Integer> localDaylightSegments) {
         Set<Integer> daylight = localDaylightSegments != null ? localDaylightSegments : Set.of();
         List<StationSample> stations = new ArrayList<>();
+        double scale = unitsPerBlock > 1e-9 ? unitsPerBlock : 1.0;
         RoadPathStationSampler.forEachLocated(
             segments,
             heightInfos,
@@ -225,7 +226,7 @@ public final class RoadCorridorPlanBuilder {
                     segmentIndex,
                     RoadConstructionClassifier.constructionTypeAt(constructionTypes, segmentIndex),
                     WaterCrossingConstructionResolver.isCausewayFillStation(
-                        profileWaterCrossings, chainage),
+                        profileWaterCrossings, local / scale),
                     daylight.contains(segmentIndex))));
         return stations;
     }
@@ -427,10 +428,11 @@ public final class RoadCorridorPlanBuilder {
                 plan.setRoadbedWaterMarkingActive(false);
             }
         } else {
+            double scale = unitsPerBlock > 1e-9 ? unitsPerBlock : 1.0;
             double splitT = waterAuthDiffers
                 ? causewayBoundarySplitT(
-                    from.chainage(),
-                    to.chainage(),
+                    from.geometryLocal() / scale,
+                    to.geometryLocal() / scale,
                     from.allowWaterEmbankment(),
                     profileWaterCrossings)
                 : 0.5;

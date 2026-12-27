@@ -71,6 +71,18 @@ public final class CrossSectionDesignerPanel {
             RoadSystemConfig config,
             ResolvedCrossSection previewOverride,
             float overrideMaxSlope) {
+        renderForDraft(ctx, mutator, draft, config, previewOverride, overrideMaxSlope, null, 0f);
+    }
+
+    public void renderForDraft(
+            RoadUiContext ctx,
+            CrossSectionDraftMutator mutator,
+            CrossSectionDraft draft,
+            RoadSystemConfig config,
+            ResolvedCrossSection previewOverride,
+            float overrideMaxSlope,
+            Runnable beforeMutation,
+            float extraSiblingWidth) {
         if (mutator == null || draft == null || config == null) {
             return;
         }
@@ -79,7 +91,8 @@ public final class CrossSectionDesignerPanel {
             mutator,
             false,
             null,
-            null,
+            beforeMutation,
+            extraSiblingWidth,
             () -> {
                 if (previewOverride != null) {
                     float maxSlope = Float.isFinite(overrideMaxSlope) && overrideMaxSlope > 0f
@@ -107,15 +120,26 @@ public final class CrossSectionDesignerPanel {
             Road bridgeRoad,
             Runnable beforeBridgeMutation,
             Runnable previewRenderer) {
+        renderDualColumn(ctx, mutator, includeBridge, bridgeRoad, beforeBridgeMutation, 0f, previewRenderer);
+    }
+
+    private void renderDualColumn(
+            RoadUiContext ctx,
+            CrossSectionDraftMutator mutator,
+            boolean includeBridge,
+            Road bridgeRoad,
+            Runnable beforeBridgeMutation,
+            float extraSiblingWidth,
+            Runnable previewRenderer) {
         float totalWidth = ImGui.getContentRegionAvailX();
         float columnHeight = ImGui.getContentRegionAvailY();
         if (totalWidth < 80f || columnHeight < 40f) {
             return;
         }
         float spacing = ImGui.getStyle().getItemSpacingX();
-        // 页签文案完整显示所需右栏宽；左右等宽 → 驱动外壳加宽。
+        // 页签文案完整显示所需右栏宽；左右等宽 + 外部左轨宽 → 驱动外壳加宽。
         float tabsWidth = measureParamsTabsWidth(includeBridge);
-        RoadFloatingEditorShell.noteContentMinWidth(tabsWidth * 2f + spacing);
+        RoadFloatingEditorShell.noteContentMinWidth(tabsWidth * 2f + spacing + Math.max(0f, extraSiblingWidth));
         float columnWidth = Math.max(80f, (totalWidth - spacing) * 0.5f);
         float startX = ImGui.getCursorPosX();
         float startY = ImGui.getCursorPosY();
@@ -424,6 +448,9 @@ public final class CrossSectionDesignerPanel {
                         mutator.setRoadsideEdgeMode(presetDraft.roadsideEdgeMode());
                         mutator.setFillSlopeRatio(presetDraft.fillSlopeRatio());
                         mutator.setCutSlopeRatio(presetDraft.cutSlopeRatio());
+                        mutator.setFillSlopeMaterial(presetDraft.fillSlopeMaterial());
+                        mutator.setCutSlopeMaterial(presetDraft.cutSlopeMaterial());
+                        mutator.setRetainingWallMaterial(presetDraft.retainingWallMaterial());
                     }
                     invalidate();
                 }

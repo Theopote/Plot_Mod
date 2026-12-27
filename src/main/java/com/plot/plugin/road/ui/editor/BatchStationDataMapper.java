@@ -76,6 +76,9 @@ public final class BatchStationDataMapper {
         if (mode == BatchStationMappingMode.ABSOLUTE) {
             return station;
         }
+        if (!Double.isFinite(sourceLength) || !Double.isFinite(targetLength)) {
+            return Double.NaN;
+        }
         double src = Math.max(sourceLength, 0.0);
         double dst = Math.max(targetLength, 0.0);
         if (src <= EPSILON || dst <= EPSILON) {
@@ -85,7 +88,8 @@ public final class BatchStationDataMapper {
     }
 
     public static boolean canMapProportionally(double sourceLength, double targetLength) {
-        return Math.max(sourceLength, 0.0) > EPSILON && Math.max(targetLength, 0.0) > EPSILON;
+        return Double.isFinite(sourceLength) && Double.isFinite(targetLength)
+            && Math.max(sourceLength, 0.0) > EPSILON && Math.max(targetLength, 0.0) > EPSILON;
     }
 
     private static MapResult<RoadVariableCrossSections> mapVariableProportional(

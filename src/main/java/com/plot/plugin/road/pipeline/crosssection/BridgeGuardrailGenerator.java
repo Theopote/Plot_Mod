@@ -141,7 +141,7 @@ public final class BridgeGuardrailGenerator {
             segments,
             heightInfos,
             crossSections.samplingOriented().forward(),
-            crossSections::chainageAtGeometryLocal,
+            crossSections::sectionStationAtGeometryLocal,
             unitsPerBlock,
             designElevation,
             buildProfile,

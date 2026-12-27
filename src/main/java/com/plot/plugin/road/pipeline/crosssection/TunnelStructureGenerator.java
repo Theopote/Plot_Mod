@@ -164,7 +164,7 @@ public final class TunnelStructureGenerator {
                     continue;
                 }
                 int targetY = host.snapEndpointElevation(center, resolvedY.getAsInt());
-                double chainage = crossSections.chainageAtGeometryLocal(geometryLocal);
+                double chainage = crossSections.sectionStationAtGeometryLocal(geometryLocal);
                 ResolvedCrossSection crossSection = crossSections.resolve(chainage);
                 int envelopeWidth = RoadCorridorWidth.gradingEnvelopeWidthBlocks(crossSection);
                 if (envelopeWidth <= 0) {

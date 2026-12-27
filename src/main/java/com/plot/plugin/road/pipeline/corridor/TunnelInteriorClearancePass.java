@@ -134,7 +134,7 @@ public final class TunnelInteriorClearancePass {
                     continue;
                 }
                 int targetY = host.snapEndpointElevation(center, resolvedY.getAsInt());
-                double chainage = crossSections.chainageAtGeometryLocal(geometryLocal);
+                double chainage = crossSections.sectionStationAtGeometryLocal(geometryLocal);
                 ResolvedCrossSection crossSection = crossSections.resolve(chainage);
                 int envelopeWidth = RoadCorridorWidth.gradingEnvelopeWidthBlocks(crossSection);
                 if (envelopeWidth <= 0) {
@@ -186,7 +186,7 @@ public final class TunnelInteriorClearancePass {
             return 0;
         }
         int targetY = resolvedY.getAsInt();
-        double chainage = crossSections.chainageAtGeometryLocal(geometryLocalAtVertex);
+        double chainage = crossSections.sectionStationAtGeometryLocal(geometryLocalAtVertex);
         ResolvedCrossSection crossSection = crossSections.resolve(chainage);
         int envelopeWidth = RoadCorridorWidth.gradingEnvelopeWidthBlocks(crossSection);
         if (envelopeWidth <= 0) {
