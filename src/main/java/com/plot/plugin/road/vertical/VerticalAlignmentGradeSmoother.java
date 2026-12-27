@@ -11,7 +11,7 @@ import java.util.List;
 /** Limits each tangent grade, including short runs between adjacent PVIs. */
 public final class VerticalAlignmentGradeSmoother {
 
-    private static final float GRADE_TOLERANCE_PERCENT = 0.05f;
+    private static final float GRADE_TOLERANCE_PERCENT = 1e-4f;
     private static final double STATION_EPSILON = 1e-9;
     private static final int MAX_ITERATIONS = 64;
 
@@ -22,6 +22,9 @@ public final class VerticalAlignmentGradeSmoother {
     }
 
     public static boolean exceedsGradeLimit(RoadVerticalAlignment alignment, float maxGradePercent) {
+        if (!Float.isFinite(maxGradePercent) || maxGradePercent <= 0.0f) {
+            return true;
+        }
         double maxGrade = maxAbsTangentGrade(alignment);
         return !Double.isFinite(maxGrade) || maxGrade > maxGradePercent + GRADE_TOLERANCE_PERCENT;
     }
@@ -30,7 +33,8 @@ public final class VerticalAlignmentGradeSmoother {
      * 平缓纵断面。固定首点桩号与标高；可调整其余 PVI 标高。
      */
     public static Result smooth(RoadVerticalAlignment source, float maxGradePercent) {
-        if (!VerticalAlignmentGeometry.isEvaluable(source)) {
+        if (!VerticalAlignmentGeometry.isEvaluable(source)
+                || !Float.isFinite(maxGradePercent) || maxGradePercent <= 0.0f) {
             return new Result(source != null ? source.copy() : new RoadVerticalAlignment(), false, false);
         }
         if (!exceedsGradeLimit(source, maxGradePercent)) {

@@ -205,7 +205,7 @@ public final class VerticalProfileChartController {
         host.profileEditSession().updateCurveLength(interaction.draggedCurveLength());
     }
 
-    public void applyProfilePointInsert(
+    public boolean applyProfilePointInsert(
             RoadUiContext ctx,
             RoadNetwork network,
             Road road,
@@ -214,7 +214,7 @@ public final class VerticalProfileChartController {
         if (!interaction.addPointRequested()
                 || interaction.addPointLocalDistance() == null
                 || interaction.addPointElevation() == null) {
-            return;
+            return false;
         }
         host.recordUndoPointBeforeEdit();
         double roadLength = RoadStationing.canonicalLength(network, road);
@@ -233,7 +233,7 @@ public final class VerticalProfileChartController {
             insertElevation);
         if (!result.success()) {
             ctx.status().warning(insertFailureMessage(result.reason()));
-            return;
+            return false;
         }
         road.setVerticalAlignment(result.alignment());
         com.plot.plugin.road.vertical.ProfileSourceEdits.markWorkingCopyEdited(road);
@@ -244,6 +244,7 @@ public final class VerticalProfileChartController {
         host.editorState().selectedProfilePvi = findNearestPviIndex(result.alignment(), insertStation);
         host.propagateJunctionGrades(ctx, network, road);
         host.notifyWorkingProfileChanged();
+        return true;
     }
 
     public void renderProfileInteractionHint() {
@@ -288,17 +289,22 @@ public final class VerticalProfileChartController {
             "plugin.road.profile_pvi_elevation_range",
             RoadUiFormat.format(bounds.minY()),
             RoadUiFormat.format(bounds.maxY())));
+        double clamped = bounds.clamp(pviHeightInput.get());
         if (ImGui.button(PlotI18n.tr("plugin.road.profile_intersection_apply_height"))
                 && Float.isFinite(pviHeightInput.get())) {
             host.recordUndoPointBeforeEdit();
             ProfileEditSession profileEditSession = host.profileEditSession();
             profileEditSession.setElevationBounds(bounds);
             profileEditSession.beginNumericEdit(road);
-            profileEditSession.updatePviElevation(network, road, pviIndex, bounds.clamp(pviHeightInput.get()));
+            profileEditSession.updatePviElevation(network, road, pviIndex, clamped);
             profileEditSession.commitEdit(
-                network, road, ctx.networkManager().getConfig(), host.windowSession(), null,
+                network, road, ctx.networkManager().getConfig(), host.windowSession(),
+                () -> host.propagateJunctionGrades(ctx, network, road),
                 host::notifyWorkingProfileChanged);
-            pviHeightInput.set((float) bounds.clamp(pviHeightInput.get()));
+            pviHeightInput.set((float) clamped);
+            if (editorState.selectedProfilePvi == pviIndex) {
+                editorState.selectedProfileElevation[0] = (float) clamped;
+            }
             ctx.requestOverlayRefresh();
         }
         ImGui.endDisabled();

@@ -50,9 +50,12 @@ public final class VerticalAlignmentJunctionSynchronizer {
                 if (Math.abs(pvi.getStation() - entry.getValue()) > STATION_TOLERANCE) continue;
                 RoadNode node = network.getNode(entry.getKey());
                 if (node == null) continue;
+                var evaluated = VerticalAlignmentGeometry.elevationAt(
+                    road.getVerticalAlignment(), entry.getValue());
+                if (evaluated.isEmpty()) continue;
                 Double previous = node.getManualElevation();
                 node.setManualElevation(
-                    VerticalAlignmentGeometry.elevationAt(road.getVerticalAlignment(), entry.getValue()).orElseThrow(),
+                    evaluated.getAsDouble(),
                     ManualElevationOrigin.PROFILE_PROPAGATED);
                 if (previous == null || Math.abs(previous - node.getManualElevation()) > 1e-6) {
                     changedNodeIds.add(node.getId());
@@ -71,12 +74,16 @@ public final class VerticalAlignmentJunctionSynchronizer {
         for (Map.Entry<String, Double> entry : junctionStations(network, road).entrySet()) {
             RoadNode node = network.getNode(entry.getKey());
             if (node == null || node.getManualElevation() == null) continue;
-            targets.put(entry.getValue(), node.getManualElevation());
-            int index = matchingPviIndex(road.getVerticalAlignment().getPvis(), entry.getValue());
-            if (index < 0 || road.getVerticalAlignment().getPvis().get(index).getConstraint()
+            var pvis = road.getVerticalAlignment().getPvis();
+            int index = matchingPviIndex(pvis, entry.getValue());
+            double targetStation = index >= 0 ? pvis.get(index).getStation() : entry.getValue();
+            targets.put(targetStation, node.getManualElevation());
+            var evaluated = VerticalAlignmentGeometry.elevationAt(
+                road.getVerticalAlignment(), targetStation);
+            if (index < 0 || pvis.get(index).getConstraint()
                     != VerticalControlPointConstraint.JUNCTION_FIXED
-                    || Math.abs(VerticalAlignmentGeometry.elevationAt(road.getVerticalAlignment(), entry.getValue())
-                        .orElseThrow() - node.getManualElevation()) > 1e-6) changed++;
+                    || evaluated.isEmpty()
+                    || Math.abs(evaluated.getAsDouble() - node.getManualElevation()) > 1e-6) changed++;
         }
         if (!targets.isEmpty()) RoadProfileConstraintSynchronizer.setElevations(road, targets, false);
         return changed;

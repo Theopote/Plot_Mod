@@ -83,35 +83,39 @@ public final class VerticalProfileNetworkPropagator {
         Set<String> queuedNodeIds = new HashSet<>();
         for (String nodeId : seedNodeIds) enqueue(queue, queuedNodeIds, nodeId);
 
-        Set<String> visitedRoadIds = new HashSet<>(initiallyVisitedRoadIds);
+        Set<String> protectedRoadIds = new HashSet<>(initiallyVisitedRoadIds);
         List<RoadResult> results = new ArrayList<>();
         int passes = 0;
         while (!queue.isEmpty() && passes < MAX_PROPAGATION_PASSES) {
-            String nodeId = queue.removeFirst();
-            queuedNodeIds.remove(nodeId);
-            RoadNode node = network.getNode(nodeId);
+            int waveSize = queue.size();
             passes++;
-            if (node == null || node.getManualElevation() == null || node.isGradeSeparated()) continue;
+            for (int w = 0; w < waveSize; w++) {
+                String nodeId = queue.removeFirst();
+                queuedNodeIds.remove(nodeId);
+                RoadNode node = network.getNode(nodeId);
+                if (node == null || node.getManualElevation() == null || node.isGradeSeparated()) continue;
 
-            for (String roadId : network.getDistinctRoadIdsAtNode(nodeId)) {
-                if (!visitedRoadIds.add(roadId)) continue;
-                Road road = network.getRoad(roadId);
-                RoadResult result = resolveRoad(network, road, node, maxGradeResolver);
-                if (result == null) continue;
-                results.add(result);
-                if (road.getEffectiveProfileSource() == ProfileSource.EDITED) {
-                    for (String changedNodeId : VerticalAlignmentJunctionSynchronizer
-                            .publishJunctionElevations(network, road)) {
-                        if (!changedNodeId.equals(nodeId)) {
-                            enqueue(queue, queuedNodeIds, changedNodeId);
+                for (String roadId : network.getDistinctRoadIdsAtNode(nodeId)) {
+                    if (protectedRoadIds.contains(roadId)) continue;
+                    Road road = network.getRoad(roadId);
+                    RoadResult result = resolveRoad(network, road, node, maxGradeResolver);
+                    if (result == null) continue;
+                    results.add(result);
+                    if (!result.changed()) continue;
+                    if (road.getEffectiveProfileSource() == ProfileSource.EDITED) {
+                        for (String changedNodeId : VerticalAlignmentJunctionSynchronizer
+                                .publishJunctionElevations(network, road)) {
+                            if (!changedNodeId.equals(nodeId)) {
+                                enqueue(queue, queuedNodeIds, changedNodeId);
+                            }
                         }
-                    }
-                } else if (road.getVerticalMode() == RoadVerticalMode.FLAT && result.changed()) {
-                    for (String connectedNodeId
-                            : VerticalAlignmentJunctionSynchronizer.junctionStations(network, road)
-                                .keySet()) {
-                        if (!connectedNodeId.equals(nodeId)) {
-                            enqueue(queue, queuedNodeIds, connectedNodeId);
+                    } else if (road.getVerticalMode() == RoadVerticalMode.FLAT) {
+                        for (String connectedNodeId
+                                : VerticalAlignmentJunctionSynchronizer.junctionStations(network, road)
+                                    .keySet()) {
+                            if (!connectedNodeId.equals(nodeId)) {
+                                enqueue(queue, queuedNodeIds, connectedNodeId);
+                            }
                         }
                     }
                 }

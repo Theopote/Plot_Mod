@@ -293,6 +293,22 @@ public final class VerticalProfileEditorBody {
         });
     }
 
+    public void deleteSelectedPviIfAllowed(RoadUiContext ctx, RoadNetwork network, Road road) {
+        if (ctx == null || network == null || road == null) {
+            return;
+        }
+        if (RoadVerticalStrategy.fromRoad(road) == RoadVerticalStrategy.FLAT) {
+            return;
+        }
+        if (host.selectedIntersectionIndex() >= 0) {
+            return;
+        }
+        int pviIndex = host.editorState().selectedProfilePvi;
+        if (pviIndex >= 0 && VerticalProfileControlPoints.canDelete(network, road, pviIndex)) {
+            chartController.deleteProfilePvi(ctx, network, road, pviIndex);
+        }
+    }
+
     public void renderMissingProfileActions(RoadUiContext ctx, RoadNetwork network, Road road) {
         chartController.renderMissingProfileActions(ctx, network, road);
     }
@@ -453,6 +469,7 @@ public final class VerticalProfileEditorBody {
                 profileEditSession.beginPviEdit(road);
             }
         }
+        boolean insertedPviThisFrame = false;
         if (flatMode) {
             if (interaction.selectedPviIndex() >= 0 && interaction.selectedPviIndex() <= 1) {
                 editorState.selectedProfilePvi = interaction.selectedPviIndex();
@@ -492,10 +509,12 @@ public final class VerticalProfileEditorBody {
             if (interaction.contextMenuPviIndex() >= 0) {
                 editorState.contextMenuPvi = interaction.contextMenuPviIndex();
             }
-            chartController.applyProfilePointInsert(ctx, editingNetwork, road, chartData, interaction);
+            insertedPviThisFrame = chartController.applyProfilePointInsert(
+                ctx, editingNetwork, road, chartData, interaction);
             chartController.updateProfileCurveHandleDraft(interaction);
             chartController.renderProfilePviContextMenu(ctx, editingNetwork, road);
         }
+        int preClearIntersectionDragIndex = host.activeIntersectionDragIndex();
         if (interaction.activeIntersectionDragIndex() >= 0) {
             host.setActiveIntersectionDragIndex(interaction.activeIntersectionDragIndex());
             host.setActiveIntersectionDragTarget(interaction.activeIntersectionDragTarget());
@@ -573,7 +592,9 @@ public final class VerticalProfileEditorBody {
         }
         if (interaction.intersectionDragFinished()) {
             List<RoadProfileIntersection> committedIntersections = List.copyOf(intersections);
-            int finishedIntersectionDragIndex = host.activeIntersectionDragIndex();
+            int finishedIntersectionDragIndex = preClearIntersectionDragIndex >= 0
+                ? preClearIntersectionDragIndex
+                : host.activeIntersectionDragIndex();
             profileEditSession.commitEdit(
                 editingNetwork,
                 road,
@@ -612,7 +633,9 @@ public final class VerticalProfileEditorBody {
         int chartPvi = flatMode
             ? VerticalProfileDetailPane.clampFlatEndpointPvi(interaction.selectedPviIndex())
             : interaction.selectedPviIndex();
-        if (chartIntersection >= 0) {
+        if (insertedPviThisFrame && editorState.selectedProfilePvi >= 0) {
+            host.setSelectedIntersectionIndex(-1);
+        } else if (chartIntersection >= 0) {
             host.setSelectedIntersectionIndex(chartIntersection);
             editorState.selectedProfilePvi = -1;
             editorState.activeProfilePvi = -1;

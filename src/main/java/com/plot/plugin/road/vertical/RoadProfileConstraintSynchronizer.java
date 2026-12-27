@@ -25,7 +25,11 @@ public final class RoadProfileConstraintSynchronizer {
         }
     }
 
-    private record Point(String roadId, double station) { }
+    private record Point(String roadId, double station) {
+        Point {
+            station = Double.isFinite(station) ? Math.rint(station * 1e6) / 1e6 : station;
+        }
+    }
     /** For separation, a is below b. Otherwise a and b share one elevation. */
     private record Link(String id, Point a, Point b, boolean separated, double clearance) { }
     private static final class Group {
@@ -138,7 +142,7 @@ public final class RoadProfileConstraintSynchronizer {
             group.pinned = true;
         }
         // Project minimum-clearance inequalities. A surplus is retained, never collapsed to equality.
-        int budget = Math.max(1, 2 * groups.size() + 1);
+        int budget = Math.max(4, 4 * groups.size() + 2);
         for (int pass = 0; pass < budget; pass++) {
             boolean changed = false;
             for (Link link : links) {
@@ -152,8 +156,27 @@ public final class RoadProfileConstraintSynchronizer {
                 }
                 if (upper.elevation - lower.elevation >= link.clearance - EPSILON) continue;
                 if (lower == upper || lower.pinned && upper.pinned) continue;
-                if (upper.pinned) lower.elevation = upper.elevation - link.clearance;
-                else upper.elevation = lower.elevation + link.clearance;
+                if (upper.pinned) {
+                    lower.elevation = upper.elevation - link.clearance;
+                } else if (lower.pinned) {
+                    upper.elevation = lower.elevation + link.clearance;
+                } else if (upper.priority > lower.priority + EPSILON) {
+                    double desiredLower = upper.elevation - link.clearance;
+                    if (desiredLower == bounds.clamp(desiredLower)) {
+                        lower.elevation = desiredLower;
+                    } else {
+                        lower.elevation = bounds.clamp(desiredLower);
+                        upper.elevation = lower.elevation + link.clearance;
+                    }
+                } else {
+                    double desiredUpper = lower.elevation + link.clearance;
+                    if (desiredUpper == bounds.clamp(desiredUpper)) {
+                        upper.elevation = desiredUpper;
+                    } else {
+                        upper.elevation = bounds.clamp(desiredUpper);
+                        lower.elevation = upper.elevation - link.clearance;
+                    }
+                }
                 changed = true;
             }
             if (!changed) break;
@@ -427,6 +450,7 @@ public final class RoadProfileConstraintSynchronizer {
             double maximum = VerticalProfileControlPoints.maxCurveLength(points, i);
             if (smoothNewAnchors && newAnchor && !point.hasCurve()) length = Math.min(8.0, maximum);
             if (length != null) length = Math.min(length, maximum);
+            if (length != null && length <= EPSILON) length = null;
             points.set(i, new PointOfVerticalIntersection(point.getStation(), point.getElevation(), length, point.getConstraint()));
         }
         var updated = VerticalProfileControlPoints.withAnchoredElevations(new RoadVerticalAlignment(points), anchors);
@@ -548,17 +572,33 @@ public final class RoadProfileConstraintSynchronizer {
                 }
                 return;
             }
-            Point upper = ordered.stream().filter(p -> p.roadId.equals(node.getElevatedRoadId())).findFirst()
-                .orElseGet(() -> ordered.stream().max(Comparator.comparingDouble(roleHeight)
+            String elevatedRoadId = node.getElevatedRoadId();
+            List<Point> upperGroup;
+            if (elevatedRoadId != null) {
+                upperGroup = ordered.stream().filter(p -> p.roadId.equals(elevatedRoadId)).toList();
+            } else {
+                upperGroup = List.of();
+            }
+            if (upperGroup.isEmpty()) {
+                Point best = ordered.stream().max(Comparator.comparingDouble(roleHeight)
                     .thenComparing(Point::roadId))
-                    .orElseThrow());
-            List<Point> lower = ordered.stream().filter(p -> !p.equals(upper)).toList();
+                    .orElseThrow();
+                upperGroup = ordered.stream().filter(p -> p.roadId.equals(best.roadId)).toList();
+            }
+            Set<Point> upperSet = new HashSet<>(upperGroup);
+            List<Point> lower = ordered.stream().filter(p -> !upperSet.contains(p)).toList();
+            for (int i = 1; i < upperGroup.size(); i++) {
+                links.add(new Link("node:" + nodeId, upperGroup.getFirst(), upperGroup.get(i), false, 0));
+            }
+            if (lower.isEmpty()) {
+                return;
+            }
             for (int i = 1; i < lower.size(); i++) {
                 links.add(new Link("node:" + nodeId, lower.getFirst(), lower.get(i), false, 0));
             }
-            links.add(new Link("node:" + nodeId, lower.getFirst(), upper, true,
+            links.add(new Link("node:" + nodeId, lower.getFirst(), upperGroup.getFirst(), true,
                 GradeSeparationClearance.forNode(
-                    node.getCrossingClearance(), node, network, upper.roadId, config)));
+                    node.getCrossingClearance(), node, network, upperGroup.getFirst().roadId, config)));
         });
         return links;
     }

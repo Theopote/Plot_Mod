@@ -335,12 +335,13 @@ public final class FlatProfileCompiler {
     private static double cappedTransitionLength(
             double incomingRun,
             double required) {
+        double safeRun = Math.max(0.0, incomingRun);
         double suggested = VerticalProfileDesignRules.MIN_GRADE_RUN_LENGTH;
         double length = Math.max(suggested, required);
         if (!Double.isFinite(length) || length <= EPSILON) {
-            return Math.clamp(required, 0.0, incomingRun);
+            return Math.clamp(Double.isFinite(required) ? required : 0.0, 0.0, safeRun);
         }
-        return Math.min(length, incomingRun);
+        return Math.min(length, safeRun);
     }
 
     private static void appendFlatSegment(
@@ -400,6 +401,7 @@ public final class FlatProfileCompiler {
                 continue;
             }
             if (sameElevation
+                    && previous.getConstraint() != VerticalControlPointConstraint.JUNCTION_FIXED
                     && simplified.size() >= 2
                     && Math.abs(simplified.get(simplified.size() - 2).getElevation() - current.getElevation())
                         <= EPSILON) {

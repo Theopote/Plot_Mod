@@ -48,7 +48,8 @@ public final class VerticalProfileAutoFixer {
         PointOfVerticalIntersection anchor = original.get(anchorIndex);
 
         if (anchorIndex > 0 && original.get(anchorIndex - 1).isAutomaticallyMovable()
-                && movablePvi.test(anchorIndex - 1)) {
+                && movablePvi.test(anchorIndex - 1)
+                && !withinLimit(original.get(anchorIndex - 1), anchor, maxGradePercent)) {
             int neighborIndex = anchorIndex - 1;
             PointOfVerticalIntersection neighbor = original.get(neighborIndex);
             double required = Math.max(
@@ -60,8 +61,9 @@ public final class VerticalProfileAutoFixer {
                 ? 0.0
                 : original.get(neighborIndex - 1).getStation()
                     + VerticalProfileDesignRules.MIN_GRADE_RUN_LENGTH;
-            double upperBound = anchor.getStation()
-                - VerticalProfileDesignRules.MIN_GRADE_RUN_LENGTH;
+            double upperBound = Math.min(
+                neighbor.getStation(),
+                anchor.getStation() - VerticalProfileDesignRules.MIN_GRADE_RUN_LENGTH);
             if (lowerBound <= upperBound + EPSILON) {
                 double station = Math.max(lowerBound, Math.min(upperBound, desired));
                 edited.set(neighborIndex, copyAtStation(neighbor, station));
@@ -70,7 +72,8 @@ public final class VerticalProfileAutoFixer {
 
         if (anchorIndex + 1 < original.size()
                 && original.get(anchorIndex + 1).isAutomaticallyMovable()
-                && movablePvi.test(anchorIndex + 1)) {
+                && movablePvi.test(anchorIndex + 1)
+                && !withinLimit(anchor, original.get(anchorIndex + 1), maxGradePercent)) {
             int neighborIndex = anchorIndex + 1;
             PointOfVerticalIntersection neighbor = original.get(neighborIndex);
             double required = Math.max(
@@ -82,11 +85,24 @@ public final class VerticalProfileAutoFixer {
                 ? roadLength
                 : original.get(neighborIndex + 1).getStation()
                     - VerticalProfileDesignRules.MIN_GRADE_RUN_LENGTH;
-            double lowerBound = anchor.getStation()
-                + VerticalProfileDesignRules.MIN_GRADE_RUN_LENGTH;
+            double lowerBound = Math.max(
+                neighbor.getStation(),
+                anchor.getStation() + VerticalProfileDesignRules.MIN_GRADE_RUN_LENGTH);
             if (lowerBound <= upperBound + EPSILON) {
                 double station = Math.max(lowerBound, Math.min(upperBound, desired));
                 edited.set(neighborIndex, copyAtStation(neighbor, station));
+            }
+        }
+
+        // Clamp curve lengths on all interior PVIs so moved stations never cause curve overlap/out-of-range.
+        for (int i = 1; i < edited.size() - 1; i++) {
+            PointOfVerticalIntersection pvi = edited.get(i);
+            if (!pvi.hasCurve()) continue;
+            double maxLen = VerticalProfileControlPoints.maxCurveLength(edited, i);
+            if (pvi.getCurveLength() > maxLen + EPSILON) {
+                Double clampedCurve = maxLen > EPSILON ? maxLen : null;
+                edited.set(i, new PointOfVerticalIntersection(
+                    pvi.getStation(), pvi.getElevation(), clampedCurve, pvi.getConstraint()));
             }
         }
 
@@ -95,6 +111,12 @@ public final class VerticalProfileAutoFixer {
             edited.get(anchorIndex - 1), edited.get(anchorIndex), maxGradePercent);
         boolean rightOk = anchorIndex == edited.size() - 1 || withinLimit(
             edited.get(anchorIndex), edited.get(anchorIndex + 1), maxGradePercent);
+        if (leftOk && anchorIndex > 1) {
+            leftOk = withinLimit(edited.get(anchorIndex - 2), edited.get(anchorIndex - 1), maxGradePercent);
+        }
+        if (rightOk && anchorIndex + 2 < edited.size()) {
+            rightOk = withinLimit(edited.get(anchorIndex + 1), edited.get(anchorIndex + 2), maxGradePercent);
+        }
         return new Result(result, !sameStations(original, edited), leftOk, rightOk);
     }
 

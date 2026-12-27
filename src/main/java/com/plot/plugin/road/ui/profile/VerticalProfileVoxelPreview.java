@@ -114,7 +114,8 @@ public final class VerticalProfileVoxelPreview {
         VoxelProfilePreviewSlot slot = windowSession.voxelPreview(editingRoad.getId());
         cancel();
         slot.markComputing(key);
-        long generatorCacheKey = System.identityHashCode(config) ^ editingRoad.getId().hashCode();
+        long generatorCacheKey = (config != null ? config.generationInputsFingerprint() : 0L)
+            ^ editingRoad.getId().hashCode();
         pendingVoxelCompile = new VoxelProfilePreviewCompileRequest(
             editingRoad.getId(),
             compileNetwork,

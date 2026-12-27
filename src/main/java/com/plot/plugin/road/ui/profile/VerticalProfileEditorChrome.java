@@ -197,7 +197,7 @@ public final class VerticalProfileEditorChrome {
         }
         ImGui.sameLine(0f, spacing);
         if (ImGui.button(cancelLabel + "##profile_cancel", buttonWidth, 0)) {
-            host.requestEditorClose(ctx, liveNetwork, true);
+            host.requestEditorClose(ctx, liveNetwork, false);
         }
         ImGui.sameLine(0f, spacing);
         if (dirty) {

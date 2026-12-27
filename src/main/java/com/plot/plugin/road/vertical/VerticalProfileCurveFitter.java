@@ -21,8 +21,12 @@ public final class VerticalProfileCurveFitter {
             + (previous.hasCurve() ? previous.getCurveLength() * 0.5 : 0.0);
         double rightBoundary = next.getStation()
             - (next.hasCurve() ? next.getCurveLength() * 0.5 : 0.0);
-        double length = VerticalProfileDesignRules.suggestedTransitionLength(
-            current.getStation() - leftBoundary, rightBoundary - current.getStation());
+        double maxLength = VerticalProfileControlPoints.maxCurveLength(pvis, pviIndex);
+        if (maxLength <= EPSILON) {
+            return new Result(source.copy(), false, false);
+        }
+        double length = Math.min(maxLength, VerticalProfileDesignRules.suggestedTransitionLength(
+            current.getStation() - leftBoundary, rightBoundary - current.getStation()));
         if (length <= EPSILON) {
             return new Result(source.copy(), false, false);
         }

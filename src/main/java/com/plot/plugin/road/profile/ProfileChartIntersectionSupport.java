@@ -27,7 +27,9 @@ public final class ProfileChartIntersectionSupport {
 
     private record IntersectionMarkerCoordinates(
             ToDoubleFunction<RoadProfileIntersection> plotX,
-            ToDoubleFunction<Double> plotY) {
+            ToDoubleFunction<Double> plotY,
+            float plotLeft,
+            float plotRight) {
         float plotX(RoadProfileIntersection intersection) {
             return (float) plotX.applyAsDouble(intersection);
         }
@@ -112,7 +114,9 @@ public final class ProfileChartIntersectionSupport {
             double maxElevation) {
         return new IntersectionMarkerCoordinates(
             intersection -> layout.plotX(intersection.roadStation(), totalStation),
-            elevation -> layout.plotY(elevation, minElevation, maxElevation));
+            elevation -> layout.plotY(elevation, minElevation, maxElevation),
+            layout.plotLeft(),
+            layout.plotRight());
     }
 
     private static ProfileChartInteraction.IntersectionHit hitIntersection(
@@ -210,7 +214,9 @@ public final class ProfileChartIntersectionSupport {
                 }
                 if (mode.showIntersectionLabels()) {
                     renderIntersectionLabel(
-                        drawList, intersection, x, otherY, markerColor, otherRoadAboveCurrent(intersection));
+                        drawList, intersection, x, otherY, markerColor,
+                        otherRoadAboveCurrent(intersection),
+                        coordinates.plotLeft(), coordinates.plotRight());
                 }
             } else if (atGradeElevationConflict(intersection)) {
                 float currentY = coordinates.plotY(intersection.currentRoadElevation());
@@ -226,14 +232,17 @@ public final class ProfileChartIntersectionSupport {
                 drawWarningBadge(drawList, x, (currentY + otherY) * 0.5f, conflictColor);
                 if (mode.showIntersectionLabels()) {
                     renderIntersectionLabel(
-                        drawList, intersection, x, (currentY + otherY) * 0.5f, conflictColor, false);
+                        drawList, intersection, x, (currentY + otherY) * 0.5f, conflictColor, false,
+                        coordinates.plotLeft(), coordinates.plotRight());
                 }
             } else {
                 float sharedY = coordinates.plotY(sharedAtGradeElevation(intersection));
                 drawList.addCircleFilled(x, sharedY, 5.5f, markerColor);
                 drawList.addCircle(x, sharedY, 6.5f, COLOR_BG, 12, 1.5f);
                 if (mode.showIntersectionLabels()) {
-                    renderIntersectionLabel(drawList, intersection, x, sharedY, markerColor, false);
+                    renderIntersectionLabel(
+                        drawList, intersection, x, sharedY, markerColor, false,
+                        coordinates.plotLeft(), coordinates.plotRight());
                 }
             }
         }
@@ -251,13 +260,20 @@ public final class ProfileChartIntersectionSupport {
             float x,
             float anchorY,
             int markerColor,
-            boolean otherAbove) {
+            boolean otherAbove,
+            float plotLeft,
+            float plotRight) {
         String label = intersection.otherRoadLabel();
         if (label == null || label.isBlank()) {
             return;
         }
+        float textWidth = ImGui.calcTextSize(label).x;
+        float textX = x + 6f;
+        if (textX + textWidth > plotRight - 2f) {
+            textX = Math.max(plotLeft + 2f, x - 6f - textWidth);
+        }
         float textY = otherAbove ? anchorY - ImGui.getTextLineHeight() - 2f : anchorY + 4f;
-        drawList.addText(x + 6f, textY, markerColor, label);
+        drawList.addText(textX, textY, markerColor, label);
     }
 
     private static void drawDiamond(ImDrawList drawList, float cx, float cy, float radius, int color) {

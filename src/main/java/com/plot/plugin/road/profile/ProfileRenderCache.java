@@ -37,10 +37,10 @@ public record ProfileRenderCache(
         int chartFingerprint = chart == null ? 0 : Objects.hash(
             chart.totalStation(),
             chart.stations() != null ? chart.stations().size() : 0,
-            chart.groundElevations() != null ? chart.groundElevations().hashCode() : 0,
-            chart.previewElevations() != null ? chart.previewElevations().hashCode() : 0,
-            chart.buildElevations() != null ? chart.buildElevations().hashCode() : 0,
-            chart.buildSamples() != null ? chart.buildSamples().hashCode() : 0);
+            fastListFingerprint(chart.groundElevations()),
+            fastListFingerprint(chart.previewElevations()),
+            fastListFingerprint(chart.buildElevations()),
+            fastBuildSamplesFingerprint(chart.buildSamples()));
         return Objects.hash(
             roadId,
             networkRevision,
@@ -48,6 +48,37 @@ public record ProfileRenderCache(
             chartFingerprint,
             voxelPreviewStateOrdinal,
             voxelPreviewKeyHash);
+    }
+
+    private static int fastListFingerprint(List<Double> values) {
+        if (values == null) {
+            return 0;
+        }
+        int size = values.size();
+        if (size == 0) {
+            return 1;
+        }
+        return Objects.hash(
+            size,
+            values.getFirst(),
+            values.get(size >>> 1),
+            values.getLast());
+    }
+
+    private static int fastBuildSamplesFingerprint(
+            List<com.plot.plugin.road.pipeline.profile.BuildHeightSample> samples) {
+        if (samples == null) {
+            return 0;
+        }
+        int size = samples.size();
+        if (size == 0) {
+            return 1;
+        }
+        return Objects.hash(
+            size,
+            samples.getFirst(),
+            samples.get(size >>> 1),
+            samples.getLast());
     }
 
     public static ProfileRenderCache build(

@@ -135,10 +135,7 @@ public final class VerticalProfileControlPoints {
                 : pvi.copy());
         }
         RoadVerticalAlignment result = new RoadVerticalAlignment(edited);
-        if (source.getPvis().get(pviIndex).getConstraint() == VerticalControlPointConstraint.JUNCTION_FIXED) {
-            return withAnchoredElevations(result, java.util.Map.of(source.getPvis().get(pviIndex).getStation(), elevation));
-        }
-        return result;
+        return reanchorJunctionFixedPvis(source, result, pviIndex, elevation, syncLoopSeam);
     }
 
     /** Moves one control point while preserving endpoint stations and minimum neighbor spacing. */
@@ -180,10 +177,32 @@ public final class VerticalProfileControlPoints {
                 : pvi.copy());
         }
         RoadVerticalAlignment result = normalizeAdjacentCurves(new RoadVerticalAlignment(edited), pviIndex);
-        if (pvis.get(pviIndex).getConstraint() == VerticalControlPointConstraint.JUNCTION_FIXED) {
-            return withAnchoredElevations(result, java.util.Map.of(station, elevation));
+        return reanchorJunctionFixedPvis(source, result, pviIndex, elevation, false);
+    }
+
+    private static RoadVerticalAlignment reanchorJunctionFixedPvis(
+            RoadVerticalAlignment source,
+            RoadVerticalAlignment edited,
+            int editedIndex,
+            double editedElevation,
+            boolean syncLoopSeam) {
+        java.util.Map<Double, Double> anchors = new java.util.LinkedHashMap<>();
+        List<PointOfVerticalIntersection> editedPvis = edited.getPvis();
+        for (int i = 0; i < editedPvis.size(); i++) {
+            PointOfVerticalIntersection pvi = editedPvis.get(i);
+            if (pvi.getConstraint() != VerticalControlPointConstraint.JUNCTION_FIXED) {
+                continue;
+            }
+            boolean isEdited = i == editedIndex
+                || (syncLoopSeam && (i == 0 || i == editedPvis.size() - 1));
+            if (isEdited) {
+                anchors.put(pvi.getStation(), editedElevation);
+            } else {
+                VerticalAlignmentGeometry.elevationAt(source, pvi.getStation())
+                    .ifPresent(y -> anchors.put(pvi.getStation(), y));
+            }
         }
-        return result;
+        return anchors.isEmpty() ? edited : withAnchoredElevations(edited, anchors);
     }
 
     /** Solve tangent heights together so curves pass through the actual crossing elevations. */
@@ -323,6 +342,9 @@ public final class VerticalProfileControlPoints {
                 || !Double.isFinite(roadLength) || roadLength <= EPSILON) {
             return InsertResult.fail(InsertFailureReason.INVALID_INPUT);
         }
+        if (!VerticalProfileDesignRules.slopeAllowed(roadLength)) {
+            return InsertResult.fail(InsertFailureReason.ROAD_TOO_SHORT);
+        }
         InsertFailureReason room = analyzeInsertRoom(source, station);
         if (room != null) {
             return InsertResult.fail(room);
@@ -333,7 +355,7 @@ public final class VerticalProfileControlPoints {
             return InsertResult.fail(InsertFailureReason.DUPLICATE_STATION);
         }
         pvis.add(insertIndex, PointOfVerticalIntersection.of(station, elevation));
-        return InsertResult.ok(new RoadVerticalAlignment(pvis));
+        return InsertResult.ok(normalizeAdjacentCurves(new RoadVerticalAlignment(pvis), insertIndex));
     }
 
     public static InsertResult tryBootstrapOrInsert(
@@ -479,7 +501,9 @@ public final class VerticalProfileControlPoints {
             return false;
         }
         PointOfVerticalIntersection pvi = alignment.getPvis().get(index);
-        return pvi.getConstraint() != VerticalControlPointConstraint.JUNCTION_FIXED;
+        return pvi.getConstraint() != VerticalControlPointConstraint.JUNCTION_FIXED
+            && pvi.getConstraint() != VerticalControlPointConstraint.USER_LOCKED
+            && pvi.getConstraint() != VerticalControlPointConstraint.ENDPOINT_FIXED;
     }
 
     public static boolean canDelete(RoadNetwork network, Road road, int pviIndex) {
@@ -537,12 +561,15 @@ public final class VerticalProfileControlPoints {
             throw new IllegalArgumentException("invalid PVI delete");
         }
         PointOfVerticalIntersection pvi = source.getPvis().get(pviIndex);
-        if (pvi.getConstraint() == VerticalControlPointConstraint.JUNCTION_FIXED) {
-            throw new IllegalArgumentException("cannot delete junction-fixed PVI");
+        if (pvi.getConstraint() == VerticalControlPointConstraint.JUNCTION_FIXED
+                || pvi.getConstraint() == VerticalControlPointConstraint.USER_LOCKED
+                || pvi.getConstraint() == VerticalControlPointConstraint.ENDPOINT_FIXED) {
+            throw new IllegalArgumentException("cannot delete locked or junction-fixed PVI");
         }
         List<PointOfVerticalIntersection> pvis = new ArrayList<>(source.getPvis());
         pvis.remove(pviIndex);
-        return new RoadVerticalAlignment(pvis);
+        RoadVerticalAlignment result = new RoadVerticalAlignment(pvis);
+        return reanchorJunctionFixedPvis(source, result, -1, 0.0, false);
     }
 
     /** 更新中间变坡点竖曲线长度。 */
@@ -572,10 +599,11 @@ public final class VerticalProfileControlPoints {
         java.util.Map<Double, Double> anchors = new java.util.LinkedHashMap<>();
         for (var point : pvis) {
             if (point.getConstraint() == VerticalControlPointConstraint.JUNCTION_FIXED) {
-                anchors.put(point.getStation(), VerticalAlignmentGeometry.elevationAt(source, point.getStation()).orElseThrow());
+                VerticalAlignmentGeometry.elevationAt(source, point.getStation())
+                    .ifPresent(y -> anchors.put(point.getStation(), y));
             }
         }
-        return withAnchoredElevations(result, anchors);
+        return anchors.isEmpty() ? result : withAnchoredElevations(result, anchors);
     }
 
     static double maxCurveLength(List<PointOfVerticalIntersection> pvis, int pviIndex) {

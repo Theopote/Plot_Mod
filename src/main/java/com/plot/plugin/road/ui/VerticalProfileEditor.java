@@ -43,6 +43,7 @@ import com.plot.plugin.road.ui.editor.RoadFloatingEditorShell;
 import com.plot.plugin.ui.PluginUiColors;
 import com.plot.utils.PlotI18n;
 import imgui.ImGui;
+import imgui.flag.ImGuiFocusedFlags;
 import imgui.flag.ImGuiKey;
 import imgui.flag.ImGuiWindowFlags;
 import imgui.type.ImBoolean;
@@ -235,6 +236,11 @@ final class VerticalProfileEditor {
             @Override
             public int selectedIntersectionIndex() {
                 return selectedIntersectionIndex;
+            }
+
+            @Override
+            public void setSelectedIntersectionIndex(int index) {
+                selectedIntersectionIndex = index;
             }
 
             @Override
@@ -462,6 +468,7 @@ final class VerticalProfileEditor {
     private String cachedIntersectionsRoadId = "";
     private long cachedIntersectionsKey = Long.MIN_VALUE;
     private List<RoadProfileIntersection> cachedIntersections = List.of();
+    private long workingProfileRevision = 0L;
     private RoadGenerator cachedGradeSeparationGenerator;
     private long cachedGradeSeparationGeneratorKey = Long.MIN_VALUE;
     private Function<Road, FlatElevationProfileOverlay> flatOverlayResolver = road -> null;
@@ -483,6 +490,10 @@ final class VerticalProfileEditor {
         intersectionPanel.clear();
         playheadStation = 0f;
         invalidateIntersectionCache();
+    }
+
+    RoadNetwork editingNetworkOr(RoadNetwork fallback) {
+        return windowSession != null ? windowSession.editingNetwork() : fallback;
     }
 
     /** 切项目 / 卸载：无确认直接关闭浮动窗并丢弃草稿。 */
@@ -622,7 +633,7 @@ final class VerticalProfileEditor {
             } finally {
                 ImGui.endChild();
             }
-            handleEditorKeyboardShortcuts(ctx);
+            handleEditorKeyboardShortcuts(ctx, network, road);
             float footerTop = ImGui.getCursorPosY();
             chrome.renderEditorFooter(ctx, liveNetwork, road);
             // 按实测高度预留，仅加一行间距，避免内容区与按钮之间出现大块空白。
@@ -978,6 +989,10 @@ final class VerticalProfileEditor {
             RoadSystemConfig config,
             RoadProfileChartData chartData,
             boolean enrichSteepGradeWarnings) {
+        long cacheKey = intersectionsCacheKey(ctx, road.getId(), config, enrichSteepGradeWarnings);
+        if (road.getId().equals(cachedIntersectionsRoadId) && cacheKey == cachedIntersectionsKey) {
+            return cachedIntersections;
+        }
         RoadNetwork intersectionNetwork = resolveIntersectionNetwork(ctx, network);
         Road profileRoad = intersectionNetwork.getRoad(road.getId());
         if (profileRoad == null) {
@@ -992,25 +1007,24 @@ final class VerticalProfileEditor {
                 profileRoad,
                 config,
                 ctx.previewManager().getLastEdgeResults());
-        if (windowSession != null || !enrichSteepGradeWarnings || intersections.isEmpty()) {
+        if (!enrichSteepGradeWarnings || intersections.isEmpty()) {
+            cachedIntersectionsRoadId = road.getId();
+            cachedIntersectionsKey = cacheKey;
+            cachedIntersections = intersections;
             return intersections;
-        }
-        long cacheKey = intersectionsCacheKey(ctx, road.getId(), config);
-        if (road.getId().equals(cachedIntersectionsRoadId) && cacheKey == cachedIntersectionsKey) {
-            return cachedIntersections;
         }
         RoadGenerator generator = gradeSeparationGenerator(ctx, config, cacheKey);
         TerrainSampler terrain = resolveTerrainSampler(generator);
         Map<String, RoadGradeSeparationEvaluation> evaluationCache = new HashMap<>();
         List<RoadProfileIntersection> resolved = RoadProfileIntersectionWarningResolver.withSteepGradeWarnings(
             intersections,
-            network,
+            intersectionNetwork,
             nodeId -> evaluationCache.computeIfAbsent(nodeId, id -> {
-                RoadNode node = network.getNode(id);
+                RoadNode node = intersectionNetwork.getNode(id);
                 if (node == null || !node.isGradeSeparated()) {
                     return null;
                 }
-                return generator.evaluateGradeSeparation(node, network, terrain);
+                return generator.evaluateGradeSeparation(node, intersectionNetwork, terrain);
             }));
         cachedIntersectionsRoadId = road.getId();
         cachedIntersectionsKey = cacheKey;
@@ -1019,6 +1033,7 @@ final class VerticalProfileEditor {
     }
 
     private void invalidateIntersectionCache() {
+        workingProfileRevision++;
         cachedIntersectionsRoadId = "";
         cachedIntersectionsKey = Long.MIN_VALUE;
         cachedIntersections = List.of();
@@ -1026,14 +1041,18 @@ final class VerticalProfileEditor {
         cachedGradeSeparationGeneratorKey = Long.MIN_VALUE;
     }
 
-    private static long intersectionsCacheKey(
+    private long intersectionsCacheKey(
             RoadUiContext ctx,
             String roadId,
-            RoadSystemConfig config) {
+            RoadSystemConfig config,
+            boolean enrichSteepGradeWarnings) {
         return Objects.hash(
             roadId,
             ctx.networkManager().getNetworkRevision(),
             ctx.previewManager().getTerrainRevision(),
+            workingProfileRevision,
+            windowSession != null,
+            enrichSteepGradeWarnings,
             config != null ? config.generationInputsFingerprint() : 0L);
     }
 
@@ -1069,8 +1088,11 @@ final class VerticalProfileEditor {
         }
     }
 
-    private void handleEditorKeyboardShortcuts(RoadUiContext ctx) {
-        if (!ImGui.isWindowFocused()) {
+    private void handleEditorKeyboardShortcuts(RoadUiContext ctx, RoadNetwork network, Road road) {
+        if (!ImGui.isWindowFocused(ImGuiFocusedFlags.RootAndChildWindows)) {
+            return;
+        }
+        if (ImGui.getIO().getWantTextInput()) {
             return;
         }
         if (ImGui.getIO().getKeyCtrl() && ImGui.isKeyPressed(ImGuiKey.Z)) {
@@ -1081,6 +1103,8 @@ final class VerticalProfileEditor {
             }
         } else if (ImGui.getIO().getKeyCtrl() && ImGui.isKeyPressed(ImGuiKey.Y)) {
             redoEditorSession(ctx);
+        } else if (ImGui.isKeyPressed(ImGuiKey.Delete) || ImGui.isKeyPressed(ImGuiKey.Backspace)) {
+            body.deleteSelectedPviIfAllowed(ctx, network, road);
         }
     }
 

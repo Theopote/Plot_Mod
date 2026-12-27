@@ -80,7 +80,8 @@ public final class RoadVerticalProfilePanel {
     }
 
     public void renderProfileEditorWindow(RoadNetwork network) {
-        profileEditor.setFlatOverlayResolver(road -> resolveFlatProfileOverlay(network, road));
+        profileEditor.setFlatOverlayResolver(
+            road -> resolveFlatProfileOverlay(profileEditor.editingNetworkOr(network), road));
         profileEditor.renderEditorWindow(ctx, network);
     }
 

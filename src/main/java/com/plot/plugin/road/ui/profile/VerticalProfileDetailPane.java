@@ -95,6 +95,10 @@ public final class VerticalProfileDetailPane {
     }
 
     private final Host host;
+    private long cachedQualityKey = Long.MIN_VALUE;
+    private ProfileQualityStatus.Summary cachedQualitySummary;
+    private long cachedViolationKey = Long.MIN_VALUE;
+    private List<VerticalAlignmentViolation> cachedViolations = List.of();
 
     public VerticalProfileDetailPane(Host host) {
         this.host = Objects.requireNonNull(host, "host");
@@ -376,7 +380,21 @@ public final class VerticalProfileDetailPane {
             Road road,
             RoadSystemConfig config,
             boolean previewStale) {
-        ProfileQualityStatus.Summary summary = ProfileQualityStatus.evaluate(chart, road, config);
+        long key = Objects.hash(
+            System.identityHashCode(chart),
+            road != null ? road.getId() : "",
+            road != null ? System.identityHashCode(road.getVerticalAlignment()) : 0,
+            road != null ? road.getVerticalMode() : null,
+            road != null ? road.getMaxSlope() : null,
+            config != null ? config.generationInputsFingerprint() : 0L);
+        ProfileQualityStatus.Summary summary;
+        if (cachedQualitySummary != null && key == cachedQualityKey) {
+            summary = cachedQualitySummary;
+        } else {
+            summary = ProfileQualityStatus.evaluate(chart, road, config);
+            cachedQualityKey = key;
+            cachedQualitySummary = summary;
+        }
         if (summary.dimensions().isEmpty() || !summary.hasWarnings()) {
             return;
         }
@@ -426,8 +444,19 @@ public final class VerticalProfileDetailPane {
             return;
         }
         double roadLength = RoadStationing.canonicalLength(network, road);
-        List<VerticalAlignmentViolation> violations =
-            VerticalAlignmentValidator.validate(alignment, roadLength);
+        long violationKey = Objects.hash(
+            road.getId(),
+            System.identityHashCode(alignment),
+            alignment.pviCount(),
+            Double.doubleToLongBits(roadLength));
+        List<VerticalAlignmentViolation> violations;
+        if (violationKey == cachedViolationKey) {
+            violations = cachedViolations;
+        } else {
+            violations = VerticalAlignmentValidator.validate(alignment, roadLength);
+            cachedViolationKey = violationKey;
+            cachedViolations = violations;
+        }
         if (violations.isEmpty()) {
             return;
         }

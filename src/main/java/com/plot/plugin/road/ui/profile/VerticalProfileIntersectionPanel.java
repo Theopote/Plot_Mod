@@ -43,6 +43,8 @@ public final class VerticalProfileIntersectionPanel {
 
         int selectedIntersectionIndex();
 
+        void setSelectedIntersectionIndex(int index);
+
         int activeIntersectionDragIndex();
 
         ProfileChartInteraction.IntersectionDragTarget activeIntersectionDragTarget();
@@ -66,7 +68,7 @@ public final class VerticalProfileIntersectionPanel {
     private boolean intersectionInputDirty;
     private int intersectionInputTarget;
     private RoadGradeSeparationControls gradeSeparationControls;
-    private boolean profileDesignSyncedNotice;
+    private long profileDesignSyncedUntilMs;
 
     public VerticalProfileIntersectionPanel(Host host) {
         this.host = Objects.requireNonNull(host, "host");
@@ -74,7 +76,7 @@ public final class VerticalProfileIntersectionPanel {
 
     public void clear() {
         resetHeightInputState();
-        profileDesignSyncedNotice = false;
+        profileDesignSyncedUntilMs = 0L;
     }
 
     public void resetHeightInputState() {
@@ -154,11 +156,10 @@ public final class VerticalProfileIntersectionPanel {
             ctx, network, road, intersection, config);
         renderIntersectionMetricsRow(intersection, network, config);
         renderIntersectionWarningsOnly(intersection, network, config);
-        if (profileDesignSyncedNotice) {
+        if (System.currentTimeMillis() < profileDesignSyncedUntilMs) {
             RoadUiWidgets.textWrappedColored(
                 PluginUiColors.STATUS_INFO,
                 PlotI18n.tr("plugin.road.profile_intersection_grade_sync_status"));
-            profileDesignSyncedNotice = false;
         } else if (flatMode && !intersection.gradeSeparated()) {
             RoadUiWidgets.textWrappedColored(
                 PluginUiColors.HINT_GRAY,
@@ -190,7 +191,7 @@ public final class VerticalProfileIntersectionPanel {
                     com.plot.plugin.road.manager.RoadStatus.Severity.WARNING, fullMessage);
             }
             host.notifyWorkingProfileChanged();
-            profileDesignSyncedNotice = true;
+            profileDesignSyncedUntilMs = System.currentTimeMillis() + 3000L;
         }
         if (ImGui.collapsingHeader(
                 PlotI18n.tr("plugin.road.profile_intersection_detail")
@@ -291,7 +292,13 @@ public final class VerticalProfileIntersectionPanel {
             var target = !intersection.gradeSeparated() ? RoadProfileIntersectionDragEditor.DragTarget.SHARED
                 : intersectionInputTarget == 0 ? RoadProfileIntersectionDragEditor.DragTarget.CURRENT
                 : RoadProfileIntersectionDragEditor.DragTarget.OTHER;
-            profileEditSession.updateIntersectionDrag(index, target, intersectionHeightInput.get());
+            if (profileEditSession.shouldLinkFlatPartnerDrag(
+                    network, road, intersections, index, target)) {
+                profileEditSession.updateFlatPartnerIntersectionDrag(
+                    network, road, config, index, target, intersectionHeightInput.get(), intersections);
+            } else {
+                profileEditSession.updateIntersectionDrag(index, target, intersectionHeightInput.get());
+            }
             profileEditSession.commitEdit(
                 network, road, config, windowSession, null, host::notifyWorkingProfileChanged);
             intersectionInputDirty = false;
@@ -326,6 +333,7 @@ public final class VerticalProfileIntersectionPanel {
                     ctx.networkManager().setVerticalUiFeedback(
                         com.plot.plugin.road.manager.RoadStatus.Severity.WARNING, fullMessage);
                 }
+                host.setSelectedIntersectionIndex(-1);
                 editorState.selectedProfilePvi = pvi;
                 if (windowSession != null) windowSession.markPropagationAdjustedRoads(network);
                 host.notifyWorkingProfileChanged();

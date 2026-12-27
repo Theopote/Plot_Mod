@@ -48,11 +48,13 @@ public final class VerticalAlignmentPersistence {
         }
         RoadVerticalAlignment alignment = new RoadVerticalAlignment();
         for (PviData pviData : data.pvis) {
-            if (pviData == null) {
+            if (pviData == null
+                    || !Double.isFinite(pviData.station)
+                    || !Double.isFinite(pviData.elevation)) {
                 continue;
             }
             Double curveLength = pviData.curveLength;
-            if (curveLength != null && curveLength <= 0.0) {
+            if (curveLength != null && (!Double.isFinite(curveLength) || curveLength <= 0.0)) {
                 curveLength = null;
             }
             alignment.addPvi(new PointOfVerticalIntersection(

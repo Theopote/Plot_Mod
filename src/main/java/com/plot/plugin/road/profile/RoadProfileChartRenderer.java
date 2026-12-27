@@ -44,9 +44,16 @@ public final class RoadProfileChartRenderer {
     private static final int COLOR_CURVE_HANDLE_SELECTED = 0xFFFFFFFF;
     /** 琥珀黄：与现状地形亮蓝、设计线绿色区分。 */
     private static final int COLOR_PLAYHEAD = ImColor.rgba(255, 200, 64, 255);
+    private static final int COLOR_FILL_SHADE = ImColor.rgba(255, 165, 70, 34);
+    private static final int COLOR_CUT_SHADE = ImColor.rgba(80, 195, 255, 34);
+    private static final int COLOR_CROSSHAIR = 0x55FFFFFF;
+    private static final int COLOR_READOUT_BG = 0xCC181B22;
+    private static final int COLOR_GRADE_LABEL = 0xCCDFE6EE;
+    private static final int COLOR_GRADE_PILL_BG = 0xAA14171D;
     private static final float DRAG_THRESHOLD_PX = 5f;
     private static final float DASH_LENGTH = 6f;
     private static final float DASH_GAP = 4f;
+    private static RoadProfilePlotRange frozenDragPlotRange;
 
     private RoadProfileChartRenderer() {
     }
@@ -73,14 +80,21 @@ public final class RoadProfileChartRenderer {
         RoadProfilePlotRange range = plotRange(chart, design, List.of(), intersections, flatOverlay);
         drawBackground(drawList, layout);
         drawAxesAndGrid(drawList, layout, range, mode, 1.0);
-        drawSeries(
-            drawList, layout, range, chart, design, flatOverlay, mode,
-            ProfileChartGuideSemantics.fromVerticalMode(verticalMode),
-            false,
-            mode.showBuildProfileLine());
-        ProfileChartIntersectionSupport.drawIntersectionMarkers(
-            drawList, intersections, -1, layout,
-            range.totalStation(), range.minElevation(), range.maxElevation(), mode);
+        drawList.pushClipRect(
+            layout.plotLeft() - 2f, layout.plotTop() - 2f,
+            layout.plotRight() + 2f, layout.plotBottom() + 2f, true);
+        try {
+            drawSeries(
+                drawList, layout, range, chart, design, flatOverlay, mode,
+                ProfileChartGuideSemantics.fromVerticalMode(verticalMode),
+                false,
+                mode.showBuildProfileLine());
+            ProfileChartIntersectionSupport.drawIntersectionMarkers(
+                drawList, intersections, -1, layout,
+                range.totalStation(), range.minElevation(), range.maxElevation(), mode);
+        } finally {
+            drawList.popClipRect();
+        }
         ImGui.invisibleButton("##road_profile_overview_surface", width, chartHeight);
     }
 
@@ -128,28 +142,54 @@ public final class RoadProfileChartRenderer {
         ImDrawList drawList = ImGui.getWindowDrawList();
         ProfileChartLayout layout = ProfileChartLayout.fromOuterRect(
             origin.x, origin.y, width, chartHeight, mode);
-        RoadProfilePlotRange range = resolvePlotRange(
+        RoadProfilePlotRange computedRange = resolvePlotRange(
             renderCache, chart, design, controls, intersections, flatOverlay);
+        boolean dragging = activePviIndex >= 0
+            || activeIntersectionDragIndex >= 0
+            || activeCurveHandlePvi >= 0;
+        RoadProfilePlotRange range;
+        if (dragging && frozenDragPlotRange != null
+                && Math.abs(frozenDragPlotRange.totalStation() - computedRange.totalStation()) < 1e-6) {
+            range = frozenDragPlotRange;
+        } else {
+            range = computedRange;
+            frozenDragPlotRange = computedRange;
+        }
         double displayScale = sanitizeStationDisplayScale(stationDisplayScale);
         drawBackground(drawList, layout);
         drawAxesAndGrid(drawList, layout, range, mode, displayScale);
-        drawSeries(
-            drawList, layout, range, chart, design, flatOverlay, mode,
-            ProfileChartGuideSemantics.fromVerticalMode(verticalMode),
-            buildProfileStale,
-            showBuildProfileLine);
-        if (mode == ProfileChartRenderMode.EDITOR) {
-            drawWorldElevationBounds(drawList, layout, range, elevationBounds);
+        drawList.pushClipRect(
+            layout.plotLeft() - 2f, layout.plotTop() - 2f,
+            layout.plotRight() + 2f, layout.plotBottom() + 2f, true);
+        try {
+            if (mode == ProfileChartRenderMode.EDITOR) {
+                drawCutFillShading(drawList, layout, range, chart, design, flatOverlay);
+            }
+            drawSeries(
+                drawList, layout, range, chart, design, flatOverlay, mode,
+                ProfileChartGuideSemantics.fromVerticalMode(verticalMode),
+                buildProfileStale,
+                showBuildProfileLine);
+            if (mode == ProfileChartRenderMode.EDITOR) {
+                drawWorldElevationBounds(drawList, layout, range, elevationBounds);
+                drawInlineGradeLabels(drawList, controls, maxGradePercent, layout, range);
+            }
+            drawPlayhead(drawList, layout, range, playheadStation);
+            drawRoadControlPoints(drawList, controls, selectedPviIndex, maxGradePercent, layout, range);
+            drawRoadCurveHandles(
+                drawList, controls, curveHandles,
+                activeCurveHandlePvi, activeCurveHandle, layout, range);
+            ProfileChartIntersectionSupport.drawIntersectionMarkers(
+                drawList, intersections, selectedIntersectionIndex, layout,
+                range.totalStation(), range.minElevation(), range.maxElevation(), mode);
+        } finally {
+            drawList.popClipRect();
         }
-        drawPlayhead(drawList, layout, range, playheadStation);
-        drawRoadControlPoints(drawList, controls, selectedPviIndex, maxGradePercent, layout, range);
-        drawRoadCurveHandles(
-            drawList, controls, curveHandles,
-            activeCurveHandlePvi, activeCurveHandle, layout, range);
-        ProfileChartIntersectionSupport.drawIntersectionMarkers(
-            drawList, intersections, selectedIntersectionIndex, layout,
-            range.totalStation(), range.minElevation(), range.maxElevation(), mode);
         ImGui.invisibleButton("##road_profile_control_surface", width, chartHeight);
+        if (mode == ProfileChartRenderMode.EDITOR && !dragging && ImGui.isItemHovered()) {
+            drawHoverCrosshairAndReadout(
+                drawList, layout, range, chart, design, flatOverlay, displayScale);
+        }
 
         return handleInteraction(
             chart, controls, intersections, layout, range, selectedPviIndex, activePviIndex,
@@ -608,12 +648,12 @@ public final class RoadProfileChartRenderer {
         if (chart.waterCrossings() == null || chart.waterCrossings().isEmpty()) {
             return;
         }
-        float top = layout.plotTop();
+        float bottom = layout.plotBottom();
         for (WaterCrossingChartMarker marker : chart.waterCrossings()) {
             float x0 = layout.plotX(marker.startStation(), range.totalStation());
             float x1 = layout.plotX(marker.endStation(), range.totalStation());
             int color = crossingMarkerColor(marker.strategy());
-            drawList.addRectFilled(x0, top + 2f, x1, top + 8f, color);
+            drawList.addRectFilled(x0, bottom - 6f, x1, bottom - 1f, color);
         }
     }
 
@@ -625,12 +665,15 @@ public final class RoadProfileChartRenderer {
         if (chart.constructionRuns() == null || chart.constructionRuns().isEmpty()) {
             return;
         }
-        float top = layout.plotTop();
+        float bottom = layout.plotBottom();
         for (ConstructionRunChartMarker marker : chart.constructionRuns()) {
             float x0 = layout.plotX(marker.startStation(), range.totalStation());
             float x1 = layout.plotX(marker.endStation(), range.totalStation());
             int color = constructionRunColor(marker.type());
-            drawList.addRectFilled(x0, top + 2f, x1, top + 8f, color);
+            if (color == 0) {
+                continue;
+            }
+            drawList.addRectFilled(x0, bottom - 6f, x1, bottom - 1f, color);
         }
     }
 
@@ -1095,6 +1138,191 @@ public final class RoadProfileChartRenderer {
         if (hovered != null && hovered.endpoint() && hovered.elevationEditable()) {
             ImGui.setMouseCursor(ImGuiMouseCursor.ResizeNS);
         }
+    }
+
+    private static void drawCutFillShading(
+            ImDrawList drawList,
+            ProfileChartLayout layout,
+            RoadProfilePlotRange range,
+            RoadProfileChartData chart,
+            VerticalAlignmentProfileOverlay design,
+            FlatElevationProfileOverlay flatOverlay) {
+        if (chart == null || chart.stations() == null || chart.groundElevations() == null
+                || chart.stations().size() < 2
+                || chart.stations().size() != chart.groundElevations().size()) {
+            return;
+        }
+        boolean hasDesign = design != null && !design.isEmpty();
+        boolean hasFlat = !hasDesign && flatOverlay != null && flatOverlay.showCurrent();
+        if (!hasDesign && !hasFlat) {
+            return;
+        }
+        List<Double> stations = chart.stations();
+        List<Double> grounds = chart.groundElevations();
+        for (int i = 1; i < stations.size(); i++) {
+            Double g0 = grounds.get(i - 1);
+            Double g1 = grounds.get(i);
+            if (g0 == null || g1 == null || !Double.isFinite(g0) || !Double.isFinite(g1)) {
+                continue;
+            }
+            double s0 = stations.get(i - 1);
+            double s1 = stations.get(i);
+            double d0 = hasDesign
+                ? interpolateSeries(design.stations(), design.elevations(), s0)
+                : flatOverlay.currentElevation();
+            double d1 = hasDesign
+                ? interpolateSeries(design.stations(), design.elevations(), s1)
+                : flatOverlay.currentElevation();
+            if (!Double.isFinite(d0) || !Double.isFinite(d1)) {
+                continue;
+            }
+            double avgDelta = ((d0 - g0) + (d1 - g1)) * 0.5;
+            if (Math.abs(avgDelta) < 0.15) {
+                continue;
+            }
+            int color = avgDelta > 0.0 ? COLOR_FILL_SHADE : COLOR_CUT_SHADE;
+            float x0 = layout.plotX(s0, range.totalStation());
+            float x1 = layout.plotX(s1, range.totalStation());
+            float gy0 = layout.plotY(g0, range.minElevation(), range.maxElevation());
+            float gy1 = layout.plotY(g1, range.minElevation(), range.maxElevation());
+            float dy0 = layout.plotY(d0, range.minElevation(), range.maxElevation());
+            float dy1 = layout.plotY(d1, range.minElevation(), range.maxElevation());
+            drawList.addQuadFilled(x0, gy0, x1, gy1, x1, dy1, x0, dy0, color);
+        }
+    }
+
+    private static void drawInlineGradeLabels(
+            ImDrawList drawList,
+            List<ProfileControlPoint> controls,
+            double maxGradePercent,
+            ProfileChartLayout layout,
+            RoadProfilePlotRange range) {
+        if (controls == null || controls.size() < 2) {
+            return;
+        }
+        for (int i = 0; i < controls.size() - 1; i++) {
+            ProfileControlPoint a = controls.get(i);
+            ProfileControlPoint b = controls.get(i + 1);
+            double ds = b.roadStation() - a.roadStation();
+            if (ds <= 1e-6) {
+                continue;
+            }
+            float x0 = layout.plotX(a.roadStation(), range.totalStation());
+            float x1 = layout.plotX(b.roadStation(), range.totalStation());
+            if (x1 - x0 < 54f) {
+                continue;
+            }
+            double grade = 100.0 * (b.elevation() - a.elevation()) / ds;
+            if (!Double.isFinite(grade)) {
+                continue;
+            }
+            boolean steep = maxGradePercent > 1e-6 && Math.abs(grade) > maxGradePercent + 1e-4;
+            String label = Math.abs(grade) < 0.05
+                ? "0.0%"
+                : String.format("%+.1f%%", grade);
+            ImVec2 size = ImGui.calcTextSize(label);
+            float midX = (x0 + x1) * 0.5f;
+            float y0 = layout.plotY(a.elevation(), range.minElevation(), range.maxElevation());
+            float y1 = layout.plotY(b.elevation(), range.minElevation(), range.maxElevation());
+            float midY = (y0 + y1) * 0.5f - size.y - 6f;
+            midY = Math.max(layout.plotTop() + 4f, Math.min(layout.plotBottom() - size.y - 10f, midY));
+            float textX = Math.max(layout.plotLeft() + 4f, Math.min(layout.plotRight() - size.x - 4f, midX - size.x * 0.5f));
+            drawList.addRectFilled(
+                textX - 3f, midY - 1f, textX + size.x + 3f, midY + size.y + 1f,
+                COLOR_GRADE_PILL_BG, 2f);
+            drawList.addText(textX, midY, steep ? COLOR_CONTROL_INVALID : COLOR_GRADE_LABEL, label);
+        }
+    }
+
+    private static void drawHoverCrosshairAndReadout(
+            ImDrawList drawList,
+            ProfileChartLayout layout,
+            RoadProfilePlotRange range,
+            RoadProfileChartData chart,
+            VerticalAlignmentProfileOverlay design,
+            FlatElevationProfileOverlay flatOverlay,
+            double stationDisplayScale) {
+        float mouseX = ImGui.getMousePosX();
+        float mouseY = ImGui.getMousePosY();
+        if (mouseX < layout.plotLeft() || mouseX > layout.plotRight()
+                || mouseY < layout.plotTop() || mouseY > layout.plotBottom()) {
+            return;
+        }
+        drawList.addLine(mouseX, layout.plotTop(), mouseX, layout.plotBottom(), COLOR_CROSSHAIR, 1f);
+        double station = layout.stationAtMouseX(mouseX, range.totalStation());
+        double groundY = interpolateSeries(chart.stations(), chart.groundElevations(), station);
+        double designY = Double.NaN;
+        if (design != null && !design.isEmpty()) {
+            designY = interpolateSeries(design.stations(), design.elevations(), station);
+        } else if (flatOverlay != null && flatOverlay.showCurrent()) {
+            designY = flatOverlay.currentElevation();
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append(RoadStationing.format(station * stationDisplayScale, RoadStationFormat.DISTANCE_METERS));
+        if (Double.isFinite(groundY)) {
+            sb.append("  ").append(String.format("地形 %.1f", groundY));
+        }
+        if (Double.isFinite(designY)) {
+            sb.append("  ").append(String.format("设计 %.1f", designY));
+        }
+        if (Double.isFinite(groundY) && Double.isFinite(designY)) {
+            double delta = designY - groundY;
+            if (Math.abs(delta) < 0.05) {
+                sb.append("  平 0.0");
+            } else if (delta > 0.0) {
+                sb.append(String.format("  填 +%.1f", delta));
+            } else {
+                sb.append(String.format("  挖 %.1f", delta));
+            }
+        }
+        String text = sb.toString();
+        ImVec2 textSize = ImGui.calcTextSize(text);
+        float padX = 6f;
+        float padY = 3f;
+        float boxW = textSize.x + padX * 2f;
+        float boxH = textSize.y + padY * 2f;
+        boolean placeLeft = mouseX > (layout.plotLeft() + layout.plotRight()) * 0.5f;
+        float boxX = placeLeft ? layout.plotLeft() + 6f : layout.plotRight() - boxW - 6f;
+        float boxY = layout.plotTop() + 5f;
+        drawList.addRectFilled(boxX, boxY, boxX + boxW, boxY + boxH, COLOR_READOUT_BG, 3f);
+        drawList.addRect(boxX, boxY, boxX + boxW, boxY + boxH, 0x55AAAAAA, 3f);
+        drawList.addText(boxX + padX, boxY + padY, 0xFFE8EEF5, text);
+    }
+
+    static double interpolateSeries(List<Double> stations, List<Double> values, double station) {
+        if (stations == null || values == null || stations.isEmpty() || stations.size() != values.size()) {
+            return Double.NaN;
+        }
+        int n = stations.size();
+        if (station <= stations.getFirst()) {
+            Double v = values.getFirst();
+            return v != null ? v : Double.NaN;
+        }
+        if (station >= stations.getLast()) {
+            Double v = values.getLast();
+            return v != null ? v : Double.NaN;
+        }
+        int lo = 0;
+        int hi = n - 1;
+        while (lo + 1 < hi) {
+            int mid = (lo + hi) >>> 1;
+            if (stations.get(mid) <= station) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        Double v0 = values.get(lo);
+        Double v1 = values.get(hi);
+        if (v0 == null || v1 == null || !Double.isFinite(v0) || !Double.isFinite(v1)) {
+            return Double.NaN;
+        }
+        double span = stations.get(hi) - stations.get(lo);
+        if (span <= 1e-9) {
+            return v0;
+        }
+        double t = (station - stations.get(lo)) / span;
+        return v0 + (v1 - v0) * t;
     }
 
     private static ProfileControlPoint findHoveredControl(

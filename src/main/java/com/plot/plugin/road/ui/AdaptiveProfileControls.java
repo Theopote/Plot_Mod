@@ -141,6 +141,7 @@ public final class AdaptiveProfileControls {
             // value updated in-place
         }
         if (ImGui.isItemActivated()) {
+            recordUndoPointBeforeEdit.run();
             session.beginNumericEdit(road);
             state.elevationEditPending = true;
         }
@@ -153,6 +154,9 @@ public final class AdaptiveProfileControls {
                 network, road, config, windowSession, propagateJunctionGrades, onWorkingProfileChanged);
             state.elevationEditPending = false;
             state.profileAutoFixMessage = "";
+        } else if (ImGui.isItemDeactivated() && state.elevationEditPending) {
+            session.cancelEdit();
+            state.elevationEditPending = false;
         }
     }
 

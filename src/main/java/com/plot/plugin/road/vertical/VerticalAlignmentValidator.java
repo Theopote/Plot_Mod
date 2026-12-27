@@ -48,7 +48,7 @@ public final class VerticalAlignmentValidator {
             : pvis.getLast().getStation();
 
         List<VerticalCurveInterval> curves = curveIntervals(pvis);
-        validateCurveRanges(curves, rangeStart, rangeEnd, violations);
+        validateCurveRanges(pvis, curves, rangeStart, rangeEnd, violations);
         validateCurveOverlaps(curves, violations);
         return violations;
     }
@@ -103,13 +103,23 @@ public final class VerticalAlignmentValidator {
     }
 
     private static void validateCurveRanges(
+            List<PointOfVerticalIntersection> pvis,
             List<VerticalCurveInterval> curves,
             double rangeStart,
             double rangeEnd,
             List<VerticalAlignmentViolation> violations) {
         for (VerticalCurveInterval curve : curves) {
-            if (curve.bvcStation() < rangeStart - EPSILON
-                    || curve.evcStation() > rangeEnd + EPSILON) {
+            int idx = curve.pviIndex();
+            double minStation = rangeStart;
+            if (idx - 1 > 0 && !pvis.get(idx - 1).hasCurve()) {
+                minStation = Math.max(minStation, pvis.get(idx - 1).getStation());
+            }
+            double maxStation = rangeEnd;
+            if (idx + 1 < pvis.size() - 1 && !pvis.get(idx + 1).hasCurve()) {
+                maxStation = Math.min(maxStation, pvis.get(idx + 1).getStation());
+            }
+            if (curve.bvcStation() < minStation - EPSILON
+                    || curve.evcStation() > maxStation + EPSILON) {
                 violations.add(VerticalAlignmentViolation.of(
                     VerticalAlignmentViolationKind.VERTICAL_CURVE_OUT_OF_RANGE,
                     curve.pviIndex()));
