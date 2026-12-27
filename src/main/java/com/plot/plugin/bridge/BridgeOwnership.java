@@ -124,6 +124,45 @@ final class BridgeOwnership {
 
     record BoundReview(Journal journal, Review summary) {}
 
+    /** Pins an already reviewed claim. Never creates a claim or authorizes world writes. */
+    final class Reservation {
+        private final Design design;
+        private final BoundReview expected;
+        private final Supplier<RoadSectionView> live;
+        private final RoadSectionView snapshot;
+        private final BridgeProject project = session.project();
+
+        Reservation(Design design, BoundReview expected, RoadSectionView reviewed, Supplier<RoadSectionView> live) {
+            this.design = design;
+            this.expected = expected;
+            this.live = live;
+            snapshot = Objects.requireNonNull(reviewed);
+        }
+
+        boolean current(BridgePlacementPlan.Key key) {
+            return live.get() == snapshot && session.project() == project && session.failure() == null
+                && key.bridge().equals(design.id()) && key.revision() == design.revision()
+                && key.project().equals(session.identity().toString()) && key.world().equals(snapshot.world())
+                && key.dimension().equals(snapshot.dimension()) && key.projection().equals(snapshot.projection());
+        }
+
+        FileChannel acquire(BridgePlacementPlan.Key key) throws IOException {
+            if (!current(key) || !expected.summary().equals(new Review(1, 0, 0, false)))
+                throw new IOException("Inactive ownership");
+            var channel = FileChannel.open(lockFile, WRITE, LinkOption.NOFOLLOW_LINKS);
+            try {
+                if (channel.tryLock() == null) throw new IOException("Ownership journal busy");
+                verify(expected.journal(), design, snapshot);
+                if (!expected.equals(bindReview(design)) || !current(key))
+                    throw new IOException("Ownership changed");
+                return channel;
+            } catch (IOException | RuntimeException error) {
+                try { channel.close(); } catch (IOException close) { error.addSuppressed(close); }
+                throw error;
+            }
+        }
+    }
+
     BoundReview bindReview(Design d) throws IOException {
         checkDesign(d);
         var key = Claim.of(d);

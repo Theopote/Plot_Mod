@@ -30,6 +30,8 @@ RoadSectionSnapshot.surfaces 只导出所选边的预期路面坐标，最多 32
 
 BridgeRoadImport.Partition 对区段内预期路面与全桥桥面坐标的并集逐格分类。SHARED 与 ROAD_ONLY 分别表示同高共用和道路独有。END_SHARED 与 END_EXTRA 区分端外有无同源路面。区段内未匹配桥面按同列是否有其他高度的道路期望分为 HEIGHT_MISMATCH 与 DECK_EXTRA。otherOverlaps 单列非桥面或非同源路面的实际重叠写入，包括清空。分类与计数在比较时一次性生成。该结果没有写入或排除权限。
 
+BridgeOwnership.Reservation 只绑定已有归属。BridgeRoadBatch.History 先锁定归属日志并核验完整记录，再申请恢复记录，最后提交调度器。调度结束并处理恢复日志后关闭归属锁通道。重新捕获相同几何的道路也会使旧任务失效。该路径没有向客户端授予施工权限。
+
 BridgeOwnership.History 通过 CommandService 预留提交窗口，按项目、快照、历史代次和完整日志校验回放。撤销与重做追加逆向或正向事件，重新关联在一次发布中替换归属。生产界面仍只读取检查结果。BridgeOwnership 保存设计归属事件，生产比较入口 BridgeRuntime.compareRoad 只读取并显示状态。BridgeSession.ownership 按当前项目身份建立访问端。作用域包含项目 ID、已保存项目路径、世界和维度。每条事件保存桥梁版本、道路边身份、网络版本、投影、来源几何摘要和半开区间。释放必须与活动声明完全一致，保留历史，不删除世界结构。单个日志最多 1024 条事件、4 MiB。
 
 隔离测试调用 commit，在文件锁内比较旧日志与会话存档，复查道路对象身份及切片内容。先同步写入同目录暂存文件，再校验内容并执行 ATOMIC_MOVE。不支持原子替换则失败，不退回普通覆盖。既有锁文件而日志缺失时拒绝读取。该协议只覆盖归属日志，尚不能替代道路文件、桥梁文件和宿主 History 的跨模块事务。两个文件同时被移除、旧全量快照回滚及断电后的目录元数据恢复尚未验证。

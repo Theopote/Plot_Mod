@@ -45,7 +45,7 @@
 | R10 | R10-01..05 性能、故障、回归、真机、交付 | PARTIAL | IN PROGRESS | BridgePerformanceTest 与交付文档 | 本地全量通过，真机与当前 CI 待验 |
 
 阶段停止点：R9 只读导入与预检
-下一最先可执行任务：R9-02 D906 复核双侧正式计划与生产准入条件，接续 D908–D909 生产归属与回放联验及 D910 客户端只读步骤，保留生产准入限制，R8-05 客户端验收，保留 R3-02 扩展验收项。R1 客户端与发布准入继续冻结。
+下一最先可执行任务：R9-02 D906 复核双侧正式计划与生产准入条件，接续 D908–D909 客户端归属与回放联验及 D910 客户端只读步骤，保留生产准入限制，R8-05 客户端验收，保留 R3-02 扩展验收项。R1 客户端与发布准入继续冻结。
 安全冻结是否变化：否（证据及确认人，不得提前解除）
 
 ### CUT 风险关闭记录
@@ -255,6 +255,9 @@
 | 2026-12-27 | 440d0730e | 导入前六组施工哈希 | 0 | 1/0/0 | bridge-r9-historical.log | PASS |
 | 2026-12-27 | 36ad67255 + D908 | 桥梁、调度器、道路命令 | 0 | 493/0/0 | bridge-r9-redo-exact.log | PASS |
 | 2026-12-27 | 20b320089 + D907–D909 | 路网快照、桥梁、调度器、道路命令 | 0 | 497/0/0 | bridge-r9-world-stale.log | PASS |
+| 2026-12-27 | 76dc3780a + 归属锁 | 路网快照、桥梁、调度器、道路命令 | 0 | 498/0/0 | bridge-r9-claim-verified.log | PASS |
+| 2026-12-27 | 76dc3780a + 归属锁 | 全仓首次 | 1 | 8190/1/2 | bridge-r10-claim-full.log | 路灯语言键和场地越界，已修复 |
+| 2026-12-27 | 76dc3780a + 归属锁与路灯修复 | test build runServerSmoke runGameTest --continue | 0 | 8191/0/2 | bridge-r10-claim-final.log | PASS，25 GameTest 和冒烟通过 |
 | 2026-12-27 | 9109f9df3 | test build runServerSmoke runGameTest --continue | 0 | 8177/0/2 | bridge-r10-world-full.log | PASS，25 GameTest 和冒烟通过 |
 | 2026-12-27 | 8260dd4b1 + 恢复目录保护 | test build runServerSmoke runGameTest --continue | 0 | 8173/0/2 | bridge-r10-recovery-lock-full.log | PASS，25 GameTest 和冒烟通过 |
 | 2026-12-27 | 82532d407 + 阶段校验 | 全量首次 | 1 | 8167/3/2 | bridge-r10-stages-full.log | 英文缺键及 R08、R09 隧道基准差异 |
@@ -363,6 +366,14 @@ BridgeStay 由已验证的支撑布局确定塔站，H/A 双侧使用边带，�
 
 - X808 独立 bridge_yard 中实测平板、箱梁、双梁、拱、刚构、桁架、斜拉、悬索、栈桥、廊桥及轨道带灯共 11 种配置。以正式 plan.key() 进入 BridgeBuild，使用同步 ServerWorld 写入与正常更新，逐格比对施工、撤销、重做、再次撤销。此项不覆盖客户端异步延迟或外部编辑竞态。
 - R8-04 设计面板按族筛选和真实投影卡片；适配按钮对适用结构计算拱高、面板数、塔索/吊杆、柱距、变截面过渡或等跨数，保留路径、断面、纵断面、材质与锁定点，prepare 失败不应用。不替代正式预览。R8-05 标高及纵断面在路径页，横断面、支撑、桥台、附属与材质在构件页。客户端窄窗、弹窗取消和双语手动未验。
+
+### R9-02 D908–D909 联合任务归属锁（2026-12-27，76dc3780a 加工作树）
+
+BridgeRoadBatch.History 在建造、撤销、重做和重试前都通过 BridgeOwnership.Reservation 获取归属日志发布锁。要求当前设计唯一匹配、没有竞争或释放记录。锁内核验项目存档、完整日志与道路切片，运行中复核项目对象、道路快照身份、桥梁版本、世界、维度和投影。结算恢复日志后释放归属锁，启动异常也释放。未增加客户端接管入口。
+
+BridgeOwnershipTest 使用两个独立会话，覆盖未接管、竞争释放、同内容换快照、过期日志和已释放。BridgeRoadGenerationTest 正反向纵坡使用临时目录中已提交的归属日志，复用调度器冲突、中断及重复回调场景。bridge-r9-claim-verified.log 联合专项 498 通过。真实客户端写入、跨进程强退和多人世界仍待验证。
+
+首次全仓 bridge-r10-claim-full.log 发现路灯缺 9 个英文键，预设排至 Z=42 超出原场地 Z=24 上界。补齐英文键，lamp_yard 从 49×28×25 扩为 49×28×49，并在放置前断言坐标范围。保留原有邻块更新、支撑与状态检查。bridge-r10-lamp-check.log 语言及 25 项 GameTest 通过。bridge-r10-claim-final.log 全仓用时 5 分 29 秒，8191 通过、2 跳过、0 失败、0 错误。构建、25 项 GameTest 与独立服务端冒烟通过。
 
 ### R9-02 D907–D909 路网预览、切换维度与版本失效（2026-12-27，20b320089 加工作树）
 
@@ -565,7 +576,7 @@ BridgeRoadImport.checked 在等坡未匹配时为分离的单格升降生成成�
 | F12 UI | PENDING MANUAL | 四标签与双语资源，M01、M10 待验 |
 | F13 预设 | PARTIAL | 30 个正式计划、真实投影，客户端与全部原生材质待验 |
 | F14 性能 | PARTIAL | BridgePerformanceTest，缺客户端帧、网络与连续峰值 |
-| F15 旧插件/服务端 | PENDING MANUAL | bridge-r10-world-full.log 本地 8177 通过、2 跳过，服务端冒烟和 GameTest 25 通过，当前 CI 和手动未验 |
+| F15 旧插件/服务端 | PENDING MANUAL | bridge-r10-claim-final.log 本地 8191 通过、2 跳过，服务端冒烟和 GameTest 25 通过，当前 CI 和手动未验 |
 | F16 文档/诊断 | PARTIAL | 六份交付快照，最终版本与客户端证据待补 |
 
 手工验收 M01–M15（主规范 §15.5）：目前均为 NOT RUN（此模板不代表后来测试结果）。为每项填写版本、fixture、截图/录屏或复现、预期/实际；无 GUI 不伪造。M06/M12 与挖方解冻相关；M13/M15 与道路接管相关。

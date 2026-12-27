@@ -88,7 +88,10 @@ final class BridgeRoadGenerationTest {
                 RoadSectionSnapshot.bands(section, "test"), levels);
             var snapshot = new RoadSectionSnapshot(view, 1, result);
             var design = BridgeRoadImport.create("sample", snapshot.current(1, 1).slice(16, 64));
-            var plan = BeamSectionTest.plan(design);
+            var session = new BridgeSession(temp.resolve(mode + sign), view.project(), view.file());
+            var key = new BridgePlacementPlan.Key(session.identity().toString(), design.id(), design.revision(),
+                view.world(), view.dimension(), "session", view.projection(), "flat", "palette", "slab", "checked");
+            var plan = BridgePlanner.plan(design, key, SlabChecks.JOB, new ApproachChecks.LandSite());
             var detach = RoadSectionView.register(new RoadSectionView.Reader() {
                 public RoadSectionView get() { return snapshot.current(1, 1); }
                 public java.util.Optional<Set<RoadSectionView.Position>> surfaces() {
@@ -235,7 +238,12 @@ final class BridgeRoadGenerationTest {
                     var audit = BridgeRoadAudit.verify(plan, verified, split, resolved, clear);
                     assertEquals(resolved.road().size() - 112, audit.roadWrites());
                     assertEquals(resolved.bridge().size(), audit.bridgeWrites());
-                    BridgeRoadBatchChecks.interrupt(plan, verified, split, resolved, clear, temp.resolve("grade-" + sign));
+                    session.commit(session.project().add(design));
+                    var store = session.ownership(view);
+                    var live = snapshot.current(1, 1);
+                    store.commit(store.read(), design, BridgeOwnership.Action.TAKE, () -> live, () -> {});
+                    var claim = store.new Reservation(design, store.bindReview(design), live, () -> snapshot.current(1, 1));
+                    BridgeRoadBatchChecks.interrupt(plan, verified, split, resolved, clear, temp.resolve("grade-" + sign), claim);
                     var incomplete = new java.util.HashMap<>(verified);
                     incomplete.remove(sorted.getFirst());
                     assertThrows(IllegalArgumentException.class, () ->

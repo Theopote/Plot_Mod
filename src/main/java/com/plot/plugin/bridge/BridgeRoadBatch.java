@@ -116,10 +116,12 @@ final class BridgeRoadBatch {
 
     private Attempt active;
     private com.plot.core.command.CommandService owner;
+    private BridgeOwnership.Reservation reservation;
     private long generation;
 
     private boolean live() {
-        if (!detached && ((owner != null && owner.generation() != generation) || !current.getAsBoolean()))
+        if (!detached && ((owner != null && (owner.generation() != generation || !reservation.current(key)))
+                || !current.getAsBoolean()))
             detached = true;
         return !detached;
     }
@@ -129,8 +131,11 @@ final class BridgeRoadBatch {
         private final BiConsumer<Attempt, Consumer<ExecutionResult>> launch;
         private final Function<Mode, WriteGuard> guards;
         private final BridgeRecovery recovery;
+        private final BridgeOwnership.Reservation claim;
 
-        History(BridgeRecovery recovery, BiConsumer<Attempt, Consumer<ExecutionResult>> launch, Function<Mode, WriteGuard> guards) {
+        History(BridgeOwnership.Reservation claim, BridgeRecovery recovery,
+                BiConsumer<Attempt, Consumer<ExecutionResult>> launch, Function<Mode, WriteGuard> guards) {
+            this.claim = Objects.requireNonNull(claim);
             this.recovery = Objects.requireNonNull(recovery);
             this.launch = Objects.requireNonNull(launch);
             this.guards = Objects.requireNonNull(guards);
@@ -140,6 +145,7 @@ final class BridgeRoadBatch {
             if (owner != null || active != null || !originals.isEmpty()) throw new IllegalStateException("expired");
             if (!complete.equals(writes)) throw new IllegalArgumentException("road_source");
             host.reservePlacement(this);
+            reservation = claim;
             owner = host;
             generation = host.generation();
             try {
@@ -158,6 +164,34 @@ final class BridgeRoadBatch {
         }
 
         private void submit(Mode mode, List<BlockWrite> writes, Consumer<Boolean> done) {
+            java.nio.channels.FileChannel lock;
+            try {
+                lock = claim.acquire(key);
+            } catch (java.io.IOException | java.nio.channels.OverlappingFileLockException error) {
+                throw new IllegalStateException("road_ownership_invalid", error);
+            }
+            try {
+                submitLocked(mode, writes, ok -> {
+                    releaseClaim(lock);
+                    done.accept(ok && !uncertain);
+                });
+            } catch (RuntimeException error) {
+                releaseClaim(lock);
+                throw error;
+            }
+        }
+
+        private void releaseClaim(java.nio.channels.FileChannel lock) {
+            try {
+                lock.close();
+            } catch (java.io.IOException error) {
+                uncertain = true;
+                System.getLogger(BridgeRoadBatch.class.getName()).log(System.Logger.Level.ERROR,
+                    "Cannot release ownership journal for " + job, error);
+            }
+        }
+
+        private void submitLocked(Mode mode, List<BlockWrite> writes, Consumer<Boolean> done) {
             var attempt = begin(mode, writes, guards.apply(mode));
             BridgeRecovery.Entry pending;
             try {
