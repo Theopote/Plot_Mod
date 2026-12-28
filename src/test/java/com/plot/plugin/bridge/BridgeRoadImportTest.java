@@ -281,6 +281,96 @@ final class BridgeRoadImportTest {
             "proj", "r", "edge", 1, -30, 0, 0, 30, 63, 7, 0, 60, road.bands(),
             java.util.List.of(), java.util.List.of(new RoadSectionView.Vertex(0, 0, 31))));
     }
+    @Test void projectReplacementDuringSelectionOrFinalValidationCannotReturnOldSnapshot() {
+        var old = source("p", 63);
+        var other = source("replacement", 63);
+        for (int switchAt : new int[]{1, 2}) {
+            var replacement = new java.util.concurrent.atomic.AtomicReference<Runnable>();
+            var detach = RoadSectionView.register(new RoadSectionView.Reader() {
+                int reads;
+                public RoadSectionView get() {
+                    if (++reads == switchAt) replacement.set(RoadSectionView.register(reader(other)));
+                    return old;
+                }
+                public RoadSectionView.Cell inspect(RoadSectionView.Position p) { return null; }
+            });
+            try {
+                if (switchAt == 1) assertNull(RoadSectionView.selected());
+                else assertEquals("road_source", assertThrows(IllegalArgumentException.class, old::planCells).getMessage());
+                assertSame(other, RoadSectionView.selected());
+                assertThrows(IllegalArgumentException.class, old::selectedSurfaces);
+            } finally {
+                detach.run();
+                if (replacement.get() != null) replacement.get().run();
+            }
+        }
+    }
+
+    @Test void equalGeometryRecaptureDuringCellOrColumnReadInvalidatesResults() {
+        var original = source("p", 63);
+        var live = new java.util.concurrent.atomic.AtomicReference<>(original);
+        var pos = new RoadSectionView.Position(0, 63, 0);
+        var detach = RoadSectionView.register(new RoadSectionView.Reader() {
+            public RoadSectionView get() { return live.get(); }
+            public RoadSectionView.Cell inspect(RoadSectionView.Position p) {
+                live.set(source("p", 63));
+                return new RoadSectionView.Cell("minecraft:stone", "ROAD", "edge");
+            }
+            public java.util.Map<RoadSectionView.Position, RoadSectionView.Cell> columns(
+                    java.util.Set<RoadSectionView.Column> columns) {
+                return java.util.Map.of(pos, inspect(pos));
+            }
+        });
+        try {
+            assertEquals("road_source", assertThrows(IllegalArgumentException.class,
+                () -> original.inspect(java.util.Set.of(pos))).getMessage());
+            assertEquals(original, live.get());
+            assertNotSame(original, live.get());
+            live.set(original);
+            assertEquals("road_source", assertThrows(IllegalArgumentException.class,
+                () -> original.inspectColumns(java.util.Set.of(new RoadSectionView.Column(0, 0)))).getMessage());
+        } finally {
+            detach.run();
+        }
+    }
+
+    @Test void deletedNetworkEdgeInvalidatesAssociationButKeepsSavedDesign(@TempDir Path dir) throws Exception {
+        var manager = new com.plot.plugin.road.manager.RoadNetworkManager(
+            new com.plot.plugin.config.RoadSystemConfig("test"), new com.plot.plugin.road.manager.RoadProjectStatus());
+        var network = manager.getNetwork();
+        var a = new com.plot.api.geometry.Vec2d(-20, 0);
+        var b = new com.plot.api.geometry.Vec2d(20, 0);
+        var edge = network.createEdge(network.createNode(a).getId(), network.createNode(b).getId(),
+            java.util.List.of(a, b), network.createRoad().getId());
+        var road = new RoadSectionView("p", "a.plot", "server", "overworld", "projection",
+            edge.getRoadId(), edge.getId(), manager.getNetworkRevision(), -20, 0, 20, 0, 63, 7, 0, 40,
+            source("p", 63).bands(), java.util.List.of());
+        var captured = new com.plot.plugin.road.RoadSectionSnapshot(road, 11,
+            new com.plot.plugin.road.solid.RoadGenerationResult(40));
+        var design = BridgeRoadImport.create("saved", road.slice(4, 36));
+        var store = new BridgeStore(dir, "p", "a.plot");
+        store.save(store.load().add(design));
+        var detach = RoadSectionView.register(new RoadSectionView.Reader() {
+            public RoadSectionView get() { return captured.current(manager.getNetworkRevision(), 11); }
+            public RoadSectionView.Cell inspect(RoadSectionView.Position p) { return captured.inspect(p); }
+        });
+        try {
+            assertSame(road, RoadSectionView.selected());
+            var plan = BeamSectionTest.plan(design);
+            BridgeRoadImport.compare(design, plan);
+            manager.deleteEdge(edge.getId());
+            assertNull(manager.getNetwork().getEdge(edge.getId()));
+            assertNull(RoadSectionView.selected());
+            assertThrows(IllegalArgumentException.class, () -> BridgeRoadImport.compare(design, plan));
+            var saved = store.load().bridges().getFirst();
+            assertEquals(design, saved);
+            assertThrows(IllegalArgumentException.class, () -> BridgeRoadImport.resync(saved, RoadSectionView.selected()));
+            assertTrue(BeamSectionTest.plan(saved).importOnly());
+        } finally {
+            detach.run();
+        }
+    }
+
     @Test void exportedCellsSurviveRoadPreviewCleanupButExpireOnRevisionAndTerrainChange() {
         var source = source("p", 63);
         var road = new com.plot.plugin.road.solid.RoadGenerationResult(40);

@@ -164,6 +164,7 @@ public record RoadSectionView(String project, String file, String world, String 
             this(target, role, surfaceRoad, null, null);
         }
     }
+    /** Keep the same view instance until recapture, even when the next geometry is identical. */
     public interface Reader extends Supplier<RoadSectionView> {
         Cell inspect(Position position);
         /** All design surface coordinates of the selected edge, including absent writes. */
@@ -187,7 +188,14 @@ public record RoadSectionView(String project, String file, String world, String 
 
     public static RoadSectionView selected() {
         var current = source;
-        return current == null ? null : current.get();
+        var selected = current == null ? null : current.get();
+        return source == current ? selected : null;
+    }
+
+    private static void verifyCapture(Reader reader, RoadSectionView live) {
+        // Equal geometry can have different terrain, layers and placement records.
+        if (source != reader || live != reader.get() || source != reader)
+            throw new IllegalArgumentException("road_source");
     }
 
     public java.util.Optional<java.util.Map<Position, Cell>> planCells() {
@@ -199,7 +207,7 @@ public record RoadSectionView(String project, String file, String world, String 
             if (cells.size() > 32768) throw new IllegalArgumentException("road_compare_budget");
             return java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(cells));
         });
-        if (source != reader || live != reader.get()) throw new IllegalArgumentException("road_source");
+        verifyCapture(reader, live);
         return result;
     }
 
@@ -208,12 +216,12 @@ public record RoadSectionView(String project, String file, String world, String 
         var live = reader == null ? null : reader.get();
         if (!sameSource(live) || revision != live.revision || !digest().equals(live.digest()))
             throw new IllegalArgumentException("road_source");
-        var result = reader.surfaces();
-        if (source != reader || live != reader.get()) throw new IllegalArgumentException("road_source");
-        return result.map(positions -> {
+        var result = reader.surfaces().map(positions -> {
             if (positions.size() > 32768) throw new IllegalArgumentException("road_compare_budget");
             return java.util.Set.copyOf(positions);
         });
+        verifyCapture(reader, live);
+        return result;
     }
 
     public java.util.Map<Position, Cell> inspectColumns(java.util.Set<Column> columns) {
@@ -223,9 +231,10 @@ public record RoadSectionView(String project, String file, String world, String 
         if (!sameSource(live) || revision != live.revision || !digest().equals(live.digest()))
             throw new IllegalArgumentException("road_source");
         var cells = reader.columns(java.util.Set.copyOf(columns));
-        if (cells.size() > 32768 || source != reader || !live.equals(reader.get()))
-            throw new IllegalArgumentException("road_source");
-        return java.util.Map.copyOf(cells);
+        if (cells.size() > 32768) throw new IllegalArgumentException("road_source");
+        var result = java.util.Map.copyOf(cells);
+        verifyCapture(reader, live);
+        return result;
     }
     /** Returns only the queried cells. Both snapshots must refer to the same live preview. */
     public java.util.Map<Position, Cell> inspect(java.util.Set<Position> positions) {
@@ -239,7 +248,7 @@ public record RoadSectionView(String project, String file, String world, String 
             var cell = reader.inspect(pos);
             if (cell != null) result.put(pos, cell);
         }
-        if (source != reader || !live.equals(reader.get())) throw new IllegalArgumentException("road_source");
+        verifyCapture(reader, live);
         return java.util.Map.copyOf(result);
     }
 }
