@@ -1,6 +1,6 @@
 # 桥梁设计器最终验收记录（未通过）
 
-2026-12-27 工作树。**不可发布**。生产挖方与道路接管继续冻结。R1、R9 和跨插件回归为高风险未闭环项。此文件记录当前证据，不能作为解锁授权。
+2026-12-28 工作树。**不可发布**。生产挖方与道路接管继续冻结。R1、R9 和跨插件回归为高风险未闭环项。此文件记录当前证据，不能作为解锁授权。
 
 [测试报告](BRIDGE_TEST_AND_BENCHMARK_REPORT.md) · [逐阶段证据](BRIDGE_DEVELOPMENT_STATUS.md) · [代码交接](BRIDGE_FINAL_REVIEW_HANDOFF.md)
 
@@ -12,9 +12,9 @@
 | F02 身份/生命周期 | PARTIAL | BridgePreview、BridgeRuntime、BridgeSession，M12 待验 |
 | F03 正式 plan | PASS | [BridgeAdmissionTest](../../src/test/java/com/plot/plugin/bridge/BridgeAdmissionTest.java)、BridgeCatalogTest、CutPlanBoundaryTest、CutEvidenceTest 与 unsafeMaterialsCannotProduceAFormalPlan。全预设、预算、角色、重复、AIR、非法材料与越界零写入。bridge-f03-full.log |
 | F04 几何 | PASS | [BridgeGeometryMatrixTest](../../src/test/java/com/plot/plugin/bridge/BridgeGeometryMatrixTest.java) 七角度、70 组、四种方向与位置组合。逐层截面、连通、净空和多跨锚点通过，详见 bridge-f04-clearance.log 与 BridgeCurveTest |
-| F05 路径/纵断面 | PARTIAL | BridgeProfileTest、BridgeSpansTest、BridgeUiAuditRegressionTest 已验采样尖峰、控制点低谷和缺测区间，复杂曲坡仍受限 |
-| F06 构件 | PARTIAL | X808 服务端 30 个预设及带灯单轨与专项测试，M03、M07–M09 待验 |
-| F07 地形 | PARTIAL | BridgeUnderwaterGameTest，客户端区块与保护复验待做 |
+| F05 路径/纵断面 | PASS | [BridgeCurvedGradeTest](../../src/test/java/com/plot/plugin/bridge/BridgeCurvedGradeTest.java)、BridgeSpansTest、BridgeProfileTest 和 curvedSweepHistoryBothDirections 覆盖三跨 S 弯非等高、反向、锁定避让、急弯及自交拒绝。bridge-f05-full.log，客户端交互另验 |
+| F06 构件 | PASS | 30 个预设、带灯单轨、BridgeCatalogTest 和 pierAndAbutmentHistoryOnSlope 九种墩台组合，客户端 M03、M07–M09 另验 |
+| F07 地形 | PASS | BridgeUnderwaterGameTest 平地、缓坡、陡坎、水下与流动水，terrainReadBoundaries 覆盖空列、世界上下限、未知区块和箱子保护。客户端区块与保护另验 |
 | F08 挖方 | BLOCKED | E07/E08 受控测试，生产冻结，M06、M12 待验 |
 | F09 Ghost | PARTIAL | BridgePreview、CutEvidenceTest，实际渲染待验 |
 | F10 施工/History | PARTIAL | RailingTest、X808、BridgeRecovery、BridgeDesignHistoryTest，设计保存失败与施工互斥已验，M11–M12 待验 |
@@ -22,7 +22,7 @@
 | F12 UI | PENDING MANUAL | 四标签与双语资源，M01、M10 待验 |
 | F13 预设 | PASS | [30 项矩阵](BRIDGE_PRESET_CATALOG.md) 与正式计划一致，8 组 30 种不同坐标集合，全部通过 ServerWorld 施工和回放。bridge-r8-preset-parity.log、bridge-r8-catalog-ticks.log |
 | F14 性能 | PARTIAL | BridgePerformanceTest，缺客户端帧、网络与连续峰值 |
-| F15 旧插件/服务端 | PENDING MANUAL | bridge-f04-full.log 本地 8229 通过、2 跳过，服务端冒烟和 GameTest 28 通过，当前 CI 和手动未验 |
+| F15 旧插件/服务端 | PENDING MANUAL | bridge-f06-07-full.log 本地 8233 通过、2 跳过，服务端冒烟和 GameTest 30 通过，当前 CI 和手动未验 |
 | F16 文档/诊断 | PARTIAL | 六份交付快照，最终版本与客户端证据待补 |
 
 ## 阶段对应

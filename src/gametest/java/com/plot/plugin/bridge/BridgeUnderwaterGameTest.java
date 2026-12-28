@@ -112,22 +112,7 @@ public final class BridgeUnderwaterGameTest {
                     || plan.terrain().safe(land, new Cell(pos.getX(), pos.getZ()), pos.getY(), look);
             }
             public boolean stageReady(List<BlockWrite> upcoming) {
-                if (plan.terrain() == null || upcoming.isEmpty()) return true;
-                var first = upcoming.getFirst().pos();
-                int y = first.getY();
-                var cell = new Cell(first.getX(), first.getZ());
-                var ap = plan.terrain().approach();
-                boolean approachOnly = ap != null && !ap.isEmpty()
-                    && upcoming.stream().allMatch(w ->
-                        ap.isApproach(w.pos().getX(), w.pos().getY(), w.pos().getZ()));
-                if (approachOnly) return true;
-                if (plan.terrain().abutments() != null && !plan.terrain().abutments().isEmpty()
-                    && plan.terrain().abutments().containsBody(cell, y))
-                    return true;
-                if (y < plan.terrain().layout().bottom()) return true;
-                return y >= plan.terrain().layout().top()
-                    ? plan.terrain().structureIntact(land, look)
-                    : plan.terrain().supportsIntact(land, look);
+                return plan.terrain() == null || plan.terrain().stageReady(upcoming, land, look);
             }
             public boolean structureIntact() {
                 return plan.terrain() == null || plan.terrain().structureIntact(land, look);
@@ -307,27 +292,113 @@ public final class BridgeUnderwaterGameTest {
                 new BridgePath.Point(x + 9, z + 4)), 12));
         scheduleFamily(test, 2, origin, PRESETS.get(SLAB), path, "curve");
         scheduleFamily(test, 12, origin, PRESETS.get(SLAB), path.reversed(), "reverse curve");
-        test.runAtTick(22, test::complete);
+        int y = origin.getY();
+        var grade = new BridgeProfile(y + 2, List.of(new BridgeProfile.Control(300000, y + 4),
+            new BridgeProfile.Control(700000, y - 2)));
+        var marks = new ArrayList<>(BridgeSpans.equal(3, List.of()).mainSpan(500000).marks());
+        marks.set(1, new BridgeSpans.Mark(marks.get(1).id(), 200000, true));
+        var spans = new BridgeSpans(marks, List.of());
+        var section = PRESETS.get(BridgeProject.WALL);
+        var graded = Design.draft("graded S").edit("graded S", path, y, section, grade, spans);
+        scheduleFamily(test, 22, origin, graded);
+        scheduleFamily(test, 32, origin, graded.edit("reversed graded S", path.reversed(), grade.endY(),
+            section, grade.reversed(y), spans.reversed()));
+        test.runAtTick(42, test::complete);
+    }
+
+    @GameTest(structure = "plot_lamp_test:bridge_yard", maxTicks = 120)
+    public void pierAndAbutmentHistoryOnSlope(TestContext test) {
+        var origin = test.getAbsolutePos(new BlockPos(44, 19, 12));
+        var terrain = new ArrayList<BlockPos>();
+        for (int x = -41; x <= 41; x++) {
+            // Gentle steps at the first pier and a four-block ledge at the second.
+            int rise = Math.clamp(Math.floorDiv(x + 18, 6), 0, 3) + (x >= 6 ? 4 : 0);
+            for (var p : BlockPos.iterate(origin.add(x, -16, -9), origin.add(x, -16 + rise, 9))) {
+                terrain.add(p.toImmutable());
+                test.getWorld().setBlockState(p, Blocks.DIRT.getDefaultState(), 3);
+            }
+        }
+        var path = new Alignment(Space.WORLD_XZ, origin.getX() - 18, origin.getZ(),
+            origin.getX() + 18, origin.getZ());
+        var base = PRESETS.get(SLAB);
+        int tick = 2;
+        for (var pier : Pier.values()) {
+            int width = switch (pier) { case SINGLE -> 3; case DOUBLE -> 1; case WALL -> 5; };
+            var support = new SupportSpec(LayoutMode.MANUAL, 0, pier, width, 2,
+                pier == Pier.DOUBLE ? 4 : 0, 7, 2, 1, "minecraft:smooth_stone", "minecraft:stone_bricks", false);
+            for (var type : BridgeProject.AbutmentType.values()) {
+                var abut = new BridgeProject.AbutmentSpec(BridgeProject.AbutmentPlacement.BOTH,
+                    type, 7, 2, "minecraft:red_concrete",
+                    type == BridgeProject.AbutmentType.WING_WALL ? new WingSpec(8, 0, 1) : null,
+                    type == BridgeProject.AbutmentType.STEPPED ? new BridgeProject.StepSpec(2, 3, 2) : null);
+                var section = new Section(base.structure(), 3, 7, 2, base.materials(), null, null, support, abut, null);
+                scheduleFamily(test, tick, origin, section, path, pier + " " + type);
+                tick += 10;
+            }
+        }
+        test.runAtTick(tick, () -> {
+            for (var p : terrain) test.assertTrue(test.getWorld().getBlockState(p).isOf(Blocks.DIRT),
+                Text.literal("Changed ground " + p));
+            test.complete();
+        });
+    }
+
+    @GameTest(structure = "plot_lamp_test:bridge_yard")
+    public void terrainReadBoundaries(TestContext test) {
+        var world = test.getWorld();
+        var p = test.getAbsolutePos(new BlockPos(44, 19, 12));
+        var c = new Cell(p.getX(), p.getZ());
+        int bottom = world.getBottomY(), height = world.getHeight();
+        expectProblem("no_ground", c, () -> BridgeSite.surfaceY(c, bottom, bottom, height));
+        test.assertTrue(BridgeSite.surfaceY(c, bottom + 1, bottom, height) == bottom
+            && BridgeSite.surfaceY(c, bottom + height, bottom, height) == bottom + height - 1,
+            Text.literal("Valid boundary surface lost"));
+        expectProblem("no_ground", c, () -> BridgeSite.sample(world, c, bottom - 1, false));
+        expectProblem("bounds", c, () -> BridgeSite.sample(world, c, bottom + height, false));
+        var far = new Cell(c.x() + (c.x() < 0 ? 100000 : -100000), c.z());
+        expectProblem("chunk", far, () -> BridgeSite.columnTopY(world, far));
+        expectProblem("chunk", far, () -> BridgeSite.sample(world, far, p.getY(), false));
+        test.assertTrue(!world.isChunkLoaded(far.x() >> 4, far.z() >> 4), Text.literal("Loaded distant chunk"));
+        // The GameTest enclosure can have a barrier roof above the chest.
+        int previousTop = BridgeSite.columnTopY(world, c);
+        world.setBlockState(p, Blocks.CHEST.getDefaultState(), 3);
+        test.assertTrue(BridgeSite.columnTopY(world, c) == Math.max(previousTop, p.getY())
+            && BridgeSite.sample(world, c, p.getY(), false).kind() == Kind.PROTECTED
+            && world.getBlockEntity(p) != null, Text.literal("Protected surface misread"));
+        test.complete();
+    }
+
+    private static void expectProblem(String code, Cell cell, Runnable read) {
+        try {
+            read.run();
+        } catch (BridgeSupports.Problem problem) {
+            if (code.equals(problem.getMessage()) && cell.equals(problem.cell)) return;
+            throw problem;
+        }
+        throw new AssertionError("Expected " + code + " at " + cell);
     }
 
     private static void scheduleFamily(TestContext test, int start, BlockPos origin, Section section,
                                        Alignment path, String name) {
+        scheduleFamily(test, start, origin, Design.draft(name).edit(name, path, origin.getY(), section));
+    }
+
+    private static void scheduleFamily(TestContext test, int start, BlockPos origin, Design design) {
         // Prepare only after the previous fixture's last undo has settled.
         var steps = new java.util.ArrayDeque<Runnable>();
         test.runAtTick(start, () -> {
             try {
-                prepareFamily(test, origin, section, path, name, steps);
+                prepareFamily(test, origin, design, steps);
             } catch (RuntimeException | AssertionError failure) {
-                throw new IllegalStateException(name + ": " + failure.getMessage(), failure);
+                throw new IllegalStateException(design.name() + ": " + failure.getMessage(), failure);
             }
         });
         for (int i = 1; i <= 8; i++) test.runAtTick(start + i, () -> steps.removeFirst().run());
     }
 
-    private static void prepareFamily(TestContext test, BlockPos origin, Section section, Alignment path,
-                                      String name, java.util.Queue<Runnable> steps) {
+    private static void prepareFamily(TestContext test, BlockPos origin, Design d, java.util.Queue<Runnable> steps) {
         var world = test.getWorld();
-        var d = Design.draft(name).edit(name, path, origin.getY(), section);
+        String name = d.name();
         var key = new BridgePlacementPlan.Key("gt", d.id(), d.revision(), "world", "overworld",
             "session", "projection", "flat", "palette", "family", "checked");
         var land = serverLand(test);
@@ -336,6 +407,20 @@ public final class BridgeUnderwaterGameTest {
         var bound = plan.terrain() == null ? key : plan.terrain().bind(key);
         test.assertTrue(!plan.writes().isEmpty() && plan.isEligibleForConstruction(bound, jobId),
             Text.literal(name + " missing or ineligible plan"));
+        for (var role : d.section().structure().roles())
+            test.assertTrue(plan.count(role) > 0, Text.literal(name + " missing " + role));
+        var support = d.section().support();
+        var abut = d.section().abutment();
+        if (support != null && abut != null && abut.enabled() && d.section().spanCount() > 1) {
+            var materials = java.util.Map.of(BridgeProject.Role.PIER, support.pierMaterial(),
+                BridgeProject.Role.PIER_CAP, support.capMaterial(), BridgeProject.Role.ABUTMENT_BODY, abut.material());
+            materials.forEach((role, material) -> {
+                var block = BridgeSite.parse(material).getBlock();
+                test.assertTrue(plan.count(role) > 0 && plan.writes().stream()
+                    .filter(w -> plan.roles().get(w) == role).allMatch(w -> BridgeSite.parse(w.state()).isOf(block)),
+                    Text.literal(name + " missing or wrong material for " + role));
+            });
+        }
         BridgeSupports.assertWaveCover(plan.writes().size(), BridgeBuild.executionWaves(plan));
         var expected = new HashMap<BlockPos, net.minecraft.block.BlockState>();
         for (var w : plan.writes()) {
@@ -361,8 +446,8 @@ public final class BridgeUnderwaterGameTest {
                     var target = phase % 2 == 0 ? entry.getValue() : Blocks.AIR.getDefaultState();
                     var actual = world.getBlockState(entry.getKey());
                     if (!actual.equals(target))
-                        throw new AssertionError(name + " phase " + phase + " at " + entry.getKey()
-                            + " expected " + target + " got " + actual);
+                        test.assertTrue(false, Text.literal(name + " phase " + phase + " at " + entry.getKey()
+                            + " expected " + target + " got " + actual));
                 }
             };
             steps.add(() -> {

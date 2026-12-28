@@ -4,8 +4,8 @@
 
 ## 审查范围
 
-- 开发基线 630b08ff0c71ec53e0b9b9b5d7818dafb8690e54。本轮几何复测基于 5d07e775d 和工作树测试及文档变更。没有最终发布 SHA。远程只看 HEAD 会漏掉后续改动。
-- 从开发基线到本轮工作树，限定桥梁生产、测试、GameTest 三个 Java 包的已跟踪 diff 为 90 个文件，13558 行新增，517 行删除。另计尚未跟踪的 BridgeGeometryMatrixTest.java。共用调度器、宿主接口、道路插件、语言文件及文档另计。其他开发者的并行提交不应归入桥梁变更。
+- 开发基线 630b08ff0c71ec53e0b9b9b5d7818dafb8690e54。本轮曲坡复测基于 1eb4dc569 和工作树代码、测试及文档变更。没有最终发布 SHA。远程只看 HEAD 会漏掉后续改动。
+- 从开发基线到本轮工作树，限定桥梁生产、测试、GameTest 三个 Java 包的已跟踪 diff 为 91 个文件，13860 行新增，549 行删除。另计尚未跟踪的 BridgeCurvedGradeTest.java。共用调度器、宿主接口、道路插件、语言文件及文档另计。其他开发者的并行提交不应归入桥梁变更。
 - 新增道路读取端 [RoadSectionView](../../src/main/java/com/plot/api/world/RoadSectionView.java) 和 [RoadSectionSnapshot](../../src/main/java/com/plot/plugin/road/RoadSectionSnapshot.java)。测试入口为 [BridgeRoadImportTest](../../src/test/java/com/plot/plugin/bridge/BridgeRoadImportTest.java)、[BridgePerformanceTest](../../src/test/java/com/plot/plugin/bridge/BridgePerformanceTest.java) 与 [BridgeUnderwaterGameTest](../../src/gametest/java/com/plot/plugin/bridge/BridgeUnderwaterGameTest.java)。
 
 ## 重点复核
@@ -55,6 +55,22 @@ RoadSectionView.Reader.surfaces 与 RoadSectionSnapshot.surfaces 提供只读坐
 ### bf204f39c 上的归属日志
 
 复核 BridgeOwnership 的作用域、半开区间冲突、同边不同版本、损坏文件、文件锁和提交前复查。BridgeOwnershipTest 在临时目录触发提交与故障。生产仅在比较时读取，界面状态为上次比较快照，不能用作提交凭证。未解决的问题包括既有项目文件与归属日志之间的并发窗口、旧版本重关联、丢失全部记录和宿主撤销重做。提交后尚无世界写入权限。
+
+### F06 构件组合与 F07 地形边界（2026-12-28，1eb4dc569 加工作树）
+
+[BridgeUnderwaterGameTest](../../src/gametest/java/com/plot/plugin/bridge/BridgeUnderwaterGameTest.java) 为原有预设补查结构必需角色。pierAndAbutmentHistoryOnSlope 交叉组合单柱、双柱、墙墩与直墙、翼墙、阶梯桥台，在缓坡和四格陡坎上逐一执行施工、撤销、重做、再次撤销。核对墩身、盖梁、桥台的角色和注册材料，跨刻回读方块，最后检查全部原始泥土。
+
+[BridgeSite](../../src/main/java/com/plot/plugin/bridge/BridgeSite.java) 读取地表前检查边界和区块。高度图返回空列时报告 no_ground，真实底层方块仍可识别。terrainReadBoundaries 用受控高度值区分空列与上下限的有效方块，在服务端验证越界、未加载区块和箱子保护。首次 bridge-f06-server.log 的箱顶断言忽略测试场上方已有遮挡，改用放置前后的最高点并独立验证保护分类和方块实体。bridge-f06-server2.log 通过 30 项，随后加强陡坎场景。
+
+bridge-f06-07-full.log 用时 6 分 9 秒，8233 通过、2 跳过、0 失败、0 错误。构建、30 项 GameTest 和独立服务端冒烟通过。客户端 M01–M15 仍未执行。下一步核对 F08 的 E01–E12，挖方和道路接管继续冻结。
+
+### F05 路径、纵断面和支撑验收（2026-12-28，1eb4dc569 加工作树）
+
+[BridgeCurvedGradeTest](../../src/test/java/com/plot/plugin/bridge/BridgeCurvedGradeTest.java) 组合三跨薄壁墩、半径 12 的 S 弯、非等高端点与两个坡度控制点。对比反向写入哈希与角色、平坡覆盖、逐列走面标高和相邻高差，检查 20% 锁定站和 75% 可移动站。禁墩区仅触及墩帽边缘时拒绝，避让保留站点 ID、锁和反向物理位置。另验证急弯、自交、过陡、端点插入和缺失支撑。初次非法路径测试把断言放在构造后，实际构造阶段已拒绝，移至构造入口后 bridge-f05-curves.log 四项通过。
+
+[BridgeUnderwaterGameTest.curvedSweepHistoryBothDirections](../../src/gametest/java/com/plot/plugin/bridge/BridgeUnderwaterGameTest.java) 保留平坡正反向，增加三跨 S 弯纵坡正反向。首次 bridge-f05-server.log 暴露服务端测试仍用统一墩帽高度，建造中断。按列核验后 bridge-f05-stations.log 通过。随后将服务端和生产入口统一到 BridgeSupports.Snapshot.stageReady，检查整批所需的最强支撑条件，防止回放时因首格是墩身而跳过桥面承托。bridge-f05-shared.log 的 28 项 GameTest 通过。每个方向均执行建造、撤销、重做、再撤销和跨刻回读。客户端拖拽、取消和跨世界仍由 M04、M12 单独验收。
+
+bridge-f05-full.log 全仓用时 8 分 47 秒，8233 通过、2 跳过、0 失败、0 错误。构建、28 项 GameTest 和独立服务端冒烟通过。
 
 ### F04 几何验收矩阵（2026-12-27，5d07e775d 加工作树）
 

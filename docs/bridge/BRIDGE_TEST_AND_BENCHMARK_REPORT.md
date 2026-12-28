@@ -2,6 +2,22 @@
 
 2026-12-22 工作树。以本机 Gradle 输出与 XML 为准。当前工作树无 CI 运行链接。旧基线 [CI 49964436997](https://github.com/Theopote/Plot_Mod/actions/runs/49964436997) 不能代替本轮验证。其他阶段命令、失败和复测见 [开发记录](BRIDGE_DEVELOPMENT_STATUS.md)。
 
+## F06 构件组合与 F07 地形边界（2026-12-28，1eb4dc569 加工作树）
+
+[BridgeUnderwaterGameTest](../../src/gametest/java/com/plot/plugin/bridge/BridgeUnderwaterGameTest.java) 为原有预设补查结构必需角色。pierAndAbutmentHistoryOnSlope 交叉组合单柱、双柱、墙墩与直墙、翼墙、阶梯桥台，在缓坡和四格陡坎上逐一执行施工、撤销、重做、再次撤销。核对墩身、盖梁、桥台的角色和注册材料，跨刻回读方块，最后检查全部原始泥土。
+
+[BridgeSite](../../src/main/java/com/plot/plugin/bridge/BridgeSite.java) 读取地表前检查边界和区块。高度图返回空列时报告 no_ground，真实底层方块仍可识别。terrainReadBoundaries 用受控高度值区分空列与上下限的有效方块，在服务端验证越界、未加载区块和箱子保护。首次 bridge-f06-server.log 的箱顶断言忽略测试场上方已有遮挡，改用放置前后的最高点并独立验证保护分类和方块实体。bridge-f06-server2.log 通过 30 项，随后加强陡坎场景。
+
+bridge-f06-07-full.log 用时 6 分 9 秒，8233 通过、2 跳过、0 失败、0 错误。构建、30 项 GameTest 和独立服务端冒烟通过。客户端 M01–M15 仍未执行。下一步核对 F08 的 E01–E12，挖方和道路接管继续冻结。
+
+## F05 路径、纵断面和支撑验收（2026-12-28，1eb4dc569 加工作树）
+
+[BridgeCurvedGradeTest](../../src/test/java/com/plot/plugin/bridge/BridgeCurvedGradeTest.java) 组合三跨薄壁墩、半径 12 的 S 弯、非等高端点与两个坡度控制点。对比反向写入哈希与角色、平坡覆盖、逐列走面标高和相邻高差，检查 20% 锁定站和 75% 可移动站。禁墩区仅触及墩帽边缘时拒绝，避让保留站点 ID、锁和反向物理位置。另验证急弯、自交、过陡、端点插入和缺失支撑。初次非法路径测试把断言放在构造后，实际构造阶段已拒绝，移至构造入口后 bridge-f05-curves.log 四项通过。
+
+[BridgeUnderwaterGameTest.curvedSweepHistoryBothDirections](../../src/gametest/java/com/plot/plugin/bridge/BridgeUnderwaterGameTest.java) 保留平坡正反向，增加三跨 S 弯纵坡正反向。首次 bridge-f05-server.log 暴露服务端测试仍用统一墩帽高度，建造中断。按列核验后 bridge-f05-stations.log 通过。随后将服务端和生产入口统一到 BridgeSupports.Snapshot.stageReady，检查整批所需的最强支撑条件，防止回放时因首格是墩身而跳过桥面承托。bridge-f05-shared.log 的 28 项 GameTest 通过。每个方向均执行建造、撤销、重做、再撤销和跨刻回读。客户端拖拽、取消和跨世界仍由 M04、M12 单独验收。
+
+bridge-f05-full.log 全仓用时 8 分 47 秒，8233 通过、2 跳过、0 失败、0 错误。构建、28 项 GameTest 和独立服务端冒烟通过。
+
 ## F04 几何验收矩阵（2026-12-27，5d07e775d 加工作树）
 
 [BridgeGeometryMatrixTest.referenceSectionsAndAnchors](../../src/test/java/com/plot/plugin/bridge/BridgeGeometryMatrixTest.java) 对 0°、30°、45°、60°、73.6°、90°、145° 各测 10 个设计。平板宽 3/14 格、长 8/96 格，箱梁和双梁长 12/64 格，48 格三跨墙墩采用对称主跨与非对称锁定站点。每组比较原位、反向、平移 (-137,-274) 及平移后反向的全部 XYZ、角色和方块状态，合计 280 份正式计划。另对箱梁和双梁测试中部净空区不改变计划、侵入桥面时拒绝。

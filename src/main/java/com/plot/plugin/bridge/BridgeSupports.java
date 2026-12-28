@@ -1,5 +1,6 @@
 package com.plot.plugin.bridge;
 
+import com.plot.api.world.IBlockPlacementService.BlockWrite;
 import com.plot.core.terrain.EngineeringTerrainService;
 import com.plot.plugin.bridge.BridgePlacementPlan.*;
 import com.plot.plugin.bridge.BridgeProject.*;
@@ -380,6 +381,21 @@ final class BridgeSupports {
                 for (int y = layout.bottom(c); y < layout.top(c); y++)
                     if (!capMaterial.equals(world.block(c, y))) return false;
             return true;
+        }
+
+        /** Use the strongest prerequisite in the wave, including on partial replay. */
+        boolean stageReady(List<BlockWrite> upcoming, Land site, Looking world) {
+            boolean needsShafts = false;
+            for (var write : upcoming) {
+                var pos = write.pos();
+                int y = pos.getY();
+                var cell = new Cell(pos.getX(), pos.getZ());
+                if (approach != null && approach.isApproach(cell.x(), y, cell.z())) continue;
+                if (abutments != null && abutments.containsBody(cell, y)) continue;
+                if (y >= layout.top(cell)) return structureIntact(site, world);
+                if (y >= layout.bottom(cell)) needsShafts = true;
+            }
+            return !needsShafts || supportsIntact(site, world);
         }
 
         /** Ground + shafts (legacy facade). Caps are checked via {@link #structureIntact}. */

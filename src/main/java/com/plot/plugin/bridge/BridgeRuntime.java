@@ -655,23 +655,9 @@ final class BridgeRuntime {
                 public boolean stageReady(List<BlockWrite> upcoming) {
                     if (snapshot == null || upcoming.isEmpty()) return true;
                     var first = upcoming.getFirst().pos();
-                    int y = first.getY();
                     var cell = new BridgeSupports.Cell(first.getX(), first.getZ());
-                    var ap = snapshot.approach();
-                    // Approach-only wave: skip pier/cap gates. Mixed waves must not early-out.
-                    boolean approachOnly = ap != null && !ap.isEmpty()
-                        && upcoming.stream().allMatch(w ->
-                            ap.isApproach(w.pos().getX(), w.pos().getY(), w.pos().getZ()));
-                    if (approachOnly) return true;
-                    // Abutment body cells build before pier/cap gates (Y-bounded, not full column).
-                    if (snapshot.abutments() != null && snapshot.abutments().containsBody(cell, y))
-                        return true;
-                    if (y < snapshot.layout().bottom(cell)) return true;
                     try {
-                        boolean ok = y >= snapshot.layout().top(cell)
-                            ? snapshot.structureIntact(site, looking())
-                            : snapshot.supportsIntact(site, looking());
-                        if (ok) return true;
+                        if (snapshot.stageReady(upcoming, site, looking())) return true;
                         issue = "terrain_changed";
                         problem = snapshot.layout().stations().isEmpty()
                             ? cell : snapshot.layout().stations().getFirst().feet().iterator().next();

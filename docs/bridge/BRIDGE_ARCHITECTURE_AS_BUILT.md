@@ -20,7 +20,7 @@ BridgeRuntime 的纵断面缓存仅供显示，失去项目或世界身份即清
 2. BridgePlanner.prepare 计算桥面、构件离散和支撑布局。梁式及栈桥可用的路径组合由实际校验决定。拱、刚构、桁架、斜拉、悬索使用直线平坡约束。BridgeRod 离散杆件，BridgeCrossSection.Partition 分配桥面单元。
 3. Layout.finish 经 BridgeSite 验证材质与世界列，BridgeSupports、BridgeApproachPlanner 等共享地形预算。栏杆、灯、轨道与廊桥并入同一批 writes 和角色表。地形快照绑定 key，调用方必须使用最终 plan.key()。每个位置只有一个目标。BridgePlacementPlan 在复制和排序前按 SlabPlanner.MAX_WRITES 检查 8192 写入上限，含 AIR。缺失角色的旧快照仅供预览。普通施工与联合核对都要求角色表完整，且有地形快照时 key 必须包含该快照摘要。服务端原生材料回归与客户端共享 BridgeSite.verifyMaterial。写入哈希不替代项目、版本、世界连接、维度、投影、地形、材质、算法和策略校验。
 4. BridgePreview 用服务实例和 UUID 限定 Ghost 所有者。过期 token 不得重新发布。AIR 切挖仅显示轮廓。BridgePlacementPlan.isUsableForPreview 与 isEligibleForConstruction 分开，含正式切挖或 importOnly 均不可施工。
-5. BridgeRuntime.build 再验项目、权限、世界、快照和可达性。BridgeBuild.startOwned 进入共享 History 与 checked placement，按 executionWaves 等待前置确认。基础先于上部，塔和锚先于索，柱先于屋顶，桥面先于栏杆和轨道，灯最后。撤销逆批次，重做复查。只有可确认的成功位置进入可回放范围。BridgeRecovery 保存需核对记录，重叠操作受阻。客户端观察不等同于服务端归属证明。
+5. BridgeRuntime.build 再验项目、权限、世界、快照和可达性。BridgeBuild.startOwned 进入共享 History 与 checked placement，按 executionWaves 等待前置确认。BridgeSupports.Snapshot.stageReady 由生产入口和 ServerWorld 测试共用。每列按实际墩帽底部与顶部区分墩身、墩帽和上部。检查整批所需支撑，混合批次含上部时须核验完整承托。基础先于上部，塔和锚先于索，柱先于屋顶，桥面先于栏杆和轨道，灯最后。撤销逆批次，重做复查。只有可确认的成功位置进入可回放范围。BridgeRecovery 保存需核对记录，重叠操作受阻。客户端观察不等同于服务端归属证明。
 
 ## 跨插件边界
 

@@ -110,12 +110,11 @@ final class BridgeSite implements BridgeSupports.Land {
         }
     }
 
-    @Override public Sample probe(Cell c, int y) { return sample(c, y, false); }
+    @Override public Sample probe(Cell c, int y) { return sample(world(), c, y, false); }
 
-    @Override public Sample probeExcavation(Cell c, int y) { return sample(c, y, true); }
+    @Override public Sample probeExcavation(Cell c, int y) { return sample(world(), c, y, true); }
 
-    private Sample sample(Cell c, int y, boolean excavation) {
-        World w = world();
+    static Sample sample(World w, Cell c, int y, boolean excavation) {
         BlockPos p = new BlockPos(c.x(), y, c.z());
         if (!w.isChunkLoaded(c.x() >> 4, c.z() >> 4))
             throw new BridgeSupports.Problem("chunk", c);
@@ -127,11 +126,22 @@ final class BridgeSite implements BridgeSupports.Land {
 
     /** Loaded-chunk WORLD_SURFACE top; never autoloads. Failures throw — no silent fallback. */
     @Override public int columnTopY(Cell c, int fallback) {
-        World w = world();
+        return columnTopY(world(), c);
+    }
+
+    static int columnTopY(World w, Cell c) {
+        if (!w.getWorldBorder().contains(new BlockPos(c.x(), w.getBottomY(), c.z())))
+            throw new BridgeSupports.Problem("bounds", c);
         if (!w.isChunkLoaded(c.x() >> 4, c.z() >> 4))
             throw new BridgeSupports.Problem("chunk", c);
         int top = w.getTopY(net.minecraft.world.Heightmap.Type.WORLD_SURFACE, c.x(), c.z());
-        return Math.max(w.getBottomY(), top - 1);
+        return surfaceY(c, top, w.getBottomY(), w.getHeight());
+    }
+
+    static int surfaceY(Cell c, int top, int bottom, int height) {
+        if (top <= bottom) throw new BridgeSupports.Problem("no_ground", c);
+        if (top > bottom + height) throw new BridgeSupports.Problem("bounds", c);
+        return top - 1;
     }
 
     BridgeApproachAnalysis.WorldBounds worldBounds() {
