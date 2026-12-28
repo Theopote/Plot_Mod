@@ -718,6 +718,21 @@ final class BridgeRoadImportTest {
         assertEquals(custom, store.load().bridges().getFirst());
     }
 
+    @Test void syncStatusRejectsEitherTruncatedEndpointBeforePanelSlices() {
+        var full = source("p", 63);
+        var design = BridgeRoadImport.create("range", full.slice(4, 36));
+        var old = design.source();
+        for (var range : java.util.List.of(full.slice(5, 40), full.slice(0, 35))) {
+            assertEquals(BridgeRoadImport.SyncStatus.OUT_OF_RANGE, BridgeRoadImport.syncStatus(old, range));
+            assertEquals("road_range", assertThrows(IllegalArgumentException.class,
+                () -> BridgeRoadImport.resync(design, range)).getMessage());
+        }
+        assertEquals(BridgeRoadImport.SyncStatus.UNAVAILABLE, BridgeRoadImport.syncStatus(old, null));
+        assertEquals(BridgeRoadImport.SyncStatus.UNAVAILABLE, BridgeRoadImport.syncStatus(old, source("other", 63)));
+        assertEquals(BridgeRoadImport.SyncStatus.CURRENT, BridgeRoadImport.syncStatus(old, full.slice(4, 36)));
+        assertEquals(BridgeRoadImport.SyncStatus.CHANGED, BridgeRoadImport.syncStatus(old, source("p", 64)));
+    }
+
     @Test void sliceAndResyncAreExplicitAndScoped() {
         var source = source("p", 63);
         var d = BridgeRoadImport.create("demo", source.slice(2, 30)).applyPreset(BridgeProject.TWIN);

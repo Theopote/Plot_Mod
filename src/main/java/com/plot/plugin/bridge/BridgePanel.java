@@ -511,20 +511,22 @@ public final class BridgePanel {
     private void roadImport() {
         var source = runtime.selectedRoad();
         var old = selected == null ? null : selected.source();
-        if (!java.util.Objects.equals(source, roadView)) {
+        if (source != roadView) {
             pendingSync = null;
             roadView = source;
             if (source != null) {
-                roadStart.set("0");
+                roadStart.set(Double.toString(source.from()));
                 roadEnd.set(Double.toString(source.to()));
             }
         }
         if (old != null) {
             ImGui.textWrapped(tr("road_only"));
             ImGui.textUnformatted(old.edge() + "  " + old.from() + " – " + old.to());
-            if (!old.sameSource(source)) ImGui.textWrapped(tr("road_source"));
+            var status = BridgeRoadImport.syncStatus(old, source);
+            if (status == BridgeRoadImport.SyncStatus.UNAVAILABLE) ImGui.textWrapped(tr("road_source"));
+            else if (status == BridgeRoadImport.SyncStatus.OUT_OF_RANGE) ImGui.textWrapped(tr("invalid_road_range"));
             else {
-                if (old.to() > source.to() || !old.equals(source.slice(old.from(), old.to())))
+                if (status == BridgeRoadImport.SyncStatus.CHANGED)
                     ImGui.textWrapped(tr("road_changed"));
                 ImGui.textUnformatted("Y " + old.surfaceAt(old.from()) + " → " + source.surfaceAt(old.from())
                     + "   " + tr("width") + " " + old.totalWidth() + " → " + source.totalWidth());
@@ -533,7 +535,7 @@ public final class BridgePanel {
                 } else {
                     ImGui.textWrapped(tr("road_replace"));
                     if (ImGui.button(tr("apply"))) {
-                        if (pendingSync.equals(runtime.selectedRoad()))
+                        if (pendingSync == runtime.selectedRoad())
                             edit(() -> BridgeRoadImport.resync(selected, source));
                         else error = "road_source";
                         pendingSync = null;
@@ -555,7 +557,7 @@ public final class BridgePanel {
             ImGui.textUnformatted(String.format(Locale.ROOT, "XZ (%.1f, %.1f) → (%.1f, %.1f)   Y %d → %d",
                 alignment.x1(), alignment.z1(), alignment.x2(), alignment.z2(), slice.surfaceAt(slice.from()), slice.surfaceAt(slice.to())));
             if (ImGui.button(tr("road_import"))) {
-                if (source.equals(runtime.selectedRoad()))
+                if (source == runtime.selectedRoad())
                     add(BridgeRoadImport.create(tr("default_name") + " " + (session.project().bridges().size() + 1), slice));
                 else error = "road_source";
             }

@@ -5,7 +5,7 @@
 ## 审查范围
 
 - 开发基线 630b08ff0c71ec53e0b9b9b5d7818dafb8690e54。本轮曲坡复测基于 1eb4dc569 和工作树代码、测试及文档变更。没有最终发布 SHA。远程只看 HEAD 会漏掉后续改动。
-- 从开发基线到本轮工作树，限定桥梁生产、测试、GameTest 三个 Java 包的已跟踪 diff 为 93 个文件，14614 行新增，580 行删除。共用调度器、宿主接口、道路插件、语言文件及文档另计。其他开发者的并行提交不应归入桥梁变更。
+- 从开发基线到本轮工作树，限定桥梁生产、测试、GameTest 三个 Java 包的已跟踪 diff 为 93 个文件，14661 行新增，580 行删除。共用调度器、宿主接口、道路插件、语言文件及文档另计。其他开发者的并行提交不应归入桥梁变更。
 - 新增道路读取端 [RoadSectionView](../../src/main/java/com/plot/api/world/RoadSectionView.java) 和 [RoadSectionSnapshot](../../src/main/java/com/plot/plugin/road/RoadSectionSnapshot.java)。测试入口为 [BridgeRoadImportTest](../../src/test/java/com/plot/plugin/bridge/BridgeRoadImportTest.java)、[BridgePerformanceTest](../../src/test/java/com/plot/plugin/bridge/BridgePerformanceTest.java) 与 [BridgeUnderwaterGameTest](../../src/gametest/java/com/plot/plugin/bridge/BridgeUnderwaterGameTest.java)。
 
 ## 重点复核
@@ -55,6 +55,16 @@ RoadSectionView.Reader.surfaces 与 RoadSectionSnapshot.surfaces 提供只读坐
 ### bf204f39c 上的归属日志
 
 复核 BridgeOwnership 的作用域、半开区间冲突、同边不同版本、损坏文件、文件锁和提交前复查。BridgeOwnershipTest 在临时目录触发提交与故障。生产仅在比较时读取，界面状态为上次比较快照，不能用作提交凭证。未解决的问题包括既有项目文件与归属日志之间的并发窗口、旧版本重关联、丢失全部记录和宿主撤销重做。提交后尚无世界写入权限。
+
+### D907 结构证据与 F12 道路区间同步（2026-12-28，2fefed7e5 加工作树）
+
+bridge-f11-structure-red.log 复现只有隧道方块记录时仍推断普通路基归属。初版拦截所有结构图层，误拦坡道。[RoadSectionSnapshot](../../src/main/java/com/plot/plugin/road/RoadSectionSnapshot.java) 现核对普通净空和边坡开挖的 AIR 用途、被预期路面覆盖的开挖位置，遇隧道洞身、立交净空或不完整结构记录则不推断。BridgeRoadGenerationTest 双向坡道保留原 24 格路基、112 格保护写入的断言，新增八种结构风险情形。
+
+首次全仓 bridge-f11-12-full.log 中 R06 失败，定位到普通坡道同时包含自动桥梁。现核对单段与汇总计划的桥梁数量、位置、图层和目标，保留普通路基证据，桥梁构件不参与省略。[RoadBridgeSnapshotTest](../../src/test/java/com/plot/plugin/road/golden/RoadBridgeSnapshotTest.java) 增加目标篡改拒绝。bridge-f11-combined-final.log 通过，未改道路施工生成器。
+
+F12 导入区间默认采用当前来源起止值。任一端越界时显示已有双语范围提示并隐藏同步，避免切片异常。快照实例更换时撤销旧确认，导入和同步点击后再次核对实例。bridge-f12-range.log 区间、来源与 UI 专项通过。bridge-f11-12-verified.log 全仓用时 5 分 13 秒，8249 通过、2 跳过、0 失败、0 错误。构建、30 项 GameTest 和独立服务端冒烟通过。
+
+D907 客户端联验、F12 的 M01/M10 仍待实测。下一步核对 F12 窄面板布局及失效状态提示，继续 F14 性能证据检查。道路接管和挖方保持冻结。
 
 ### F11 归属发布与接缝保护区复核（2026-12-28，0eab3f90c 加工作树）
 

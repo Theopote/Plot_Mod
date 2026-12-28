@@ -4,6 +4,8 @@ import com.plot.api.world.RoadSectionView;
 import com.plot.api.world.RoadSectionView.Cell;
 import com.plot.api.world.RoadSectionView.Position;
 import com.plot.plugin.road.solid.RoadGenerationResult;
+import com.plot.plugin.road.solid.RoadSolidLayer;
+import com.plot.plugin.road.pipeline.corridor.ClearancePurpose;
 import com.plot.plugin.road.model.RoadNetwork;
 import com.plot.plugin.road.model.section.ResolvedCrossSection;
 import java.util.HashMap;
@@ -64,13 +66,62 @@ public final class RoadSectionSnapshot {
         var result = generated.getEdgeResults().get(view.edge());
         if (edge == null || !view.road().equals(edge.getRoadId()) || result == null
                 || (result.edgeId != null && !view.edge().equals(result.edgeId))
-                || hasTunnel(plan) || hasTunnel(result)) return null;
+                || !sameBridgeEvidence(plan, result) || hasTunnel(plan) || hasTunnel(result)) return null;
         return result;
     }
 
+    private static boolean sameBridgeEvidence(RoadGenerationResult plan, RoadGenerationResult edge) {
+        // Automatic bridges may coexist with ordinary subgrade on a single sloped road.
+        if (plan.bridgeCount != edge.bridgeCount || plan.bridgeBlocks.size() > MAX_RECORDS
+                || plan.placementLayers.size() > MAX_RECORDS || edge.placementLayers.size() > MAX_RECORDS
+                || !plan.bridgeBlocks.equals(edge.bridgeBlocks)) return false;
+        var members = new java.util.HashSet<>(plan.bridgeBlocks);
+        if (members.isEmpty() != (plan.bridgeCount == 0)) return false;
+        for (var p : members) {
+            var merged = plan.placementRecords.get(p);
+            var raw = edge.placementRecords.get(p);
+            if (p == null || merged == null || raw == null || !p.equals(merged.pos) || !p.equals(raw.pos)
+                    || merged.newBlockId == null || !merged.newBlockId.equals(raw.newBlockId)) return false;
+        }
+        for (var result : java.util.List.of(plan, edge)) {
+            for (var p : members) if (result.placementLayers.get(p) != RoadSolidLayer.BRIDGE) return false;
+            for (var entry : result.placementLayers.entrySet())
+                if (entry.getValue() == RoadSolidLayer.BRIDGE && !members.contains(entry.getKey())) return false;
+        }
+        return true;
+    }
+
     private static boolean hasTunnel(RoadGenerationResult plan) {
-        return !plan.expectedTunnelCavity.isEmpty() || !plan.expectedTunnelLining.isEmpty()
-            || !plan.expectedTunnelCavityOwners.isEmpty() || !plan.expectedTunnelLiningOwners.isEmpty();
+        // Incomplete structure metadata must not authorize treating the whole edge as ordinary road.
+        if (plan.tunnelCount != 0
+            || !plan.expectedTunnelCavity.isEmpty() || !plan.expectedTunnelLining.isEmpty()
+            || !plan.expectedTunnelCavityOwners.isEmpty() || !plan.expectedTunnelLiningOwners.isEmpty()
+            || !plan.embeddedTunnelLightDesigns.isEmpty()
+            || plan.tunnelBlocks.size() > MAX_RECORDS || plan.placementClearancePurposes.size() > MAX_RECORDS
+            || plan.placementClearancePurposes.containsValue(ClearancePurpose.TUNNEL_INTERIOR)
+            || plan.placementClearancePurposes.containsValue(ClearancePurpose.GRADE_SEPARATION)) return true;
+        for (var entry : plan.placementLayers.entrySet()) {
+            if (entry.getValue() == RoadSolidLayer.TUNNEL && !ordinaryClear(plan, entry.getKey())) return true;
+        }
+        for (var pos : plan.tunnelBlocks) {
+            if (plan.placementLayers.get(pos) == RoadSolidLayer.TUNNEL) continue;
+            // A road surface can supersede the original excavation at this coordinate.
+            var surface = plan.expectedRoadSurfaces.get(pos);
+            var record = plan.placementRecords.get(pos);
+            if (plan.placementLayers.get(pos) != RoadSolidLayer.ROAD || surface == null
+                    || surface.layer() != RoadSolidLayer.ROAD || record == null || !pos.equals(record.pos)
+                    || record.newBlockId == null || !record.newBlockId.equals(surface.materialId())) return true;
+        }
+        return false;
+    }
+
+    // The rasterizer also uses TUNNEL for explicitly classified open-road air writes.
+    private static boolean ordinaryClear(RoadGenerationResult plan, BlockPos pos) {
+        var purpose = plan.placementClearancePurposes.get(pos);
+        var record = plan.placementRecords.get(pos);
+        return (purpose == ClearancePurpose.ROAD_HEADROOM || purpose == ClearancePurpose.SLOPE_EXCAVATION)
+            && plan.placementLayers.get(pos) == RoadSolidLayer.TUNNEL
+            && record != null && pos.equals(record.pos) && "minecraft:air".equals(record.newBlockId);
     }
 
     // Road coordinates denote block indices, whereas bridge outlines bound whole cells.

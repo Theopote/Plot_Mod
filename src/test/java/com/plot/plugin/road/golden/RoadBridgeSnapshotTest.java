@@ -39,6 +39,15 @@ class RoadBridgeSnapshotTest {
             var cells = snapshot.planCells();
             assertFalse(cells.isEmpty());
             assertEquals(eligible, cells.values().stream().anyMatch(c -> c.matchedEdge() != null), edge.getId());
+            assertTrue(cells.values().stream().filter(c -> "BRIDGE".equals(c.role()))
+                .noneMatch(c -> c.matchedEdge() != null));
+            if (eligible && !plan.bridgeBlocks.isEmpty()) {
+                var changed = plan.copyForIncrementalReuse();
+                var pos = changed.bridgeBlocks.getFirst();
+                changed.placementRecords.put(pos, new com.plot.core.command.BlockRecord(pos, null, "minecraft:gold_block"));
+                var mismatch = new RoadSectionSnapshot(view, 1, changed, network, preview.networkResult());
+                assertTrue(mismatch.planCells().values().stream().noneMatch(c -> c.matchedEdge() != null));
+            }
             assertEquals(original, List.copyOf(plan.placementRecords.values()));
         }
     }

@@ -37,6 +37,14 @@ final class BridgeRoadImport {
         if (width > 0) bands.add(new BridgeCrossSection.Band(kind, width, state));
     }
 
+    enum SyncStatus { UNAVAILABLE, OUT_OF_RANGE, CHANGED, CURRENT }
+
+    static SyncStatus syncStatus(RoadSectionView old, RoadSectionView current) {
+        if (old == null || !old.sameSource(current)) return SyncStatus.UNAVAILABLE;
+        if (old.from() < current.from() || old.to() > current.to()) return SyncStatus.OUT_OF_RANGE;
+        return old.equals(current.slice(old.from(), old.to())) ? SyncStatus.CURRENT : SyncStatus.CHANGED;
+    }
+
     static Design resync(Design previous, RoadSectionView current) {
         var old = previous.source();
         if (old == null || !old.sameSource(current)) throw new IllegalArgumentException("road_source");

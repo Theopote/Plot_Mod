@@ -2,6 +2,16 @@
 
 2026-12-22 工作树。以本机 Gradle 输出与 XML 为准。当前工作树无 CI 运行链接。旧基线 [CI 49964436997](https://github.com/Theopote/Plot_Mod/actions/runs/49964436997) 不能代替本轮验证。其他阶段命令、失败和复测见 [开发记录](BRIDGE_DEVELOPMENT_STATUS.md)。
 
+## D907 结构证据与 F12 道路区间同步（2026-12-28，2fefed7e5 加工作树）
+
+bridge-f11-structure-red.log 复现只有隧道方块记录时仍推断普通路基归属。初版拦截所有结构图层，误拦坡道。[RoadSectionSnapshot](../../src/main/java/com/plot/plugin/road/RoadSectionSnapshot.java) 现核对普通净空和边坡开挖的 AIR 用途、被预期路面覆盖的开挖位置，遇隧道洞身、立交净空或不完整结构记录则不推断。BridgeRoadGenerationTest 双向坡道保留原 24 格路基、112 格保护写入的断言，新增八种结构风险情形。
+
+首次全仓 bridge-f11-12-full.log 中 R06 失败，定位到普通坡道同时包含自动桥梁。现核对单段与汇总计划的桥梁数量、位置、图层和目标，保留普通路基证据，桥梁构件不参与省略。[RoadBridgeSnapshotTest](../../src/test/java/com/plot/plugin/road/golden/RoadBridgeSnapshotTest.java) 增加目标篡改拒绝。bridge-f11-combined-final.log 通过，未改道路施工生成器。
+
+F12 导入区间默认采用当前来源起止值。任一端越界时显示已有双语范围提示并隐藏同步，避免切片异常。快照实例更换时撤销旧确认，导入和同步点击后再次核对实例。bridge-f12-range.log 区间、来源与 UI 专项通过。bridge-f11-12-verified.log 全仓用时 5 分 13 秒，8249 通过、2 跳过、0 失败、0 错误。构建、30 项 GameTest 和独立服务端冒烟通过。
+
+D907 客户端联验、F12 的 M01/M10 仍待实测。下一步核对 F12 窄面板布局及失效状态提示，继续 F14 性能证据检查。道路接管和挖方保持冻结。
+
 ## F11 归属发布与接缝保护区复核（2026-12-28，0eab3f90c 加工作树）
 
 D905 在 bridge-f11-staging-red2.log 复现最后一次读取道路时宿主历史重置，旧归属仍发布。[BridgeOwnership](../../src/main/java/com/plot/plugin/bridge/BridgeOwnership.java) 在读取后核对快照实例、宿主历史代次及事务状态，覆盖原子替换前的最后一次读取。[BridgeOwnershipTest](../../src/test/java/com/plot/plugin/bridge/BridgeOwnershipTest.java) 验证接管、撤销、重做各自中断后原日志不变、预约已释放，新会话可继续操作。全仓该类 16 项通过。

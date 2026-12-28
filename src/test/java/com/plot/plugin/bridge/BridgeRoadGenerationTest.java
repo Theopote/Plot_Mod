@@ -306,6 +306,28 @@ final class BridgeRoadGenerationTest {
                     assertTrue(guarded.values().stream().noneMatch(c -> c.matchedEdge() != null));
                     assertEquals(pair.duplicates(), BridgeRoadCandidates.derive(design.source(), plan, split,
                         guarded, guarded).duplicates());
+                    // Incremental snapshots may retain only membership, a layer or the structure count.
+                    for (var evidence : List.of("tunnel", "bridge", "tunnel_layer", "bridge_layer",
+                            "tunnel_count", "bridge_count", "interior", "separated")) {
+                        var partial = aggregate.copyForIncrementalReuse();
+                        switch (evidence) {
+                            case "tunnel" -> partial.tunnelBlocks.add(pos);
+                            case "bridge" -> partial.bridgeBlocks.add(pos);
+                            case "tunnel_layer" -> partial.placementLayers.put(pos,
+                                com.plot.plugin.road.solid.RoadSolidLayer.TUNNEL);
+                            case "bridge_layer" -> partial.placementLayers.put(pos,
+                                com.plot.plugin.road.solid.RoadSolidLayer.BRIDGE);
+                            case "tunnel_count" -> partial.tunnelCount++;
+                            case "bridge_count" -> partial.bridgeCount++;
+                            case "interior" -> partial.placementClearancePurposes.put(pos,
+                                com.plot.plugin.road.pipeline.corridor.ClearancePurpose.TUNNEL_INTERIOR);
+                            case "separated" -> partial.placementClearancePurposes.put(pos,
+                                com.plot.plugin.road.pipeline.corridor.ClearancePurpose.GRADE_SEPARATION);
+                        }
+                        var cells = new RoadSectionSnapshot(view, 1, partial, network, generated).planCells();
+                        assertTrue(cells.values().stream().noneMatch(c -> c.matchedEdge() != null), evidence);
+                        assertEquals(originalRoad.keySet(), cells.keySet(), evidence);
+                    }
                     var preview = new com.plot.plugin.road.RoadNetworkGenerator(generator).generatePreview(network, terrain);
                     var captured = new RoadSectionSnapshot(view, 1, preview.aggregate(), network, preview.networkResult());
                     assertTrue(captured.planCells().values().stream().anyMatch(c ->
