@@ -283,7 +283,7 @@ final class ApproachChecks {
         return BASE.edit("ap", new Alignment(Space.WORLD_XZ, 0, 0, 30, 40), 64, s);
     }
 
-    private static Design withAbut(Design d, AbutmentSpec abut) {
+    static Design withAbut(Design d, AbutmentSpec abut) {
         Section s = d.section();
         int width = Math.max((int) Math.round(s.width()), abut.width());
         var section = new Section(s.structure(), s.spanCount(), width, s.thickness(),
@@ -2441,7 +2441,6 @@ final class ApproachChecks {
         check(plan.hasFormalCuts());
         check(!plan.isEligibleForConstruction(plan.key(), JOB));
         site.seedFromPlan(plan);
-        int before = site.blocks.size();
         var queue = new BlockPlacementScheduler();
         AtomicInteger writes = new AtomicInteger();
         queue.setBlockWriterForTest((pos, value) -> {
@@ -2450,21 +2449,39 @@ final class ApproachChecks {
             return true;
         });
         var job = new BridgeBuild(queue, approachAccess(plan, site, site.blocks), plan.key(), "h544");
+        var original = Map.copyOf(site.blocks);
+        var history = ApplicationContext.getInstance().getCommandService();
+        var previous = history.peekUndoCommand();
+        check(history.editsAllowed());
         try {
-            job.start(plan, JOB, c -> {});
+            job.start(plan, JOB, c -> { throw new AssertionError("Frozen CUT reached History"); });
             check(false);
         } catch (IllegalArgumentException e) {
             check("excavation_build_not_available".equals(e.getMessage()));
         }
         check(writes.get() == 0);
-        check(site.blocks.size() == before);
+        check(original.equals(site.blocks));
         try {
-            job.startOwned(plan, JOB, ApplicationContext.getInstance().getCommandService());
+            job.startOwned(plan, JOB, history);
             check(false);
         } catch (IllegalArgumentException e) {
             check("excavation_build_not_available".equals(e.getMessage()));
         }
-        check(writes.get() == 0);
+        check(writes.get() == 0 && !queue.isBusy() && !job.running());
+        check(history.editsAllowed() && history.peekUndoCommand() == previous);
+        check(original.equals(site.blocks));
+        // An existing reservation would cause "busy" if the freeze ran after reservePlacement.
+        history.reservePlacement(job);
+        try {
+            job.startOwned(plan, JOB, history);
+            check(false);
+        } catch (IllegalArgumentException e) {
+            check("excavation_build_not_available".equals(e.getMessage()));
+            check(!history.editsAllowed());
+        } finally {
+            history.releasePlacement(job);
+        }
+        check(history.editsAllowed() && !queue.isBusy() && writes.get() == 0);
     }
 
     /** H545: CUT ops enter waves; exact cover; top-down before pave. */

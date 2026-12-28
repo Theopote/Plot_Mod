@@ -112,6 +112,54 @@ final class CutEvidenceTest {
             plan.writes(), List.of(), plan.materialStatus(), plan.terrain(), forged));
     }
 
+    @Test void identityChangesInvalidateExactPublishedAirWithoutClearingRoad() {
+        var ghosts = com.plot.infrastructure.event.block.GhostBlockManager.createIsolatedForTest();
+        var road = com.plot.api.world.GhostBlockOwners.ROAD;
+        ghosts.addGhostBlock(road, net.minecraft.util.math.BlockPos.ORIGIN, "minecraft:stone");
+        var preview = new BridgePreview(ghosts);
+        var base = new BridgePlacementPlan.Key("P", design.id(), design.revision(), "world", "dim",
+            "world/42", "projection", "flat", "palette", "slab", "checked");
+        try {
+            for (var change : List.of("project", "design", "world", "session", "dimension")) {
+                var p = BridgePlanner.plan(design, base, preview.begin(), site);
+                var k = p.key();
+                var other = new BridgePlacementPlan.Key(change.equals("project") ? "other" : k.project(),
+                    change.equals("design") ? UUID.randomUUID() : k.bridge(), k.revision(),
+                    change.equals("world") ? "other" : k.world(), change.equals("dimension") ? "other" : k.dimension(),
+                    change.equals("session") ? "world/43" : k.session(), k.projection(), k.terrain(),
+                    k.materials(), k.algorithm(), k.policy());
+                assertThrows(IllegalArgumentException.class, () -> preview.publish(p, other), change);
+                preview.publish(p, k);
+                var air = BridgeBuild.writes(p).stream().filter(w -> w.blockId().equals("minecraft:air"))
+                    .map(w -> w.pos()).toList();
+                assertFalse(air.isEmpty());
+                assertEquals(air, BridgeCutOutlineStore.forWorld("dim", 42));
+                var expected = new HashMap<net.minecraft.util.math.BlockPos, String>();
+                for (var w : p.writes()) {
+                    if (p.roles().get(w) != BridgeProject.Role.APPROACH_CUT)
+                        expected.put(new net.minecraft.util.math.BlockPos(w.x(), w.y(), w.z()), w.state());
+                }
+                var visible = ghosts.getVisibleGhostBlocks(com.plot.api.world.GhostBlockOwners.BRIDGE);
+                assertEquals(expected.size(), visible.size());
+                for (var ghost : visible) {
+                    var pos = new net.minecraft.util.math.BlockPos((int) ghost.getPosition().x,
+                        (int) ghost.getHeight(), (int) ghost.getPosition().y);
+                    assertEquals(expected.remove(pos), ghost.getBlockType(), pos.toString());
+                }
+                assertTrue(expected.isEmpty());
+                assertThrows(IllegalArgumentException.class, () -> preview.require(other), change);
+                assertTrue(BridgeCutOutlineStore.current().isEmpty());
+                assertEquals(0, ghosts.getVisibleGhostBlockCount(com.plot.api.world.GhostBlockOwners.BRIDGE));
+                assertEquals(1, ghosts.getVisibleGhostBlockCount(road));
+                assertEquals("minecraft:stone", ghosts.getVisibleGhostBlocks(road).getFirst().getBlockType());
+                assertTrue(ghosts.areIndicesConsistent());
+                assertThrows(IllegalArgumentException.class, () -> preview.publish(p, k));
+            }
+        } finally {
+            preview.clear();
+        }
+    }
+
     @Test void stalePreviewCannotPublishOrClearItsSuccessor() {
         var ghosts = com.plot.infrastructure.event.block.GhostBlockManager.createIsolatedForTest();
         var road = com.plot.api.world.GhostBlockOwners.ROAD;

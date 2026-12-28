@@ -1,6 +1,8 @@
 package com.plot.plugin.bridge;
 
 import com.plot.infrastructure.event.block.BlockPlacementScheduler;
+import com.plot.api.world.IBlockPlacementService;
+import java.util.function.Consumer;
 import net.minecraft.util.math.BlockPos;
 import org.junit.jupiter.api.Test;
 import java.util.*;
@@ -32,6 +34,88 @@ final class CutLedgerTest {
 
     private void start() { CutLifecycleFixture.start(job, plan, plan.job(), command -> {}); }
     private void drain() { ApproachChecks.drain(job, queue); }
+
+    @Test void rejectedSubmissionCannotReportLateSuccess() {
+        class RejectingQueue implements IBlockPlacementService {
+            Consumer<ExecutionResult> callback;
+            WriteGuard guard;
+            List<BlockWrite> wave;
+            public boolean isBusy() { return false; }
+            public boolean cancelAll() { return false; }
+            public boolean supportsCheckedWrites() { return true; }
+            public ProgressSnapshot getProgressSnapshot() { return null; }
+            public void enqueue(List<BlockWrite> writes, Consumer<ExecutionResult> done) { fail(); }
+            public void enqueueChecked(List<BlockWrite> writes, WriteGuard check, Consumer<ExecutionResult> done) {
+                callback = done;
+                guard = check;
+                wave = writes;
+                throw new IllegalStateException("rejected before dispatch");
+            }
+        }
+        var rejecting = new RejectingQueue();
+        var rejected = new BridgeBuild(rejecting, ApproachChecks.approachAccess(plan, site, site.blocks),
+            plan.key(), "rejected");
+        var original = Map.copyOf(site.blocks);
+        CutLifecycleFixture.start(rejected, plan, plan.job(), command -> fail("unexpected history"));
+        var result = rejected.result();
+        assertTrue(result.cancelled());
+        assertEquals(0, result.success());
+        int size = rejecting.wave.size();
+        rejecting.callback.accept(new IBlockPlacementService.ExecutionResult(size, 0, size, false,
+            java.util.stream.IntStream.range(0, size).boxed().toList(), Collections.nCopies(size, "minecraft:dirt")));
+        assertSame(result, rejected.result());
+        assertTrue(rejecting.guard.cancelled());
+        assertFalse(rejecting.guard.beforeBatch(rejecting.wave));
+        assertEquals(original, site.blocks);
+    }
+
+    @Test void mixedAbutmentAndPavingRequireOwnDispatch() {
+        var design = ApproachChecks.withAbut(ApproachChecks.cutDesign(true),
+            new BridgeProject.AbutmentSpec(BridgeProject.AbutmentPlacement.START,
+                BridgeProject.AbutmentType.STRAIGHT_WALL, 7, 2, "minecraft:stone_bricks"));
+        for (var target : List.of(Optional.<BridgeProject.Role>empty(),
+                Optional.of(BridgeProject.Role.ABUTMENT_BODY), Optional.of(BridgeProject.Role.APPROACH_SURFACE))) {
+            var terrain = new ApproachChecks.WorldBackedApproachSite();
+            terrain.height = c -> c.x() <= -3 ? 67 : 58;
+            terrain.topSolid = terrain.height;
+            var mixed = BridgePlanner.plan(design, SlabChecks.key(design), SlabChecks.JOB, terrain);
+            terrain.seedFromPlan(mixed);
+            mixed.terrain().abutments().ground().forEach((cell, ground) ->
+                terrain.blocks.put(new BlockPos(cell.x(), ground.y(), cell.z()), ground.state()));
+            for (var write : BridgeBuild.writes(mixed)) terrain.blocks.putIfAbsent(write.pos(), "minecraft:air");
+            var original = Map.copyOf(terrain.blocks);
+            var scheduler = new BlockPlacementScheduler();
+            var build = new BridgeBuild(scheduler, ApproachChecks.approachAccess(mixed, terrain, terrain.blocks),
+                mixed.key(), "mixed");
+            var dispatched = new HashSet<BlockPos>();
+            scheduler.setBlockWriterForTest((pos, value) -> {
+                dispatched.add(pos);
+                terrain.blocks.put(pos, value);
+                return true;
+            });
+            CutLifecycleFixture.start(build, mixed, mixed.job(), command -> {});
+            scheduler.tickForTest();
+            assertFalse(dispatched.isEmpty());
+            if (target.isEmpty()) {
+                ApproachChecks.drain(build, scheduler);
+                assertTrue(build.result().isFullSuccess());
+                build.undo();
+                ApproachChecks.drain(build, scheduler);
+                assertTrue(build.result().isFullSuccess());
+                assertEquals(original, terrain.blocks);
+            } else {
+                var role = target.orElseThrow();
+                var w = mixed.writes().stream().filter(v -> mixed.roles().get(v) == role)
+                    .filter(v -> !dispatched.contains(new BlockPos(v.x(), v.y(), v.z()))).findFirst().orElseThrow();
+                var pos = new BlockPos(w.x(), w.y(), w.z());
+                assertNotEquals(w.state(), terrain.blocks.put(pos, w.state()));
+                ApproachChecks.drain(build, scheduler);
+                assertFalse(build.result().isFullSuccess());
+                assertFalse(dispatched.contains(pos));
+                assertEquals(0, build.result().unchanged());
+            }
+        }
+    }
 
     @Test void phaseRequiresExactConfirmationAndRechecksSupports() {
         var ap = plan.terrain().approach();
@@ -66,11 +150,25 @@ final class CutLedgerTest {
     }
 
     @Test void pendingAirCannotBecomeUnchangedOrConfirmed() {
+        rejectPendingChange("minecraft:air");
+    }
+
+    @Test void pendingReplacementCannotBeCleared() {
+        rejectPendingChange("minecraft:stone");
+    }
+
+    @Test void unavailablePendingCellCannotBeCleared() {
+        // Access.before returns null for an unavailable world cell.
+        rejectPendingChange(null);
+    }
+
+    private void rejectPendingChange(String replacement) {
         start();
-        site.blocks.put(top, "minecraft:air");
+        site.blocks.put(top, replacement);
         drain();
         assertFalse(job.result().isFullSuccess());
         assertFalse(sent.contains(top));
+        assertEquals(replacement, site.blocks.get(top));
         assertEquals(0, job.result().unchanged());
         assertTrue(sent.stream().allMatch(p -> p.getY() == 67));
     }

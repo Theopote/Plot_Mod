@@ -5,7 +5,7 @@
 ## 审查范围
 
 - 开发基线 630b08ff0c71ec53e0b9b9b5d7818dafb8690e54。本轮曲坡复测基于 1eb4dc569 和工作树代码、测试及文档变更。没有最终发布 SHA。远程只看 HEAD 会漏掉后续改动。
-- 从开发基线到本轮工作树，限定桥梁生产、测试、GameTest 三个 Java 包的已跟踪 diff 为 92 个文件，14080 行新增，549 行删除。共用调度器、宿主接口、道路插件、语言文件及文档另计。其他开发者的并行提交不应归入桥梁变更。
+- 从开发基线到本轮工作树，限定桥梁生产、测试、GameTest 三个 Java 包的已跟踪 diff 为 92 个文件，14252 行新增，556 行删除。共用调度器、宿主接口、道路插件、语言文件及文档另计。其他开发者的并行提交不应归入桥梁变更。
 - 新增道路读取端 [RoadSectionView](../../src/main/java/com/plot/api/world/RoadSectionView.java) 和 [RoadSectionSnapshot](../../src/main/java/com/plot/plugin/road/RoadSectionSnapshot.java)。测试入口为 [BridgeRoadImportTest](../../src/test/java/com/plot/plugin/bridge/BridgeRoadImportTest.java)、[BridgePerformanceTest](../../src/test/java/com/plot/plugin/bridge/BridgePerformanceTest.java) 与 [BridgeUnderwaterGameTest](../../src/gametest/java/com/plot/plugin/bridge/BridgeUnderwaterGameTest.java)。
 
 ## 重点复核
@@ -55,6 +55,14 @@ RoadSectionView.Reader.surfaces 与 RoadSectionSnapshot.surfaces 提供只读坐
 ### bf204f39c 上的归属日志
 
 复核 BridgeOwnership 的作用域、半开区间冲突、同边不同版本、损坏文件、文件锁和提交前复查。BridgeOwnershipTest 在临时目录触发提交与故障。生产仅在比较时读取，界面状态为上次比较快照，不能用作提交凭证。未解决的问题包括既有项目文件与归属日志之间的并发窗口、旧版本重关联、丢失全部记录和宿主撤销重做。提交后尚无世界写入权限。
+
+### F08 回调、混合施工与 F09 预览核对（2026-12-28，ea82925cd 加工作树）
+
+E05 在 bridge-f08-red.log 复现调度器抛出异常后迟到的完成通知覆盖取消结果。[BridgeBuild](../../src/main/java/com/plot/plugin/bridge/BridgeBuild.java) 在提交异常时使本次票号失效，过期观察也返回失败。[CutLedgerTest](../../src/test/java/com/plot/plugin/bridge/CutLedgerTest.java) 验证迟到成功、待切格变为空气或石头、读取不可用均不能推进下层。E06 补齐测试世界桥台地基及空气初值后，组合挖方、铺装、直墙桥台的施工与撤销通过，第三方提前写入目标桥台或铺装均被拒绝。见 bridge-f08-mixed.log 和 bridge-f08-pending.log。
+
+E10 在项目、设计、世界、会话、维度五种身份变更下验证过期发布、清理和旧令牌。E11 的 H544 直接调用 start 和 startOwned，验证零写入、历史栈顶不变、已有预约时优先拒绝 CUT。bridge-f08-identity.log 通过。bridge-f08-callback-full.log 全仓 7 分 34 秒，8239 通过、2 跳过、0 失败、0 错误，构建、30 项 GameTest 及独立服务端冒烟通过。
+
+F09 随后扩展 [CutEvidenceTest](../../src/test/java/com/plot/plugin/bridge/CutEvidenceTest.java)，逐格比对正式 AIR 轮廓及非 CUT 的 XYZ 与状态，核对道路预览材料和索引。bridge-f09-exact.log 专项通过。客户端埋藏轮廓、实际会话与 M06/M12 仍待验证，挖方和道路接管继续冻结。下一步检查 F10 施工历史在异步取消和项目切换时的恢复行为。
 
 ### F08 挖方邻接与部分失败回放（2026-12-28，57b0a4776 加工作树）
 

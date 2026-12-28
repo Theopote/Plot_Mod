@@ -341,8 +341,8 @@ final class BridgeBuild implements CommandService.AsyncReplay {
         if (stop || !current()) throw new IllegalStateException("expired");
         running = true;
         if (total == 0) total = request.size();
+        long ticket = ++submission;
         try {
-            long ticket = ++submission;
             scheduler.enqueueChecked(request, new WriteGuard() {
                 private final Map<BlockPos, String> batch = new HashMap<>();
                 private boolean checkedBatch;
@@ -402,7 +402,7 @@ final class BridgeBuild implements CommandService.AsyncReplay {
                     return building || Objects.equals(value, match.get(write.pos())) ? value : null;
                 }
                 public boolean observed(BlockWrite write) {
-                    return access.observed(write.pos(), write.blockId());
+                    return ticket == submission && access.observed(write.pos(), write.blockId());
                 }
             }, done -> {
                 if (ticket != submission) return;
@@ -421,6 +421,8 @@ final class BridgeBuild implements CommandService.AsyncReplay {
                 complete.accept(done);
             });
         } catch (RuntimeException error) {
+            // A rejected enqueue may still retain its guard and completion callback.
+            if (ticket == submission) submission++;
             running = false;
             throw error;
         }
