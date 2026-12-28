@@ -17,12 +17,12 @@
 | F07 地形 | PASS | BridgeUnderwaterGameTest 平地、缓坡、陡坎、水下与流动水，terrainReadBoundaries 覆盖空列、世界上下限、未知区块和箱子保护。客户端区块与保护另验 |
 | F08 挖方 | BLOCKED | E05/E06 迟到回调和混合施工、E07/E08 服务端、E09 部分恢复、E10 身份和 E11 预约专项通过。M06/M12 及发布批准待验，生产冻结 |
 | F09 Ghost | PARTIAL | bridge-f09-exact.log 逐格核对实体、AIR 轮廓和其他 owner，实际渲染待验 |
-| F10 施工/History | PARTIAL | RailingTest、X808、BridgeRecovery、BridgeDesignHistoryTest，设计保存失败与施工互斥已验，M11–M12 待验 |
+| F10 施工/History | PARTIAL | HistoryIntegrationTest 新增撤销冲突恢复和重做切换项目日志验证，X808、BridgeRecovery、BridgeDesignHistoryTest 回归通过，M11–M12 待验 |
 | F11 道路协作 | BLOCKED | 只读导入和坐标预检，接管事务与 D905–D910 未通过 |
 | F12 UI | PENDING MANUAL | 四标签与双语资源，M01、M10 待验 |
 | F13 预设 | PASS | [30 项矩阵](BRIDGE_PRESET_CATALOG.md) 与正式计划一致，8 组 30 种不同坐标集合，全部通过 ServerWorld 施工和回放。bridge-r8-preset-parity.log、bridge-r8-catalog-ticks.log |
 | F14 性能 | PARTIAL | BridgePerformanceTest，缺客户端帧、网络与连续峰值 |
-| F15 旧插件/服务端 | PENDING MANUAL | bridge-f08-callback-full.log 本地 8239 通过、2 跳过，服务端冒烟和 GameTest 30 通过，当前 CI 和手动未验 |
+| F15 旧插件/服务端 | PENDING MANUAL | bridge-f10-11-full.log 本地 8242 通过、2 跳过，服务端冒烟和 GameTest 30 通过，当前 CI 和手动未验 |
 | F16 文档/诊断 | PARTIAL | 六份交付快照，最终版本与客户端证据待补 |
 
 ## 阶段对应
@@ -64,7 +64,7 @@ IMPLEMENTED 表示代码存在，未代替手动验收。具体测试及失败�
 | D901 | PARTIAL | 独立桥施工回归通过，待实机禁用道路插件后施工 |
 | D902 | PARTIAL | polylineSlice、diagonalSlice、gradedSources、isolatedCrestAndDip 覆盖裁切、方向、等坡和峰谷重载。resolvedRoadPalette、diagonalGrade 验证主材质与双向斜交标高。BridgeRoadGenerationTest 使用真实生成器验证 X/Z 正反向各 5、8 格宽平路内部 32 格及两端。diagonalGradeAndOuterBandsUseGeneratedSurfaces 双向组合分带和纵坡逐格匹配，斜交每向 413 格区段内道路均有桥面，另有 39 格桥面无同源路面，D902 保持部分完成 |
 | D903 | PARTIAL | exportedCells、sliceAndResync、importNeverGrants 覆盖失效与重载。待真实删除道路边和项目切换 |
-| D904 | PARTIAL | sliceAndResync 验证显式同步，待核对全部锁 |
+| D904 | PASS | sliceAndResync 和 resyncKeepsStyleStationLocksAndWorldExclusionsAfterReload 验证重载、样式、站点锁、禁墩区及冲突拒绝 |
 | D905 | PARTIAL | BridgeOwnershipTest 10 项验证日志与宿主 CommandService 记录、撤销重做、重新关联和回滚。隔离验证，尚未联动真实生产双侧写入器 |
 | D906 | BLOCKED | reportsSeams 检查 30 列，识别一处缺列、一处高差、桥下及净空各一处。diagonalSeam 核对双向斜交接缝外列。expectedPavement 验证原设计与写入图层差异。foldedSource 验证折线两端 14 列、点缀与抬高列。反查覆盖半开边界、上下层和折线等距拒绝。Partition 按 XYZ 核验正反向各 413 区段内共用、12 端外共用、39 区段内额外桥面。只读候选保留 12 格端外道路、裁去并记录 12 格连续板体，端面清空或下层存在异源预期路面时仍暂扣。单边合并的双向坡段样例各在候选中排除 24 个重复路基，保留 112 个空气写入（84 行车净空、28 边坡开挖）。比较时占用分类与超限拒读通过模拟测试。只读复查验证末格占用、未知和读取期间失效时无法整组省略。新增 D906 服务端 GameTest 在同一坐标依次读取空气、石头、水、箱子、空气，验证方块状态和方块实体未被读取改变，低于世界底部返回未知。未覆盖真实客户端权限、卸载区块和施工前复查。双方施工输入的只读核对覆盖斜交、分带与坡道，错位、图层或目标改变、缺格均拒绝。只读复查绑定计划实例、分区和完整归属日志，验证摘要相同的日志变更与计划替换。同步复查预留已验嵌套拒绝、重做分支保留、异常释放和历史重置。桥梁执行器已验读取期间取消零发送、撤销失效后重试。共用调度器已验取消时保留在途回读、道路部分撤销不覆盖未发送位置。独立桥梁已验批次原值不可读及发送前变化时停止，部分撤销保留外部改动。隔离联合批次已验保护区中断、仅回放确认位置和超时冻结。宿主联合历史已通过模拟世界部分撤销、队列拒绝重试、重复回调与代次失效验证。联合历史已验完整清单、模拟上下文失效和内存中断记录。阶段间等待、异常结算日志重载及未确认位置阻断已验。回调前重开 PENDING 日志已验跨连接、跨项目重叠阻断和维度隔离。同进程多通道锁冲突、重复释放及异常记录保留已验。jointRoadReplay 在 ServerWorld 验证保护区拦截、联合写入及两轮撤销逐格回读。真实客户端异常退出及双侧生产提交与回放仍待验 |
 | D907 | PARTIAL | 斜向、附属带、纵坡正反向六组施工顺序哈希在桥梁读取前后相同。平交、分层自交元数据与隧道衬砌均阻断单边归属。440d0730e 同输入六组全部匹配，R04/R09/R11 生成至快照均拒绝单边归属，R06 正向对照通过，待客户端联验 |

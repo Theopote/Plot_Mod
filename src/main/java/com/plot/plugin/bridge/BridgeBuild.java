@@ -445,18 +445,7 @@ final class BridgeBuild implements CommandService.AsyncReplay {
         operation = undo ? "undo_action" : "redo_action";
         if (want.isEmpty()) {
             resetProgress(Math.max(target.size(), 0));
-            boolean cancelled = false;
-            if (!undo) {
-                if (!access.structureIntactFor(applied)) cancelled = true;
-                else {
-                    for (BlockWrite w : applied) {
-                        if (!w.blockId().equals(access.before(w.pos()))) {
-                            cancelled = true;
-                            break;
-                        }
-                    }
-                }
-            }
+            boolean cancelled = !replayTargetsIntact(undo);
             result = new ExecutionResult(0, 0, 0, cancelled, List.of(), List.of(), 0, List.of());
             boolean ok = !cancelled && ownedHere();
             if (ok) uncertainReplay.clear();
@@ -516,23 +505,26 @@ final class BridgeBuild implements CommandService.AsyncReplay {
                 settledCallback, cancelled));
     }
 
+    // Include positions skipped at admission and earlier waves that may have changed since acknowledgement.
+    private boolean replayTargetsIntact(boolean undo) {
+        try {
+            if (!ownedHere() || (!undo && !access.structureIntactFor(applied))) return false;
+            for (var write : undo ? originals : applied)
+                if (!write.blockId().equals(access.before(write.pos()))) return false;
+            return ownedHere();
+        } catch (RuntimeException unavailable) {
+            LOG.warn("Cannot verify bridge replay targets for {}", key, unavailable);
+            return false;
+        }
+    }
+
     private void finishReplay(int operationTotal, int[] counts, List<BlockWrite> replayFull,
                               boolean[] planSuccess, String[] planBaselines, Set<Integer> need,
                               Consumer<Boolean> settledCallback, boolean cancelled) {
         if (settled) return;
         settled = true;
-        // Final redo settle uses full historical targets (applied), not only remaining need.
-        if (!cancelled && !"undo_action".equals(operation)) {
-            if (!access.structureIntactFor(applied)) cancelled = true;
-            else {
-                for (BlockWrite w : applied) {
-                    if (!w.blockId().equals(access.before(w.pos()))) {
-                        cancelled = true;
-                        break;
-                    }
-                }
-            }
-        }
+        if (!cancelled && counts[0] == 0 && !replayTargetsIntact("undo_action".equals(operation)))
+            cancelled = true;
         // Compact op index space: only this operation's need targets, stable plan order.
         List<Integer> orderedNeed = new ArrayList<>(need);
         Collections.sort(orderedNeed);

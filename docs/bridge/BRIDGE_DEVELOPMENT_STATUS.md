@@ -77,7 +77,7 @@
 | C601–C609 | R6 | BridgeStayTest、RailingTest | PARTIAL |
 | S701–S708 | R7 | BridgeSuspensionTest、RailingTest | PARTIAL |
 | X801–X809 | R8 | BridgeTrestleTest、BridgeCoverTest、RailingTest、BridgeCatalogTest、BridgeUnderwaterGameTest | X807 客户端待验，X808 见下方 |
-| D901–D910 | R9 | BridgeRoadImportTest | D902–D904 和 D909 部分，事务、真实接缝、手动待验 |
+| D901–D910 | R9 | BridgeRoadImportTest | D904 通过，D902、D903 和 D909 部分，事务、真实接缝、手动待验 |
 
 实际 CI / JUnit / GameTest 日志（每次运行 append 一行）：
 
@@ -268,6 +268,7 @@
 | 2026-12-28 | 1eb4dc569 + F06/F07 | test build runServerSmoke runGameTest --continue | 0 | 8233/0/2 | bridge-f06-07-full.log | PASS，30 GameTest 和冒烟通过 |
 | 2026-12-28 | 57b0a4776 + F08 邻接与失败回放 | test build runServerSmoke runGameTest --continue | 0 | 8234/0/2 | bridge-f08-full.log | PASS，30 GameTest 和冒烟通过 |
 | 2026-12-28 | ea82925cd + F08 回调与混合施工 | test build runServerSmoke runGameTest --continue | 0 | 8239/0/2 | bridge-f08-callback-full.log | PASS，30 GameTest 和冒烟通过 |
+| 2026-12-28 | 14f24556c + F10/F11 | test build runServerSmoke runGameTest --continue | 0 | 8242/0/2 | bridge-f10-11-full.log | PASS，30 GameTest 和冒烟通过 |
 | 2026-12-27 | 76dc3780a + 归属锁 | 全仓首次 | 1 | 8190/1/2 | bridge-r10-claim-full.log | 路灯语言键和场地越界，已修复 |
 | 2026-12-27 | 76dc3780a + 归属锁与路灯修复 | test build runServerSmoke runGameTest --continue | 0 | 8191/0/2 | bridge-r10-claim-final.log | PASS，25 GameTest 和冒烟通过 |
 | 2026-12-27 | 9109f9df3 | test build runServerSmoke runGameTest --continue | 0 | 8177/0/2 | bridge-r10-world-full.log | PASS，25 GameTest 和冒烟通过 |
@@ -378,6 +379,14 @@ BridgeStay 由已验证的支撑布局确定塔站，H/A 双侧使用边带，�
 
 - X808 独立 bridge_yard 中实测平板、箱梁、双梁、拱、刚构、桁架、斜拉、悬索、栈桥、廊桥及轨道带灯共 11 种配置。以正式 plan.key() 进入 BridgeBuild，使用同步 ServerWorld 写入与正常更新，逐格比对施工、撤销、重做、再次撤销。此项不覆盖客户端异步延迟或外部编辑竞态。
 - R8-04 设计面板按族筛选和真实投影卡片；适配按钮对适用结构计算拱高、面板数、塔索/吊杆、柱距、变截面过渡或等跨数，保留路径、断面、纵断面、材质与锁定点，prepare 失败不应用。不替代正式预览。R8-05 标高及纵断面在路径页，横断面、支撑、桥台、附属与材质在构件页。客户端窄窗、弹窗取消和双语手动未验。
+
+### F10 撤销冲突与 F11 道路同步（2026-12-28，14f24556c 加工作树）
+
+bridge-f10-red.log 复现撤销开始时已恢复的格子在结算前被第三方修改，历史指针仍前移的问题。[BridgeBuild](../../src/main/java/com/plot/plugin/bridge/BridgeBuild.java) 结算前检查当前归属与全部历史目标，包括跳过的格子及之前已确认的波次。撤销按原状态核对，重做额外核对承托。状态读取异常时拒绝结算成功。[HistoryIntegrationTest](../../src/test/java/com/plot/plugin/bridge/HistoryIntegrationTest.java) 验证重复操作被拒绝、外部方块保留、冲突解除后零重发恢复，以及重做中切换项目时停止发送、旧项目 DETACHED 日志与确认数量、新历史隔离。bridge-f10-replay.log 通过。
+
+D904 在 [BridgeRoadImportTest](../../src/test/java/com/plot/plugin/bridge/BridgeRoadImportTest.java) 重载自定义墙墩方案，验证显式同步保留样式、25% 锁定站、70% 可移动站、稳定 ID 和世界禁墩区。道路横移后锁定墩冲突以 span_locked 拒绝，不覆盖存档。bridge-f11-lock.log 通过。只读导入不授予接管权。
+
+bridge-f10-full.log 未取得完成结果，重新运行 bridge-f10-11-full.log 用时 4 分 38 秒，8242 通过、2 跳过、0 失败、0 错误。构建、30 项 GameTest 及独立服务端冒烟通过。M11/M12 待客户端实测。下一步核对 F11 道路来源删除与切换、接缝和归属事务，生产接管及挖方继续冻结。
 
 ### F08 回调、混合施工与 F09 预览核对（2026-12-28，ea82925cd 加工作树）
 
@@ -663,12 +672,12 @@ BridgeRoadImport.checked 在等坡未匹配时为分离的单格升降生成成�
 | F07 地形 | PASS | BridgeUnderwaterGameTest 平地、缓坡、陡坎、水下与流动水，terrainReadBoundaries 覆盖空列、世界上下限、未知区块和箱子保护。客户端区块与保护另验 |
 | F08 挖方 | BLOCKED | E05/E06 迟到回调和混合施工、E07/E08 服务端、E09 部分恢复、E10 身份和 E11 预约专项通过。M06/M12 及发布批准待验，生产冻结 |
 | F09 Ghost | PARTIAL | bridge-f09-exact.log 逐格核对实体、AIR 轮廓和其他 owner，实际渲染待验 |
-| F10 施工/History | PARTIAL | RailingTest、X808、BridgeRecovery、BridgeDesignHistoryTest，设计保存失败与施工互斥已验，M11–M12 待验 |
+| F10 施工/History | PARTIAL | HistoryIntegrationTest 新增撤销冲突恢复和重做切换项目日志验证，X808、BridgeRecovery、BridgeDesignHistoryTest 回归通过，M11–M12 待验 |
 | F11 道路协作 | BLOCKED | 只读导入和坐标预检，接管事务与 D905–D910 未通过 |
 | F12 UI | PENDING MANUAL | 四标签与双语资源，M01、M10 待验 |
 | F13 预设 | PASS | [30 项矩阵](BRIDGE_PRESET_CATALOG.md) 与正式计划一致，8 组 30 种不同坐标集合，全部通过 ServerWorld 施工和回放。bridge-r8-preset-parity.log、bridge-r8-catalog-ticks.log |
 | F14 性能 | PARTIAL | BridgePerformanceTest，缺客户端帧、网络与连续峰值 |
-| F15 旧插件/服务端 | PENDING MANUAL | bridge-f08-callback-full.log 本地 8239 通过、2 跳过，服务端冒烟和 GameTest 30 通过，当前 CI 和手动未验 |
+| F15 旧插件/服务端 | PENDING MANUAL | bridge-f10-11-full.log 本地 8242 通过、2 跳过，服务端冒烟和 GameTest 30 通过，当前 CI 和手动未验 |
 | F16 文档/诊断 | PARTIAL | 六份交付快照，最终版本与客户端证据待补 |
 
 手工验收 M01–M15（主规范 §15.5）：目前均为 NOT RUN（此模板不代表后来测试结果）。为每项填写版本、fixture、截图/录屏或复现、预期/实际；无 GUI 不伪造。M06/M12 与挖方解冻相关；M13/M15 与道路接管相关。

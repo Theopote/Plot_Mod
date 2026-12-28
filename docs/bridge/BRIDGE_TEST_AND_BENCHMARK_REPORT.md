@@ -2,6 +2,14 @@
 
 2026-12-22 工作树。以本机 Gradle 输出与 XML 为准。当前工作树无 CI 运行链接。旧基线 [CI 49964436997](https://github.com/Theopote/Plot_Mod/actions/runs/49964436997) 不能代替本轮验证。其他阶段命令、失败和复测见 [开发记录](BRIDGE_DEVELOPMENT_STATUS.md)。
 
+## F10 撤销冲突与 F11 道路同步（2026-12-28，14f24556c 加工作树）
+
+bridge-f10-red.log 复现撤销开始时已恢复的格子在结算前被第三方修改，历史指针仍前移的问题。[BridgeBuild](../../src/main/java/com/plot/plugin/bridge/BridgeBuild.java) 结算前检查当前归属与全部历史目标，包括跳过的格子及之前已确认的波次。撤销按原状态核对，重做额外核对承托。状态读取异常时拒绝结算成功。[HistoryIntegrationTest](../../src/test/java/com/plot/plugin/bridge/HistoryIntegrationTest.java) 验证重复操作被拒绝、外部方块保留、冲突解除后零重发恢复，以及重做中切换项目时停止发送、旧项目 DETACHED 日志与确认数量、新历史隔离。bridge-f10-replay.log 通过。
+
+D904 在 [BridgeRoadImportTest](../../src/test/java/com/plot/plugin/bridge/BridgeRoadImportTest.java) 重载自定义墙墩方案，验证显式同步保留样式、25% 锁定站、70% 可移动站、稳定 ID 和世界禁墩区。道路横移后锁定墩冲突以 span_locked 拒绝，不覆盖存档。bridge-f11-lock.log 通过。只读导入不授予接管权。
+
+bridge-f10-full.log 未取得完成结果，重新运行 bridge-f10-11-full.log 用时 4 分 38 秒，8242 通过、2 跳过、0 失败、0 错误。构建、30 项 GameTest 及独立服务端冒烟通过。M11/M12 待客户端实测。下一步核对 F11 道路来源删除与切换、接缝和归属事务，生产接管及挖方继续冻结。
+
 ## F08 回调、混合施工与 F09 预览核对（2026-12-28，ea82925cd 加工作树）
 
 E05 在 bridge-f08-red.log 复现调度器抛出异常后迟到的完成通知覆盖取消结果。[BridgeBuild](../../src/main/java/com/plot/plugin/bridge/BridgeBuild.java) 在提交异常时使本次票号失效，过期观察也返回失败。[CutLedgerTest](../../src/test/java/com/plot/plugin/bridge/CutLedgerTest.java) 验证迟到成功、待切格变为空气或石头、读取不可用均不能推进下层。E06 补齐测试世界桥台地基及空气初值后，组合挖方、铺装、直墙桥台的施工与撤销通过，第三方提前写入目标桥台或铺装均被拒绝。见 bridge-f08-mixed.log 和 bridge-f08-pending.log。

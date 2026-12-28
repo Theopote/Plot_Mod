@@ -598,6 +598,36 @@ final class BridgeRoadImportTest {
         }
     }
 
+    @Test void resyncKeepsStyleStationLocksAndWorldExclusionsAfterReload(@TempDir Path dir) throws Exception {
+        var initial = BridgeRoadImport.create("custom", source("p", 63).slice(4, 36))
+            .applyPreset(BridgeProject.WALL);
+        var zone = new BridgeSpans.Zone(-10, 9, -6, 11, null, null);
+        var marks = new java.util.ArrayList<>(BridgeSpans.equal(3, java.util.List.of()).marks());
+        marks.set(1, new BridgeSpans.Mark(marks.get(1).id(), 250000, true));
+        marks.set(2, new BridgeSpans.Mark(marks.get(2).id(), 700000, false));
+        var spans = new BridgeSpans(marks, java.util.List.of(zone));
+        var custom = initial.edit(initial.name(), initial.alignment(), initial.elevation(),
+            initial.section(), initial.profile(), spans);
+        var store = new BridgeStore(dir, "p", "a.plot");
+        store.save(store.load().add(custom));
+        var loaded = store.load().bridges().getFirst();
+        var updated = BridgeRoadImport.resync(loaded, source("p", 65));
+        assertEquals(custom.revision() + 1, updated.revision());
+        assertEquals(66, updated.elevation());
+        assertEquals(custom.section(), updated.section());
+        assertEquals(spans, updated.spans());
+        assertTrue(BeamSectionTest.plan(updated).importOnly());
+
+        // A moved road now places the locked quarter-span pier inside the world exclusion.
+        var moved = new RoadSectionView("p", "a.plot", "server", "overworld", "projection",
+            "road", "edge", 2, -20, 10, 20, 10, 65, 7, 0, 40, source("p", 65).bands(), java.util.List.of());
+        var conflict = BridgeRoadImport.resync(updated, moved);
+        assertEquals(spans, conflict.spans());
+        assertEquals("span_locked", assertThrows(IllegalArgumentException.class,
+            () -> BridgePlanner.prepare(conflict)).getMessage());
+        assertEquals(custom, store.load().bridges().getFirst());
+    }
+
     @Test void sliceAndResyncAreExplicitAndScoped() {
         var source = source("p", 63);
         var d = BridgeRoadImport.create("demo", source.slice(2, 30)).applyPreset(BridgeProject.TWIN);
