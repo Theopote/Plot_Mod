@@ -2,6 +2,14 @@
 
 2026-12-22 工作树。以本机 Gradle 输出与 XML 为准。当前工作树无 CI 运行链接。旧基线 [CI 49964436997](https://github.com/Theopote/Plot_Mod/actions/runs/49964436997) 不能代替本轮验证。其他阶段命令、失败和复测见 [开发记录](BRIDGE_DEVELOPMENT_STATUS.md)。
 
+## F11 联合施工发出与回读期间的来源变化（2026-12-28，229d4bc5c 加工作树）
+
+[BridgeRoadBatchChecks](../../src/test/java/com/plot/plugin/bridge/BridgeRoadBatchChecks.java) 在双向道路生成用例中加入两个来源变化场景。bridge-f11-read-red2.log 复现回读中来源失效仍确认首格，bridge-f11-send-red.log 复现读取原值后最后的取消检查使来源失效仍发出首格。[BridgeRoadBatch](../../src/main/java/com/plot/plugin/bridge/BridgeRoadBatch.java) 在两个委托返回后均复核当前尝试和归属。发送前失效零写入。回读中失效停止下游，保留已发未确认的原值和目标，历史项为零。重新打开恢复目录后拒绝重叠施工。
+
+测试首次编译修正同名变量，日志断言排除 joint.lock，只读取 JSON。bridge-f11-send.log 道路生成和归属专项通过。bridge-f11-guards-full.log 全仓用时 7 分 10 秒，8245 通过、2 跳过、0 失败、0 错误。构建、30 项 GameTest 和独立服务端冒烟通过。
+
+D908/D909 是隔离调度测试，未启用生产接管。下一步复核 D905 归属提交与 D906 接缝保护区的异常路径。客户端验证及生产双方联动仍待完成，挖方和道路接管继续冻结。
+
 ## F11 道路来源失效与 D903（2026-12-28，55f13fb25 加工作树）
 
 bridge-f11-source-red.log 复现逐格查询在同形道路重新生成后仍接受旧记录。[RoadSectionView](../../src/main/java/com/plot/api/world/RoadSectionView.java) 对逐格、整列、路面集合及完整计划统一检查读取器和快照实例，读取期间更换项目读取器则拒绝旧结果。选择道路时若读取器已更换，返回无选择。已保存设计仍按稳定来源身份、修订号和内容核对，不要求重载后沿用旧对象。

@@ -270,6 +270,7 @@
 | 2026-12-28 | ea82925cd + F08 回调与混合施工 | test build runServerSmoke runGameTest --continue | 0 | 8239/0/2 | bridge-f08-callback-full.log | PASS，30 GameTest 和冒烟通过 |
 | 2026-12-28 | 14f24556c + F10/F11 | test build runServerSmoke runGameTest --continue | 0 | 8242/0/2 | bridge-f10-11-full.log | PASS，30 GameTest 和冒烟通过 |
 | 2026-12-28 | 55f13fb25 + F11 D903 | test build runServerSmoke runGameTest --continue | 0 | 8245/0/2 | bridge-f11-source-full.log | PASS，30 GameTest 和冒烟通过 |
+| 2026-12-28 | 229d4bc5c + D908/D909 | test build runServerSmoke runGameTest --continue | 0 | 8245/0/2 | bridge-f11-guards-full.log | PASS，30 GameTest 和冒烟通过 |
 | 2026-12-27 | 76dc3780a + 归属锁 | 全仓首次 | 1 | 8190/1/2 | bridge-r10-claim-full.log | 路灯语言键和场地越界，已修复 |
 | 2026-12-27 | 76dc3780a + 归属锁与路灯修复 | test build runServerSmoke runGameTest --continue | 0 | 8191/0/2 | bridge-r10-claim-final.log | PASS，25 GameTest 和冒烟通过 |
 | 2026-12-27 | 9109f9df3 | test build runServerSmoke runGameTest --continue | 0 | 8177/0/2 | bridge-r10-world-full.log | PASS，25 GameTest 和冒烟通过 |
@@ -380,6 +381,14 @@ BridgeStay 由已验证的支撑布局确定塔站，H/A 双侧使用边带，�
 
 - X808 独立 bridge_yard 中实测平板、箱梁、双梁、拱、刚构、桁架、斜拉、悬索、栈桥、廊桥及轨道带灯共 11 种配置。以正式 plan.key() 进入 BridgeBuild，使用同步 ServerWorld 写入与正常更新，逐格比对施工、撤销、重做、再次撤销。此项不覆盖客户端异步延迟或外部编辑竞态。
 - R8-04 设计面板按族筛选和真实投影卡片；适配按钮对适用结构计算拱高、面板数、塔索/吊杆、柱距、变截面过渡或等跨数，保留路径、断面、纵断面、材质与锁定点，prepare 失败不应用。不替代正式预览。R8-05 标高及纵断面在路径页，横断面、支撑、桥台、附属与材质在构件页。客户端窄窗、弹窗取消和双语手动未验。
+
+### F11 联合施工发出与回读期间的来源变化（2026-12-28，229d4bc5c 加工作树）
+
+[BridgeRoadBatchChecks](../../src/test/java/com/plot/plugin/bridge/BridgeRoadBatchChecks.java) 在双向道路生成用例中加入两个来源变化场景。bridge-f11-read-red2.log 复现回读中来源失效仍确认首格，bridge-f11-send-red.log 复现读取原值后最后的取消检查使来源失效仍发出首格。[BridgeRoadBatch](../../src/main/java/com/plot/plugin/bridge/BridgeRoadBatch.java) 在两个委托返回后均复核当前尝试和归属。发送前失效零写入。回读中失效停止下游，保留已发未确认的原值和目标，历史项为零。重新打开恢复目录后拒绝重叠施工。
+
+测试首次编译修正同名变量，日志断言排除 joint.lock，只读取 JSON。bridge-f11-send.log 道路生成和归属专项通过。bridge-f11-guards-full.log 全仓用时 7 分 10 秒，8245 通过、2 跳过、0 失败、0 错误。构建、30 项 GameTest 和独立服务端冒烟通过。
+
+D908/D909 是隔离调度测试，未启用生产接管。下一步复核 D905 归属提交与 D906 接缝保护区的异常路径。客户端验证及生产双方联动仍待完成，挖方和道路接管继续冻结。
 
 ### F11 道路来源失效与 D903（2026-12-28，55f13fb25 加工作树）
 
@@ -686,7 +695,7 @@ BridgeRoadImport.checked 在等坡未匹配时为分离的单格升降生成成�
 | F12 UI | PENDING MANUAL | 四标签与双语资源，M01、M10 待验 |
 | F13 预设 | PASS | [30 项矩阵](BRIDGE_PRESET_CATALOG.md) 与正式计划一致，8 组 30 种不同坐标集合，全部通过 ServerWorld 施工和回放。bridge-r8-preset-parity.log、bridge-r8-catalog-ticks.log |
 | F14 性能 | PARTIAL | BridgePerformanceTest，缺客户端帧、网络与连续峰值 |
-| F15 旧插件/服务端 | PENDING MANUAL | bridge-f11-source-full.log 本地 8245 通过、2 跳过，服务端冒烟和 GameTest 30 通过，当前 CI 和手动未验 |
+| F15 旧插件/服务端 | PENDING MANUAL | bridge-f11-guards-full.log 本地 8245 通过、2 跳过，服务端冒烟和 GameTest 30 通过，当前 CI 和手动未验 |
 | F16 文档/诊断 | PARTIAL | 六份交付快照，最终版本与客户端证据待补 |
 
 手工验收 M01–M15（主规范 §15.5）：目前均为 NOT RUN（此模板不代表后来测试结果）。为每项填写版本、fixture、截图/录屏或复现、预期/实际；无 GUI 不伪造。M06/M12 与挖方解冻相关；M13/M15 与道路接管相关。

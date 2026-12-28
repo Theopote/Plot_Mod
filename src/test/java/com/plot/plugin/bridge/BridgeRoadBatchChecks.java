@@ -205,6 +205,72 @@ final class BridgeRoadBatchChecks {
             assertTrue(world.isEmpty());
             assertEquals(0, host.size());
             assertTrue(host.editsAllowed());
+
+            // A read can return the requested state while switching to a different road revision.
+            var capture = new java.util.concurrent.atomic.AtomicBoolean(true);
+            var changed = new BridgeRoadBatch(plan, full, split, pair, clear, capture::get, p -> Occupancy.AIR);
+            var readDir = directory.resolve("changed-during-read");
+            var readHistory = changed.new History(claim, new BridgeRecovery(readDir), (attempt, done) ->
+                queue.enqueueChecked(attempt.writes(), attempt, done), mode -> new WriteGuard() {
+                    public boolean cancelled() { return false; }
+                    public String baseline(BlockWrite write) { return guard.baseline(write); }
+                    public boolean observed(BlockWrite write) {
+                        boolean matched = guard.observed(write);
+                        capture.set(false);
+                        return matched;
+                    }
+                });
+            readHistory.start(host, changed.completePlan());
+            queue.tickForTest();
+            var dispatched = Map.copyOf(world);
+            assertFalse(dispatched.isEmpty());
+            drain(queue);
+            assertEquals(dispatched, world);
+            var interruptedRead = changed.receipt();
+            assertTrue(interruptedRead.detached());
+            assertTrue(interruptedRead.uncertain());
+            assertTrue(interruptedRead.originals().isEmpty());
+            assertTrue(interruptedRead.applied().isEmpty());
+            assertEquals(dispatched.size(), interruptedRead.unresolved().size());
+            assertEquals(0, host.size());
+            assertTrue(host.editsAllowed());
+            var readRestart = new BridgeRecovery(readDir);
+            assertThrows(IllegalStateException.class, () -> readRestart.check(plan.key(), changed.completePlan()));
+            try (var paths = java.nio.file.Files.list(readDir)) {
+                var entries = paths.filter(path -> path.getFileName().toString().endsWith(".json")).toList();
+                assertEquals(1, entries.size());
+                var entry = readRestart.read(entries.getFirst());
+                assertEquals("DETACHED", entry.recoveryStatus());
+                assertTrue(entry.confirmedWrites().isEmpty());
+                assertEquals(dispatched.size(), entry.unconfirmedWrites().size());
+                for (var change : entry.unconfirmedWrites()) {
+                    assertEquals("minecraft:air", change.before());
+                    assertEquals(dispatched.get(change.position()), change.target());
+                }
+            }
+            world.clear();
+            var selectedRevision = new java.util.concurrent.atomic.AtomicBoolean(true);
+            var beforeSend = new BridgeRoadBatch(plan, full, split, pair, clear, selectedRevision::get,
+                p -> Occupancy.AIR);
+            var lastCheck = beforeSend.begin(BUILD, writes, new WriteGuard() {
+                private boolean read;
+                public boolean cancelled() {
+                    if (read) selectedRevision.set(false);
+                    return false;
+                }
+                public String baseline(BlockWrite write) {
+                    read = true;
+                    return guard.baseline(write);
+                }
+                public boolean observed(BlockWrite write) { return guard.observed(write); }
+            });
+            queue.enqueueChecked(writes, lastCheck, lastCheck::settle);
+            drain(queue);
+            assertFalse(selectedRevision.get());
+            assertTrue(world.isEmpty());
+            assertTrue(beforeSend.receipt().detached());
+            assertTrue(beforeSend.receipt().unresolved().isEmpty());
+
             var switched = new BridgeRoadBatch(plan, full, split, pair, clear, valid::get,
                 p -> Occupancy.AIR);
             var interrupted = switched.new History(claim, recovery, (attempt, done) ->

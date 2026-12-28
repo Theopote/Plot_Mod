@@ -297,7 +297,13 @@ final class BridgeRoadBatch {
         }
 
         public boolean cancelled() {
-            if (active != this || !live() || delegate.cancelled()) stopped = true;
+            if (stopped || active != this || !live()) {
+                stopped = true;
+                return true;
+            }
+            boolean cancelled = delegate.cancelled();
+            // The delegate may refresh the selected road during this last check before dispatch.
+            if (cancelled || active != this || !live()) stopped = true;
             return stopped;
         }
 
@@ -336,7 +342,10 @@ final class BridgeRoadBatch {
         }
 
         public boolean observed(BlockWrite write) {
-            if (active != this || !live() || !delegate.observed(write)) return false;
+            if (active != this || !live()) return false;
+            boolean matched = delegate.observed(write);
+            // The world or road owner can change during readback. Never credit the old batch.
+            if (active != this || !live() || !matched) return false;
             confirmed.add(write);
             return true;
         }
