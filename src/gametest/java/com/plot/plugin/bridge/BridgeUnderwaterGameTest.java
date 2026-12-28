@@ -1055,6 +1055,29 @@ public final class BridgeUnderwaterGameTest {
         var logged = Blocks.OAK_STAIRS.getDefaultState().with(net.minecraft.state.property.Properties.WATERLOGGED, true);
         test.assertTrue("excavation_fluid".equals(BridgeSite.excavationNeighborHazard(logged, world, p.east())),
             Text.literal("Waterlogged neighbor accepted"));
+        // Exercise the full column scan against actual neighbors at both the cut and retained surface.
+        for (var neighbor : List.of(p.east(), p.down().west())) {
+            world.setBlockState(neighbor.down(), Blocks.DIRT.getDefaultState(), 3);
+            for (var state : List.of(Blocks.SHORT_GRASS.getDefaultState(), Blocks.RAIL.getDefaultState(),
+                    Blocks.GRAVEL.getDefaultState(), Blocks.WATER.getDefaultState(), Blocks.LAVA.getDefaultState(),
+                    logged, Blocks.CHEST.getDefaultState(), Blocks.GOLD_BLOCK.getDefaultState())) {
+                world.setBlockState(neighbor, state, 3);
+                var before = world.getBlockState(neighbor);
+                var entity = world.getBlockEntity(neighbor);
+                test.assertTrue(before.isOf(state.getBlock()) && (!state.hasBlockEntity() || entity != null),
+                    Text.literal("Missing hazard fixture " + state));
+                String reason = !state.getFluidState().isEmpty() ? "excavation_fluid"
+                    : state.isOf(Blocks.GRAVEL) ? "excavation_gravity" : "excavation_protected";
+                var rejected = BridgeApproachExcavation.assessCut(cell, p.getY(), p.getY(), land, new ProbeBudget());
+                test.assertTrue(rejected.verdict() == BridgeApproachExcavation.Verdict.UNSAFE
+                    && reason.equals(rejected.reason()), Text.literal(state + " at " + neighbor + ": " + rejected.reason()));
+                test.assertTrue(world.getBlockState(neighbor).equals(before) && world.getBlockEntity(neighbor) == entity
+                    && world.getBlockState(p).isOf(Blocks.STONE) && world.getBlockState(p.down()).isOf(Blocks.STONE),
+                    Text.literal("Assessment changed world for " + state));
+                world.setBlockState(neighbor, Blocks.AIR.getDefaultState(), 3);
+            }
+            world.setBlockState(neighbor.down(), Blocks.AIR.getDefaultState(), 3);
+        }
         for (var support : List.of(p, p.down())) {
             var wall = Blocks.WALL_TORCH.getDefaultState().with(net.minecraft.state.property.Properties.HORIZONTAL_FACING,
                 net.minecraft.util.math.Direction.EAST);

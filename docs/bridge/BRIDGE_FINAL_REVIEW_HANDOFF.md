@@ -5,7 +5,7 @@
 ## 审查范围
 
 - 开发基线 630b08ff0c71ec53e0b9b9b5d7818dafb8690e54。本轮曲坡复测基于 1eb4dc569 和工作树代码、测试及文档变更。没有最终发布 SHA。远程只看 HEAD 会漏掉后续改动。
-- 从开发基线到本轮工作树，限定桥梁生产、测试、GameTest 三个 Java 包的已跟踪 diff 为 91 个文件，13860 行新增，549 行删除。另计尚未跟踪的 BridgeCurvedGradeTest.java。共用调度器、宿主接口、道路插件、语言文件及文档另计。其他开发者的并行提交不应归入桥梁变更。
+- 从开发基线到本轮工作树，限定桥梁生产、测试、GameTest 三个 Java 包的已跟踪 diff 为 92 个文件，14080 行新增，549 行删除。共用调度器、宿主接口、道路插件、语言文件及文档另计。其他开发者的并行提交不应归入桥梁变更。
 - 新增道路读取端 [RoadSectionView](../../src/main/java/com/plot/api/world/RoadSectionView.java) 和 [RoadSectionSnapshot](../../src/main/java/com/plot/plugin/road/RoadSectionSnapshot.java)。测试入口为 [BridgeRoadImportTest](../../src/test/java/com/plot/plugin/bridge/BridgeRoadImportTest.java)、[BridgePerformanceTest](../../src/test/java/com/plot/plugin/bridge/BridgePerformanceTest.java) 与 [BridgeUnderwaterGameTest](../../src/gametest/java/com/plot/plugin/bridge/BridgeUnderwaterGameTest.java)。
 
 ## 重点复核
@@ -55,6 +55,14 @@ RoadSectionView.Reader.surfaces 与 RoadSectionSnapshot.surfaces 提供只读坐
 ### bf204f39c 上的归属日志
 
 复核 BridgeOwnership 的作用域、半开区间冲突、同边不同版本、损坏文件、文件锁和提交前复查。BridgeOwnershipTest 在临时目录触发提交与故障。生产仅在比较时读取，界面状态为上次比较快照，不能用作提交凭证。未解决的问题包括既有项目文件与归属日志之间的并发窗口、旧版本重关联、丢失全部记录和宿主撤销重做。提交后尚无世界写入权限。
+
+### F08 挖方邻接与部分失败回放（2026-12-28，57b0a4776 加工作树）
+
+E08 在 [BridgeUnderwaterGameTest](../../src/gametest/java/com/plot/plugin/bridge/BridgeUnderwaterGameTest.java) 的真实服务端切除层和保留面旁分别放置草、轨道、沙砾、水、熔岩、含水楼梯、箱子、未列入白名单的金块。16 种组合经过 assessCut 检查具体拒绝原因、原方块和方块实体，保留侧挂火把与安全石材对照。bridge-f08-neighbors.log 30 项通过。
+
+E09 在 [CutLedgerTest](../../src/test/java/com/plot/plugin/bridge/CutLedgerTest.java) 通过受控调度器使第二层单格写入失败，检查首批进度、下游停止、正式计划索引、恢复日志回读与部分撤销重做。首次编译误用计划坐标接口，改用 BridgeBuild.writes 后 bridge-f08-ledger2.log 通过。bridge-f08-full.log 用时 5 分 17 秒，8234 通过、2 跳过、0 失败、0 错误，构建、30 项 GameTest 和独立服务端冒烟通过。
+
+F08 仍为 BLOCKED。下一步补 E05 迟到回调、E06 混合结构外部冲突，继续核对 E10/E11 的会话切换及生产入口。M06/M12 和发布批准仍缺，挖方及道路接管继续冻结。
 
 ### F06 构件组合与 F07 地形边界（2026-12-28，1eb4dc569 加工作树）
 

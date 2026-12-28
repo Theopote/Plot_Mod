@@ -109,6 +109,62 @@ final class CutLedgerTest {
         assertTrue(sent.stream().allMatch(p -> p.getY() == 67));
     }
 
+    @Test void failedSecondLayerJournalsOnlyConfirmedPlanIndices(
+            @org.junit.jupiter.api.io.TempDir java.nio.file.Path directory) throws java.io.IOException {
+        var originals = Map.copyOf(site.blocks);
+        var journal = new BridgeRecovery(directory);
+        job.withJournal(journal);
+        queue.setBlockWriterForTest((pos, value) -> {
+            sent.add(pos);
+            if (pos.equals(top.down())) return false;
+            site.blocks.put(pos, value);
+            return true;
+        });
+        start();
+        queue.tickForTest();
+        var progress = job.progress();
+        assertEquals(plan.writes().size(), progress.total());
+        assertEquals(sent.size(), progress.processed());
+        assertEquals(0, progress.failed());
+        drain();
+        assertTrue(sent.contains(top.down()));
+        assertTrue(sent.stream().noneMatch(p -> p.getY() < 66));
+        assertFalse(job.result().isFullSuccess());
+        assertFalse(job.journalFailed());
+        var expected = new HashSet<>(sent);
+        expected.remove(top.down());
+        assertFalse(expected.isEmpty());
+        assertEquals(expected.size(), job.result().success());
+        var writes = BridgeBuild.writes(plan);
+        var indices = job.result().successfulWriteIndices();
+        assertEquals(expected, indices.stream().map(i -> writes.get(i).pos())
+            .collect(java.util.stream.Collectors.toSet()));
+        try (var paths = java.nio.file.Files.list(directory)) {
+            var files = paths.toList();
+            assertEquals(1, files.size());
+            var entry = journal.read(files.getFirst());
+            assertEquals("INTERRUPTED", entry.recoveryStatus());
+            assertTrue(entry.unconfirmedWrites().isEmpty());
+            assertEquals(indices.size(), entry.confirmedWrites().size());
+            for (int i = 0; i < indices.size(); i++) {
+                var change = entry.confirmedWrites().get(i);
+                var write = writes.get(indices.get(i));
+                assertEquals(write.pos(), change.position());
+                assertEquals(originals.get(write.pos()), change.before());
+                assertEquals(write.blockId(), change.target());
+            }
+        }
+        var partial = Map.copyOf(site.blocks);
+        job.undo();
+        drain();
+        assertTrue(job.result().isFullSuccess());
+        assertEquals(originals, site.blocks);
+        job.redo();
+        drain();
+        assertTrue(job.result().isFullSuccess());
+        assertEquals(partial, site.blocks);
+    }
+
     @Test void neverObservedDispatchBlocksFurtherLayersAndReplay() {
         queue.setBlockWriterForTest((pos, value) -> {
             sent.add(pos);
