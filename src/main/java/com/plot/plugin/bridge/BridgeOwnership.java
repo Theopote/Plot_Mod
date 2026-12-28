@@ -329,10 +329,16 @@ final class BridgeOwnership {
                     // Prevent a nested edit from moving the host cursor during the disk commit.
                     host.reservePlacement(this);
                     try {
-                        cursor = publish(cursor, design, next, live, () -> {
+                        Supplier<RoadSectionView> checkedRoad = () -> {
+                            var current = live.get();
+                            // Reading the road may reset the host, even on the final read before atomic move.
+                            if (current != snapshot || host.generation() != generation || host.isInTransaction())
+                                throw new IllegalStateException("Stale ownership history");
+                            return current;
+                        };
+                        cursor = publish(cursor, design, next, checkedRoad, () -> {
                             guard.check();
-                            if (host.generation() != generation || host.isInTransaction() || live.get() != snapshot)
-                                throw new IOException("Ownership history changed");
+                            checkedRoad.get();
                         });
                     } catch (IOException failure) {
                         throw new java.io.UncheckedIOException(failure);

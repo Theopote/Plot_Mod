@@ -316,12 +316,17 @@ final class BridgeRoadBatch {
             return limit;
         }
 
+        private boolean clearanceIntact() {
+            for (var p : protectedAir) if (inspect.apply(p) != Occupancy.AIR) return false;
+            return true;
+        }
+
         public boolean beforeBatch(List<BlockWrite> upcoming) {
             if (confirmed.size() != sent.size()) return false;
             if (cancelled() || next != end || upcoming.isEmpty() || upcoming.size() > writes.size() - next
                     || !writes.subList(next, next + upcoming.size()).equals(upcoming)) return false;
-            for (var p : protectedAir) if (inspect.apply(p) != Occupancy.AIR) return false;
-            if (!delegate.beforeBatch(upcoming) || cancelled()) return false;
+            if (!clearanceIntact() || !delegate.beforeBatch(upcoming) || cancelled()) return false;
+            if (!clearanceIntact() || active != this || !live()) return false;
             end += upcoming.size();
             return true;
         }

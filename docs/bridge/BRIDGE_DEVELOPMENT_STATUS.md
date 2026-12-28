@@ -271,6 +271,7 @@
 | 2026-12-28 | 14f24556c + F10/F11 | test build runServerSmoke runGameTest --continue | 0 | 8242/0/2 | bridge-f10-11-full.log | PASS，30 GameTest 和冒烟通过 |
 | 2026-12-28 | 55f13fb25 + F11 D903 | test build runServerSmoke runGameTest --continue | 0 | 8245/0/2 | bridge-f11-source-full.log | PASS，30 GameTest 和冒烟通过 |
 | 2026-12-28 | 229d4bc5c + D908/D909 | test build runServerSmoke runGameTest --continue | 0 | 8245/0/2 | bridge-f11-guards-full.log | PASS，30 GameTest 和冒烟通过 |
+| 2026-12-28 | 0eab3f90c + D905/D906 | test build runServerSmoke runGameTest --continue | 0 | 8248/0/2 | bridge-f11-staging-full.log | PASS，30 GameTest 和冒烟通过 |
 | 2026-12-27 | 76dc3780a + 归属锁 | 全仓首次 | 1 | 8190/1/2 | bridge-r10-claim-full.log | 路灯语言键和场地越界，已修复 |
 | 2026-12-27 | 76dc3780a + 归属锁与路灯修复 | test build runServerSmoke runGameTest --continue | 0 | 8191/0/2 | bridge-r10-claim-final.log | PASS，25 GameTest 和冒烟通过 |
 | 2026-12-27 | 9109f9df3 | test build runServerSmoke runGameTest --continue | 0 | 8177/0/2 | bridge-r10-world-full.log | PASS，25 GameTest 和冒烟通过 |
@@ -381,6 +382,14 @@ BridgeStay 由已验证的支撑布局确定塔站，H/A 双侧使用边带，�
 
 - X808 独立 bridge_yard 中实测平板、箱梁、双梁、拱、刚构、桁架、斜拉、悬索、栈桥、廊桥及轨道带灯共 11 种配置。以正式 plan.key() 进入 BridgeBuild，使用同步 ServerWorld 写入与正常更新，逐格比对施工、撤销、重做、再次撤销。此项不覆盖客户端异步延迟或外部编辑竞态。
 - R8-04 设计面板按族筛选和真实投影卡片；适配按钮对适用结构计算拱高、面板数、塔索/吊杆、柱距、变截面过渡或等跨数，保留路径、断面、纵断面、材质与锁定点，prepare 失败不应用。不替代正式预览。R8-05 标高及纵断面在路径页，横断面、支撑、桥台、附属与材质在构件页。客户端窄窗、弹窗取消和双语手动未验。
+
+### F11 归属发布与接缝保护区复核（2026-12-28，0eab3f90c 加工作树）
+
+D905 在 bridge-f11-staging-red2.log 复现最后一次读取道路时宿主历史重置，旧归属仍发布。[BridgeOwnership](../../src/main/java/com/plot/plugin/bridge/BridgeOwnership.java) 在读取后核对快照实例、宿主历史代次及事务状态，覆盖原子替换前的最后一次读取。[BridgeOwnershipTest](../../src/test/java/com/plot/plugin/bridge/BridgeOwnershipTest.java) 验证接管、撤销、重做各自中断后原日志不变、预约已释放，新会话可继续操作。全仓该类 16 项通过。
+
+D906 在同一日志复现批次校验中保护区被占用仍发送道路写入。[BridgeRoadBatch](../../src/main/java/com/plot/plugin/bridge/BridgeRoadBatch.java) 在委托返回和取消检查后复核全部省略清除的坐标及归属。[BridgeRoadBatchChecks](../../src/test/java/com/plot/plugin/bridge/BridgeRoadBatchChecks.java) 用双向坡道计划验证外部金块保留、零新增写入、无未确认位置。首次测试编译的局部变量重名已修复。bridge-f11-staging.log 与 bridge-f11-replay-stage.log 专项通过。
+
+bridge-f11-staging-full.log 全仓用时 8 分 15 秒，8248 通过、2 跳过、0 失败、0 错误，构建、30 项 GameTest 和独立服务端冒烟通过。D905/D906 仍缺生产双侧写入及客户端证据，保持冻结。下一步继续复核 D907 非接管道路回归与交叉结构保护，并推进可独立验证的 F12 界面任务。
 
 ### F11 联合施工发出与回读期间的来源变化（2026-12-28，229d4bc5c 加工作树）
 
@@ -695,7 +704,7 @@ BridgeRoadImport.checked 在等坡未匹配时为分离的单格升降生成成�
 | F12 UI | PENDING MANUAL | 四标签与双语资源，M01、M10 待验 |
 | F13 预设 | PASS | [30 项矩阵](BRIDGE_PRESET_CATALOG.md) 与正式计划一致，8 组 30 种不同坐标集合，全部通过 ServerWorld 施工和回放。bridge-r8-preset-parity.log、bridge-r8-catalog-ticks.log |
 | F14 性能 | PARTIAL | BridgePerformanceTest，缺客户端帧、网络与连续峰值 |
-| F15 旧插件/服务端 | PENDING MANUAL | bridge-f11-guards-full.log 本地 8245 通过、2 跳过，服务端冒烟和 GameTest 30 通过，当前 CI 和手动未验 |
+| F15 旧插件/服务端 | PENDING MANUAL | bridge-f11-staging-full.log 本地 8248 通过、2 跳过，服务端冒烟和 GameTest 30 通过，当前 CI 和手动未验 |
 | F16 文档/诊断 | PARTIAL | 六份交付快照，最终版本与客户端证据待补 |
 
 手工验收 M01–M15（主规范 §15.5）：目前均为 NOT RUN（此模板不代表后来测试结果）。为每项填写版本、fixture、截图/录屏或复现、预期/实际；无 GUI 不伪造。M06/M12 与挖方解冻相关；M13/M15 与道路接管相关。

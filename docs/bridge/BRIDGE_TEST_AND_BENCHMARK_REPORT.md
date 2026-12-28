@@ -2,6 +2,14 @@
 
 2026-12-22 工作树。以本机 Gradle 输出与 XML 为准。当前工作树无 CI 运行链接。旧基线 [CI 49964436997](https://github.com/Theopote/Plot_Mod/actions/runs/49964436997) 不能代替本轮验证。其他阶段命令、失败和复测见 [开发记录](BRIDGE_DEVELOPMENT_STATUS.md)。
 
+## F11 归属发布与接缝保护区复核（2026-12-28，0eab3f90c 加工作树）
+
+D905 在 bridge-f11-staging-red2.log 复现最后一次读取道路时宿主历史重置，旧归属仍发布。[BridgeOwnership](../../src/main/java/com/plot/plugin/bridge/BridgeOwnership.java) 在读取后核对快照实例、宿主历史代次及事务状态，覆盖原子替换前的最后一次读取。[BridgeOwnershipTest](../../src/test/java/com/plot/plugin/bridge/BridgeOwnershipTest.java) 验证接管、撤销、重做各自中断后原日志不变、预约已释放，新会话可继续操作。全仓该类 16 项通过。
+
+D906 在同一日志复现批次校验中保护区被占用仍发送道路写入。[BridgeRoadBatch](../../src/main/java/com/plot/plugin/bridge/BridgeRoadBatch.java) 在委托返回和取消检查后复核全部省略清除的坐标及归属。[BridgeRoadBatchChecks](../../src/test/java/com/plot/plugin/bridge/BridgeRoadBatchChecks.java) 用双向坡道计划验证外部金块保留、零新增写入、无未确认位置。首次测试编译的局部变量重名已修复。bridge-f11-staging.log 与 bridge-f11-replay-stage.log 专项通过。
+
+bridge-f11-staging-full.log 全仓用时 8 分 15 秒，8248 通过、2 跳过、0 失败、0 错误，构建、30 项 GameTest 和独立服务端冒烟通过。D905/D906 仍缺生产双侧写入及客户端证据，保持冻结。下一步继续复核 D907 非接管道路回归与交叉结构保护，并推进可独立验证的 F12 界面任务。
+
 ## F11 联合施工发出与回读期间的来源变化（2026-12-28，229d4bc5c 加工作树）
 
 [BridgeRoadBatchChecks](../../src/test/java/com/plot/plugin/bridge/BridgeRoadBatchChecks.java) 在双向道路生成用例中加入两个来源变化场景。bridge-f11-read-red2.log 复现回读中来源失效仍确认首格，bridge-f11-send-red.log 复现读取原值后最后的取消检查使来源失效仍发出首格。[BridgeRoadBatch](../../src/main/java/com/plot/plugin/bridge/BridgeRoadBatch.java) 在两个委托返回后均复核当前尝试和归属。发送前失效零写入。回读中失效停止下游，保留已发未确认的原值和目标，历史项为零。重新打开恢复目录后拒绝重叠施工。

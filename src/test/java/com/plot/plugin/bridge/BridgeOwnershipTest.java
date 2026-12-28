@@ -139,6 +139,59 @@ final class BridgeOwnershipTest {
         }
     }
 
+    @Test void historyResetInsideFinalRoadReadCannotPublishOwnership() throws Exception {
+        resetOnFinalRead("take");
+    }
+
+    @Test void historyResetInsideFinalRoadReadCannotPublishUndo() throws Exception {
+        resetOnFinalRead("undo");
+    }
+
+    @Test void historyResetInsideFinalRoadReadCannotPublishRedo() throws Exception {
+        resetOnFinalRead("redo");
+    }
+
+    private void resetOnFinalRead(String operation) throws Exception {
+        var host = ApplicationContext.getInstance().getCommandService();
+        host.clear();
+        try {
+            var s = open();
+            var road = source("world", 1);
+            var d = BridgeRoadImport.create("A", road);
+            s.commit(s.project().add(d));
+            var store = s.ownership(road);
+            var armed = new java.util.concurrent.atomic.AtomicBoolean();
+            var staged = new java.util.concurrent.atomic.AtomicBoolean();
+            var reads = new java.util.concurrent.atomic.AtomicInteger();
+            var history = store.new History(host, () -> {
+                if (staged.get() && reads.incrementAndGet() == 2) host.clear();
+                return road;
+            });
+            BridgeOwnership.BeforePublish stage = () -> staged.set(armed.get());
+            if (!operation.equals("take")) assertTrue(history.submit(d, Change.TAKE, stage));
+            if (operation.equals("redo")) assertTrue(host.undo());
+            var before = store.read();
+            armed.set(true);
+            switch (operation) {
+                case "take" -> assertFalse(history.submit(d, Change.TAKE, stage));
+                case "undo" -> assertFalse(host.undo());
+                case "redo" -> assertFalse(host.redo());
+                default -> fail(operation);
+            }
+            assertEquals(2, reads.get());
+            assertEquals(before, store.read());
+            assertEquals(0, host.size());
+            assertTrue(host.editsAllowed());
+            var fresh = store.new History(host, () -> road);
+            var action = before.active().isEmpty() ? Change.TAKE : Change.RELEASE;
+            assertTrue(fresh.submit(d, action, () -> {}));
+            assertTrue(host.undo());
+            assertEquals(before.active(), store.read().active());
+        } finally {
+            host.clear();
+        }
+    }
+
     @Test void historyResetDuringStagingAbortsAndReleasesReservation() throws Exception {
         var host = ApplicationContext.getInstance().getCommandService();
         host.clear();

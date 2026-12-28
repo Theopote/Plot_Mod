@@ -271,6 +271,25 @@ final class BridgeRoadBatchChecks {
             assertTrue(beforeSend.receipt().detached());
             assertTrue(beforeSend.receipt().unresolved().isEmpty());
 
+            // A clearance cell can become occupied while the transport validates the batch.
+            var seamConflict = new BridgeRoadBatch(plan, full, split, pair, clear, valid::get,
+                p -> world.containsKey(pos(p)) ? Occupancy.OCCUPIED : Occupancy.AIR);
+            var race = seamConflict.begin(BUILD, writes, new WriteGuard() {
+                public boolean cancelled() { return false; }
+                public boolean beforeBatch(List<BlockWrite> upcoming) {
+                    world.put(protectedPos, "minecraft:gold_block");
+                    return true;
+                }
+                public String baseline(BlockWrite write) { return guard.baseline(write); }
+                public boolean observed(BlockWrite write) { return guard.observed(write); }
+            });
+            queue.enqueueChecked(writes, race, race::settle);
+            drain(queue);
+            assertEquals(Map.of(protectedPos, "minecraft:gold_block"), world);
+            assertTrue(seamConflict.receipt().originals().isEmpty());
+            assertTrue(seamConflict.receipt().unresolved().isEmpty());
+            world.clear();
+
             var switched = new BridgeRoadBatch(plan, full, split, pair, clear, valid::get,
                 p -> Occupancy.AIR);
             var interrupted = switched.new History(claim, recovery, (attempt, done) ->
