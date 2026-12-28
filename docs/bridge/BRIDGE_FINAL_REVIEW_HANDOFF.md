@@ -5,7 +5,7 @@
 ## 审查范围
 
 - 开发基线 630b08ff0c71ec53e0b9b9b5d7818dafb8690e54。本轮曲坡复测基于 1eb4dc569 和工作树代码、测试及文档变更。没有最终发布 SHA。远程只看 HEAD 会漏掉后续改动。
-- 从开发基线到本轮工作树，限定桥梁生产、测试、GameTest 三个 Java 包的已跟踪 diff 为 93 个文件，14661 行新增，580 行删除。共用调度器、宿主接口、道路插件、语言文件及文档另计。其他开发者的并行提交不应归入桥梁变更。
+- 从开发基线到本轮工作树，限定桥梁生产、测试、GameTest 三个 Java 包的已跟踪 diff 为 93 个文件，14746 行新增，588 行删除。共用调度器、宿主接口、道路插件、语言文件及文档另计。其他开发者的并行提交不应归入桥梁变更。
 - 新增道路读取端 [RoadSectionView](../../src/main/java/com/plot/api/world/RoadSectionView.java) 和 [RoadSectionSnapshot](../../src/main/java/com/plot/plugin/road/RoadSectionSnapshot.java)。测试入口为 [BridgeRoadImportTest](../../src/test/java/com/plot/plugin/bridge/BridgeRoadImportTest.java)、[BridgePerformanceTest](../../src/test/java/com/plot/plugin/bridge/BridgePerformanceTest.java) 与 [BridgeUnderwaterGameTest](../../src/gametest/java/com/plot/plugin/bridge/BridgeUnderwaterGameTest.java)。
 
 ## 重点复核
@@ -55,6 +55,14 @@ RoadSectionView.Reader.surfaces 与 RoadSectionSnapshot.surfaces 提供只读坐
 ### bf204f39c 上的归属日志
 
 复核 BridgeOwnership 的作用域、半开区间冲突、同边不同版本、损坏文件、文件锁和提交前复查。BridgeOwnershipTest 在临时目录触发提交与故障。生产仅在比较时读取，界面状态为上次比较快照，不能用作提交凭证。未解决的问题包括既有项目文件与归属日志之间的并发窗口、旧版本重关联、丢失全部记录和宿主撤销重做。提交后尚无世界写入权限。
+
+### F12 窄面板和 F14 预算边界（2026-12-28，d7f344850 加工作树）
+
+[BridgePanel](../../src/main/java/com/plot/plugin/bridge/BridgePanel.java) 按剩余宽度、当前字体和翻译文字尺寸决定按钮换行，长名称和状态提示换行，双断面图在宽度不足时上下排列。施工部分失败、未确认、归属丢失或日志异常不再显示绿色完成。撤销重做时已匹配全部目标则提示无需重复写入。[BridgeUiAuditRegressionTest](../../src/test/java/com/plot/plugin/bridge/BridgeUiAuditRegressionTest.java) 覆盖 320 像素、字体放大、长标题、状态分支及双语键。bridge-f12-status.log 通过。
+
+[BridgePerformanceTest](../../src/test/java/com/plot/plugin/bridge/BridgePerformanceTest.java) 独立基准 bridge-f12-14-bench.log 通过。Windows 11 amd64，Intel Family 6 Model 183，24 逻辑处理器，JDK 21.0.4，单个测试工作线程。每组预热 5 次。21 格宽、厚 2 的直板桥长 195 格时，20 次规划与发布 8190 格，耗时中位数 9.655 ms、P95 11.815 ms，清理 P95 0.947 ms，线程分配 P95 5903744 字节，采样堆最大 171528296 字节。长 196 格时 20 次均在探测前拒绝，P95 0.023 ms。30 个预设规划发布 P95 15.624 ms。每轮核对清理后桥梁预览为空、道路预览保留和索引一致。采样堆不代表连续峰值。
+
+bridge-f12-14-full.log 全仓用时 7 分 11 秒，8251 通过、2 跳过、0 失败、0 错误。构建、30 项 GameTest 和独立服务端冒烟通过。M01/M10 真实界面、帧率、网络及连续内存峰值仍未验。下一步核对 F15 旧插件回归和 F16 诊断文档。挖方及道路接管继续冻结。
 
 ### D907 结构证据与 F12 道路区间同步（2026-12-28，2fefed7e5 加工作树）
 

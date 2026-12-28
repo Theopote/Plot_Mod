@@ -7,10 +7,34 @@ import org.junit.jupiter.api.Test;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import com.plot.api.world.IBlockPlacementService.ExecutionResult;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 final class BridgeUiAuditRegressionTest {
+    @Test void statusDistinguishesPartialUnconfirmedAndAlreadyRestoredHistory() {
+        var ok = new ExecutionResult(2, 0, 2);
+        assertEquals("finished", BridgePanel.resultKey(ok, false, false, false));
+        assertEquals("review_result", BridgePanel.resultKey(ok, false, true, false));
+        assertEquals("review_result", BridgePanel.resultKey(ok, false, false, true));
+        assertEquals("incomplete", BridgePanel.resultKey(new ExecutionResult(1, 1, 2), false, false, false));
+        assertEquals("incomplete", BridgePanel.resultKey(new ExecutionResult(1, 0, 2), true, false, false));
+        var pending = new ExecutionResult(0, 0, 1, false, List.of(), List.of("minecraft:air"), 0, List.of(0));
+        assertEquals("review_result", BridgePanel.resultKey(pending, false, false, false));
+        assertEquals("stopped", BridgePanel.resultKey(ExecutionResult.cancelled(0, 0, 1), true, false, false));
+        assertEquals("already_restored", BridgePanel.resultKey(new ExecutionResult(0, 0, 0), true, false, false));
+    }
+
+    @Test void narrowAndScaledPanelsWrapActionsAndStackSections() {
+        assertTrue(BridgePanel.fitsNextAction(108, 83.5f, 8, 8));
+        assertFalse(BridgePanel.fitsNextAction(107, 83.5f, 8, 8));
+        assertFalse(BridgePanel.fitsNextAction(-1, 30, 4, 4));
+        assertFalse(BridgePanel.pairSections(320, 16, 90));
+        assertTrue(BridgePanel.pairSections(560, 16, 90));
+        assertFalse(BridgePanel.pairSections(560, 24, 135));
+        assertFalse(BridgePanel.pairSections(560, 16, 280));
+        assertTrue(BridgePanel.pairSections(800, 24, 135));
+    }
 
     @Test
     void orbitPreviewCompilesAllThirtyPresetsWithCenteredBoundsAndCaches() {
@@ -83,7 +107,7 @@ final class BridgeUiAuditRegressionTest {
             "verdict_SAFE", "verdict_OVER_DEPTH", "verdict_UNSAFE", "verdict_STRUCTURE_CONFLICT",
             "stay_tower", "tower_H", "tower_A", "tower_SINGLE",
             "summary_spans_unit", "summary_width_prefix",
-            "generate_dirty_hint", "apply_and_continue",
+            "generate_dirty_hint", "apply_and_continue", "review_result", "incomplete", "already_restored",
             "confirm_structure_reset", "confirm_reset_section", "confirm_continue",
             "elev_expand", "elev_compact",
             "view_front", "view_side", "view_spin", "view_reset",

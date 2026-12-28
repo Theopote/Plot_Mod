@@ -2,6 +2,14 @@
 
 2026-12-22 工作树。以本机 Gradle 输出与 XML 为准。当前工作树无 CI 运行链接。旧基线 [CI 49964436997](https://github.com/Theopote/Plot_Mod/actions/runs/49964436997) 不能代替本轮验证。其他阶段命令、失败和复测见 [开发记录](BRIDGE_DEVELOPMENT_STATUS.md)。
 
+## F12 窄面板和 F14 预算边界（2026-12-28，d7f344850 加工作树）
+
+[BridgePanel](../../src/main/java/com/plot/plugin/bridge/BridgePanel.java) 按剩余宽度、当前字体和翻译文字尺寸决定按钮换行，长名称和状态提示换行，双断面图在宽度不足时上下排列。施工部分失败、未确认、归属丢失或日志异常不再显示绿色完成。撤销重做时已匹配全部目标则提示无需重复写入。[BridgeUiAuditRegressionTest](../../src/test/java/com/plot/plugin/bridge/BridgeUiAuditRegressionTest.java) 覆盖 320 像素、字体放大、长标题、状态分支及双语键。bridge-f12-status.log 通过。
+
+[BridgePerformanceTest](../../src/test/java/com/plot/plugin/bridge/BridgePerformanceTest.java) 独立基准 bridge-f12-14-bench.log 通过。Windows 11 amd64，Intel Family 6 Model 183，24 逻辑处理器，JDK 21.0.4，单个测试工作线程。每组预热 5 次。21 格宽、厚 2 的直板桥长 195 格时，20 次规划与发布 8190 格，耗时中位数 9.655 ms、P95 11.815 ms，清理 P95 0.947 ms，线程分配 P95 5903744 字节，采样堆最大 171528296 字节。长 196 格时 20 次均在探测前拒绝，P95 0.023 ms。30 个预设规划发布 P95 15.624 ms。每轮核对清理后桥梁预览为空、道路预览保留和索引一致。采样堆不代表连续峰值。
+
+bridge-f12-14-full.log 全仓用时 7 分 11 秒，8251 通过、2 跳过、0 失败、0 错误。构建、30 项 GameTest 和独立服务端冒烟通过。M01/M10 真实界面、帧率、网络及连续内存峰值仍未验。下一步核对 F15 旧插件回归和 F16 诊断文档。挖方及道路接管继续冻结。
+
 ## D907 结构证据与 F12 道路区间同步（2026-12-28，2fefed7e5 加工作树）
 
 bridge-f11-structure-red.log 复现只有隧道方块记录时仍推断普通路基归属。初版拦截所有结构图层，误拦坡道。[RoadSectionSnapshot](../../src/main/java/com/plot/plugin/road/RoadSectionSnapshot.java) 现核对普通净空和边坡开挖的 AIR 用途、被预期路面覆盖的开挖位置，遇隧道洞身、立交净空或不完整结构记录则不推断。BridgeRoadGenerationTest 双向坡道保留原 24 格路基、112 格保护写入的断言，新增八种结构风险情形。

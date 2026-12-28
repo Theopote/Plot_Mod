@@ -42,6 +42,8 @@ final class BridgePerformanceTest {
         var curve = new Alignment(Space.WORLD_XZ, -250, 0, 0, 250,
             new BridgePath.Shape(List.of(new BridgePath.Point(0, 0)), 60));
         measure("slab36", List.of(small), 40, false);
+        measure("wide195", List.of(design(medium, -97, 0, 98, 0)), 20, false);
+        measure("wide196", List.of(design(medium, -98, 0, 98, 0)), 20, true);
         measure("wide200", List.of(design(medium, -100, 0, 100, 0)), 30, true);
         measure("bend500", List.of(small.edit("bend", curve, 64, medium)), 30, true);
         measure("truss500", List.of(design(PRESETS.get(WARREN), -250, 0, 250, 0)), 30, true);
@@ -62,7 +64,11 @@ final class BridgePerformanceTest {
     }
 
     private static void measure(String name, List<Design> designs, int rounds, boolean reject) {
-        var preview = new BridgePreview(GhostBlockManager.createIsolatedForTest());
+        var ghosts = GhostBlockManager.createIsolatedForTest();
+        var road = com.plot.api.world.GhostBlockOwners.ROAD;
+        var bridge = com.plot.api.world.GhostBlockOwners.BRIDGE;
+        ghosts.addGhostBlock(road, net.minecraft.util.math.BlockPos.ORIGIN, "minecraft:stone");
+        var preview = new BridgePreview(ghosts);
         var bean = ManagementFactory.getPlatformMXBean(com.sun.management.ThreadMXBean.class);
         var wall = new Samples();
         var cpu = new Samples();
@@ -84,6 +90,7 @@ final class BridgePerformanceTest {
                 assertFalse(reject, name);
                 preview.publish(plan, plan.key());
                 assertSame(plan, preview.require(plan.key()));
+                assertEquals(plan.writes().size(), ghosts.getVisibleGhostBlockCount(bridge));
                 maxWrites = Math.max(maxWrites, plan.writes().size());
             } catch (IllegalArgumentException invalid) {
                 if (!reject) throw invalid;
@@ -100,6 +107,10 @@ final class BridgePerformanceTest {
                 long cleared = System.nanoTime() - beforeClear;
                 assertNull(preview.current());
                 assertNull(preview.token());
+                assertEquals(0, ghosts.getVisibleGhostBlockCount(bridge));
+                assertEquals(1, ghosts.getVisibleGhostBlockCount(road));
+                assertTrue(ghosts.areIndicesConsistent());
+                assertTrue(BridgeCutOutlineStore.current().isEmpty());
                 if (i >= 0) {
                     wall.values.add(end - start);
                     cpu.values.add(used);

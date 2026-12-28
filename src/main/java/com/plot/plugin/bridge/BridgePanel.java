@@ -138,6 +138,38 @@ public final class BridgePanel {
         return PlotI18n.tr("plugin.bridge." + key);
     }
 
+    static boolean fitsNextAction(float remaining, float label, float padding, float spacing) {
+        return remaining >= Math.ceil(label) + 2 * padding + spacing;
+    }
+
+    private static void nextAction(String key) {
+        var style = ImGui.getStyle();
+        float right = ImGui.getCursorScreenPosX() + ImGui.getContentRegionAvailX();
+        if (fitsNextAction(right - ImGui.getItemRectMaxX(), ImGui.calcTextSize(tr(key)).x,
+                style.getFramePaddingX(), style.getItemSpacingX())) ImGui.sameLine();
+    }
+
+    static boolean pairSections(float available, float fontSize, float widestTitle) {
+        return available >= 8 + 2 * Math.max(12 * fontSize, widestTitle);
+    }
+
+    private static void wrappedStatus(int color, String message) {
+        ImGui.pushTextWrapPos(0f);
+        try {
+            ImGui.textColored(color, message);
+        } finally {
+            ImGui.popTextWrapPos();
+        }
+    }
+
+    static String resultKey(com.plot.api.world.IBlockPlacementService.ExecutionResult result,
+                            boolean replay, boolean orphaned, boolean journalFailed) {
+        if (result.cancelled()) return "stopped";
+        if (orphaned || journalFailed || !result.unconfirmedIndices().isEmpty()) return "review_result";
+        if (replay && result.total() == 0 && result.failed() == 0) return "already_restored";
+        return result.isFullSuccess() ? "finished" : "incomplete";
+    }
+
     public boolean hasPendingEdits() { return dirty; }
 
     public void invalidatePreview() { runtime.invalidate(); }
@@ -439,13 +471,13 @@ public final class BridgePanel {
         }
         sb.append(" · ").append(tr("summary_width_prefix")).append(String.format(Locale.ROOT, "%.0f", s.width()));
         sb.append(" · Y").append(String.format(Locale.ROOT, "%.0f", view.elevation()));
-        ImGui.textColored(PluginUiColors.STATUS_INFO, sb.toString());
+        wrappedStatus(PluginUiColors.STATUS_INFO, sb.toString());
     }
 
     public void render() {
         invalidateDraftCache();
         runtime.tick(selected);
-        if (session.temporary()) ImGui.textColored(PluginUiColors.HINT_GRAY, tr("temporary"));
+        if (session.temporary()) wrappedStatus(PluginUiColors.HINT_GRAY, tr("temporary"));
         ImGui.pushID("bridge_designer");
         try {
             if (selected != null) {
@@ -458,12 +490,17 @@ public final class BridgePanel {
                         redoDesign();
                     }
                 }
-                ImGui.textUnformatted(selected.name());
-                ImGui.sameLine();
+                ImGui.pushTextWrapPos(0f);
+                try {
+                    ImGui.textUnformatted(selected.name());
+                } finally {
+                    ImGui.popTextWrapPos();
+                }
+                nextAction("undo_action");
                 ImGui.beginDisabled(!canUndoDesign());
                 if (ImGui.smallButton(tr("undo_action") + "##design_undo")) undoDesign();
                 ImGui.endDisabled();
-                ImGui.sameLine();
+                nextAction("redo_action");
                 ImGui.beginDisabled(!canRedoDesign());
                 if (ImGui.smallButton(tr("redo_action") + "##design_redo")) redoDesign();
                 ImGui.endDisabled();
@@ -471,13 +508,13 @@ public final class BridgePanel {
                 renderSummaryBar(summaryView != null ? summaryView : selected);
             }
             if (dirty) {
-                ImGui.textColored(PluginUiColors.WARNING, tr("pending"));
+                wrappedStatus(PluginUiColors.WARNING, tr("pending"));
                 if (ImGui.button(tr("apply"))) edit(this::edited);
-                ImGui.sameLine();
+                nextAction("discard");
                 if (ImGui.button(tr("discard"))) select(selected);
             }
             if ("save_error".equals(error) && session.failure() == null) error = null;
-            if (error != null) ImGui.textColored(PluginUiColors.ERROR, tr(error));
+            if (error != null) wrappedStatus(PluginUiColors.ERROR, tr(error));
             if (ImGui.beginTabBar("##bridge_tabs", 0)) {
                 PluginTabScrollUi.renderTab("plugin.bridge.path", "##path", this::path);
                 PluginTabScrollUi.renderTab("plugin.bridge.design", "##design", this::design);
@@ -541,7 +578,7 @@ public final class BridgePanel {
                         pendingSync = null;
                         return;
                     }
-                    ImGui.sameLine();
+                    nextAction("cancel");
                     if (ImGui.button(tr("cancel"))) pendingSync = null;
                 }
             }
@@ -653,7 +690,7 @@ public final class BridgePanel {
                 }
                 add(selected.copy(copyName));
             }
-            ImGui.sameLine();
+            nextAction("delete");
             if (ImGui.button(tr("delete"))) deleting = true;
         } else {
             ImGui.textWrapped(tr("confirm"));
@@ -661,7 +698,7 @@ public final class BridgePanel {
                 BridgeProject remaining = session.project().remove(selected.id());
                 commit(remaining, remaining.bridges().stream().findFirst().orElse(null));
             }
-            ImGui.sameLine();
+            nextAction("cancel");
             if (ImGui.button(tr("cancel"))) deleting = false;
         }
     }
@@ -1226,7 +1263,7 @@ public final class BridgePanel {
         // 实时 3D 轨道体素预览 + 独立预设浏览器入口
         orbitPreview.render("design_3d_preview", currentSection, ImGui.getContentRegionAvailX(), 156f);
         String matchedId = BridgePresetBrowserPanel.matchPresetId(currentSection);
-        ImGui.textColored(PluginUiColors.HINT_GRAY, tr("current_preset_label") + ": " + tr(matchedId));
+        wrappedStatus(PluginUiColors.HINT_GRAY, tr("current_preset_label") + ": " + tr(matchedId));
         if (ImGui.button(tr(presetBrowser.isOpen() ? "close_preset_browser" : "open_preset_browser"),
                 ImGui.getContentRegionAvailX(), 0)) {
             if (presetBrowser.isOpen()) presetBrowser.close();
@@ -1270,14 +1307,14 @@ public final class BridgePanel {
             }
         }
         if (pendingResetSection != null) {
-            ImGui.textColored(PluginUiColors.WARNING, tr(pendingResetPromptKey));
+            wrappedStatus(PluginUiColors.WARNING, tr(pendingResetPromptKey));
             if (ImGui.button(tr("confirm_continue") + "##reset_ok")) {
                 Section target = pendingResetSection;
                 pendingResetSection = null;
                 pendingResetPromptKey = null;
                 choose(target, true);
             }
-            ImGui.sameLine();
+            nextAction("cancel");
             if (ImGui.button(tr("cancel") + "##reset_cancel")) {
                 pendingResetSection = null;
                 pendingResetPromptKey = null;
@@ -1321,12 +1358,14 @@ public final class BridgePanel {
         boolean showMid = BridgeSupports.active(view) && geometryIssue == null;
         boolean showHead = BridgeAbutments.active(view) && geometryIssue == null;
         if (showMid && showHead) {
-            float halfW = (available - 8) / 2;
+            boolean paired = pairSections(available, ImGui.getFontSize(), Math.max(
+                ImGui.calcTextSize(tr("section_midspan")).x, ImGui.calcTextSize(tr("section_bridgehead")).x));
+            float halfW = paired ? (available - 8) / 2 : available;
             ImGui.beginGroup();
             ImGui.textUnformatted(tr("section_midspan"));
             schematic.renderCrossSection(view, s, halfW, true, false);
             ImGui.endGroup();
-            ImGui.sameLine(0, 8);
+            if (paired) ImGui.sameLine(0, 8);
             ImGui.beginGroup();
             ImGui.textUnformatted(tr("section_bridgehead"));
             schematic.renderCrossSection(view, s, halfW, false, true);
@@ -1581,7 +1620,7 @@ public final class BridgePanel {
                 () -> { dirty = true; runtime.invalidate(); });
             ImGui.separator();
         }
-        ImGui.textColored(PluginUiColors.HINT_GRAY, tr("materials_hint"));
+        wrappedStatus(PluginUiColors.HINT_GRAY, tr("materials_hint"));
     }
 
     private void length() {
@@ -1608,7 +1647,7 @@ public final class BridgePanel {
     private void generate() {
         if (!hasDesign()) return;
         Section section = selected.section();
-        ImGui.textColored(0xffb9d594, tr(section.structure().name()));
+        wrappedStatus(0xffb9d594, tr(section.structure().name()));
         length();
         ImGui.textUnformatted(String.format(Locale.ROOT, "%s %.2f   %s %.2f   %s %.2f",
             tr("elevation"), selected.elevation(), tr("width"), section.width(), tr("thickness"), section.thickness()));
@@ -1627,19 +1666,22 @@ public final class BridgePanel {
         }
         if (task != null && task.result() != null) {
             var r = task.result();
-            if (task.journalFailed()) ImGui.textColored(PluginUiColors.ERROR, tr("journal_error"));
-            ImGui.textColored(r.cancelled() ? PluginUiColors.WARNING : PluginUiColors.STATUS_OK,
-                tr(task.operation()) + " " + tr(r.cancelled() ? "stopped" : "finished"));
+            if (task.journalFailed()) wrappedStatus(PluginUiColors.ERROR, tr("journal_error"));
+            boolean replay = !"construction".equals(task.operation());
+            String status = resultKey(r, replay, task.orphaned(), task.journalFailed());
+            boolean complete = status.equals("finished") || status.equals("already_restored");
+            wrappedStatus(complete ? PluginUiColors.STATUS_OK : PluginUiColors.WARNING,
+                tr(task.operation()) + " " + tr(status));
             counts(r.total(), r.sent(), r.success(), r.unchanged(), r.failed(), r.unconfirmedIndices().size());
-            if (!r.unconfirmedIndices().isEmpty() || task.orphaned()) ImGui.textColored(PluginUiColors.WARNING, tr("audit"));
-            if (!task.operation().equals("construction") && !r.isFullSuccess()) ImGui.textColored(PluginUiColors.WARNING, tr("retry_history"));
+            if (!r.unconfirmedIndices().isEmpty() || task.orphaned()) wrappedStatus(PluginUiColors.WARNING, tr("audit"));
+            if (replay && !complete && !r.isFullSuccess()) wrappedStatus(PluginUiColors.WARNING, tr("retry_history"));
             if (task.operation().equals("construction") && r.success() > 0 && !task.orphaned())
-                ImGui.textColored(PluginUiColors.HINT_GRAY, tr("undo_hint"));
+                wrappedStatus(PluginUiColors.HINT_GRAY, tr("undo_hint"));
         }
         if (dirty) {
-            ImGui.textColored(PluginUiColors.WARNING, tr("generate_dirty_hint"));
+            wrappedStatus(PluginUiColors.WARNING, tr("generate_dirty_hint"));
             if (ImGui.button(tr("apply_and_continue"))) edit(this::edited);
-            ImGui.sameLine();
+            nextAction("discard");
             if (ImGui.button(tr("discard") + "##gen_discard")) select(selected);
             return;
         }
@@ -1701,7 +1743,7 @@ public final class BridgePanel {
         }
         if (ImGui.button(tr("preview"))) runtime.refresh(selected);
         if (runtime.count() > 0) {
-            ImGui.sameLine();
+            nextAction("clear");
             if (ImGui.button(tr("clear"))) {
                 runtime.invalidate();
                 return;
@@ -1912,7 +1954,7 @@ public final class BridgePanel {
         } else if (runtime.confirming()) {
             ImGui.textWrapped(tr("warning"));
             if (ImGui.button(tr("construct"))) runtime.build(selected);
-            ImGui.sameLine();
+            nextAction("cancel");
             if (ImGui.button(tr("cancel"))) runtime.confirm(false);
         } else if (ImGui.button(tr("prepare"))) runtime.confirm(true);
     }
