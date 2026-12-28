@@ -274,6 +274,7 @@
 | 2026-12-28 | 0eab3f90c + D905/D906 | test build runServerSmoke runGameTest --continue | 0 | 8248/0/2 | bridge-f11-staging-full.log | PASS，30 GameTest 和冒烟通过 |
 | 2026-12-28 | 2fefed7e5 + D907/F12 | test build runServerSmoke runGameTest --continue | 0 | 8249/0/2 | bridge-f11-12-verified.log | PASS，30 GameTest 和冒烟通过 |
 | 2026-12-28 | d7f344850 + F12/F14 | test build runServerSmoke runGameTest --continue | 0 | 8251/0/2 | bridge-f12-14-full.log | PASS，30 GameTest 和冒烟通过 |
+| 2026-12-28 | 91b5a2d1b + F15/F16 | test jacocoTestReport jacocoCoreUiCoverageReport jacocoCoreCoverageVerification jacocoUiCoverageVerification build runServerSmoke runGameTest --continue | 0 | 8252/0/2 | bridge-f15-16-full.log | PASS，覆盖率、正式包、30 GameTest 和冒烟通过 |
 | 2026-12-27 | 76dc3780a + 归属锁 | 全仓首次 | 1 | 8190/1/2 | bridge-r10-claim-full.log | 路灯语言键和场地越界，已修复 |
 | 2026-12-27 | 76dc3780a + 归属锁与路灯修复 | test build runServerSmoke runGameTest --continue | 0 | 8191/0/2 | bridge-r10-claim-final.log | PASS，25 GameTest 和冒烟通过 |
 | 2026-12-27 | 9109f9df3 | test build runServerSmoke runGameTest --continue | 0 | 8177/0/2 | bridge-r10-world-full.log | PASS，25 GameTest 和冒烟通过 |
@@ -384,6 +385,16 @@ BridgeStay 由已验证的支撑布局确定塔站，H/A 双侧使用边带，�
 
 - X808 独立 bridge_yard 中实测平板、箱梁、双梁、拱、刚构、桁架、斜拉、悬索、栈桥、廊桥及轨道带灯共 11 种配置。以正式 plan.key() 进入 BridgeBuild，使用同步 ServerWorld 写入与正常更新，逐格比对施工、撤销、重做、再次撤销。此项不覆盖客户端异步延迟或外部编辑竞态。
 - R8-04 设计面板按族筛选和真实投影卡片；适配按钮对适用结构计算拱高、面板数、塔索/吊杆、柱距、变截面过渡或等跨数，保留路径、断面、纵断面、材质与锁定点，prepare 失败不应用。不替代正式预览。R8-05 标高及纵断面在路径页，横断面、支撑、桥台、附属与材质在构件页。客户端窄窗、弹窗取消和双语手动未验。
+
+### F15 发布包与 F16 双语诊断（2026-12-28，91b5a2d1b 加工作树）
+
+[verifyPluginJar](../../build.gradle) 已接入 check。读取 remapJar 生成的正式包，检查桥梁、道路、建筑、图案、电力、土方六个入口、BridgeBuild 以及中英文资源，拒绝桥梁包中的 CutLifecycleFixture 和名称以 Test 结尾的测试类及其内部类。bridge-f15-package.log 通过。此项检查包内容，不能证明客户端交互正常。
+
+[BridgeRuntime.validationDiagnostic](../../src/main/java/com/plot/plugin/bridge/BridgeRuntime.java) 将已知字段错误映射到专用提示，几何与地形错误使用规划诊断，未知异常使用通用提示。主面板和横断面编辑器共用该入口。bridge-f16-diagnostics.log 验证两种语言各 591 个桥梁键集合相同且非空，检查全部 invalid_ 键及纵坡、路径、锁站、地形、未知异常分支。
+
+bridge-f15-16-full.log 本地用时 4 分 47 秒，8252 通过、2 跳过、0 失败、0 错误。按 com.plot.plugin 下对应包统计，桥梁 514、道路 4582、建筑 394、图案 113、电力 1537、土方 418 项通过，其余为其他包。GoldenBuildingSnapshotGeneratorTest 和 PowerLineGoldenMetricsSnapshotTest 各跳过 1 项。JaCoCo 行覆盖率为 core 36.34%（7327 行）、ui 18.42%（8171 行），两项门槛通过。构建、正式包检查、30 项 GameTest 和独立服务端启动通过。
+
+当前工作树尚未运行远程 CI 五项，M01–M15 未实测，F15/F16 保留待验。下一步从客户端 M01 启动和面板验收继续，保留 M06、M12、M13、M15 的安全门槛。生产挖方和道路接管仍冻结。
 
 ### F12 窄面板和 F14 预算边界（2026-12-28，d7f344850 加工作树）
 
@@ -724,8 +735,8 @@ BridgeRoadImport.checked 在等坡未匹配时为分离的单格升降生成成�
 | F12 UI | PENDING MANUAL | 四标签与双语资源、道路同步保护、窄面板布局计算和施工状态测试通过，M01、M10 待验 |
 | F13 预设 | PASS | [30 项矩阵](BRIDGE_PRESET_CATALOG.md) 与正式计划一致，8 组 30 种不同坐标集合，全部通过 ServerWorld 施工和回放。bridge-r8-preset-parity.log、bridge-r8-catalog-ticks.log |
 | F14 性能 | PARTIAL | BridgePerformanceTest 8190 格发布、越界零探测及预览清理通过，缺客户端帧、网络与连续峰值 |
-| F15 旧插件/服务端 | PENDING MANUAL | bridge-f12-14-full.log 本地 8251 通过、2 跳过，服务端冒烟和 GameTest 30 通过，当前 CI 和手动未验 |
-| F16 文档/诊断 | PARTIAL | 六份交付快照，最终版本与客户端证据待补 |
+| F15 旧插件/服务端 | PENDING MANUAL | bridge-f15-16-full.log 本地 8252 通过、2 跳过，服务端冒烟和 GameTest 30 通过，当前 CI 和手动未验 |
+| F16 文档/诊断 | PARTIAL | 六份交付快照、591 个双语键和编辑诊断回归，最终版本与客户端证据待补 |
 
 手工验收 M01–M15（主规范 §15.5）：目前均为 NOT RUN（此模板不代表后来测试结果）。为每项填写版本、fixture、截图/录屏或复现、预期/实际；无 GUI 不伪造。M06/M12 与挖方解冻相关；M13/M15 与道路接管相关。
 

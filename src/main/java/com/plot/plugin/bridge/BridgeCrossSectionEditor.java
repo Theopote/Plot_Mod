@@ -178,7 +178,7 @@ final class BridgeCrossSectionEditor {
                 }
             }
             if (left.get() || right.get()) ImGui.textWrapped(tr("cross_edge_hint"));
-            if (error != null) ImGui.textColored(PluginUiColors.ERROR, tr("invalid_" + error));
+            if (error != null) ImGui.textColored(PluginUiColors.ERROR, tr(error));
             if (ImGui.button(tr("apply"))) {
                 try {
                     value = new BridgeCrossSection(use, rows.stream().map(Row::band).toList(),
@@ -188,7 +188,7 @@ final class BridgeCrossSectionEditor {
                     ImGui.closeCurrentPopup();
                     return true;
                 } catch (IllegalArgumentException invalid) {
-                    error = invalid.getMessage();
+                    error = BridgeRuntime.validationDiagnostic(invalid);
                 }
             }
             ImGui.sameLine();

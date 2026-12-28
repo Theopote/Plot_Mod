@@ -565,6 +565,21 @@ final class BridgeRuntime {
         }
     }
 
+    static String validationDiagnostic(IllegalArgumentException failure) {
+        if (failure instanceof NumberFormatException) return "number_error";
+        // Field validation has its own messages. Geometry and terrain use the planner's diagnostics.
+        return switch (String.valueOf(failure.getMessage())) {
+            case "pier_size", "layout", "approach", "approach_length", "approach_width", "approach_target",
+                 "abutment_size", "abutment_type", "abutment", "structure", "spacing", "flange", "twin_height",
+                 "wall", "girder_height", "box_width", "material", "budget", "cross_passage", "approach_taper",
+                 "approach_overlap", "road_grade", "road_range", "road_source", "railing_edge", "arch_size",
+                 "frame_size", "truss_size", "stay_size", "suspension_size", "trestle_size", "cover_size",
+                 "alignment", "name", "width", "thickness", "elevation", "spans", "revision", "wing",
+                 "step", "light_spacing", "bounds" -> "invalid_" + failure.getMessage();
+            default -> diagnostic(failure);
+        };
+    }
+
     static String diagnostic(RuntimeException e) {
         return switch (String.valueOf(e.getMessage())) {
             case "track_path", "light_spacing", "cover_size", "trestle_size", "suspension_size", "stay_size", "stay_support", "truss_size", "truss_support", "frame_size", "arch_size", "arch_support", "arch_clearance", "member_alignment", "span_order", "span_zone", "span_main", "span_locked", "span_no_solution", "span_clearance",

@@ -5,7 +5,7 @@
 ## 审查范围
 
 - 开发基线 630b08ff0c71ec53e0b9b9b5d7818dafb8690e54。本轮曲坡复测基于 1eb4dc569 和工作树代码、测试及文档变更。没有最终发布 SHA。远程只看 HEAD 会漏掉后续改动。
-- 从开发基线到本轮工作树，限定桥梁生产、测试、GameTest 三个 Java 包的已跟踪 diff 为 93 个文件，14746 行新增，588 行删除。共用调度器、宿主接口、道路插件、语言文件及文档另计。其他开发者的并行提交不应归入桥梁变更。
+- 从开发基线到本轮工作树，限定桥梁生产、测试、GameTest 三个 Java 包的已跟踪 diff 为 93 个文件，14788 行新增，590 行删除。共用调度器、宿主接口、道路插件、语言文件及文档另计。其他开发者的并行提交不应归入桥梁变更。
 - 新增道路读取端 [RoadSectionView](../../src/main/java/com/plot/api/world/RoadSectionView.java) 和 [RoadSectionSnapshot](../../src/main/java/com/plot/plugin/road/RoadSectionSnapshot.java)。测试入口为 [BridgeRoadImportTest](../../src/test/java/com/plot/plugin/bridge/BridgeRoadImportTest.java)、[BridgePerformanceTest](../../src/test/java/com/plot/plugin/bridge/BridgePerformanceTest.java) 与 [BridgeUnderwaterGameTest](../../src/gametest/java/com/plot/plugin/bridge/BridgeUnderwaterGameTest.java)。
 
 ## 重点复核
@@ -55,6 +55,16 @@ RoadSectionView.Reader.surfaces 与 RoadSectionSnapshot.surfaces 提供只读坐
 ### bf204f39c 上的归属日志
 
 复核 BridgeOwnership 的作用域、半开区间冲突、同边不同版本、损坏文件、文件锁和提交前复查。BridgeOwnershipTest 在临时目录触发提交与故障。生产仅在比较时读取，界面状态为上次比较快照，不能用作提交凭证。未解决的问题包括既有项目文件与归属日志之间的并发窗口、旧版本重关联、丢失全部记录和宿主撤销重做。提交后尚无世界写入权限。
+
+### F15 发布包与 F16 双语诊断（2026-12-28，91b5a2d1b 加工作树）
+
+[verifyPluginJar](../../build.gradle) 已接入 check。读取 remapJar 生成的正式包，检查桥梁、道路、建筑、图案、电力、土方六个入口、BridgeBuild 以及中英文资源，拒绝桥梁包中的 CutLifecycleFixture 和名称以 Test 结尾的测试类及其内部类。bridge-f15-package.log 通过。此项检查包内容，不能证明客户端交互正常。
+
+[BridgeRuntime.validationDiagnostic](../../src/main/java/com/plot/plugin/bridge/BridgeRuntime.java) 将已知字段错误映射到专用提示，几何与地形错误使用规划诊断，未知异常使用通用提示。主面板和横断面编辑器共用该入口。bridge-f16-diagnostics.log 验证两种语言各 591 个桥梁键集合相同且非空，检查全部 invalid_ 键及纵坡、路径、锁站、地形、未知异常分支。
+
+bridge-f15-16-full.log 本地用时 4 分 47 秒，8252 通过、2 跳过、0 失败、0 错误。按 com.plot.plugin 下对应包统计，桥梁 514、道路 4582、建筑 394、图案 113、电力 1537、土方 418 项通过，其余为其他包。GoldenBuildingSnapshotGeneratorTest 和 PowerLineGoldenMetricsSnapshotTest 各跳过 1 项。JaCoCo 行覆盖率为 core 36.34%（7327 行）、ui 18.42%（8171 行），两项门槛通过。构建、正式包检查、30 项 GameTest 和独立服务端启动通过。
+
+当前工作树尚未运行远程 CI 五项，M01–M15 未实测，F15/F16 保留待验。下一步从客户端 M01 启动和面板验收继续，保留 M06、M12、M13、M15 的安全门槛。生产挖方和道路接管仍冻结。
 
 ### F12 窄面板和 F14 预算边界（2026-12-28，d7f344850 加工作树）
 

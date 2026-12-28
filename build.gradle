@@ -127,6 +127,29 @@ fabricApi {
 sourceSets.test.java.srcDir("src/bridgeTestSupport/java")
 sourceSets.gametest.java.srcDir("src/bridgeTestSupport/java")
 
+def releaseJar = tasks.named("remapJar").flatMap { it.archiveFile }
+tasks.register("verifyPluginJar") {
+	group = "verification"
+	description = "Check plugin entry points, language resources and bridge test isolation in the release jar"
+	inputs.file(releaseJar)
+	doLast {
+		new java.util.zip.ZipFile(releaseJar.get().asFile).withCloseable { jar ->
+			def required = ["BridgeDesigner", "Building", "Earthwork", "Pattern", "PowerLine", "RoadSystem"]
+				.collect { "com/plot/plugin/${it}Plugin.class".toString() }
+			required.addAll(["com/plot/plugin/bridge/BridgeBuild.class",
+				"assets/plot/lang/en_us.json", "assets/plot/lang/zh_cn.json"])
+			def missing = required.findAll { jar.getEntry(it) == null }
+			if (missing) throw new GradleException("Missing release entries: $missing")
+			jar.entries().each { entry ->
+				if (entry.name ==~ /com\/plot\/plugin\/bridge\/(CutLifecycleFixture|[^\/]*Test)(\$.*)?\.class/) {
+					throw new GradleException("Bridge test code in release jar: ${entry.name}")
+				}
+			}
+		}
+	}
+}
+tasks.named("check") { dependsOn("verifyPluginJar") }
+
 loom.runConfigs.named("gameTest") {
 	property("fabric-api.gametest.report-file", "reports/road-lamp-gametest.xml")
 }

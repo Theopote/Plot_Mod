@@ -1338,7 +1338,7 @@ public final class BridgePanel {
         if (view == null) {
             try { edited(); }
             catch (NumberFormatException invalid) { ImGui.textWrapped(tr("number_error")); }
-            catch (IllegalArgumentException invalid) { ImGui.textWrapped(tr("invalid_" + invalid.getMessage())); }
+            catch (IllegalArgumentException invalid) { ImGui.textWrapped(tr(BridgeRuntime.validationDiagnostic(invalid))); }
             catch (ArithmeticException invalid) { ImGui.textWrapped(tr("invalid_revision")); }
             return;
         }
@@ -2041,7 +2041,7 @@ public final class BridgePanel {
         } catch (NumberFormatException invalid) {
             error = "number_error";
         } catch (IllegalArgumentException invalid) {
-            error = "invalid_" + invalid.getMessage();
+            error = BridgeRuntime.validationDiagnostic(invalid);
         } catch (ArithmeticException overflow) {
             error = "invalid_revision";
         }

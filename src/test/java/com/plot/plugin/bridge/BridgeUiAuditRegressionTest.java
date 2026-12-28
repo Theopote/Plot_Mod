@@ -97,12 +97,37 @@ final class BridgeUiAuditRegressionTest {
     }
 
     @Test
+    void validationUsesFieldOrPlannerMessagesAndNeverDisplaysUnexpectedExceptionText() {
+        for (String code : List.of("profile_grade", "profile_station", "path_bend", "path_crossing",
+                "span_locked", "span_zone", "span_no_solution", "track_path", "no_ground", "terrain_budget")) {
+            assertEquals(code, BridgeRuntime.validationDiagnostic(new IllegalArgumentException(code)));
+        }
+        assertEquals("number_error", BridgeRuntime.validationDiagnostic(new NumberFormatException("abc")));
+        assertEquals("runtime_error", BridgeRuntime.validationDiagnostic(new IllegalArgumentException()));
+        assertEquals("runtime_error", BridgeRuntime.validationDiagnostic(new IllegalArgumentException("unexpected %s")));
+        assertEquals("budget", BridgeRuntime.diagnostic(new IllegalArgumentException("budget")));
+        assertEquals("invalid_budget", BridgeRuntime.validationDiagnostic(new IllegalArgumentException("budget")));
+    }
+
+    @Test
     void bridgeLangFilesContainAllAuditKeys() throws Exception {
         var root = Path.of("src/main/resources/assets/plot/lang");
         var en = JsonParser.parseString(Files.readString(root.resolve("en_us.json"))).getAsJsonObject();
         var zh = JsonParser.parseString(Files.readString(root.resolve("zh_cn.json"))).getAsJsonObject();
+        var english = en.keySet().stream().filter(k -> k.startsWith("plugin.bridge.")).sorted().toList();
+        assertEquals(english, zh.keySet().stream().filter(k -> k.startsWith("plugin.bridge.")).sorted().toList());
+        for (String key : english) {
+            assertFalse(en.get(key).getAsString().isBlank(), key);
+            assertFalse(zh.get(key).getAsString().isBlank(), key);
+            if (key.startsWith("plugin.bridge.invalid_")) {
+                String code = key.substring("plugin.bridge.invalid_".length());
+                assertEquals(key, "plugin.bridge." + BridgeRuntime.validationDiagnostic(new IllegalArgumentException(code)));
+            }
+        }
 
         List<String> required = List.of(
+            "profile_grade", "profile_station", "path_bend", "path_crossing", "span_locked", "span_zone",
+            "span_no_solution", "track_path", "no_ground", "terrain_budget", "runtime_error", "number_error",
             "invalid_wing", "invalid_step", "invalid_light_spacing", "invalid_bounds",
             "verdict_SAFE", "verdict_OVER_DEPTH", "verdict_UNSAFE", "verdict_STRUCTURE_CONFLICT",
             "stay_tower", "tower_H", "tower_A", "tower_SINGLE",

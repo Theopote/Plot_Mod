@@ -1,6 +1,6 @@
 # 桥梁设计器实现架构
 
-2026-12-27 工作树快照。生产挖方与道路接管均冻结。交付边界见 [验收矩阵](BRIDGE_FINAL_ACCEPTANCE.md)。
+2026-12-28 工作树快照。生产挖方与道路接管均冻结。交付边界见 [验收矩阵](BRIDGE_FINAL_ACCEPTANCE.md)。
 
 ## 数据与作用域
 
@@ -51,6 +51,10 @@ RoadSectionView.Accent 记录行车道点缀材质和比例，参与来源摘要
 ## 线程与限制
 
 面板、当前道路选择与活动世界读取使用宿主客户端上下文。不得把世界引用交给后台任务。服务端测试用独立结构场地与同步队列，不能代表远程客户端。8192 写入、4096 列、1024 行及探测上限保持不变。各族示例见 [预设目录](BRIDGE_PRESET_CATALOG.md)。
+
+## 诊断与构建检查
+
+BridgePanel 和 BridgeCrossSectionEditor 通过 BridgeRuntime.validationDiagnostic 选择字段提示或规划错误。未知异常不会直接拼成语言键。BridgeUiAuditRegressionTest 校验双语键和错误映射。Gradle check 依赖 verifyPluginJar，检查重映射后的正式包中六个插件入口及桥梁语言资源，同时排除桥梁测试类和 CutLifecycleFixture。测试专用源码仍只接入 test 和 gametest。
 
 ## 源码导航
 
