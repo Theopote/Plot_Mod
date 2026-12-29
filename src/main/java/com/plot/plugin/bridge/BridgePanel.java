@@ -543,7 +543,7 @@ public final class BridgePanel {
             }
             if (dirty) {
                 wrappedStatus(PluginUiColors.WARNING, tr("pending"));
-                if (ImGui.button(tr("apply"))) edit(this::edited);
+                if (primaryButton(tr("apply"), 0f)) edit(this::edited);
                 nextAction("discard");
                 if (ImGui.button(tr("discard"))) select(selected);
             }
@@ -1506,6 +1506,17 @@ public final class BridgePanel {
         wrappedStatus(PluginUiColors.HINT_GRAY, tr("materials_hint"));
     }
 
+    private static boolean primaryButton(String label, float width) {
+        ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, 0xFF2B6CB0);
+        ImGui.pushStyleColor(imgui.flag.ImGuiCol.ButtonHovered, 0xFF3182CE);
+        ImGui.pushStyleColor(imgui.flag.ImGuiCol.ButtonActive, 0xFF2C5282);
+        try {
+            return width > 0f ? ImGui.button(label, width, 0f) : ImGui.button(label);
+        } finally {
+            ImGui.popStyleColor(3);
+        }
+    }
+
     private void length() {
         Design view = draftView();
         if (view == null || view.alignment() == null) {
@@ -1516,15 +1527,15 @@ public final class BridgePanel {
         if (a.shape() != null) {
             try {
                 var path = BridgePath.construction(a, view.section().width());
-                ImGui.textUnformatted(String.format(Locale.ROOT, "%s %.2f", tr("length"), path.length()));
+                ImGui.textWrapped(String.format(Locale.ROOT, "%s %.2f", tr("length"), path.length()));
             } catch (IllegalArgumentException invalid) {
                 ImGui.textWrapped(tr(BridgeRuntime.diagnostic(invalid)));
             }
             return;
         }
-        ImGui.textUnformatted(String.format(Locale.ROOT, "%s %.2f   %.2f°", tr("length"), a.length(),
+        ImGui.textWrapped(String.format(Locale.ROOT, "%s %.2f   %.2f°", tr("length"), a.length(),
             Math.toDegrees(Math.atan2(a.z2() - a.z1(), a.x2() - a.x1()))));
-        ImGui.textUnformatted(String.format(Locale.ROOT, "(%.2f, %.2f) → (%.2f, %.2f)", a.x1(), a.z1(), a.x2(), a.z2()));
+        ImGui.textWrapped(String.format(Locale.ROOT, "(%.2f, %.2f) → (%.2f, %.2f)", a.x1(), a.z1(), a.x2(), a.z2()));
     }
 
     private void generate() {
@@ -1534,7 +1545,7 @@ public final class BridgePanel {
             PluginSectionCard.SectionTone.LEVEL_1, true, () -> {
                 wrappedStatus(0xffb9d594, tr(section.structure().name()));
                 length();
-                ImGui.textUnformatted(String.format(Locale.ROOT, "%s %.2f   %s %.2f   %s %.2f",
+                ImGui.textWrapped(String.format(Locale.ROOT, "%s %.2f   %s %.2f   %s %.2f",
                     tr("elevation"), selected.elevation(), tr("width"), section.width(), tr("thickness"), section.thickness()));
                 String readinessWarn = runtime.worldReadinessWarning();
                 if (readinessWarn != null && !readinessWarn.isBlank()) {
@@ -1575,15 +1586,13 @@ public final class BridgePanel {
                 }
             }
         }
-        String readinessWarn = runtime.worldReadinessWarning();
-        if (readinessWarn != null && !readinessWarn.isBlank()) {
-            wrappedStatus(PluginUiColors.WARNING, readinessWarn);
-        }
         if (dirty) {
             wrappedStatus(PluginUiColors.WARNING, tr("generate_dirty_hint"));
-            if (ImGui.button(tr("apply_and_continue"))) edit(this::edited);
-            nextAction("discard");
-            if (ImGui.button(tr("discard") + "##gen_discard")) select(selected);
+            if (primaryButton(tr("apply_and_preview"), ImGui.getContentRegionAvailX())) {
+                edit(this::edited);
+                if (!dirty && selected != null) runtime.refresh(selected);
+            }
+            if (ImGui.button(tr("discard") + "##gen_discard", ImGui.getContentRegionAvailX(), 0f)) select(selected);
             return;
         }
         if (section.support() == null && section.spanCount() != 1) {
@@ -1647,11 +1656,10 @@ public final class BridgePanel {
             runtime.setFreeBuild(freeBuildFlag.get());
         }
         if (ImGui.isItemHovered()) ImGui.setTooltip(tr("tip_free_build_mode"));
-        if (ImGui.button(tr("preview"))) runtime.refresh(selected);
+        if (primaryButton(tr("preview"), ImGui.getContentRegionAvailX())) runtime.refresh(selected);
         if (ImGui.isItemHovered()) ImGui.setTooltip(tr("tip_preview"));
         if (runtime.count() > 0) {
-            nextAction("clear");
-            if (ImGui.button(tr("clear"))) {
+            if (ImGui.button(tr("clear"), ImGui.getContentRegionAvailX(), 0f)) {
                 runtime.invalidate();
                 return;
             }
@@ -1680,79 +1688,96 @@ public final class BridgePanel {
         for (var warn : runtime.warnings()) {
             wrappedStatus(PluginUiColors.WARNING, tr(warn));
         }
-        ImGui.textUnformatted(tr("count") + " " + runtime.count());
-        if (ImGui.collapsingHeader(tr("plan_inspector"))) inspector.render(runtime.currentPlan());
         var terrain = runtime.terrain();
-        int rails = runtime.roleCount(Role.RAILING);
-        if (rails > 0) ImGui.textUnformatted(tr("RAILING") + " " + rails);
-        int lights = runtime.roleCount(Role.LIGHT);
-        if (lights > 0) ImGui.textUnformatted(tr("LIGHT") + " " + lights);
-        int tracks = runtime.roleCount(Role.TRACK);
-        if (tracks > 0) ImGui.textUnformatted(tr("TRACK") + " " + tracks);
-        int upper = runtime.count() - rails - lights - tracks;
-        int approachWrites = 0;
-        if (terrain != null) {
-            var abut = terrain.abutments();
-            int abutBlocks = abut == null || abut.isEmpty() ? 0 : abut.blocks();
-            var ap = terrain.approach();
-            if (ap != null && !ap.isEmpty())
-                approachWrites = ap.fillKeys().size() + ap.surfaceKeys().size() + ap.cutKeys().size();
-            boolean hasPiers = !terrain.layout().stations().isEmpty();
-            upper -= terrain.caps() + terrain.piers() + abutBlocks + approachWrites;
-            int clears = ap == null ? 0 : ap.cutBlocks();
-            ImGui.textWrapped(tr("plan_total") + " " + runtime.count()
-                + "   " + tr("solid_targets") + " " + (runtime.count() - clears));
-            if (hasPiers) {
-                ImGui.textWrapped(tr("sampled")+" "+terrain.ground().size()+"   "+tr("upper")+" "+upper);
-                ImGui.textWrapped(tr("PIER_CAP")+" "+terrain.caps()+"   "+tr("PIER")+" "+terrain.piers());
-                int dry = terrain.ground().size() - terrain.wetColumns();
-                ImGui.textWrapped(tr("dry_piers") + " " + Math.max(0, dry)
-                    + "   " + tr("wet_piers") + " " + terrain.wetColumns()
-                    + "   " + tr("water_blocks") + " " + terrain.waterBlocks());
-                for (int i = 0; i < terrain.layout().stations().size(); i++) {
-                    var station = terrain.layout().stations().get(i);
-                    int min = Integer.MAX_VALUE, max = 0;
-                    for (var foot : station.feet()) {
-                        var g = terrain.ground().get(foot);
-                        int h = terrain.layout().bottom(foot) - g.y() - 1;
-                        min = Math.min(min, h);
-                        max = Math.max(max, h);
-                    }
-                    ImGui.textUnformatted(String.format(Locale.ROOT, "P%d  %s %d–%d",
-                        i + 1, tr("pier_height"), min, max));
-                }
+        var apSummary = terrain == null ? null : terrain.approach();
+        int clearsSummary = apSummary == null ? 0 : apSummary.cutBlocks();
+        ImGui.textWrapped(tr("count") + " " + runtime.count()
+            + (clearsSummary > 0 ? "   (" + tr("solid_targets") + " " + (runtime.count() - clearsSummary) + ")" : ""));
+        if (selected.source() == null) {
+            if (!runtime.confirming()) {
+                if (primaryButton(tr("prepare"), ImGui.getContentRegionAvailX())) runtime.confirm(true);
+                if (ImGui.isItemHovered()) ImGui.setTooltip(tr("tip_prepare"));
             } else {
-                ImGui.textWrapped(tr("upper") + " " + upper);
-            }
-            if (abut != null && !abut.isEmpty()) {
-                ImGui.textWrapped(tr("ABUTMENT_BODY") + " " + abut.blocks()
-                    + "   " + tr("abutment_columns") + " " + abut.ground().size());
-                if (!abut.startCells().isEmpty())
-                    ImGui.textUnformatted(String.format(Locale.ROOT, "%s  %s %d–%d",
-                        tr("START"), tr("abutment_height"), abut.startMin(), abut.startMax()));
-                if (!abut.endCells().isEmpty())
-                    ImGui.textUnformatted(String.format(Locale.ROOT, "%s  %s %d–%d",
-                        tr("END"), tr("abutment_height"), abut.endMin(), abut.endMax()));
-            }
-            if (ap != null && !ap.isEmpty()) {
-                ImGui.textWrapped(tr("approach_plan_group"));
-                ImGui.textWrapped(tr("APPROACH_FILL") + " " + ap.fillBlocks()
-                    + "   " + tr("APPROACH_SURFACE") + " " + ap.surfaceKeys().size());
-                ImGui.textWrapped(tr("approach_pave_count") + " " + ap.paveBlocks()
-                    + "   " + tr("approach_reused") + " " + ap.reusedBlocks());
-                if (ap.cutBlocks() > 0) {
-                    ImGui.textWrapped(tr("APPROACH_CUT") + " " + ap.cutBlocks()
-                        + "   " + tr("approach_excav_formal_hint"));
-                    ImGui.textWrapped(tr("approach_excav_preview_only"));
-                } else {
-                    ImGui.textWrapped(tr("approach_no_cut"));
-                }
+                wrappedStatus(PluginUiColors.WARNING,
+                    String.format(Locale.ROOT, tr("build_confirm_summary"), runtime.count()));
+                ImGui.textWrapped(tr("warning"));
+                if (primaryButton(tr("construct") + "##confirm_construct", ImGui.getContentRegionAvailX()))
+                    runtime.build(selected);
+                if (ImGui.button(tr("cancel") + "##confirm_cancel", ImGui.getContentRegionAvailX(), 0f))
+                    runtime.confirm(false);
             }
         }
-        ImGui.textWrapped(tr("deck_group") + " " + (upper - runtime.girderCount())
-            + "   " + tr("MAIN_GIRDER") + " " + runtime.girderCount());
-        boolean cutFrozen = terrain != null && terrain.approach() != null
-            && !terrain.approach().isEmpty() && terrain.approach().cutBlocks() > 0;
+        if (ImGui.collapsingHeader(tr("build_stats_details"))) {
+            int rails = runtime.roleCount(Role.RAILING);
+            if (rails > 0) ImGui.textWrapped(tr("RAILING") + " " + rails);
+            int lights = runtime.roleCount(Role.LIGHT);
+            if (lights > 0) ImGui.textWrapped(tr("LIGHT") + " " + lights);
+            int tracks = runtime.roleCount(Role.TRACK);
+            if (tracks > 0) ImGui.textWrapped(tr("TRACK") + " " + tracks);
+            int upper = runtime.count() - rails - lights - tracks;
+            int approachWrites = 0;
+            if (terrain != null) {
+                var abut = terrain.abutments();
+                int abutBlocks = abut == null || abut.isEmpty() ? 0 : abut.blocks();
+                var ap = terrain.approach();
+                if (ap != null && !ap.isEmpty())
+                    approachWrites = ap.fillKeys().size() + ap.surfaceKeys().size() + ap.cutKeys().size();
+                boolean hasPiers = !terrain.layout().stations().isEmpty();
+                upper -= terrain.caps() + terrain.piers() + abutBlocks + approachWrites;
+                int clears = ap == null ? 0 : ap.cutBlocks();
+                ImGui.textWrapped(tr("plan_total") + " " + runtime.count()
+                    + "   " + tr("solid_targets") + " " + (runtime.count() - clears));
+                if (hasPiers) {
+                    ImGui.textWrapped(tr("sampled") + " " + terrain.ground().size() + "   " + tr("upper") + " " + upper);
+                    ImGui.textWrapped(tr("PIER_CAP") + " " + terrain.caps() + "   " + tr("PIER") + " " + terrain.piers());
+                    int dry = terrain.ground().size() - terrain.wetColumns();
+                    ImGui.textWrapped(tr("dry_piers") + " " + Math.max(0, dry)
+                        + "   " + tr("wet_piers") + " " + terrain.wetColumns()
+                        + "   " + tr("water_blocks") + " " + terrain.waterBlocks());
+                    for (int i = 0; i < terrain.layout().stations().size(); i++) {
+                        var station = terrain.layout().stations().get(i);
+                        int min = Integer.MAX_VALUE, max = 0;
+                        for (var foot : station.feet()) {
+                            var g = terrain.ground().get(foot);
+                            int h = terrain.layout().bottom(foot) - g.y() - 1;
+                            min = Math.min(min, h);
+                            max = Math.max(max, h);
+                        }
+                        ImGui.textWrapped(String.format(Locale.ROOT, "P%d  %s %d–%d",
+                            i + 1, tr("pier_height"), min, max));
+                    }
+                } else {
+                    ImGui.textWrapped(tr("upper") + " " + upper);
+                }
+                if (abut != null && !abut.isEmpty()) {
+                    ImGui.textWrapped(tr("ABUTMENT_BODY") + " " + abut.blocks()
+                        + "   " + tr("abutment_columns") + " " + abut.ground().size());
+                    if (!abut.startCells().isEmpty())
+                        ImGui.textWrapped(String.format(Locale.ROOT, "%s  %s %d–%d",
+                            tr("START"), tr("abutment_height"), abut.startMin(), abut.startMax()));
+                    if (!abut.endCells().isEmpty())
+                        ImGui.textWrapped(String.format(Locale.ROOT, "%s  %s %d–%d",
+                            tr("END"), tr("abutment_height"), abut.endMin(), abut.endMax()));
+                }
+                if (ap != null && !ap.isEmpty()) {
+                    ImGui.textWrapped(tr("approach_plan_group"));
+                    ImGui.textWrapped(tr("APPROACH_FILL") + " " + ap.fillBlocks()
+                        + "   " + tr("APPROACH_SURFACE") + " " + ap.surfaceKeys().size());
+                    ImGui.textWrapped(tr("approach_pave_count") + " " + ap.paveBlocks()
+                        + "   " + tr("approach_reused") + " " + ap.reusedBlocks());
+                    if (ap.cutBlocks() > 0) {
+                        ImGui.textWrapped(tr("APPROACH_CUT") + " " + ap.cutBlocks()
+                            + "   " + tr("approach_excav_formal_hint"));
+                        ImGui.textWrapped(tr("approach_excav_preview_only"));
+                    } else {
+                        ImGui.textWrapped(tr("approach_no_cut"));
+                    }
+                }
+            }
+            ImGui.textWrapped(tr("deck_group") + " " + (upper - runtime.girderCount())
+                + "   " + tr("MAIN_GIRDER") + " " + runtime.girderCount());
+        }
+        if (ImGui.collapsingHeader(tr("plan_inspector"))) inspector.render(runtime.currentPlan());
         if (selected.source() != null) {
             ImGui.textWrapped(tr("road_only"));
             if (ImGui.button(tr("road_detach_buildable") + "##road_detach_gen")) {
@@ -1878,20 +1903,10 @@ public final class BridgePanel {
                         .filter(token -> !token.isBlank())
                         .map(BridgePanel::trOrRaw)
                         .collect(java.util.stream.Collectors.joining(" / "));
-                    ImGui.textUnformatted(pos.x() + ", " + pos.y() + ", " + pos.z() + "  " + rolesLabel);
+                    ImGui.textWrapped(pos.x() + ", " + pos.y() + ", " + pos.z() + "  " + rolesLabel);
                 }
                 }
             }
-        } else if (!runtime.confirming()) {
-            if (ImGui.button(tr("prepare"))) runtime.confirm(true);
-            if (ImGui.isItemHovered()) ImGui.setTooltip(tr("tip_prepare"));
-        } else {
-            wrappedStatus(PluginUiColors.WARNING,
-                String.format(Locale.ROOT, tr("build_confirm_summary"), runtime.count()));
-            ImGui.textWrapped(tr("warning"));
-            if (ImGui.button(tr("construct") + "##confirm_construct")) runtime.build(selected);
-            nextAction("cancel");
-            if (ImGui.button(tr("cancel") + "##confirm_cancel")) runtime.confirm(false);
         }
     }
 
