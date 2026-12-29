@@ -688,8 +688,8 @@ final class BridgeSupports {
                     Sample s = site.probe(c, y);
                     if (s.kind() != Kind.AIR) {
                         if (s.kind() == Kind.WATER_SOURCE || s.kind() == Kind.FLOWING_WATER)
-                            throw new Problem("pier_water", c);
-                        throw new Problem("pier_blocked", c);
+                            throw new Problem("pier_water", c, y, s.state());
+                        throw new Problem("pier_blocked", c, y, s.state());
                     }
                     site.checkReachable(c.x, c.z, y);
                     writes.add(new Write(c.x,y,c.z,capMaterial));
@@ -707,7 +707,7 @@ final class BridgeSupports {
                     return switch (s.kind()) {
                         case AIR -> false;
                         case WATER_SOURCE, FLOWING_WATER -> {
-                            if (!allowWater) throw new Problem("pier_water", c);
+                            if (!allowWater) throw new Problem("pier_water", c, y, s.state());
                             water.put(c.x + "," + y + "," + c.z, s.state());
                             wetFlag[0] = 1;
                             yield false;
@@ -716,12 +716,12 @@ final class BridgeSupports {
                             ground.put(c, new Ground(y, s.state()));
                             yield true;
                         }
-                        case PROTECTED -> throw new Problem("pier_blocked", c);
-                        case UNAVAILABLE -> throw new Problem("chunk", c);
+                        case PROTECTED -> throw new Problem("pier_blocked", c, y, s.state());
+                        case UNAVAILABLE -> throw new Problem("chunk", c, y, s.state());
                     };
                 });
                 int start = found.orElseThrow(() -> new Problem("no_ground",c)) + 1;
-                if (start >= bottom) throw new Problem("pier_blocked",c);
+                if (start >= bottom) throw new Problem("pier_blocked", c, bottom - 1, "ground_at_pier_top");
                 int height = bottom-start;
                 if (writes.size()+height > MAX_WRITES) throw new Problem("budget",c);
                 for (int y = start; y < bottom; y++) {
@@ -730,11 +730,11 @@ final class BridgeSupports {
                     switch (s.kind()) {
                         case AIR -> { }
                         case WATER_SOURCE, FLOWING_WATER -> {
-                            if (!allowWater) throw new Problem("pier_water", c);
+                            if (!allowWater) throw new Problem("pier_water", c, y, s.state());
                             water.putIfAbsent(c.x + "," + y + "," + c.z, s.state());
                             wetFlag[0] = 1;
                         }
-                        default -> throw new Problem("pier_blocked", c);
+                        default -> throw new Problem("pier_blocked", c, y, s.state());
                     }
                     site.checkReachable(c.x, c.z, y);
                 }

@@ -195,7 +195,23 @@ final class BridgeSite implements BridgeSupports.Land {
             || block instanceof LeavesBlock
             || block instanceof PlantBlock
             || block instanceof VineBlock
+            || block instanceof SugarCaneBlock
+            || block instanceof BambooBlock
+            || block instanceof BambooShootBlock
+            || block instanceof CactusBlock
+            || block instanceof AbstractPlantPartBlock
+            || block instanceof MultifaceBlock
+            || block instanceof CarpetBlock
+            || block instanceof LilyPadBlock
             || block instanceof SnowBlock;
+    }
+
+    private static boolean aquaticPlant(BlockState state) {
+        Block block = state.getBlock();
+        return block instanceof SeagrassBlock
+            || block instanceof TallSeagrassBlock
+            || block instanceof KelpBlock
+            || block instanceof KelpPlantBlock;
     }
 
     /**
@@ -208,19 +224,22 @@ final class BridgeSite implements BridgeSupports.Land {
             return Sample.air();
         FluidState fluid = state.getFluidState();
         if (!fluid.isEmpty()) {
+            if (aquaticPlant(state)) return Sample.of(Kind.WATER_SOURCE, describe(state));
             if (!(state.getBlock() instanceof FluidBlock)
                     || fluid.getFluid() == net.minecraft.fluid.Fluids.LAVA
-                    || fluid.getFluid() == net.minecraft.fluid.Fluids.FLOWING_WATER && false
                     || fluid.getFluid() == net.minecraft.fluid.Fluids.FLOWING_LAVA)
                 return Sample.of(Kind.PROTECTED, describe(state));
             if (fluid.isStill() && fluid.getFluid() == net.minecraft.fluid.Fluids.WATER)
                 return Sample.of(Kind.WATER_SOURCE, describe(state));
             return Sample.of(Kind.FLOWING_WATER, describe(state));
         }
+        boolean naturalBed = state.isOf(Blocks.SAND) || state.isOf(Blocks.RED_SAND) || state.isOf(Blocks.GRAVEL);
         boolean validSupport = com.plot.core.terrain.EngineeringTerrainService.isEngineeringTerrain(state)
-            || stable(state, w, pos);
+            || stable(state, w, pos)
+            || naturalBed;
         if (!validSupport
-                || state.hasBlockEntity() || state.getBlock() instanceof FallingBlock
+                || state.hasBlockEntity()
+                || (!naturalBed && state.getBlock() instanceof FallingBlock)
                 || !state.isFullCube(w, pos) || !Block.isShapeFullCube(state.getCollisionShape(w, pos)))
             return Sample.of(Kind.PROTECTED, describe(state));
         return Sample.of(Kind.SUPPORT_GROUND, describe(state));
@@ -267,9 +286,10 @@ final class BridgeSite implements BridgeSupports.Land {
         if (state.hasBlockEntity() || state.getHardness(w, pos) < 0) return false;
         FluidState fluid = state.getFluidState();
         if (!fluid.isEmpty()) {
-            return state.getBlock() instanceof FluidBlock
-                && (fluid.getFluid() == net.minecraft.fluid.Fluids.WATER
-                    || fluid.getFluid() == net.minecraft.fluid.Fluids.FLOWING_WATER);
+            return aquaticPlant(state)
+                || (state.getBlock() instanceof FluidBlock
+                    && (fluid.getFluid() == net.minecraft.fluid.Fluids.WATER
+                        || fluid.getFluid() == net.minecraft.fluid.Fluids.FLOWING_WATER));
         }
         Block block = state.getBlock();
         return com.plot.core.terrain.EngineeringTerrainService.isEngineeringTerrain(state)

@@ -451,17 +451,17 @@ final class BridgeAbutments {
                 Sample s = site.probe(c, y);
                 return switch (s.kind()) {
                     case AIR -> false;
-                    case WATER_SOURCE, FLOWING_WATER -> throw new Problem("pier_water", c);
+                    case WATER_SOURCE, FLOWING_WATER -> throw new Problem("pier_water", c, y, s.state());
                     case SUPPORT_GROUND -> {
                         ground.put(c, new Ground(y, s.state()));
                         yield true;
                     }
-                    case PROTECTED -> throw new Problem("pier_blocked", c);
-                    case UNAVAILABLE -> throw new Problem("chunk", c);
+                    case PROTECTED -> throw new Problem("pier_blocked", c, y, s.state());
+                    case UNAVAILABLE -> throw new Problem("chunk", c, y, s.state());
                 };
             });
             int start = found.orElseThrow(() -> new Problem("no_ground", c)) + 1;
-            if (start >= top) throw new Problem("pier_blocked", c);
+            if (start >= top) throw new Problem("pier_blocked", c, top - 1, "ground_at_abutment_top");
             int height = top - start;
             heightRange[0] = Math.min(heightRange[0], height);
             heightRange[1] = Math.max(heightRange[1], height);
@@ -471,8 +471,8 @@ final class BridgeAbutments {
                 Sample s = site.probe(c, y);
                 if (s.kind() != Kind.AIR) {
                     if (s.kind() == Kind.WATER_SOURCE || s.kind() == Kind.FLOWING_WATER)
-                        throw new Problem("pier_water", c);
-                    throw new Problem("pier_blocked", c);
+                        throw new Problem("pier_water", c, y, s.state());
+                    throw new Problem("pier_blocked", c, y, s.state());
                 }
                 site.checkReachable(c.x(), c.z(), y);
                 site.checkColumn(c.x(), c.z(), y, y + 1);
