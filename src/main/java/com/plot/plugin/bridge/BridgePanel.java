@@ -587,7 +587,12 @@ public final class BridgePanel {
         }
         if (old != null) {
             ImGui.textWrapped(tr("road_only"));
-            ImGui.textUnformatted(old.edge() + "  " + old.from() + " – " + old.to());
+            ImGui.textUnformatted(old.edge() + "  " + fmt2(old.from()) + " – " + fmt2(old.to()));
+            if (ImGui.button(tr("road_detach_buildable") + "##road_detach_path")) {
+                detachRoadBridge();
+                return;
+            }
+            if (ImGui.isItemHovered()) ImGui.setTooltip(tr("tip_road_detach_buildable"));
             var status = BridgeRoadImport.syncStatus(old, source);
             if (status == BridgeRoadImport.SyncStatus.UNAVAILABLE) ImGui.textWrapped(tr("road_source"));
             else if (status == BridgeRoadImport.SyncStatus.OUT_OF_RANGE) ImGui.textWrapped(tr("invalid_road_range"));
@@ -1671,6 +1676,11 @@ public final class BridgePanel {
             && !terrain.approach().isEmpty() && terrain.approach().cutBlocks() > 0;
         if (selected.source() != null) {
             ImGui.textWrapped(tr("road_only"));
+            if (ImGui.button(tr("road_detach_buildable") + "##road_detach_gen")) {
+                detachRoadBridge();
+                return;
+            }
+            if (ImGui.isItemHovered()) ImGui.setTooltip(tr("tip_road_detach_buildable"));
             if (lastComparison != null) {
                 if (!runtime.current(lastComparison)) {
                     clearComparison();
@@ -1804,6 +1814,15 @@ public final class BridgePanel {
             nextAction("cancel");
             if (ImGui.button(tr("cancel") + "##confirm_cancel")) runtime.confirm(false);
         }
+    }
+
+    private void detachRoadBridge() {
+        if (selected == null || selected.source() == null) return;
+        String nextName = selected.name() + " (" + tr("road_detached_suffix") + ")";
+        if (nextName.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > BridgeProject.NAME_BYTES) {
+            nextName = tr("default_name") + " " + (session.project().bridges().size() + 1);
+        }
+        add(BridgeRoadImport.detachCopy(selected, nextName));
     }
 
     private Alignment draftAlignment() {

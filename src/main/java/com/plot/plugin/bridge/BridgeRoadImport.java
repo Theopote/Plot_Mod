@@ -53,6 +53,13 @@ final class BridgeRoadImport {
             path(range), walk(range), previous.section(), profile(range), previous.spans(), range));
     }
 
+    /** Creates an independent, constructible bridge copy detached from road ownership. */
+    static Design detachCopy(Design imported, String newName) {
+        if (imported == null) throw new IllegalArgumentException("road_source");
+        return new Design(UUID.randomUUID(), 1, newName, imported.alignment(), imported.elevation(),
+            imported.section(), imported.profile(), imported.spans(), null);
+    }
+
     record Comparison(int overlappingWrites, int differingTargets, int unmatchedSurfaces,
                       int differentSurfaceMaterials, int changedRoadTargets, int changedRoadLayers,
                       RoadSectionView.Position firstOverlap, String firstRoles, RoadSectionView.Position firstGap,

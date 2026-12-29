@@ -32,23 +32,27 @@ final class BridgePreview {
     void publish(BridgePlacementPlan candidate, BridgePlacementPlan.Key current) {
         if (token == null || !token.equals(ACTIVE.get(ghosts)) || !candidate.isUsableForPreview(current, token)) throw new IllegalArgumentException("expired");
         var ap = candidate.terrain() == null ? null : candidate.terrain().approach();
-        BridgeApproachPlanner.assertCutPlanConsistency(ap, candidate.writes());
+        BridgeApproachPlanner.assertCutPlanConsistency(ap, candidate.writes(), !candidate.roles().isEmpty());
         var map = new LinkedHashMap<BlockPos, String>();
         var cuts = new ArrayList<BlockPos>();
-        for (var write : BridgeBuild.writes(candidate)) {
-            BlockPos pos = write.pos();
-            boolean isCut = ap != null && !ap.isEmpty()
-                && ap.isCut(pos.getX(), pos.getY(), pos.getZ());
-            if (isCut) {
-                // Outlines come only from formal AIR cut writes — no cutKey compensation.
-                if (!isAirState(write.blockId()))
+        var planWrites = candidate.writes();
+        var roles = candidate.roles();
+        for (int i = 0; i < planWrites.size(); i++) {
+            var pw = planWrites.get(i);
+            BlockPos pos = new BlockPos(pw.x(), pw.y(), pw.z());
+            boolean isApproachCut = ap != null && !ap.isEmpty()
+                && ap.isCut(pw.x(), pw.y(), pw.z());
+            boolean isClearanceCut = roles.get(pw) == BridgeProject.Role.APPROACH_CUT;
+            if (isApproachCut || isClearanceCut) {
+                // Outlines come only from formal AIR cut/clearance writes — no cutKey compensation.
+                if (!isAirState(pw.state()))
                     throw new IllegalArgumentException("cut_plan_inconsistent");
                 cuts.add(pos.toImmutable());
                 continue;
             }
-            if (isAirState(write.blockId()))
+            if (isAirState(pw.state()))
                 throw new IllegalArgumentException("cut_plan_inconsistent");
-            map.put(pos, write.blockId());
+            map.put(pos, pw.state());
         }
         ghosts.replaceGhostBlocks(GhostBlockOwners.BRIDGE, map);
         BridgeCutOutlineStore.publish(current, token, cuts);

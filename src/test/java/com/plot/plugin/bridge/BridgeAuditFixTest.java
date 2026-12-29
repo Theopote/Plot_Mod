@@ -182,4 +182,37 @@ final class BridgeAuditFixTest {
         var p = BridgePlanner.plan(d, SlabChecks.key(d), SlabChecks.JOB, site);
         assertTrue(p.count(Role.PIER_CAP) > 0);
     }
+
+    @Test void detachCopyCreatesIndependentConstructibleBridgeWithoutMutatingRoadImport() {
+        var road = new RoadSectionView("p", "a.plot", "server", "overworld", "projection",
+            "road", "edge", 1, -20, 0, 20, 0, 64, 7, 0, 40,
+            new RoadSectionView.Bands(1, 1, 2, 3, 1, "road"), List.of());
+        var imported = BridgeRoadImport.create("road-bridge", road.slice(4, 36));
+        var importedPlan = plan(imported);
+        assertFalse(importedPlan.isEligibleForConstruction(importedPlan.key(), importedPlan.job()));
+
+        var independent = BridgeRoadImport.detachCopy(imported, "road-bridge (independent)");
+        assertNull(independent.source());
+        assertEquals(imported.alignment(), independent.alignment());
+        assertEquals(imported.elevation(), independent.elevation());
+        assertEquals(imported.section(), independent.section());
+        var independentPlan = plan(independent);
+        assertTrue(independentPlan.isEligibleForConstruction(independentPlan.key(), independentPlan.job()));
+    }
+
+    @Test void previewPublishesClearanceCutOutlinesForNaturalDeckObstacles() {
+        var foot = PRESETS.get(FOOT);
+        var d = design(foot, -16, 0, 16, 0);
+        var site = new ApproachChecks.LandSite();
+        site.overlay = (c, y) -> c.x() == 0 && c.z() == 0 && y == 65
+            ? BridgeSupports.Sample.of(BridgeSupports.Kind.SUPPORT_GROUND, "minecraft:dirt") : null;
+        var ghosts = com.plot.infrastructure.event.block.GhostBlockManager.createIsolatedForTest();
+        var preview = new BridgePreview(ghosts);
+        var token = preview.begin();
+        var plan = BridgePlanner.plan(d, SlabChecks.key(d), token, site);
+        preview.publish(plan, plan.key());
+        assertTrue(preview.cutOutlines().contains(new net.minecraft.util.math.BlockPos(0, 65, 0)),
+            "expected clearance cut cell to appear in red cut outlines");
+        preview.clear();
+    }
 }
