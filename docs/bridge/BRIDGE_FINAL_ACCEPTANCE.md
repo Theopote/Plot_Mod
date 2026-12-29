@@ -18,11 +18,11 @@
 | F08 挖方 | BLOCKED | E05/E06 迟到回调和混合施工、E07/E08 服务端、E09 部分恢复、E10 身份和 E11 预约专项通过。M06/M12 及发布批准待验，生产冻结 |
 | F09 Ghost | PARTIAL | bridge-f09-exact.log 逐格核对实体、AIR 轮廓和其他 owner，实际渲染待验 |
 | F10 施工/History | PARTIAL | HistoryIntegrationTest 新增撤销冲突恢复和重做切换项目日志验证，X808、BridgeRecovery、BridgeDesignHistoryTest 回归通过，M11–M12 待验 |
-| F11 道路协作 | BLOCKED | 只读导入和坐标预检，接管事务与 D905–D910 未通过 |
+| F11 道路协作 | BLOCKED | 只读导入、坐标预检、隔离联合调度及回执异常测试通过，生产双侧事务和客户端验证待完成，D905–D910 未闭环 |
 | F12 UI | PENDING MANUAL | 四标签与双语资源、道路同步保护、窄面板、正式计划三维筛选和旋转按钮无窗口测试通过，M01、M10 待验 |
 | F13 预设 | PASS | [30 项矩阵](BRIDGE_PRESET_CATALOG.md) 与正式计划一致，8 组 30 种不同坐标集合，全部通过 ServerWorld 施工和回放。bridge-r8-preset-parity.log、bridge-r8-catalog-ticks.log |
 | F14 性能 | PARTIAL | BridgePerformanceTest 8190 格发布、越界零探测及预览清理通过，缺客户端帧、网络与连续峰值 |
-| F15 旧插件/服务端 | PENDING MANUAL | bridge-plan-full.log 本地 8254 通过、2 跳过，服务端冒烟和 GameTest 30 通过，当前 CI 和手动未验 |
+| F15 旧插件/服务端 | PENDING MANUAL | bridge-wrap-full.log 本地 8254 通过、2 跳过，服务端冒烟和 GameTest 30 通过，当前 CI 和手动未验 |
 | F16 文档/诊断 | PARTIAL | 六份交付快照、595 个双语键和编辑诊断回归，最终版本与客户端证据待补 |
 
 ## 阶段对应

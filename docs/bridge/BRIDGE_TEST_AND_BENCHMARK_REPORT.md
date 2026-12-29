@@ -2,6 +2,12 @@
 
 2026-12-29 工作树。以本机 Gradle 输出与 XML 为准。当前工作树无 CI 运行链接。旧基线 [CI 49964436997](https://github.com/Theopote/Plot_Mod/actions/runs/49964436997) 不能代替本轮验证。其他阶段命令、失败和复测见 [开发记录](BRIDGE_DEVELOPMENT_STATUS.md)。
 
+## R9-02 联合施工回执与末批净空（2026-12-29，a77a497f4 加工作树）
+
+[BridgeRoadBatch](../../src/main/java/com/plot/plugin/bridge/BridgeRoadBatch.java) 在批次入口复核阶段边界。写入撤销账本前核对基线读取次数、未变更数、失败数、成功与待确认索引及对应原方块。异常回执保留 PENDING 日志，禁止沿用该批次重试。末批读回后复查接缝净空，冲突时保留已确认记录并记为中断。撤销或重做即使剩余写入为零，也要等净空恢复才能推进历史指针。
+
+[BridgeRoadBatchChecks](../../src/test/java/com/plot/plugin/bridge/BridgeRoadBatchChecks.java) 在双向坡段验证成功和待确认重叠、负数、越界、重复、漏报、伪造全未变更、跨阶段及末批占用。bridge-wrap-target.log 通过。bridge-wrap-full.log 用时 7 分 55 秒，8254 通过、2 跳过、0 失败、0 错误。构建、插件包检查、30 项 GameTest 和独立服务端冒烟通过。仍使用隔离写入器，未开放生产接管和挖方。
+
 ## R8-05 正式计划三维查看及旋转按钮修复（2026-12-29，874c39af7 加工作树）
 
 [BridgePlanInspector](../../src/main/java/com/plot/plugin/bridge/BridgePlanInspector.java) 直接筛选已发布计划的实体操作，按角色统计，仅缓存当前计划和当前筛选模型。在整数坐标中先减参考点再转为浮点显示，避免远离原点时相邻方块重合。切换计划重置视角。挖方仍由正式世界轮廓表示。CutEvidenceTest 复核筛选后的坐标、状态和计划哈希。

@@ -35,16 +35,48 @@ final class BridgeRoadBatchChecks {
             if (writes.size() < 41) writes.add(new BlockWrite(pos(p), w.state()));
         });
         assertEquals(41, writes.size());
+        for (var pending : List.of(List.of(0), List.of(2), List.of(-1), List.of(1, 1), List.<Integer>of())) {
+            var invalid = new BridgeRoadBatch(plan, full, split, pair, clear, valid::get, p -> Occupancy.AIR);
+            var sample = writes.subList(0, 2);
+            var attempt = invalid.begin(BUILD, sample, guard);
+            assertTrue(attempt.beforeBatch(sample));
+            var bases = sample.stream().map(attempt::baseline).toList();
+            world.put(sample.getFirst().pos(), sample.getFirst().blockId());
+            assertTrue(attempt.observed(sample.getFirst()));
+            assertThrows(IllegalArgumentException.class, () -> attempt.settle(
+                new ExecutionResult(1, 0, 2, true, List.of(0), bases, 0, pending)));
+            assertTrue(invalid.receipt().uncertain());
+            assertTrue(invalid.receipt().originals().isEmpty());
+            assertTrue(invalid.receipt().applied().isEmpty());
+            assertThrows(IllegalStateException.class, () -> invalid.begin(BUILD, sample, guard));
+            world.clear();
+        }
         var protectedPos = pos(clear.omittedClears().iterator().next());
         var host = com.plot.core.context.ApplicationContext.getInstance().getCommandService();
         host.clear();
         try {
+            var forged = new BridgeRoadBatch(plan, full, split, pair, clear, valid::get, p -> Occupancy.AIR);
+            var journalPath = directory.resolve("forged");
+            var fakeHistory = forged.new History(claim, new BridgeRecovery(journalPath), (attempt, done) -> {
+                int count = attempt.writes().size();
+                assertFalse(attempt.beforeBatch(attempt.writes()));
+                done.accept(new ExecutionResult(0, 0, count, false, List.of(),
+                    Collections.nCopies(count, ""), count, List.of()));
+            }, mode -> guard);
+            assertThrows(IllegalArgumentException.class, () -> fakeHistory.start(host, forged.completePlan()));
+            assertTrue(forged.receipt().uncertain());
+            assertTrue(host.editsAllowed());
+            assertEquals(0, host.size());
+            assertThrows(IllegalStateException.class, () ->
+                new BridgeRecovery(journalPath).check(plan.key(), forged.completePlan()));
             var joint = new BridgeRoadBatch(plan, full, split, pair, clear, valid::get,
                 p -> world.containsKey(pos(p)) ? Occupancy.OCCUPIED : Occupancy.AIR);
             var reject = new java.util.concurrent.atomic.AtomicBoolean(true);
+            var obstructAtCompletion = new java.util.concurrent.atomic.AtomicBoolean();
             var history = joint.new History(claim, recovery, (attempt, done) -> {
                 if (reject.getAndSet(false)) throw new IllegalStateException("busy");
                 queue.enqueueChecked(attempt.writes(), attempt, result -> {
+                    if (obstructAtCompletion.getAndSet(false)) world.put(protectedPos, "minecraft:gold_block");
                     done.accept(result);
                     done.accept(result);
                 });
@@ -107,8 +139,16 @@ final class BridgeRoadBatchChecks {
             assertTrue(host.recoveryRequired());
             assertEquals(0, host.getCurrentIndex());
             assertEquals(actual.size() - 40, joint.remaining(true).size());
+            obstructAtCompletion.set(true);
             assertTrue(host.retryRecovery());
             drain(queue);
+            assertTrue(host.recoveryRequired());
+            assertTrue(joint.remaining(true).isEmpty());
+            assertEquals(0, host.getCurrentIndex());
+            host.retryRecovery();
+            assertTrue(host.recoveryRequired());
+            assertEquals("minecraft:gold_block", world.remove(protectedPos));
+            assertTrue(host.retryRecovery());
             assertEquals(-1, host.getCurrentIndex());
             assertFalse(host.recoveryRequired());
             assertEquals(actual, joint.remaining(false));

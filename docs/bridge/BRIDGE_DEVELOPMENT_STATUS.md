@@ -276,6 +276,7 @@
 | 2026-12-28 | d7f344850 + F12/F14 | test build runServerSmoke runGameTest --continue | 0 | 8251/0/2 | bridge-f12-14-full.log | PASS，30 GameTest 和冒烟通过 |
 | 2026-12-28 | 91b5a2d1b + F15/F16 | test jacocoTestReport jacocoCoreUiCoverageReport jacocoCoreCoverageVerification jacocoUiCoverageVerification build runServerSmoke runGameTest --continue | 0 | 8252/0/2 | bridge-f15-16-full.log | PASS，覆盖率、正式包、30 GameTest 和冒烟通过 |
 | 2026-12-29 | 874c39af7 + R8-05 | test build runServerSmoke runGameTest --continue | 0 | 8254/0/2 | bridge-plan-full.log | PASS，正式包、30 GameTest 和冒烟通过 |
+| 2026-12-29 | a77a497f4 + R9-02 | test build runServerSmoke runGameTest --continue | 0 | 8254/0/2 | bridge-wrap-full.log | PASS，联合回执与末批净空，正式包、30 GameTest 和冒烟通过 |
 | 2026-12-27 | 76dc3780a + 归属锁 | 全仓首次 | 1 | 8190/1/2 | bridge-r10-claim-full.log | 路灯语言键和场地越界，已修复 |
 | 2026-12-27 | 76dc3780a + 归属锁与路灯修复 | test build runServerSmoke runGameTest --continue | 0 | 8191/0/2 | bridge-r10-claim-final.log | PASS，25 GameTest 和冒烟通过 |
 | 2026-12-27 | 9109f9df3 | test build runServerSmoke runGameTest --continue | 0 | 8177/0/2 | bridge-r10-world-full.log | PASS，25 GameTest 和冒烟通过 |
@@ -386,6 +387,12 @@ BridgeStay 由已验证的支撑布局确定塔站，H/A 双侧使用边带，�
 
 - X808 独立 bridge_yard 中实测平板、箱梁、双梁、拱、刚构、桁架、斜拉、悬索、栈桥、廊桥及轨道带灯共 11 种配置。以正式 plan.key() 进入 BridgeBuild，使用同步 ServerWorld 写入与正常更新，逐格比对施工、撤销、重做、再次撤销。此项不覆盖客户端异步延迟或外部编辑竞态。
 - R8-04 设计面板按族筛选和真实投影卡片；适配按钮对适用结构计算拱高、面板数、塔索/吊杆、柱距、变截面过渡或等跨数，保留路径、断面、纵断面、材质与锁定点，prepare 失败不应用。不替代正式预览。R8-05 标高及纵断面在路径页，横断面、支撑、桥台、附属与材质在构件页。客户端窄窗、弹窗取消和双语手动未验。
+
+### R9-02 联合施工回执与末批净空（2026-12-29，a77a497f4 加工作树）
+
+[BridgeRoadBatch](../../src/main/java/com/plot/plugin/bridge/BridgeRoadBatch.java) 在批次入口复核阶段边界。写入撤销账本前核对基线读取次数、未变更数、失败数、成功与待确认索引及对应原方块。异常回执保留 PENDING 日志，禁止沿用该批次重试。末批读回后复查接缝净空，冲突时保留已确认记录并记为中断。撤销或重做即使剩余写入为零，也要等净空恢复才能推进历史指针。
+
+[BridgeRoadBatchChecks](../../src/test/java/com/plot/plugin/bridge/BridgeRoadBatchChecks.java) 在双向坡段验证成功和待确认重叠、负数、越界、重复、漏报、伪造全未变更、跨阶段及末批占用。bridge-wrap-target.log 通过。bridge-wrap-full.log 用时 7 分 55 秒，8254 通过、2 跳过、0 失败、0 错误。构建、插件包检查、30 项 GameTest 和独立服务端冒烟通过。仍使用隔离写入器，未开放生产接管和挖方。
 
 ### R8-05 正式计划三维查看及旋转按钮修复（2026-12-29，874c39af7 加工作树）
 
@@ -740,11 +747,11 @@ BridgeRoadImport.checked 在等坡未匹配时为分离的单格升降生成成�
 | F08 挖方 | BLOCKED | E05/E06 迟到回调和混合施工、E07/E08 服务端、E09 部分恢复、E10 身份和 E11 预约专项通过。M06/M12 及发布批准待验，生产冻结 |
 | F09 Ghost | PARTIAL | bridge-f09-exact.log 逐格核对实体、AIR 轮廓和其他 owner，实际渲染待验 |
 | F10 施工/History | PARTIAL | HistoryIntegrationTest 新增撤销冲突恢复和重做切换项目日志验证，X808、BridgeRecovery、BridgeDesignHistoryTest 回归通过，M11–M12 待验 |
-| F11 道路协作 | BLOCKED | 只读导入和坐标预检，接管事务与 D905–D910 未通过 |
+| F11 道路协作 | BLOCKED | 只读导入、坐标预检、隔离联合调度及回执异常测试通过，生产双侧事务和客户端验证待完成，D905–D910 未闭环 |
 | F12 UI | PENDING MANUAL | 四标签与双语资源、道路同步保护、窄面板、正式计划三维筛选和旋转按钮无窗口测试通过，M01、M10 待验 |
 | F13 预设 | PASS | [30 项矩阵](BRIDGE_PRESET_CATALOG.md) 与正式计划一致，8 组 30 种不同坐标集合，全部通过 ServerWorld 施工和回放。bridge-r8-preset-parity.log、bridge-r8-catalog-ticks.log |
 | F14 性能 | PARTIAL | BridgePerformanceTest 8190 格发布、越界零探测及预览清理通过，缺客户端帧、网络与连续峰值 |
-| F15 旧插件/服务端 | PENDING MANUAL | bridge-plan-full.log 本地 8254 通过、2 跳过，服务端冒烟和 GameTest 30 通过，当前 CI 和手动未验 |
+| F15 旧插件/服务端 | PENDING MANUAL | bridge-wrap-full.log 本地 8254 通过、2 跳过，服务端冒烟和 GameTest 30 通过，当前 CI 和手动未验 |
 | F16 文档/诊断 | PARTIAL | 六份交付快照、595 个双语键和编辑诊断回归，最终版本与客户端证据待补 |
 
 手工验收 M01–M15（主规范 §15.5）：目前均为 NOT RUN（此模板不代表后来测试结果）。为每项填写版本、fixture、截图/录屏或复现、预期/实际；无 GUI 不伪造。M06/M12 与挖方解冻相关；M13/M15 与道路接管相关。

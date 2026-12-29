@@ -126,6 +126,11 @@ final class BridgeRoadBatch {
         return !detached;
     }
 
+    private boolean clearanceIntact() {
+        for (var p : protectedAir) if (inspect.apply(p) != Occupancy.AIR) return false;
+        return true;
+    }
+
     /** One history entry for both sides. The caller supplies a checked, authorized transport. */
     final class History implements com.plot.core.command.CommandService.AsyncReplay {
         private final BiConsumer<Attempt, Consumer<ExecutionResult>> launch;
@@ -207,16 +212,21 @@ final class BridgeRoadBatch {
                     boolean ok = false;
                     try {
                         attempt.settle(result);
-                        boolean expired = !live();
                         try {
+                            // No next batch will recheck omitted clears after the final readback.
+                            if (result.isFullSuccess() && live() && !clearanceIntact())
+                                result = new ExecutionResult(result.success(), result.failed(), result.total(), true,
+                                    result.successfulWriteIndices(), result.capturedBaselinesAtWriteTime(),
+                                    result.unchanged(), result.unconfirmedIndices());
+                            boolean expired = !live();
                             recovery.save(key, planHash, "joint_" + mode.name(), attempt.writes, result, expired);
                             recovery.release(pending);
+                            ok = !uncertain && !expired && result.isFullSuccess();
                         } catch (java.io.IOException | RuntimeException failure) {
                             uncertain = true;
                             System.getLogger(BridgeRoadBatch.class.getName()).log(System.Logger.Level.ERROR,
                                 "Joint recovery journal failed for " + job, failure);
                         }
-                        ok = !uncertain && !expired && result.isFullSuccess();
                     } finally {
                         done.accept(ok);
                     }
@@ -242,7 +252,7 @@ final class BridgeRoadBatch {
             if (owner == null || owner.pendingCommand() != this) throw new IllegalStateException("expired");
             var writes = remaining(undo);
             if (writes.isEmpty()) {
-                settled.accept(true);
+                settled.accept(clearanceIntact() && live());
                 return;
             }
             submit(undo ? Mode.UNDO : Mode.REDO, writes, ok ->
@@ -285,7 +295,7 @@ final class BridgeRoadBatch {
         private final WriteGuard delegate;
         private final Set<BlockWrite> confirmed = new HashSet<>();
         private final Map<Integer, String> sent = new HashMap<>();
-        private int next, end;
+        private int next, end, baselineCalls;
         private boolean stopped;
 
         List<BlockWrite> writes() { return writes; }
@@ -316,15 +326,13 @@ final class BridgeRoadBatch {
             return limit;
         }
 
-        private boolean clearanceIntact() {
-            for (var p : protectedAir) if (inspect.apply(p) != Occupancy.AIR) return false;
-            return true;
-        }
-
         public boolean beforeBatch(List<BlockWrite> upcoming) {
             if (confirmed.size() != sent.size()) return false;
             if (cancelled() || next != end || upcoming.isEmpty() || upcoming.size() > writes.size() - next
                     || !writes.subList(next, next + upcoming.size()).equals(upcoming)) return false;
+            var stage = stages.get(at(upcoming.getFirst()));
+            for (var write : upcoming)
+                if (!Objects.equals(stage, stages.get(at(write)))) return false;
             if (!clearanceIntact() || !delegate.beforeBatch(upcoming) || cancelled()) return false;
             if (!clearanceIntact() || active != this || !live()) return false;
             end += upcoming.size();
@@ -332,6 +340,7 @@ final class BridgeRoadBatch {
         }
 
         public String baseline(BlockWrite write) {
+            baselineCalls++;
             if (!cancelled() && next < end && writes.get(next).equals(write)) {
                 String value = delegate.baseline(write);
                 var p = at(write);
@@ -360,8 +369,15 @@ final class BridgeRoadBatch {
             active = null;
             uncertain = true;
             var indices = new TreeSet<>(result.successfulWriteIndices());
+            var pending = new HashSet<>(result.unconfirmedIndices());
             if (result.total() != writes.size() || indices.size() != result.success()
                     || indices.size() != result.successfulWriteIndices().size()
+                    || pending.size() != result.unconfirmedIndices().size()
+                    || !Collections.disjoint(indices, pending)
+                    || result.unchanged() != next - sent.size()
+                    || baselineCalls > end || result.failed() < 0
+                    || result.failed() != baselineCalls - result.unchanged() - indices.size() - pending.size()
+                    || (!result.cancelled() && baselineCalls != writes.size())
                     || confirmed.size() != indices.size()
                     || result.capturedBaselinesAtWriteTime().size() != writes.size())
                 throw new IllegalArgumentException("road_source");
@@ -369,13 +385,18 @@ final class BridgeRoadBatch {
                 if (!sent.containsKey(i) || !confirmed.contains(writes.get(i))
                         || !sent.get(i).equals(result.capturedBaselinesAtWriteTime().get(i)))
                     throw new IllegalArgumentException("road_source");
+            // Validate the entire receipt before changing either side of the undo ledger.
+            for (int i : pending)
+                if (!sent.containsKey(i) || !sent.get(i).equals(result.capturedBaselinesAtWriteTime().get(i)))
+                    throw new IllegalArgumentException("road_source");
+            var outstanding = result.unconfirmedIndices().stream().map(writes::get).toList();
             for (int i : indices) {
                 var p = at(writes.get(i));
                 if (mode == Mode.BUILD) originals.put(p, sent.get(i));
                 if (mode == Mode.UNDO) applied.remove(p);
                 else applied.add(p);
             }
-            unresolved = result.unconfirmedIndices().stream().map(writes::get).toList();
+            unresolved = outstanding;
             uncertain = !unresolved.isEmpty();
         }
     }
