@@ -1,6 +1,6 @@
 # 桥梁设计器最终验收记录（未通过）
 
-2026-12-28 工作树。**不可发布**。生产挖方与道路接管继续冻结。R1、R9 和跨插件回归为高风险未闭环项。此文件记录当前证据，不能作为解锁授权。
+2026-12-29 工作树。**不可发布**。生产挖方与道路接管继续冻结。R1、R9 和跨插件回归为高风险未闭环项。此文件记录当前证据，不能作为解锁授权。
 
 [测试报告](BRIDGE_TEST_AND_BENCHMARK_REPORT.md) · [逐阶段证据](BRIDGE_DEVELOPMENT_STATUS.md) · [代码交接](BRIDGE_FINAL_REVIEW_HANDOFF.md)
 
@@ -19,11 +19,11 @@
 | F09 Ghost | PARTIAL | bridge-f09-exact.log 逐格核对实体、AIR 轮廓和其他 owner，实际渲染待验 |
 | F10 施工/History | PARTIAL | HistoryIntegrationTest 新增撤销冲突恢复和重做切换项目日志验证，X808、BridgeRecovery、BridgeDesignHistoryTest 回归通过，M11–M12 待验 |
 | F11 道路协作 | BLOCKED | 只读导入和坐标预检，接管事务与 D905–D910 未通过 |
-| F12 UI | PENDING MANUAL | 四标签与双语资源、道路同步保护、窄面板布局计算和施工状态测试通过，M01、M10 待验 |
+| F12 UI | PENDING MANUAL | 四标签与双语资源、道路同步保护、窄面板、正式计划三维筛选和旋转按钮无窗口测试通过，M01、M10 待验 |
 | F13 预设 | PASS | [30 项矩阵](BRIDGE_PRESET_CATALOG.md) 与正式计划一致，8 组 30 种不同坐标集合，全部通过 ServerWorld 施工和回放。bridge-r8-preset-parity.log、bridge-r8-catalog-ticks.log |
 | F14 性能 | PARTIAL | BridgePerformanceTest 8190 格发布、越界零探测及预览清理通过，缺客户端帧、网络与连续峰值 |
-| F15 旧插件/服务端 | PENDING MANUAL | bridge-f15-16-full.log 本地 8252 通过、2 跳过，服务端冒烟和 GameTest 30 通过，当前 CI 和手动未验 |
-| F16 文档/诊断 | PARTIAL | 六份交付快照、591 个双语键和编辑诊断回归，最终版本与客户端证据待补 |
+| F15 旧插件/服务端 | PENDING MANUAL | bridge-plan-full.log 本地 8254 通过、2 跳过，服务端冒烟和 GameTest 30 通过，当前 CI 和手动未验 |
+| F16 文档/诊断 | PARTIAL | 六份交付快照、595 个双语键和编辑诊断回归，最终版本与客户端证据待补 |
 
 ## 阶段对应
 

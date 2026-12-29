@@ -750,5 +750,6 @@ final class BridgeRuntime {
     String issue() { return issue; }
     boolean confirming() { return confirming; }
     void confirm(boolean value) { confirming = value; }
-    int count() { return preview == null || preview.current() == null ? 0 : preview.current().writes().size(); }
+    BridgePlacementPlan currentPlan() { return preview == null ? null : preview.current(); }
+    int count() { return currentPlan() == null ? 0 : currentPlan().writes().size(); }
 }

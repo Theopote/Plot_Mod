@@ -37,6 +37,7 @@ public final class BridgePanel {
     private final BridgeCrossSectionEditor cross = new BridgeCrossSectionEditor();
     private final BridgeSchematicRenderer schematic = new BridgeSchematicRenderer();
     private final BridgeOrbitPreviewRenderer orbitPreview = new BridgeOrbitPreviewRenderer();
+    private final BridgePlanInspector inspector = new BridgePlanInspector();
     private final BridgePresetBrowserPanel presetBrowser = new BridgePresetBrowserPanel();
     private Design selected;
     private final BridgeRuntime runtime;
@@ -188,6 +189,7 @@ public final class BridgePanel {
     public void overlay(imgui.ImDrawList draw, com.plot.ui.canvas.CanvasCamera camera) {
         frameDraftComputed = false;
         runtime.tick(selected);
+        inspector.expireUnless(runtime.currentPlan());
         runtime.overlay(draftView(), draw, camera);
     }
 
@@ -1756,6 +1758,7 @@ public final class BridgePanel {
         } else if (BridgeSupports.active(selected) && runtime.terrain() == null) ImGui.textWrapped(tr("unsampled"));
         if (runtime.count() == 0) return;
         ImGui.textUnformatted(tr("count") + " " + runtime.count());
+        if (ImGui.collapsingHeader(tr("plan_inspector"))) inspector.render(runtime.currentPlan());
         var terrain = runtime.terrain();
         int rails = runtime.roleCount(Role.RAILING);
         if (rails > 0) ImGui.textUnformatted(tr("RAILING") + " " + rails);

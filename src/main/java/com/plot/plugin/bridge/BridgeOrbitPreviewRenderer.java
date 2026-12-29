@@ -102,7 +102,7 @@ final class BridgeOrbitPreviewRenderer {
         }
     }
 
-    private static CompiledModel fromWrites(List<BridgePlacementPlan.Write> writes) {
+    static CompiledModel fromWrites(List<BridgePlacementPlan.Write> writes) {
         if (writes == null || writes.isEmpty()) return CompiledModel.EMPTY;
         record Pos(int x, int y, int z) {}
         Set<Pos> occupied = new HashSet<>(writes.size() * 2);
@@ -165,24 +165,43 @@ final class BridgeOrbitPreviewRenderer {
         return (0xFF << 24) | (b << 16) | (g << 8) | r;
     }
 
+    static boolean highlighted(boolean active, java.util.function.BooleanSupplier draw) {
+        if (!active) return draw.getAsBoolean();
+        ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, PluginUiColors.ACCENT_BLUE);
+        try {
+            return draw.getAsBoolean();
+        } finally {
+            ImGui.popStyleColor();
+        }
+    }
+
+    boolean spinButton(String label) {
+        if (highlighted(autoSpin, () -> ImGui.smallButton(label))) autoSpin = !autoSpin;
+        return autoSpin;
+    }
+
+    private static String nextView(String key) {
+        String label = tr(key);
+        float remaining = ImGui.getCursorScreenPosX() + ImGui.getContentRegionAvailX() - ImGui.getItemRectMaxX();
+        if (remaining >= 4 + ImGui.calcTextSize(label).x + 2 * ImGui.getStyle().getFramePaddingX())
+            ImGui.sameLine(0, 4);
+        return label;
+    }
+
     void render(String id, Section section, float width, float height) {
-        CompiledModel model = compile(section);
+        ImGui.textWrapped(tr("orbit_sample"));
+        renderModel(id, compile(section), width, height);
+    }
+
+    void renderModel(String id, CompiledModel model, float width, float height) {
         ImGui.pushID(id);
         try {
             // 快捷视角栏
             if (ImGui.smallButton("3D")) { yawDeg = -34f; pitchDeg = 22f; autoSpin = false; }
-            ImGui.sameLine(0, 4);
-            if (ImGui.smallButton(tr("view_front"))) { yawDeg = 0f; pitchDeg = 6f; autoSpin = false; }
-            ImGui.sameLine(0, 4);
-            if (ImGui.smallButton(tr("view_side"))) { yawDeg = -90f; pitchDeg = 8f; autoSpin = false; }
-            ImGui.sameLine(0, 4);
-            if (autoSpin) {
-                ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, PluginUiColors.ACCENT_BLUE);
-            }
-            if (ImGui.smallButton(tr("view_spin"))) { autoSpin = !autoSpin; }
-            if (autoSpin) ImGui.popStyleColor();
-            ImGui.sameLine(0, 4);
-            if (ImGui.smallButton(tr("view_reset"))) { resetView(); }
+            if (ImGui.smallButton(nextView("view_front"))) { yawDeg = 0f; pitchDeg = 6f; autoSpin = false; }
+            if (ImGui.smallButton(nextView("view_side"))) { yawDeg = -90f; pitchDeg = 8f; autoSpin = false; }
+            spinButton(nextView("view_spin"));
+            if (ImGui.smallButton(nextView("view_reset"))) { resetView(); }
 
             long now = System.nanoTime();
             float dt = Math.min(0.1f, (now - lastFrameNs) / 1_000_000_000f);
@@ -215,102 +234,108 @@ final class BridgeOrbitPreviewRenderer {
 
             ImDrawList draw = ImGui.getWindowDrawList();
             draw.pushClipRect(x0, y0, x0 + boxW, y0 + boxH, true);
-            draw.addRectFilled(x0, y0, x0 + boxW, y0 + boxH, PluginUiColors.PANEL_BG_DARK, 4f);
-            draw.addRect(x0, y0, x0 + boxW, y0 + boxH, PluginUiColors.PANEL_BORDER, 4f);
-
-            if (!model.valid() || model.voxels().isEmpty()) {
-                String msg = tr("preview_3d_unavailable");
-                float tw = ImGui.calcTextSize(msg).x;
-                draw.addText(x0 + (boxW - tw) * 0.5f, y0 + boxH * 0.5f - 7f, PluginUiColors.HINT_GRAY, msg);
+            try {
+                drawModel(draw, model, x0, y0, boxW, boxH);
+            } finally {
                 draw.popClipRect();
-                return;
             }
-
-            double yaw = Math.toRadians(yawDeg);
-            double pitch = Math.toRadians(pitchDeg);
-            float cosY = (float) Math.cos(yaw), sinY = (float) Math.sin(yaw);
-            float cosP = (float) Math.cos(pitch), sinP = (float) Math.sin(pitch);
-
-            float fitScale = Math.min(boxW, boxH) * 0.44f / Math.max(1f, model.radius()) * zoom;
-            float centerX = x0 + boxW * 0.5f;
-            float centerY = y0 + boxH * 0.5f;
-
-            // Project & depth-sort voxels
-            int count = model.voxels().size();
-            float[] sx = new float[count];
-            float[] sy = new float[count];
-            float[] depth = new float[count];
-            Integer[] order = new Integer[count];
-            for (int i = 0; i < count; i++) {
-                Voxel v = model.voxels().get(i);
-                float dx = v.x() - model.cx();
-                float dy = v.y() - model.cy();
-                float dz = v.z() - model.cz();
-                float rx = dx * cosY - dz * sinY;
-                float rz = dx * sinY + dz * cosY;
-                float ry = dy * cosP - rz * sinP;
-                float rd = dy * sinP + rz * cosP;
-                sx[i] = centerX + rx * fitScale;
-                sy[i] = centerY - ry * fitScale;
-                depth[i] = rd;
-                order[i] = i;
-            }
-            Arrays.sort(order, Comparator.comparingDouble(i -> depth[i]));
-
-            // Cube basis vectors in screen space
-            float ux = cosY * fitScale * 0.52f;
-            float uy = sinY * sinP * fitScale * 0.52f;
-            float vx = -sinY * fitScale * 0.52f;
-            float vy = cosY * sinP * fitScale * 0.52f;
-            float wy = -cosP * fitScale * 0.52f;
-
-            boolean drawTop = cosP >= -0.05f;
-            float halfFace = Math.max(1.2f, fitScale * 0.55f);
-
-            for (int idx : order) {
-                float px = sx[idx];
-                float py = sy[idx];
-                if (px < x0 - halfFace * 2 || px > x0 + boxW + halfFace * 2
-                    || py < y0 - halfFace * 2 || py > y0 + boxH + halfFace * 2) continue;
-                Voxel v = model.voxels().get(idx);
-                if (fitScale < 2.2f) {
-                    draw.addRectFilled(px - halfFace, py - halfFace, px + halfFace, py + halfFace, v.topAbgr());
-                } else {
-                    // Top face
-                    if (drawTop) {
-                        draw.addQuadFilled(
-                            px - ux - vx, py - uy - vy + wy,
-                            px + ux - vx, py + uy - vy + wy,
-                            px + ux + vx, py + uy + vy + wy,
-                            px - ux + vx, py - uy + vy + wy,
-                            v.topAbgr());
-                    }
-                    // Two visible vertical faces based on camera orientation
-                    float sxSign = sinY >= 0 ? 1f : -1f;
-                    float szSign = cosY >= 0 ? 1f : -1f;
-                    // X-facing side
-                    draw.addQuadFilled(
-                        px + ux * sxSign - vx, py + uy * sxSign - vy + wy,
-                        px + ux * sxSign + vx, py + uy * sxSign + vy + wy,
-                        px + ux * sxSign + vx, py + uy * sxSign + vy - wy,
-                        px + ux * sxSign - vx, py + uy * sxSign - vy - wy,
-                        v.leftAbgr());
-                    // Z-facing side
-                    draw.addQuadFilled(
-                        px - ux + vx * szSign, py - uy + vy * szSign + wy,
-                        px + ux + vx * szSign, py + uy + vy * szSign + wy,
-                        px + ux + vx * szSign, py + uy + vy * szSign - wy,
-                        px - ux + vx * szSign, py - uy + vy * szSign - wy,
-                        v.rightAbgr());
-                }
-            }
-
-            String hud = String.format(Locale.ROOT, "%.0f° %d%%", ((yawDeg % 360f) + 360f) % 360f, Math.round(zoom * 100f));
-            draw.addText(x0 + 6f, y0 + boxH - 16f, PluginUiColors.LEGEND, hud);
-            draw.popClipRect();
         } finally {
             ImGui.popID();
         }
+    }
+
+    private void drawModel(ImDrawList draw, CompiledModel model, float x0, float y0, float boxW, float boxH) {
+        draw.addRectFilled(x0, y0, x0 + boxW, y0 + boxH, PluginUiColors.PANEL_BG_DARK, 4f);
+        draw.addRect(x0, y0, x0 + boxW, y0 + boxH, PluginUiColors.PANEL_BORDER, 4f);
+
+        if (!model.valid() || model.voxels().isEmpty()) {
+            String msg = tr("preview_3d_unavailable");
+            float tw = ImGui.calcTextSize(msg).x;
+            draw.addText(x0 + (boxW - tw) * 0.5f, y0 + boxH * 0.5f - 7f, PluginUiColors.HINT_GRAY, msg);
+            return;
+        }
+
+        double yaw = Math.toRadians(yawDeg);
+        double pitch = Math.toRadians(pitchDeg);
+        float cosY = (float) Math.cos(yaw), sinY = (float) Math.sin(yaw);
+        float cosP = (float) Math.cos(pitch), sinP = (float) Math.sin(pitch);
+
+        float fitScale = Math.min(boxW, boxH) * 0.44f / Math.max(1f, model.radius()) * zoom;
+        float centerX = x0 + boxW * 0.5f;
+        float centerY = y0 + boxH * 0.5f;
+
+        // Project & depth-sort voxels
+        int count = model.voxels().size();
+        float[] sx = new float[count];
+        float[] sy = new float[count];
+        float[] depth = new float[count];
+        Integer[] order = new Integer[count];
+        for (int i = 0; i < count; i++) {
+            Voxel v = model.voxels().get(i);
+            float dx = v.x() - model.cx();
+            float dy = v.y() - model.cy();
+            float dz = v.z() - model.cz();
+            float rx = dx * cosY - dz * sinY;
+            float rz = dx * sinY + dz * cosY;
+            float ry = dy * cosP - rz * sinP;
+            float rd = dy * sinP + rz * cosP;
+            sx[i] = centerX + rx * fitScale;
+            sy[i] = centerY - ry * fitScale;
+            depth[i] = rd;
+            order[i] = i;
+        }
+        Arrays.sort(order, Comparator.comparingDouble(i -> depth[i]));
+
+        // Cube basis vectors in screen space
+        float ux = cosY * fitScale * 0.52f;
+        float uy = sinY * sinP * fitScale * 0.52f;
+        float vx = -sinY * fitScale * 0.52f;
+        float vy = cosY * sinP * fitScale * 0.52f;
+        float wy = -cosP * fitScale * 0.52f;
+
+        boolean drawTop = cosP >= -0.05f;
+        float halfFace = Math.max(1.2f, fitScale * 0.55f);
+
+        for (int idx : order) {
+            float px = sx[idx];
+            float py = sy[idx];
+            if (px < x0 - halfFace * 2 || px > x0 + boxW + halfFace * 2
+                || py < y0 - halfFace * 2 || py > y0 + boxH + halfFace * 2) continue;
+            Voxel v = model.voxels().get(idx);
+            if (fitScale < 2.2f) {
+                draw.addRectFilled(px - halfFace, py - halfFace, px + halfFace, py + halfFace, v.topAbgr());
+            } else {
+                // Top face
+                if (drawTop) {
+                    draw.addQuadFilled(
+                        px - ux - vx, py - uy - vy + wy,
+                        px + ux - vx, py + uy - vy + wy,
+                        px + ux + vx, py + uy + vy + wy,
+                        px - ux + vx, py - uy + vy + wy,
+                        v.topAbgr());
+                }
+                // Two visible vertical faces based on camera orientation
+                float sxSign = sinY >= 0 ? 1f : -1f;
+                float szSign = cosY >= 0 ? 1f : -1f;
+                // X-facing side
+                draw.addQuadFilled(
+                    px + ux * sxSign - vx, py + uy * sxSign - vy + wy,
+                    px + ux * sxSign + vx, py + uy * sxSign + vy + wy,
+                    px + ux * sxSign + vx, py + uy * sxSign + vy - wy,
+                    px + ux * sxSign - vx, py + uy * sxSign - vy - wy,
+                    v.leftAbgr());
+                // Z-facing side
+                draw.addQuadFilled(
+                    px - ux + vx * szSign, py - uy + vy * szSign + wy,
+                    px + ux + vx * szSign, py + uy + vy * szSign + wy,
+                    px + ux + vx * szSign, py + uy + vy * szSign - wy,
+                    px - ux + vx * szSign, py - uy + vy * szSign - wy,
+                    v.rightAbgr());
+            }
+        }
+
+        String hud = String.format(Locale.ROOT, "%.0f° %d%%", ((yawDeg % 360f) + 360f) % 360f, Math.round(zoom * 100f));
+        draw.addText(x0 + 6f, y0 + boxH - 16f, PluginUiColors.LEGEND, hud);
     }
 
     /** 无世界依赖的虚拟平坦陆地，用于 3D 预览离线体素生成。 */

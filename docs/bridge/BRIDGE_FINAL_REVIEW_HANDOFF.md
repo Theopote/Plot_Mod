@@ -5,7 +5,7 @@
 ## 审查范围
 
 - 开发基线 630b08ff0c71ec53e0b9b9b5d7818dafb8690e54。本轮曲坡复测基于 1eb4dc569 和工作树代码、测试及文档变更。没有最终发布 SHA。远程只看 HEAD 会漏掉后续改动。
-- 从开发基线到本轮工作树，限定桥梁生产、测试、GameTest 三个 Java 包的已跟踪 diff 为 93 个文件，14788 行新增，590 行删除。共用调度器、宿主接口、道路插件、语言文件及文档另计。其他开发者的并行提交不应归入桥梁变更。
+- 从开发基线到本轮工作树，限定桥梁生产、测试、GameTest 三个 Java 包的已跟踪 diff 为 93 个文件，14832 行新增，591 行删除。另有新增的 BridgePlanInspector.java 和 BridgeImGuiTest.java 未计入。共用调度器、宿主接口、道路插件、语言文件及文档另计。其他开发者的并行提交不应归入桥梁变更。
 - 新增道路读取端 [RoadSectionView](../../src/main/java/com/plot/api/world/RoadSectionView.java) 和 [RoadSectionSnapshot](../../src/main/java/com/plot/plugin/road/RoadSectionSnapshot.java)。测试入口为 [BridgeRoadImportTest](../../src/test/java/com/plot/plugin/bridge/BridgeRoadImportTest.java)、[BridgePerformanceTest](../../src/test/java/com/plot/plugin/bridge/BridgePerformanceTest.java) 与 [BridgeUnderwaterGameTest](../../src/gametest/java/com/plot/plugin/bridge/BridgeUnderwaterGameTest.java)。
 
 ## 重点复核
@@ -55,6 +55,14 @@ RoadSectionView.Reader.surfaces 与 RoadSectionSnapshot.surfaces 提供只读坐
 ### bf204f39c 上的归属日志
 
 复核 BridgeOwnership 的作用域、半开区间冲突、同边不同版本、损坏文件、文件锁和提交前复查。BridgeOwnershipTest 在临时目录触发提交与故障。生产仅在比较时读取，界面状态为上次比较快照，不能用作提交凭证。未解决的问题包括既有项目文件与归属日志之间的并发窗口、旧版本重关联、丢失全部记录和宿主撤销重做。提交后尚无世界写入权限。
+
+### R8-05 正式计划三维查看及旋转按钮修复（2026-12-29，874c39af7 加工作树）
+
+[BridgePlanInspector](../../src/main/java/com/plot/plugin/bridge/BridgePlanInspector.java) 直接筛选已发布计划的实体操作，按角色统计，仅缓存当前计划和当前筛选模型。在整数坐标中先减参考点再转为浮点显示，避免远离原点时相邻方块重合。切换计划重置视角。挖方仍由正式世界轮廓表示。CutEvidenceTest 复核筛选后的坐标、状态和计划哈希。
+
+此前 bridge-m01-isolated.log 在 PlotStyleScope.close 记录 ImGui 颜色栈断言，未能从日志确定触发按钮。修正自动旋转在单帧内改变开关后错误弹栈的路径，预设高亮和画布裁剪也用 finally 恢复。[BridgeImGuiTest](../../src/test/java/com/plot/plugin/bridge/BridgeImGuiTest.java) 使用无窗口原生 ImGui 上下文绘制九帧，验证两次点击、异常恢复及正式计划查看器。bridge-plan-native.log 通过。
+
+bridge-plan-full.log 全仓用时 6 分 23 秒，8254 通过、2 跳过、0 失败、0 错误。正式包检查、构建、30 项 GameTest 及独立服务端冒烟通过。当前双语资源各 595 键。按用户安排，客户端最终验收由用户执行。M01 上次已打开 Plot，但未完成六插件切换，整项未通过。生产挖方和道路接管仍冻结。
 
 ### F15 发布包与 F16 双语诊断（2026-12-28，91b5a2d1b 加工作树）
 

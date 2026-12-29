@@ -126,6 +126,7 @@ final class BridgeUiAuditRegressionTest {
         }
 
         List<String> required = List.of(
+            "orbit_sample", "plan_inspector", "plan_solids", "plan_inspector_hint",
             "profile_grade", "profile_station", "path_bend", "path_crossing", "span_locked", "span_zone",
             "span_no_solution", "track_path", "no_ground", "terrain_budget", "runtime_error", "number_error",
             "invalid_wing", "invalid_step", "invalid_light_spacing", "invalid_bounds",

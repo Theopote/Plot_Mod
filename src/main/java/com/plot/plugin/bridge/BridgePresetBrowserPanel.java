@@ -4,7 +4,6 @@ import com.plot.plugin.bridge.BridgeProject.*;
 import com.plot.plugin.ui.PluginUiColors;
 import com.plot.utils.PlotI18n;
 import imgui.ImGui;
-import imgui.flag.ImGuiCol;
 import imgui.flag.ImGuiCond;
 import imgui.flag.ImGuiWindowFlags;
 import imgui.type.ImBoolean;
@@ -133,13 +132,8 @@ final class BridgePresetBrowserPanel {
                         String id = filtered.get(i);
                         if (i % cols != 0) ImGui.sameLine(0, 8);
                         boolean isSelected = id.equals(selectedPresetId);
-                        if (isSelected) {
-                            ImGui.pushStyleColor(ImGuiCol.Button, PluginUiColors.ACCENT_BLUE);
-                        }
-                        boolean clicked = BridgePresetViews.card(id, tr(id), cardW);
-                        if (isSelected) {
-                            ImGui.popStyleColor();
-                        }
+                        boolean clicked = BridgeOrbitPreviewRenderer.highlighted(isSelected,
+                            () -> BridgePresetViews.card(id, tr(id), cardW));
                         if (clicked) {
                             selectedPresetId = id;
                             Section preset = BridgeProject.PRESETS.get(id);
@@ -212,14 +206,8 @@ final class BridgePresetBrowserPanel {
 
     private void renderCategoryPill(int cat, String label) {
         boolean active = categoryFilter == cat;
-        if (active) {
-            ImGui.pushStyleColor(ImGuiCol.Button, PluginUiColors.ACCENT_BLUE);
-        }
-        if (ImGui.smallButton(label + "##cat_" + cat)) {
+        if (BridgeOrbitPreviewRenderer.highlighted(active, () -> ImGui.smallButton(label + "##cat_" + cat))) {
             categoryFilter = cat;
-        }
-        if (active) {
-            ImGui.popStyleColor();
         }
     }
 }

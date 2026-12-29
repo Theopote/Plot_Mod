@@ -52,6 +52,10 @@ RoadSectionView.Accent 记录行车道点缀材质和比例，参与来源摘要
 
 面板、当前道路选择与活动世界读取使用宿主客户端上下文。不得把世界引用交给后台任务。服务端测试用独立结构场地与同步队列，不能代表远程客户端。8192 写入、4096 列、1024 行及探测上限保持不变。各族示例见 [预设目录](BRIDGE_PRESET_CATALOG.md)。
 
+## 三维预览
+
+设计页与预设浏览器采用平地示例。生成页的 BridgePlanInspector 只读 BridgeRuntime.currentPlan，先按角色筛选正式实体，再交给 BridgeOrbitPreviewRenderer 做表面剔除和限量显示。筛选不产生新计划，不改变世界 Ghost、历史或施工入口。
+
 ## 诊断与构建检查
 
 BridgePanel 和 BridgeCrossSectionEditor 通过 BridgeRuntime.validationDiagnostic 选择字段提示或规划错误。未知异常不会直接拼成语言键。BridgeUiAuditRegressionTest 校验双语键和错误映射。Gradle check 依赖 verifyPluginJar，检查重映射后的正式包中六个插件入口及桥梁语言资源，同时排除桥梁测试类和 CutLifecycleFixture。测试专用源码仍只接入 test 和 gametest。

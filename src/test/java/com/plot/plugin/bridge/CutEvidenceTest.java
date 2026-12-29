@@ -160,6 +160,31 @@ final class CutEvidenceTest {
         }
     }
 
+    @Test void planInspectorFiltersSolidsWithoutChangingPublishedTargets() {
+        var p = plan(design);
+        var inspector = new BridgePlanInspector();
+        var hash = p.writeHash();
+        var all = inspector.select(p, null);
+        assertTrue(p.hasFormalCuts());
+        assertEquals(p.writes().size() - p.count(BridgeProject.Role.APPROACH_CUT), all.totalBlocks());
+        assertSame(all, inspector.select(p, null));
+        var origin = p.writes().getFirst();
+        for (var role : new HashSet<>(p.roles().values())) {
+            var local = BridgePlanInspector.localWrites(p, role);
+            assertEquals(role == BridgeProject.Role.APPROACH_CUT ? 0 : p.count(role), local.size());
+            assertEquals(local.size(), inspector.select(p, role).totalBlocks());
+            for (var w : local) {
+                assertNotEquals("minecraft:air", w.state());
+                var world = new BridgePlacementPlan.Write(w.x() + origin.x(), w.y() + origin.y(),
+                    w.z() + origin.z(), w.state());
+                assertEquals(role, p.roles().get(world));
+            }
+        }
+        assertEquals(hash, p.writeHash());
+        assertFalse(inspector.select(null, null).valid());
+        assertNotSame(all, inspector.select(p, null));
+    }
+
     @Test void stalePreviewCannotPublishOrClearItsSuccessor() {
         var ghosts = com.plot.infrastructure.event.block.GhostBlockManager.createIsolatedForTest();
         var road = com.plot.api.world.GhostBlockOwners.ROAD;

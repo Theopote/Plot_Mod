@@ -1,6 +1,14 @@
 # 桥梁测试与性能报告
 
-2026-12-28 工作树。以本机 Gradle 输出与 XML 为准。当前工作树无 CI 运行链接。旧基线 [CI 49964436997](https://github.com/Theopote/Plot_Mod/actions/runs/49964436997) 不能代替本轮验证。其他阶段命令、失败和复测见 [开发记录](BRIDGE_DEVELOPMENT_STATUS.md)。
+2026-12-29 工作树。以本机 Gradle 输出与 XML 为准。当前工作树无 CI 运行链接。旧基线 [CI 49964436997](https://github.com/Theopote/Plot_Mod/actions/runs/49964436997) 不能代替本轮验证。其他阶段命令、失败和复测见 [开发记录](BRIDGE_DEVELOPMENT_STATUS.md)。
+
+## R8-05 正式计划三维查看及旋转按钮修复（2026-12-29，874c39af7 加工作树）
+
+[BridgePlanInspector](../../src/main/java/com/plot/plugin/bridge/BridgePlanInspector.java) 直接筛选已发布计划的实体操作，按角色统计，仅缓存当前计划和当前筛选模型。在整数坐标中先减参考点再转为浮点显示，避免远离原点时相邻方块重合。切换计划重置视角。挖方仍由正式世界轮廓表示。CutEvidenceTest 复核筛选后的坐标、状态和计划哈希。
+
+此前 bridge-m01-isolated.log 在 PlotStyleScope.close 记录 ImGui 颜色栈断言，未能从日志确定触发按钮。修正自动旋转在单帧内改变开关后错误弹栈的路径，预设高亮和画布裁剪也用 finally 恢复。[BridgeImGuiTest](../../src/test/java/com/plot/plugin/bridge/BridgeImGuiTest.java) 使用无窗口原生 ImGui 上下文绘制九帧，验证两次点击、异常恢复及正式计划查看器。bridge-plan-native.log 通过。
+
+bridge-plan-full.log 全仓用时 6 分 23 秒，8254 通过、2 跳过、0 失败、0 错误。正式包检查、构建、30 项 GameTest 及独立服务端冒烟通过。当前双语资源各 595 键。按用户安排，客户端最终验收由用户执行。M01 上次已打开 Plot，但未完成六插件切换，整项未通过。生产挖方和道路接管仍冻结。
 
 ## F15 发布包与 F16 双语诊断（2026-12-28，91b5a2d1b 加工作树）
 
