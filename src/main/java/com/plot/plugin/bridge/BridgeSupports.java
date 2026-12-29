@@ -63,7 +63,15 @@ final class BridgeSupports {
     }
     static final class Problem extends IllegalArgumentException {
         final Cell cell;
-        Problem(String code, Cell cell) { super(code); this.cell = cell; }
+        final Integer y;
+        final String detail;
+        Problem(String code, Cell cell) { this(code, cell, null, null); }
+        Problem(String code, Cell cell, Integer y, String detail) {
+            super(code);
+            this.cell = cell;
+            this.y = y;
+            this.detail = detail;
+        }
     }
 
     /** Classifies one column cell. Never uses null to mean air, fluid, and unknown together. */

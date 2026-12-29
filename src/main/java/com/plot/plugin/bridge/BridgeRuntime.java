@@ -29,6 +29,7 @@ final class BridgeRuntime {
     private String issue;
     private int girders;
     private BridgeSupports.Cell problem;
+    private String problemDetail;
     private BridgeApproachAnalysis.Result approachAnalysis;
     private Map<BridgeSupports.Cell, BridgeApproachExcavation.Verdict> cachedExcavByCell = Map.of();
     private BridgeApproachAnalysis.Result cachedExcavSource;
@@ -44,6 +45,7 @@ final class BridgeRuntime {
     private double[] cachedProfileWaterValues;
     private String cachedProfileWorld;
     BridgeSupports.Cell problem() { return problem; }
+    String problemDetail() { return problemDetail; }
     BridgeSupports.Snapshot terrain() {
         return preview == null || preview.current() == null ? null : preview.current().terrain();
     }
@@ -306,6 +308,7 @@ final class BridgeRuntime {
         invalidate();
         issue = null;
         problem = null;
+        problemDetail = null;
         if (build != null && !build.running()) build = null;
     }
 
@@ -608,6 +611,7 @@ final class BridgeRuntime {
     void refresh(Design d) {
         issue = null;
         problem = null;
+        problemDetail = null;
         confirming = false;
         try {
             if (preview == null || !sameProject()) throw new IllegalArgumentException("world");
@@ -624,12 +628,26 @@ final class BridgeRuntime {
                 d.name(), plan.writes().size(), d.section().structure());
         } catch (RuntimeException failure) {
             if (preview != null) preview.clear();
-            if (failure instanceof BridgeSupports.Problem p) problem = p.cell;
+            if (failure instanceof BridgeSupports.Problem p) {
+                problem = p.cell;
+                problemDetail = formatProblemDetail(p);
+            }
             issue = diagnostic(failure);
-            LOG.warn("Bridge preview failed: name='{}' issue={} cell={} cause={}: {}",
-                d == null ? "null" : d.name(), issue, problem,
+            LOG.warn("Bridge preview failed: name='{}' issue={} cell={} detail={} cause={}: {}",
+                d == null ? "null" : d.name(), issue, problem, problemDetail,
                 failure.getClass().getSimpleName(), failure.getMessage());
         }
+    }
+
+    private static String formatProblemDetail(BridgeSupports.Problem p) {
+        if (p == null) return null;
+        StringBuilder sb = new StringBuilder();
+        if (p.y != null) sb.append("Y=").append(p.y);
+        if (p.detail != null && !p.detail.isBlank()) {
+            if (!sb.isEmpty()) sb.append(' ');
+            sb.append('[').append(p.detail).append(']');
+        }
+        return sb.isEmpty() ? null : sb.toString();
     }
 
     static String validationDiagnostic(IllegalArgumentException failure) {
@@ -817,10 +835,13 @@ final class BridgeRuntime {
             problem = null;
         } catch (RuntimeException error) {
             preview.clear();
-            if (error instanceof BridgeSupports.Problem p) problem = p.cell;
+            if (error instanceof BridgeSupports.Problem p) {
+                problem = p.cell;
+                problemDetail = formatProblemDetail(p);
+            }
             issue = diagnostic(error);
-            LOG.warn("Bridge build failed: name='{}' issue={} cell={} cause={}: {}",
-                d.name(), issue, problem, error.getClass().getSimpleName(), error.getMessage());
+            LOG.warn("Bridge build failed: name='{}' issue={} cell={} detail={} cause={}: {}",
+                d.name(), issue, problem, problemDetail, error.getClass().getSimpleName(), error.getMessage());
         }
     }
 

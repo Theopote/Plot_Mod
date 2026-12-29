@@ -1577,8 +1577,11 @@ public final class BridgePanel {
         }
         if (runtime.issue() != null) {
             var cell = runtime.problem();
-            wrappedStatus(PluginUiColors.ERROR,
-                tr(runtime.issue()) + (cell == null ? "" : "  XZ (" + cell.x() + ", " + cell.z() + ")"));
+            String detail = runtime.problemDetail();
+            StringBuilder msg = new StringBuilder(tr(runtime.issue()));
+            if (cell != null) msg.append("  XZ (").append(cell.x()).append(", ").append(cell.z()).append(')');
+            if (detail != null && !detail.isBlank()) msg.append(' ').append(detail);
+            wrappedStatus(PluginUiColors.ERROR, msg.toString());
             if ("pier_blocked".equals(runtime.issue())) ImGui.textWrapped(tr("rebuild_hint"));
             if ("pier_water".equals(runtime.issue()) && selected.section().support() != null
                     && !selected.section().support().allowWater()) {

@@ -106,8 +106,11 @@ final class BridgeSite implements BridgeSupports.Land {
             throw new IllegalArgumentException("chunk");
         for (int y = bottom; y < top; y++) {
             BlockPos pos = new BlockPos(x, y, z);
-            if (!context.projection().canPlaceAt(pos)) throw new IllegalArgumentException("chunk");
-            if (!restorable(w.getBlockState(pos), w, pos)) throw new IllegalArgumentException("protected");
+            if (!context.projection().canPlaceAt(pos))
+                throw new BridgeSupports.Problem("chunk", new Cell(x, z), y, null);
+            BlockState state = w.getBlockState(pos);
+            if (!restorable(state, w, pos))
+                throw new BridgeSupports.Problem("protected", new Cell(x, z), y, describe(state));
         }
     }
 
@@ -257,8 +260,26 @@ final class BridgeSite implements BridgeSupports.Land {
     }
 
     private static boolean restorable(BlockState state, World w, BlockPos pos) {
-        return state.isOf(Blocks.AIR) || state.isOf(Blocks.CAVE_AIR)
-            || replaceableFoliage(state) || stable(state, w, pos);
+        if (state.isOf(Blocks.AIR) || state.isOf(Blocks.CAVE_AIR)
+                || replaceableFoliage(state) || stable(state, w, pos)) {
+            return true;
+        }
+        if (state.hasBlockEntity() || state.getHardness(w, pos) < 0) return false;
+        FluidState fluid = state.getFluidState();
+        if (!fluid.isEmpty()) {
+            return state.getBlock() instanceof FluidBlock
+                && (fluid.getFluid() == net.minecraft.fluid.Fluids.WATER
+                    || fluid.getFluid() == net.minecraft.fluid.Fluids.FLOWING_WATER);
+        }
+        Block block = state.getBlock();
+        return com.plot.core.terrain.EngineeringTerrainService.isEngineeringTerrain(state)
+            || block instanceof SpreadableBlock
+            || block instanceof DirtPathBlock
+            || block instanceof FarmlandBlock
+            || state.isOf(Blocks.SAND)
+            || state.isOf(Blocks.RED_SAND)
+            || state.isOf(Blocks.GRAVEL)
+            || state.isOf(Blocks.SNOW_BLOCK);
     }
 
     /**
