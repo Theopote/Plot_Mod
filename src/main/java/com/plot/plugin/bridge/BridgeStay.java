@@ -38,10 +38,11 @@ public record BridgeStay(Tower tower, Pattern pattern, int height, int count, Br
         var d = layout.design();
         var cross = d.section().crossSection();
         int spans = BridgeSpans.count(d);
-        if (suspension != null && spans != 3) throw new IllegalArgumentException("suspension_size");
-        if (spans < 2 || spans > 3 || layout.supports() == null || cross == null || cross.hasRailings()
-                || layout.abutments() == null || layout.abutments().bodyStart().isEmpty()
-                || layout.abutments().bodyEnd().isEmpty()) throw new IllegalArgumentException("stay_support");
+        if (suspension != null && (spans != 3 || layout.abutments() == null
+                || layout.abutments().bodyStart().isEmpty() || layout.abutments().bodyEnd().isEmpty()))
+            throw new IllegalArgumentException("suspension_size");
+        if (spans < 2 || spans > 3 || layout.supports() == null || cross == null || cross.hasRailings())
+            throw new IllegalArgumentException("stay_support");
         var m = new BridgeMembers(d, layout.sweeps(), layout.size());
         var partition = new BridgeCrossSection.Partition(d);
         var deck = BridgePlanner.deckCells(layout);

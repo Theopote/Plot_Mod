@@ -8,8 +8,8 @@ import com.plot.plugin.bridge.BridgeSupports.Problem;
  * One {@link #READ_LIMIT} and one {@link #MAX_COLUMNS} across both appends.
  */
 final class ProbeBudget {
-    static final int READ_LIMIT = 12288;
-    static final int MAX_COLUMNS = 256;
+    static final int READ_LIMIT = 65536;
+    static final int MAX_COLUMNS = 1024;
 
     private int reads;
     private int columns;

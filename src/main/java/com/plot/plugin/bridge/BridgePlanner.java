@@ -155,7 +155,7 @@ public final class BridgePlanner {
             throw new IllegalArgumentException("budget");
 
         if (s.cover() != null) s.cover().validate(d);
-        if (s.structure().straightLevelOnly() && (a.shape() != null || d.profile() != null))
+        if (s.structure().straightLevelOnly() && d.profile() != null)
             throw new IllegalArgumentException("member_alignment");
         if (d.profile() != null) d.profile().validate((int) d.elevation(), length);
         if (a.shape() != null) return BridgeCurvedLayout.prepare(d);

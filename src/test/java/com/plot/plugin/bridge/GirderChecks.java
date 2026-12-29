@@ -206,7 +206,7 @@ final class GirderChecks {
     }
 
     static void combinedBudget() {
-        var d = along(beam(BOX),0,0,210,0);
+        var d = along(beam(BOX),0,0,1700,0);
         var site = new Probe();
         reject("budget", () -> BridgePlanner.plan(d,key(d),JOB,site));
         check(site.calls==0);

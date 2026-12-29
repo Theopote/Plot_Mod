@@ -239,8 +239,8 @@ final class PierChecks {
         reject("pier_overlap",()->make(path(bridge(BOX,close,2,40),0,0,30,30)));
     }
     static void budget() {
-        reject("budget",()->make(bridge(BOX,spec(Pier.SINGLE,false),2,204)));
-        reject("terrain_budget",()->make(bridge(SLAB,spec(Pier.WALL,false),30,150)));
+        reject("budget",()->make(bridge(BOX,spec(Pier.SINGLE,false),2,1700)));
+        reject("terrain_budget",()->make(bridge(SLAB,spec(Pier.WALL,false),115,600)));
     }
     static void materials() {
         for (boolean cap : new boolean[]{true,false}) {

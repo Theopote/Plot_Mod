@@ -33,8 +33,8 @@ final class BridgePathFit {
             max = Math.max(max, span);
         }
         if (arch != null) {
-            if (s.abutment() == null) throw new IllegalArgumentException("arch_support");
-            double clear = length - 2 * s.abutment().depth();
+            int depth = s.abutment() != null && s.abutment().enabled() ? s.abutment().depth() : 0;
+            double clear = length - 2 * depth;
             arch = new BridgeArch(arch.shape(), arch.web(), Math.clamp(Math.round(clear / 5), arch.thickness() + 2, 128),
                 arch.thickness(), arch.ribWidth(), arch.paired(), Math.min(arch.spacing(), (int) (clear / 2)));
         } else if (truss != null) {

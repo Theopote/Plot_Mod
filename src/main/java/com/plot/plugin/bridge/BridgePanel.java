@@ -302,7 +302,7 @@ public final class BridgePanel {
             capHeight.set(spec == null ? 1 : spec.capHeight());
             capState.set(spec == null ? "minecraft:gray_concrete" : spec.capMaterial());
             pierState.set(spec == null ? "minecraft:stone_bricks" : spec.pierMaterial());
-            allowWater.set(spec != null && spec.allowWater());
+            allowWater.set(spec == null || spec.allowWater());
             var abut = s.abutment();
             abutments.set(abut != null && abut.enabled());
             abutPlacement = abut == null || !abut.enabled() ? AbutmentPlacement.BOTH : abut.placement();
@@ -660,8 +660,7 @@ public final class BridgePanel {
         ImGui.textWrapped(tr("coordinates"));
         String[] labels = {"X1", "Z1", "X2", "Z2"};
         for (int i = 0; i < coords.length; i++) dirty |= ImGui.inputText(labels[i], coords[i]);
-        var pathEdit = structure.straightLevelOnly() && pathShape == null ? null
-            : pathEditor.render(this::draftAlignment, runtime::pick);
+        var pathEdit = pathEditor.render(this::draftAlignment, runtime::pick);
         if (pathEdit != null) {
             if (pathEdit.reversed() && profile != null) {
                 try {

@@ -466,7 +466,16 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
     public static final String OPEN_ARCH = "bridge.arch.open_v1";
     public static final String RIB_ARCH = "bridge.arch.rib_v1";
     public static final String THROUGH_ARCH = "bridge.arch.through_v1";
-    public static final List<String> ARCH_PRESETS = List.of(STONE_ARCH, OPEN_ARCH, RIB_ARCH, THROUGH_ARCH);
+    public static final String SKY_ARCH = "bridge.arch.sky_arch";
+    public static final List<String> ARCH_PRESETS = List.of(STONE_ARCH, OPEN_ARCH, RIB_ARCH, THROUGH_ARCH, SKY_ARCH);
+
+    private static Section skyArch() {
+        var arch = new BridgeArch(BridgeArch.Shape.SEMI_ELLIPSE, BridgeArch.Web.SOLID, 6, 2, 7, false, 5);
+        return new Section(Structure.ARCH, 1, 7, 2,
+            Map.of(Role.DECK_SURFACE, "minecraft:stone_bricks", Role.DECK_BODY, "minecraft:deepslate_bricks",
+                Role.ARCH_RING, "minecraft:polished_deepslate", Role.ARCH_LINK, "minecraft:stone_bricks"),
+            null, null, null, null, null, null, arch);
+    }
 
     private static Section arch(BridgeArch.Shape shape, BridgeArch.Web web, int ribWidth, boolean paired) {
         var arch = new BridgeArch(shape, web, 7, 2, ribWidth, paired, 5);
@@ -513,7 +522,20 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
     }
 
     public static final List<String> STAY_PRESETS = List.of("bridge.stay.fan", "bridge.stay.semi",
-        "bridge.stay.central", "bridge.stay.harp");
+        "bridge.stay.central", "bridge.stay.harp", "bridge.stay.sea");
+
+    private static Preset seaStayed() {
+        var lane = new BridgeCrossSection.Band(BridgeCrossSection.Kind.TRAVEL, 5, "minecraft:gray_concrete");
+        var margin = new BridgeCrossSection.Band(BridgeCrossSection.Kind.EDGE, 3, "minecraft:smooth_stone");
+        var cross = new BridgeCrossSection(BridgeCrossSection.Use.ROAD, List.of(margin, lane, margin));
+        var support = new SupportSpec(LayoutMode.MANUAL, 0, Pier.SINGLE, 3, 3, 0, 11, 3, 1,
+            "minecraft:smooth_stone", "minecraft:stone_bricks", true);
+        return new Preset("bridge.stay.sea", new Section(Structure.STAYED, 2, 11, 2,
+            Map.of(Role.DECK_SURFACE, "minecraft:gray_concrete", Role.DECK_BODY, "minecraft:stone_bricks",
+                Role.TOWER, "minecraft:white_concrete", Role.STAY, "minecraft:iron_bars"),
+            null, null, support, null, null, cross, null, null, null,
+            new BridgeStay(BridgeStay.Tower.A, BridgeStay.Pattern.FAN, 18, 4)));
+    }
 
     private static Preset stayed(int index, BridgeStay.Tower tower, BridgeStay.Pattern pattern) {
         boolean center = tower == BridgeStay.Tower.SINGLE;
@@ -571,7 +593,26 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
             new BridgeTrestle(brace, index == 1 ? 7 : 5, 1)));
     }
 
-    public static final List<String> COVER_PRESETS = List.of("bridge.cover.wood", "bridge.cover.stone", "bridge.cover.modern");
+    public static final List<String> COVER_PRESETS = List.of("bridge.cover.wood", "bridge.cover.stone",
+        "bridge.cover.modern", "bridge.cover.chinese", "bridge.cover.skybridge");
+
+    private static Preset chineseCovered() {
+        var cover = new BridgeCover(true, 4, 4, 3, false,
+            "minecraft:red_concrete", "minecraft:deepslate_tiles");
+        var support = new SupportSpec(LayoutMode.AUTO, 12, Pier.DOUBLE, 1, 1, 5, 9, 2, 1,
+            "minecraft:stone_bricks", "minecraft:stone_bricks", true);
+        return new Preset("bridge.cover.chinese", new Section(Structure.BEAM_SLAB, 1, 9, 2,
+            Map.of(Role.DECK_SURFACE, "minecraft:spruce_planks", Role.DECK_BODY, "minecraft:stone_bricks"),
+            null, null, support, null, null, null, null, null, null, null, null, cover));
+    }
+
+    private static Preset glassSkybridge() {
+        var cover = new BridgeCover(false, 4, 4, 0, true,
+            "minecraft:light_blue_stained_glass_pane", "minecraft:quartz_block");
+        return new Preset("bridge.cover.skybridge", new Section(Structure.BEAM_SLAB, 1, 7, 2,
+            Map.of(Role.DECK_SURFACE, "minecraft:smooth_quartz", Role.DECK_BODY, "minecraft:light_gray_concrete"),
+            null, null, null, null, null, null, null, null, null, null, null, cover));
+    }
 
     private static Preset covered(int index) {
         boolean modern = index == 2;
@@ -599,7 +640,7 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
         Role.DECK_SURFACE, "minecraft:smooth_stone", Role.DECK_BODY, "minecraft:stone_bricks",
         Role.MAIN_GIRDER, "minecraft:gray_concrete");
     public static final Map<String, Section> PRESETS = registry(
-        covered(0), covered(1), covered(2),
+        covered(0), covered(1), covered(2), chineseCovered(), glassSkybridge(),
         trestle(0, 7, 8, BridgeTrestle.Brace.CROSS), trestle(1, 9, 10, BridgeTrestle.Brace.CROSS),
         trestle(2, 7, 6, BridgeTrestle.Brace.SINGLE),
         suspension(0, 13, 18, 5, 4), suspension(1, 11, 14, 4, 6), suspension(2, 9, 10, 2, 3),
@@ -607,6 +648,7 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
         stayed(1, BridgeStay.Tower.A, BridgeStay.Pattern.SEMI),
         stayed(2, BridgeStay.Tower.SINGLE, BridgeStay.Pattern.SEMI),
         stayed(3, BridgeStay.Tower.H, BridgeStay.Pattern.HARP),
+        seaStayed(),
         new Preset(WARREN, truss(BridgeTruss.Pattern.WARREN, BridgeTruss.Placement.THROUGH)),
         new Preset(DECK_WARREN, truss(BridgeTruss.Pattern.WARREN, BridgeTruss.Placement.DECK)),
         new Preset(PRATT, truss(BridgeTruss.Pattern.PRATT, BridgeTruss.Placement.THROUGH)),
@@ -618,6 +660,7 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
         new Preset(OPEN_ARCH, arch(BridgeArch.Shape.PARABOLA, BridgeArch.Web.POSTS, 7, false)),
         new Preset(RIB_ARCH, arch(BridgeArch.Shape.SEMI_ELLIPSE, BridgeArch.Web.POSTS, 2, true)),
         new Preset(THROUGH_ARCH, arch(BridgeArch.Shape.PARABOLA, BridgeArch.Web.HANGERS, 1, true)),
+        new Preset(SKY_ARCH, skyArch()),
         new Preset(SLAB, new Section(Structure.BEAM_SLAB, 1, 7, 2, Map.of(
             Role.DECK_SURFACE, "minecraft:smooth_stone", Role.DECK_BODY, "minecraft:stone_bricks"))),
         new Preset(BOX, new Section(Structure.BEAM_BOX, 1, 11, 2, BEAM_MATERIALS, new Box(7, 4, true, 1), null)),

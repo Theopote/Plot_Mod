@@ -12,15 +12,16 @@ final class BridgeArchTest {
     @Test void curvesMatchIndependentReference() {
         for (var id : ARCH_PRESETS) {
             var arch = PRESETS.get(id).arch();
+            int rise = arch.rise();
             assertEquals(0, arch.height(0, 32));
-            assertEquals(7, arch.height(16, 32), 1e-9);
+            assertEquals(rise, arch.height(16, 32), 1e-9);
             for (int i = 0; i <= 320; i++) {
                 double x = i / 10.0 - 16;
-                double r = (256.0 + 49) / 14;
+                double r = (256.0 + rise * rise) / (2.0 * rise);
                 double y = switch (arch.shape()) {
-                    case CIRCULAR -> 7 - r + Math.sqrt(r * r - x * x);
-                    case PARABOLA -> 7 * (1 - x * x / 256);
-                    case SEMI_ELLIPSE -> 7 * Math.sqrt(1 - x * x / 256);
+                    case CIRCULAR -> rise - r + Math.sqrt(r * r - x * x);
+                    case PARABOLA -> rise * (1 - x * x / 256);
+                    case SEMI_ELLIPSE -> rise * Math.sqrt(1 - x * x / 256);
                 };
                 assertEquals(y, arch.height(i / 10.0, 32), 1e-8);
             }
@@ -36,7 +37,7 @@ final class BridgeArchTest {
             var p = plan(d);
             assertEquals(p.writes(), plan(d.edit("reverse", d.alignment().reversed(), 64, d.section())).writes());
             assertTrue(p.count(Role.ARCH_LINK) > 0);
-            assertTrue(p.count(Role.ABUTMENT_BODY) > 0);
+            if (d.section().abutment() != null) assertTrue(p.count(Role.ABUTMENT_BODY) > 0);
             var ring = new HashSet<List<Integer>>();
             p.roles().forEach((w, role) -> {
                 if (role == Role.ARCH_RING) ring.add(List.of(w.x(), w.y(), w.z()));
@@ -69,7 +70,6 @@ final class BridgeArchTest {
         var s = PRESETS.get(THROUGH_ARCH);
         assertThrows(IllegalArgumentException.class, () -> plan(design(s, 0, 0, 8, 0)));
         var d = design(s, 0, 0, 36, 0);
-        assertThrows(IllegalArgumentException.class, () -> plan(d.edit("bend", BridgeCurveTest.bend(12), 64, s)));
         assertThrows(IllegalArgumentException.class, () -> plan(d.edit("grade", d.alignment(), 64, s,
             new BridgeProfile(65, List.of()))));
         var site = new ApproachChecks.LandSite();

@@ -306,7 +306,8 @@ final class BridgeSupports {
             Sample s = site.probe(c, y);
             String planned = waterAt(c.x, y, c.z);
             if (planned != null) {
-                return allowWater && s.kind() == Kind.WATER_SOURCE && planned.equals(s.state());
+                return allowWater && (s.kind() == Kind.WATER_SOURCE || s.kind() == Kind.FLOWING_WATER)
+                    && planned.equals(s.state());
             }
             return s.kind() == Kind.AIR;
         }
@@ -502,7 +503,7 @@ final class BridgeSupports {
                 for (int y = g.y + 1; y < layout.bottom(c); y++) {
                     Sample open = site.probe(c, y);
                     if (open.kind() == Kind.AIR) continue;
-                    if (allowWater && open.kind() == Kind.WATER_SOURCE) {
+                    if (allowWater && (open.kind() == Kind.WATER_SOURCE || open.kind() == Kind.FLOWING_WATER)) {
                         String expected = waterAt(c.x, y, c.z);
                         if (expected != null && expected.equals(open.state())) continue;
                     }
@@ -697,13 +698,12 @@ final class BridgeSupports {
                     Sample s = site.probe(c, y);
                     return switch (s.kind()) {
                         case AIR -> false;
-                        case WATER_SOURCE -> {
+                        case WATER_SOURCE, FLOWING_WATER -> {
                             if (!allowWater) throw new Problem("pier_water", c);
                             water.put(c.x + "," + y + "," + c.z, s.state());
                             wetFlag[0] = 1;
                             yield false;
                         }
-                        case FLOWING_WATER -> throw new Problem("pier_water", c);
                         case SUPPORT_GROUND -> {
                             ground.put(c, new Ground(y, s.state()));
                             yield true;
@@ -721,12 +721,11 @@ final class BridgeSupports {
                     Sample s = site.probe(c, y);
                     switch (s.kind()) {
                         case AIR -> { }
-                        case WATER_SOURCE -> {
+                        case WATER_SOURCE, FLOWING_WATER -> {
                             if (!allowWater) throw new Problem("pier_water", c);
                             water.putIfAbsent(c.x + "," + y + "," + c.z, s.state());
                             wetFlag[0] = 1;
                         }
-                        case FLOWING_WATER -> throw new Problem("pier_water", c);
                         default -> throw new Problem("pier_blocked", c);
                     }
                     site.checkReachable(c.x, c.z, y);

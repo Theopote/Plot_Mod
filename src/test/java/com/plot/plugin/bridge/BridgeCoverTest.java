@@ -23,7 +23,7 @@ final class BridgeCoverTest {
             assertEquals(p.count(Role.COVER_POST), waves.get(waves.size() - 2).size());
             if (dz == 0) for (var w : p.writes()) if (Math.abs(w.z()) <= 2)
                 assertFalse(w.y() >= 64 && w.y() < 68);
-            assertThrows(IllegalArgumentException.class, () -> plan(d.edit("curve", BridgeCurveTest.bend(12), 64, s)));
+            assertTrue(plan(d.edit("curve", BridgeCurveTest.bend(12), 64, s)).count(Role.ROOF) > 0);
         }
         store.save(project);
         assertEquals(project, store.load());

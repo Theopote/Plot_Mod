@@ -97,4 +97,48 @@ final class BridgeAuditFixTest {
         assertFalse(BridgeSite.detailStateMatches(flippedStairs, plannedStairs));
         assertFalse(BridgeSite.detailStateMatches("minecraft:stone", plannedWall));
     }
+
+    @Test void floatingSkyArchPlansWithoutAbutmentsAndSupportsCurves() {
+        var skyArch = PRESETS.get(SKY_ARCH);
+        var straight = design(skyArch, -18, 0, 18, 0);
+        var pStraight = plan(straight);
+        assertTrue(pStraight.count(Role.ARCH_RING) > 0);
+        assertEquals(0, pStraight.count(Role.ABUTMENT_BODY));
+
+        var curved = Design.draft("curved-arch").edit("curved-arch", BridgeCurveTest.bend(12), 64, skyArch);
+        var pCurved = plan(curved);
+        assertTrue(pCurved.count(Role.ARCH_RING) > 0);
+        assertTrue(pCurved.count(Role.ARCH_LINK) > 0);
+    }
+
+    @Test void curvedGlassSkybridgePlansCleanly() {
+        var glass = PRESETS.get("bridge.cover.skybridge");
+        var curved = Design.draft("curved-glass").edit("curved-glass", BridgeCurveTest.bend(12), 64, glass);
+        var p = plan(curved);
+        assertTrue(p.count(Role.COVER_POST) > 0);
+        assertTrue(p.count(Role.ROOF) > 0);
+        assertEquals(0, p.count(Role.PIER));
+        assertEquals(0, p.count(Role.ABUTMENT_BODY));
+    }
+
+    @Test void seaStayedBridgeSupportsFlowingWaterWithoutAbutments() {
+        var sea = PRESETS.get("bridge.stay.sea");
+        var d = design(sea, -36, 0, 36, 0);
+        var site = new ApproachChecks.LandSite();
+        site.overlay = (c, y) -> y >= 50 && y <= 58
+            ? BridgeSupports.Sample.of(BridgeSupports.Kind.FLOWING_WATER, "minecraft:water[level=2]") : null;
+        var p = BridgePlanner.plan(d, SlabChecks.key(d), SlabChecks.JOB, site);
+        assertTrue(p.count(Role.TOWER) > 0);
+        assertTrue(p.count(Role.STAY) > 0);
+        assertTrue(p.count(Role.PIER) > 0);
+        assertEquals(0, p.count(Role.ABUTMENT_BODY));
+    }
+
+    @Test void raisedBudgetAllowsLargeLandmarkBridgeOver8192Blocks() {
+        var box = PRESETS.get(BOX);
+        // 220m long * 11m wide box girder > 8192 blocks
+        var d = design(box, 0, 0, 220, 0);
+        var p = plan(d);
+        assertTrue(p.writes().size() > 8192, "expected > 8192 blocks, got " + p.writes().size());
+    }
 }

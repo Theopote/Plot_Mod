@@ -16,6 +16,7 @@ BridgeCatalogTest 在模拟场地逐一生成正式计划。直线沿 X 轴，�
 | 空腹立柱拱 | Open spandrel arch | bridge.arch.open_v1 | 36 × 9 | 1646 | 5 | cobblestone, gray_concrete, light_gray_concrete, smooth_stone, stone_bricks |
 | 双肋混凝土拱 | Twin concrete ribs | bridge.arch.rib_v1 | 36 × 9 | 1216 | 5 | cobblestone, gray_concrete, light_gray_concrete, smooth_stone, stone_bricks |
 | 穿越式拱 | Through arch | bridge.arch.through_v1 | 36 × 9 | 1328 | 14 | cobblestone, gray_concrete, light_gray_concrete, smooth_stone, stone_bricks |
+| 悬空峡谷拱桥 | Floating canyon arch | bridge.arch.sky_arch | 36 × 7 | 1330 | 1 | deepslate_bricks, polished_deepslate, stone_bricks |
 | 直柱刚构 | Straight frame | bridge.frame.straight_v1 | 36 × 11 | 1956 | 15 | gray_concrete, light_gray_concrete, smooth_stone, stone_bricks |
 | V 形刚构 | V frame | bridge.frame.v_v1 | 36 × 11 | 1982 | 15 | gray_concrete, light_gray_concrete, smooth_stone, stone_bricks |
 | 门式刚构 | Portal frame | bridge.frame.portal_v1 | 36 × 11 | 2018 | 15 | gray_concrete, light_gray_concrete, smooth_stone, stone_bricks |
@@ -27,6 +28,7 @@ BridgeCatalogTest 在模拟场地逐一生成正式计划。直线沿 X 轴，�
 | A 形双塔半扇索 | Twin A towers, semi-fan | bridge.stay.semi | 72 × 11 | 3238 | 29 | gray_concrete, light_gray_concrete, smooth_stone, stone_bricks, white_concrete |
 | 独柱中央索面 | Single central pylon | bridge.stay.central | 72 × 11 | 2575 | 29 | gray_concrete, light_gray_concrete, smooth_stone, stone_bricks, white_concrete |
 | H 形双塔竖琴索 | Twin H towers, harp | bridge.stay.harp | 72 × 11 | 3110 | 29 | gray_concrete, light_gray_concrete, smooth_stone, stone_bricks, white_concrete |
+| 跨海斜拉大桥 | Sea cable-stayed bridge | bridge.stay.sea | 72 × 11 | 2439 | 16 | gray_concrete, iron_bars, smooth_stone, stone_bricks, white_concrete |
 | 经典双塔悬索 | Classic twin towers | bridge.suspension.classic | 72 × 13 | 3778 | 30 | black_concrete, gray_concrete, light_gray_concrete, smooth_stone, stone_bricks |
 | 轻型公路悬索 | Light road suspension | bridge.suspension.road | 72 × 11 | 3200 | 30 | black_concrete, gray_concrete, light_gray_concrete, smooth_stone, stone_bricks |
 | 步行悬索 | Suspension footbridge | bridge.suspension.foot | 72 × 9 | 2720 | 30 | black_concrete, gray_concrete, oak_planks, stone_bricks |
@@ -36,6 +38,8 @@ BridgeCatalogTest 在模拟场地逐一生成正式计划。直线沿 X 轴，�
 | 木廊桥 | Timber covered bridge | bridge.cover.wood | 36 × 7 | 928 | 3 | oak_planks, spruce_planks, stone_bricks |
 | 石木廊桥 | Stone and timber bridge | bridge.cover.stone | 36 × 9 | 1404 | 3 | smooth_stone, spruce_planks, stone_bricks |
 | 现代有盖步行桥 | Modern covered footbridge | bridge.cover.modern | 36 × 7 | 836 | 3 | light_gray_concrete, smooth_stone, stone_bricks |
+| 中式木廊桥 | Chinese timber pavilion bridge | bridge.cover.chinese | 36 × 9 | 1460 | 16 | deepslate_tiles, red_concrete, spruce_planks, stone_bricks |
+| 现代玻璃天桥 | Modern glass skybridge | bridge.cover.skybridge | 36 × 7 | 1044 | 3 | light_blue_stained_glass_pane, light_gray_concrete, quartz_block, smooth_quartz |
 
 ## 路径适用范围
 

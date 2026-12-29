@@ -298,7 +298,7 @@ final class AbutmentChecks {
         var deep = new LandSite();
         deep.height = c -> -100;
         reject("no_ground", () -> make(bridge(SLAB, null, abut(AbutmentPlacement.BOTH, 7, 2), 1, 32), deep));
-        reject("budget", () -> make(bridge(SLAB, null, abut(AbutmentPlacement.BOTH, 64, 32), 1, 200),
+        reject("terrain_budget", () -> make(bridge(SLAB, null, abut(AbutmentPlacement.BOTH, 64, 32), 1, 200),
             new LandSite() {
                 { height = c -> 0; }
             }));
@@ -921,9 +921,9 @@ final class AbutmentChecks {
 
     /** A413: Shared probe budget exhausts once across pier feet + abutment columns. */
     static void a413_sharedProbeBudget() {
-        // 25 pier stations × 5×2 feet = 250 columns; BOTH abut add more → >256 on one budget.
+        // 102 pier stations × 5×2 feet = 1020 columns; BOTH abut add more → >1024 on one budget.
         var support = new SupportSpec(LayoutMode.MANUAL, 0, Pier.WALL, 5, 2, 0, 7, 2, 1, CAP, POST, false);
-        var d = bridge(SLAB, support, abut(AbutmentPlacement.BOTH, 7, 2), 26, 200);
+        var d = bridge(SLAB, support, abut(AbutmentPlacement.BOTH, 7, 2), 103, 800);
         reject("terrain_budget", () -> make(d));
         // Reads: seed near READ_LIMIT then abut append on shared budget.
         var site = new LandSite();

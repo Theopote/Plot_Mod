@@ -17,8 +17,9 @@ public record BridgeCover(boolean gabled, int height, int spacing, int rise, boo
 
     void validate(Design d) {
         var s = d.section();
-        if (d.profile() != null || d.alignment().shape() != null || s.structure().straightLevelOnly()
-                || s.crossSection() != null || s.width() < 7 || d.alignment().length() < 6
+        double len = BridgePath.constructionLength(d.alignment(), s.width());
+        if (d.profile() != null || s.structure().straightLevelOnly()
+                || s.crossSection() != null || s.width() < 7 || len < 6
                 || rise > (s.width() - 1) / 2) throw new IllegalArgumentException("cover_size");
     }
 

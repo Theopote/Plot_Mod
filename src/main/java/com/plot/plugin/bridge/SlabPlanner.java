@@ -7,9 +7,9 @@ import java.math.BigDecimal;
 
 /** Pure scan conversion. Integer X/Z are cell boundaries, not cell centers. */
 public final class SlabPlanner {
-    public static final int MAX_COLUMNS = 4096;
-    public static final int MAX_WRITES = 8192;
-    static final int MAX_ROWS = 1024;
+    public static final int MAX_COLUMNS = 16384;
+    public static final int MAX_WRITES = 65536;
+    static final int MAX_ROWS = 2048;
 
     public record Point(double x, double z) {}
     public record Palette(String surface, String body) {}

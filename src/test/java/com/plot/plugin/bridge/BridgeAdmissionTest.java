@@ -37,7 +37,7 @@ final class BridgeAdmissionTest {
         writes.forEach(w -> roles.put(w, Role.DECK_BODY));
         var atLimit = new BridgePlacementPlan(key, SlabChecks.JOB, writes, List.of(),
             MaterialStatus.VERIFIED, null, roles);
-        assertEquals(8192, atLimit.writes().size());
+        assertEquals(SlabPlanner.MAX_WRITES, atLimit.writes().size());
         var oversized = new AbstractList<Write>() {
             public int size() { return SlabPlanner.MAX_WRITES + 1; }
             public Write get(int index) { throw new AssertionError("Oversized input was traversed"); }

@@ -494,7 +494,7 @@ final class ApproachChecks {
 
     static void h463_budget() {
         reject("terrain_budget", () -> {
-            var d = withApproach(deck(40), approach(ApproachPlacement.BOTH, 32));
+            var wide = deck(40); wide = wide.edit(wide.name(), wide.alignment(), wide.elevation(), new Section(Structure.BEAM_SLAB, 1, 20, 2, wide.section().materials())); var d = withApproach(wide, approach(ApproachPlacement.BOTH, 32));
             BridgeApproach.prepare(d);
         });
         // Exhaust READ_LIMIT: high column top + deep ground → many AIR probes per column.
@@ -507,7 +507,7 @@ final class ApproachChecks {
         check("terrain_budget".equals(r.issue()) || "no_ground".equals(r.issue())
             || "bounds".equals(r.issue()));
         check(r.diffs().isEmpty()); // no half-finished success payload
-        check(ProbeBudget.READ_LIMIT == 12288);
+        check(ProbeBudget.READ_LIMIT == 65536);
     }
 
     static void h464_cacheInvalidation() {
@@ -1062,10 +1062,10 @@ final class ApproachChecks {
 
     /** H495: Shared ProbeBudget caps + joint stress under approach. */
     static void h495_sharedBudget() {
-        check(ProbeBudget.READ_LIMIT == 12288);
-        check(ProbeBudget.MAX_COLUMNS == 256);
+        check(ProbeBudget.READ_LIMIT == 65536);
+        check(ProbeBudget.MAX_COLUMNS == 1024);
         check(BridgeSupports.MAX_DEPTH == 96);
-        check(SlabPlanner.MAX_WRITES == 8192);
+        check(SlabPlanner.MAX_WRITES == 65536);
         var site = new LandSite();
         site.height = c -> 63;
         site.topSolid = c -> 63;
@@ -1974,7 +1974,7 @@ final class ApproachChecks {
 
     /** H520: Shared ProbeBudget overflow on full analyze path. */
     static void h520_budgetOverflow() throws Exception {
-        check(ProbeBudget.READ_LIMIT == 12288);
+        check(ProbeBudget.READ_LIMIT == 65536);
         var budget = new ProbeBudget();
         var reads = ProbeBudget.class.getDeclaredField("reads");
         reads.setAccessible(true);

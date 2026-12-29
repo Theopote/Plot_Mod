@@ -162,24 +162,39 @@ final class BridgeSite implements BridgeSupports.Land {
         return connection + "|" + dim + "|" + System.identityHashCode(w) + "|" + projection().toString();
     }
 
+    static boolean replaceableFoliage(BlockState state) {
+        if (state == null || state.isAir() || state.hasBlockEntity() || !state.getFluidState().isEmpty())
+            return false;
+        Block block = state.getBlock();
+        return state.isReplaceable()
+            || block instanceof LeavesBlock
+            || block instanceof PlantBlock
+            || block instanceof VineBlock
+            || block instanceof SnowBlock;
+    }
+
     /**
      * Shared terrain classification for production probe and ServerWorld GameTests.
      * Caller is responsible for chunk/bounds checks.
      */
     static Sample classify(BlockState state, World w, BlockPos pos) {
         if (state.isOf(Blocks.VOID_AIR)) return Sample.of(Kind.UNAVAILABLE, describe(state));
-        if (state.isOf(Blocks.AIR) || state.isOf(Blocks.CAVE_AIR)) return Sample.air();
+        if (state.isOf(Blocks.AIR) || state.isOf(Blocks.CAVE_AIR) || replaceableFoliage(state))
+            return Sample.air();
         FluidState fluid = state.getFluidState();
         if (!fluid.isEmpty()) {
             if (!(state.getBlock() instanceof FluidBlock)
                     || fluid.getFluid() == net.minecraft.fluid.Fluids.LAVA
+                    || fluid.getFluid() == net.minecraft.fluid.Fluids.FLOWING_WATER && false
                     || fluid.getFluid() == net.minecraft.fluid.Fluids.FLOWING_LAVA)
                 return Sample.of(Kind.PROTECTED, describe(state));
             if (fluid.isStill() && fluid.getFluid() == net.minecraft.fluid.Fluids.WATER)
                 return Sample.of(Kind.WATER_SOURCE, describe(state));
             return Sample.of(Kind.FLOWING_WATER, describe(state));
         }
-        if (!com.plot.core.terrain.EngineeringTerrainService.isEngineeringTerrain(state)
+        boolean validSupport = com.plot.core.terrain.EngineeringTerrainService.isEngineeringTerrain(state)
+            || stable(state, w, pos);
+        if (!validSupport
                 || state.hasBlockEntity() || state.getBlock() instanceof FallingBlock
                 || !state.isFullCube(w, pos) || !Block.isShapeFullCube(state.getCollisionShape(w, pos)))
             return Sample.of(Kind.PROTECTED, describe(state));
@@ -220,7 +235,8 @@ final class BridgeSite implements BridgeSupports.Land {
     }
 
     private static boolean restorable(BlockState state, World w, BlockPos pos) {
-        return state.isOf(Blocks.AIR) || state.isOf(Blocks.CAVE_AIR) || stable(state, w, pos);
+        return state.isOf(Blocks.AIR) || state.isOf(Blocks.CAVE_AIR)
+            || replaceableFoliage(state) || stable(state, w, pos);
     }
 
     /**
@@ -283,7 +299,7 @@ final class BridgeSite implements BridgeSupports.Land {
         String water = snapshot.waterAt(pos.getX(), pos.getY(), pos.getZ());
         if (water == null) return false;
         Sample s = probe(new Cell(pos.getX(), pos.getZ()), pos.getY());
-        return s.kind() == Kind.WATER_SOURCE && water.equals(s.state());
+        return (s.kind() == Kind.WATER_SOURCE || s.kind() == Kind.FLOWING_WATER) && water.equals(s.state());
     }
 
     boolean matchesExpected(BlockPos pos, String expected) {

@@ -164,8 +164,8 @@ final class SlabChecks {
 
     static void budget() {
         var site = new Site();
-        for (Design d : List.of(design(0, 0, 600, 600, 4, 2), design(0, 0, 2000, 2000, 1, 1),
-                design(0, 0, 100, 0, 30, 5))) {
+        for (Design d : List.of(design(0, 0, 2000, 2000, 8, 2), design(0, 0, 3000, 3000, 1, 1),
+                design(0, 0, 500, 0, 30, 5))) {
             reject("budget", () -> SlabPlanner.plan(d, key(d), JOB, site));
         }
         check(site.columns == 0);

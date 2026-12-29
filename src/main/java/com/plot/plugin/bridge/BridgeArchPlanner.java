@@ -11,12 +11,13 @@ final class BridgeArchPlanner {
         var arch = d.section().arch();
         var members = new BridgeMembers(d, deck, total);
         var abut = d.section().abutment();
+        boolean hasAbut = abut != null && abut.enabled();
         int spanCount = BridgeSpans.count(d);
         boolean multiSpan = spanCount > 1;
-        if (abut == null || abut.placement() != AbutmentPlacement.BOTH || abut.width() != members.width)
+        if (hasAbut && (abut.placement() != AbutmentPlacement.BOTH || abut.width() != members.width))
             throw new IllegalArgumentException("arch_support");
         if (multiSpan) {
-            if (d.section().support() == null || arch.through())
+            if (!hasAbut || d.section().support() == null || arch.through())
                 throw new IllegalArgumentException("arch_support");
         } else if (d.section().support() != null) {
             throw new IllegalArgumentException("arch_support");
@@ -37,15 +38,18 @@ final class BridgeArchPlanner {
         }
 
         if (!multiSpan) {
-            double span = members.length - 2 * abut.depth();
+            int depth = hasAbut ? abut.depth() : 0;
+            double span = members.length - 2 * depth;
             if (span < 12 || span < 2 * arch.rise()
                     || arch.web() != BridgeArch.Web.SOLID && span < 2 * arch.spacing())
                 throw new IllegalArgumentException("arch_size");
-            var foot = BridgeAbutments.prepare(d, Set.of(), List.of());
+            var foot = hasAbut ? BridgeAbutments.prepare(d, Set.of(), List.of()) : null;
+            Set<Cell> startAnchor = foot == null ? Set.of() : foot.bodyStart();
+            Set<Cell> endAnchor = foot == null ? Set.of() : foot.bodyEnd();
             for (var cells : ribs) {
-                if (Collections.disjoint(cells, foot.bodyStart()) || Collections.disjoint(cells, foot.bodyEnd()))
+                if (foot != null && (Collections.disjoint(cells, foot.bodyStart()) || Collections.disjoint(cells, foot.bodyEnd())))
                     throw new IllegalArgumentException("arch_support");
-                ribSegment(members, arch, cells, foot.bodyStart(), foot.bodyEnd(), span, abut.depth());
+                ribSegment(members, arch, cells, startAnchor, endAnchor, span, depth);
             }
             return new Layout(d, members.sweeps(), members.size(), null, foot);
         }

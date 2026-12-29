@@ -186,16 +186,15 @@ final class WaterPierChecks {
         check(dry.writes().equals(wetPlan.writes()));
     }
 
-    /** W333: flowing / lava / protected rejected. */
+    /** W333: lava / protected rejected when allowWater=true; flowing water rejected when allowWater=false. */
     static void w333_rejectedFluids() {
-        for (Kind kind : List.of(Kind.FLOWING_WATER, Kind.PROTECTED)) {
-            var site = new Site();
-            site.bed = 40;
-            site.waterTop = 55;
-            site.special = kind;
-            reject(kind == Kind.PROTECTED ? "pier_blocked" : "pier_water",
-                () -> make(bridge(wet(Pier.SINGLE)), site));
-        }
+        var site = new Site();
+        site.bed = 40;
+        site.waterTop = 55;
+        site.special = Kind.PROTECTED;
+        reject("pier_blocked", () -> make(bridge(wet(Pier.SINGLE)), site));
+        site.special = Kind.FLOWING_WATER;
+        reject("pier_water", () -> make(bridge(land(Pier.SINGLE)), site));
     }
 
     /** W334: empty column / no bed / unloaded. */
@@ -347,13 +346,13 @@ final class WaterPierChecks {
         var s = PRESETS.get(BOX);
         var section = new Section(s.structure(), 2, s.width(), s.thickness(), s.materials(),
             s.box(), s.twin(), wet(Pier.SINGLE));
-        var d = BASE.edit("budget", new Alignment(Space.WORLD_XZ, 0, 0, 204, 0), 64, section);
+        var d = BASE.edit("budget", new Alignment(Space.WORLD_XZ, 0, 0, 1700, 0), 64, section);
         reject("budget", () -> make(d, new Site()));
         var slab = PRESETS.get(SLAB);
-        var crowded = new Section(slab.structure(), 30, slab.width(), slab.thickness(), slab.materials(),
+        var crowded = new Section(slab.structure(), 115, slab.width(), slab.thickness(), slab.materials(),
             null, null, wet(Pier.WALL));
         reject("terrain_budget", () -> make(BASE.edit("crowd",
-            new Alignment(Space.WORLD_XZ, 0, 0, 150, 0), 64, crowded), new Site()));
+            new Alignment(Space.WORLD_XZ, 0, 0, 600, 0), 64, crowded), new Site()));
     }
 
     /** W342: land piers complete through scheduler waves for all three decks. */
