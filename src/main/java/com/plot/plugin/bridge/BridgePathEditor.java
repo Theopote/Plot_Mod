@@ -108,17 +108,21 @@ final class BridgePathEditor {
                 var a = current.get();
                 if (a == null) throw new IllegalArgumentException("PATH_REQUIRED");
                 begin(a);
-                ImGui.openPopup(modalTitle);
+                windowOpen.set(true);
             } catch (IllegalArgumentException bad) {
                 error = "PATH_REQUIRED";
             }
         }
-        if (!ImGui.beginPopupModal(modalTitle, ImGuiWindowFlags.AlwaysAutoResize)) {
+        if (!windowOpen.get()) {
             if ("PATH_REQUIRED".equals(error)) ImGui.textColored(PluginUiColors.WARNING, tr(error));
             return null;
         }
+        if (!ImGui.begin(modalTitle, windowOpen, ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoCollapse)) {
+            ImGui.end();
+            return null;
+        }
         try {
-            if (points.isEmpty()) { ImGui.closeCurrentPopup(); return null; }
+            if (points.isEmpty()) { windowOpen.set(false); return null; }
             plot();
             ImGui.textUnformatted(tr("path_node") + " " + (selected + 1) + "/" + points.size());
             if (ImGui.inputText("X", x) | ImGui.inputText("Z", z)) {
@@ -162,18 +166,20 @@ final class BridgePathEditor {
                 var shape = points.size() == 2 ? null : new BridgePath.Shape(
                     List.copyOf(points.subList(1, points.size() - 1)), Double.parseDouble(radius.get().strip()));
                 var alignment = new Alignment(Space.WORLD_XZ, a.x(), a.z(), b.x(), b.z(), shape);
-                ImGui.closeCurrentPopup();
+                windowOpen.set(false);
                 return new Edit(alignment, reversed);
             }
             ImGui.sameLine();
-            if (ImGui.button(tr("discard"))) ImGui.closeCurrentPopup();
+            if (ImGui.button(tr("discard"))) windowOpen.set(false);
         } catch (NumberFormatException incomplete) {
             error = "number_error";
         } catch (IllegalArgumentException invalid) {
             error = BridgeRuntime.diagnostic(invalid);
         } finally {
-            ImGui.endPopup();
+            ImGui.end();
         }
         return null;
     }
+
+    private final imgui.type.ImBoolean windowOpen = new imgui.type.ImBoolean(false);
 }

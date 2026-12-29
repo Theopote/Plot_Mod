@@ -194,6 +194,30 @@ final class BridgeSite implements BridgeSupports.Land {
             && state.canPlaceAt(w, pos) && !state.hasRandomTicks();
     }
 
+    /**
+     * Architectural detail allow-list for non-load-bearing roles (railings, lights, stays, cables,
+     * hangers, cover posts/roofs). Keeps {@link #stable} strict for structural blocks and terrain.
+     */
+    static boolean detailMaterial(BlockState state, World w, BlockPos pos) {
+        if (stable(state, w, pos)) return true;
+        Block block = state.getBlock();
+        if (state.isAir() || state.hasBlockEntity() || !state.getFluidState().isEmpty()
+                || block instanceof FallingBlock || state.getHardness(w, pos) < 0
+                || state.hasRandomTicks()) return false;
+        return block instanceof WallBlock
+            || block instanceof FenceBlock
+            || block instanceof FenceGateBlock
+            || block instanceof PaneBlock
+            || block instanceof ChainBlock
+            || block instanceof LanternBlock
+            || block instanceof SlabBlock
+            || block instanceof StairsBlock
+            || block instanceof TrapdoorBlock
+            || block instanceof TransparentBlock
+            || block instanceof OxidizableBlock
+            || state.getLuminance() > 0;
+    }
+
     private static boolean restorable(BlockState state, World w, BlockPos pos) {
         return state.isOf(Blocks.AIR) || state.isOf(Blocks.CAVE_AIR) || stable(state, w, pos);
     }
@@ -327,6 +351,17 @@ final class BridgeSite implements BridgeSupports.Land {
     static String verifyMaterial(String input, World world) {
         BlockState state = parse(input);
         if (!stable(state, world, BlockPos.ORIGIN)) throw new IllegalArgumentException("material");
+        return describe(state);
+    }
+
+    @Override
+    public String verifyDetailMaterial(String input) {
+        return verifyDetailMaterial(input, world());
+    }
+
+    static String verifyDetailMaterial(String input, World world) {
+        BlockState state = parse(input);
+        if (!detailMaterial(state, world, BlockPos.ORIGIN)) throw new IllegalArgumentException("material");
         return describe(state);
     }
 }

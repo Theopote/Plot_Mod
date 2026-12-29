@@ -136,6 +136,12 @@ public final class BridgeStore {
                 var cross = section.getAsJsonObject("crossSection");
                 for (String side : java.util.List.of("leftRailing", "rightRailing", "lights"))
                     if (cross.has(side) && cross.get(side).isJsonNull()) cross.remove(side);
+                if (cross.has("lights") && cross.get("lights").isJsonObject()) {
+                    var lights = cross.getAsJsonObject("lights");
+                    if (lights.has("material") && (lights.get("material").isJsonNull()
+                            || lights.get("material").getAsString().isBlank()))
+                        lights.remove("material");
+                }
             }
             if (section.get("box").isJsonNull()) section.remove("box");
             if (section.get("twin").isJsonNull()) section.remove("twin");

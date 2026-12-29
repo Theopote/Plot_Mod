@@ -252,7 +252,6 @@ public final class BridgePanel {
         error = null;
         invalidateDraftCache();
         if (d == null) return;
-        presetFamily = familyIndexFor(d.section());
         loadSection(d.section(), true);
         name.set(d.name());
         Alignment a = d.alignment();
@@ -502,10 +501,23 @@ public final class BridgePanel {
                 ImGui.beginDisabled(!canUndoDesign());
                 if (ImGui.smallButton(tr("undo_action") + "##design_undo")) undoDesign();
                 ImGui.endDisabled();
+                if (dirty && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+                    ImGui.setTooltip(tr("tip_undo_dirty"));
+                }
                 nextAction("redo_action");
                 ImGui.beginDisabled(!canRedoDesign());
                 if (ImGui.smallButton(tr("redo_action") + "##design_redo")) redoDesign();
                 ImGui.endDisabled();
+                if (dirty && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+                    ImGui.setTooltip(tr("tip_undo_dirty"));
+                }
+                if (runtime.canUndoWorldBuild()) {
+                    nextAction("undo_world_build");
+                    if (ImGui.smallButton(tr("undo_world_build") + "##top_undo_world")) {
+                        runtime.undoLastWorldBuild();
+                    }
+                    if (ImGui.isItemHovered()) ImGui.setTooltip(tr("tip_undo_world_build"));
+                }
                 Design summaryView = draftView();
                 renderSummaryBar(summaryView != null ? summaryView : selected);
             }
@@ -538,7 +550,14 @@ public final class BridgePanel {
             ImGui.popID();
         }
         if (selected != null) {
-            presetBrowser.render(preset -> choose(preset, true));
+            presetBrowser.render(preset -> {
+                if (hasCustomOverrides()) {
+                    pendingResetSection = preset;
+                    pendingResetPromptKey = "confirm_reset_section";
+                } else {
+                    choose(preset, true);
+                }
+            });
         }
     }
 
@@ -585,7 +604,12 @@ public final class BridgePanel {
                 }
             }
         }
-        if (source == null || pendingSync != null) return;
+        if (source == null || pendingSync != null) {
+            if (old == null && source == null) {
+                wrappedStatus(PluginUiColors.HINT_GRAY, tr("road_import_prereq_hint"));
+            }
+            return;
+        }
         ImGui.textUnformatted(tr("road_import") + "  " + source.edge());
         ImGui.inputText(tr("road_from"), roadStart);
         ImGui.inputText(tr("road_to"), roadEnd);
@@ -1255,8 +1279,6 @@ public final class BridgePanel {
         };
     }
 
-    private int presetFamily;
-
     private void design() {
         if (!hasDesign()) return;
         Design liveView = draftView();
@@ -1287,6 +1309,7 @@ public final class BridgePanel {
             }
             ImGui.endCombo();
         }
+        if (ImGui.isItemHovered()) ImGui.setTooltip(tr("tip_structure"));
         Design fitView = draftView();
         if (BridgePathFit.applicable(fitView) && ImGui.button(tr("fit_path"))) {
             try {
@@ -1677,8 +1700,16 @@ public final class BridgePanel {
             counts(r.total(), r.sent(), r.success(), r.unchanged(), r.failed(), r.unconfirmedIndices().size());
             if (!r.unconfirmedIndices().isEmpty() || task.orphaned()) wrappedStatus(PluginUiColors.WARNING, tr("audit"));
             if (replay && !complete && !r.isFullSuccess()) wrappedStatus(PluginUiColors.WARNING, tr("retry_history"));
-            if (task.operation().equals("construction") && r.success() > 0 && !task.orphaned())
+            if (task.operation().equals("construction") && r.success() > 0 && !task.orphaned()) {
                 wrappedStatus(PluginUiColors.HINT_GRAY, tr("undo_hint"));
+                if (runtime.canUndoWorldBuild() && ImGui.button(tr("undo_world_build") + "##gen_undo_world")) {
+                    runtime.undoLastWorldBuild();
+                }
+            }
+        }
+        String readinessWarn = runtime.worldReadinessWarning();
+        if (readinessWarn != null && !readinessWarn.isBlank()) {
+            wrappedStatus(PluginUiColors.WARNING, readinessWarn);
         }
         if (dirty) {
             wrappedStatus(PluginUiColors.WARNING, tr("generate_dirty_hint"));
@@ -1744,6 +1775,7 @@ public final class BridgePanel {
             }
         }
         if (ImGui.button(tr("preview"))) runtime.refresh(selected);
+        if (ImGui.isItemHovered()) ImGui.setTooltip(tr("tip_preview"));
         if (runtime.count() > 0) {
             nextAction("clear");
             if (ImGui.button(tr("clear"))) {
@@ -1873,10 +1905,14 @@ public final class BridgePanel {
                 }
             }
             if (runtime.current(lastComparison)) {
+                if (omittedClears >= 0) {
+                    wrappedStatus(roadAudit != null ? PluginUiColors.STATUS_OK : PluginUiColors.WARNING,
+                        roadAudit == null ? tr("road_audit_blocked")
+                            : tr("road_audit") + " " + roadAudit.roadWrites() + " / " + roadAudit.bridgeWrites()
+                                + " / " + roadAudit.sharedSurfaces());
+                }
+                if (ImGui.collapsingHeader(tr("road_diagnostics_details"))) {
                 if (omittedClears >= 0) ImGui.textWrapped(tr("road_recheck_result") + " " + omittedClears);
-                if (omittedClears >= 0) ImGui.textWrapped(roadAudit == null ? tr("road_audit_blocked")
-                    : tr("road_audit") + " " + roadAudit.roadWrites() + " / " + roadAudit.bridgeWrites()
-                        + " / " + roadAudit.sharedSurfaces());
                 var c = lastComparison.comparison();
                 var report = lastComparison.seams();
                 var ownership = lastComparison.ownership();
@@ -1948,18 +1984,36 @@ public final class BridgePanel {
                         .collect(java.util.stream.Collectors.joining(" / "));
                     ImGui.textUnformatted(pos.x() + ", " + pos.y() + ", " + pos.z() + "  " + rolesLabel);
                 }
+                }
             }
         } else if (cutFrozen) {
             ImGui.beginDisabled();
             ImGui.button(tr("construct"));
             ImGui.endDisabled();
             ImGui.textWrapped(tr("approach_excav_preview_only"));
-        } else if (runtime.confirming()) {
-            ImGui.textWrapped(tr("warning"));
-            if (ImGui.button(tr("construct"))) runtime.build(selected);
-            nextAction("cancel");
-            if (ImGui.button(tr("cancel"))) runtime.confirm(false);
-        } else if (ImGui.button(tr("prepare"))) runtime.confirm(true);
+        } else {
+            if (ImGui.button(tr("prepare"))) {
+                runtime.confirm(true);
+                ImGui.openPopup(tr("build_confirm_title") + "##bridge_build_confirm");
+            }
+            if (ImGui.isItemHovered()) ImGui.setTooltip(tr("tip_prepare"));
+            if (ImGui.beginPopupModal(tr("build_confirm_title") + "##bridge_build_confirm",
+                    imgui.flag.ImGuiWindowFlags.AlwaysAutoResize)) {
+                ImGui.textWrapped(String.format(Locale.ROOT, tr("build_confirm_summary"), runtime.count()));
+                ImGui.textWrapped(tr("warning"));
+                ImGui.spacing();
+                if (ImGui.button(tr("construct") + "##modal_construct")) {
+                    runtime.build(selected);
+                    ImGui.closeCurrentPopup();
+                }
+                ImGui.sameLine();
+                if (ImGui.button(tr("cancel") + "##modal_cancel")) {
+                    runtime.confirm(false);
+                    ImGui.closeCurrentPopup();
+                }
+                ImGui.endPopup();
+            }
+        }
     }
 
     private Alignment draftAlignment() {

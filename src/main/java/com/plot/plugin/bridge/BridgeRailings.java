@@ -18,8 +18,8 @@ final class BridgeRailings {
         var cross = design.section().crossSection();
         if (cross == null) return;
         if (!(site instanceof Land land)) throw new IllegalArgumentException("no_ground");
-        String left = cross.leftRailing() == null ? null : site.verifyMaterial(cross.leftRailing());
-        String right = cross.rightRailing() == null ? null : site.verifyMaterial(cross.rightRailing());
+        String left = cross.leftRailing() == null ? null : site.verifyDetailMaterial(cross.leftRailing());
+        String right = cross.rightRailing() == null ? null : site.verifyDetailMaterial(cross.rightRailing());
         var approach = BridgeApproach.active(design) ? BridgeApproach.allCells(BridgeApproach.prepare(design))
             : Set.<Cell>of();
         int deckCount = writes.size();
@@ -63,7 +63,7 @@ final class BridgeRailings {
         var cross = design.section().crossSection();
         var lights = reverse ? cross.lights().reversed() : cross.lights();
         var path = BridgePath.construction(reverse ? a.reversed() : a, cross.width());
-        String state = site.verifyMaterial("minecraft:sea_lantern");
+        String state = site.verifyDetailMaterial(lights.resolvedMaterial());
         int count = Math.max(1, (int) Math.round(path.length() / lights.spacing()));
         var leftRails = new ArrayList<Write>();
         var rightRails = new ArrayList<Write>();

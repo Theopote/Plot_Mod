@@ -1,0 +1,85 @@
+package com.plot.plugin.bridge;
+
+import com.plot.api.world.RoadSectionView;
+import com.plot.plugin.bridge.BridgeCrossSection.*;
+import com.plot.plugin.bridge.BridgeProject.*;
+import java.nio.file.Path;
+import java.util.*;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import static com.plot.plugin.bridge.BeamSectionTest.*;
+import static com.plot.plugin.bridge.BridgeProject.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+final class BridgeAuditFixTest {
+    private static final String STONE = "minecraft:stone";
+
+    @Test void writeLedgerNormalizesCaveAirAndVoidAirToAir() {
+        assertEquals("minecraft:air", BridgeWriteLedger.normalizeAir("minecraft:cave_air"));
+        assertEquals("minecraft:air", BridgeWriteLedger.normalizeAir("minecraft:void_air"));
+        assertEquals("minecraft:air", BridgeWriteLedger.normalizeAir("minecraft:air"));
+        assertEquals(STONE, BridgeWriteLedger.normalizeAir(STONE));
+        assertNull(BridgeWriteLedger.normalizeAir(null));
+    }
+
+    @Test void bridgeRoadSeamsThrowsWhenAlignmentDivergesFromSource() {
+        var road = new RoadSectionView("p", "a.plot", "server", "overworld", "projection",
+            "road", "edge", 1, -20, 0, 20, 0, 63, 7, 0, 40,
+            new RoadSectionView.Bands(1, 1, 2, 3, 1, "road"), List.of());
+        var slice = road.slice(5, 35);
+        var imported = BridgeRoadImport.create("moved", slice);
+        var shifted = new Alignment(Space.WORLD_XZ, 10, 0, 40, 0);
+        var moved = imported.edit("moved", shifted, imported.elevation(), imported.section());
+        var project = BridgeProject.empty().add(moved);
+        var movedPlan = plan(moved);
+        var ex = assertThrows(IllegalArgumentException.class,
+            () -> BridgeRoadSeams.inspect(project, moved, movedPlan));
+        assertEquals("road_source", ex.getMessage());
+    }
+
+    @Test void multiSpanStoneArchViaductPlansWithPiersAndArches() {
+        var base = PRESETS.get(ARCH_PRESETS.getFirst());
+        var wallSupport = PRESETS.get(WALL).support();
+        int spans = wallSupport.mode() == LayoutMode.AUTO ? 1 : 2;
+        var multi = new Section(Structure.ARCH, spans, base.width(), base.thickness(), base.materials(),
+            null, null, wallSupport, base.abutment(), null, null, base.arch());
+        var d = design(multi, 0, 0, 68, 0);
+        var plan = plan(d);
+        assertTrue(plan.count(Role.ARCH_RING) > 0, "expected arch ring blocks");
+        assertTrue(plan.count(Role.ARCH_LINK) > 0, "expected arch spandrel/link blocks");
+        assertTrue(plan.count(Role.PIER) > 0, "expected intermediate pier blocks");
+        assertTrue(plan.count(Role.ABUTMENT_BODY) > 0, "expected abutment blocks");
+    }
+
+    @Test void customLampMaterialPlansAndRoundTrips(@TempDir Path dir) throws Exception {
+        var edge = new Band(Kind.EDGE, 1, STONE);
+        var bands = List.of(edge, new Band(Kind.WALK, 5, STONE), edge);
+        var customLights = new Lights(LightsSide.BOTH, 8, "minecraft:glowstone");
+        var cross = new BridgeCrossSection(Use.FOOT, bands, STONE, STONE, customLights);
+        var d = design(CrossSectionTest.section(cross), -16, 0, 16, 0);
+        var p = plan(d);
+        assertTrue(p.count(Role.LIGHT) > 0);
+        p.roles().forEach((w, role) -> {
+            if (role == Role.LIGHT) assertEquals("minecraft:glowstone", w.state());
+        });
+        var store = new BridgeStore(dir, "custom-lights", "custom-lights.plot");
+        var project = store.load().add(d);
+        store.save(project);
+        assertEquals(project, store.load());
+    }
+
+    @Test void orientPillarStateAlignsHorizontalMembersAlongCardinalAxis() {
+        var eastWest = new Alignment(Space.WORLD_XZ, 0, 0, 20, 0);
+        var northSouth = new Alignment(Space.WORLD_XZ, 0, 0, 0, 20);
+        assertEquals("minecraft:oak_log[axis=x]",
+            BridgePlanner.orientPillarState("minecraft:oak_log[axis=y]", Role.MAIN_GIRDER, eastWest));
+        assertEquals("minecraft:oak_log[axis=z]",
+            BridgePlanner.orientPillarState("minecraft:oak_log[axis=y]", Role.DECK_SURFACE, northSouth));
+        // Vertical members stay vertical
+        assertEquals("minecraft:oak_log[axis=y]",
+            BridgePlanner.orientPillarState("minecraft:oak_log[axis=y]", Role.PIER, eastWest));
+        // Explicit user axis is preserved
+        assertEquals("minecraft:oak_log[axis=z]",
+            BridgePlanner.orientPillarState("minecraft:oak_log[axis=z]", Role.MAIN_GIRDER, eastWest));
+    }
+}

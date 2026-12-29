@@ -492,15 +492,19 @@ final class BridgeProfileEditor {
             openRequested = false;
             try {
                 open(current.get(), runtime);
-                ImGui.openPopup(modalTitle);
+                windowOpen.set(true);
             } catch (IllegalArgumentException e) { error = BridgeRuntime.diagnostic(e); }
         }
-        if (!ImGui.beginPopupModal(modalTitle, ImGuiWindowFlags.AlwaysAutoResize)) {
+        if (!windowOpen.get()) {
             if (error != null && stations.isEmpty()) ImGui.textColored(PluginUiColors.WARNING, tr(error));
             return null;
         }
+        if (!ImGui.begin(modalTitle, windowOpen, ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoCollapse)) {
+            ImGui.end();
+            return null;
+        }
         try {
-            if (stations.isEmpty()) { ImGui.closeCurrentPopup(); return null; }
+            if (stations.isEmpty()) { windowOpen.set(false); return null; }
             ground = runtime.cachedProfileGround(design);
             ImGui.textColored(PluginUiColors.HINT_GRAY, tr("profile_hint_v2"));
             chart();
@@ -565,21 +569,23 @@ final class BridgeProfileEditor {
             }
             ImGui.sameLine();
             if (ImGui.smallButton(tr("profile_flat"))) {
-                ImGui.closeCurrentPopup();
+                windowOpen.set(false);
                 return new Edit(levels.getFirst(), null);
             }
 
             if (error != null) ImGui.textColored(PluginUiColors.ERROR, tr(error));
             if (ImGui.button(tr("apply"))) {
                 var edit = result();
-                ImGui.closeCurrentPopup();
+                windowOpen.set(false);
                 return edit;
             }
             ImGui.sameLine();
-            if (ImGui.button(tr("discard"))) ImGui.closeCurrentPopup();
+            if (ImGui.button(tr("discard"))) windowOpen.set(false);
         } catch (IllegalArgumentException e) {
             error = BridgeRuntime.diagnostic(e);
-        } finally { ImGui.endPopup(); }
+        } finally { ImGui.end(); }
         return null;
     }
+
+    private final imgui.type.ImBoolean windowOpen = new imgui.type.ImBoolean(false);
 }

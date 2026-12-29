@@ -354,16 +354,55 @@ final class BridgeRuntime {
 
     Alignment pick() {
         var selection = ctx.appState().getSelectedShapes();
-        if (selection.size() != 1 || !(selection.getFirst() instanceof LineShape line))
-            throw new IllegalArgumentException("pick_line");
+        if (selection.size() != 1) throw new IllegalArgumentException("pick_line");
+        var shape = selection.getFirst();
         try {
             site.projection();
-            Vec2d a = ctx.coordinates().canvasToMinecraftWorld(line.getStart());
-            Vec2d b = ctx.coordinates().canvasToMinecraftWorld(line.getEnd());
-            return new Alignment(Space.WORLD_XZ, a.x, a.y, b.x, b.y);
+            if (shape instanceof LineShape line) {
+                Vec2d a = ctx.coordinates().canvasToMinecraftWorld(line.getStart());
+                Vec2d b = ctx.coordinates().canvasToMinecraftWorld(line.getEnd());
+                return new Alignment(Space.WORLD_XZ, a.x, a.y, b.x, b.y);
+            }
+            if (shape instanceof com.plot.core.geometry.shapes.PolylineShape poly) {
+                var pts = poly.getPoints();
+                if (pts == null || pts.size() < 2 || pts.size() > BridgePath.MAX_INTERIOR + 2)
+                    throw new IllegalArgumentException("pick_line");
+                List<BridgePath.Point> world = new java.util.ArrayList<>(pts.size());
+                for (Vec2d pt : pts) {
+                    Vec2d w = ctx.coordinates().canvasToMinecraftWorld(pt);
+                    world.add(new BridgePath.Point(w.x, w.y));
+                }
+                var start = world.getFirst();
+                var end = world.getLast();
+                BridgePath.Shape curve = world.size() == 2 ? null
+                    : new BridgePath.Shape(List.copyOf(world.subList(1, world.size() - 1)), 6.0);
+                return new Alignment(Space.WORLD_XZ, start.x(), start.z(), end.x(), end.z(), curve);
+            }
+            throw new IllegalArgumentException("pick_line");
+        } catch (IllegalArgumentException bad) {
+            throw bad;
         } catch (RuntimeException unavailable) {
             throw new IllegalArgumentException("projection", unavailable);
         }
+    }
+
+    boolean canUndoWorldBuild() {
+        if (!ctx.hasWorldServices() || ctx.commands() == null || !ctx.commands().canUndo()) return false;
+        var top = ctx.commands().peekUndoCommand();
+        return top instanceof BridgeBuild && build == null && !ctx.placement().isBusy() && ctx.commands().editsAllowed();
+    }
+
+    void undoLastWorldBuild() {
+        if (canUndoWorldBuild()) {
+            ctx.commands().undo();
+        }
+    }
+
+    String worldReadinessWarning() {
+        if (!ctx.hasWorldServices() || ctx.projection() == null) return null;
+        var readiness = ctx.projection().checkWorldModificationReadiness();
+        if (readiness == null || readiness.ready()) return null;
+        return readiness.message();
     }
 
     void overlay(Design d, ImDrawList draw, CanvasCamera camera) {

@@ -27,6 +27,7 @@ final class BridgeCrossSectionEditor {
     private BridgeCrossSection value;
     private final ImBoolean left = new ImBoolean(), right = new ImBoolean();
     private final ImString leftState = new ImString(512), rightState = new ImString(512);
+    private final ImString lampState = new ImString(512);
 
     private static final class Row {
         Kind kind;
@@ -61,6 +62,7 @@ final class BridgeCrossSectionEditor {
         illuminated.set(value != null && value.lights() != null);
         spacing.set(illuminated.get() ? value.lights().spacing() : 8);
         side = illuminated.get() ? value.lights().side() : LightsSide.BOTH;
+        lampState.set(illuminated.get() ? value.lights().resolvedMaterial() : Lights.DEFAULT_MATERIAL);
         left.set(value != null && value.leftRailing() != null);
         right.set(value != null && value.rightRailing() != null);
         leftState.set(left.get() ? value.leftRailing() : "minecraft:stone_bricks");
@@ -82,15 +84,19 @@ final class BridgeCrossSectionEditor {
         if (ImGui.button(tr("cross_editor"))) {
             editToken++;
             begin(deckWidth, surface);
-            ImGui.openPopup(modalTitle);
+            windowOpen.set(true);
         }
         if (value != null) {
             ImGui.sameLine();
             ImGui.textUnformatted(tr("cross_" + value.use()) + " / " + value.bands().size());
         }
-        if (!ImGui.beginPopupModal(modalTitle, ImGuiWindowFlags.AlwaysAutoResize)) return false;
+        if (!windowOpen.get()) return false;
+        if (!ImGui.begin(modalTitle, windowOpen, ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoCollapse)) {
+            ImGui.end();
+            return false;
+        }
         try {
-            if (rows.isEmpty()) { ImGui.closeCurrentPopup(); return false; }
+            if (rows.isEmpty()) { windowOpen.set(false); return false; }
             ImGui.textUnformatted(tr("cross_editor"));
             if (ImGui.beginCombo(tr("cross_use"), tr("cross_" + use))) {
                 for (Use u : Use.values())
@@ -153,7 +159,7 @@ final class BridgeCrossSectionEditor {
             ImGui.sameLine();
             if (ImGui.button(tr("cross_reset"))) {
                 value = null;
-                ImGui.closeCurrentPopup();
+                windowOpen.set(false);
                 return true;
             }
             ImGui.checkbox(tr("cross_left"), left);
@@ -176,28 +182,35 @@ final class BridgeCrossSectionEditor {
                         if (ImGui.selectable(tr("light_" + candidate), side == candidate)) side = candidate;
                     ImGui.endCombo();
                 }
+                long tokLamp = editToken;
+                BridgeMaterialRow.render("lamp_mat", tr("lamp_material"), lampState,
+                    () -> tokLamp != editToken, null);
             }
             if (left.get() || right.get()) ImGui.textWrapped(tr("cross_edge_hint"));
             if (error != null) ImGui.textColored(PluginUiColors.ERROR, tr(error));
             if (ImGui.button(tr("apply"))) {
                 try {
+                    String lampRaw = lampState.get().strip();
+                    String lampMat = lampRaw.isEmpty() || lampRaw.equals(Lights.DEFAULT_MATERIAL) ? null : lampRaw;
                     value = new BridgeCrossSection(use, rows.stream().map(Row::band).toList(),
                         left.get() ? leftState.get().strip() : null, right.get() ? rightState.get().strip() : null,
-                        illuminated.get() ? new Lights(side, spacing.get()) : null);
+                        illuminated.get() ? new Lights(side, spacing.get(), lampMat) : null);
                     deckWidth.set(Integer.toString(value.width()));
-                    ImGui.closeCurrentPopup();
+                    windowOpen.set(false);
                     return true;
                 } catch (IllegalArgumentException invalid) {
                     error = BridgeRuntime.validationDiagnostic(invalid);
                 }
             }
             ImGui.sameLine();
-            if (ImGui.button(tr("discard"))) ImGui.closeCurrentPopup();
+            if (ImGui.button(tr("discard"))) windowOpen.set(false);
             return false;
         } finally {
-            ImGui.endPopup();
+            ImGui.end();
         }
     }
+
+    private final imgui.type.ImBoolean windowOpen = new imgui.type.ImBoolean(false);
 
     private String label(int i) {
         var row = rows.get(i);

@@ -422,16 +422,27 @@ final class BridgeBuild implements CommandService.AsyncReplay {
                 submission++;
                 result = done;
                 running = false;
-                for (int i : done.unconfirmedIndices()) {
-                    var write = request.get(i);
-                    if (!building) uncertainReplay.add(write.pos());
-                    audit("UNCONFIRMED", write, done.capturedBaselinesAtWriteTime().get(i));
+                try {
+                    var captured = done.capturedBaselinesAtWriteTime();
+                    for (int i : done.unconfirmedIndices()) {
+                        if (i < 0 || i >= request.size()) continue;
+                        var write = request.get(i);
+                        String base = i < captured.size() ? captured.get(i) : "";
+                        if (!building) {
+                            uncertainReplay.add(write.pos());
+                            audit("UNCONFIRMED", write, base);
+                        }
+                    }
+                    if (!building && (!current() || !access.owns(key))) {
+                        for (int i : done.successfulWriteIndices()) {
+                            if (i < 0 || i >= request.size()) continue;
+                            String base = i < captured.size() ? captured.get(i) : "";
+                            audit("DETACHED", request.get(i), base);
+                        }
+                    }
+                } finally {
+                    complete.accept(done);
                 }
-                if (!building && (!current() || !access.owns(key))) {
-                    for (int i : done.successfulWriteIndices())
-                        audit("DETACHED", request.get(i), done.capturedBaselinesAtWriteTime().get(i));
-                }
-                complete.accept(done);
             });
         } catch (RuntimeException error) {
             // A rejected enqueue may still retain its guard and completion callback.
@@ -570,7 +581,7 @@ final class BridgeBuild implements CommandService.AsyncReplay {
     void cancel() { stop = true; }
     ExecutionResult result() { return result; }
     ProgressSnapshot progress() {
-        if (!running && !scheduler.isBusy()) return null;
+        if (!running) return null;
         ProgressSnapshot snap = scheduler.getProgressSnapshot();
         if (snap == null) {
             return new ProgressSnapshot(progressed, total, aggSuccess, aggFailed, aggUnchanged, 0);

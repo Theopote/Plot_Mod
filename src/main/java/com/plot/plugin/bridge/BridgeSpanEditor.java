@@ -139,15 +139,19 @@ final class BridgeSpanEditor {
         if (ImGui.button(tr("span_edit"))) {
             try {
                 open(current.get());
-                ImGui.openPopup(modalTitle);
+                windowOpen.set(true);
             } catch (IllegalArgumentException e) { error = BridgeRuntime.diagnostic(e); }
         }
-        if (!ImGui.beginPopupModal(modalTitle, ImGuiWindowFlags.AlwaysAutoResize)) {
+        if (!windowOpen.get()) {
             if (base == null && error != null) ImGui.textColored(PluginUiColors.WARNING, tr(error));
             return null;
         }
+        if (!ImGui.begin(modalTitle, windowOpen, ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoCollapse)) {
+            ImGui.end();
+            return null;
+        }
         try {
-            if (base == null) { ImGui.closeCurrentPopup(); return null; }
+            if (base == null) { windowOpen.set(false); return null; }
             graph();
             if (base.section().support() != null) {
                 ImGui.inputInt(tr("manual_spans") + "##span_count", count);
@@ -183,14 +187,16 @@ final class BridgeSpanEditor {
                 var next = custom ? draft : draft.zones().isEmpty() ? null : new BridgeSpans(List.of(), draft.zones());
                 BridgePlanner.prepare(base.edit(base.name(), base.alignment(), base.elevation(),
                     base.section(), base.profile(), next));
-                ImGui.closeCurrentPopup();
+                windowOpen.set(false);
                 return new Edit(next);
             }
             ImGui.sameLine();
-            if (ImGui.button(tr("discard"))) ImGui.closeCurrentPopup();
+            if (ImGui.button(tr("discard"))) windowOpen.set(false);
         } catch (IllegalArgumentException e) {
             error = BridgeRuntime.diagnostic(e);
-        } finally { ImGui.endPopup(); }
+        } finally { ImGui.end(); }
         return null;
     }
+
+    private final imgui.type.ImBoolean windowOpen = new imgui.type.ImBoolean(false);
 }

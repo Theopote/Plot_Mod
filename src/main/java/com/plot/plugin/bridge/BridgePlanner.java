@@ -71,10 +71,27 @@ public final class BridgePlanner {
         return bands;
     }
 
+    private static boolean isDetailRole(Role role) {
+        return role == Role.STAY || role == Role.MAIN_CABLE || role == Role.HANGER
+            || role == Role.COVER_POST || role == Role.ROOF;
+    }
+
+    static String orientPillarState(String state, Role role, Alignment a) {
+        if (state == null || a == null || !cardinal(a) || !state.contains("axis=y")) return state;
+        boolean horizontalMember = role == Role.DECK_SURFACE || role == Role.DECK_BODY
+            || role == Role.MAIN_GIRDER || role == Role.TRUSS_CHORD || role == Role.ROOF;
+        if (!horizontalMember) return state;
+        if (a.z1() == a.z2()) return state.replace("axis=y", "axis=x");
+        if (a.x1() == a.x2()) return state.replace("axis=y", "axis=z");
+        return state;
+    }
+
     static Map<Role, String> materials(Design d, Site site) {
         var palette = new EnumMap<Role, String>(Role.class);
-        for (Role role : d.section().structure().roles())
-            palette.put(role, site.verifyMaterial(d.section().materials().get(role)));
+        for (Role role : d.section().structure().roles()) {
+            String raw = d.section().materials().get(role);
+            palette.put(role, isDetailRole(role) ? site.verifyDetailMaterial(raw) : site.verifyMaterial(raw));
+        }
         if (BridgeSupports.active(d)) {
             var spec = d.section().support();
             palette.put(Role.PIER_CAP,site.verifyMaterial(spec.capMaterial()));
@@ -92,8 +109,8 @@ public final class BridgePlanner {
             palette.put(Role.APPROACH_FILL, site.verifyMaterial(fill));
         }
         if (d.section().cover() != null) {
-            palette.put(Role.COVER_POST, site.verifyMaterial(d.section().cover().post()));
-            palette.put(Role.ROOF, site.verifyMaterial(d.section().cover().roof()));
+            palette.put(Role.COVER_POST, site.verifyDetailMaterial(d.section().cover().post()));
+            palette.put(Role.ROOF, site.verifyDetailMaterial(d.section().cover().roof()));
         }
         return palette;
     }
@@ -244,6 +261,7 @@ public final class BridgePlanner {
                     for (int y = sweep.bottom(); y < sweep.top(); y++) {
                         String state = partition != null && sweep.role() == Role.DECK_SURFACE
                             ? surfaces.get(partition.index(x, span.z)) : palette.get(sweep.role());
+                        state = orientPillarState(state, sweep.role(), design.alignment());
                         var write = new Write(x, y, span.z, state);
                         writes.add(write);
                         roles.put(write, sweep.role());

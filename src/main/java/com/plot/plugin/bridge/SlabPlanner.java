@@ -17,6 +17,7 @@ public final class SlabPlanner {
     public interface Site {
         void checkColumn(int x, int z, int bottom, int top);
         String verifyMaterial(String spec);
+        default String verifyDetailMaterial(String spec) { return verifyMaterial(spec); }
     }
 
     private SlabPlanner() {}

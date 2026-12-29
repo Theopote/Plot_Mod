@@ -28,10 +28,13 @@ final class BridgeRoadSeams {
         var boundaries = new ArrayList<Boundary>();
         // The original source must still describe both end frames.
         var a = design.alignment();
-        if (!source.via().isEmpty() && BridgeRoadImport.path(source).equals(a)) {
+        if (!BridgeRoadImport.path(source).equals(a)) {
+            throw new IllegalArgumentException("road_source");
+        }
+        if (!source.via().isEmpty()) {
             endFrame(source, deck, boundaries, source.from(), -1);
             endFrame(source, deck, boundaries, source.to(), 1);
-        } else if (source.via().isEmpty() && BridgeRoadImport.path(source).equals(a)) {
+        } else {
             int dx = (int) Math.signum(a.x2() - a.x1()), dz = (int) Math.signum(a.z2() - a.z1());
             for (var e : deck.entrySet()) {
                 var c = e.getKey();

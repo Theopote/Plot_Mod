@@ -49,30 +49,42 @@ final class BridgeWriteLedger {
         if (!matches(access)) throw new IllegalStateException("terrain_changed");
     }
 
+    static String normalizeAir(String state) {
+        if ("minecraft:cave_air".equals(state) || "minecraft:void_air".equals(state)) {
+            return "minecraft:air";
+        }
+        return state;
+    }
+
     private void witness(BlockPos pos, String state) {
-        if (state == null || state.isBlank() || !state.equals(expected.computeIfAbsent(pos, p -> state)))
+        String normalized = normalizeAir(state);
+        if (normalized == null || normalized.isBlank()
+                || !normalized.equals(expected.computeIfAbsent(pos, p -> normalized)))
             throw new IllegalStateException("terrain_changed");
     }
 
     boolean accepts(BlockPos pos, String baseline) {
-        return baseline != null && !uncertain.contains(pos) && baseline.equals(expected.get(pos));
+        String normalized = normalizeAir(baseline);
+        return normalized != null && !uncertain.contains(pos) && normalized.equals(expected.get(pos));
     }
 
     boolean dispatch(BlockWrite write, String baseline, BridgeBuild.Access access) {
         if (!accepts(write.pos(), baseline) || dispatched.containsKey(write.pos())) return false;
         for (BlockPos pos : dependencies.getOrDefault(write.pos(), Set.of())) {
-            String current = access.before(pos);
+            String current = normalizeAir(access.before(pos));
             // Same-batch siblings may still be in flight. They cannot unlock a later wave.
             if (current == null || !(accepts(pos, current) || current.equals(dispatched.get(pos)))) return false;
         }
-        if (!baseline.equals(write.blockId())) dispatched.put(write.pos(), write.blockId());
+        String normBase = normalizeAir(baseline);
+        String normTarget = normalizeAir(write.blockId());
+        if (!normBase.equals(normTarget)) dispatched.put(write.pos(), normTarget);
         return true;
     }
 
     boolean matches(BridgeBuild.Access access) {
         if (!uncertain.isEmpty()) return false;
         for (var entry : expected.entrySet())
-            if (!entry.getValue().equals(access.before(entry.getKey()))) return false;
+            if (!entry.getValue().equals(normalizeAir(access.before(entry.getKey())))) return false;
         return true;
     }
 
@@ -87,7 +99,7 @@ final class BridgeWriteLedger {
                 uncertain.add(w.pos());
                 valid = false;
             } else {
-                expected.put(w.pos(), w.blockId());
+                expected.put(w.pos(), normalizeAir(w.blockId()));
             }
         }
         // No-op entries never advance the image. On full completion every target must be accounted for.

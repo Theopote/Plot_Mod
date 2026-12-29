@@ -6,17 +6,29 @@ import java.util.Objects;
 /** Bands run from the directed alignment's positive normal to its negative normal. */
 public record BridgeCrossSection(Use use, List<Band> bands, String leftRailing, String rightRailing, Lights lights) {
     public enum LightsSide { LEFT, RIGHT, BOTH, ALTERNATE }
-    public record Lights(LightsSide side, int spacing) {
+    public record Lights(LightsSide side, int spacing, String material) {
+        public static final String DEFAULT_MATERIAL = "minecraft:sea_lantern";
+
+        public Lights(LightsSide side, int spacing) {
+            this(side, spacing, null);
+        }
+
         public Lights {
             Objects.requireNonNull(side);
             if (spacing < 3 || spacing > 64) throw new IllegalArgumentException("light_spacing");
+            material = material == null || material.isBlank() ? null : BridgeProject.canonicalState(material);
         }
+
+        public String resolvedMaterial() {
+            return material == null ? DEFAULT_MATERIAL : material;
+        }
+
         Lights reversed() {
             return new Lights(switch (side) {
                 case LEFT -> LightsSide.RIGHT;
                 case RIGHT -> LightsSide.LEFT;
                 default -> side;
-            }, spacing);
+            }, spacing, material);
         }
     }
 

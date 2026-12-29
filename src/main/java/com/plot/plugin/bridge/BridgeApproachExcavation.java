@@ -126,6 +126,7 @@ final class BridgeApproachExcavation {
             try {
                 site.checkReachable(v.x(), v.z(), v.y());
             } catch (RuntimeException e) {
+                rethrowGlobalAbort(e);
                 return new ColumnEvidence(c, groundY, walkY, surfaceY, foundationY, depth,
                     clears.voxels(), null, null, Verdict.UNSAFE, "excavation_reach");
             }
@@ -138,6 +139,7 @@ final class BridgeApproachExcavation {
             site.checkReachable(c.x(), c.z(), surfaceY);
             surface = site.probeExcavation(c, surfaceY);
         } catch (RuntimeException e) {
+            rethrowGlobalAbort(e);
             return new ColumnEvidence(c, groundY, walkY, surfaceY, foundationY, depth,
                 clears.voxels(), null, null, Verdict.UNSAFE, "excavation_reach");
         }
@@ -155,6 +157,7 @@ final class BridgeApproachExcavation {
             site.checkReachable(c.x(), c.z(), foundationY);
             foundation = site.probeExcavation(c, foundationY);
         } catch (RuntimeException e) {
+            rethrowGlobalAbort(e);
             return new ColumnEvidence(c, groundY, walkY, surfaceY, foundationY, depth,
                 clears.voxels(), surface.state(), null, Verdict.UNSAFE, "excavation_reach");
         }
@@ -247,18 +250,18 @@ final class BridgeApproachExcavation {
         String above = probeNeighborHazard(c, groundY + 1, site, budget, baselines);
         if (above != null) return new NeighborScan(above, baselines);
 
-        int topClear = ys.isEmpty() ? groundY : ys.get(ys.size() - 1);
-        boolean sameAbove = topClear == groundY;
         for (int[] d : dirs) {
             Cell n = new Cell(c.x() + d[0], c.z() + d[1]);
             String edge = probeNeighborHazard(n, groundY + 1, site, budget, baselines);
             if (edge != null) return new NeighborScan(edge, baselines);
-            if (!sameAbove) {
-                edge = probeNeighborHazard(n, topClear + 1, site, budget, baselines);
-                if (edge != null) return new NeighborScan(edge, baselines);
-            }
         }
         return new NeighborScan(null, baselines);
+    }
+
+    private static void rethrowGlobalAbort(RuntimeException e) {
+        if (e instanceof BridgeSupports.Problem p && ("chunk".equals(p.getMessage()) || "bounds".equals(p.getMessage()))) {
+            throw p;
+        }
     }
 
     private static String probeNeighborHazard(Cell n, int y, Land site, ProbeBudget budget,

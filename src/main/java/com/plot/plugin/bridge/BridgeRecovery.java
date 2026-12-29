@@ -112,10 +112,15 @@ final class BridgeRecovery {
             detached ? "DETACHED" : result.unconfirmedIndices().isEmpty() ? "INTERRUPTED" : "UNCONFIRMED", List.of());
         try {
             AtomicFileWriter.write(directory.resolve(entry.operationId() + ".json"), JSON.toJson(entry));
+            failed.remove(directory);
         } catch (IOException | RuntimeException error) {
             failed.add(directory);
             throw error;
         }
+    }
+
+    static void clearFailure(Path directory) {
+        if (directory != null) failed.remove(directory);
     }
 
     Entry read(Path path) throws IOException {

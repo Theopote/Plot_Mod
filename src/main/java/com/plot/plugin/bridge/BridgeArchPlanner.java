@@ -5,23 +5,28 @@ import com.plot.plugin.bridge.BridgeProject.*;
 import com.plot.plugin.bridge.BridgeSupports.Cell;
 import java.util.*;
 
-/** Single-span arch. The same per-column ring surface anchors every post and hanger. */
+/** Single-span or multi-span masonry/deck arch viaduct. */
 final class BridgeArchPlanner {
     static Layout prepare(Design d, List<Sweep> deck, int total) {
         var arch = d.section().arch();
         var members = new BridgeMembers(d, deck, total);
         var abut = d.section().abutment();
-        if (abut == null || abut.placement() != AbutmentPlacement.BOTH || abut.width() != members.width
-                || BridgeSpans.count(d) != 1 || d.section().support() != null)
+        int spanCount = BridgeSpans.count(d);
+        boolean multiSpan = spanCount > 1;
+        if (abut == null || abut.placement() != AbutmentPlacement.BOTH || abut.width() != members.width)
             throw new IllegalArgumentException("arch_support");
-        double span = members.length - 2 * abut.depth();
-        if (span < 12 || span < 2 * arch.rise() || arch.rise() < arch.thickness() + 2
-                || arch.ribWidth() > members.width || arch.paired() && members.width - 2 * arch.ribWidth() < 5
-                || arch.web() != BridgeArch.Web.SOLID && span < 2 * arch.spacing())
-            throw new IllegalArgumentException("arch_size");
+        if (multiSpan) {
+            if (d.section().support() == null || arch.through())
+                throw new IllegalArgumentException("arch_support");
+        } else if (d.section().support() != null) {
+            throw new IllegalArgumentException("arch_support");
+        }
         if (arch.through() && (d.section().crossSection() != null || BridgeApproach.active(d)))
             throw new IllegalArgumentException("arch_clearance");
-        var foot = BridgeAbutments.prepare(d, Set.of(), List.of());
+        if (arch.rise() < arch.thickness() + 2
+                || arch.ribWidth() > members.width || arch.paired() && members.width - 2 * arch.ribWidth() < 5)
+            throw new IllegalArgumentException("arch_size");
+
         var ribs = new ArrayList<Set<Cell>>();
         if (arch.paired()) {
             ribs.add(members.strip(0, arch.ribWidth()));
@@ -30,12 +35,67 @@ final class BridgeArchPlanner {
             double start = (members.width - arch.ribWidth()) / 2;
             ribs.add(members.strip(BridgePlanner.cardinal(d.alignment()) ? Math.floor(start) : start, arch.ribWidth()));
         }
-        for (var cells : ribs) {
-            if (Collections.disjoint(cells, foot.bodyStart()) || Collections.disjoint(cells, foot.bodyEnd()))
-                throw new IllegalArgumentException("arch_support");
-            rib(members, arch, cells, foot, span, abut.depth());
+
+        if (!multiSpan) {
+            double span = members.length - 2 * abut.depth();
+            if (span < 12 || span < 2 * arch.rise()
+                    || arch.web() != BridgeArch.Web.SOLID && span < 2 * arch.spacing())
+                throw new IllegalArgumentException("arch_size");
+            var foot = BridgeAbutments.prepare(d, Set.of(), List.of());
+            for (var cells : ribs) {
+                if (Collections.disjoint(cells, foot.bodyStart()) || Collections.disjoint(cells, foot.bodyEnd()))
+                    throw new IllegalArgumentException("arch_support");
+                ribSegment(members, arch, cells, foot.bodyStart(), foot.bodyEnd(), span, abut.depth());
+            }
+            return new Layout(d, members.sweeps(), members.size(), null, foot);
         }
-        return new Layout(d, members.sweeps(), members.size(), null, foot);
+
+        // Multi-span deck-arch viaduct: compute pier stations and span each bay with an arch rib.
+        var bearings = new ArrayList<Set<Cell>>();
+        for (var sweep : deck) if (sweep.role() == Role.DECK_SURFACE) {
+            var bearing = new HashSet<Cell>();
+            for (var row : sweep.rows()) for (int x = row.start(); x < row.end(); x++)
+                bearing.add(new Cell(x, row.z()));
+            bearings.add(bearing);
+        }
+        var supports = BridgeSupports.prepare(d, total, bearings);
+        var pierCells = new HashSet<Cell>();
+        for (var station : supports.stations()) {
+            pierCells.addAll(station.cap());
+            pierCells.addAll(station.feet());
+        }
+        var foot = BridgeAbutments.prepare(d, pierCells, bearings);
+        var spec = d.section().support();
+        double halfCap = spec.capDepth() / 2.0;
+        double[] pierCenters = new double[spanCount - 1];
+        for (int i = 1; i < spanCount; i++) {
+            double frac = BridgeSpans.custom(d)
+                ? (double) d.spans().marks().get(i).fraction() / BridgeSpans.SCALE
+                : (double) i / spanCount;
+            pierCenters[i - 1] = members.length * frac;
+        }
+        for (int bay = 0; bay < spanCount; bay++) {
+            double s0 = bay == 0 ? abut.depth() : pierCenters[bay - 1] + halfCap;
+            double s1 = bay == spanCount - 1 ? members.length - abut.depth() : pierCenters[bay] - halfCap;
+            double subSpan = s1 - s0;
+            if (subSpan < 12 || subSpan < 2 * arch.rise()
+                    || arch.web() != BridgeArch.Web.SOLID && subSpan < 2 * arch.spacing())
+                throw new IllegalArgumentException("arch_size");
+            Set<Cell> startAnchor = bay == 0 ? foot.bodyStart() : supports.stations().get(bay - 1).cap();
+            Set<Cell> endAnchor = bay == spanCount - 1 ? foot.bodyEnd() : supports.stations().get(bay).cap();
+            double lo = bay == 0 ? Double.NEGATIVE_INFINITY : pierCenters[bay - 1];
+            double hi = bay == spanCount - 1 ? Double.POSITIVE_INFINITY : pierCenters[bay];
+            for (var cells : ribs) {
+                var bayCells = new LinkedHashSet<Cell>();
+                for (var c : cells) {
+                    double st = members.station(c);
+                    if (st >= lo && st < hi) bayCells.add(c);
+                }
+                if (bayCells.isEmpty()) throw new IllegalArgumentException("arch_support");
+                ribSegment(members, arch, bayCells, startAnchor, endAnchor, subSpan, s0);
+            }
+        }
+        return new Layout(d, members.sweeps(), members.size(), supports, foot);
     }
 
     static void checkPassage(Design d, List<Sweep> sweeps, SlabPlanner.Site site, ProbeBudget budget) {
@@ -56,14 +116,14 @@ final class BridgeArchPlanner {
             }
     }
 
-    private static void rib(BridgeMembers members, BridgeArch arch, Set<Cell> cells,
-                            BridgeAbutments.Footprint foot, double span, int depth) {
+    private static void ribSegment(BridgeMembers members, BridgeArch arch, Set<Cell> cells,
+                                   Set<Cell> startAnchor, Set<Cell> endAnchor, double span, double originStation) {
         var levels = BeamLevels.of(members.design);
         int base = arch.through() ? levels.walkY() : levels.bearingY();
         var heights = new LinkedHashMap<Cell, Integer>();
         for (var c : cells) {
-            double s = Math.clamp(members.station(c) - depth, 0, span);
-            boolean spring = foot.bodyStart().contains(c) || foot.bodyEnd().contains(c);
+            double s = Math.clamp(members.station(c) - originStation, 0, span);
+            boolean spring = startAnchor.contains(c) || endAnchor.contains(c);
             int y = spring ? 0 : (int) Math.round(arch.height(s, span));
             heights.put(c, base + y);
         }
@@ -80,7 +140,7 @@ final class BridgeArchPlanner {
                 bottom = Math.min(bottom, neighbor + arch.thickness() - 1);
             }
             members.column(c, bottom, top, Role.ARCH_RING);
-            double s = members.station(c) - depth;
+            double s = members.station(c) - originStation;
             int index = (int) Math.round(s * divisions / span);
             boolean anchor = index > 0 && index < divisions && Math.abs(s - span * index / divisions) <= .50000001;
             if (arch.through()) {

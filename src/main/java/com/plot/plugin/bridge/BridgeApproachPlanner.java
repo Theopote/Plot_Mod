@@ -395,6 +395,7 @@ final class BridgeApproachPlanner {
                         site.checkReachable(c.x(), c.z(), surfaceY);
                         site.checkColumn(c.x(), c.z(), surfaceY, surfaceY + 1);
                     } catch (IllegalArgumentException e) {
+                        if (e instanceof Problem p && ("chunk".equals(p.getMessage()) || "bounds".equals(p.getMessage()))) throw p;
                         throw new Problem("pier_blocked", c);
                     }
                     if (writes.size() + 1 > MAX_WRITES) throw new Problem("budget", c);
@@ -601,6 +602,7 @@ final class BridgeApproachPlanner {
             site.checkReachable(c.x(), c.z(), surfaceY);
             site.checkColumn(c.x(), c.z(), surfaceY, surfaceY + 1);
         } catch (IllegalArgumentException e) {
+            if (e instanceof Problem p && ("chunk".equals(p.getMessage()) || "bounds".equals(p.getMessage()))) throw p;
             throw new Problem("pier_blocked", c);
         }
         if (writes.size() + 1 > MAX_WRITES) throw new Problem("budget", c);
