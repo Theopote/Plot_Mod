@@ -10,10 +10,15 @@ import com.plot.plugin.bridge.BridgeProject.Role;
 /** Shared preview/build snapshot. No world access. */
 public record BridgePlacementPlan(Key key, UUID job, List<Write> writes, List<Diagnostic> diagnostics,
                                   MaterialStatus materialStatus, BridgeSupports.Snapshot terrain,
-                                  Map<Write, Role> roles, boolean importOnly) {
+                                  Map<Write, Role> roles, boolean importOnly, List<String> warnings) {
+    public BridgePlacementPlan(Key key, UUID job, List<Write> writes, List<Diagnostic> diagnostics,
+                               MaterialStatus status, BridgeSupports.Snapshot terrain, Map<Write, Role> roles,
+                               boolean importOnly) {
+        this(key, job, writes, diagnostics, status, terrain, roles, importOnly, List.of());
+    }
     public BridgePlacementPlan(Key key, UUID job, List<Write> writes, List<Diagnostic> diagnostics,
                                MaterialStatus status, BridgeSupports.Snapshot terrain, Map<Write, Role> roles) {
-        this(key, job, writes, diagnostics, status, terrain, roles, false);
+        this(key, job, writes, diagnostics, status, terrain, roles, false, List.of());
     }
     public BridgePlacementPlan(Key key, UUID job, List<Write> writes, List<Diagnostic> diagnostics,
                                MaterialStatus status, BridgeSupports.Snapshot terrain) {
@@ -64,6 +69,7 @@ public record BridgePlacementPlan(Key key, UUID job, List<Write> writes, List<Di
         if (writes.size() > SlabPlanner.MAX_WRITES) throw new IllegalArgumentException("budget");
         if (roles.size() > writes.size()) throw new IllegalArgumentException("role_coverage");
         diagnostics = List.copyOf(diagnostics);
+        warnings = warnings == null ? List.of() : List.copyOf(warnings);
         roles = Map.copyOf(roles);
         Comparator<Write> order = terrain == null ? POSITION
             : Comparator.comparingInt((Write w) -> terrain.rank(w)).thenComparing(POSITION);

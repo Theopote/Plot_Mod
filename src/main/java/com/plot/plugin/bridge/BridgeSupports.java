@@ -669,87 +669,127 @@ final class BridgeSupports {
 
     static Snapshot append(Layout layout, Land site, Map<Role,String> palette, List<Write> writes,
                            boolean allowWater, ProbeBudget budget) {
+        return append(layout, site, palette, writes, allowWater, budget, false, null);
+    }
+
+    static Snapshot append(Layout layout, Land site, Map<Role,String> palette, List<Write> writes,
+                           boolean allowWater, ProbeBudget budget, boolean freeBuild,
+                           List<String> warnings) {
         Objects.requireNonNull(budget, "budget");
         var ground = new LinkedHashMap<Cell,Ground>();
         var water = new LinkedHashMap<String,String>();
+        var keptStations = new ArrayList<Station>(layout.stations.size());
         int caps = 0, piers = 0, wet = 0;
         String pierMaterial = palette.get(Role.PIER);
         String capMaterial = palette.get(Role.PIER_CAP);
         StringBuilder evidence = new StringBuilder();
         evidence.append(allowWater ? "water-1|" : "land-1.2b2|");
         for (Station station : layout.stations) {
+            var stationWrites = new ArrayList<Write>();
+            var stationGround = new LinkedHashMap<Cell, Ground>();
+            var stationWater = new LinkedHashMap<String, String>();
+            int stationCaps = 0, stationPiers = 0, stationWet = 0;
+            try {
+                for (Cell c : station.cap) {
+                    if (writes.size() + stationWrites.size() + layout.top(c) - layout.bottom(c) > MAX_WRITES)
+                        throw new Problem("budget", c);
+                    for (int y = layout.bottom(c); y < layout.top(c); y++) {
+                        budget.read(c);
+                        Sample s = site.probe(c, y);
+                        if (s.kind() != Kind.AIR && s.kind() != Kind.SUPPORT_GROUND) {
+                            if (s.kind() == Kind.WATER_SOURCE || s.kind() == Kind.FLOWING_WATER)
+                                throw new Problem("pier_water", c, y, s.state());
+                            throw new Problem("pier_blocked", c, y, s.state());
+                        }
+                        site.checkReachable(c.x, c.z, y);
+                        stationWrites.add(new Write(c.x, y, c.z, capMaterial));
+                        stationCaps++;
+                    }
+                    site.checkColumn(c.x, c.z, layout.bottom(c), layout.top(c));
+                }
+                for (Cell c : station.feet) {
+                    budget.column(c);
+                    int bottom = layout.bottom(c);
+                    int[] wetFlag = {0};
+                    var found = EngineeringTerrainService.findEngineeringGroundY(bottom - 1, bottom - 1 - MAX_DEPTH, y -> {
+                        budget.read(c);
+                        Sample s = site.probe(c, y);
+                        return switch (s.kind()) {
+                            case AIR -> false;
+                            case WATER_SOURCE, FLOWING_WATER -> {
+                                if (!allowWater) throw new Problem("pier_water", c, y, s.state());
+                                stationWater.put(c.x + "," + y + "," + c.z, s.state());
+                                wetFlag[0] = 1;
+                                yield false;
+                            }
+                            case SUPPORT_GROUND -> {
+                                stationGround.put(c, new Ground(y, s.state()));
+                                yield true;
+                            }
+                            case PROTECTED -> throw new Problem("pier_blocked", c, y, s.state());
+                            case UNAVAILABLE -> throw new Problem("chunk", c, y, s.state());
+                        };
+                    });
+                    int start = found.orElseThrow(() -> new Problem("no_ground", c)) + 1;
+                    if (start > bottom) throw new Problem("pier_blocked", c, bottom - 1, "ground_at_pier_top");
+                    int height = bottom - start;
+                    if (writes.size() + stationWrites.size() + height > MAX_WRITES) throw new Problem("budget", c);
+                    for (int y = start; y < bottom; y++) {
+                        budget.read(c);
+                        Sample s = site.probe(c, y);
+                        switch (s.kind()) {
+                            case AIR -> { }
+                            case WATER_SOURCE, FLOWING_WATER -> {
+                                if (!allowWater) throw new Problem("pier_water", c, y, s.state());
+                                stationWater.putIfAbsent(c.x + "," + y + "," + c.z, s.state());
+                                wetFlag[0] = 1;
+                            }
+                            default -> throw new Problem("pier_blocked", c, y, s.state());
+                        }
+                        site.checkReachable(c.x, c.z, y);
+                    }
+                    for (int y = start; y < bottom; y++) {
+                        if (stationWater.containsKey(c.x + "," + y + "," + c.z)) continue;
+                        site.checkColumn(c.x, c.z, y, y + 1);
+                    }
+                    for (int y = start; y < bottom; y++) stationWrites.add(new Write(c.x, y, c.z, pierMaterial));
+                    stationPiers += height;
+                    if (wetFlag[0] != 0) stationWet++;
+                }
+            } catch (RuntimeException e) {
+                if (!freeBuild || BridgePlanner.isHardFailure(e)) throw e;
+                BridgePlanner.addWarning(warnings, "warn_free_build_piers_skipped");
+                continue;
+            }
+            keptStations.add(station);
             evidence.append(station.cap);
             if (!layout.levels.isEmpty()) for (Cell c : station.cap) evidence.append(layout.levels.get(c));
-            for (Cell c : station.cap) {
-                if (writes.size()+layout.top(c)-layout.bottom(c) > MAX_WRITES) throw new Problem("budget",c);
-                for (int y=layout.bottom(c);y<layout.top(c);y++) {
-                    budget.read(c);
-                    Sample s = site.probe(c, y);
-                    if (s.kind() != Kind.AIR && s.kind() != Kind.SUPPORT_GROUND) {
-                        if (s.kind() == Kind.WATER_SOURCE || s.kind() == Kind.FLOWING_WATER)
-                            throw new Problem("pier_water", c, y, s.state());
-                        throw new Problem("pier_blocked", c, y, s.state());
-                    }
-                    site.checkReachable(c.x, c.z, y);
-                    writes.add(new Write(c.x,y,c.z,capMaterial));
-                    caps++;
-                }
-                site.checkColumn(c.x,c.z,layout.bottom(c),layout.top(c));
-            }
-            for (Cell c : station.feet) {
-                budget.column(c);
-                int bottom = layout.bottom(c);
-                int[] wetFlag = {0};
-                var found = EngineeringTerrainService.findEngineeringGroundY(bottom-1,bottom-1-MAX_DEPTH,y -> {
-                    budget.read(c);
-                    Sample s = site.probe(c, y);
-                    return switch (s.kind()) {
-                        case AIR -> false;
-                        case WATER_SOURCE, FLOWING_WATER -> {
-                            if (!allowWater) throw new Problem("pier_water", c, y, s.state());
-                            water.put(c.x + "," + y + "," + c.z, s.state());
-                            wetFlag[0] = 1;
-                            yield false;
-                        }
-                        case SUPPORT_GROUND -> {
-                            ground.put(c, new Ground(y, s.state()));
-                            yield true;
-                        }
-                        case PROTECTED -> throw new Problem("pier_blocked", c, y, s.state());
-                        case UNAVAILABLE -> throw new Problem("chunk", c, y, s.state());
-                    };
-                });
-                int start = found.orElseThrow(() -> new Problem("no_ground",c)) + 1;
-                if (start > bottom) throw new Problem("pier_blocked", c, bottom - 1, "ground_at_pier_top");
-                int height = bottom - start;
-                if (writes.size()+height > MAX_WRITES) throw new Problem("budget",c);
-                for (int y = start; y < bottom; y++) {
-                    budget.read(c);
-                    Sample s = site.probe(c, y);
-                    switch (s.kind()) {
-                        case AIR -> { }
-                        case WATER_SOURCE, FLOWING_WATER -> {
-                            if (!allowWater) throw new Problem("pier_water", c, y, s.state());
-                            water.putIfAbsent(c.x + "," + y + "," + c.z, s.state());
-                            wetFlag[0] = 1;
-                        }
-                        default -> throw new Problem("pier_blocked", c, y, s.state());
-                    }
-                    site.checkReachable(c.x, c.z, y);
-                }
-                for (int y = start; y < bottom; y++) {
-                    if (water.containsKey(c.x + "," + y + "," + c.z)) continue;
-                    site.checkColumn(c.x, c.z, y, y + 1);
-                }
-                for (int y=start;y<bottom;y++) writes.add(new Write(c.x,y,c.z,pierMaterial));
-                piers += height;
-                if (wetFlag[0] != 0) wet++;
-            }
+            writes.addAll(stationWrites);
+            ground.putAll(stationGround);
+            water.putAll(stationWater);
+            caps += stationCaps;
+            piers += stationPiers;
+            wet += stationWet;
         }
+        Layout effectiveLayout = keptStations.size() == layout.stations.size()
+            ? layout
+            : filterLayout(layout, keptStations);
         String hash = UUID.nameUUIDFromBytes(evidence.append(ground).append(water).toString()
             .getBytes(StandardCharsets.UTF_8)).toString();
-        return new Snapshot(layout, Map.copyOf(ground), Map.copyOf(water), pierMaterial, capMaterial,
+        return new Snapshot(effectiveLayout, Map.copyOf(ground), Map.copyOf(water), pierMaterial, capMaterial,
             allowWater, hash, caps, piers, wet, water.size());
+    }
+
+    private static Layout filterLayout(Layout layout, List<Station> keptStations) {
+        if (layout.levels.isEmpty()) return new Layout(layout.top, layout.bottom, keptStations);
+        var keptLevels = new LinkedHashMap<Cell, CapLevel>();
+        for (Station s : keptStations) {
+            for (Cell c : s.cap) {
+                CapLevel lvl = layout.levels.get(c);
+                if (lvl != null) keptLevels.put(c, lvl);
+            }
+        }
+        return new Layout(layout.top, layout.bottom, keptStations, keptLevels);
     }
 
     static Snapshot append(Layout layout, Land site, Map<Role,String> palette, List<Write> writes,

@@ -267,4 +267,72 @@ final class BridgeAuditFixTest {
         assertTrue(reloaded.delete(saved.id()));
         assertTrue(new BridgeCustomPresets(file).all().isEmpty());
     }
+
+    @Test void freeBuildAllowsMidAirBridgeWithPiersAndAbutmentsAndEmitsWarnings() {
+        var wall = PRESETS.get(WALL);
+        var withAbut = new Section(wall.structure(), wall.spanCount(), wall.width(), wall.thickness(),
+            wall.materials(), wall.box(), wall.twin(), wall.support(),
+            new AbutmentSpec(AbutmentPlacement.BOTH, AbutmentType.STRAIGHT_WALL, (int) wall.width(), 2, "minecraft:stone_bricks"),
+            wall.approach(), wall.crossSection(), wall.arch(), wall.frame(), wall.truss(),
+            wall.stay(), wall.trestle(), wall.cover(), wall.decor());
+        var d = design(withAbut, 0, 0, 48, 0);
+        var airOnly = new ApproachChecks.LandSite();
+        airOnly.overlay = (c, y) -> BridgeSupports.Sample.air();
+
+        assertThrows(BridgeSupports.Problem.class,
+            () -> BridgePlanner.plan(d, SlabChecks.key(d), UUID.randomUUID(), airOnly, false));
+
+        var job = UUID.randomUUID();
+        var plan = BridgePlanner.plan(d, SlabChecks.key(d), job, airOnly, true);
+        assertTrue(plan.count(Role.DECK_SURFACE) > 0, "deck should still be built in mid-air");
+        assertEquals(0, plan.count(Role.PIER), "floating piers should be skipped");
+        assertEquals(0, plan.count(Role.ABUTMENT_BODY), "floating abutments should be skipped");
+        assertTrue(plan.warnings().contains("warn_free_build_piers_skipped"));
+        assertTrue(plan.warnings().contains("warn_free_build_abutments_skipped"));
+        assertTrue(plan.isEligibleForConstruction(plan.key(), job));
+        assertFalse(BridgeSupports.waves(plan).isEmpty());
+    }
+
+    @Test void freeBuildKeepsGroundedEndAndSkipsOverhangingEnd() {
+        var wall = PRESETS.get(WALL);
+        var withAbut = new Section(wall.structure(), wall.spanCount(), wall.width(), wall.thickness(),
+            wall.materials(), wall.box(), wall.twin(), wall.support(),
+            new AbutmentSpec(AbutmentPlacement.BOTH, AbutmentType.STRAIGHT_WALL, (int) wall.width(), 2, "minecraft:stone_bricks"),
+            wall.approach(), wall.crossSection(), wall.arch(), wall.frame(), wall.truss(),
+            wall.stay(), wall.trestle(), wall.cover(), wall.decor());
+        var d = design(withAbut, 0, 0, 48, 0);
+        // x <= 24 has solid ground at Y=54; x > 24 is open void air
+        var halfCliff = new ApproachChecks.LandSite();
+        halfCliff.overlay = (c, y) -> c.x() > 24 ? BridgeSupports.Sample.air() : null;
+
+        var job = UUID.randomUUID();
+        var plan = BridgePlanner.plan(d, SlabChecks.key(d), job, halfCliff, true);
+        assertTrue(plan.count(Role.PIER) > 0, "grounded pier on cliff side should be kept");
+        assertTrue(plan.count(Role.ABUTMENT_BODY) > 0, "grounded start abutment should be kept");
+        assertTrue(plan.terrain().abutments().startCells().size() > 0);
+        assertTrue(plan.terrain().abutments().endCells().isEmpty(), "overhanging end abutment should be skipped");
+        assertTrue(plan.warnings().contains("warn_free_build_piers_skipped"));
+        assertTrue(plan.warnings().contains("warn_free_build_abutments_skipped"));
+        assertTrue(plan.isEligibleForConstruction(plan.key(), job));
+        assertFalse(BridgeSupports.waves(plan).isEmpty());
+    }
+
+    @Test void freeBuildStillEnforcesHardChunkAndProtectedBoundaries() {
+        var wall = PRESETS.get(WALL);
+        var d = design(wall, 0, 0, 32, 0);
+        var unloadedChunk = new ApproachChecks.LandSite();
+        unloadedChunk.overlay = (c, y) -> BridgeSupports.Sample.of(BridgeSupports.Kind.UNAVAILABLE, "minecraft:void_air");
+        var err = assertThrows(BridgeSupports.Problem.class,
+            () -> BridgePlanner.plan(d, SlabChecks.key(d), UUID.randomUUID(), unloadedChunk, true));
+        assertEquals("chunk", err.getMessage());
+
+        var protectedSite = new ApproachChecks.LandSite() {
+            @Override public void checkColumn(int x, int z, int bottom, int top) {
+                throw new BridgeSupports.Problem("protected", new BridgeSupports.Cell(x, z), bottom, "minecraft:chest");
+            }
+        };
+        var pErr = assertThrows(BridgeSupports.Problem.class,
+            () -> BridgePlanner.plan(d, SlabChecks.key(d), UUID.randomUUID(), protectedSite, true));
+        assertEquals("protected", pErr.getMessage());
+    }
 }

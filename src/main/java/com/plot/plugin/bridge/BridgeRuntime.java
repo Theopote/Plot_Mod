@@ -26,6 +26,7 @@ final class BridgeRuntime {
     private final BridgePreview preview;
     private BridgeBuild build;
     private boolean confirming;
+    private boolean freeBuild = true;
     private String issue;
     private int girders;
     private BridgeSupports.Cell problem;
@@ -46,6 +47,17 @@ final class BridgeRuntime {
     private String cachedProfileWorld;
     BridgeSupports.Cell problem() { return problem; }
     String problemDetail() { return problemDetail; }
+    boolean freeBuild() { return freeBuild; }
+    void setFreeBuild(boolean value) {
+        if (this.freeBuild != value) {
+            this.freeBuild = value;
+            invalidate();
+        }
+    }
+    List<String> warnings() {
+        var plan = preview == null ? null : preview.current();
+        return plan == null ? List.of() : plan.warnings();
+    }
     BridgeSupports.Snapshot terrain() {
         return preview == null || preview.current() == null ? null : preview.current().terrain();
     }
@@ -660,9 +672,9 @@ final class BridgeRuntime {
             var token = preview.begin();
             var layout = BridgePlanner.prepare(d);
             site.ready();
-            var key = site.key(session, d);
-            var plan = layout.finish(key, token, site);
-            var current = site.key(session,d);
+            var key = site.key(session, d, freeBuild);
+            var plan = layout.finish(key, token, site, freeBuild);
+            var current = site.key(session, d, freeBuild);
             preview.publish(plan, plan.terrain() == null ? current : plan.terrain().bind(current));
             girders = countGirders(plan, d);
             build = null;
@@ -734,7 +746,7 @@ final class BridgeRuntime {
         try {
             site.ready();
             if (!sameProject()) throw new IllegalArgumentException("expired");
-            var base = site.key(session, d);
+            var base = site.key(session, d, freeBuild);
             var snapshot = terrain();
             var key = snapshot == null ? base : snapshot.bind(base);
             var plan = preview.require(key);
@@ -867,8 +879,7 @@ final class BridgeRuntime {
                 }
                 public boolean observed(BlockPos pos, String state) {
                     if (!site.sameWorld(key)) return false;
-                    if (details.containsKey(pos)) return site.matchesDetailExpected(pos, state);
-                    return site.matchesExpected(pos, state);
+                    return site.matchesDetailExpected(pos, state);
                 }
             };
             start(new BridgeBuild(ctx.placement(), access, key, PlotI18n.tr("plugin.bridge.history") + " " + d.name()),

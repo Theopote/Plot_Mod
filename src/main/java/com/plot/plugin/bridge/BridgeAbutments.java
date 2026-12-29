@@ -406,6 +406,12 @@ final class BridgeAbutments {
 
     static Terrain append(Design d, Footprint foot, Land site, Map<Role, String> palette,
                           List<Write> writes, Set<Cell> occupied, ProbeBudget budget) {
+        return append(d, foot, site, palette, writes, occupied, budget, false, null);
+    }
+
+    static Terrain append(Design d, Footprint foot, Land site, Map<Role, String> palette,
+                          List<Write> writes, Set<Cell> occupied, ProbeBudget budget,
+                          boolean freeBuild, List<String> warnings) {
         Objects.requireNonNull(budget, "budget");
         if (foot.start().isEmpty() && foot.end().isEmpty()) return Terrain.none();
         String material = palette.get(Role.ABUTMENT_BODY);
@@ -415,17 +421,56 @@ final class BridgeAbutments {
         int blocks = 0;
         int[] startH = {Integer.MAX_VALUE, 0}, endH = {Integer.MAX_VALUE, 0};
         StringBuilder evidence = new StringBuilder("abutment-1.3a2|");
-        blocks += fill(foot.start(), foot.targetTop(), site, material, writes, occupied, ground, tops,
-            budget, startH, evidence);
-        blocks += fill(foot.end(), foot.targetTop(), site, material, writes, occupied, ground, tops,
-            budget, endH, evidence);
+        Set<Cell> keptStart = foot.start();
+        Set<Cell> keptEnd = foot.end();
+        if (!foot.start().isEmpty()) {
+            var tmpWrites = new ArrayList<Write>();
+            var tmpGround = new LinkedHashMap<Cell, Ground>();
+            var tmpTops = new LinkedHashMap<Cell, Integer>();
+            var tmpEv = new StringBuilder();
+            try {
+                blocks += fill(foot.start(), foot.targetTop(), site, material, tmpWrites, occupied, tmpGround, tmpTops,
+                    budget, startH, tmpEv);
+                writes.addAll(tmpWrites);
+                ground.putAll(tmpGround);
+                tops.putAll(tmpTops);
+                evidence.append(tmpEv);
+            } catch (RuntimeException e) {
+                if (!freeBuild || BridgePlanner.isHardFailure(e)) throw e;
+                keptStart = Set.of();
+                startH[0] = Integer.MAX_VALUE;
+                startH[1] = 0;
+                BridgePlanner.addWarning(warnings, "warn_free_build_abutments_skipped");
+            }
+        }
+        if (!foot.end().isEmpty()) {
+            var tmpWrites = new ArrayList<Write>();
+            var tmpGround = new LinkedHashMap<Cell, Ground>();
+            var tmpTops = new LinkedHashMap<Cell, Integer>();
+            var tmpEv = new StringBuilder();
+            try {
+                blocks += fill(foot.end(), foot.targetTop(), site, material, tmpWrites, occupied, tmpGround, tmpTops,
+                    budget, endH, tmpEv);
+                writes.addAll(tmpWrites);
+                ground.putAll(tmpGround);
+                tops.putAll(tmpTops);
+                evidence.append(tmpEv);
+            } catch (RuntimeException e) {
+                if (!freeBuild || BridgePlanner.isHardFailure(e)) throw e;
+                keptEnd = Set.of();
+                endH[0] = Integer.MAX_VALUE;
+                endH[1] = 0;
+                BridgePlanner.addWarning(warnings, "warn_free_build_abutments_skipped");
+            }
+        }
+        if (keptStart.isEmpty() && keptEnd.isEmpty()) return Terrain.none();
         if (startH[0] == Integer.MAX_VALUE) { startH[0] = 0; startH[1] = 0; }
         if (endH[0] == Integer.MAX_VALUE) { endH[0] = 0; endH[1] = 0; }
         int maxTop = foot.bearingTop();
         for (int t : tops.values()) maxTop = Math.max(maxTop, t);
         String hash = UUID.nameUUIDFromBytes(evidence.append(ground).append(tops).toString()
             .getBytes(StandardCharsets.UTF_8)).toString();
-        return new Terrain(Map.copyOf(ground), Map.copyOf(tops), Set.copyOf(foot.start()), Set.copyOf(foot.end()),
+        return new Terrain(Map.copyOf(ground), Map.copyOf(tops), Set.copyOf(keptStart), Set.copyOf(keptEnd),
             material, blocks, startH[0], startH[1], endH[0], endH[1], maxTop, hash);
     }
 

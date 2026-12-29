@@ -1642,6 +1642,11 @@ public final class BridgePanel {
                 }
             }
         }
+        var freeBuildFlag = new ImBoolean(runtime.freeBuild());
+        if (ImGui.checkbox(tr("free_build_mode") + "##free_build_mode", freeBuildFlag)) {
+            runtime.setFreeBuild(freeBuildFlag.get());
+        }
+        if (ImGui.isItemHovered()) ImGui.setTooltip(tr("tip_free_build_mode"));
         if (ImGui.button(tr("preview"))) runtime.refresh(selected);
         if (ImGui.isItemHovered()) ImGui.setTooltip(tr("tip_preview"));
         if (runtime.count() > 0) {
@@ -1672,6 +1677,9 @@ public final class BridgePanel {
             }
         } else if (BridgeSupports.active(selected) && runtime.terrain() == null) ImGui.textWrapped(tr("unsampled"));
         if (runtime.count() == 0) return;
+        for (var warn : runtime.warnings()) {
+            wrappedStatus(PluginUiColors.WARNING, tr(warn));
+        }
         ImGui.textUnformatted(tr("count") + " " + runtime.count());
         if (ImGui.collapsingHeader(tr("plan_inspector"))) inspector.render(runtime.currentPlan());
         var terrain = runtime.terrain();

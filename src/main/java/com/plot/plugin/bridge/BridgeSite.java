@@ -47,6 +47,10 @@ final class BridgeSite implements BridgeSupports.Land {
     }
 
     Key key(BridgeSession session, Design d) {
+        return key(session, d, false);
+    }
+
+    Key key(BridgeSession session, Design d, boolean freeBuild) {
         World w = world();
         String dim = w.getRegistryKey().getValue().toString();
         String connection = context.clientWorld().worldSessionKey();
@@ -58,7 +62,8 @@ final class BridgeSite implements BridgeSupports.Land {
                 + (d.profile() == null ? "" : "/profile-v1/" + d.profile())
                 + (d.alignment() != null && d.alignment().shape() != null
                 ? "/curve-v2/" + d.alignment() : "") + (BridgeSupports.active(d)
-                ? (BridgeSupports.allowWater(d) ? "/water-1" : "/land-1.2b2") : ""), "checked-full-cubes-v1");
+                ? (BridgeSupports.allowWater(d) ? "/water-1" : "/land-1.2b2") : ""),
+            freeBuild ? "free-build-v1" : "checked-full-cubes-v1");
     }
 
     boolean sameWorld(Key key) {
@@ -233,14 +238,19 @@ final class BridgeSite implements BridgeSupports.Land {
                 return Sample.of(Kind.WATER_SOURCE, describe(state));
             return Sample.of(Kind.FLOWING_WATER, describe(state));
         }
+        boolean fullCube = state.isFullCube(w, pos) && Block.isShapeFullCube(state.getCollisionShape(w, pos));
+        if (!fullCube && detailMaterial(state, w, pos)) {
+            return Sample.air();
+        }
         boolean naturalBed = state.isOf(Blocks.SAND) || state.isOf(Blocks.RED_SAND) || state.isOf(Blocks.GRAVEL);
         boolean validSupport = com.plot.core.terrain.EngineeringTerrainService.isEngineeringTerrain(state)
             || stable(state, w, pos)
+            || detailMaterial(state, w, pos)
             || naturalBed;
         if (!validSupport
                 || state.hasBlockEntity()
                 || (!naturalBed && state.getBlock() instanceof FallingBlock)
-                || !state.isFullCube(w, pos) || !Block.isShapeFullCube(state.getCollisionShape(w, pos)))
+                || !fullCube)
             return Sample.of(Kind.PROTECTED, describe(state));
         return Sample.of(Kind.SUPPORT_GROUND, describe(state));
     }
@@ -280,7 +290,8 @@ final class BridgeSite implements BridgeSupports.Land {
 
     private static boolean restorable(BlockState state, World w, BlockPos pos) {
         if (state.isOf(Blocks.AIR) || state.isOf(Blocks.CAVE_AIR)
-                || replaceableFoliage(state) || stable(state, w, pos)) {
+                || replaceableFoliage(state) || stable(state, w, pos)
+                || detailMaterial(state, w, pos)) {
             return true;
         }
         if (state.hasBlockEntity() || state.getHardness(w, pos) < 0) return false;
