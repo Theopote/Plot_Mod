@@ -461,7 +461,11 @@ final class BridgeAbutments {
                 };
             });
             int start = found.orElseThrow(() -> new Problem("no_ground", c)) + 1;
-            if (start >= top) throw new Problem("pier_blocked", c, top - 1, "ground_at_abutment_top");
+            if (start > top) throw new Problem("pier_blocked", c, top - 1, "ground_at_abutment_top");
+            if (start == top) {
+                Sample above = site.probe(c, top);
+                if (above.kind() == Kind.SUPPORT_GROUND) throw new Problem("pier_blocked", c, top, above.state());
+            }
             int height = top - start;
             heightRange[0] = Math.min(heightRange[0], height);
             heightRange[1] = Math.max(heightRange[1], height);

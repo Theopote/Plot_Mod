@@ -141,4 +141,15 @@ final class BridgeAuditFixTest {
         var p = plan(d);
         assertTrue(p.writes().size() > 8192, "expected > 8192 blocks, got " + p.writes().size());
     }
+
+    @Test void pierFlushWithGroundAtCapBottomSucceedsWithZeroHeightShaft() {
+        var wall = PRESETS.get(WALL);
+        var d = design(wall, 0, 0, 36, 0);
+        // Deck Y=64, thickness=2 -> bearingY=62, capHeight=1 -> cap occupies Y=61, ground flush at Y=60
+        var site = new ApproachChecks.LandSite();
+        site.height = c -> 60;
+        var p = BridgePlanner.plan(d, SlabChecks.key(d), SlabChecks.JOB, site);
+        assertTrue(p.count(Role.PIER_CAP) > 0);
+        assertEquals(0, p.count(Role.PIER));
+    }
 }

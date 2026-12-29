@@ -167,7 +167,7 @@ final class PierChecks {
             int ground = site.height.applyAsInt(c);
             for (int y=ground;y<57;y++) check(p.writes().contains(new Write(c.x(),y,c.z(),POST))==(y>ground));
         }
-        site.height = c -> 56;
+        site.height = c -> 57;
         reject("pier_blocked",()->make(standard(TWIN,Pier.DOUBLE),site));
     }
     static void missing() {

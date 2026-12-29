@@ -721,8 +721,8 @@ final class BridgeSupports {
                     };
                 });
                 int start = found.orElseThrow(() -> new Problem("no_ground",c)) + 1;
-                if (start >= bottom) throw new Problem("pier_blocked", c, bottom - 1, "ground_at_pier_top");
-                int height = bottom-start;
+                if (start > bottom) throw new Problem("pier_blocked", c, bottom - 1, "ground_at_pier_top");
+                int height = bottom - start;
                 if (writes.size()+height > MAX_WRITES) throw new Problem("budget",c);
                 for (int y = start; y < bottom; y++) {
                     budget.read(c);
