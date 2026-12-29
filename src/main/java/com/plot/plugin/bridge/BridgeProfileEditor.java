@@ -289,10 +289,10 @@ final class BridgeProfileEditor {
         // 顶部纵断面指标摘要条
         var stats = analyzeClearance(levels.getFirst(), draftProfileOrNull(), soffitDepth, length, ground);
         String clearStr = Double.isFinite(stats.minClearance())
-            ? String.format(Locale.ROOT, "%.1fm", stats.minClearance()) : "—";
+            ? String.format(Locale.ROOT, "%.2fm", stats.minClearance()) : "—";
         int badgeColor = stats.hasInvalidGrade() || stats.hasConflict() ? PluginUiColors.ERROR
             : stats.maxGradePct() > STEEP_GRADE_PCT ? PluginUiColors.WARNING : PluginUiColors.STATUS_OK;
-        ImGui.textColored(badgeColor, String.format(Locale.ROOT, "%s %.1f%%   ·   %s %s%s",
+        ImGui.textColored(badgeColor, String.format(Locale.ROOT, "%s %.2f%%   ·   %s %s%s",
             tr("profile_max_grade"), stats.maxGradePct(),
             tr("profile_min_clearance"), clearStr,
             stats.hasConflict() ? "  (" + tr("profile_soffit_conflict") + ")" : ""));
@@ -404,7 +404,7 @@ final class BridgeProfileEditor {
                 draw.addLine(u, topY, u, botY, 0xaa9c8260, 2f);
                 if (spans <= 12) {
                     String pLabel = Double.isFinite(gY)
-                        ? String.format(Locale.ROOT, "P%d:%.0fm", i, Math.max(0.0, soffit - gY))
+                        ? String.format(Locale.ROOT, "P%d:%.2fm", i, Math.max(0.0, soffit - gY))
                         : "P" + i;
                     draw.addText(u + 2f, Math.min(oy + HEIGHT - 15f, topY + 4f), 0xffccb898, pLabel);
                 }
@@ -457,7 +457,7 @@ final class BridgeProfileEditor {
 
             // 分段坡度标注
             if (sx1 - sx0 >= 38f) {
-                String gText = String.format(Locale.ROOT, "%+.1f%%", gradePct);
+                String gText = String.format(Locale.ROOT, "%+.2f%%", gradePct);
                 float tw = ImGui.calcTextSize(gText).x;
                 float midX = (sx0 + sx1 - tw) * 0.5f;
                 float midY = Math.max(oy + 2f, (ty0 + ty1) * 0.5f - 15f);
@@ -483,12 +483,12 @@ final class BridgeProfileEditor {
             double wY = groundAt(water, ratio);
             draw.addCircleFilled(cx, oy + y(deckY), 3.5f, 0xffffffff);
             String waterPart = Double.isFinite(wY)
-                ? String.format(Locale.ROOT, "  ·  %s Y %.1f", tr("profile_water"), wY) : "";
+                ? String.format(Locale.ROOT, "  ·  %s Y %.2f", tr("profile_water"), wY) : "";
             hoverReadout = Double.isFinite(gY)
-                ? String.format(Locale.ROOT, "s = %.1fm  ·  %s Y %.1f  ·  %s Y %.1f  ·  %s Y %.1f%s  ·  %s %.1fm",
+                ? String.format(Locale.ROOT, "s = %.2fm  ·  %s Y %.2f  ·  %s Y %.2f  ·  %s Y %.2f%s  ·  %s %.2fm",
                     length * ratio, tr("profile_deck"), deckY, tr("profile_soffit"), soffitY,
                     tr("approach_ground"), gY, waterPart, tr("profile_clearance"), soffitY - gY)
-                : String.format(Locale.ROOT, "s = %.1fm  ·  %s Y %.1f  ·  %s Y %.1f%s",
+                : String.format(Locale.ROOT, "s = %.2fm  ·  %s Y %.2f  ·  %s Y %.2f%s",
                     length * ratio, tr("profile_deck"), deckY, tr("profile_soffit"), soffitY, waterPart);
         }
         draw.popClipRect();
@@ -496,7 +496,7 @@ final class BridgeProfileEditor {
         if (hoverReadout != null) {
             ImGui.textColored(PluginUiColors.STATUS_INFO, hoverReadout);
         } else {
-            ImGui.textUnformatted(String.format(Locale.ROOT, "s = %.2f / %.2f   ·   %s Y %d (%s Y %.0f)",
+            ImGui.textUnformatted(String.format(Locale.ROOT, "s = %.2f / %.2f   ·   %s Y %d (%s Y %.2f)",
                 length * stations.get(selected) / SCALE, length,
                 tr("profile_deck"), levels.get(selected), tr("profile_soffit"), levels.get(selected) - soffitDepth));
         }

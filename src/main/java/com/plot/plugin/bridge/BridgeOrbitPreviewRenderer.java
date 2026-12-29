@@ -334,7 +334,7 @@ final class BridgeOrbitPreviewRenderer {
             }
         }
 
-        String hud = String.format(Locale.ROOT, "%.0f° %d%%", ((yawDeg % 360f) + 360f) % 360f, Math.round(zoom * 100f));
+        String hud = String.format(Locale.ROOT, "%.2f° %d%%", ((yawDeg % 360f) + 360f) % 360f, Math.round(zoom * 100f));
         draw.addText(x0 + 6f, y0 + boxH - 16f, PluginUiColors.LEGEND, hud);
     }
 

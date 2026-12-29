@@ -65,10 +65,10 @@ final class BridgeSchematicRenderer {
         int n = BridgeSpans.count(d);
 
         if (piersOn) {
-            ImGui.textWrapped(String.format(Locale.ROOT, "%s %.1f   %s %d   %s %d   %s %.1f",
+            ImGui.textWrapped(String.format(Locale.ROOT, "%s %.2f   %s %d   %s %d   %s %.2f",
                 tr("length"), length, tr("manual_spans"), n, tr("pier_count"), n - 1, tr("actual_span"), length / n));
         } else {
-            ImGui.textWrapped(String.format(Locale.ROOT, "%s %.1f   %s %d",
+            ImGui.textWrapped(String.format(Locale.ROOT, "%s %.2f   %s %d",
                 tr("length"), length, tr("manual_spans"), n));
         }
         var approach = s.approach();
@@ -84,10 +84,10 @@ final class BridgeSchematicRenderer {
             d.profile(), soffitDepth, length, sampledGround);
         if (d.profile() != null || sampledGround != null) {
             String clearStr = Double.isFinite(clearStats.minClearance())
-                ? String.format(Locale.ROOT, "%.1fm", clearStats.minClearance()) : "—";
+                ? String.format(Locale.ROOT, "%.2fm", clearStats.minClearance()) : "—";
             int badgeCol = clearStats.hasInvalidGrade() || clearStats.hasConflict() ? PluginUiColors.ERROR
                 : clearStats.maxGradePct() > 15.0 ? PluginUiColors.WARNING : PluginUiColors.STATUS_INFO;
-            ImGui.textColored(badgeCol, String.format(Locale.ROOT, "%s %.1f%%   ·   %s %s",
+            ImGui.textColored(badgeCol, String.format(Locale.ROOT, "%s %.2f%%   ·   %s %s",
                 tr("profile_max_grade"), clearStats.maxGradePct(), tr("profile_min_clearance"), clearStr));
         }
 
@@ -272,7 +272,7 @@ final class BridgeSchematicRenderer {
                 float sx0 = deck0 + layout.bridgePx() * (float) r0;
                 float sx1 = deck0 + layout.bridgePx() * (float) r1;
                 if (sx1 - sx0 >= 30f) {
-                    String dim = String.format(Locale.ROOT, "%.0fm", length * (r1 - r0));
+                    String dim = String.format(Locale.ROOT, "%.2fm", length * (r1 - r0));
                     float tw = ImGui.calcTextSize(dim).x;
                     draw.addText((sx0 + sx1 - tw) * 0.5f, bodyBot + 3f, PluginUiColors.LEGEND, dim);
                 }
@@ -289,14 +289,17 @@ final class BridgeSchematicRenderer {
             double deckYVal = d.profile() == null ? d.elevation() : d.profile().continuous(deckWalk, ratio);
             double soffitYVal = deckYVal - soffitDepth;
             double groundYVal = BridgeProfileEditor.groundAt(sampledGround, ratio);
+            double waterYVal = BridgeProfileEditor.groundAt(sampledWater, ratio);
             float dotY = deckYAt(d, deckWalk, ratio, elevY, bodyTop, bodyBot);
             draw.addCircleFilled(mx, dotY, 3.5f, PluginUiColors.ACCENT_BLUE);
+            String waterPart = Double.isFinite(waterYVal)
+                ? String.format(Locale.ROOT, "  ·  %s Y %.2f", tr("profile_water"), waterYVal) : "";
             hoverText = Double.isFinite(groundYVal)
-                ? String.format(Locale.ROOT, "s = %.1fm  ·  %s Y %.1f  ·  %s Y %.1f  ·  %s %.1fm",
-                    sMeters, tr("profile_deck"), deckYVal, tr("profile_soffit"), soffitYVal,
+                ? String.format(Locale.ROOT, "s = %.2fm  ·  %s Y %.2f  ·  %s Y %.2f%s  ·  %s %.2fm",
+                    sMeters, tr("profile_deck"), deckYVal, tr("profile_soffit"), soffitYVal, waterPart,
                     tr("profile_clearance"), soffitYVal - groundYVal)
-                : String.format(Locale.ROOT, "s = %.1fm  ·  %s Y %.1f  ·  %s Y %.1f",
-                    sMeters, tr("profile_deck"), deckYVal, tr("profile_soffit"), soffitYVal);
+                : String.format(Locale.ROOT, "s = %.2fm  ·  %s Y %.2f  ·  %s Y %.2f%s",
+                    sMeters, tr("profile_deck"), deckYVal, tr("profile_soffit"), soffitYVal, waterPart);
         }
 
         draw.popClipRect();
@@ -784,7 +787,7 @@ final class BridgeSchematicRenderer {
         draw.addLine(deckLeft, dimY, deckLeft + deckPxW, dimY, PluginUiColors.LEGEND_DARK, 1f);
         draw.addLine(deckLeft, dimY - 3f, deckLeft, dimY + 3f, PluginUiColors.LEGEND_DARK, 1f);
         draw.addLine(deckLeft + deckPxW, dimY - 3f, deckLeft + deckPxW, dimY + 3f, PluginUiColors.LEGEND_DARK, 1f);
-        String wLabel = String.format(Locale.ROOT, "%.0f", deckW);
+        String wLabel = String.format(Locale.ROOT, "%.2f", deckW);
         float tw = ImGui.calcTextSize(wLabel).x;
         draw.addText(deckLeft + (deckPxW - tw) * 0.5f, dimY - 6f, PluginUiColors.LEGEND, wLabel);
 

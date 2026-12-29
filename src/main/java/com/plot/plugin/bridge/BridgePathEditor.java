@@ -11,6 +11,7 @@ import imgui.type.ImString;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.function.Supplier;
 
 /** Screen-space drag edits only the private coordinate buffers; no world reads while dragging. */
@@ -39,7 +40,7 @@ final class BridgePathEditor {
         points.add(new Point(a.x1(), a.z1()));
         if (a.shape() != null) points.addAll(a.shape().via());
         points.add(new Point(a.x2(), a.z2()));
-        radius.set(a.shape() == null ? "0" : Double.toString(a.shape().radius()));
+        radius.set(a.shape() == null ? "0.00" : String.format(Locale.ROOT, "%.2f", a.shape().radius()));
         reversed = false;
         error = null;
         select(0);
@@ -57,8 +58,8 @@ final class BridgePathEditor {
 
     private void select(int index) {
         selected = index;
-        x.set(Double.toString(points.get(index).x()));
-        z.set(Double.toString(points.get(index).z()));
+        x.set(String.format(Locale.ROOT, "%.2f", points.get(index).x()));
+        z.set(String.format(Locale.ROOT, "%.2f", points.get(index).z()));
     }
 
     private void readFields() {
