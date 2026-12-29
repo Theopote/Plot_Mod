@@ -56,8 +56,9 @@ public record BridgeCover(boolean gabled, int height, int spacing, int rise, boo
             site.checkColumn(x, z, first, top + 1);
             for (int y = walk; y <= top; y++) {
                 budget.read(c);
-                if (land.probe(c, y).kind() != BridgeSupports.Kind.AIR)
-                    throw new BridgeSupports.Problem("clearance", c);
+                var open = land.probe(c, y);
+                if (open.kind() != BridgeSupports.Kind.AIR)
+                    throw new BridgeSupports.Problem("clearance", c, y, open.state());
                 if (y < first) continue;
                 Role role = y < bottom ? Role.COVER_POST : Role.ROOF;
                 String state = BridgePlanner.orientPillarState(palette.get(role), role, d.alignment());

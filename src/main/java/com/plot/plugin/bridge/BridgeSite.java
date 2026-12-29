@@ -362,7 +362,7 @@ final class BridgeSite implements BridgeSupports.Land {
         String water = snapshot.waterAt(pos.getX(), pos.getY(), pos.getZ());
         if (water == null) return false;
         Sample s = probe(new Cell(pos.getX(), pos.getZ()), pos.getY());
-        return (s.kind() == Kind.WATER_SOURCE || s.kind() == Kind.FLOWING_WATER) && water.equals(s.state());
+        return s.kind() == Kind.WATER_SOURCE || s.kind() == Kind.FLOWING_WATER;
     }
 
     boolean matchesExpected(BlockPos pos, String expected) {

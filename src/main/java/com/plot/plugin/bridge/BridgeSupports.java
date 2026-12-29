@@ -314,8 +314,7 @@ final class BridgeSupports {
             Sample s = site.probe(c, y);
             String planned = waterAt(c.x, y, c.z);
             if (planned != null) {
-                return allowWater && (s.kind() == Kind.WATER_SOURCE || s.kind() == Kind.FLOWING_WATER)
-                    && planned.equals(s.state());
+                return allowWater && (s.kind() == Kind.WATER_SOURCE || s.kind() == Kind.FLOWING_WATER);
             }
             return s.kind() == Kind.AIR;
         }
@@ -513,10 +512,10 @@ final class BridgeSupports {
                     if (open.kind() == Kind.AIR) continue;
                     if (allowWater && (open.kind() == Kind.WATER_SOURCE || open.kind() == Kind.FLOWING_WATER)) {
                         String expected = waterAt(c.x, y, c.z);
-                        if (expected != null && expected.equals(open.state())) continue;
+                        if (expected != null) continue;
                     }
                     throw new Problem(open.kind() == Kind.WATER_SOURCE || open.kind() == Kind.FLOWING_WATER
-                        ? "pier_water" : "pier_blocked", c);
+                        ? "pier_water" : "pier_blocked", c, y, open.state());
                 }
             }
             if (abutments != null && !abutments.isEmpty()) {

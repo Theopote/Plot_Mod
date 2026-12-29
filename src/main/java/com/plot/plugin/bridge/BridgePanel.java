@@ -1582,7 +1582,10 @@ public final class BridgePanel {
             if (cell != null) msg.append("  XZ (").append(cell.x()).append(", ").append(cell.z()).append(')');
             if (detail != null && !detail.isBlank()) msg.append(' ').append(detail);
             wrappedStatus(PluginUiColors.ERROR, msg.toString());
-            if ("pier_blocked".equals(runtime.issue())) ImGui.textWrapped(tr("rebuild_hint"));
+            if ("pier_blocked".equals(runtime.issue())
+                    || ("clearance".equals(runtime.issue()) && runtime.canUndoWorldBuild())) {
+                ImGui.textWrapped(tr("rebuild_hint"));
+            }
             if ("pier_water".equals(runtime.issue()) && selected.section().support() != null
                     && !selected.section().support().allowWater()) {
                 if (ImGui.button(tr("allow_water") + "##quick_allow_water")) {

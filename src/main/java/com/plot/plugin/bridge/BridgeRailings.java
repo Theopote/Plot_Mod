@@ -33,7 +33,7 @@ final class BridgeRailings {
                     budget.read(c);
                     var open = land.probe(c, y);
                     if (open.kind() != Kind.AIR)
-                        throw new Problem(open.kind() == Kind.UNAVAILABLE ? "chunk" : "clearance", c);
+                        throw new Problem(open.kind() == Kind.UNAVAILABLE ? "chunk" : "clearance", c, y, open.state());
                 }
             }
             double offset = partition.offset(c.x(), c.z());
@@ -43,7 +43,8 @@ final class BridgeRailings {
             site.checkColumn(c.x(), c.z(), walk, walk + 1);
             budget.read(c);
             var sample = land.probe(c, walk);
-            if (sample.kind() != Kind.AIR) throw new Problem(sample.kind() == Kind.UNAVAILABLE ? "chunk" : "clearance", c);
+            if (sample.kind() != Kind.AIR)
+                throw new Problem(sample.kind() == Kind.UNAVAILABLE ? "chunk" : "clearance", c, walk, sample.state());
             var rail = new Write(c.x(), walk, c.z(), state);
             roles.put(rail, Role.RAILING);
             writes.add(rail);
@@ -105,7 +106,7 @@ final class BridgeRailings {
                 budget.read(c);
                 var open = land.probe(c, y);
                 if (open.kind() != Kind.AIR)
-                    throw new Problem(open.kind() == Kind.UNAVAILABLE ? "chunk" : "clearance", c);
+                    throw new Problem(open.kind() == Kind.UNAVAILABLE ? "chunk" : "clearance", c, y, open.state());
                 var lamp = new Write(c.x(), y, c.z(), state);
                 writes.add(lamp);
                 roles.put(lamp, Role.LIGHT);

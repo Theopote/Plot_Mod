@@ -217,7 +217,7 @@
   "plugin.bridge.approach_reused": "Structure reused",
   "plugin.bridge.approach_no_cut": "No excavation required",
   "plugin.bridge.approach_step": "Approach surface step too steep",
-  "plugin.bridge.clearance": "Approach clearance blocked",
+  "plugin.bridge.clearance": "Deck or approach clearance blocked",
   "plugin.bridge.abut_conflict": "Approach abutment conflict",
   "plugin.bridge.approach": "Approach plan failed",
   "plugin.bridge.approach_slope": "Slope",

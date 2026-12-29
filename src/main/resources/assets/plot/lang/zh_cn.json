@@ -88,7 +88,7 @@
   "plugin.bridge.approach_reused": "结构复用",
   "plugin.bridge.approach_no_cut": "无需开挖",
   "plugin.bridge.approach_step": "引道相邻表面高差过大",
-  "plugin.bridge.clearance": "引道通行净空受阻",
+  "plugin.bridge.clearance": "桥面或引道净空受阻",
   "plugin.bridge.abut_conflict": "引道与桥台冲突",
   "plugin.bridge.approach": "引道计划失败",
   "plugin.bridge.approach_slope": "坡度",
