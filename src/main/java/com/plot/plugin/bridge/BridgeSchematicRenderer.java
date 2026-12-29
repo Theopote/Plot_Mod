@@ -81,7 +81,7 @@ final class BridgeSchematicRenderer {
         double[] sampledWater = runtime.cachedProfileWater(d);
         double soffitDepth = s.thickness() + s.girderHeight();
         var clearStats = BridgeProfileEditor.analyzeClearance((int) Math.floor(d.elevation()),
-            d.profile(), soffitDepth, length, sampledGround);
+            d.profile(), soffitDepth, length, sampledGround, sampledWater);
         if (d.profile() != null || sampledGround != null) {
             String clearStr = Double.isFinite(clearStats.minClearance())
                 ? String.format(Locale.ROOT, "%.2fm", clearStats.minClearance()) : "—";

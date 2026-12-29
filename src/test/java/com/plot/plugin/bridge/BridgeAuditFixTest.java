@@ -364,4 +364,43 @@ final class BridgeAuditFixTest {
             .anyMatch(e -> e.getValue() == Role.TOWER && e.getKey().z() == 0 && e.getKey().y() >= 70 && e.getKey().y() <= 76),
             "H-tower should include mid-height crossbeam");
     }
+
+    @Test void reversedGradedBridgeWithAbutmentsMatchesForwardWrites() {
+        var slab = PRESETS.get(SLAB);
+        var withAbut = new Section(slab.structure(), slab.spanCount(), slab.width(), slab.thickness(),
+            slab.materials(), slab.box(), slab.twin(), slab.support(),
+            new AbutmentSpec(AbutmentPlacement.BOTH, AbutmentType.STRAIGHT_WALL, (int) slab.width(), 2, "minecraft:stone_bricks"),
+            null, null);
+        var fwd = Design.draft("grade-fwd").edit("grade-fwd",
+            new Alignment(Space.WORLD_XZ, 0, 0, 32, 0), 64, withAbut, new BridgeProfile(68, List.of()));
+        var rev = Design.draft("grade-rev").edit("grade-rev",
+            new Alignment(Space.WORLD_XZ, 32, 0, 0, 0), 68, withAbut, new BridgeProfile(64, List.of()));
+        var pFwd = plan(fwd);
+        var pRev = plan(rev);
+        assertTrue(pFwd.count(Role.ABUTMENT_BODY) > 0);
+        assertEquals(pFwd.writes(), pRev.writes(),
+            "reversed graded bridge with abutments must produce identical writes");
+    }
+
+    @Test void profileClearanceAndFitEndsAccountForWaterSurface() {
+        double[] ground = {58, 55, 55, 58};
+        double[] water = {Double.NaN, 62, 62, Double.NaN};
+        var withoutWater = BridgeProfileEditor.analyzeClearance(62, null, 2.0, 30.0, ground, null);
+        assertFalse(withoutWater.hasConflict());
+        assertEquals(2.0, withoutWater.minClearance(), 1e-6);
+
+        var submerged = BridgeProfileEditor.analyzeClearance(62, null, 2.0, 30.0, ground, water);
+        assertTrue(submerged.hasConflict(), "soffit below water surface must report conflict");
+        assertEquals(-2.0, submerged.minClearance(), 1e-6);
+
+        var clear = BridgeProfileEditor.analyzeClearance(64, null, 2.0, 30.0, ground, water);
+        assertFalse(clear.hasConflict());
+        assertEquals(0.0, clear.minClearance(), 1e-6);
+
+        double[] wetStartGround = {55, 55, 64};
+        double[] wetStartWater = {62, 62, Double.NaN};
+        int[] ends = BridgeProfileEditor.fitTerrainEnds(wetStartGround, wetStartWater, 60, 60);
+        assertEquals(62, ends[0], "wet start end should fit to water level rather than riverbed");
+        assertEquals(64, ends[1]);
+    }
 }

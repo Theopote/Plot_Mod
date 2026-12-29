@@ -152,16 +152,30 @@ final class BridgeProfileEditor {
         return interpolateGround(ground, ratio);
     }
 
+    static double obstacleAt(double[] ground, double[] water, double ratio) {
+        double g = groundAt(ground, ratio);
+        double w = groundAt(water, ratio);
+        if (Double.isFinite(g) && Double.isFinite(w)) return Math.max(g, w);
+        return Double.isFinite(g) ? g : w;
+    }
+
     static ClearanceStats analyzeClearance(int startY, BridgeProfile profile, double soffitDepth,
                                            double length, double[] ground) {
+        return analyzeClearance(startY, profile, soffitDepth, length, ground, null);
+    }
+
+    static ClearanceStats analyzeClearance(int startY, BridgeProfile profile, double soffitDepth,
+                                           double length, double[] ground, double[] water) {
         double minClear = Double.POSITIVE_INFINITY;
         boolean hasConflict = false;
-        if (ground != null && ground.length > 0) {
-            for (double r : clearanceStations(profile, ground.length)) {
-                double g = groundAt(ground, r);
-                if (!Double.isFinite(g)) continue;
+        int sampleCount = ground != null && ground.length > 0 ? ground.length
+            : (water != null && water.length > 0 ? water.length : 0);
+        if (sampleCount > 0) {
+            for (double r : clearanceStations(profile, sampleCount)) {
+                double obs = obstacleAt(ground, water, r);
+                if (!Double.isFinite(obs)) continue;
                 double deckY = profile == null ? startY : profile.continuous(startY, r);
-                minClear = Math.min(minClear, deckY - soffitDepth - g);
+                minClear = Math.min(minClear, deckY - soffitDepth - obs);
             }
             hasConflict = minClear < 0;
         }
@@ -183,14 +197,27 @@ final class BridgeProfileEditor {
     }
 
     static int[] fitTerrainEnds(double[] ground, int fallbackStart, int fallbackEnd) {
+        return fitTerrainEnds(ground, null, fallbackStart, fallbackEnd);
+    }
+
+    static int[] fitTerrainEnds(double[] ground, double[] water, int fallbackStart, int fallbackEnd) {
         int s = fallbackStart;
         int e = fallbackEnd;
-        if (ground != null && ground.length > 0) {
-            for (double v : ground) {
+        int n = ground != null && ground.length > 0 ? ground.length : (water != null ? water.length : 0);
+        if (n > 0) {
+            for (int i = 0; i < n; i++) {
+                double g = ground != null && i < ground.length ? ground[i] : Double.NaN;
+                double w = water != null && i < water.length ? water[i] : Double.NaN;
+                double v = Double.isFinite(g) && Double.isFinite(w) ? Math.max(g, w)
+                    : (Double.isFinite(g) ? g : w);
                 if (Double.isFinite(v)) { s = (int) Math.round(v); break; }
             }
-            for (int i = ground.length - 1; i >= 0; i--) {
-                if (Double.isFinite(ground[i])) { e = (int) Math.round(ground[i]); break; }
+            for (int i = n - 1; i >= 0; i--) {
+                double g = ground != null && i < ground.length ? ground[i] : Double.NaN;
+                double w = water != null && i < water.length ? water[i] : Double.NaN;
+                double v = Double.isFinite(g) && Double.isFinite(w) ? Math.max(g, w)
+                    : (Double.isFinite(g) ? g : w);
+                if (Double.isFinite(v)) { e = (int) Math.round(v); break; }
             }
         }
         return new int[]{s, e};
@@ -287,7 +314,7 @@ final class BridgeProfileEditor {
 
     private void chart() {
         // 顶部纵断面指标摘要条
-        var stats = analyzeClearance(levels.getFirst(), draftProfileOrNull(), soffitDepth, length, ground);
+        var stats = analyzeClearance(levels.getFirst(), draftProfileOrNull(), soffitDepth, length, ground, water);
         String clearStr = Double.isFinite(stats.minClearance())
             ? String.format(Locale.ROOT, "%.2fm", stats.minClearance()) : "—";
         int badgeColor = stats.hasInvalidGrade() || stats.hasConflict() ? PluginUiColors.ERROR
@@ -374,21 +401,21 @@ final class BridgeProfileEditor {
             }
         }
 
-        // 桥下净空与梁底冲突着色
+        // 桥下净空与梁底冲突着色（同时考虑河床地表与水面高度）
         if (ground != null && ground.length > 1) {
             var ratios = clearanceStations(draftProfileOrNull(), ground.length);
             for (int i = 1; i < ratios.length; i++) {
                 double r0 = ratios[i - 1], r1 = ratios[i];
                 if (r0 == r1) continue;
-                double g0 = groundAt(ground, r0), g1 = groundAt(ground, r1);
-                if (!Double.isFinite(g0) || !Double.isFinite(g1)) continue;
+                double obs0 = obstacleAt(ground, water, r0), obs1 = obstacleAt(ground, water, r1);
+                if (!Double.isFinite(obs0) || !Double.isFinite(obs1)) continue;
                 float x0 = ox + WIDTH * (float) r0;
                 float x1 = ox + WIDTH * (float) r1;
                 double s0 = deckAtRatio(r0) - soffitDepth;
                 double s1 = deckAtRatio(r1) - soffitDepth;
-                boolean conflict = s0 < g0 || s1 < g1;
+                boolean conflict = s0 < obs0 || s1 < obs1;
                 int fillCol = conflict ? 0x553030ff : 0x2666cc88; // ABGR: red conflict / soft green clearance
-                draw.addQuadFilled(x0, oy + y(s0), x1, oy + y(s1), x1, oy + y(g1), x0, oy + y(g0), fillCol);
+                draw.addQuadFilled(x0, oy + y(s0), x1, oy + y(s1), x1, oy + y(obs1), x0, oy + y(obs0), fillCol);
             }
         }
 
@@ -537,6 +564,24 @@ final class BridgeProfileEditor {
         }
         try {
             if (stations.isEmpty()) { windowOpen.set(false); return null; }
+            Design live = current.get();
+            if (live == null || live.alignment() == null
+                    || (design != null && !design.id().equals(live.id()))) {
+                windowOpen.set(false);
+                return null;
+            }
+            if (design != live) {
+                try {
+                    var livePath = BridgePath.construction(live.alignment(), live.section().width());
+                    length = livePath.length();
+                    soffitDepth = live.section().thickness() + live.section().girderHeight();
+                    spans = BridgeSpans.count(live);
+                    projectedZones = projectZones(live);
+                    design = live;
+                } catch (IllegalArgumentException ignored) {
+                    // Keep last valid geometry while user is mid-typing invalid coordinates.
+                }
+            }
             ground = runtime.cachedProfileGround(design);
             water = runtime.cachedProfileWater(design);
             ImGui.textColored(PluginUiColors.HINT_GRAY, tr("profile_hint_v2"));
@@ -580,7 +625,7 @@ final class BridgeProfileEditor {
             }
             ImGui.sameLine();
             if (ImGui.smallButton(tr("profile_fit_ground"))) {
-                int[] ends = fitTerrainEnds(ground, levels.getFirst(), levels.getLast());
+                int[] ends = fitTerrainEnds(ground, water, levels.getFirst(), levels.getLast());
                 stations.clear(); levels.clear();
                 stations.add(0); levels.add(ends[0]);
                 stations.add(SCALE); levels.add(ends[1]);
@@ -591,7 +636,9 @@ final class BridgeProfileEditor {
             ImGui.sameLine();
             if (ImGui.smallButton(tr("profile_crown"))) {
                 int sY = levels.getFirst(), eY = levels.getLast();
-                int midY = Math.max(sY, eY) + 3;
+                int maxLegalRise = Math.max(1, (int) Math.floor(length * 0.45) - Math.abs(eY - sY) / 2);
+                int crownRise = Math.clamp((int) Math.round(length * 0.06), 1, Math.min(10, maxLegalRise));
+                int midY = Math.max(sY, eY) + crownRise;
                 stations.clear(); levels.clear();
                 stations.add(0); levels.add(sY);
                 stations.add(SCALE / 2); levels.add(midY);
