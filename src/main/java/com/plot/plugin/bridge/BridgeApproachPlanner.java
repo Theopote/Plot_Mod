@@ -204,7 +204,7 @@ final class BridgeApproachPlanner {
                 }
             assertAdjacentSurfaceSteps(connected);
         } else assertAdjacentSurfaceSteps(surfaceYs);
-        assertCutPlanConsistency(writes, cutKeys, cutBaselines, cutColumns);
+        assertCutPlanConsistency(writes, cutKeys, true, cutBaselines, cutColumns);
 
         int paveBlocks = start.pave() + end.pave();
         int reused = reusedKeys.size(); // unique XYZ is authoritative
@@ -467,7 +467,8 @@ final class BridgeApproachPlanner {
      * Hard invariant: AIR write XYZ == cutKeys == cutBaselines keys == union of column clears.
      * Refuses — never auto-repairs.
      */
-    static void assertCutPlanConsistency(List<Write> writes, Set<String> cutKeys,
+    static void assertCutPlanConsistency(List<Write> writes, Set<String> cutKeys, Map<String, String> cutBaselines, List<BridgeApproachExcavation.ColumnEvidence> cutColumns) { assertCutPlanConsistency(writes, cutKeys, false, cutBaselines, cutColumns); }
+    static void assertCutPlanConsistency(List<Write> writes, Set<String> cutKeys, boolean allowClearanceAir,
                                          Map<String, String> cutBaselines,
                                          List<BridgeApproachExcavation.ColumnEvidence> cutColumns) {
         var airKeys = new LinkedHashSet<String>();
@@ -478,7 +479,7 @@ final class BridgeApproachPlanner {
             if (!airKeys.add(k)) throw new Problem("approach", new Cell(w.x(), w.z()));
         }
         // Non-cut AIR is not expected from approach planner; only cutKeys may be AIR.
-        if (!airKeys.equals(cutKeys))
+        if (allowClearanceAir ? !airKeys.containsAll(cutKeys) : !airKeys.equals(cutKeys))
             throw new IllegalArgumentException("cut_plan_inconsistent");
         if (!cutKeys.equals(cutBaselines.keySet()))
             throw new IllegalArgumentException("cut_plan_inconsistent");
@@ -564,10 +565,11 @@ final class BridgeApproachPlanner {
     }
 
     /** Re-validate cut consistency on an immutable Terrain + writes (preview/publish). */
-    static void assertCutPlanConsistency(Terrain ap, List<Write> writes) {
+    static void assertCutPlanConsistency(Terrain ap, List<Write> writes) { assertCutPlanConsistency(ap, writes, false); }
+    static void assertCutPlanConsistency(Terrain ap, List<Write> writes, boolean allowClearanceAir) {
         if (ap == null) ap = Terrain.none();
         if (ap.cutBlocks() != ap.cutKeys().size()) throw new IllegalArgumentException("cut_plan_inconsistent");
-        assertCutPlanConsistency(writes, ap.cutKeys(), ap.cutBaselines(), ap.cutColumns());
+        assertCutPlanConsistency(writes, ap.cutKeys(), allowClearanceAir, ap.cutBaselines(), ap.cutColumns());
         if (!ap.neighborTargets().equals(neighborTargets(ap.cutColumns(), writes)))
             throw new IllegalArgumentException("cut_plan_inconsistent");
         for (var col : ap.cutColumns()) {

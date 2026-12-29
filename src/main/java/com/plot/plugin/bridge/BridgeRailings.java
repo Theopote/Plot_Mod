@@ -32,8 +32,16 @@ final class BridgeRailings {
                 for (int y = walk; y < walk + BridgeApproachAnalysis.CLEARANCE; y++) {
                     budget.read(c);
                     var open = land.probe(c, y);
-                    if (open.kind() != Kind.AIR)
-                        throw new Problem(open.kind() == Kind.UNAVAILABLE ? "chunk" : "clearance", c, y, open.state());
+                    if (open.kind() == Kind.AIR) continue;
+                    if (open.kind() == Kind.SUPPORT_GROUND) {
+                        if (writes.size() >= SlabPlanner.MAX_WRITES) throw new Problem("budget", c);
+                        site.checkColumn(c.x(), c.z(), y, y + 1);
+                        var cut = new Write(c.x(), y, c.z(), BridgeApproachPlanner.AIR);
+                        roles.put(cut, Role.APPROACH_CUT);
+                        writes.add(cut);
+                        continue;
+                    }
+                    throw new Problem(open.kind() == Kind.UNAVAILABLE ? "chunk" : "clearance", c, y, open.state());
                 }
             }
             double offset = partition.offset(c.x(), c.z());
@@ -43,7 +51,7 @@ final class BridgeRailings {
             site.checkColumn(c.x(), c.z(), walk, walk + 1);
             budget.read(c);
             var sample = land.probe(c, walk);
-            if (sample.kind() != Kind.AIR)
+            if (sample.kind() != Kind.AIR && sample.kind() != Kind.SUPPORT_GROUND)
                 throw new Problem(sample.kind() == Kind.UNAVAILABLE ? "chunk" : "clearance", c, walk, sample.state());
             var rail = new Write(c.x(), walk, c.z(), state);
             roles.put(rail, Role.RAILING);
@@ -105,7 +113,7 @@ final class BridgeRailings {
                 site.checkColumn(c.x(), c.z(), y, y + 1);
                 budget.read(c);
                 var open = land.probe(c, y);
-                if (open.kind() != Kind.AIR)
+                if (open.kind() != Kind.AIR && open.kind() != Kind.SUPPORT_GROUND)
                     throw new Problem(open.kind() == Kind.UNAVAILABLE ? "chunk" : "clearance", c, y, open.state());
                 var lamp = new Write(c.x(), y, c.z(), state);
                 writes.add(lamp);

@@ -167,8 +167,12 @@ final class PierChecks {
             int ground = site.height.applyAsInt(c);
             for (int y=ground;y<57;y++) check(p.writes().contains(new Write(c.x(),y,c.z(),POST))==(y>ground));
         }
-        site.height = c -> 57;
-        reject("pier_blocked",()->make(standard(TWIN,Pier.DOUBLE),site));
+        var blocked = new LandSite() {
+            @Override public Sample probe(Cell c, int y) {
+                return y == 57 ? Sample.of(Kind.PROTECTED, "minecraft:bedrock") : super.probe(c, y);
+            }
+        };
+        reject("pier_blocked",()->make(standard(TWIN,Pier.DOUBLE),blocked));
     }
     static void missing() {
         var d = standard(BOX,Pier.SINGLE);

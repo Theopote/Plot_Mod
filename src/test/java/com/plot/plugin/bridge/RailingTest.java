@@ -280,7 +280,7 @@ final class RailingTest {
         for (int y : List.of(64, 65)) {
             var site = new ApproachChecks.LandSite();
             site.overlay = (c, h) -> h == y && c.z() == 0
-                ? Sample.of(BridgeSupports.Kind.SUPPORT_GROUND, STONE) : null;
+                ? Sample.of(BridgeSupports.Kind.PROTECTED, "minecraft:chest") : null;
             assertThrows(Problem.class, () -> BridgePlanner.plan(d, SlabChecks.key(d), SlabChecks.JOB, site));
         }
     }

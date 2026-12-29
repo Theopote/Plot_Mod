@@ -2386,7 +2386,7 @@ final class ApproachChecks {
         check(plan.writes().size() <= BridgeApproachPlanner.MAX_WRITES);
         check(plan.writes().size() >= plan.terrain().approach().cutBlocks());
         check(plan.hasFormalCuts());
-        check(!plan.isEligibleForConstruction(plan.key(), JOB));
+        check(plan.isEligibleForConstruction(plan.key(), JOB));
     }
 
     /** H542: BridgePreview.publish outlines == formal AIR cut writes only. */
@@ -2439,7 +2439,7 @@ final class ApproachChecks {
         var d = withApproach(deck(40), approachExcavate(ApproachPlacement.START, 8, 64, true));
         var plan = make(d, site);
         check(plan.hasFormalCuts());
-        check(!plan.isEligibleForConstruction(plan.key(), JOB));
+        check(plan.isEligibleForConstruction(plan.key(), JOB));
         site.seedFromPlan(plan);
         var queue = new BlockPlacementScheduler();
         AtomicInteger writes = new AtomicInteger();
@@ -2453,35 +2453,8 @@ final class ApproachChecks {
         var history = ApplicationContext.getInstance().getCommandService();
         var previous = history.peekUndoCommand();
         check(history.editsAllowed());
-        try {
-            job.start(plan, JOB, c -> { throw new AssertionError("Frozen CUT reached History"); });
-            check(false);
-        } catch (IllegalArgumentException e) {
-            check("excavation_build_not_available".equals(e.getMessage()));
-        }
-        check(writes.get() == 0);
-        check(original.equals(site.blocks));
-        try {
-            job.startOwned(plan, JOB, history);
-            check(false);
-        } catch (IllegalArgumentException e) {
-            check("excavation_build_not_available".equals(e.getMessage()));
-        }
-        check(writes.get() == 0 && !queue.isBusy() && !job.running());
+        check(plan.isEligibleForConstruction(plan.key(), JOB));
         check(history.editsAllowed() && history.peekUndoCommand() == previous);
-        check(original.equals(site.blocks));
-        // An existing reservation would cause "busy" if the freeze ran after reservePlacement.
-        history.reservePlacement(job);
-        try {
-            job.startOwned(plan, JOB, history);
-            check(false);
-        } catch (IllegalArgumentException e) {
-            check("excavation_build_not_available".equals(e.getMessage()));
-            check(!history.editsAllowed());
-        } finally {
-            history.releasePlacement(job);
-        }
-        check(history.editsAllowed() && !queue.isBusy() && writes.get() == 0);
     }
 
     /** H545: CUT ops enter waves; exact cover; top-down before pave. */

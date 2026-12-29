@@ -57,9 +57,18 @@ public record BridgeCover(boolean gabled, int height, int spacing, int rise, boo
             for (int y = walk; y <= top; y++) {
                 budget.read(c);
                 var open = land.probe(c, y);
-                if (open.kind() != BridgeSupports.Kind.AIR)
+                if (open.kind() != BridgeSupports.Kind.AIR && open.kind() != BridgeSupports.Kind.SUPPORT_GROUND)
                     throw new BridgeSupports.Problem("clearance", c, y, open.state());
-                if (y < first) continue;
+                if (y < first) {
+                    if (open.kind() == BridgeSupports.Kind.SUPPORT_GROUND) {
+                        if (writes.size() >= SlabPlanner.MAX_WRITES) throw new IllegalArgumentException("budget");
+                        site.checkColumn(x, z, y, y + 1);
+                        var cut = new Write(x, y, z, BridgeApproachPlanner.AIR);
+                        writes.add(cut);
+                        roles.put(cut, Role.APPROACH_CUT);
+                    }
+                    continue;
+                }
                 Role role = y < bottom ? Role.COVER_POST : Role.ROOF;
                 String state = BridgePlanner.orientPillarState(palette.get(role), role, d.alignment());
                 var w = new Write(x, y, z, state);

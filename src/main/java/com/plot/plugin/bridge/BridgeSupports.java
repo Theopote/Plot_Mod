@@ -685,7 +685,7 @@ final class BridgeSupports {
                 for (int y=layout.bottom(c);y<layout.top(c);y++) {
                     budget.read(c);
                     Sample s = site.probe(c, y);
-                    if (s.kind() != Kind.AIR) {
+                    if (s.kind() != Kind.AIR && s.kind() != Kind.SUPPORT_GROUND) {
                         if (s.kind() == Kind.WATER_SOURCE || s.kind() == Kind.FLOWING_WATER)
                             throw new Problem("pier_water", c, y, s.state());
                         throw new Problem("pier_blocked", c, y, s.state());

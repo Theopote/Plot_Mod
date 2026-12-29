@@ -152,4 +152,34 @@ final class BridgeAuditFixTest {
         assertTrue(p.count(Role.PIER_CAP) > 0);
         assertEquals(0, p.count(Role.PIER));
     }
+
+    @Test void deckAndCoverAutoClearNaturalTerrainWhileBlockingProtected() {
+        var foot = PRESETS.get(FOOT);
+        var d = design(foot, -16, 0, 16, 0);
+        var naturalObstacle = new ApproachChecks.LandSite();
+        naturalObstacle.overlay = (c, y) -> c.x() == 0 && c.z() == 0 && y == 65
+            ? BridgeSupports.Sample.of(BridgeSupports.Kind.SUPPORT_GROUND, "minecraft:dirt") : null;
+        var p = BridgePlanner.plan(d, SlabChecks.key(d), SlabChecks.JOB, naturalObstacle);
+        assertTrue(p.count(Role.APPROACH_CUT) > 0, "expected natural obstacle cleared to air");
+        assertTrue(p.isEligibleForConstruction(p.key(), p.job()));
+
+        var protectedObstacle = new ApproachChecks.LandSite();
+        protectedObstacle.overlay = (c, y) -> c.x() == 0 && c.z() == 0 && y == 65
+            ? BridgeSupports.Sample.of(BridgeSupports.Kind.PROTECTED, "minecraft:chest") : null;
+        var ex = assertThrows(BridgeSupports.Problem.class,
+            () -> BridgePlanner.plan(d, SlabChecks.key(d), SlabChecks.JOB, protectedObstacle));
+        assertEquals("clearance", ex.getMessage());
+        assertEquals(65, ex.y);
+        assertEquals("minecraft:chest", ex.detail);
+    }
+
+    @Test void pierCapEmbedsIntoShoreNaturalGround() {
+        var wall = PRESETS.get(WALL);
+        var d = design(wall, 0, 0, 36, 0);
+        // Deck Y=64, thickness=2 -> cap at Y=61; shore rises to Y=61 (embeds cap into natural soil)
+        var site = new ApproachChecks.LandSite();
+        site.height = c -> 61;
+        var p = BridgePlanner.plan(d, SlabChecks.key(d), SlabChecks.JOB, site);
+        assertTrue(p.count(Role.PIER_CAP) > 0);
+    }
 }

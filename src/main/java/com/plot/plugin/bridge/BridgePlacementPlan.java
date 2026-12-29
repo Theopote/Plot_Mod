@@ -68,7 +68,7 @@ public record BridgePlacementPlan(Key key, UUID job, List<Write> writes, List<Di
         Comparator<Write> order = terrain == null ? POSITION
             : Comparator.comparingInt((Write w) -> terrain.rank(w)).thenComparing(POSITION);
         writes = List.copyOf(writes).stream().sorted(order).toList();
-        BridgeApproachPlanner.assertCutPlanConsistency(terrain == null ? null : terrain.approach(), writes);
+        BridgeApproachPlanner.assertCutPlanConsistency(terrain == null ? null : terrain.approach(), writes, !roles.isEmpty());
         if (terrain != null && terrain.approach() != null && !terrain.approach().cutKeys().isEmpty()) {
             terrain.validateCutDependencies(key, writes);
         }
@@ -104,11 +104,11 @@ public record BridgePlacementPlan(Key key, UUID job, List<Write> writes, List<Di
     }
 
     /**
-     * Construction eligibility for production paths. Preview-usable cut plans are not
-     * automatically constructible while excavation lifecycle stays frozen for users.
+     * Construction eligibility for production paths. Safe formal approach cuts are now
+     * eligible for construction alongside the rest of the bridge plan (with full undo).
      */
     public boolean isEligibleForConstruction(Key current, UUID activeJob) {
-        return isUsableForPreview(current, activeJob) && hasConstructionEvidence() && !hasFormalCuts() && !importOnly;
+        return isUsableForPreview(current, activeJob) && hasConstructionEvidence() && !importOnly;
     }
 
     /** Older snapshots without roles can be inspected, but cannot drive either writer. */

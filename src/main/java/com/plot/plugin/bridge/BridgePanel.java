@@ -1793,11 +1793,6 @@ public final class BridgePanel {
                 }
                 }
             }
-        } else if (cutFrozen) {
-            ImGui.beginDisabled();
-            ImGui.button(tr("construct"));
-            ImGui.endDisabled();
-            ImGui.textWrapped(tr("approach_excav_preview_only"));
         } else if (!runtime.confirming()) {
             if (ImGui.button(tr("prepare"))) runtime.confirm(true);
             if (ImGui.isItemHovered()) ImGui.setTooltip(tr("tip_prepare"));
