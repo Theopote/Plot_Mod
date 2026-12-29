@@ -36,6 +36,7 @@ final class BridgeSpanEditor {
         base = null;
         draft = null;
         error = null;
+        windowOpen.set(false);
     }
 
     private void open(Design d) {

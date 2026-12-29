@@ -54,6 +54,7 @@ final class BridgeProfileEditor {
         projectedZones = List.of();
         error = null;
         openRequested = false;
+        windowOpen.set(false);
     }
 
     static double segmentGradePercent(int y0, int y1, double horizontalDistance) {

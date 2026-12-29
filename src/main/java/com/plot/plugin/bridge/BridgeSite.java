@@ -16,6 +16,7 @@ import net.minecraft.state.property.Property;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
@@ -288,6 +289,32 @@ final class BridgeSite implements BridgeSupports.Land {
     boolean matchesExpected(BlockPos pos, String expected) {
         String current = observe(pos);
         return current != null && current.equals(expected);
+    }
+
+    boolean matchesDetailExpected(BlockPos pos, String expected) {
+        return detailStateMatches(observe(pos), expected);
+    }
+
+    /**
+     * Compares an observed world block state against a planned detail block state.
+     * Auto-connecting architectural blocks (walls, fences, panes, stairs) have Minecraft-managed
+     * connection/shape properties mutated by neighbor updates after placement; those properties
+     * are ignored while block identity and explicit properties (e.g. facing, half, waterlogged)
+     * must still match exactly.
+     */
+    static boolean detailStateMatches(String observed, String expected) {
+        if (observed == null || expected == null) return false;
+        if (observed.equals(expected)) return true;
+        BlockSpec obs = BlockSpec.parse(observed);
+        BlockSpec exp = BlockSpec.parse(expected);
+        if (!obs.blockId().equals(exp.blockId())) return false;
+        var obsProps = new TreeMap<>(obs.properties());
+        var expProps = new TreeMap<>(exp.properties());
+        for (String autoProp : List.of("north", "south", "east", "west", "up", "shape", "in_wall")) {
+            obsProps.remove(autoProp);
+            expProps.remove(autoProp);
+        }
+        return obsProps.equals(expProps);
     }
 
     String baseline(BlockPos pos) {

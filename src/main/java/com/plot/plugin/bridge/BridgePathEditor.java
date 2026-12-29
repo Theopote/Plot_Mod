@@ -31,6 +31,7 @@ final class BridgePathEditor {
     void reset() {
         points.clear();
         error = null;
+        windowOpen.set(false);
     }
 
     void begin(Alignment a) {

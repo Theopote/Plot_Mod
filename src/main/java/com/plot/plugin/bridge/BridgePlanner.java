@@ -71,7 +71,7 @@ public final class BridgePlanner {
         return bands;
     }
 
-    private static boolean isDetailRole(Role role) {
+    static boolean isDetailRole(Role role) {
         return role == Role.STAY || role == Role.MAIN_CABLE || role == Role.HANGER
             || role == Role.COVER_POST || role == Role.ROOF;
     }

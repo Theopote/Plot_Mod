@@ -59,7 +59,8 @@ public record BridgeCover(boolean gabled, int height, int spacing, int rise, boo
                     throw new BridgeSupports.Problem("clearance", c);
                 if (y < first) continue;
                 Role role = y < bottom ? Role.COVER_POST : Role.ROOF;
-                var w = new Write(x, y, z, palette.get(role));
+                String state = BridgePlanner.orientPillarState(palette.get(role), role, d.alignment());
+                var w = new Write(x, y, z, state);
                 writes.add(w);
                 roles.put(w, role);
             }

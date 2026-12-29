@@ -50,6 +50,7 @@ final class BridgeCrossSectionEditor {
         rows.clear();
         error = null;
         selected = 0;
+        windowOpen.set(false);
     }
 
     BridgeCrossSection value() { return value; }

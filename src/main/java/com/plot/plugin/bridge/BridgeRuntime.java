@@ -662,9 +662,14 @@ final class BridgeRuntime {
                 }
             }
             var tracks = new HashMap<BlockPos, String>();
+            var details = new HashMap<BlockPos, String>();
             plan.roles().forEach((w, role) -> {
                 if (role == BridgeProject.Role.TRACK)
                     tracks.put(new BlockPos(w.x(), w.y(), w.z()), w.state());
+                else if (BridgePlanner.isDetailRole(role)
+                        || role == BridgeProject.Role.RAILING
+                        || role == BridgeProject.Role.LIGHT)
+                    details.put(new BlockPos(w.x(), w.y(), w.z()), w.state());
             });
             for (var pos : tracks.keySet())
                 if (!BridgeTrack.isolated(site, pos, tracks)) throw new IllegalArgumentException("clearance");
@@ -757,10 +762,19 @@ final class BridgeRuntime {
                         String current = site.observe(pos);
                         return expected.equals(current) || "minecraft:air".equals(current) ? current : null;
                     }
+                    String detailExpected = details.get(pos);
+                    if (detailExpected != null) {
+                        if (!ctx.projection().canPlaceAt(pos)) return null;
+                        String current = site.observe(pos);
+                        if (BridgeSite.detailStateMatches(current, detailExpected)) return detailExpected;
+                        return site.baseline(pos, snapshot);
+                    }
                     return site.baseline(pos, snapshot);
                 }
                 public boolean observed(BlockPos pos, String state) {
-                    return site.sameWorld(key) && site.matchesExpected(pos, state);
+                    if (!site.sameWorld(key)) return false;
+                    if (details.containsKey(pos)) return site.matchesDetailExpected(pos, state);
+                    return site.matchesExpected(pos, state);
                 }
             };
             start(new BridgeBuild(ctx.placement(), access, key, PlotI18n.tr("plugin.bridge.history") + " " + d.name()),

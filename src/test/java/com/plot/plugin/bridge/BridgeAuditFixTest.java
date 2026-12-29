@@ -82,4 +82,19 @@ final class BridgeAuditFixTest {
         assertEquals("minecraft:oak_log[axis=z]",
             BridgePlanner.orientPillarState("minecraft:oak_log[axis=z]", Role.MAIN_GIRDER, eastWest));
     }
+
+    @Test void detailStateMatchesToleratesAutoConnectPropertiesOnly() {
+        String plannedWall = "minecraft:stone_brick_wall[east=none,north=none,south=none,up=true,waterlogged=false,west=none]";
+        String connectedWall = "minecraft:stone_brick_wall[east=low,north=none,south=none,up=false,waterlogged=false,west=low]";
+        String waterloggedWall = "minecraft:stone_brick_wall[east=low,north=none,south=none,up=false,waterlogged=true,west=low]";
+        assertTrue(BridgeSite.detailStateMatches(connectedWall, plannedWall));
+        assertFalse(BridgeSite.detailStateMatches(waterloggedWall, plannedWall));
+
+        String plannedStairs = "minecraft:oak_stairs[facing=north,half=bottom,shape=straight,waterlogged=false]";
+        String cornerStairs = "minecraft:oak_stairs[facing=north,half=bottom,shape=inner_left,waterlogged=false]";
+        String flippedStairs = "minecraft:oak_stairs[facing=south,half=bottom,shape=straight,waterlogged=false]";
+        assertTrue(BridgeSite.detailStateMatches(cornerStairs, plannedStairs));
+        assertFalse(BridgeSite.detailStateMatches(flippedStairs, plannedStairs));
+        assertFalse(BridgeSite.detailStateMatches("minecraft:stone", plannedWall));
+    }
 }
