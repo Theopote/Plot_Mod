@@ -634,6 +634,7 @@
   "plugin.bridge.tip_free_build_mode": "允许在空中或单端悬空处建造桥梁；悬空或受阻的桥墩、桥台、引道会自动跳过并给出黄色警告，不再阻止建造。未加载区块、世界边界、基岩与箱子/告示牌等方块实体仍保持保护。",
   "plugin.bridge.apply_and_preview": "应用并刷新预览",
   "plugin.bridge.build_stats_details": "施工统计明细",
+  "plugin.bridge.tip_profile_flat_only": "当前桥型（拱桥/刚构/桁架/斜拉/悬索）仅支持平直桥面；切换为梁桥或栈桥后可编辑纵断面坡度。",
   "plugin.bridge.warn_free_build_piers_skipped": "警告：部分或全部桥墩悬空或受阻，已自动跳过。",
   "plugin.bridge.warn_free_build_abutments_skipped": "警告：单端或两端桥台悬空或受阻，已自动跳过。",
   "plugin.bridge.warn_free_build_approach_skipped": "警告：引道无法落地或受阻，已自动跳过。",

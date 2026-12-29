@@ -763,6 +763,7 @@
   "plugin.bridge.tip_free_build_mode": "Allow building bridges in mid-air or with one end overhanging; unsupported/blocked piers, abutments, or approaches are skipped with a warning instead of blocking construction. Unloaded chunks, world bounds, bedrock, and block entities remain protected.",
   "plugin.bridge.apply_and_preview": "Apply & refresh preview",
   "plugin.bridge.build_stats_details": "Construction breakdown",
+  "plugin.bridge.tip_profile_flat_only": "Current bridge type uses a level deck; switch to a Beam or Trestle bridge to edit vertical grades.",
   "plugin.bridge.warn_free_build_piers_skipped": "Warning: some or all piers are floating or obstructed and were skipped.",
   "plugin.bridge.warn_free_build_abutments_skipped": "Warning: one or both abutments are floating or obstructed and were skipped.",
   "plugin.bridge.warn_free_build_approach_skipped": "Warning: approach could not land or was obstructed and was skipped.",

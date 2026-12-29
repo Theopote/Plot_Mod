@@ -779,11 +779,15 @@ public final class BridgePanel {
                     }
                 }
                 if (ImGui.isItemHovered()) ImGui.setTooltip(tr("tip_auto_fit_elevation"));
-                if (!structure.straightLevelOnly() || profile != null) {
-                    ImGui.sameLine();
-                    if (ImGui.button(tr("edit_profile"))) {
-                        profileEditor.requestOpen();
-                    }
+                boolean canEditProfile = !structure.straightLevelOnly() || profile != null;
+                nextAction("edit_profile");
+                ImGui.beginDisabled(!canEditProfile);
+                if (ImGui.button(tr("edit_profile"))) {
+                    profileEditor.requestOpen();
+                }
+                ImGui.endDisabled();
+                if (!canEditProfile && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+                    ImGui.setTooltip(tr("tip_profile_flat_only"));
                 }
                 length();
             });
