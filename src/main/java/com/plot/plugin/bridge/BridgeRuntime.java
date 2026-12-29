@@ -312,6 +312,48 @@ final class BridgeRuntime {
         if (build != null && !build.running()) build = null;
     }
 
+    record AutoElevation(int elevation, BridgeProfile profile) {}
+
+    /**
+     * Samples terrain and water along the current path and computes a safe deck elevation
+     * (plus a smooth grade profile when the two banks differ and the structure supports grades).
+     */
+    AutoElevation autoFitElevation(Design d) {
+        if (d == null || d.alignment() == null) throw new IllegalArgumentException("path_required");
+        var path = BridgePath.construction(d.alignment(), d.section().width());
+        double[][] tw = profileTerrainAndWater(path);
+        double[] ground = tw[0];
+        double[] water = tw[1];
+        cachedProfileWorld = profileWorld();
+        cachedProfileGroundAlignment = d.alignment();
+        cachedProfileGroundWidth = d.section().width();
+        cachedProfileGroundValues = ground;
+        cachedProfileWaterValues = water;
+        return computeAutoElevation(d, ground, water);
+    }
+
+    static AutoElevation computeAutoElevation(Design d, double[] ground, double[] water) {
+        int fallback = (int) Math.round(d.elevation());
+        int[] ends = BridgeProfileEditor.fitTerrainEnds(ground, fallback, fallback);
+        int startY = ends[0], endY = ends[1];
+        double maxWater = Double.NEGATIVE_INFINITY;
+        if (water != null) {
+            for (double w : water) if (Double.isFinite(w)) maxWater = Math.max(maxWater, w);
+        }
+        int clearanceAboveWater = Double.isFinite(maxWater)
+            ? (int) Math.ceil(maxWater) + (int) Math.ceil(d.section().thickness() + d.section().girderHeight()) + 2
+            : Integer.MIN_VALUE;
+        if (d.section().structure().straightLevelOnly() || Math.abs(endY - startY) <= 1) {
+            int level = Math.max(Math.max(startY, endY), clearanceAboveWater);
+            return new AutoElevation(level, null);
+        }
+        List<BridgeProfile.Control> controls = List.of();
+        if (clearanceAboveWater > Math.max(startY, endY)) {
+            controls = List.of(new BridgeProfile.Control(BridgeProfile.SCALE / 2, clearanceAboveWater));
+        }
+        return new AutoElevation(startY, new BridgeProfile(endY, controls));
+    }
+
     /** A bounded, read-only graph sample returning [groundWalkYs, waterSurfaceYs]. */
     double[][] profileTerrainAndWater(BridgePath path) {
         int n = Math.min(128, Math.max(1, (int) Math.ceil(path.length())));
@@ -719,7 +761,8 @@ final class BridgeRuntime {
                     tracks.put(new BlockPos(w.x(), w.y(), w.z()), w.state());
                 else if (BridgePlanner.isDetailRole(role)
                         || role == BridgeProject.Role.RAILING
-                        || role == BridgeProject.Role.LIGHT)
+                        || role == BridgeProject.Role.LIGHT
+                        || (role == BridgeProject.Role.DECK_SURFACE && w.state().contains("_slab")))
                     details.put(new BlockPos(w.x(), w.y(), w.z()), w.state());
             });
             for (var pos : tracks.keySet())

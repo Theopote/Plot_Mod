@@ -88,7 +88,7 @@ final class BridgeOrbitPreviewRenderer {
                 ? new Section(section.structure(), section.spanCount(), section.width(), section.thickness(),
                     section.materials(), section.box(), section.twin(), section.support(),
                     section.abutment(), null, section.crossSection(), section.arch(), section.frame(),
-                    section.truss(), section.stay(), section.trestle(), section.cover())
+                    section.truss(), section.stay(), section.trestle(), section.cover(), section.decor())
                 : section;
             int half = length / 2;
             Design sample = Design.draft("preview3d")

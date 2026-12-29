@@ -52,6 +52,13 @@ public final class BridgePanel {
     private final BridgeSpanEditor spanEditor = new BridgeSpanEditor();
     private final ImInt anchorWidth = new ImInt(1), anchorDepth = new ImInt(1);
     private final ImBoolean covered = new ImBoolean(), gabled = new ImBoolean(), walls = new ImBoolean();
+    private final ImBoolean decorSmoothGrade = new ImBoolean();
+    private final ImBoolean decorPierFooting = new ImBoolean();
+    private final ImBoolean decorPortalLights = new ImBoolean();
+    private final ImString decorLightState = new ImString(BridgeDecor.DEFAULT_LIGHT, 512);
+    private final ImString customPresetName = new ImString(64);
+    private boolean savingCustomPreset;
+    private String customPresetNotice;
     private final ImInt coverHeight = new ImInt(4), coverPitch = new ImInt(2), coverSpacing = new ImInt(5);
     private final ImString roofState = new ImString(512), postState = new ImString(512);
     private final ImInt bentHeight = new ImInt(5), transomDepth = new ImInt(1);
@@ -358,6 +365,11 @@ public final class BridgePanel {
             coverSpacing.set(cover == null ? 5 : cover.spacing());
             roofState.set(cover == null ? "minecraft:spruce_planks" : cover.roof());
             postState.set(cover == null ? "minecraft:oak_planks" : cover.post());
+            var decor = s.decor();
+            decorSmoothGrade.set(decor != null && decor.smoothGrade());
+            decorPierFooting.set(decor != null && decor.pierFooting());
+            decorPortalLights.set(decor != null && decor.portalLights());
+            decorLightState.set(decor == null ? BridgeDecor.DEFAULT_LIGHT : decor.resolvedLightMaterial());
         }
         if (s.trestle() != null) {
             brace = s.trestle().brace();
@@ -750,7 +762,25 @@ public final class BridgePanel {
                 ImGui.setNextItemWidth(halfW);
                 dirty |= ImGui.inputText("Z2", coords[3]);
                 dimension("elevation", 0);
+                if (ImGui.button(tr("auto_fit_elevation"))) {
+                    Design fitTarget = draftView();
+                    if (fitTarget != null && fitTarget.alignment() != null) {
+                        try {
+                            var auto = runtime.autoFitElevation(fitTarget);
+                            dimensions[0].set(fmt2(auto.elevation()));
+                            profile = auto.profile();
+                            dirty = true;
+                            error = null;
+                        } catch (RuntimeException failure) {
+                            error = BridgeRuntime.diagnostic(failure);
+                        }
+                    } else {
+                        error = "path_required";
+                    }
+                }
+                if (ImGui.isItemHovered()) ImGui.setTooltip(tr("tip_auto_fit_elevation"));
                 if (!structure.straightLevelOnly() || profile != null) {
+                    ImGui.sameLine();
                     if (ImGui.button(tr("edit_profile"))) {
                         profileEditor.requestOpen();
                     }
@@ -1097,6 +1127,32 @@ public final class BridgePanel {
                     if (presetBrowser.isOpen()) presetBrowser.close();
                     else presetBrowser.openFor(currentSection);
                 }
+                if (!savingCustomPreset) {
+                    if (ImGui.button(tr("preset_save_custom"), ImGui.getContentRegionAvailX(), 0)) {
+                        savingCustomPreset = true;
+                        customPresetName.set(name.get().isBlank() ? tr("default_name") : name.get());
+                        customPresetNotice = null;
+                    }
+                } else {
+                    ImGui.setNextItemWidth(ImGui.getContentRegionAvailX());
+                    ImGui.inputTextWithHint("##custom_preset_name", tr("preset_custom_name_hint"), customPresetName);
+                    if (ImGui.button(tr("apply") + "##save_custom_ok")) {
+                        try {
+                            presetBrowser.customPresets().save(customPresetName.get(), currentSection);
+                            savingCustomPreset = false;
+                            customPresetNotice = tr("preset_custom_saved");
+                        } catch (Exception ex) {
+                            customPresetNotice = tr("save_error");
+                        }
+                    }
+                    ImGui.sameLine();
+                    if (ImGui.button(tr("cancel") + "##save_custom_cancel")) {
+                        savingCustomPreset = false;
+                    }
+                }
+                if (customPresetNotice != null) {
+                    wrappedStatus(PluginUiColors.STATUS_OK, customPresetNotice);
+                }
                 ImGui.spacing();
                 if (ImGui.beginCombo(tr("structure"), tr(structure.name()))) {
                     for (String id : java.util.List.of(BridgeProject.SLAB, BridgeProject.BOX, BridgeProject.TWIN, BridgeProject.STONE_ARCH, BridgeProject.STRAIGHT_FRAME, BridgeProject.WARREN, BridgeProject.STAY_PRESETS.getFirst(), BridgeProject.SUSPENSION_PRESETS.getFirst(), BridgeProject.TRESTLE_PRESETS.getFirst())) {
@@ -1404,6 +1460,21 @@ public final class BridgePanel {
                 dirty |= cross.render(dimensions[2], materials.get(Role.DECK_SURFACE).get());
             });
         componentControls();
+        PluginSectionCard.render("bridge.decor_card", tr("card_decor"), null,
+            PluginSectionCard.SectionTone.LEVEL_1,
+            decorSmoothGrade.get() || decorPierFooting.get() || decorPortalLights.get(), () -> {
+                dirty |= ImGui.checkbox(tr("decor_smooth_grade"), decorSmoothGrade);
+                if (ImGui.isItemHovered()) ImGui.setTooltip(tr("tip_decor_smooth_grade"));
+                dirty |= ImGui.checkbox(tr("decor_pier_footing"), decorPierFooting);
+                if (ImGui.isItemHovered()) ImGui.setTooltip(tr("tip_decor_pier_footing"));
+                dirty |= ImGui.checkbox(tr("decor_portal_lights"), decorPortalLights);
+                if (ImGui.isItemHovered()) ImGui.setTooltip(tr("tip_decor_portal_lights"));
+                if (decorPortalLights.get()) {
+                    long tokDecor = selectionToken;
+                    dirty |= BridgeMaterialRow.render("decor_lamp", tr("lamp_material"), decorLightState,
+                        () -> disposed || tokDecor != selectionToken, () -> { dirty = true; runtime.invalidate(); });
+                }
+            });
         PluginSectionCard.render("bridge.materials", tr("materials"), null,
             PluginSectionCard.SectionTone.LEVEL_1, false, this::materialControls);
     }
@@ -1878,7 +1949,10 @@ public final class BridgePanel {
                     towerHeight.get(), 0, new BridgeSuspension(sag.get(), hangerSpacing.get(), anchorHeight.get(), anchorWidth.get(), anchorDepth.get())) : null,
             structure == Structure.TRESTLE ? new BridgeTrestle(brace, bentHeight.get(), transomDepth.get()) : null,
             covered.get() ? new BridgeCover(gabled.get(), coverHeight.get(), coverSpacing.get(),
-                gabled.get() ? coverPitch.get() : 0, walls.get(), postState.get().strip(), roofState.get().strip()) : null);
+                gabled.get() ? coverPitch.get() : 0, walls.get(), postState.get().strip(), roofState.get().strip()) : null,
+            (decorSmoothGrade.get() || decorPierFooting.get() || decorPortalLights.get())
+                ? new BridgeDecor(decorSmoothGrade.get(), decorPierFooting.get(), decorPortalLights.get(),
+                    decorLightState.get().strip()) : null);
         return selected.edit(name.get().strip(), a, number(dimensions[0]), section, profile, this.spans);
     }
 

@@ -134,6 +134,7 @@ public final class BridgePlanner {
             base += "/cut-v3";
         if (s.crossSection() != null) base += "/cross-v1/" + s.crossSection();
         if (s.cover() != null) base += "/cover-v1/" + s.cover();
+        if (s.decor() != null && !s.decor().isEmpty()) base += "/decor-v1/" + s.decor();
         return base + "/roles-v1";
     }
 
@@ -323,6 +324,7 @@ public final class BridgePlanner {
                 else throw new IllegalArgumentException("role_coverage");
                 roles.put(w, role);
             }
+            BridgeDecor.append(design, site, palette, writes, roles, budget);
             if (design.spans() != null) design.spans().checkVolumes(writes);
             return new BridgePlacementPlan(key, job, writes,
                 List.of(),

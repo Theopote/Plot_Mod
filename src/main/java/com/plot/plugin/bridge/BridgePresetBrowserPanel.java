@@ -38,8 +38,12 @@ final class BridgePresetBrowserPanel {
     private final ImBoolean autoClose = new ImBoolean(false);
     private final ImString search = new ImString(64);
     private final BridgeOrbitPreviewRenderer orbit = new BridgeOrbitPreviewRenderer();
+    private final BridgeCustomPresets customPresets = new BridgeCustomPresets();
+    private static final int CUSTOM_CATEGORY = FAMILY_KEYS.size();
     private int categoryFilter = -1; // -1 = 全部
     private String selectedPresetId = BridgeProject.SLAB;
+
+    BridgeCustomPresets customPresets() { return customPresets; }
 
     private static String tr(String key) {
         return PlotI18n.tr("plugin.bridge." + key);
@@ -112,6 +116,8 @@ final class BridgePresetBrowserPanel {
                 ImGui.sameLine(0, 4);
                 renderCategoryPill(i, tr(FAMILY_KEYS.get(i)));
             }
+            ImGui.sameLine(0, 4);
+            renderCategoryPill(CUSTOM_CATEGORY, tr("preset_custom"));
             ImGui.separator();
 
             float availW = ImGui.getContentRegionAvailX();
@@ -121,7 +127,16 @@ final class BridgePresetBrowserPanel {
 
             // 左侧卡片网格
             if (ImGui.beginChild("##bridge_preset_grid", leftW, availH, true)) {
-                List<String> filtered = filterPresets(categoryFilter, search.get());
+                List<String> filtered = categoryFilter == CUSTOM_CATEGORY
+                    ? new ArrayList<>() : new ArrayList<>(filterPresets(categoryFilter, search.get()));
+                if (categoryFilter == -1 || categoryFilter == CUSTOM_CATEGORY) {
+                    String q = search.get() == null ? "" : search.get().strip().toLowerCase(Locale.ROOT);
+                    for (var entry : customPresets.all()) {
+                        if (q.isEmpty() || entry.name().toLowerCase(Locale.ROOT).contains(q)) {
+                            filtered.add(entry.id());
+                        }
+                    }
+                }
                 if (filtered.isEmpty()) {
                     ImGui.textColored(PluginUiColors.HINT_GRAY, tr("preset_no_match"));
                 } else {
@@ -132,11 +147,13 @@ final class BridgePresetBrowserPanel {
                         String id = filtered.get(i);
                         if (i % cols != 0) ImGui.sameLine(0, 8);
                         boolean isSelected = id.equals(selectedPresetId);
+                        var customEntry = id.startsWith(BridgeCustomPresets.ID_PREFIX) ? customPresets.find(id) : null;
+                        String title = customEntry != null ? customEntry.name() : tr(id);
                         boolean clicked = BridgeOrbitPreviewRenderer.highlighted(isSelected,
-                            () -> BridgePresetViews.card(id, tr(id), cardW));
+                            () -> BridgePresetViews.card(id, title, cardW));
                         if (clicked) {
                             selectedPresetId = id;
-                            Section preset = BridgeProject.PRESETS.get(id);
+                            Section preset = customEntry != null ? customEntry.section() : BridgeProject.PRESETS.get(id);
                             if (preset != null && onApplyPreset != null) {
                                 onApplyPreset.accept(preset);
                             }
@@ -153,16 +170,18 @@ final class BridgePresetBrowserPanel {
 
             // 右侧 3D 轨道预览 + 规格说明（严格展示已选中的 selectedPresetId）
             if (ImGui.beginChild("##bridge_preset_detail", rightW, availH, true)) {
-                Section detail = BridgeProject.PRESETS.get(selectedPresetId);
+                var customDetail = selectedPresetId != null && selectedPresetId.startsWith(BridgeCustomPresets.ID_PREFIX)
+                    ? customPresets.find(selectedPresetId) : null;
+                Section detail = customDetail != null ? customDetail.section() : BridgeProject.PRESETS.get(selectedPresetId);
                 if (detail != null) {
-                    ImGui.textUnformatted(tr(selectedPresetId));
+                    ImGui.textUnformatted(customDetail != null ? customDetail.name() : tr(selectedPresetId));
                     ImGui.textColored(PluginUiColors.HINT_GRAY, tr(detail.structure().name()));
                     float previewW = Math.max(120f, ImGui.getContentRegionAvailX());
                     float previewH = Math.clamp(availH * 0.48f, 150f, 240f);
                     orbit.render("preset_browser_3d", detail, previewW, previewH);
                     ImGui.separator();
-                    ImGui.textUnformatted(tr("width") + ": " + (int) detail.width() + "   "
-                        + tr("thickness") + ": " + (int) detail.thickness());
+                    ImGui.textUnformatted(tr("width") + ": " + String.format(Locale.ROOT, "%.2f", detail.width()) + "   "
+                        + tr("thickness") + ": " + String.format(Locale.ROOT, "%.2f", detail.thickness()));
                     if (detail.girderHeight() > 0) {
                         ImGui.textUnformatted(tr("girder_height") + ": " + detail.girderHeight());
                     }
@@ -188,6 +207,15 @@ final class BridgePresetBrowserPanel {
                     if (ImGui.button(tr("preset_apply_now"), ImGui.getContentRegionAvailX(), 0)) {
                         if (onApplyPreset != null) onApplyPreset.accept(detail);
                         if (autoClose.get()) open.set(false);
+                    }
+                    if (customDetail != null) {
+                        ImGui.spacing();
+                        if (ImGui.button(tr("preset_delete_custom"), ImGui.getContentRegionAvailX(), 0)) {
+                            try {
+                                customPresets.delete(customDetail.id());
+                                selectedPresetId = BridgeProject.SLAB;
+                            } catch (Exception ignored) {}
+                        }
                     }
                 }
             }

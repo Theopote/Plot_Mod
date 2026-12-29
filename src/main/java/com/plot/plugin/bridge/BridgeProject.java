@@ -309,7 +309,15 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
                           Map<Role, String> materials, Box box, Twin twin, SupportSpec support,
                           AbutmentSpec abutment, ApproachSpec approach, BridgeCrossSection crossSection,
                           BridgeArch arch, BridgeFrame frame, BridgeTruss truss, BridgeStay stay, BridgeTrestle trestle,
-                          BridgeCover cover) {
+                          BridgeCover cover, BridgeDecor decor) {
+        public Section(Structure structure, int spanCount, double bandWidth, double thickness,
+                       Map<Role, String> materials, Box box, Twin twin, SupportSpec support,
+                       AbutmentSpec abutment, ApproachSpec approach, BridgeCrossSection crossSection,
+                       BridgeArch arch, BridgeFrame frame, BridgeTruss truss, BridgeStay stay, BridgeTrestle trestle,
+                       BridgeCover cover) {
+            this(structure, spanCount, bandWidth, thickness, materials, box, twin, support,
+                abutment, approach, crossSection, arch, frame, truss, stay, trestle, cover, null);
+        }
         public Section(Structure structure, int spanCount, double bandWidth, double thickness,
                        Map<Role, String> materials, Box box, Twin twin, SupportSpec support,
                        AbutmentSpec abutment, ApproachSpec approach, BridgeCrossSection crossSection,
@@ -397,6 +405,7 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
         }
 
         public Section {
+            if (decor != null && decor.isEmpty()) decor = null;
             if (crossSection != null && crossSection.width() != bandWidth)
                 throw new IllegalArgumentException("width");
             if (support != null && support.mode() == LayoutMode.AUTO && spanCount != 1)

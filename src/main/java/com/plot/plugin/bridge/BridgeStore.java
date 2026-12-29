@@ -95,6 +95,13 @@ public final class BridgeStore {
                 if (path.has("shape") && path.get("shape").isJsonNull()) path.remove("shape");
             }
             JsonObject section = design.getAsJsonObject().getAsJsonObject("section");
+            if (section.has("decor") && section.get("decor").isJsonNull()) section.remove("decor");
+            else if (section.has("decor") && section.get("decor").isJsonObject()) {
+                JsonObject dec = section.getAsJsonObject("decor");
+                if (dec.has("lightMaterial") && (dec.get("lightMaterial").isJsonNull()
+                        || dec.get("lightMaterial").getAsString().isBlank()))
+                    dec.remove("lightMaterial");
+            }
             if (section.get("cover").isJsonNull()) section.remove("cover");
             if (section.get("trestle").isJsonNull()) section.remove("trestle");
             if (section.get("stay").isJsonNull()) section.remove("stay");

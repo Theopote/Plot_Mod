@@ -215,4 +215,56 @@ final class BridgeAuditFixTest {
             "expected clearance cut cell to appear in red cut outlines");
         preview.clear();
     }
+
+    @Test void bridgeDecorAddsSmoothGradeSlabsPierFootingsAndPortalLights(@TempDir Path dir) throws Exception {
+        var wall = PRESETS.get(WALL);
+        var decor = new BridgeDecor(true, true, true, "minecraft:glowstone");
+        var section = new Section(wall.structure(), wall.spanCount(), wall.width(), wall.thickness(),
+            wall.materials(), wall.box(), wall.twin(), wall.support(), wall.abutment(), wall.approach(),
+            wall.crossSection(), wall.arch(), wall.frame(), wall.truss(), wall.stay(), wall.trestle(),
+            wall.cover(), decor);
+        var plain = Design.draft("grade-plain").edit("grade-plain",
+            new Alignment(Space.WORLD_XZ, 0, 0, 32, 0), 64, wall, new BridgeProfile(68, List.of()));
+        var decorated = Design.draft("grade-decor").edit("grade-decor",
+            new Alignment(Space.WORLD_XZ, 0, 0, 32, 0), 64, section, new BridgeProfile(68, List.of()));
+        var pPlain = plan(plain);
+        var pDecor = plan(decorated);
+        assertTrue(pDecor.count(Role.PIER) > pPlain.count(Role.PIER), "expected widened pier footings");
+        assertTrue(pDecor.count(Role.LIGHT) > 0, "expected bridgehead portal lights");
+        assertTrue(pDecor.writes().stream().anyMatch(w -> w.state().contains("_slab")),
+            "expected smooth grade transition slabs");
+        var store = new BridgeStore(dir, "decor", "decor.plot");
+        var project = store.load().add(decorated);
+        store.save(project);
+        assertEquals(project, store.load());
+    }
+
+    @Test void autoFitElevationClearsWaterAndHandlesBankDifference() {
+        var slab = design(PRESETS.get(SLAB), 0, 0, 30, 0);
+        var overWater = BridgeRuntime.computeAutoElevation(slab,
+            new double[]{64, 58, 56, 64}, new double[]{Double.NaN, 62, 62, Double.NaN});
+        assertEquals(66, overWater.elevation());
+        assertNull(overWater.profile());
+
+        var sloped = BridgeRuntime.computeAutoElevation(slab,
+            new double[]{64, 65, 67, 70}, new double[]{Double.NaN, Double.NaN, Double.NaN, Double.NaN});
+        assertEquals(64, sloped.elevation());
+        assertNotNull(sloped.profile());
+        assertEquals(70, sloped.profile().endY());
+    }
+
+    @Test void customPresetsSaveReloadAndDelete(@TempDir Path dir) throws Exception {
+        Path file = dir.resolve("custom_presets.json");
+        var store = new BridgeCustomPresets(file);
+        assertTrue(store.all().isEmpty());
+        var saved = store.save("My Stone Viaduct", PRESETS.get(WALL));
+        assertTrue(saved.id().startsWith(BridgeCustomPresets.ID_PREFIX));
+
+        var reloaded = new BridgeCustomPresets(file);
+        assertEquals(1, reloaded.all().size());
+        assertEquals("My Stone Viaduct", reloaded.all().getFirst().name());
+        assertEquals(PRESETS.get(WALL), reloaded.all().getFirst().section());
+        assertTrue(reloaded.delete(saved.id()));
+        assertTrue(new BridgeCustomPresets(file).all().isEmpty());
+    }
 }
