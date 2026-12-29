@@ -22,9 +22,17 @@ final class BridgeRecovery {
         BlockPos position() { return new BlockPos(x, y, z); }
     }
 
+    record Protected(int x, int y, int z) {}
+
     record Entry(UUID operationId, String projectIdentity, String worldIdentity, String dimension,
                  String session, UUID bridgeId, String planHash, String operationType, String timestamp,
-                 List<Change> confirmedWrites, List<Change> unconfirmedWrites, String recoveryStatus) {
+                 List<Change> confirmedWrites, List<Change> unconfirmedWrites, String recoveryStatus,
+                 List<Protected> protectedPositions) {
+        Entry {
+            confirmedWrites = List.copyOf(confirmedWrites);
+            unconfirmedWrites = List.copyOf(unconfirmedWrites);
+            protectedPositions = protectedPositions == null ? List.of() : List.copyOf(protectedPositions);
+        }
         boolean sameWorld(Key key) {
             // The connection epoch is deliberately not a durable world identifier.
             return dimension.equals(key.dimension()) && stable(worldIdentity).equals(stable(key.world()));
@@ -56,8 +64,10 @@ final class BridgeRecovery {
                 check(key, scope);
                 var pending = writes.stream().map(w -> new Change(w.pos().getX(), w.pos().getY(),
                     w.pos().getZ(), "", w.blockId())).toList();
+                // Reserve the rest of the scope without claiming those cells were dispatched.
+                var protectedPositions = covered.stream().map(p -> new Protected(p.getX(), p.getY(), p.getZ())).toList();
                 var entry = new Entry(UUID.randomUUID(), key.project(), key.world(), key.dimension(), key.session(),
-                    key.bridge(), hash, operation, Instant.now().toString(), List.of(), pending, "PENDING");
+                    key.bridge(), hash, operation, Instant.now().toString(), List.of(), pending, "PENDING", protectedPositions);
                 var path = directory.resolve(entry.operationId() + ".json");
                 AtomicFileWriter.write(path, JSON.toJson(entry));
                 if (!entry.equals(read(path))) throw new IOException("Pending journal verification failed");
@@ -99,7 +109,7 @@ final class BridgeRecovery {
             key.bridge(), hash, operation, Instant.now().toString(),
             changes(result.successfulWriteIndices(), writes, result),
             changes(result.unconfirmedIndices(), writes, result),
-            detached ? "DETACHED" : result.unconfirmedIndices().isEmpty() ? "INTERRUPTED" : "UNCONFIRMED");
+            detached ? "DETACHED" : result.unconfirmedIndices().isEmpty() ? "INTERRUPTED" : "UNCONFIRMED", List.of());
         try {
             AtomicFileWriter.write(directory.resolve(entry.operationId() + ".json"), JSON.toJson(entry));
         } catch (IOException | RuntimeException error) {
@@ -112,7 +122,8 @@ final class BridgeRecovery {
         try {
             var raw = com.google.gson.JsonParser.parseString(Files.readString(path)).getAsJsonObject();
             // A missing primitive coordinate would otherwise silently deserialize as zero.
-            for (String list : List.of("confirmedWrites", "unconfirmedWrites")) {
+            for (String list : List.of("confirmedWrites", "unconfirmedWrites", "protectedPositions")) {
+                if (list.equals("protectedPositions") && !raw.has(list)) continue; // legacy journal
                 for (var item : raw.getAsJsonArray(list)) {
                     var change = item.getAsJsonObject();
                     for (String axis : List.of("x", "y", "z")) {
@@ -120,6 +131,7 @@ final class BridgeRecovery {
                         if (!coordinate.isNumber()) throw new IOException("Invalid recovery coordinate");
                         Integer.parseInt(coordinate.getAsString());
                     }
+                    if (list.equals("protectedPositions")) continue;
                     if (!change.getAsJsonPrimitive("before").isString()
                             || !change.getAsJsonPrimitive("target").isString())
                         throw new IOException("Invalid recovery state");
@@ -141,6 +153,9 @@ final class BridgeRecovery {
                     || ("INTERRUPTED".equals(entry.recoveryStatus()) && !entry.unconfirmedWrites().isEmpty()))
                 throw new IOException("Invalid recovery scope or status");
             var seen = new HashSet<BlockPos>();
+            for (var p : entry.protectedPositions())
+                if (!"PENDING".equals(entry.recoveryStatus()) || !seen.add(new BlockPos(p.x(), p.y(), p.z())))
+                    throw new IOException("Invalid protected recovery position");
             for (var list : List.of(entry.confirmedWrites(), entry.unconfirmedWrites()))
                 for (var change : list)
                     if (!seen.add(change.position()) || change.target().isBlank())
@@ -160,8 +175,9 @@ final class BridgeRecovery {
             for (Path path : files) {
                 Entry entry = read(path);
                 // Changing project or bridge does not make a delayed packet safe.
-                if (entry.sameWorld(key) && entry.unconfirmedWrites().stream()
-                        .anyMatch(change -> positions.contains(change.position())))
+                if (entry.sameWorld(key) && (entry.unconfirmedWrites().stream()
+                        .anyMatch(change -> positions.contains(change.position()))
+                        || entry.protectedPositions().stream().anyMatch(p -> positions.contains(new BlockPos(p.x(), p.y(), p.z())))))
                     throw new IllegalStateException("review_writes");
             }
         } catch (IOException error) {

@@ -165,7 +165,7 @@ final class RecoveryClosureChecks {
         check(job.result() != null && job.result().success() > 0 && !job.result().isFullSuccess());
         Path path;
         try (var files = Files.list(dir)) {
-            path = files.findFirst().orElseThrow();
+            path = files.filter(pth -> pth.toString().endsWith(".json")).findFirst().orElseThrow();
         }
         var entry = recovery.read(path);
         check(!entry.confirmedWrites().isEmpty());
@@ -304,7 +304,7 @@ final class RecoveryClosureChecks {
         check(!job.result().unconfirmedIndices().isEmpty());
         Path journalFile;
         try (var files = Files.list(dir)) {
-            journalFile = files.findFirst().orElseThrow();
+            journalFile = files.filter(pth -> pth.toString().endsWith(".json")).findFirst().orElseThrow();
         }
         var entry = recovery.read(journalFile);
         check(!entry.unconfirmedWrites().isEmpty());

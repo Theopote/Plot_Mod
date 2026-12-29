@@ -15,6 +15,7 @@ final class BridgeBuild implements CommandService.AsyncReplay {
     private final Set<BlockPos> uncertainReplay = new HashSet<>();
     private String operation = "construction";
     private BridgeRecovery journal;
+    private BridgeRecovery.Entry pending;
     private String planHash;
     private boolean journalFailed;
     boolean journalFailed() { return journalFailed; }
@@ -175,7 +176,6 @@ final class BridgeBuild implements CommandService.AsyncReplay {
         if (!plan.isUsableForPreview(key, token) || total != 0) throw new IllegalStateException("expired");
         planHash = plan.writeHash();
         List<BlockWrite> full = writes(plan);
-        if (journal != null) journal.check(key, full);
         planFull = List.copyOf(full);
         planWaves = executionWaves(plan);
         if (plan.hasFormalCuts()) ledger = new BridgeWriteLedger(plan, full, access);
@@ -194,6 +194,7 @@ final class BridgeBuild implements CommandService.AsyncReplay {
             railSupports.put(pos, full.get(support).blockId());
         }
         operation = "construction";
+        reserve(full, full);
         resetProgress(full.size());
         List<BlockWrite> after = new ArrayList<>();
         List<BlockWrite> before = new ArrayList<>();
@@ -309,18 +310,30 @@ final class BridgeBuild implements CommandService.AsyncReplay {
         result = new ExecutionResult(successIdx.size(), counts[0], full.size(), cancelled,
             List.copyOf(successIdx), List.copyOf(baselines), counts[1], List.copyOf(unconfirmed));
         running = false;
-        if (journal != null) {
-            try {
-                journal.save(key, planHash, operation, full, result, !ownedHere());
-            } catch (java.io.IOException | RuntimeException error) {
-                journalFailed = true;
-                LOG.error("Cannot persist bridge recovery for {}", key, error);
-            }
-        }
+        persist(full);
         try {
             if (!after.isEmpty()) history.accept(this);
         } finally {
             if (owner != null) owner.releasePlacement(this);
+        }
+    }
+
+    private void reserve(List<BlockWrite> scope, List<BlockWrite> request) {
+        if (journal == null) return;
+        if (pending != null || journalFailed) throw new IllegalStateException("journal_error");
+        pending = journal.prepare(key, planHash, operation, scope, request);
+    }
+
+    private void persist(List<BlockWrite> writes) {
+        if (journal == null) return;
+        try {
+            // Keep the pre-dispatch reservation until the final evidence is durable.
+            journal.save(key, planHash, operation, writes, result, !ownedHere());
+            journal.release(pending);
+            pending = null;
+        } catch (java.io.IOException | RuntimeException error) {
+            journalFailed = true;
+            LOG.error("Cannot persist bridge recovery for {}", key, error);
         }
     }
 
@@ -432,6 +445,7 @@ final class BridgeBuild implements CommandService.AsyncReplay {
         List<BlockWrite> target = undo ? originals : applied;
         List<BlockWrite> source = undo ? applied : originals;
         if (running || !current() || !access.valid(key, false)) throw new IllegalStateException("expired");
+        if (journalFailed || pending != null) throw new IllegalStateException("journal_error");
         if (!evidenceIntact()) throw new IllegalStateException("terrain_changed");
         Map<BlockPos, BlockWrite> want = new LinkedHashMap<>();
         Map<BlockPos, String> expect = new HashMap<>();
@@ -453,7 +467,6 @@ final class BridgeBuild implements CommandService.AsyncReplay {
             return;
         }
         if (!undo) access.admitRedo(List.copyOf(want.values()));
-        resetProgress(want.size());
 
         if (planWaves.isEmpty() || planFull.isEmpty()) throw new IllegalStateException("wave_cover");
         List<List<Integer>> baseWaves = planWaves;
@@ -497,6 +510,8 @@ final class BridgeBuild implements CommandService.AsyncReplay {
         List<BlockWrite> after = new ArrayList<>();
         List<BlockWrite> before = new ArrayList<>();
         Set<Integer> needCopy = Set.copyOf(need);
+        reserve(target, List.copyOf(want.values()));
+        resetProgress(want.size());
         runWave(0, filtered, replayFull, expectedByPlan, !undo, planSuccess, planBaselines, counts,
             after, before,
             () -> finishReplay(want.size(), counts, replayFull, planSuccess, planBaselines, needCopy,
@@ -546,16 +561,9 @@ final class BridgeBuild implements CommandService.AsyncReplay {
             && successIdx.size() + counts[1] >= total && unconfirmed.isEmpty();
         if (ok) uncertainReplay.clear();
         running = false;
-        if (journal != null) {
-            try {
-                journal.save(key, planHash, operation, opWrites, result, !ownedHere());
-            } catch (java.io.IOException | RuntimeException error) {
-                journalFailed = true;
-                LOG.error("Cannot persist bridge recovery for {}", key, error);
-            }
-        }
+        persist(opWrites);
         if (owner != null) owner.releasePlacement(this);
-        settledCallback.accept(ok);
+        settledCallback.accept(ok && !journalFailed);
     }
 
     boolean running() { return running; }

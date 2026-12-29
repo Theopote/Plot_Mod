@@ -197,6 +197,16 @@ final class BridgeOwnership {
                 && key.dimension().equals(snapshot.dimension()) && key.projection().equals(snapshot.projection());
         }
 
+        // Called under the journal lock. A different session can still save the project.
+        boolean persisted() {
+            try {
+                session.verifySource();
+                return true;
+            } catch (IOException | RuntimeException changed) {
+                return false;
+            }
+        }
+
         FileChannel acquire(BridgePlacementPlan.Key key) throws IOException {
             if (!current(key) || !expected.summary().equals(new Review(1, 0, 0, false)))
                 throw new IOException("Inactive ownership");
@@ -204,7 +214,7 @@ final class BridgeOwnership {
             try {
                 if (channel.tryLock() == null) throw new IOException("Ownership journal busy");
                 verify(expected.journal(), design, snapshot);
-                if (!expected.equals(bindReview(design)) || !current(key))
+                if (!current(key) || !expected.equals(bindReview(design)))
                     throw new IOException("Ownership changed");
                 return channel;
             } catch (IOException | RuntimeException error) {

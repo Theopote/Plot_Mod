@@ -4,8 +4,8 @@
 
 ## 审查范围
 
-- 开发基线 630b08ff0c71ec53e0b9b9b5d7818dafb8690e54。本轮曲坡复测基于 1eb4dc569 和工作树代码、测试及文档变更。没有最终发布 SHA。远程只看 HEAD 会漏掉后续改动。
-- 从开发基线到本轮工作树，限定桥梁生产、测试、GameTest 三个 Java 包的已跟踪 diff 为 93 个文件，14832 行新增，591 行删除。另有新增的 BridgePlanInspector.java 和 BridgeImGuiTest.java 未计入。共用调度器、宿主接口、道路插件、语言文件及文档另计。其他开发者的并行提交不应归入桥梁变更。
+- 开发基线 630b08ff0c71ec53e0b9b9b5d7818dafb8690e54。本轮预约及恢复复测基于 25501b2b7 和工作树代码、测试及文档变更。没有最终发布 SHA。远程只看 HEAD 会漏掉后续改动。
+- 从开发基线到本轮工作树，限定桥梁生产、测试、GameTest 三个 Java 包的已跟踪 diff 为 98 个文件，15153 行新增，619 行删除。共用调度器、宿主接口、道路插件、语言文件及文档另计。其他开发者的并行提交不应归入桥梁变更。
 - 新增道路读取端 [RoadSectionView](../../src/main/java/com/plot/api/world/RoadSectionView.java) 和 [RoadSectionSnapshot](../../src/main/java/com/plot/plugin/road/RoadSectionSnapshot.java)。测试入口为 [BridgeRoadImportTest](../../src/test/java/com/plot/plugin/bridge/BridgeRoadImportTest.java)、[BridgePerformanceTest](../../src/test/java/com/plot/plugin/bridge/BridgePerformanceTest.java) 与 [BridgeUnderwaterGameTest](../../src/gametest/java/com/plot/plugin/bridge/BridgeUnderwaterGameTest.java)。
 
 ## 重点复核
@@ -55,6 +55,12 @@ RoadSectionView.Reader.surfaces 与 RoadSectionSnapshot.surfaces 提供只读坐
 ### bf204f39c 上的归属日志
 
 复核 BridgeOwnership 的作用域、半开区间冲突、同边不同版本、损坏文件、文件锁和提交前复查。BridgeOwnershipTest 在临时目录触发提交与故障。生产仅在比较时读取，界面状态为上次比较快照，不能用作提交凭证。未解决的问题包括既有项目文件与归属日志之间的并发窗口、旧版本重关联、丢失全部记录和宿主撤销重做。提交后尚无世界写入权限。
+
+### R9-02 与 R1 施工前预约和跨会话保护（2026-12-29，25501b2b7 加工作树）
+
+[BridgeOwnership](../../src/main/java/com/plot/plugin/bridge/BridgeOwnership.java) 在归属锁内最后读取道路后验证磁盘设计，联合调度在批次边界及结算复查项目。接缝和已满足的回放位置单独记录为 protectedPositions，重启后阻止重叠的施工预约，不作为写入凭据。[BridgeBuild](../../src/main/java/com/plot/plugin/bridge/BridgeBuild.java) 将预约覆盖到施工、撤销和重做，结算日志落盘后才释放。异常退出后保留 PENDING，需人工核对。未开放生产道路接管或挖方。
+
+bridge-scope.log、bridge-reserve.log 和 bridge-reverify.log 通过。新增另一会话保存、保护区跨重启、三种操作首包前阻断测试，补充挖方隔离断言。bridge-reservation-full.log 用时 4 分 51 秒，全仓 8257 通过、2 跳过、0 失败、0 错误，构建、插件包验证、30 项 GameTest 和服务端冒烟通过。另跑 bridge-reservation-perf.log，wide195 的 8190 格规划和发布耗时中位数 4.526 毫秒、P95 6.026 毫秒，wide196 超预算零读取零写入。该测试不测持久化耗时、客户端帧率或网络延迟。
 
 ### R9-02 联合施工回执与末批净空（2026-12-29，a77a497f4 加工作树）
 

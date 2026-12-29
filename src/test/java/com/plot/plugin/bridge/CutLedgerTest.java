@@ -219,6 +219,10 @@ final class CutLedgerTest {
             return true;
         });
         start();
+        var restarted = new BridgeRecovery(directory);
+        assertEquals("review_writes", assertThrows(IllegalStateException.class,
+            () -> restarted.check(plan.key(), BridgeBuild.writes(plan))).getMessage());
+        assertTrue(sent.isEmpty());
         queue.tickForTest();
         var progress = job.progress();
         assertEquals(plan.writes().size(), progress.total());
@@ -238,7 +242,7 @@ final class CutLedgerTest {
         assertEquals(expected, indices.stream().map(i -> writes.get(i).pos())
             .collect(java.util.stream.Collectors.toSet()));
         try (var paths = java.nio.file.Files.list(directory)) {
-            var files = paths.toList();
+            var files = paths.filter(pth -> pth.toString().endsWith(".json")).toList();
             assertEquals(1, files.size());
             var entry = journal.read(files.getFirst());
             assertEquals("INTERRUPTED", entry.recoveryStatus());

@@ -164,7 +164,7 @@ final class HistoryChecks extends SafetyChecks {
         start();
         drain();
         try (var files = Files.list(dir)) {
-            Path path = files.findFirst().orElseThrow();
+            Path path = files.filter(pth -> pth.toString().endsWith(".json")).findFirst().orElseThrow();
             var entry = new BridgeRecovery(dir).read(path);
             check(entry.belongsTo(plan.key()) && entry.planHash().equals(plan.writeHash()));
             check(!entry.belongsTo(key(BridgeProject.Design.draft("other"))));
@@ -205,7 +205,7 @@ final class HistoryChecks extends SafetyChecks {
         Path dir = Files.createTempDirectory("plot-clean");
         build.withJournal(new BridgeRecovery(dir));
         jump();
-        try (var files = Files.list(dir)) { check(files.findAny().isEmpty()); }
+        try (var files = Files.list(dir)) { check(files.noneMatch(pth -> pth.toString().endsWith(".json"))); }
     }
 
     public static void main(String[] args) throws Exception {

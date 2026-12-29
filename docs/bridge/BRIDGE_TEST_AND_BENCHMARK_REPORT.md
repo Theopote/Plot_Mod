@@ -2,6 +2,12 @@
 
 2026-12-29 工作树。以本机 Gradle 输出与 XML 为准。当前工作树无 CI 运行链接。旧基线 [CI 49964436997](https://github.com/Theopote/Plot_Mod/actions/runs/49964436997) 不能代替本轮验证。其他阶段命令、失败和复测见 [开发记录](BRIDGE_DEVELOPMENT_STATUS.md)。
 
+## R9-02 与 R1 施工前预约和跨会话保护（2026-12-29，25501b2b7 加工作树）
+
+[BridgeOwnership](../../src/main/java/com/plot/plugin/bridge/BridgeOwnership.java) 在归属锁内最后读取道路后验证磁盘设计，联合调度在批次边界及结算复查项目。接缝和已满足的回放位置单独记录为 protectedPositions，重启后阻止重叠的施工预约，不作为写入凭据。[BridgeBuild](../../src/main/java/com/plot/plugin/bridge/BridgeBuild.java) 将预约覆盖到施工、撤销和重做，结算日志落盘后才释放。异常退出后保留 PENDING，需人工核对。未开放生产道路接管或挖方。
+
+bridge-scope.log、bridge-reserve.log 和 bridge-reverify.log 通过。新增另一会话保存、保护区跨重启、三种操作首包前阻断测试，补充挖方隔离断言。bridge-reservation-full.log 用时 4 分 51 秒，全仓 8257 通过、2 跳过、0 失败、0 错误，构建、插件包验证、30 项 GameTest 和服务端冒烟通过。另跑 bridge-reservation-perf.log，wide195 的 8190 格规划和发布耗时中位数 4.526 毫秒、P95 6.026 毫秒，wide196 超预算零读取零写入。该测试不测持久化耗时、客户端帧率或网络延迟。
+
 ## R9-02 联合施工回执与末批净空（2026-12-29，a77a497f4 加工作树）
 
 [BridgeRoadBatch](../../src/main/java/com/plot/plugin/bridge/BridgeRoadBatch.java) 在批次入口复核阶段边界。写入撤销账本前核对基线读取次数、未变更数、失败数、成功与待确认索引及对应原方块。异常回执保留 PENDING 日志，禁止沿用该批次重试。末批读回后复查接缝净空，冲突时保留已确认记录并记为中断。撤销或重做即使剩余写入为零，也要等净空恢复才能推进历史指针。

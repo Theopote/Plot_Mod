@@ -104,6 +104,8 @@ final class BridgeRoadBatchChecks {
             assertThrows(java.nio.channels.OverlappingFileLockException.class, () -> claim.acquire(plan.key()));
             assertFalse(host.editsAllowed());
             var restart = new BridgeRecovery(directory);
+            assertEquals("review_writes", assertThrows(IllegalStateException.class,
+                () -> restart.check(plan.key(), delayedAtClearance)).getMessage());
             var key = plan.key();
             var reconnect = new BridgePlacementPlan.Key("another-project", java.util.UUID.randomUUID(), 1,
                 key.world().replaceFirst("#c[0-9]+$", "") + "#c999", key.dimension(), "reconnected",
@@ -118,6 +120,7 @@ final class BridgeRoadBatchChecks {
                 restart.prepare(key, "collision", "joint_BUILD", complete, complete));
             drain(queue);
             restart.check(reconnect, complete);
+            restart.check(reconnect, delayedAtClearance);
             var actual = complete.stream().filter(w -> !"minecraft:air".equals(w.blockId())).toList();
             assertTrue(actual.stream().allMatch(guard::observed));
             assertFalse(world.containsKey(protectedPos));

@@ -120,9 +120,14 @@ final class BridgeRoadBatch {
     private long generation;
 
     private boolean live() {
-        if (!detached && ((owner != null && (owner.generation() != generation || !reservation.current(key)))
-                || !current.getAsBoolean()))
+        if (!detached && (!current.getAsBoolean() || (owner != null
+                && (!reservation.current(key) || owner.generation() != generation))))
             detached = true;
+        return !detached;
+    }
+
+    private boolean liveAtBoundary() {
+        if (live() && reservation != null && !reservation.persisted()) detached = true;
         return !detached;
     }
 
@@ -218,7 +223,7 @@ final class BridgeRoadBatch {
                                 result = new ExecutionResult(result.success(), result.failed(), result.total(), true,
                                     result.successfulWriteIndices(), result.capturedBaselinesAtWriteTime(),
                                     result.unchanged(), result.unconfirmedIndices());
-                            boolean expired = !live();
+                            boolean expired = !liveAtBoundary();
                             recovery.save(key, planHash, "joint_" + mode.name(), attempt.writes, result, expired);
                             recovery.release(pending);
                             ok = !uncertain && !expired && result.isFullSuccess();
@@ -252,7 +257,7 @@ final class BridgeRoadBatch {
             if (owner == null || owner.pendingCommand() != this) throw new IllegalStateException("expired");
             var writes = remaining(undo);
             if (writes.isEmpty()) {
-                settled.accept(clearanceIntact() && live());
+                settled.accept(clearanceIntact() && liveAtBoundary());
                 return;
             }
             submit(undo ? Mode.UNDO : Mode.REDO, writes, ok ->
@@ -334,7 +339,7 @@ final class BridgeRoadBatch {
             for (var write : upcoming)
                 if (!Objects.equals(stage, stages.get(at(write)))) return false;
             if (!clearanceIntact() || !delegate.beforeBatch(upcoming) || cancelled()) return false;
-            if (!clearanceIntact() || active != this || !live()) return false;
+            if (!clearanceIntact() || active != this || !liveAtBoundary()) return false;
             end += upcoming.size();
             return true;
         }

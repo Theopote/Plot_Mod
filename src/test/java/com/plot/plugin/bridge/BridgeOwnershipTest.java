@@ -93,6 +93,33 @@ final class BridgeOwnershipTest {
         assertTrue(store.read().active().isEmpty());
     }
 
+    @Test void finalReservationReadCannotHideAnotherSessionsSave() throws Exception {
+        var session = open();
+        var road = source("world", 1);
+        var design = BridgeRoadImport.create("A", road);
+        session.commit(session.project().add(design));
+        var store = session.ownership(road);
+        var taken = store.commit(store.read(), design, TAKE, () -> road, () -> {});
+        var other = open();
+        var key = new BridgePlacementPlan.Key(session.identity().toString(), design.id(), design.revision(),
+            road.world(), road.dimension(), "session", road.projection(), "flat", "palette", "slab", "checked");
+        var reads = new java.util.concurrent.atomic.AtomicInteger();
+        var claim = store.new Reservation(design, store.bindReview(design), road, () -> {
+            if (reads.incrementAndGet() == 2)
+                assertDoesNotThrow(() -> other.commit(other.project().add(BridgeRoadImport.create("B", road))));
+            return road;
+        });
+        assertTrue(claim.persisted());
+        assertThrows(IOException.class, () -> claim.acquire(key));
+        assertEquals(2, reads.get());
+        assertFalse(claim.persisted());
+        assertEquals(taken, store.read());
+        var fresh = other.ownership(road);
+        try (var held = fresh.new Reservation(design, fresh.bindReview(design), road, () -> road).acquire(key)) {
+            assertTrue(held.isOpen());
+        }
+    }
+
     @Test void verificationReservationPreservesRedoAndRejectsNestedEdits() throws Exception {
         var host = ApplicationContext.getInstance().getCommandService();
         host.clear();

@@ -4,6 +4,26 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class HistoryIntegrationTest {
+    @Test void constructionUndoAndRedoReserveBeforeFirstPacket(
+            @org.junit.jupiter.api.io.TempDir java.nio.file.Path directory) {
+        var f = new SafetyChecks();
+        f.build.withJournal(new BridgeRecovery(directory));
+        var writes = BridgeBuild.writes(f.plan);
+        for (int step = 0; step < 3; step++) {
+            int sent = f.sends;
+            if (step == 0) f.start();
+            else assertTrue(step == 1 ? f.history.undo() : f.history.redo());
+            assertEquals(sent, f.sends);
+            var restarted = new BridgeRecovery(directory);
+            assertEquals("review_writes", assertThrows(IllegalStateException.class,
+                () -> restarted.check(f.plan.key(), writes)).getMessage());
+            f.drain();
+            assertTrue(f.sends > sent);
+            assertFalse(f.build.journalFailed());
+            restarted.check(f.plan.key(), writes);
+        }
+    }
+
     @Test void undoMustRecheckPositionsAlreadyRestoredBeforeDispatch() {
         var f = new SafetyChecks();
         f.start();
@@ -55,7 +75,7 @@ class HistoryIntegrationTest {
             assertTrue(f.build.result().cancelled());
             assertThrows(IllegalStateException.class, f.build::redo);
             try (var files = java.nio.file.Files.list(directory)) {
-                var paths = files.toList();
+                var paths = files.filter(pth -> pth.toString().endsWith(".json")).toList();
                 assertEquals(1, paths.size());
                 var entry = journal.read(paths.getFirst());
                 assertEquals("DETACHED", entry.recoveryStatus());

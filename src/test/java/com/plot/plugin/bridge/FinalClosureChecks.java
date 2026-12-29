@@ -439,7 +439,7 @@ final class FinalClosureChecks {
         check(job.result() != null && !job.result().unconfirmedIndices().isEmpty());
         Path path;
         try (var files = Files.list(dir)) {
-            path = files.findFirst().orElseThrow();
+            path = files.filter(pth -> pth.toString().endsWith(".json")).findFirst().orElseThrow();
         }
         var entry = recovery.read(path);
         check("UNCONFIRMED".equals(entry.recoveryStatus()));

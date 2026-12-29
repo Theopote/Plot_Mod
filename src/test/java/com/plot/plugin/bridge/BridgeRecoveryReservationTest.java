@@ -19,7 +19,7 @@ final class BridgeRecoveryReservationTest {
 
     @Test void lockContentionAndDuplicateReleaseLeaveOtherClaimsIntact() throws Exception {
         var store = new BridgeRecovery(directory);
-        var pending = store.prepare(key, "plan", "joint_BUILD", writes, List.of(first));
+        var pending = store.prepare(key, "plan", "joint_BUILD", List.of(first), List.of(first));
         try (var channel = FileChannel.open(directory.resolve("joint.lock"), StandardOpenOption.WRITE);
              var lock = channel.lock()) {
             assertTrue(lock.isValid());
@@ -35,6 +35,18 @@ final class BridgeRecoveryReservationTest {
         assertThrows(IllegalStateException.class, () -> store.check(key, List.of(second)));
         store.release(other);
         store.check(key, writes);
+    }
+
+    @Test void protectedScopeSurvivesRestartWithoutCreatingFictitiousWrites() throws Exception {
+        var store = new BridgeRecovery(directory);
+        var pending = store.prepare(key, "plan", "joint_UNDO", writes, List.of(first));
+        var restart = new BridgeRecovery(directory);
+        var saved = restart.read(directory.resolve(pending.operationId() + ".json"));
+        assertEquals(List.of(first.pos()), saved.unconfirmedWrites().stream().map(BridgeRecovery.Change::position).toList());
+        assertEquals("review_writes", assertThrows(IllegalStateException.class, () ->
+            restart.prepare(key, "other", "construction", List.of(second), List.of(second))).getMessage());
+        restart.release(pending);
+        restart.check(key, writes);
     }
 
     @Test void incompleteOrDuplicateRequestCannotReserve() {
