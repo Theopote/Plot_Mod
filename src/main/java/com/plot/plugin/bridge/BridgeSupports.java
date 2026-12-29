@@ -898,11 +898,12 @@ final class BridgeSupports {
         for (int i = 0; i < writes.size(); i++) {
             if (snap.abutmentLayer(writes.get(i)) > 0) continue;
             if (snap.approachFillLayer(writes.get(i)) > 0) continue;
+            if (snap.pierLayer(writes.get(i)) > 0) continue;
             if (ap != null && !ap.isEmpty() && ap.isCut(writes.get(i))) continue;
             if (ap != null && !ap.isEmpty() && ap.isSurface(writes.get(i))) continue;
             int rank = snap.rank(writes.get(i));
             if (rank == 1) caps.add(i);
-            else if (rank == 2) upper.add(i);
+            else upper.add(i);
         }
         if (!caps.isEmpty()) layers.add(caps);
         if (!upper.isEmpty()) layers.add(upper);

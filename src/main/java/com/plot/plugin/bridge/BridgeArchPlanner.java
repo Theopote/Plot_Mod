@@ -68,7 +68,7 @@ final class BridgeArchPlanner {
             pierCells.addAll(station.cap());
             pierCells.addAll(station.feet());
         }
-        var foot = BridgeAbutments.prepare(d, pierCells, bearings);
+        var foot = BridgeAbutments.prepare(d, pierCells, List.of());
         var spec = d.section().support();
         double halfCap = spec.capDepth() / 2.0;
         double[] pierCenters = new double[spanCount - 1];
@@ -78,6 +78,11 @@ final class BridgeArchPlanner {
                 : (double) i / spanCount;
             pierCenters[i - 1] = members.length * frac;
         }
+        var allAnchors = new HashSet<Cell>();
+        allAnchors.addAll(foot.bodyStart());
+        allAnchors.addAll(foot.bodyEnd());
+        for (var station : supports.stations()) allAnchors.addAll(station.cap());
+        var emittedArch = new HashSet<Cell>();
         for (int bay = 0; bay < spanCount; bay++) {
             double s0 = bay == 0 ? abut.depth() : pierCenters[bay - 1] + halfCap;
             double s1 = bay == spanCount - 1 ? members.length - abut.depth() : pierCenters[bay] - halfCap;
@@ -85,18 +90,20 @@ final class BridgeArchPlanner {
             if (subSpan < 12 || subSpan < 2 * arch.rise()
                     || arch.web() != BridgeArch.Web.SOLID && subSpan < 2 * arch.spacing())
                 throw new IllegalArgumentException("arch_size");
-            Set<Cell> startAnchor = bay == 0 ? foot.bodyStart() : supports.stations().get(bay - 1).cap();
-            Set<Cell> endAnchor = bay == spanCount - 1 ? foot.bodyEnd() : supports.stations().get(bay).cap();
             double lo = bay == 0 ? Double.NEGATIVE_INFINITY : pierCenters[bay - 1];
             double hi = bay == spanCount - 1 ? Double.POSITIVE_INFINITY : pierCenters[bay];
             for (var cells : ribs) {
                 var bayCells = new LinkedHashSet<Cell>();
                 for (var c : cells) {
+                    if (emittedArch.contains(c)) continue;
                     double st = members.station(c);
-                    if (st >= lo && st < hi) bayCells.add(c);
+                    if (st >= lo - 0.001 && st <= hi + 0.001) {
+                        bayCells.add(c);
+                        emittedArch.add(c);
+                    }
                 }
                 if (bayCells.isEmpty()) throw new IllegalArgumentException("arch_support");
-                ribSegment(members, arch, bayCells, startAnchor, endAnchor, subSpan, s0);
+                ribSegment(members, arch, bayCells, allAnchors, allAnchors, subSpan, s0);
             }
         }
         return new Layout(d, members.sweeps(), members.size(), supports, foot);
@@ -140,7 +147,8 @@ final class BridgeArchPlanner {
             crown |= nominal == base + arch.rise();
             // At steep springings extend the high column down just enough to share a face.
             for (var other : List.of(new Cell(x - 1, z), new Cell(x + 1, z), new Cell(x, z - 1), new Cell(x, z + 1))) {
-                int neighbor = heights.getOrDefault(other, nominal);
+                int neighbor = heights.containsKey(other) ? heights.get(other)
+                    : (startAnchor.contains(other) || endAnchor.contains(other) ? base : nominal);
                 bottom = Math.min(bottom, neighbor + arch.thickness() - 1);
             }
             members.column(c, bottom, top, Role.ARCH_RING);

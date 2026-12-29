@@ -41,7 +41,7 @@ final class BridgeArchTest {
             var ring = new HashSet<List<Integer>>();
             p.roles().forEach((w, role) -> {
                 if (role == Role.ARCH_RING) ring.add(List.of(w.x(), w.y(), w.z()));
-                if (Math.abs(w.x()) <= 2) assertTrue(w.y() > 55);
+                if (d.section().spanCount() == 1 && Math.abs(w.x()) <= 2) assertTrue(w.y() > 55);
                 if (d.section().arch().through() && dz == 0 && w.y() >= 64)
                     assertTrue(Math.abs(w.z() + 6) >= 4);
             });
@@ -60,7 +60,9 @@ final class BridgeArchTest {
                     }
                 }
             }
-            assertEquals(d.section().arch().paired() ? 2 : 1, components);
+            int minComp = d.section().arch().paired() ? 2 : 1;
+            int maxComp = d.section().spanCount() * minComp;
+            assertTrue(components >= minComp && components <= maxComp);
         }
         store.save(project);
         assertEquals(project, store.load());

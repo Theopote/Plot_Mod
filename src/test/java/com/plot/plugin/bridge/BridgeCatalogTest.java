@@ -50,7 +50,7 @@ final class BridgeCatalogTest {
         var ids = new ArrayList<String>();
         for (var family : List.of(BEAM_PRESETS, ARCH_PRESETS, FRAME_PRESETS, TRUSS_PRESETS,
                 STAY_PRESETS, SUSPENSION_PRESETS, TRESTLE_PRESETS, COVER_PRESETS)) ids.addAll(family);
-        assertEquals(34, ids.size());
+        assertEquals(40, ids.size());
         assertEquals(PRESETS.keySet(), Set.copyOf(ids));
         var store = new BridgeStore(dir, "catalog", "catalog.plot");
         var project = store.load();

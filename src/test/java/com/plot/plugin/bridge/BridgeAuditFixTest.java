@@ -335,4 +335,33 @@ final class BridgeAuditFixTest {
             () -> BridgePlanner.plan(d, SlabChecks.key(d), UUID.randomUUID(), protectedSite, true));
         assertEquals("protected", pErr.getMessage());
     }
+
+    @Test void newArchitecturalPresetsAndUpgradedShapesPlanCleanly() {
+        assertEquals(40, PRESETS.size());
+        for (String id : List.of(ROMAN_VIADUCT, GARDEN_ARCH, CASTLE, STEEL_RAIL_TRUSS,
+                "bridge.suspension.golden", "bridge.suspension.canyon")) {
+            var section = PRESETS.get(id);
+            assertNotNull(section, "missing preset " + id);
+            int half = id.contains("suspension") ? 36 : 24;
+            var p = plan(design(section, -half, 0, half, 0));
+            assertTrue(p.count(Role.DECK_SURFACE) > 0, "expected deck for " + id);
+        }
+        // Gabled covered bridge should have overhanging eaves beyond deck lateral bounds
+        var woodCover = plan(design(PRESETS.get("bridge.cover.wood"), -16, 0, 16, 0));
+        int maxDeckZ = woodCover.roles().entrySet().stream()
+            .filter(e -> e.getValue() == Role.DECK_SURFACE)
+            .mapToInt(e -> Math.abs(e.getKey().z())).max().orElse(0);
+        int maxRoofZ = woodCover.roles().entrySet().stream()
+            .filter(e -> e.getValue() == Role.ROOF)
+            .mapToInt(e -> Math.abs(e.getKey().z())).max().orElse(0);
+        assertTrue(maxRoofZ > maxDeckZ, "gabled roof should overhang deck sides");
+
+        // Cable-stayed H-tower should have mid-height crossbeam and iron_bars stays
+        var fan = plan(design(PRESETS.get("bridge.stay.fan"), -36, 0, 36, 0));
+        assertTrue(fan.roles().entrySet().stream()
+            .anyMatch(e -> e.getValue() == Role.STAY && e.getKey().state().contains("iron_bars")));
+        assertTrue(fan.roles().entrySet().stream()
+            .anyMatch(e -> e.getValue() == Role.TOWER && e.getKey().z() == 0 && e.getKey().y() >= 70 && e.getKey().y() <= 76),
+            "H-tower should include mid-height crossbeam");
+    }
 }

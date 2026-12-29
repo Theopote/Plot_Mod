@@ -91,7 +91,7 @@ final class RailingTest {
     @Test void sixStylesWithRealRoleCoverageAndSeparateRailWaves(@TempDir java.nio.file.Path dir) throws Exception {
         var store = new BridgeStore(dir, "presets", "styles.plot");
         var project = store.load();
-        assertEquals(6, BEAM_PRESETS.size());
+        assertEquals(7, BEAM_PRESETS.size());
         for (String id : BEAM_PRESETS) {
             var d = design(PRESETS.get(id), -16, 0, 16, 0);
             project = project.add(d);

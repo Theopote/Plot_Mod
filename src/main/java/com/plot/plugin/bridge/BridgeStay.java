@@ -69,6 +69,23 @@ public record BridgeStay(Tower tower, Pattern pattern, int height, int count, Br
                     if (y > 0) BridgeRod.trace(column.getLast(), p, v -> blocks.put(v, Role.TOWER));
                     column.add(p);
                 }
+                // Symmetrical longitudinal thickening (2-block deep tower legs) for realistic proportions.
+                for (double ds : new double[]{-0.5, 0.5}) {
+                    BridgeRod prev = null;
+                    for (int y = 0; y <= height; y++) {
+                        var p = m.anchor(s + ds, offset(side * edge, y), walk + y);
+                        boolean validLow = y >= 4 || (deck.contains(new Cell(p.x(), p.z()))
+                            && cross.bands().get(partition.index(p.x(), p.z())).kind()
+                                == (tower == Tower.SINGLE ? BridgeCrossSection.Kind.MEDIAN : BridgeCrossSection.Kind.EDGE));
+                        if (validLow) {
+                            if (prev != null) BridgeRod.trace(prev, p, v -> blocks.put(v, Role.TOWER));
+                            else blocks.put(p, Role.TOWER);
+                            prev = p;
+                        } else {
+                            prev = null;
+                        }
+                    }
+                }
                 if (suspension != null) continue;
                 for (int dir : new int[]{-1, 1}) {
                     int next = i + dir;
@@ -85,9 +102,17 @@ public record BridgeStay(Tower tower, Pattern pattern, int height, int count, Br
                 }
             }
             if (tower != Tower.SINGLE) {
-                int y = tower == Tower.A ? height : height - 2;
-                BridgeRod.trace(m.anchor(s, -offset(edge, y), walk + y), m.anchor(s, offset(edge, y), walk + y),
-                    v -> blocks.put(v, Role.TOWER));
+                int topY = tower == Tower.A ? height : height - 2;
+                int midY = Math.max(6, (int) Math.round(height * (tower == Tower.A ? 0.55 : 0.58)));
+                for (int beamY : midY < topY - 2 ? new int[]{midY, topY} : new int[]{topY}) {
+                    double beamOffset = offset(edge, beamY);
+                    for (double ds : new double[]{-0.5, 0.0, 0.5}) {
+                        BridgeRod.trace(
+                            m.anchor(s + ds, -beamOffset, walk + beamY),
+                            m.anchor(s + ds, beamOffset, walk + beamY),
+                            v -> blocks.put(v, Role.TOWER));
+                    }
+                }
             }
         }
         if (suspension != null) for (int side : sides)

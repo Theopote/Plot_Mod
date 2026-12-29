@@ -76,5 +76,36 @@ public record BridgeCover(boolean gabled, int height, int spacing, int rise, boo
                 roles.put(w, role);
             }
         }
+        // Add 1-block overhanging eaves along both lateral sides for gabled roofs.
+        if (gabled) {
+            int eaveY = height >= 4 ? walk + height - 1 : walk + height;
+            var eaves = new LinkedHashSet<Cell>();
+            for (Cell c : tops.keySet()) {
+                if (Math.abs(frame.lateral(c)) < frame.width / 2 - 1.25) continue;
+                for (var adj : List.of(new Cell(c.x() - 1, c.z()), new Cell(c.x() + 1, c.z()),
+                        new Cell(c.x(), c.z() - 1), new Cell(c.x(), c.z() + 1))) {
+                    if (tops.containsKey(adj)) continue;
+                    double lat = Math.abs(frame.lateral(adj));
+                    double st = frame.station(adj);
+                    if (lat > frame.width / 2 - 0.5 && lat <= frame.width / 2 + 1.25
+                            && st >= 0 && st <= frame.length) {
+                        eaves.add(adj);
+                    }
+                }
+            }
+            String roofState = BridgePlanner.orientPillarState(palette.get(Role.ROOF), Role.ROOF, d.alignment());
+            for (Cell eave : eaves) {
+                if (writes.size() >= SlabPlanner.MAX_WRITES) throw new IllegalArgumentException("budget");
+                budget.read(eave);
+                var open = land.probe(eave, eaveY);
+                if (open.kind() != BridgeSupports.Kind.AIR && open.kind() != BridgeSupports.Kind.SUPPORT_GROUND)
+                    continue;
+                land.checkReachable(eave.x(), eave.z(), eaveY);
+                site.checkColumn(eave.x(), eave.z(), eaveY, eaveY + 1);
+                var w = new Write(eave.x(), eaveY, eave.z(), roofState);
+                writes.add(w);
+                roles.put(w, Role.ROOF);
+            }
+        }
     }
 }
