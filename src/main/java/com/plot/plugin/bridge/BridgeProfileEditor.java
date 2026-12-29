@@ -30,6 +30,7 @@ final class BridgeProfileEditor {
     private Design design;
     private double length, soffitDepth, low, high;
     private double[] ground;
+    private double[] water;
     private List<ProjectedZone> projectedZones = List.of();
     private String error;
     private boolean openRequested;
@@ -51,6 +52,7 @@ final class BridgeProfileEditor {
         stations.clear();
         levels.clear();
         ground = null;
+        water = null;
         projectedZones = List.of();
         error = null;
         openRequested = false;
@@ -210,6 +212,7 @@ final class BridgeProfileEditor {
         design = d;
         spans = BridgeSpans.count(d);
         ground = runtime.sampleProfileGround(d);
+        water = runtime.cachedProfileWater(d);
         projectedZones = projectZones(d);
         stations.add(0);
         levels.add((int) d.elevation());
@@ -229,6 +232,12 @@ final class BridgeProfileEditor {
         high = stats.getMax();
         if (ground != null) {
             for (double y : ground) if (Double.isFinite(y)) {
+                low = Math.min(low, y);
+                high = Math.max(high, y);
+            }
+        }
+        if (water != null) {
+            for (double y : water) if (Double.isFinite(y)) {
                 low = Math.min(low, y);
                 high = Math.max(high, y);
             }
@@ -402,6 +411,25 @@ final class BridgeProfileEditor {
             }
         }
 
+        // 水体填充与水面线（类似道路纵断面，在河床与水面之间绘制半透明蓝色水层）
+        if (water != null && ground != null && water.length == ground.length) {
+            for (int i = 1; i < water.length; i++) {
+                double w0 = water[i - 1], w1 = water[i];
+                double g0 = ground[i - 1], g1 = ground[i];
+                if (!Double.isFinite(w0) && !Double.isFinite(w1)) continue;
+                float x0 = ox + WIDTH * (i - 1) / (water.length - 1);
+                float x1 = ox + WIDTH * i / (water.length - 1);
+                double top0 = Double.isFinite(w0) ? w0 : (Double.isFinite(g0) ? g0 : w1);
+                double top1 = Double.isFinite(w1) ? w1 : (Double.isFinite(g1) ? g1 : w0);
+                double bot0 = Double.isFinite(g0) ? Math.min(g0, top0) : top0;
+                double bot1 = Double.isFinite(g1) ? Math.min(g1, top1) : top1;
+                draw.addQuadFilled(x0, oy + y(top0), x1, oy + y(top1), x1, oy + y(bot1), x0, oy + y(bot0), 0x55e8a030);
+                if (Double.isFinite(w0) && Double.isFinite(w1)) {
+                    draw.addLine(x0, oy + y(w0), x1, oy + y(w1), 0xffe8a030, 1.8f);
+                }
+            }
+        }
+
         // 地表曲线
         if (ground != null) {
             for (int i = 1; i < ground.length; i++) {
@@ -452,13 +480,16 @@ final class BridgeProfileEditor {
             double deckY = deckAtRatio(ratio);
             double soffitY = deckY - soffitDepth;
             double gY = groundAt(ground, ratio);
+            double wY = groundAt(water, ratio);
             draw.addCircleFilled(cx, oy + y(deckY), 3.5f, 0xffffffff);
+            String waterPart = Double.isFinite(wY)
+                ? String.format(Locale.ROOT, "  ·  %s Y %.1f", tr("profile_water"), wY) : "";
             hoverReadout = Double.isFinite(gY)
-                ? String.format(Locale.ROOT, "s = %.1fm  ·  %s Y %.1f  ·  %s Y %.1f  ·  %s Y %.1f  ·  %s %.1fm",
+                ? String.format(Locale.ROOT, "s = %.1fm  ·  %s Y %.1f  ·  %s Y %.1f  ·  %s Y %.1f%s  ·  %s %.1fm",
                     length * ratio, tr("profile_deck"), deckY, tr("profile_soffit"), soffitY,
-                    tr("approach_ground"), gY, tr("profile_clearance"), soffitY - gY)
-                : String.format(Locale.ROOT, "s = %.1fm  ·  %s Y %.1f  ·  %s Y %.1f",
-                    length * ratio, tr("profile_deck"), deckY, tr("profile_soffit"), soffitY);
+                    tr("approach_ground"), gY, waterPart, tr("profile_clearance"), soffitY - gY)
+                : String.format(Locale.ROOT, "s = %.1fm  ·  %s Y %.1f  ·  %s Y %.1f%s",
+                    length * ratio, tr("profile_deck"), deckY, tr("profile_soffit"), soffitY, waterPart);
         }
         draw.popClipRect();
 
@@ -507,6 +538,7 @@ final class BridgeProfileEditor {
         try {
             if (stations.isEmpty()) { windowOpen.set(false); return null; }
             ground = runtime.cachedProfileGround(design);
+            water = runtime.cachedProfileWater(design);
             ImGui.textColored(PluginUiColors.HINT_GRAY, tr("profile_hint_v2"));
             chart();
 

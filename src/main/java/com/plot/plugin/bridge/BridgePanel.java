@@ -1508,8 +1508,17 @@ public final class BridgePanel {
         }
         if (runtime.issue() != null) {
             var cell = runtime.problem();
-            ImGui.textWrapped(tr(runtime.issue()) + (cell == null ? "" : "  XZ ("+cell.x()+", "+cell.z()+")"));
+            wrappedStatus(PluginUiColors.ERROR,
+                tr(runtime.issue()) + (cell == null ? "" : "  XZ (" + cell.x() + ", " + cell.z() + ")"));
             if ("pier_blocked".equals(runtime.issue())) ImGui.textWrapped(tr("rebuild_hint"));
+            if ("pier_water".equals(runtime.issue()) && selected.section().support() != null
+                    && !selected.section().support().allowWater()) {
+                if (ImGui.button(tr("allow_water") + "##quick_allow_water")) {
+                    allowWater.set(true);
+                    edit(this::edited);
+                    runtime.refresh(selected);
+                }
+            }
         } else if (BridgeSupports.active(selected) && runtime.terrain() == null) ImGui.textWrapped(tr("unsampled"));
         if (runtime.count() == 0) return;
         ImGui.textUnformatted(tr("count") + " " + runtime.count());
@@ -1714,28 +1723,16 @@ public final class BridgePanel {
             ImGui.button(tr("construct"));
             ImGui.endDisabled();
             ImGui.textWrapped(tr("approach_excav_preview_only"));
-        } else {
-            if (ImGui.button(tr("prepare"))) {
-                runtime.confirm(true);
-                ImGui.openPopup(tr("build_confirm_title") + "##bridge_build_confirm");
-            }
+        } else if (!runtime.confirming()) {
+            if (ImGui.button(tr("prepare"))) runtime.confirm(true);
             if (ImGui.isItemHovered()) ImGui.setTooltip(tr("tip_prepare"));
-            if (ImGui.beginPopupModal(tr("build_confirm_title") + "##bridge_build_confirm",
-                    imgui.flag.ImGuiWindowFlags.AlwaysAutoResize)) {
-                ImGui.textWrapped(String.format(Locale.ROOT, tr("build_confirm_summary"), runtime.count()));
-                ImGui.textWrapped(tr("warning"));
-                ImGui.spacing();
-                if (ImGui.button(tr("construct") + "##modal_construct")) {
-                    runtime.build(selected);
-                    ImGui.closeCurrentPopup();
-                }
-                ImGui.sameLine();
-                if (ImGui.button(tr("cancel") + "##modal_cancel")) {
-                    runtime.confirm(false);
-                    ImGui.closeCurrentPopup();
-                }
-                ImGui.endPopup();
-            }
+        } else {
+            wrappedStatus(PluginUiColors.WARNING,
+                String.format(Locale.ROOT, tr("build_confirm_summary"), runtime.count()));
+            ImGui.textWrapped(tr("warning"));
+            if (ImGui.button(tr("construct") + "##confirm_construct")) runtime.build(selected);
+            nextAction("cancel");
+            if (ImGui.button(tr("cancel") + "##confirm_cancel")) runtime.confirm(false);
         }
     }
 

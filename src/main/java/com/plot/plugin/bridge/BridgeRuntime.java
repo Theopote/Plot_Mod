@@ -19,6 +19,7 @@ import java.util.Set;
 
 /** Synchronous bounded preview. Only the host placement queue performs writes. */
 final class BridgeRuntime {
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger("Plot/BridgeRuntime");
     private final PluginContext ctx;
     private final BridgeSession session;
     private final BridgeSite site;
@@ -40,6 +41,7 @@ final class BridgeRuntime {
     private Alignment cachedProfileGroundAlignment;
     private double cachedProfileGroundWidth;
     private double[] cachedProfileGroundValues;
+    private double[] cachedProfileWaterValues;
     private String cachedProfileWorld;
     BridgeSupports.Cell problem() { return problem; }
     BridgeSupports.Snapshot terrain() {
@@ -187,6 +189,7 @@ final class BridgeRuntime {
     private void clearProfileGround() {
         cachedProfileGroundAlignment = null;
         cachedProfileGroundValues = null;
+        cachedProfileWaterValues = null;
         cachedProfileWorld = null;
     }
 
@@ -207,6 +210,16 @@ final class BridgeRuntime {
         return null;
     }
 
+    double[] cachedProfileWater(Design d) {
+        if (cachedProfileGround(d) == null) return null;
+        return cachedProfileWaterValues;
+    }
+
+    double[] sampleProfileWater(Design d) {
+        if (cachedProfileGround(d) == null) sampleProfileGround(d);
+        return cachedProfileWater(d);
+    }
+
     double[] sampleProfileGround(Design d) {
         clearProfileGround();
         if (d == null || d.alignment() == null) return null;
@@ -214,13 +227,14 @@ final class BridgeRuntime {
         if (world == null) return null;
         try {
             var path = BridgePath.construction(d.alignment(), d.section().width());
-            double[] sampled = profileGround(path);
+            double[][] sampled = profileTerrainAndWater(path);
             if (!world.equals(profileWorld())) return null;
             cachedProfileWorld = world;
             cachedProfileGroundAlignment = d.alignment();
             cachedProfileGroundWidth = d.section().width();
-            cachedProfileGroundValues = sampled;
-            return sampled;
+            cachedProfileGroundValues = sampled[0];
+            cachedProfileWaterValues = sampled[1];
+            return sampled[0];
         } catch (IllegalArgumentException invalid) {
             return null;
         }
@@ -295,22 +309,31 @@ final class BridgeRuntime {
         if (build != null && !build.running()) build = null;
     }
 
-    /** A bounded, read-only graph sample. Unknown chunks leave a gap in the graph. */
-    double[] profileGround(BridgePath path) {
+    /** A bounded, read-only graph sample returning [groundWalkYs, waterSurfaceYs]. */
+    double[][] profileTerrainAndWater(BridgePath path) {
         int n = Math.min(128, Math.max(1, (int) Math.ceil(path.length())));
-        double[] values = new double[n + 1];
-        java.util.Arrays.fill(values, Double.NaN);
-        if (!ctx.hasWorldServices() || !sameProject()) return values;
+        double[] ground = new double[n + 1];
+        double[] water = new double[n + 1];
+        java.util.Arrays.fill(ground, Double.NaN);
+        java.util.Arrays.fill(water, Double.NaN);
+        if (!ctx.hasWorldServices() || !sameProject()) return new double[][]{ground, water};
         for (int i = 0; i <= n; i++) {
             var p = path.at(path.length() * ((double) i / n)).point();
             var cell = new BridgeSupports.Cell((int) Math.floor(p.x()), (int) Math.floor(p.z()));
             try {
-                values[i] = site.columnTopY(cell, 0) + 1;
+                int[] tw = site.columnTerrainAndWaterY(cell);
+                ground[i] = tw[0];
+                if (tw[1] != Integer.MIN_VALUE) water[i] = tw[1];
             } catch (IllegalArgumentException unavailable) {
                 // No synthetic elevation for missing terrain.
             }
         }
-        return values;
+        return new double[][]{ground, water};
+    }
+
+    /** A bounded, read-only graph sample. Unknown chunks leave a gap in the graph. */
+    double[] profileGround(BridgePath path) {
+        return profileTerrainAndWater(path)[0];
     }
 
     com.plot.api.world.RoadSectionView selectedRoad() {
@@ -597,10 +620,15 @@ final class BridgeRuntime {
             preview.publish(plan, plan.terrain() == null ? current : plan.terrain().bind(current));
             girders = countGirders(plan, d);
             build = null;
+            LOG.info("Bridge preview ready: name='{}' writes={} structure={}",
+                d.name(), plan.writes().size(), d.section().structure());
         } catch (RuntimeException failure) {
             if (preview != null) preview.clear();
             if (failure instanceof BridgeSupports.Problem p) problem = p.cell;
             issue = diagnostic(failure);
+            LOG.warn("Bridge preview failed: name='{}' issue={} cell={} cause={}: {}",
+                d == null ? "null" : d.name(), issue, problem,
+                failure.getClass().getSimpleName(), failure.getMessage());
         }
     }
 
@@ -637,7 +665,11 @@ final class BridgeRuntime {
     }
 
     void build(Design d) {
-        if (!confirming || preview == null || d == null || d.source() != null) return;
+        if (!confirming || preview == null || d == null || d.source() != null) {
+            LOG.warn("Bridge build skipped: confirming={} preview={} design={} roadSource={}",
+                confirming, preview != null, d != null, d != null && d.source() != null);
+            return;
+        }
         confirming = false;
         try {
             site.ready();
@@ -661,6 +693,7 @@ final class BridgeRuntime {
                     site.checkColumn(write.x(), write.z(), write.y(), write.y() + 1);
                 }
             }
+            LOG.info("Bridge build starting: name='{}' writes={}", d.name(), plan.writes().size());
             var tracks = new HashMap<BlockPos, String>();
             var details = new HashMap<BlockPos, String>();
             plan.roles().forEach((w, role) -> {
@@ -786,6 +819,8 @@ final class BridgeRuntime {
             preview.clear();
             if (error instanceof BridgeSupports.Problem p) problem = p.cell;
             issue = diagnostic(error);
+            LOG.warn("Bridge build failed: name='{}' issue={} cell={} cause={}: {}",
+                d.name(), issue, problem, error.getClass().getSimpleName(), error.getMessage());
         }
     }
 

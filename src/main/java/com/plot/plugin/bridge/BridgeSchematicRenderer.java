@@ -78,6 +78,7 @@ final class BridgeSchematicRenderer {
         if (geometryIssue != null) return;
 
         double[] sampledGround = runtime.cachedProfileGround(d);
+        double[] sampledWater = runtime.cachedProfileWater(d);
         double soffitDepth = s.thickness() + s.girderHeight();
         var clearStats = BridgeProfileEditor.analyzeClearance((int) Math.floor(d.elevation()),
             d.profile(), soffitDepth, length, sampledGround);
@@ -97,6 +98,7 @@ final class BridgeSchematicRenderer {
         ImGui.sameLine(0, 6);
         if (ImGui.smallButton(tr("profile_sample_terrain") + "##elev_ground")) {
             sampledGround = runtime.sampleProfileGround(d);
+            sampledWater = runtime.cachedProfileWater(d);
         }
         if (canEditProfile && onOpenProfile != null) {
             ImGui.sameLine(0, 6);
@@ -161,6 +163,27 @@ final class BridgeSchematicRenderer {
                 draw.addRect(zx0, zyTop, zx1, zyBot, 0xcc40a8ff, 0f, 0, 1.2f);
             } else {
                 draw.addRectFilled(zx0, bodyTop, zx1, bodyBot, 0x224444ff);
+            }
+        }
+        if (sampledWater != null && sampledGround != null && sampledWater.length == sampledGround.length && sampledWater.length > 1) {
+            for (int i = 1; i < sampledWater.length; i++) {
+                double w0 = sampledWater[i - 1], w1 = sampledWater[i];
+                double g0 = sampledGround[i - 1], g1 = sampledGround[i];
+                if (!Double.isFinite(w0) && !Double.isFinite(w1)) continue;
+                float wx0 = deck0 + layout.bridgePx() * (i - 1) / (sampledWater.length - 1);
+                float wx1 = deck0 + layout.bridgePx() * i / (sampledWater.length - 1);
+                double top0 = Double.isFinite(w0) ? w0 : (Double.isFinite(g0) ? g0 : w1);
+                double top1 = Double.isFinite(w1) ? w1 : (Double.isFinite(g1) ? g1 : w0);
+                double bot0 = Double.isFinite(g0) ? Math.min(g0, top0) : top0;
+                double bot1 = Double.isFinite(g1) ? Math.min(g1, top1) : top1;
+                float wyTop0 = Math.clamp(elevY.screen((int) Math.round(top0)), bodyTop, bodyBot);
+                float wyTop1 = Math.clamp(elevY.screen((int) Math.round(top1)), bodyTop, bodyBot);
+                float wyBot0 = Math.clamp(elevY.screen((int) Math.round(bot0)), bodyTop, bodyBot);
+                float wyBot1 = Math.clamp(elevY.screen((int) Math.round(bot1)), bodyTop, bodyBot);
+                draw.addQuadFilled(wx0, wyTop0, wx1, wyTop1, wx1, wyBot1, wx0, wyBot0, 0x55e8a030);
+                if (Double.isFinite(w0) && Double.isFinite(w1)) {
+                    draw.addLine(wx0, wyTop0, wx1, wyTop1, 0xffe8a030, 1.8f);
+                }
             }
         }
         if (sampledGround != null && sampledGround.length > 1) {

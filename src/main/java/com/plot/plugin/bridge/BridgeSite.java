@@ -139,6 +139,28 @@ final class BridgeSite implements BridgeSupports.Land {
         return surfaceY(c, top, w.getBottomY(), w.getHeight());
     }
 
+    /**
+     * Samples solid ground walk Y (OCEAN_FLOOR when submerged) and water surface walk Y
+     * (Integer.MIN_VALUE on dry land) for profile elevation display.
+     */
+    int[] columnTerrainAndWaterY(Cell c) {
+        World w = world();
+        if (!w.getWorldBorder().contains(new BlockPos(c.x(), w.getBottomY(), c.z())))
+            throw new BridgeSupports.Problem("bounds", c);
+        if (!w.isChunkLoaded(c.x() >> 4, c.z() >> 4))
+            throw new BridgeSupports.Problem("chunk", c);
+        int surfaceTop = w.getTopY(net.minecraft.world.Heightmap.Type.WORLD_SURFACE, c.x(), c.z());
+        int surfaceY = surfaceY(c, surfaceTop, w.getBottomY(), w.getHeight());
+        int floorTop = w.getTopY(net.minecraft.world.Heightmap.Type.OCEAN_FLOOR, c.x(), c.z());
+        int floorY = floorTop > w.getBottomY() && floorTop <= w.getBottomY() + w.getHeight()
+            ? floorTop - 1 : surfaceY;
+        boolean hasWater = surfaceY > floorY
+            && !w.getBlockState(new BlockPos(c.x(), surfaceY, c.z())).getFluidState().isEmpty();
+        int groundWalk = (hasWater ? floorY : surfaceY) + 1;
+        int waterWalk = hasWater ? surfaceY + 1 : Integer.MIN_VALUE;
+        return new int[]{groundWalk, waterWalk};
+    }
+
     static int surfaceY(Cell c, int top, int bottom, int height) {
         if (top <= bottom) throw new BridgeSupports.Problem("no_ground", c);
         if (top > bottom + height) throw new BridgeSupports.Problem("bounds", c);

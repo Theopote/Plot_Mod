@@ -497,7 +497,7 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
         var frame = new BridgeFrame(kind, 1, 3, 6, 6, 2, 2, kind == BridgeFrame.Kind.STRAIGHT ? 0 : 6);
         var supports = new SupportSpec(LayoutMode.MANUAL, 0, portal ? Pier.DOUBLE : Pier.SINGLE,
             2, 2, portal ? 6 : 0, portal ? 9 : 4, 2, 1,
-            "minecraft:stone_bricks", "minecraft:gray_concrete", false);
+            "minecraft:stone_bricks", "minecraft:gray_concrete", true);
         return new Section(Structure.FRAME, 2, 11, 2,
             Map.of(Role.DECK_SURFACE, "minecraft:smooth_stone", Role.DECK_BODY, "minecraft:stone_bricks",
                 Role.MAIN_GIRDER, "minecraft:light_gray_concrete", Role.FRAME_LEG, "minecraft:gray_concrete"),
@@ -545,7 +545,7 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
         var cross = new BridgeCrossSection(BridgeCrossSection.Use.ROAD,
             center ? List.of(lane, margin, lane) : List.of(margin, lane, margin));
         var support = new SupportSpec(LayoutMode.MANUAL, 0, Pier.SINGLE, 3, 3, 0, 11, 3, 1,
-            "minecraft:stone_bricks", "minecraft:gray_concrete", false);
+            "minecraft:stone_bricks", "minecraft:gray_concrete", true);
         return new Preset(STAY_PRESETS.get(index), new Section(Structure.STAYED, center ? 2 : 3, 11, 2,
             Map.of(Role.DECK_SURFACE, "minecraft:smooth_stone", Role.DECK_BODY, "minecraft:stone_bricks",
                 Role.TOWER, "minecraft:light_gray_concrete", Role.STAY, "minecraft:white_concrete"),
@@ -566,7 +566,7 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
         var cross = new BridgeCrossSection(foot ? BridgeCrossSection.Use.FOOT : BridgeCrossSection.Use.ROAD,
             List.of(margin, lane, margin));
         var support = new SupportSpec(LayoutMode.MANUAL, 0, Pier.SINGLE, 3, 3, 0, width, 3, 1,
-            "minecraft:stone_bricks", "minecraft:gray_concrete", false);
+            "minecraft:stone_bricks", "minecraft:gray_concrete", true);
         return new Preset(SUSPENSION_PRESETS.get(index), new Section(Structure.SUSPENSION, 3, width, 2,
             Map.of(Role.DECK_SURFACE, surface, Role.DECK_BODY, "minecraft:stone_bricks",
                 Role.TOWER, foot ? "minecraft:oak_planks" : "minecraft:light_gray_concrete",
@@ -584,7 +584,7 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
     private static Preset trestle(int index, int width, int interval, BridgeTrestle.Brace brace) {
         String material = index == 1 ? "minecraft:gray_concrete" : "minecraft:oak_planks";
         var support = new SupportSpec(LayoutMode.AUTO, interval, Pier.DOUBLE, 1, 1, width - 3, width - 1, 2, 1,
-            material, material, index == 2);
+            material, material, true);
         return new Preset(TRESTLE_PRESETS.get(index), new Section(Structure.TRESTLE, 1, width, 2,
             Map.of(Role.DECK_SURFACE, index == 1 ? "minecraft:smooth_stone" : "minecraft:oak_planks",
                 Role.DECK_BODY, material, Role.TRANSOM, material, Role.BENT_POST, material,
@@ -667,11 +667,11 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
         new Preset(TWIN, new Section(Structure.BEAM_TWIN_GIRDER, 1, 11, 2, BEAM_MATERIALS, null, new Twin(6, 1, 3, 4))),
         new Preset(RAIL_BED, styledSlab(BridgeCrossSection.Use.RAIL_BED, 7, "minecraft:andesite",
             new SupportSpec(LayoutMode.AUTO, 16, Pier.SINGLE, 2, 2, 0, 7, 2, 1,
-                "minecraft:smooth_stone", "minecraft:stone_bricks"))),
+                "minecraft:smooth_stone", "minecraft:stone_bricks", true))),
         new Preset(FOOT, styledSlab(BridgeCrossSection.Use.FOOT, 5, "minecraft:oak_planks", null)),
         new Preset(WALL, styledSlab(BridgeCrossSection.Use.ROAD, 9, "minecraft:gray_concrete",
             new SupportSpec(LayoutMode.AUTO, 16, Pier.WALL, 7, 2, 0, 9, 2, 1,
-                "minecraft:smooth_stone", "minecraft:stone_bricks"))));
+                "minecraft:smooth_stone", "minecraft:stone_bricks", true))));
 
     public enum Diagnostic {
         PATH_REQUIRED(true), MATERIAL_UNVERIFIED(false);
