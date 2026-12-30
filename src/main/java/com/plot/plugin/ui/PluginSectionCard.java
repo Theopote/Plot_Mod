@@ -65,7 +65,8 @@ public final class PluginSectionCard {
         PluginSectionColors colors = PluginSectionColors.current();
         int accent = colors.accentFor(tone);
         float measured = MEASURED_HEIGHT.getOrDefault(id, open ? OPEN_FALLBACK : COLLAPSED_FALLBACK);
-        float headerH = ImGui.getTextLineHeight() + BODY_PAD_Y * 2f;
+        float headerPadY = Math.max(2f, ImGui.getStyle().getFramePaddingY());
+        float headerH = ImGui.getTextLineHeight() + headerPadY * 2f;
         float childH = open ? Math.max(measured, headerH + 8f) : headerH;
         boolean hoveredOrActive = false;
         boolean headerClicked = false;
@@ -85,7 +86,7 @@ public final class PluginSectionCard {
             pushedColors++;
             ImGui.pushStyleVar(ImGuiStyleVar.ChildBorderSize, 1f);
             pushedVars++;
-            ImGui.pushStyleVar(ImGuiStyleVar.WindowPadding, BODY_PAD_X, BODY_PAD_Y);
+            ImGui.pushStyleVar(ImGuiStyleVar.WindowPadding, BODY_PAD_X, headerPadY);
             pushedVars++;
 
             boolean childOpen = ImGui.beginChild(
@@ -98,7 +99,7 @@ public final class PluginSectionCard {
                 if (!childOpen) {
                     return new Result(open, false);
                 }
-                float contentStartY = ImGui.getCursorScreenPosY();
+                float winY = ImGui.getWindowPosY();
                 drawCardChrome(
                     colors,
                     accent,
@@ -114,12 +115,12 @@ public final class PluginSectionCard {
                 headerClicked = header.clicked();
                 OPEN_STATE.put(id, open);
                 if (open && content != null) {
-                    ImGui.dummy(0f, 4f);
+                    ImGui.dummy(0f, Math.max(2f, BODY_PAD_Y - headerPadY));
                     content.run();
                 }
                 // 下一帧用本帧内容高度；折叠时固定为标题条。
                 float used = open
-                    ? Math.max(headerH + 8f, ImGui.getCursorScreenPosY() - contentStartY + BODY_PAD_Y)
+                    ? Math.max(headerH + 8f, ImGui.getCursorScreenPosY() - winY)
                     : headerH;
                 MEASURED_HEIGHT.put(id, used);
             } finally {
