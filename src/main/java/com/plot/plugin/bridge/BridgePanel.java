@@ -24,12 +24,12 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import com.plot.plugin.bridge.BridgeSupports.Cell;
-import java.util.ArrayList;
-import java.util.Collections;
+
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.function.Supplier;
 
 /** One input buffer per selection. Only explicit commits change the project. */
@@ -469,9 +469,12 @@ public final class BridgePanel {
         var target = from.peek();
         try {
             // A road sync changes the source snapshot together with the geometry.
-            Design rewritten = new Design(selected.id(), Math.incrementExact(selected.revision()),
-                target.name(), target.alignment(), target.elevation(), target.section(), target.profile(),
-                target.spans(), target.source());
+            Design rewritten = null;
+            if (target != null) {
+                rewritten = new Design(selected.id(), Math.incrementExact(selected.revision()),
+                    target.name(), target.alignment(), target.elevation(), target.section(), target.profile(),
+                    target.spans(), target.source());
+            }
             session.commit(session.project().replace(rewritten));
             from.pop();
             to.push(selected);
@@ -553,7 +556,7 @@ public final class BridgePanel {
         String preview = selected != null
             ? (name.get().isBlank() ? selected.name() : name.get())
             : tr("select");
-        String currentId = selected != null ? selected.id() : "";
+        UUID currentId = selected != null ? selected.id() : null;
         boolean canSwitch = !dirty && !deleting;
         float spacing = ImGui.getStyle().getItemSpacingX();
         boolean showNav = bridges.size() > 1;
@@ -606,8 +609,8 @@ public final class BridgePanel {
         ImGui.spacing();
     }
 
-    private static Design adjacentBridge(List<Design> bridges, String currentId, int delta) {
-        if (bridges == null || bridges.isEmpty() || currentId == null || currentId.isBlank()) {
+    private static Design adjacentBridge(List<Design> bridges, UUID currentId, int delta) {
+        if (bridges == null || bridges.isEmpty() || currentId == null) {
             return null;
         }
         int index = -1;
@@ -771,8 +774,10 @@ public final class BridgePanel {
             else {
                 if (status == BridgeRoadImport.SyncStatus.CHANGED)
                     ImGui.textWrapped(tr("road_changed"));
-                ImGui.textUnformatted("Y " + old.surfaceAt(old.from()) + " → " + source.surfaceAt(old.from())
-                    + "   " + tr("width") + " " + old.totalWidth() + " → " + source.totalWidth());
+                if (source != null) {
+                    ImGui.textUnformatted("Y " + old.surfaceAt(old.from()) + " → " + source.surfaceAt(old.from())
+                        + "   " + tr("width") + " " + old.totalWidth() + " → " + source.totalWidth());
+                }
                 if (pendingSync == null) {
                     if (ImGui.button(tr("road_sync"))) pendingSync = source;
                 } else {
@@ -1593,9 +1598,7 @@ public final class BridgePanel {
         renderBridgeSelector();
         if (!hasDesign()) return;
         PluginSectionCard.render("bridge.cross_section_card", tr("cross_editor"), null,
-            PluginSectionCard.SectionTone.LEVEL_1, true, () -> {
-                dirty |= cross.render(dimensions[2], materials.get(Role.DECK_SURFACE).get());
-            });
+            PluginSectionCard.SectionTone.LEVEL_1, true, () -> dirty |= cross.render(dimensions[2], materials.get(Role.DECK_SURFACE).get()));
         componentControls();
         PluginSectionCard.render("bridge.decor_card", tr("card_decor"), null,
             PluginSectionCard.SectionTone.LEVEL_1,
