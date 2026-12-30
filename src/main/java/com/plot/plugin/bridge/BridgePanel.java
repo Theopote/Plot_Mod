@@ -6,6 +6,7 @@ import com.plot.plugin.ui.PluginJobProgressUi;
 import com.plot.plugin.ui.PluginTabScrollUi;
 import com.plot.plugin.ui.PluginSectionCard;
 import com.plot.plugin.ui.PluginUiColors;
+import com.plot.ui.component.UIUtils;
 import com.plot.utils.PlotI18n;
 import imgui.ImGui;
 import imgui.flag.ImGuiDir;
@@ -502,18 +503,18 @@ public final class BridgePanel {
         if (view.alignment() != null) {
             try {
                 double len = BridgePath.constructionLength(view.alignment(), s.width());
-                sb.append(" · ").append(String.format(Locale.ROOT, "%.2fm", len));
+                sb.append(" Â· ").append(String.format(Locale.ROOT, "%.2fm", len));
             } catch (IllegalArgumentException ignored) {
-                sb.append(" · ").append(String.format(Locale.ROOT, "%.2fm", view.alignment().length()));
+                sb.append(" Â· ").append(String.format(Locale.ROOT, "%.2fm", view.alignment().length()));
             }
-            sb.append(" · ").append(BridgeSpans.count(view)).append(tr("summary_spans_unit"));
+            sb.append(" Â· ").append(BridgeSpans.count(view)).append(tr("summary_spans_unit"));
         }
-        sb.append(" · ").append(tr("summary_width_prefix")).append(fmt2(s.width()));
-        sb.append(" · Y").append(fmt2(view.elevation()));
+        sb.append(" Â· ").append(tr("summary_width_prefix")).append(fmt2(s.width()));
+        sb.append(" Â· Y").append(fmt2(view.elevation()));
         wrappedStatus(PluginUiColors.STATUS_INFO, sb.toString());
     }
 
-    /** 撤销 / 重做（及可选「撤销建造」）等宽并排占满一行。 */
+    /** æ¤é / éåï¼åå¯éãæ¤éå»ºé ãï¼ç­å®½å¹¶æå æ»¡ä¸è¡ã?*/
     private void renderDesignHistoryToolbar() {
         boolean showWorldUndo = runtime.canUndoWorldBuild();
         int count = showWorldUndo ? 3 : 2;
@@ -524,7 +525,7 @@ public final class BridgePanel {
         if (ImGui.button(tr("undo_action") + "##design_undo", buttonWidth, 0)) undoDesign();
         ImGui.endDisabled();
         if (dirty && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
-            ImGui.setTooltip(tr("tip_undo_dirty"));
+            UIUtils.setTooltip(tr("tip_undo_dirty"));
         }
 
         ImGui.sameLine();
@@ -532,7 +533,7 @@ public final class BridgePanel {
         if (ImGui.button(tr("redo_action") + "##design_redo", buttonWidth, 0)) redoDesign();
         ImGui.endDisabled();
         if (dirty && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
-            ImGui.setTooltip(tr("tip_undo_dirty"));
+            UIUtils.setTooltip(tr("tip_undo_dirty"));
         }
 
         if (showWorldUndo) {
@@ -540,14 +541,12 @@ public final class BridgePanel {
             if (ImGui.button(tr("undo_world_build") + "##top_undo_world", buttonWidth, 0)) {
                 runtime.undoLastWorldBuild();
             }
-            if (ImGui.isItemHovered()) ImGui.setTooltip(tr("tip_undo_world_build"));
+            if (ImGui.isItemHovered()) UIUtils.setTooltip(tr("tip_undo_world_build"));
         }
     }
 
     /**
-     * 标签页正文顶部的桥梁切换条：多桥时两侧箭头 + 中间下拉（对齐道路编辑区选择器）。
-     * 有未应用草稿时禁用切换，避免悄悄丢弃编辑。
-     */
+     * æ ç­¾é¡µæ­£æé¡¶é¨çæ¡¥æ¢åæ¢æ¡ï¼å¤æ¡¥æ¶ä¸¤ä¾§ç®­å¤?+ ä¸­é´ä¸æï¼å¯¹é½éè·¯ç¼è¾åºéæ©å¨ï¼ã?     * ææªåºç¨èç¨¿æ¶ç¦ç¨åæ¢ï¼é¿åææä¸¢å¼ç¼è¾ã?     */
     private void renderBridgeSelector() {
         List<Design> bridges = session.project().bridges();
         if (bridges.isEmpty()) {
@@ -571,7 +570,7 @@ public final class BridgePanel {
             }
             ImGui.endDisabled();
             if (!canSwitch && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
-                ImGui.setTooltip(tr("tip_undo_dirty"));
+                UIUtils.setTooltip(tr("tip_undo_dirty"));
             }
             ImGui.sameLine(0f, spacing);
         }
@@ -591,7 +590,7 @@ public final class BridgePanel {
         }
         ImGui.endDisabled();
         if (!canSwitch && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
-            ImGui.setTooltip(tr("tip_undo_dirty"));
+            UIUtils.setTooltip(tr("tip_undo_dirty"));
         }
 
         if (showNav) {
@@ -603,7 +602,7 @@ public final class BridgePanel {
             }
             ImGui.endDisabled();
             if (!canSwitch && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
-                ImGui.setTooltip(tr("tip_undo_dirty"));
+                UIUtils.setTooltip(tr("tip_undo_dirty"));
             }
         }
         ImGui.spacing();
@@ -631,7 +630,7 @@ public final class BridgePanel {
         return Math.max(1f, (ImGui.getContentRegionAvailX() - spacing * Math.max(0, count - 1)) / Math.max(1, count));
     }
 
-    /** 桥梁列表：改名 + 新建/副本/删除（切换已上移到标签顶部下拉）。 */
+    /** æ¡¥æ¢åè¡¨ï¼æ¹å?+ æ°å»º/å¯æ¬/å é¤ï¼åæ¢å·²ä¸ç§»å°æ ç­¾é¡¶é¨ä¸æï¼ã?*/
     private void renderBridgeListCard() {
         if (selected != null) {
             dirty |= ImGui.inputText(tr("title"), name);
@@ -650,7 +649,7 @@ public final class BridgePanel {
                 add(Design.draft(tr("default_name") + " " + (session.project().bridges().size() + 1)));
             }
             if (manageDisabled && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
-                ImGui.setTooltip(tr("tip_manage_dirty"));
+                UIUtils.setTooltip(tr("tip_manage_dirty"));
             }
             ImGui.sameLine();
             if (ImGui.button(tr("copy") + "##bridge_list_copy", buttonW, 0f)) {
@@ -661,12 +660,12 @@ public final class BridgePanel {
                 add(selected.copy(copyName));
             }
             if (manageDisabled && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
-                ImGui.setTooltip(tr("tip_manage_dirty"));
+                UIUtils.setTooltip(tr("tip_manage_dirty"));
             }
             ImGui.sameLine();
             if (ImGui.button(tr("delete") + "##bridge_list_delete", buttonW, 0f)) deleting = true;
             if (manageDisabled && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
-                ImGui.setTooltip(tr("tip_manage_dirty"));
+                UIUtils.setTooltip(tr("tip_manage_dirty"));
             }
             if (manageDisabled) ImGui.endDisabled();
         } else {
@@ -697,8 +696,7 @@ public final class BridgePanel {
                         redoDesign();
                     }
                 }
-                // 切换在各标签顶部的下拉；改名在「路径 → 桥梁列表」
-                renderDesignHistoryToolbar();
+                // åæ¢å¨åæ ç­¾é¡¶é¨çä¸æï¼æ¹åå¨ãè·¯å¾?â?æ¡¥æ¢åè¡¨ã?                renderDesignHistoryToolbar();
                 Design summaryView = draftView();
                 renderSummaryBar(summaryView != null ? summaryView : selected);
             }
@@ -729,7 +727,7 @@ public final class BridgePanel {
                 }
             }
         } finally {
-            // Do not clear geometry/analysis/Ghost every dirty frame — only on explicit discard/apply.
+            // Do not clear geometry/analysis/Ghost every dirty frame â?only on explicit discard/apply.
             ImGui.popID();
         }
         if (selected != null) {
@@ -762,12 +760,12 @@ public final class BridgePanel {
         }
         if (old != null) {
             ImGui.textWrapped(tr("road_only"));
-            ImGui.textUnformatted(old.edge() + "  " + fmt2(old.from()) + " – " + fmt2(old.to()));
+            ImGui.textUnformatted(old.edge() + "  " + fmt2(old.from()) + " â?" + fmt2(old.to()));
             if (ImGui.button(tr("road_detach_buildable") + "##road_detach_path")) {
                 detachRoadBridge();
                 return;
             }
-            if (ImGui.isItemHovered()) ImGui.setTooltip(tr("tip_road_detach_buildable"));
+            if (ImGui.isItemHovered()) UIUtils.setTooltip(tr("tip_road_detach_buildable"));
             var status = BridgeRoadImport.syncStatus(old, source);
             if (status == BridgeRoadImport.SyncStatus.UNAVAILABLE) ImGui.textWrapped(tr("road_source"));
             else if (status == BridgeRoadImport.SyncStatus.OUT_OF_RANGE) ImGui.textWrapped(tr("invalid_road_range"));
@@ -775,8 +773,8 @@ public final class BridgePanel {
                 if (status == BridgeRoadImport.SyncStatus.CHANGED)
                     ImGui.textWrapped(tr("road_changed"));
                 if (source != null) {
-                    ImGui.textUnformatted("Y " + old.surfaceAt(old.from()) + " → " + source.surfaceAt(old.from())
-                        + "   " + tr("width") + " " + old.totalWidth() + " → " + source.totalWidth());
+                    ImGui.textUnformatted("Y " + old.surfaceAt(old.from()) + " â?" + source.surfaceAt(old.from())
+                        + "   " + tr("width") + " " + old.totalWidth() + " â?" + source.totalWidth());
                 }
                 if (pendingSync == null) {
                     if (ImGui.button(tr("road_sync"))) pendingSync = source;
@@ -807,7 +805,7 @@ public final class BridgePanel {
             var slice = source.slice(number(roadStart), number(roadEnd));
             if (slice.bands().palette() != null) ImGui.textWrapped(tr("road_palette"));
             var alignment = BridgeRoadImport.path(slice);
-            ImGui.textUnformatted(String.format(Locale.ROOT, "XZ (%.2f, %.2f) → (%.2f, %.2f)   Y %d → %d",
+            ImGui.textUnformatted(String.format(Locale.ROOT, "XZ (%.2f, %.2f) â?(%.2f, %.2f)   Y %d â?%d",
                 alignment.x1(), alignment.z1(), alignment.x2(), alignment.z2(), slice.surfaceAt(slice.from()), slice.surfaceAt(slice.to())));
             if (ImGui.button(tr("road_import"))) {
                 if (source == runtime.selectedRoad())
@@ -914,7 +912,7 @@ public final class BridgePanel {
                         error = "path_required";
                     }
                 }
-                if (ImGui.isItemHovered()) ImGui.setTooltip(tr("tip_auto_fit_elevation"));
+                if (ImGui.isItemHovered()) UIUtils.setTooltip(tr("tip_auto_fit_elevation"));
                 boolean canEditProfile = !structure.straightLevelOnly() || profile != null;
                 nextAction("edit_profile");
                 ImGui.beginDisabled(!canEditProfile);
@@ -923,7 +921,7 @@ public final class BridgePanel {
                 }
                 ImGui.endDisabled();
                 if (!canEditProfile && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
-                    ImGui.setTooltip(tr("tip_profile_flat_only"));
+                    UIUtils.setTooltip(tr("tip_profile_flat_only"));
                 }
                 length();
             });
@@ -984,7 +982,7 @@ public final class BridgePanel {
         dirty |= ImGui.checkbox(tr("enable_piers"), piers);
         if (!piers.get()) return;
         if (spans != null && !spans.marks().isEmpty()) {
-            ImGui.textUnformatted(tr("span_edit") + " · " + (spans.marks().size() - 1));
+            ImGui.textUnformatted(tr("span_edit") + " Â· " + (spans.marks().size() - 1));
         } else {
             dirty |= ImGui.checkbox(tr("auto_spans"), automatic);
             if (automatic.get()) integer("preferred", preferred, 1, 65536);
@@ -1062,9 +1060,9 @@ public final class BridgePanel {
             tr(label), end.targetWalkY(),
             tr("approach_slope"), end.slope(), end.slope() * 100,
             end.steep() ? " (" + tr("approach_steep") + ")" : "",
-            tr("approach_ground"), end.hasGround() ? end.groundMin() + "–" + end.groundMax() : "—"));
+            tr("approach_ground"), end.hasGround() ? end.groundMin() + "â? + end.groundMax() : "â?));
         if (end.structureOccupied() > 0 || end.terrainFillBlocks() != end.netFillBlocks())
-            ImGui.textWrapped(String.format(Locale.ROOT, "  %s %d − %s %d → %s %d",
+            ImGui.textWrapped(String.format(Locale.ROOT, "  %s %d â?%s %d â?%s %d",
                 tr("approach_terrain_fill"), end.terrainFillBlocks(),
                 tr("approach_structure"), end.structureOccupied(),
                 tr("approach_fill"), end.netFillBlocks()));
@@ -1122,7 +1120,7 @@ public final class BridgePanel {
         ImGui.textWrapped(tr("cap_dry"));
     }
 
-    /** Shared worldY→screenY frame for deck, abut, and both approaches. */
+    /** Shared worldYâscreenY frame for deck, abut, and both approaches. */
     record ElevY(int refWalk, float bodyTop, float bodyBot, float yScale) {
         float screen(int worldWalkY) {
             return BridgeApproachAnalysis.screenY(worldWalkY, refWalk, bodyTop, yScale);
@@ -1259,8 +1257,7 @@ public final class BridgePanel {
 
         PluginSectionCard.render("bridge.preset_card", tr("card_preset_structure"), null,
             PluginSectionCard.SectionTone.LEVEL_1, true, () -> {
-                // 实时 3D 轨道体素预览 + 独立预设浏览器入口
-                orbitPreview.render("design_3d_preview", currentSection, ImGui.getContentRegionAvailX(), 156f);
+                // å®æ¶ 3D è½¨éä½ç´ é¢è§ + ç¬ç«é¢è®¾æµè§å¨å¥å?                orbitPreview.render("design_3d_preview", currentSection, ImGui.getContentRegionAvailX(), 156f);
                 String matchedId = BridgePresetBrowserPanel.matchPresetId(currentSection);
                 wrappedStatus(PluginUiColors.HINT_GRAY, tr("current_preset_label") + ": " + tr(matchedId));
                 if (ImGui.button(tr(presetBrowser.isOpen() ? "close_preset_browser" : "open_preset_browser"),
@@ -1310,7 +1307,7 @@ public final class BridgePanel {
                     }
                     ImGui.endCombo();
                 }
-                if (ImGui.isItemHovered()) ImGui.setTooltip(tr("tip_structure"));
+                if (ImGui.isItemHovered()) UIUtils.setTooltip(tr("tip_structure"));
                 Design fitView = draftView();
                 if (BridgePathFit.applicable(fitView) && ImGui.button(tr("fit_path"))) {
                     try {
@@ -1604,11 +1601,11 @@ public final class BridgePanel {
             PluginSectionCard.SectionTone.LEVEL_1,
             decorSmoothGrade.get() || decorPierFooting.get() || decorPortalLights.get(), () -> {
                 dirty |= ImGui.checkbox(tr("decor_smooth_grade"), decorSmoothGrade);
-                if (ImGui.isItemHovered()) ImGui.setTooltip(tr("tip_decor_smooth_grade"));
+                if (ImGui.isItemHovered()) UIUtils.setTooltip(tr("tip_decor_smooth_grade"));
                 dirty |= ImGui.checkbox(tr("decor_pier_footing"), decorPierFooting);
-                if (ImGui.isItemHovered()) ImGui.setTooltip(tr("tip_decor_pier_footing"));
+                if (ImGui.isItemHovered()) UIUtils.setTooltip(tr("tip_decor_pier_footing"));
                 dirty |= ImGui.checkbox(tr("decor_portal_lights"), decorPortalLights);
-                if (ImGui.isItemHovered()) ImGui.setTooltip(tr("tip_decor_portal_lights"));
+                if (ImGui.isItemHovered()) UIUtils.setTooltip(tr("tip_decor_portal_lights"));
                 if (decorPortalLights.get()) {
                     long tokDecor = selectionToken;
                     dirty |= BridgeMaterialRow.render("decor_lamp", tr("lamp_material"), decorLightState,
@@ -1620,7 +1617,7 @@ public final class BridgePanel {
     }
 
     private void materialControls() {
-        // 一键材质主题（只换方块材质，不改桥梁几何）
+        // ä¸é®æè´¨ä¸»é¢ï¼åªæ¢æ¹åæè´¨ï¼ä¸æ¹æ¡¥æ¢å ä½ï¼
         ImGui.setNextItemWidth(Math.max(120f, ImGui.getContentRegionAvailX() * 0.65f));
         if (ImGui.beginCombo(tr("material_theme") + "##mat_theme", tr("material_theme_pick"))) {
             for (var theme : BridgeMaterialThemes.ALL) {
@@ -1639,7 +1636,7 @@ public final class BridgePanel {
             }
             ImGui.endCombo();
         }
-        if (ImGui.isItemHovered()) ImGui.setTooltip(tr("tip_material_theme"));
+        if (ImGui.isItemHovered()) UIUtils.setTooltip(tr("tip_material_theme"));
         ImGui.separator();
         var roles = new java.util.ArrayList<>(structure.roles());
         if (usesPiers()) {
@@ -1694,9 +1691,9 @@ public final class BridgePanel {
             }
             return;
         }
-        ImGui.textWrapped(String.format(Locale.ROOT, "%s %.2f   %.2f°", tr("length"), a.length(),
+        ImGui.textWrapped(String.format(Locale.ROOT, "%s %.2f   %.2fÂ°", tr("length"), a.length(),
             Math.toDegrees(Math.atan2(a.z2() - a.z1(), a.x2() - a.x1()))));
-        ImGui.textWrapped(String.format(Locale.ROOT, "(%.2f, %.2f) → (%.2f, %.2f)", a.x1(), a.z1(), a.x2(), a.z2()));
+        ImGui.textWrapped(String.format(Locale.ROOT, "(%.2f, %.2f) â?(%.2f, %.2f)", a.x1(), a.z1(), a.x2(), a.z2()));
     }
 
     private void generate() {
@@ -1789,7 +1786,7 @@ public final class BridgePanel {
                         tr("approach_cut_cols"), analysis.cutColumns(),
                         tr("approach_conflict"), analysis.abutConflict()));
                     if (analysis.structureOccupied() > 0)
-                        ImGui.textWrapped(String.format(Locale.ROOT, "%s %d → %s %d",
+                        ImGui.textWrapped(String.format(Locale.ROOT, "%s %d â?%s %d",
                             tr("approach_terrain_fill"), analysis.terrainFillBlocks(),
                             tr("approach_structure"), analysis.structureOccupied()));
                     ImGui.textWrapped(tr("approach_estimate_hint"));
@@ -1822,9 +1819,9 @@ public final class BridgePanel {
         if (ImGui.checkbox(tr("free_build_mode") + "##free_build_mode", freeBuildFlag)) {
             runtime.setFreeBuild(freeBuildFlag.get());
         }
-        if (ImGui.isItemHovered()) ImGui.setTooltip(tr("tip_free_build_mode"));
+        if (ImGui.isItemHovered()) UIUtils.setTooltip(tr("tip_free_build_mode"));
         if (primaryButton(tr("preview"), ImGui.getContentRegionAvailX())) runtime.refresh(selected);
-        if (ImGui.isItemHovered()) ImGui.setTooltip(tr("tip_preview"));
+        if (ImGui.isItemHovered()) UIUtils.setTooltip(tr("tip_preview"));
         if (runtime.count() > 0) {
             if (ImGui.button(tr("clear"), ImGui.getContentRegionAvailX(), 0f)) {
                 runtime.invalidate();
@@ -1863,7 +1860,7 @@ public final class BridgePanel {
         if (selected.source() == null) {
             if (!runtime.confirming()) {
                 if (primaryButton(tr("prepare"), ImGui.getContentRegionAvailX())) runtime.confirm(true);
-                if (ImGui.isItemHovered()) ImGui.setTooltip(tr("tip_prepare"));
+                if (ImGui.isItemHovered()) UIUtils.setTooltip(tr("tip_prepare"));
             } else {
                 wrappedStatus(PluginUiColors.WARNING,
                     String.format(Locale.ROOT, tr("build_confirm_summary"), runtime.count()));
@@ -1910,7 +1907,7 @@ public final class BridgePanel {
                             min = Math.min(min, h);
                             max = Math.max(max, h);
                         }
-                        ImGui.textWrapped(String.format(Locale.ROOT, "P%d  %s %d–%d",
+                        ImGui.textWrapped(String.format(Locale.ROOT, "P%d  %s %dâ?d",
                             i + 1, tr("pier_height"), min, max));
                     }
                 } else {
@@ -1920,10 +1917,10 @@ public final class BridgePanel {
                     ImGui.textWrapped(tr("ABUTMENT_BODY") + " " + abut.blocks()
                         + "   " + tr("abutment_columns") + " " + abut.ground().size());
                     if (!abut.startCells().isEmpty())
-                        ImGui.textWrapped(String.format(Locale.ROOT, "%s  %s %d–%d",
+                        ImGui.textWrapped(String.format(Locale.ROOT, "%s  %s %dâ?d",
                             tr("START"), tr("abutment_height"), abut.startMin(), abut.startMax()));
                     if (!abut.endCells().isEmpty())
-                        ImGui.textWrapped(String.format(Locale.ROOT, "%s  %s %d–%d",
+                        ImGui.textWrapped(String.format(Locale.ROOT, "%s  %s %dâ?d",
                             tr("END"), tr("abutment_height"), abut.endMin(), abut.endMax()));
                 }
                 if (ap != null && !ap.isEmpty()) {
@@ -1951,7 +1948,7 @@ public final class BridgePanel {
                 detachRoadBridge();
                 return;
             }
-            if (ImGui.isItemHovered()) ImGui.setTooltip(tr("tip_road_detach_buildable"));
+            if (ImGui.isItemHovered()) UIUtils.setTooltip(tr("tip_road_detach_buildable"));
             if (lastComparison != null) {
                 if (!runtime.current(lastComparison)) {
                     clearComparison();

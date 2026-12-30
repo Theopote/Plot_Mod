@@ -1,5 +1,6 @@
 package com.plot.plugin.bridge;
 
+import com.plot.ui.component.UIUtils;
 import imgui.ImGui;
 import java.io.IOException;
 import java.util.*;
@@ -54,7 +55,7 @@ final class BridgePresetViews {
         }
         clicked |= ImGui.button(title + "##style_" + id, width, 0);
         ImGui.endGroup();
-        if (ImGui.isItemHovered()) ImGui.setTooltip(title);
+        if (ImGui.isItemHovered()) UIUtils.setTooltip(title);
         return clicked;
     }
 }
