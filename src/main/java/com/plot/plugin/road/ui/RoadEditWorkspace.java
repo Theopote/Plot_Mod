@@ -4,6 +4,7 @@ import com.plot.plugin.road.model.Road;
 import com.plot.plugin.road.model.RoadNetwork;
 import com.plot.plugin.road.ui.editor.RoadFloatingEditorHost;
 import com.plot.plugin.road.ui.editor.RoadFloatingEditorKind;
+import com.plot.plugin.ui.PluginSectionCard;
 import com.plot.plugin.ui.PluginUiColors;
 import com.plot.utils.PlotI18n;
 import imgui.ImGui;
@@ -76,18 +77,27 @@ final class RoadEditWorkspace {
             RoadEditOverviewStrip.renderRoadSelectorCombo(ctx, network, null);
             ImGui.spacing();
         }
-        int defaultsFlags = emptyNetwork ? imgui.flag.ImGuiTreeNodeFlags.DefaultOpen : 0;
-        if (ImGui.collapsingHeader(PlotI18n.tr("plugin.road.route.new_road_defaults"), defaultsFlags)) {
-            RoadCrossSectionPreviewSection.render(ctx);
-            ImGui.spacing();
-            RoadPresetCards.renderConfigCompact(ctx);
-            defaultParamsPanel.renderQuickTuneCard(
-                () -> RoadRouteQuickTune.renderConfigDefaults(ctx));
-            ImGui.spacing();
-            if (ImGui.collapsingHeader(PlotI18n.tr("plugin.road.route.advanced_defaults"))) {
-                defaultParamsPanel.renderAdvancedDefaultsCollapsible();
-            }
-            // 桥梁结构 / 隧道默认已在「默认参数」内渲染，避免重复。
-        }
+        PluginSectionCard.render(
+            "##road_edit_new_defaults",
+            PlotI18n.tr("plugin.road.route.new_road_defaults"),
+            null,
+            PluginSectionCard.SectionTone.NEUTRAL,
+            emptyNetwork,
+            () -> {
+                RoadCrossSectionPreviewSection.render(ctx);
+                ImGui.spacing();
+                RoadPresetCards.renderConfigCompact(ctx);
+                defaultParamsPanel.renderQuickTuneCard(
+                    () -> RoadRouteQuickTune.renderConfigDefaults(ctx));
+                ImGui.spacing();
+                PluginSectionCard.render(
+                    "##road_edit_advanced_defaults",
+                    PlotI18n.tr("plugin.road.route.advanced_defaults"),
+                    null,
+                    PluginSectionCard.SectionTone.NEUTRAL,
+                    false,
+                    defaultParamsPanel::renderAdvancedDefaultsCollapsible);
+                // 桥梁结构 / 隧道默认已在「默认参数」内渲染，避免重复。
+            });
     }
 }

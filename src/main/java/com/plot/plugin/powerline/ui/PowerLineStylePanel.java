@@ -7,6 +7,7 @@ import com.plot.plugin.powerline.style.PowerLineStylePreset;
 import com.plot.plugin.powerline.style.PowerLineStylePresetCatalog;
 import com.plot.plugin.powerline.style.StyleCategory;
 import com.plot.plugin.powerline.style.UserPoleDesignTemplateCatalog;
+import com.plot.plugin.ui.PluginSectionCard;
 import com.plot.plugin.ui.PluginUiColors;
 import com.plot.utils.PlotI18n;
 import imgui.ImGui;
@@ -133,16 +134,20 @@ public final class PowerLineStylePanel {
         StyleCategory activeCategory = base != null ? base.getCategory() : null;
         StyleCategory forceOpen = ctx.state().getStyleGalleryOpenCategory();
         for (StyleCategory category : PowerLineStylePresetCatalog.galleryCategories()) {
+            String cardId = "##pl_style_cat_" + category.name();
             if (category == forceOpen) {
-                ImGui.setNextItemOpen(true, ImGuiCond.Always);
-            } else ImGui.setNextItemOpen(forceOpen == null && category == activeCategory, ImGuiCond.FirstUseEver);
-            if (ImGui.collapsingHeader(
-                    PlotI18n.tr(category.sectionKey()),
-                    ImGuiTreeNodeFlags.None)) {
-                renderStylePresetGrid(
-                    line,
-                    PowerLineStylePresetCatalog.presetsByCategory(category));
+                PluginSectionCard.setOpen(cardId, true);
             }
+            boolean defaultOpen = forceOpen == null && category == activeCategory;
+            PluginSectionCard.render(
+                cardId,
+                PlotI18n.tr(category.sectionKey()),
+                null,
+                PluginSectionCard.SectionTone.NEUTRAL,
+                defaultOpen,
+                () -> renderStylePresetGrid(
+                    line,
+                    PowerLineStylePresetCatalog.presetsByCategory(category)));
         }
         if (forceOpen != null) {
             ctx.state().clearStyleGalleryOpenCategory();
@@ -160,25 +165,20 @@ public final class PowerLineStylePanel {
         if (templates.isEmpty()) {
             return;
         }
+        String cardId = "##pl_style_user_templates";
+        boolean hasSelectedTemplate = templates.stream()
+            .anyMatch(design -> UserPoleDesignTemplateCatalog.isTemplateSelected(line, design));
         if (ctx.state().isStyleGalleryOpenCustomTemplates()) {
-            ImGui.setNextItemOpen(true, ImGuiCond.Always);
-        } else {
-            boolean hasSelectedTemplate = templates.stream()
-                .anyMatch(design -> UserPoleDesignTemplateCatalog.isTemplateSelected(line, design));
-            ImGui.setNextItemOpen(hasSelectedTemplate, ImGuiCond.FirstUseEver);
-        }
-        if (!ImGui.collapsingHeader(
-                PlotI18n.tr("plugin.powerline.style.section.user_templates"),
-                ImGuiTreeNodeFlags.None)) {
-            if (ctx.state().isStyleGalleryOpenCustomTemplates()) {
-                ctx.state().clearStyleGalleryOpenCustomTemplates();
-            }
-            return;
-        }
-        if (ctx.state().isStyleGalleryOpenCustomTemplates()) {
+            PluginSectionCard.setOpen(cardId, true);
             ctx.state().clearStyleGalleryOpenCustomTemplates();
         }
-        renderUserTemplateGrid(line, templates);
+        PluginSectionCard.render(
+            cardId,
+            PlotI18n.tr("plugin.powerline.style.section.user_templates"),
+            null,
+            PluginSectionCard.SectionTone.NEUTRAL,
+            hasSelectedTemplate,
+            () -> renderUserTemplateGrid(line, templates));
     }
 
     private void renderUserTemplateGrid(PowerLineFootprint line, java.util.List<PoleDesign> templates) {
@@ -266,16 +266,17 @@ public final class PowerLineStylePanel {
     }
 
     private void renderAdvancedStyle(PowerLineFootprint line) {
-        ImGui.separator();
-        ImGui.setNextItemOpen(false, ImGuiCond.FirstUseEver);
-        if (!ImGui.collapsingHeader(
-                PlotI18n.tr("plugin.powerline.style.edit_design"),
-                ImGuiTreeNodeFlags.None)) {
-            return;
-        }
-        PowerLineUiWidgets.textColored(
-            PluginUiColors.HINT_GRAY,
-            PlotI18n.tr("plugin.powerline.style.advanced_hint"));
-        styleControls.renderAdvancedStyleControls(line, poleDesignerPanel);
+        PluginSectionCard.render(
+            "##pl_style_advanced",
+            PlotI18n.tr("plugin.powerline.style.edit_design"),
+            null,
+            PluginSectionCard.SectionTone.NEUTRAL,
+            false,
+            () -> {
+                PowerLineUiWidgets.textColored(
+                    PluginUiColors.HINT_GRAY,
+                    PlotI18n.tr("plugin.powerline.style.advanced_hint"));
+                styleControls.renderAdvancedStyleControls(line, poleDesignerPanel);
+            });
     }
 }

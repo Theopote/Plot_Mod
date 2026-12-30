@@ -2,6 +2,7 @@ package com.plot.plugin.pattern.ui;
 
 import com.plot.plugin.pattern.model.PatternBorderConfig;
 import com.plot.plugin.pattern.model.PatternFootprint;
+import com.plot.plugin.ui.PluginSectionCard;
 import com.plot.plugin.ui.PluginUiColors;
 import com.plot.ui.component.UIUtils;
 import com.plot.utils.PlotI18n;
@@ -21,10 +22,16 @@ public final class PatternBorderPanel {
         if (footprint == null) {
             return;
         }
-        if (!ImGui.collapsingHeader(PlotI18n.tr("plugin.pattern.border_section"))) {
-            return;
-        }
+        PluginSectionCard.render(
+            "##pattern_border_sec",
+            PlotI18n.tr("plugin.pattern.border_section"),
+            null,
+            PluginSectionCard.SectionTone.NEUTRAL,
+            false,
+            () -> renderBorderBody(footprint));
+    }
 
+    private void renderBorderBody(PatternFootprint footprint) {
         PatternBorderConfig borderConfig = footprint.getBorderConfig();
         Runnable beforeEdit = ctx::pushProjectHistory;
         Runnable commit = () -> {

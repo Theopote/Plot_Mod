@@ -9,6 +9,7 @@ import com.plot.plugin.bridge.BridgePanel;
 import com.plot.plugin.bridge.BridgeProjectEvents;
 import com.plot.plugin.bridge.BridgeSession;
 import com.plot.plugin.bridge.BridgeSession.Identity;
+import com.plot.plugin.ui.PluginSectionCard;
 import com.plot.ui.component.ExtensionPanelIcons;
 import com.plot.utils.PlotI18n;
 import imgui.ImGui;
@@ -174,8 +175,9 @@ public final class BridgeDesignerPlugin extends Plugin {
             displayed = coordinator.active();
             panel = new BridgePanel(displayed, ctx());
         }
-        if (coordinator.canImport() && !panel.hasPendingEdits() && ImGui.collapsingHeader(tr("recover"))) {
-            importDesign();
+        if (coordinator.canImport() && !panel.hasPendingEdits()) {
+            PluginSectionCard.render("##br_recover", tr("recover"), null,
+                PluginSectionCard.SectionTone.NEUTRAL, false, this::importDesign);
         }
         if (panel != null) panel.render();
     }

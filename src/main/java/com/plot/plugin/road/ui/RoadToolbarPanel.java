@@ -29,8 +29,7 @@ public final class RoadToolbarPanel {
 
         if (canUndoWorldPlacement()) {
             RoadUiWidgets.textWrappedColored(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.road.undo_world_section"));
-            float worldUndoWidth = Math.clamp(ImGui.getContentRegionAvailX() * 0.45f, 96f, 168f);
-            if (ImGui.button(PlotI18n.tr("plugin.road.undo_world"), worldUndoWidth, 0)) {
+            if (ImGui.button(PlotI18n.tr("plugin.road.undo_world"), ImGui.getContentRegionAvailX(), 0)) {
                 ctx.host().commands().undo();
             }
             if (ImGui.isItemHovered()) {
@@ -51,7 +50,7 @@ public final class RoadToolbarPanel {
     private void renderNetworkUndoRedo() {
         float avail = ImGui.getContentRegionAvailX();
         float spacing = ImGui.getStyle().getItemSpacingX();
-        float buttonWidth = Math.clamp((avail - spacing) / 2.0f, 96f, 168f);
+        float buttonWidth = Math.max(1f, (avail - spacing) / 2.0f);
 
         boolean undoDisabled = !ctx.networkManager().canUndo();
         if (undoDisabled) {

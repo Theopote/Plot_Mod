@@ -1,6 +1,7 @@
 package com.plot.plugin.road.ui;
 
 import com.plot.ui.component.UIUtils;
+import com.plot.plugin.ui.PluginSectionCard;
 import com.plot.plugin.ui.PluginUiColors;
 
 import com.plot.api.geometry.Vec2d;
@@ -162,30 +163,36 @@ public final class RoadJunctionPanel {
             RoadUiWidgets.textWrappedColored(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.road.junction_markings_auto_detail"));
         }
 
-        if (ImGui.collapsingHeader(PlotI18n.tr("plugin.road.junction_markings_advanced"))) {
-            RoadUiWidgets.textWrappedColored(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.road.junction_markings_hint"));
-            renderMarkingSetting("stop_lines", PlotI18n.tr("plugin.road.junction_stop_lines"), node.getStopLines(),
-                node::setStopLines);
-            renderMarkingSetting("continued_markings", PlotI18n.tr("plugin.road.junction_continued_markings"),
-                node.getContinuedMarkings(), node::setContinuedMarkings);
-            renderMarkingSetting("crosswalks", PlotI18n.tr("plugin.road.junction_crosswalks"), node.getCrosswalks(),
-                node::setCrosswalks);
-            renderMarkingSetting("turn_arrows", PlotI18n.tr("plugin.road.junction_turn_arrows"), node.getTurnArrows(),
-                node::setTurnArrows);
+        PluginSectionCard.render(
+            "##road_junc_markings_adv",
+            PlotI18n.tr("plugin.road.junction_markings_advanced"),
+            null,
+            PluginSectionCard.SectionTone.NEUTRAL,
+            false,
+            () -> {
+                RoadUiWidgets.textWrappedColored(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.road.junction_markings_hint"));
+                renderMarkingSetting("stop_lines", PlotI18n.tr("plugin.road.junction_stop_lines"), node.getStopLines(),
+                    node::setStopLines);
+                renderMarkingSetting("continued_markings", PlotI18n.tr("plugin.road.junction_continued_markings"),
+                    node.getContinuedMarkings(), node::setContinuedMarkings);
+                renderMarkingSetting("crosswalks", PlotI18n.tr("plugin.road.junction_crosswalks"), node.getCrosswalks(),
+                    node::setCrosswalks);
+                renderMarkingSetting("turn_arrows", PlotI18n.tr("plugin.road.junction_turn_arrows"), node.getTurnArrows(),
+                    node::setTurnArrows);
 
-            if (hasRailwayApproach(network, node, config)) {
-                renderRailwayJunctionMode(node);
-            }
+                if (hasRailwayApproach(network, node, config)) {
+                    renderRailwayJunctionMode(node);
+                }
 
-            if (ImGui.button(PlotI18n.tr("plugin.road.junction_reset_markings"))) {
-                ctx.networkManager().pushHistory();
-                node.setStopLines(JunctionMarkingSetting.AUTO);
-                node.setContinuedMarkings(JunctionMarkingSetting.AUTO);
-                node.setCrosswalks(JunctionMarkingSetting.AUTO);
-                node.setTurnArrows(JunctionMarkingSetting.AUTO);
-                node.setRailwayJunctionMode(RailwayJunctionMode.DECORATIVE);
-            }
-        }
+                if (ImGui.button(PlotI18n.tr("plugin.road.junction_reset_markings"))) {
+                    ctx.networkManager().pushHistory();
+                    node.setStopLines(JunctionMarkingSetting.AUTO);
+                    node.setContinuedMarkings(JunctionMarkingSetting.AUTO);
+                    node.setCrosswalks(JunctionMarkingSetting.AUTO);
+                    node.setTurnArrows(JunctionMarkingSetting.AUTO);
+                    node.setRailwayJunctionMode(RailwayJunctionMode.DECORATIVE);
+                }
+            });
     }
 
     /** 仅平交显示；立交路口不渲染任何圆角相关控件。 */

@@ -46,9 +46,13 @@ public final class RoadDefaultParamsPanel {
         ImGui.spacing();
         renderQuickTuneCard(() -> RoadRouteQuickTune.renderConfigDefaults(ctx));
 
-        if (ImGui.collapsingHeader(PlotI18n.tr("plugin.road.route.advanced_defaults"))) {
-            renderAdvancedDefaultsCollapsible();
-        }
+        PluginSectionCard.render(
+            "##road_route_advanced_defaults",
+            PlotI18n.tr("plugin.road.route.advanced_defaults"),
+            null,
+            PluginSectionCard.SectionTone.NEUTRAL,
+            false,
+            this::renderAdvancedDefaultsCollapsible);
     }
 
     /** 「默认参数」折叠区：主题、横断面默认、隧道默认等。 */
@@ -80,9 +84,13 @@ public final class RoadDefaultParamsPanel {
         RoadPresetCards.renderConfig(ctx);
         ImGui.spacing();
 
-        if (ImGui.collapsingHeader(PlotI18n.tr("plugin.road.adopt_advanced"))) {
-            renderAdvancedCrossSectionFields(config);
-        }
+        PluginSectionCard.render(
+            "##road_adopt_advanced",
+            PlotI18n.tr("plugin.road.adopt_advanced"),
+            null,
+            PluginSectionCard.SectionTone.NEUTRAL,
+            false,
+            () -> renderAdvancedCrossSectionFields(config));
     }
 
     private void renderAdvancedCrossSectionFields(RoadSystemConfig config) {
@@ -162,11 +170,13 @@ public final class RoadDefaultParamsPanel {
             header += " — " + PlotI18n.tr("plugin.road.preset_custom");
         }
 
-        if (!ImGui.collapsingHeader(header + "##road_preset_section", ImGuiTreeNodeFlags.DefaultOpen)) {
-            return;
-        }
-
-        RoadPresetCards.renderConfig(ctx);
+        PluginSectionCard.render(
+            "##road_preset_section",
+            header,
+            null,
+            PluginSectionCard.SectionTone.NEUTRAL,
+            true,
+            () -> RoadPresetCards.renderConfig(ctx));
     }
 
     private void renderDefaultJunctionSettings() {

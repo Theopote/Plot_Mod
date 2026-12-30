@@ -5,6 +5,7 @@ import com.plot.plugin.earthwork.model.GradingRegion;
 import com.plot.plugin.earthwork.model.GradingZone;
 import com.plot.plugin.earthwork.model.ZoneEdgeSettings;
 import com.plot.plugin.earthwork.pipeline.EarthworkGenerationResult;
+import com.plot.plugin.ui.PluginSectionCard;
 import com.plot.plugin.ui.PluginUiColors;
 import com.plot.utils.PlotI18n;
 import imgui.ImGui;
@@ -40,10 +41,16 @@ public final class EarthworkQuickPanel {
         }
 
         EarthworkUiWidgets.renderRegionSelector(ctx);
-        if (ctx.pickSession().isActive()
-            || ImGui.collapsingHeader(PlotI18n.tr("plugin.earthwork.quick.add_region"))) {
-            regionPanel.renderAdoptSection();
+        if (ctx.pickSession().isActive()) {
+            PluginSectionCard.setOpen("##ew_quick_add_region", true);
         }
+        PluginSectionCard.render(
+            "##ew_quick_add_region",
+            PlotI18n.tr("plugin.earthwork.quick.add_region"),
+            null,
+            PluginSectionCard.SectionTone.NEUTRAL,
+            false,
+            regionPanel::renderAdoptSection);
 
         GradingRegion region = ctx.project().getRegion(ctx.selectedRegionId());
         if (region == null) {
@@ -73,16 +80,22 @@ public final class EarthworkQuickPanel {
             preview.resolvedElevationMin,
             preview.resolvedElevationMax);
         generatePanel.renderPreviewBuildButtons(preview);
-        if (ImGui.collapsingHeader(PlotI18n.tr("plugin.earthwork.ui.volume_details"))) {
-            EarthworkUiWidgets.renderPlayerCutFill(
-                preview.volumeReport,
-                preview.resolvedElevation,
-                preview.slopedSurface,
-                preview.resolvedElevationMin,
-                preview.resolvedElevationMax,
-                true, false);
-            EarthworkInsightCharts.render(ctx, region, preview);
-        }
+        PluginSectionCard.render(
+            "##ew_quick_volume_details",
+            PlotI18n.tr("plugin.earthwork.ui.volume_details"),
+            null,
+            PluginSectionCard.SectionTone.NEUTRAL,
+            false,
+            () -> {
+                EarthworkUiWidgets.renderPlayerCutFill(
+                    preview.volumeReport,
+                    preview.resolvedElevation,
+                    preview.slopedSurface,
+                    preview.resolvedElevationMin,
+                    preview.resolvedElevationMax,
+                    true, false);
+                EarthworkInsightCharts.render(ctx, region, preview);
+            });
     }
 
     private void renderTarget(GradingRegion region) {

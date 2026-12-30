@@ -8,6 +8,7 @@ import com.plot.plugin.powerline.model.PoleOverride;
 import com.plot.plugin.powerline.model.PowerLineFootprint;
 import com.plot.plugin.powerline.model.PowerPoleSite;
 import com.plot.plugin.powerline.model.TowerRole;
+import com.plot.plugin.ui.PluginSectionCard;
 import com.plot.plugin.ui.PluginUiColors;
 import com.plot.utils.PlotI18n;
 import imgui.ImGui;
@@ -114,13 +115,16 @@ public final class PowerLineStyleControls {
         String header = overrideCount > 0
             ? PlotI18n.tr("plugin.powerline.style.advanced.role_overrides.header", overrideCount)
             : PlotI18n.tr("plugin.powerline.style.advanced.role_overrides.section");
-        ImGui.setNextItemOpen(expanded, ImGuiCond.Always);
-        if (ImGui.collapsingHeader(header, ImGuiTreeNodeFlags.None)) {
-            ctx.state().setPoleRoleInspectorOpen(line.getId(), true);
-            renderPoleRoleInspectorDetails(line);
-        } else {
-            ctx.state().setPoleRoleInspectorOpen(line.getId(), false);
-        }
+        String cardId = "##pl_role_overrides_" + line.getId();
+        PluginSectionCard.setOpen(cardId, expanded);
+        boolean open = PluginSectionCard.render(
+            cardId,
+            header,
+            null,
+            PluginSectionCard.SectionTone.NEUTRAL,
+            expanded,
+            () -> renderPoleRoleInspectorDetails(line));
+        ctx.state().setPoleRoleInspectorOpen(line.getId(), open);
     }
 
     private void renderPoleRoleInspectorDetails(PowerLineFootprint line) {

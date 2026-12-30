@@ -2,6 +2,7 @@ package com.plot.plugin.road.ui;
 
 import com.plot.plugin.road.crossing.RoadIntersectionInventory;
 import com.plot.plugin.ui.PluginJobProgressUi;
+import com.plot.plugin.ui.PluginSectionCard;
 import com.plot.plugin.ui.PluginUiColors;
 import com.plot.plugin.road.RoadEdgeListHelper;
 import com.plot.plugin.road.RoadNetworkGenerator;
@@ -280,18 +281,23 @@ public final class RoadGeneratePanel {
     }
 
     private void renderPreviewDetailsCollapsible(RoadGenerationResult lastGenerationResult) {
-        if (!ImGui.collapsingHeader(PlotI18n.tr("plugin.road.build.preview_details"))) {
-            return;
-        }
-        // MC i18n 对 %.Xf 不可靠，长度先格式化为最多两位小数再以 %s 传入。
-        ImGui.text(PlotI18n.tr(
-            "plugin.road.construction_length_result",
-            RoadUiFormat.format(lastGenerationResult.normalRoadLength),
-            RoadUiFormat.format(lastGenerationResult.bridgeLength),
-            RoadUiFormat.format(lastGenerationResult.tunnelLength)));
+        PluginSectionCard.render(
+            "##road_build_preview_details",
+            PlotI18n.tr("plugin.road.build.preview_details"),
+            null,
+            PluginSectionCard.SectionTone.NEUTRAL,
+            false,
+            () -> {
+                // MC i18n 对 %.Xf 不可靠，长度先格式化为最多两位小数再以 %s 传入。
+                ImGui.text(PlotI18n.tr(
+                    "plugin.road.construction_length_result",
+                    RoadUiFormat.format(lastGenerationResult.normalRoadLength),
+                    RoadUiFormat.format(lastGenerationResult.bridgeLength),
+                    RoadUiFormat.format(lastGenerationResult.tunnelLength)));
 
-        RoadNetworkValidationReport validationReport = validationReport();
-        RoadNetworkValidationPanel.render(validationReport, ctx);
+                RoadNetworkValidationReport validationReport = validationReport();
+                RoadNetworkValidationPanel.render(validationReport, ctx);
+            });
     }
 
     private RoadNetworkValidationReport preflightReport(RoadNetwork network) {

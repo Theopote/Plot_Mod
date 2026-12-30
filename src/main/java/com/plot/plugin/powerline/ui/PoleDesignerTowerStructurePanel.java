@@ -11,6 +11,7 @@ import com.plot.plugin.powerline.design.structure.TowerDecorationKind;
 import com.plot.plugin.powerline.design.structure.TowerStation;
 import com.plot.plugin.powerline.design.structure.TowerStructureDesign;
 import com.plot.plugin.powerline.design.structure.TowerStructurePresets;
+import com.plot.plugin.ui.PluginSectionCard;
 import com.plot.ui.dialog.DialogLayoutHelper;
 import com.plot.utils.PlotI18n;
 import imgui.ImGui;
@@ -90,11 +91,16 @@ final class PoleDesignerTowerStructurePanel {
                 i + 1,
                 (int) Math.round(arm.getBaseHeight()),
                 boundCount);
-            ImGui.setNextItemOpen(i == 0, imgui.flag.ImGuiCond.FirstUseEver);
-            if (ImGui.collapsingHeader(armHeader + "###arm_header", ImGuiTreeNodeFlags.None)) {
-                renderArmControls(draft, structure, arm, pushDraftSnapshot);
-                renderArmDeckActions(draft, arm, pushDraftSnapshot);
-            }
+            PluginSectionCard.render(
+                "##pl_arm_" + arm.getId(),
+                armHeader,
+                null,
+                PluginSectionCard.SectionTone.NEUTRAL,
+                i == 0,
+                () -> {
+                    renderArmControls(draft, structure, arm, pushDraftSnapshot);
+                    renderArmDeckActions(draft, arm, pushDraftSnapshot);
+                });
             ImGui.popID();
         }
         if (ImGui.button(PlotI18n.tr("plugin.powerline.design.structure_add_arm"), 0, 0)) {

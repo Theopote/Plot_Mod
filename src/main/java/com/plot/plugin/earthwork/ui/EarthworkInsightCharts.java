@@ -12,6 +12,7 @@ import com.plot.plugin.earthwork.pipeline.EarthworkGenerationResult;
 import com.plot.plugin.earthwork.solver.EarthworkElevationVolumeCurve;
 import com.plot.plugin.earthwork.solver.EarthworkSectionProfile;
 import com.plot.plugin.earthwork.volume.EarthworkVolumeReport;
+import com.plot.plugin.ui.PluginSectionCard;
 import com.plot.plugin.ui.PluginUiColors;
 import com.plot.utils.PlotI18n;
 import imgui.ImColor;
@@ -97,15 +98,21 @@ public final class EarthworkInsightCharts {
             }
         }
 
-        if (ImGui.collapsingHeader(PlotI18n.tr("plugin.earthwork.ui.analysis_advanced"))) {
-            if (curve != null && !curve.isEmpty()) {
-                renderBeforeAfter(curve);
-                if (mode.showsAnalysisVisuals() && !preview.elevationVolumeCurveRequiresSlopeCoupledSolver) {
-                    renderCurve(curve, preview.resolvedElevation);
+        PluginSectionCard.render(
+            "##ew_analysis_advanced",
+            PlotI18n.tr("plugin.earthwork.ui.analysis_advanced"),
+            null,
+            PluginSectionCard.SectionTone.NEUTRAL,
+            false,
+            () -> {
+                if (curve != null && !curve.isEmpty()) {
+                    renderBeforeAfter(curve);
+                    if (mode.showsAnalysisVisuals() && !preview.elevationVolumeCurveRequiresSlopeCoupledSolver) {
+                        renderCurve(curve, preview.resolvedElevation);
+                    }
                 }
-            }
-            renderDiagnostics(preview);
-        }
+                renderDiagnostics(preview);
+            });
     }
 
     /** Quick：默认收起；展开后才显示热力图、曲线、剖面。 */
@@ -115,23 +122,34 @@ public final class EarthworkInsightCharts {
             EarthworkGenerationResult preview,
             EarthworkElevationVolumeCurve curve,
             boolean validPreview) {
-        if (!ImGui.collapsingHeader(PlotI18n.tr("plugin.earthwork.quick.view_analysis"))) {
-            return;
-        }
-        renderChangeOverview(preview.volumeReport != null ? preview.volumeReport : EarthworkVolumeReport.empty());
-        renderHeatmap(ctx, preview, preview.designTerrainGrid);
-        renderAllZoneProfiles(ctx);
-        if (curve != null && !curve.isEmpty()) {
-            renderRecommendations(ctx, region, preview, curve, validPreview);
-        } else if (preview.elevationVolumeCurveRequiresSlopeCoupledSolver) {
-            renderSlopeCoupledCurveHint(preview);
-        }
-        if (ImGui.collapsingHeader(PlotI18n.tr("plugin.earthwork.ui.analysis_advanced"))) {
-            if (curve != null && !curve.isEmpty()) {
-                renderCurve(curve, preview.resolvedElevation);
-            }
-            renderDiagnostics(preview);
-        }
+        PluginSectionCard.render(
+            "##ew_quick_view_analysis",
+            PlotI18n.tr("plugin.earthwork.quick.view_analysis"),
+            null,
+            PluginSectionCard.SectionTone.NEUTRAL,
+            false,
+            () -> {
+                renderChangeOverview(preview.volumeReport != null ? preview.volumeReport : EarthworkVolumeReport.empty());
+                renderHeatmap(ctx, preview, preview.designTerrainGrid);
+                renderAllZoneProfiles(ctx);
+                if (curve != null && !curve.isEmpty()) {
+                    renderRecommendations(ctx, region, preview, curve, validPreview);
+                } else if (preview.elevationVolumeCurveRequiresSlopeCoupledSolver) {
+                    renderSlopeCoupledCurveHint(preview);
+                }
+                PluginSectionCard.render(
+                    "##ew_quick_analysis_advanced",
+                    PlotI18n.tr("plugin.earthwork.ui.analysis_advanced"),
+                    null,
+                    PluginSectionCard.SectionTone.NEUTRAL,
+                    false,
+                    () -> {
+                        if (curve != null && !curve.isEmpty()) {
+                            renderCurve(curve, preview.resolvedElevation);
+                        }
+                        renderDiagnostics(preview);
+                    });
+            });
     }
 
     static void renderChangeOverview(EarthworkVolumeReport volumes) {
@@ -354,9 +372,13 @@ public final class EarthworkInsightCharts {
                     zoneName,
                     elevRange[0],
                     elevRange[1]);
-                if (ImGui.collapsingHeader(collapsed + "##earthwork_profile_" + zoneId)) {
-                    renderProfile(ctx, profile, zoneId, zoneName, false, false);
-                }
+                PluginSectionCard.render(
+                    "##earthwork_profile_" + zoneId,
+                    collapsed,
+                    null,
+                    PluginSectionCard.SectionTone.NEUTRAL,
+                    false,
+                    () -> renderProfile(ctx, profile, zoneId, zoneName, false, false));
             }
             ImGui.spacing();
         }

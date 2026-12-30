@@ -1,6 +1,7 @@
 package com.plot.plugin.building.ui;
 
 import com.plot.plugin.building.model.BuildingFootprint;
+import com.plot.plugin.ui.PluginSectionCard;
 import com.plot.plugin.ui.PluginUiColors;
 import com.plot.utils.PlotI18n;
 import com.plot.ui.component.UIUtils;
@@ -50,13 +51,18 @@ public final class BuildingBuildAction {
     }
 
     private static void renderAdvancedOptions(BuildingUiContext ctx) {
-        if (!ImGui.collapsingHeader(PlotI18n.tr("plugin.building.generate.advanced"))) {
-            return;
-        }
-        ImBoolean frameOnly = new ImBoolean(ctx.frameOnlyGenerate());
-        if (ImGui.checkbox(PlotI18n.tr("plugin.building.generate.frame_only"), frameOnly)) {
-            ctx.setFrameOnlyGenerate(frameOnly.get());
-        }
-        UIUtils.renderEngineeringTooltip("hint.plot.building.generate.frame_only");
+        PluginSectionCard.render(
+            "##bldg_generate_advanced",
+            PlotI18n.tr("plugin.building.generate.advanced"),
+            null,
+            PluginSectionCard.SectionTone.NEUTRAL,
+            false,
+            () -> {
+                ImBoolean frameOnly = new ImBoolean(ctx.frameOnlyGenerate());
+                if (ImGui.checkbox(PlotI18n.tr("plugin.building.generate.frame_only"), frameOnly)) {
+                    ctx.setFrameOnlyGenerate(frameOnly.get());
+                }
+                UIUtils.renderEngineeringTooltip("hint.plot.building.generate.frame_only");
+            });
     }
 }

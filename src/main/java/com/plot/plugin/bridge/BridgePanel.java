@@ -1932,7 +1932,8 @@ public final class BridgePanel {
                     runtime.confirm(false);
             }
         }
-        if (ImGui.collapsingHeader(tr("build_stats_details"))) {
+        PluginSectionCard.render("##br_build_stats_details", tr("build_stats_details"), null,
+                PluginSectionCard.SectionTone.NEUTRAL, false, () -> {
             int rails = runtime.roleCount(Role.RAILING);
             if (rails > 0) ImGui.textWrapped(tr("RAILING") + " " + rails);
             int lights = runtime.roleCount(Role.LIGHT);
@@ -2001,8 +2002,9 @@ public final class BridgePanel {
             }
             ImGui.textWrapped(tr("deck_group") + " " + (upper - runtime.girderCount())
                 + "   " + tr("MAIN_GIRDER") + " " + runtime.girderCount());
-        }
-        if (ImGui.collapsingHeader(tr("plan_inspector"))) inspector.render(runtime.currentPlan());
+        });
+        PluginSectionCard.render("##br_plan_inspector", tr("plan_inspector"), null,
+                PluginSectionCard.SectionTone.NEUTRAL, false, () -> inspector.render(runtime.currentPlan()));
         if (selected.source() != null) {
             ImGui.textWrapped(tr("road_only"));
             if (ImGui.button(tr("road_detach_buildable") + "##road_detach_gen")) {
@@ -2057,7 +2059,8 @@ public final class BridgePanel {
                             : tr("road_audit") + " " + roadAudit.roadWrites() + " / " + roadAudit.bridgeWrites()
                                 + " / " + roadAudit.sharedSurfaces());
                 }
-                if (ImGui.collapsingHeader(tr("road_diagnostics_details"))) {
+                PluginSectionCard.render("##br_road_diag_details", tr("road_diagnostics_details"), null,
+                        PluginSectionCard.SectionTone.NEUTRAL, false, () -> {
                 if (omittedClears >= 0) ImGui.textWrapped(tr("road_recheck_result") + " " + omittedClears);
                 var c = lastComparison.comparison();
                 var report = lastComparison.seams();
@@ -2130,7 +2133,7 @@ public final class BridgePanel {
                         .collect(java.util.stream.Collectors.joining(" / "));
                     ImGui.textWrapped(pos.x() + ", " + pos.y() + ", " + pos.z() + "  " + rolesLabel);
                 }
-                }
+                });
             }
         }
     }

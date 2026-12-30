@@ -9,6 +9,9 @@ import imgui.ImColor;
  */
 public final class PluginSectionColors {
     public final int surface;
+    public final int headerBg;
+    public final int headerBgHover;
+    public final int headerSeparator;
     public final int border;
     public final int accentNeutral;
     public final int accentLevel0;
@@ -17,12 +20,18 @@ public final class PluginSectionColors {
 
     private PluginSectionColors(
             int surface,
+            int headerBg,
+            int headerBgHover,
+            int headerSeparator,
             int border,
             int accentNeutral,
             int accentLevel0,
             int accentLevel1,
             int accentLevel2) {
         this.surface = surface;
+        this.headerBg = headerBg;
+        this.headerBgHover = headerBgHover;
+        this.headerSeparator = headerSeparator;
         this.border = border;
         this.accentNeutral = accentNeutral;
         this.accentLevel0 = accentLevel0;
@@ -45,6 +54,15 @@ public final class PluginSectionColors {
         int surface = dark
             ? ImColor.rgba(0.20f, 0.20f, 0.22f, 1.0f)
             : ImColor.rgba(0.88f, 0.88f, 0.90f, 1.0f);
+        int headerBg = dark
+            ? ImColor.rgba(0.26f, 0.27f, 0.31f, 1.0f)
+            : ImColor.rgba(0.80f, 0.82f, 0.86f, 1.0f);
+        int headerBgHover = dark
+            ? ImColor.rgba(0.31f, 0.33f, 0.38f, 1.0f)
+            : ImColor.rgba(0.75f, 0.78f, 0.83f, 1.0f);
+        int headerSeparator = dark
+            ? ImColor.rgba(0.36f, 0.37f, 0.42f, 0.90f)
+            : ImColor.rgba(0.66f, 0.68f, 0.73f, 0.90f);
         int border = theme != null ? theme.border : (dark
             ? ImColor.rgba(0.40f, 0.40f, 0.42f, 1.0f)
             : ImColor.rgba(0.68f, 0.68f, 0.70f, 1.0f));
@@ -59,7 +77,8 @@ public final class PluginSectionColors {
         int level2 = dark
             ? ImColor.rgba(0.72f, 0.58f, 0.32f, 1.0f)
             : ImColor.rgba(0.70f, 0.52f, 0.22f, 1.0f);
-        return new PluginSectionColors(surface, border, accentNeutral, level0, level1, level2);
+        return new PluginSectionColors(
+            surface, headerBg, headerBgHover, headerSeparator, border, accentNeutral, level0, level1, level2);
     }
 
     public int accentFor(PluginSectionCard.SectionTone tone) {

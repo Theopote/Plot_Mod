@@ -9,6 +9,7 @@ import com.plot.plugin.powerline.style.PowerLineStyleEditor;
 import com.plot.plugin.powerline.style.PowerLineStylePreset;
 import com.plot.plugin.powerline.style.PowerLineStylePresetCatalog;
 import com.plot.plugin.powerline.style.PoleSpacingProfile;
+import com.plot.plugin.ui.PluginSectionCard;
 import com.plot.plugin.ui.PluginUiColors;
 import com.plot.utils.PlotI18n;
 import imgui.ImGui;
@@ -236,21 +237,22 @@ public final class PowerLineRoutePanel {
             return;
         }
 
-        ImGui.setNextItemOpen(false, ImGuiCond.FirstUseEver);
-        if (!ImGui.collapsingHeader(
-                PlotI18n.tr("plugin.powerline.route.advanced"),
-                ImGuiTreeNodeFlags.None)) {
-            return;
-        }
+        PluginSectionCard.render(
+            "##pl_route_advanced",
+            PlotI18n.tr("plugin.powerline.route.advanced"),
+            null,
+            PluginSectionCard.SectionTone.NEUTRAL,
+            false,
+            () -> {
+                if (mode == PoleSpacingMode.AUTO_SPACING) {
+                    renderCornerAngleThreshold(line);
+                    renderSpacingRecommendation(line);
+                } else if (mode == PoleSpacingMode.ENDPOINTS_WITH_CORNERS) {
+                    renderCornerAngleThreshold(line);
+                }
 
-        if (mode == PoleSpacingMode.AUTO_SPACING) {
-            renderCornerAngleThreshold(line);
-            renderSpacingRecommendation(line);
-        } else if (mode == PoleSpacingMode.ENDPOINTS_WITH_CORNERS) {
-            renderCornerAngleThreshold(line);
-        }
-
-        renderAutoCorrectionPoles(line);
+                renderAutoCorrectionPoles(line);
+            });
     }
 
     private static boolean shouldShowAdvancedSection(PowerLineFootprint line) {

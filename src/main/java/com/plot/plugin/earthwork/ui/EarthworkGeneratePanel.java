@@ -3,6 +3,7 @@ package com.plot.plugin.earthwork.ui;
 import com.plot.plugin.earthwork.terrain.TerrainSnapshot;
 import com.plot.plugin.earthwork.model.*;
 import com.plot.plugin.earthwork.pipeline.EarthworkGenerationResult;
+import com.plot.plugin.ui.PluginSectionCard;
 import com.plot.plugin.ui.PluginUiColors;
 import com.plot.ui.component.UIUtils;
 import com.plot.utils.PlotI18n;
@@ -45,9 +46,13 @@ public final class EarthworkGeneratePanel {
             preview.resolvedElevationMin, preview.resolvedElevationMax, false, false);
         renderPreviewBuildButtons(preview);
 
-        if (ImGui.collapsingHeader(PlotI18n.tr("plugin.earthwork.ui.analysis"))) {
-            EarthworkInsightCharts.render(ctx, region, preview);
-        }
+        PluginSectionCard.render(
+            "##ew_gen_analysis",
+            PlotI18n.tr("plugin.earthwork.ui.analysis"),
+            null,
+            PluginSectionCard.SectionTone.NEUTRAL,
+            false,
+            () -> EarthworkInsightCharts.render(ctx, region, preview));
     }
 
     public void renderResultElevation(GradingRegion region, EarthworkGenerationResult preview) {

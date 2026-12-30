@@ -10,6 +10,7 @@ import com.plot.plugin.powerline.design.parametric.TowerParameterProfiles;
 import com.plot.plugin.powerline.design.parametric.TowerParameterSet;
 import com.plot.plugin.powerline.ui.PowerLineUiFormat;
 import com.plot.plugin.powerline.ui.PowerLineUiWidgets;
+import com.plot.plugin.ui.PluginSectionCard;
 import com.plot.plugin.ui.PluginUiColors;
 import com.plot.ui.dialog.DialogLayoutHelper;
 import com.plot.utils.PlotI18n;
@@ -58,12 +59,20 @@ public final class TowerAdvancedParametersPanel {
             .orElse(TowerParameterProfiles.classicDoubleArm());
         TowerParameterSet parameters = draft.getGeneratorConfig().parameters();
 
-        ImGui.setNextItemOpen(false, imgui.flag.ImGuiCond.FirstUseEver);
-        if (!ImGui.collapsingHeader(
-                PlotI18n.tr("plugin.powerline.design.parametric_advanced_parameters"),
-                imgui.flag.ImGuiTreeNodeFlags.None)) {
-            return;
-        }
+        PluginSectionCard.render(
+            "##pl_tower_adv_params",
+            PlotI18n.tr("plugin.powerline.design.parametric_advanced_parameters"),
+            null,
+            PluginSectionCard.SectionTone.NEUTRAL,
+            false,
+            () -> renderAdvancedParametricForm(context, draft, profile, parameters));
+    }
+
+    private void renderAdvancedParametricForm(
+            TowerDesignerContext context,
+            PoleDesign draft,
+            TowerParameterProfile profile,
+            TowerParameterSet parameters) {
 
         if (!DialogLayoutHelper.beginForm("##tower_advanced_form")) {
             return;

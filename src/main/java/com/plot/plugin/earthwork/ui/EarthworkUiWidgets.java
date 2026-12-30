@@ -5,6 +5,7 @@ import com.plot.plugin.earthwork.*;
 import com.plot.plugin.earthwork.volume.EarthworkVolumeReport;
 import com.plot.plugin.earthwork.geometry.EarthworkGeometryUtils;
 import com.plot.plugin.earthwork.model.*;
+import com.plot.plugin.ui.PluginSectionCard;
 import com.plot.plugin.ui.PluginUiColors;
 import com.plot.ui.canvas.Canvas;
 import com.plot.ui.component.UIUtils;
@@ -118,26 +119,31 @@ public final class EarthworkUiWidgets {
             if (region == null) {
                 return;
             }
-            if (!ImGui.collapsingHeader(PlotI18n.tr("plugin.earthwork.ui.preview_settings"))) {
-                return;
-            }
-            ImGui.text(PlotI18n.tr("plugin.earthwork.grid_settings"));
-            ctx.showGridRef().set(ctx.config().isShowGrid());
-            if (ImGui.checkbox(PlotI18n.tr("plugin.earthwork.show_grid"), ctx.showGridRef())) {
-                ctx.config().setShowGrid(ctx.showGridRef().get());
-                ctx.config().save();
-            }
-            int[] previewGridSize = {region.getPreviewGridSize()};
-            boolean previewGridChanged = ImGui.sliderInt("##preview_grid_size", previewGridSize, 1, 20,
-                PlotI18n.tr("plugin.earthwork.preview_grid_size", previewGridSize[0]));
-            if (ImGui.isItemActivated()) {
-                ctx.projectHistory().push(ctx.project());
-            }
-            if (previewGridChanged) {
-                region.setPreviewGridSize(previewGridSize[0]);
-                ctx.invalidatePreview();
-            }
-            UIUtils.renderEngineeringTooltip("hint.plot.earthwork.preview_grid_size");
+            PluginSectionCard.render(
+                "##ew_preview_settings",
+                PlotI18n.tr("plugin.earthwork.ui.preview_settings"),
+                null,
+                PluginSectionCard.SectionTone.NEUTRAL,
+                false,
+                () -> {
+                    ImGui.text(PlotI18n.tr("plugin.earthwork.grid_settings"));
+                    ctx.showGridRef().set(ctx.config().isShowGrid());
+                    if (ImGui.checkbox(PlotI18n.tr("plugin.earthwork.show_grid"), ctx.showGridRef())) {
+                        ctx.config().setShowGrid(ctx.showGridRef().get());
+                        ctx.config().save();
+                    }
+                    int[] previewGridSize = {region.getPreviewGridSize()};
+                    boolean previewGridChanged = ImGui.sliderInt("##preview_grid_size", previewGridSize, 1, 20,
+                        PlotI18n.tr("plugin.earthwork.preview_grid_size", previewGridSize[0]));
+                    if (ImGui.isItemActivated()) {
+                        ctx.projectHistory().push(ctx.project());
+                    }
+                    if (previewGridChanged) {
+                        region.setPreviewGridSize(previewGridSize[0]);
+                        ctx.invalidatePreview();
+                    }
+                    UIUtils.renderEngineeringTooltip("hint.plot.earthwork.preview_grid_size");
+                });
         }
 
         private static final String DEFAULT_CUT_SURFACE_REPLACE_BLOCK = "minecraft:stone";

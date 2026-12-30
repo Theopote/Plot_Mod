@@ -48,9 +48,11 @@ public final class PatternToolbarPanel {
         }
 
         if (!ctx.projectStatus().isEmpty()) {
+            ImGui.pushTextWrapPos(0f);
             ImGui.textColored(
                 ctx.isPreviewBusy() ? PluginUiColors.STATUS_INFO : PluginUiColors.STATUS_OK,
                 ctx.projectStatus());
+            ImGui.popTextWrapPos();
         }
 
         renderPreviewJobControls();

@@ -18,6 +18,7 @@ import com.plot.plugin.powerline.style.TowerMaterialApplyMode;
 import com.plot.plugin.powerline.style.TowerMaterialOverrideSupport;
 import com.plot.plugin.powerline.style.UserPoleDesignTemplateCatalog;
 import com.plot.plugin.powerline.design.structure.TowerStructureDesign;
+import com.plot.plugin.ui.PluginSectionCard;
 import com.plot.plugin.ui.PluginUiColors;
 import com.plot.ui.component.UIUtils;
 import com.plot.ui.theme.ThemeManager;
@@ -329,15 +330,18 @@ public final class PowerLineStyleQuickTunePanel {
         }
         renderInlineSagSegments(line, labels, selected);
         ImGui.spacing();
-        ImGui.setNextItemOpen(false, ImGuiCond.FirstUseEver);
-        if (ImGui.collapsingHeader(
-                PlotI18n.tr("plugin.powerline.style.sag.precise_section"),
-                ImGuiTreeNodeFlags.None)) {
-            renderSagLivePreview(line);
-            ImGui.spacing();
-            renderSagRatioSlider(line);
-            renderMaxSagDepthControls(line);
-        }
+        PluginSectionCard.render(
+            "##pl_sag_precise",
+            PlotI18n.tr("plugin.powerline.style.sag.precise_section"),
+            null,
+            PluginSectionCard.SectionTone.NEUTRAL,
+            false,
+            () -> {
+                renderSagLivePreview(line);
+                ImGui.spacing();
+                renderSagRatioSlider(line);
+                renderMaxSagDepthControls(line);
+            });
     }
 
     private void renderSagLivePreview(PowerLineFootprint line) {

@@ -5,10 +5,10 @@ import com.plot.plugin.pattern.model.PatternCapabilities;
 import com.plot.plugin.pattern.model.PatternFootprint;
 import com.plot.plugin.pattern.model.PatternSource;
 import com.plot.plugin.pattern.model.ProceduralPatternConfig;
+import com.plot.plugin.ui.PluginSectionCard;
 import com.plot.plugin.ui.PluginUiColors;
 import com.plot.utils.PlotI18n;
 import imgui.ImGui;
-import imgui.flag.ImGuiTreeNodeFlags;
 import imgui.type.ImFloat;
 import imgui.type.ImInt;
 
@@ -41,29 +41,35 @@ public final class PatternDesignPanel {
         }
 
         renderRegionSection(footprint);
-        ImGui.separator();
+        ImGui.spacing();
         renderLiveDesignPreview(footprint);
-        ImGui.separator();
         renderSourceSection(footprint);
         ImGui.separator();
 
         // 预设快捷栏（程序化与图片模式均可用）
         renderPresetLauncherBar();
-        ImGui.separator();
+        ImGui.spacing();
         Runnable beforeEdit = ctx::pushProjectHistory;
         Runnable invalidate = () -> ctx.actions().invalidatePreview();
 
         if (footprint.getSource() == PatternSource.IMAGE) {
-            if (ImGui.collapsingHeader(PlotI18n.tr("plugin.pattern.image_params_section"), ImGuiTreeNodeFlags.DefaultOpen)) {
-                renderImageEditor(footprint, beforeEdit, invalidate);
-            }
+            PluginSectionCard.render(
+                "##pattern_image_params",
+                PlotI18n.tr("plugin.pattern.image_params_section"),
+                null,
+                PluginSectionCard.SectionTone.LEVEL_0,
+                true,
+                () -> renderImageEditor(footprint, beforeEdit, invalidate));
         } else {
-            if (ImGui.collapsingHeader(PlotI18n.tr("plugin.pattern.procedural_params_section"), ImGuiTreeNodeFlags.DefaultOpen)) {
-                renderProceduralEditor(footprint, beforeEdit, invalidate);
-            }
+            PluginSectionCard.render(
+                "##pattern_procedural_params",
+                PlotI18n.tr("plugin.pattern.procedural_params_section"),
+                null,
+                PluginSectionCard.SectionTone.LEVEL_0,
+                true,
+                () -> renderProceduralEditor(footprint, beforeEdit, invalidate));
         }
 
-        ImGui.separator();
         borderPanel.renderSection(footprint);
     }
 
@@ -107,11 +113,16 @@ public final class PatternDesignPanel {
     }
 
     private void renderLiveDesignPreview(PatternFootprint footprint) {
-        if (!ImGui.collapsingHeader(
-                PlotI18n.tr("plugin.pattern.live_preview_section") + "##pattern_live_preview_hdr",
-                ImGuiTreeNodeFlags.DefaultOpen)) {
-            return;
-        }
+        PluginSectionCard.render(
+            "##pattern_live_preview",
+            PlotI18n.tr("plugin.pattern.live_preview_section"),
+            null,
+            PluginSectionCard.SectionTone.NEUTRAL,
+            true,
+            () -> renderLiveDesignPreviewBody(footprint));
+    }
+
+    private void renderLiveDesignPreviewBody(PatternFootprint footprint) {
         int hash = com.plot.plugin.pattern.PatternPreviewFingerprint.footprintHash(footprint);
         if (hash != livePreviewHash || livePreviewBuckets == null) {
             Path dataDir = ctx.actions().getPresetLibrary() != null

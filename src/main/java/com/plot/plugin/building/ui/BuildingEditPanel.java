@@ -7,6 +7,7 @@ import com.plot.plugin.building.model.BuildingFootprint.RoofType;
 import com.plot.plugin.building.preset.BuildingPreset;
 import com.plot.plugin.building.preset.BuildingPresetCatalog;
 import com.plot.plugin.building.site.BuildingSiteElevationResolver;
+import com.plot.plugin.ui.PluginSectionCard;
 import com.plot.plugin.ui.PluginUiColors;
 import com.plot.ui.component.UIUtils;
 import com.plot.utils.PlotI18n;
@@ -103,26 +104,48 @@ public final class BuildingEditPanel {
         }
         ImGui.separator();
 
-        if (ImGui.collapsingHeader(
-                PlotI18n.tr("plugin.building.section.massing"),
-                ImGuiTreeNodeFlags.DefaultOpen)) {
-            renderMassingSection(building);
-        }
-        if (ImGui.collapsingHeader(PlotI18n.tr("plugin.building.section.roof"))) {
-            renderRoofSection(building);
-        }
-        if (ImGui.collapsingHeader(PlotI18n.tr("plugin.building.section.materials"))) {
-            renderMaterialsSection(building);
-        }
-        if (ImGui.collapsingHeader(PlotI18n.tr("plugin.building.section.floor_plate"))) {
-            renderFloorPlateSettings(building);
-        }
-        if (ImGui.collapsingHeader(PlotI18n.tr("plugin.building.section.openings"))) {
-            renderOpeningsSection(building);
-        }
-        if (ImGui.collapsingHeader(PlotI18n.tr("plugin.building.section.site"))) {
-            renderSiteSection(building);
-        }
+        PluginSectionCard.render(
+            "##bldg_sec_massing",
+            PlotI18n.tr("plugin.building.section.massing"),
+            null,
+            PluginSectionCard.SectionTone.LEVEL_0,
+            true,
+            () -> renderMassingSection(building));
+        PluginSectionCard.render(
+            "##bldg_sec_roof",
+            PlotI18n.tr("plugin.building.section.roof"),
+            null,
+            PluginSectionCard.SectionTone.NEUTRAL,
+            false,
+            () -> renderRoofSection(building));
+        PluginSectionCard.render(
+            "##bldg_sec_materials",
+            PlotI18n.tr("plugin.building.section.materials"),
+            null,
+            PluginSectionCard.SectionTone.NEUTRAL,
+            false,
+            () -> renderMaterialsSection(building));
+        PluginSectionCard.render(
+            "##bldg_sec_floor_plate",
+            PlotI18n.tr("plugin.building.section.floor_plate"),
+            null,
+            PluginSectionCard.SectionTone.NEUTRAL,
+            false,
+            () -> renderFloorPlateSettings(building));
+        PluginSectionCard.render(
+            "##bldg_sec_openings",
+            PlotI18n.tr("plugin.building.section.openings"),
+            null,
+            PluginSectionCard.SectionTone.NEUTRAL,
+            false,
+            () -> renderOpeningsSection(building));
+        PluginSectionCard.render(
+            "##bldg_sec_site",
+            PlotI18n.tr("plugin.building.section.site"),
+            null,
+            PluginSectionCard.SectionTone.NEUTRAL,
+            false,
+            () -> renderSiteSection(building));
     }
 
     private void renderMassingSection(BuildingFootprint building) {

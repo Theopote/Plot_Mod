@@ -12,6 +12,7 @@ import com.plot.plugin.road.model.RoadModelUtils;
 import com.plot.plugin.road.model.RoadNetwork;
 import com.plot.plugin.road.model.RoadNode;
 import com.plot.plugin.road.overlay.IntersectionOverlaySource;
+import com.plot.plugin.ui.PluginSectionCard;
 import com.plot.plugin.ui.PluginUiColors;
 import com.plot.utils.PlotI18n;
 import imgui.ImGui;
@@ -46,9 +47,13 @@ public final class ComplexJunctionGuidePanel {
         if (ImGui.button(PlotI18n.tr("plugin.road.complex_junction_node_settings") + "##complex_node")) {
             focusNode(network, node);
         }
-        if (ImGui.collapsingHeader(PlotI18n.tr("plugin.road.complex_junction_advanced"))) {
-            renderDesignerBody(network, node);
-        }
+        PluginSectionCard.render(
+            "##road_complex_junc_adv",
+            PlotI18n.tr("plugin.road.complex_junction_advanced"),
+            null,
+            PluginSectionCard.SectionTone.NEUTRAL,
+            false,
+            () -> renderDesignerBody(network, node));
     }
 
     /** 浮动设计器与「高级处理」折叠共用。 */

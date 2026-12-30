@@ -2,6 +2,7 @@ package com.plot.plugin.road.ui;
 
 
 import com.plot.ui.component.UIUtils;
+import com.plot.plugin.ui.PluginSectionCard;
 import com.plot.plugin.ui.PluginUiColors;
 
 import com.plot.core.material.MaterialMix;
@@ -453,25 +454,39 @@ public final class RoadCrossSectionEditor {
         }
         ImGui.spacing();
 
-        if (ImGui.collapsingHeader(
+        PluginSectionCard.render(
+            "##road_cs_edit_cross_section",
             PlotI18n.tr("plugin.road.edit_cross_section"),
-            ImGuiTreeNodeFlags.DefaultOpen)) {
-            RoadThemeSelector.renderForRoad(road, config, onHistory);
-            ImGui.spacing();
-            renderPreview(road, config);
-            renderPresetButtons(ctx, road, null);
-            CrossSectionDraftEditor.renderCrossSection(ctx, mutator, options);
-        }
-        if (ImGui.collapsingHeader(
+            null,
+            PluginSectionCard.SectionTone.LEVEL_0,
+            true,
+            () -> {
+                RoadThemeSelector.renderForRoad(road, config, onHistory);
+                ImGui.spacing();
+                renderPreview(road, config);
+                renderPresetButtons(ctx, road, null);
+                CrossSectionDraftEditor.renderCrossSection(ctx, mutator, options);
+            });
+        PluginSectionCard.render(
+            "##road_cs_edit_materials",
             PlotI18n.tr("plugin.road.edit_materials"),
-            ImGuiTreeNodeFlags.DefaultOpen)) {
-            CrossSectionDraftEditor.renderMaterials(ctx, mutator, options);
-        }
-        if (ImGui.collapsingHeader(PlotI18n.tr("plugin.road.edit_furniture"))) {
-            CrossSectionDraftEditor.renderFurniture(ctx, mutator, options);
-        }
-        if (ImGui.collapsingHeader(PlotI18n.tr("plugin.road.edit_bridge_structure"))) {
-            BridgeStructureControls.renderRoadOverride(ctx, road, onHistory);
-        }
+            null,
+            PluginSectionCard.SectionTone.NEUTRAL,
+            true,
+            () -> CrossSectionDraftEditor.renderMaterials(ctx, mutator, options));
+        PluginSectionCard.render(
+            "##road_cs_edit_furniture",
+            PlotI18n.tr("plugin.road.edit_furniture"),
+            null,
+            PluginSectionCard.SectionTone.NEUTRAL,
+            false,
+            () -> CrossSectionDraftEditor.renderFurniture(ctx, mutator, options));
+        PluginSectionCard.render(
+            "##road_cs_edit_bridge_structure",
+            PlotI18n.tr("plugin.road.edit_bridge_structure"),
+            null,
+            PluginSectionCard.SectionTone.NEUTRAL,
+            false,
+            () -> BridgeStructureControls.renderRoadOverride(ctx, road, onHistory));
     }
 }
