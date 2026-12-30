@@ -652,7 +652,8 @@ final class BridgeSupports {
             if (!clearance(site, c, y)) return false;
             Ground g = ground.get(c);
             if (y < layout.bottom(c)) {
-                if (g == null || !groundMatches(site, c)) return false;
+                if (g == null) return stationForCap(c) != null && structureIntact(site, world);
+                if (!groundMatches(site, c)) return false;
                 return pierContinuous(world, c, g.y + 1, y);
             }
             for (var station : layout.stations) if (station.cap.contains(c)) {
@@ -799,6 +800,66 @@ final class BridgeSupports {
 
     static Snapshot append(Layout layout, Land site, Map<Role,String> palette, List<Write> writes) {
         return append(layout, site, palette, writes, false);
+    }
+
+    /** Adds symmetrical flared Y-pier arms beneath pier caps when {@link Pier#Y} is selected. */
+    static void appendYBranches(Design design, Snapshot snapshot, Land site, Map<Role, String> palette,
+                                List<Write> writes, Map<Write, Role> roles, ProbeBudget budget) {
+        var spec = design.section().support();
+        if (spec == null || spec.type() != Pier.Y || snapshot == null || snapshot.layout().stations().isEmpty()) return;
+        String pierMat = palette.get(Role.PIER);
+        if (pierMat == null || pierMat.isBlank()) return;
+        var occupied = new HashSet<String>(writes.size() * 2);
+        for (Write w : writes) occupied.add(w.x() + "," + w.y() + "," + w.z());
+
+        for (Station station : snapshot.layout().stations()) {
+            if (station.feet().isEmpty() || station.cap().size() <= station.feet().size()) continue;
+            int minHeight = Integer.MAX_VALUE;
+            double cx = 0, cz = 0;
+            for (Cell f : station.feet()) {
+                cx += f.x();
+                cz += f.z();
+                Ground g = snapshot.ground().get(f);
+                if (g == null) { minHeight = 0; break; }
+                minHeight = Math.min(minHeight, snapshot.layout().bottom(f) - g.y() - 1);
+            }
+            if (minHeight < 3) continue;
+            cx /= station.feet().size();
+            cz /= station.feet().size();
+            int branchH = Math.min(4, Math.min(minHeight - 1, Math.max(2, (spec.capWidth() - spec.width() + 1) / 2)));
+            double maxDist = 0.0;
+            for (Cell c : station.cap()) {
+                if (station.feet().contains(c)) continue;
+                maxDist = Math.max(maxDist, Math.hypot(c.x() - cx, c.z() - cz));
+            }
+            if (maxDist < 0.5) continue;
+            for (Cell c : station.cap()) {
+                if (station.feet().contains(c)) continue;
+                double d = Math.hypot(c.x() - cx, c.z() - cz);
+                double frac = 1.0 - Math.clamp(d / maxDist, 0.0, 1.0);
+                int drop = Math.max(1, (int) Math.round(1 + frac * (branchH - 1)));
+                int capBottom = snapshot.layout().bottom(c);
+                for (int k = 1; k <= drop; k++) {
+                    int y = capBottom - k;
+                    String key = c.x() + "," + y + "," + c.z();
+                    if (occupied.contains(key)) continue;
+                    if (writes.size() >= MAX_WRITES) return;
+                    budget.read(c);
+                    Sample s = site.probe(c, y);
+                    if (s.kind() != Kind.AIR) break;
+                    try {
+                        site.checkReachable(c.x(), c.z(), y);
+                        site.checkColumn(c.x(), c.z(), y, y + 1);
+                    } catch (RuntimeException blocked) {
+                        break;
+                    }
+                    Write w = new Write(c.x(), y, c.z(), pierMat);
+                    writes.add(w);
+                    roles.put(w, Role.PIER);
+                    occupied.add(key);
+                }
+            }
+        }
     }
 
     /**

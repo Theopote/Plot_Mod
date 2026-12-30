@@ -167,7 +167,7 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
         return state.substring(0, start + 1) + String.join(",", properties) + "]";
     }
 
-    public enum Pier { SINGLE, DOUBLE, WALL }
+    public enum Pier { SINGLE, DOUBLE, WALL, Y }
     public enum LayoutMode { AUTO, MANUAL }
 
     /** Absent on legacy sections. Manual count lives solely in Section.spanCount. */

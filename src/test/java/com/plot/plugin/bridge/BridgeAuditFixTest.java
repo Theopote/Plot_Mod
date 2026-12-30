@@ -460,4 +460,69 @@ final class BridgeAuditFixTest {
             .filter(e -> e.getValue() == Role.ROOF).mapToInt(e -> e.getKey().y()).max().orElse(0);
         assertTrue(maxRoofY - minRoofY >= 4, "covered bridge roof should follow arched deck elevation");
     }
+
+    @Test void materialThemesSwapMaterialsWithoutChangingGeometry() {
+        var base = PRESETS.get("bridge.stay.fan");
+        assertEquals(7, BridgeMaterialThemes.ALL.size());
+        for (var theme : BridgeMaterialThemes.ALL) {
+            var themed = BridgeMaterialThemes.apply(base, theme);
+            assertEquals(base.structure(), themed.structure());
+            assertEquals(base.spanCount(), themed.spanCount());
+            assertEquals(base.width(), themed.width());
+            assertEquals(base.thickness(), themed.thickness());
+            assertEquals(base.stay(), themed.stay());
+            assertEquals(theme.tower(), themed.materials().get(Role.TOWER));
+            var p = plan(design(themed, -36, 0, 36, 0));
+            assertTrue(p.count(Role.TOWER) > 0 && p.count(Role.STAY) > 0);
+        }
+    }
+
+    @Test void diamondAndInvertedYPylonsPlanSymmetrically() {
+        var base = PRESETS.get("bridge.stay.fan");
+        for (var tower : List.of(BridgeStay.Tower.DIAMOND, BridgeStay.Tower.INVERTED_Y)) {
+            var s = new Section(base.structure(), base.spanCount(), base.width(), base.thickness(),
+                base.materials(), base.box(), base.twin(), base.support(), base.abutment(), base.approach(),
+                base.crossSection(), base.arch(), base.frame(), base.truss(),
+                new BridgeStay(tower, BridgeStay.Pattern.FAN, 18, 3), base.trestle(), base.cover(), base.decor());
+            var d = design(s, -36, 0, 36, 0);
+            var p = plan(d);
+            assertTrue(p.count(Role.TOWER) > 0 && p.count(Role.STAY) > 0);
+            assertEquals(p.writes(), plan(d.edit("rev", d.alignment().reversed(), 64, s)).writes(),
+                tower + " must be reversal-symmetric");
+            if (tower == BridgeStay.Tower.INVERTED_Y) {
+                // Top shaft should merge to centerline z == 0
+                assertTrue(p.roles().entrySet().stream()
+                    .anyMatch(e -> e.getValue() == Role.TOWER && e.getKey().z() == 0 && e.getKey().y() >= 78),
+                    "inverted-Y tower should merge into central upper shaft");
+            }
+        }
+    }
+
+    @Test void yPierAddsSymmetricalFlaredBranchesUnderCap() {
+        var slab = PRESETS.get(SLAB);
+        var singleSupport = new SupportSpec(LayoutMode.MANUAL, 0, Pier.SINGLE, 2, 2, 0, 7, 2, 1,
+            "minecraft:smooth_stone", "minecraft:stone_bricks", true);
+        var ySupport = new SupportSpec(LayoutMode.MANUAL, 0, Pier.Y, 2, 2, 0, 7, 2, 1,
+            "minecraft:smooth_stone", "minecraft:stone_bricks", true);
+        var sSingle = new Section(slab.structure(), 2, 7, 2, slab.materials(), null, null, singleSupport);
+        var sY = new Section(slab.structure(), 2, 7, 2, slab.materials(), null, null, ySupport);
+        var dSingle = design(sSingle, -18, 0, 18, 0);
+        var dY = design(sY, -18, 0, 18, 0);
+        var pSingle = plan(dSingle);
+        var pY = plan(dY);
+        assertTrue(pY.count(Role.PIER) > pSingle.count(Role.PIER), "Y-pier should emit flared upper branches");
+        assertEquals(pY.writes(), plan(dY.edit("rev", dY.alignment().reversed(), 64, sY)).writes());
+        BridgeSupports.assertWaveCover(pY.writes().size(), BridgeSupports.waves(pY));
+    }
+
+    @Test void autoFitIfNeededAdaptsShortBridgeToStayPreset() {
+        var sea = PRESETS.get("bridge.stay.sea"); // 2-span, count=4 -> needs reach >= 12 -> len >= 30
+        var shortDesign = design(sea, 0, 0, 22, 0); // reach = 11 - 3 = 8 < 12 -> raw preset fails
+        assertThrows(IllegalArgumentException.class, () -> BridgePlanner.prepare(shortDesign));
+        var fitted = BridgePathFit.autoFitIfNeeded(shortDesign);
+        assertNotEquals(sea, fitted);
+        assertTrue(fitted.stay().count() < sea.stay().count());
+        var p = plan(shortDesign.edit(shortDesign.name(), shortDesign.alignment(), shortDesign.elevation(), fitted));
+        assertTrue(p.count(Role.STAY) > 0);
+    }
 }

@@ -281,8 +281,22 @@ public final class BridgePanel {
 
     void choose(Section preset, boolean reset) {
         if (!reset && structure == preset.structure()) return;
+        Section effective = preset;
+        if (reset && selected != null) {
+            try {
+                Alignment a = draftAlignment();
+                if (a != null) {
+                    double elev = selected.elevation();
+                    try { elev = number(dimensions[0]); } catch (NumberFormatException ignored) {}
+                    Design probe = selected.edit(selected.name(), a, elev, preset, null, null);
+                    effective = BridgePathFit.autoFitIfNeeded(probe);
+                }
+            } catch (RuntimeException ignored) {
+                effective = preset;
+            }
+        }
         selectionToken++;
-        loadSection(preset, reset);
+        loadSection(effective, reset);
         dirty = true;
         error = null;
     }
@@ -861,7 +875,7 @@ public final class BridgePanel {
             for (Pier type : Pier.values()) if (ImGui.selectable(tr(type.name()), type == pierType)) {
                 if (pierType != type) {
                     pierType = type;
-                    pierWidth.set(switch (type) { case SINGLE -> 3; case DOUBLE -> 1; case WALL -> 5; });
+                    pierWidth.set(switch (type) { case SINGLE -> 3; case DOUBLE -> 1; case WALL -> 5; case Y -> 2; });
                     pierDepth.set(2);
                     pierGap.set(4);
                     dirty = true;
@@ -1487,6 +1501,27 @@ public final class BridgePanel {
     }
 
     private void materialControls() {
+        // 一键材质主题（只换方块材质，不改桥梁几何）
+        ImGui.setNextItemWidth(Math.max(120f, ImGui.getContentRegionAvailX() * 0.65f));
+        if (ImGui.beginCombo(tr("material_theme") + "##mat_theme", tr("material_theme_pick"))) {
+            for (var theme : BridgeMaterialThemes.ALL) {
+                if (ImGui.selectable(tr("theme_" + theme.id()) + "##" + theme.id(), false)) {
+                    Design view = draftView();
+                    Section base = view != null ? view.section() : (selected != null ? selected.section() : null);
+                    if (base != null) {
+                        Section themed = BridgeMaterialThemes.apply(base, theme);
+                        selectionToken++;
+                        loadSection(themed, true);
+                        dirty = true;
+                        runtime.invalidate();
+                        invalidateDraftCache();
+                    }
+                }
+            }
+            ImGui.endCombo();
+        }
+        if (ImGui.isItemHovered()) ImGui.setTooltip(tr("tip_material_theme"));
+        ImGui.separator();
         var roles = new java.util.ArrayList<>(structure.roles());
         if (usesPiers()) {
             roles.add(Role.PIER_CAP);

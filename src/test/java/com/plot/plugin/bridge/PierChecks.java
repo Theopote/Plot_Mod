@@ -38,7 +38,7 @@ final class PierChecks {
     }
     private static SupportSpec spec(Pier type, boolean auto) {
         return new SupportSpec(auto ? LayoutMode.AUTO : LayoutMode.MANUAL,auto ? 24 : 0,
-            type,switch(type) {case SINGLE -> 3; case DOUBLE -> 1; case WALL -> 5;},
+            type,switch(type) {case SINGLE -> 3; case DOUBLE -> 1; case WALL -> 5; case Y -> 2;},
             2,type==Pier.DOUBLE ? 4 : 0,7,2,1,CAP,POST);
     }
     private static Design bridge(String id, SupportSpec spec, int n, double length) {

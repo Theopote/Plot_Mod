@@ -69,8 +69,27 @@ final class BridgePathFit {
         if (cover != null) cover = new BridgeCover(cover.gabled(), cover.height(), Math.clamp(Math.round(length / 6), 3, 20),
             cover.rise(), cover.walls(), cover.post(), cover.roof());
         var result = new Section(s.structure(), count, s.width(), s.thickness(), s.materials(), s.box(), s.twin(),
-            support, s.abutment(), s.approach(), s.crossSection(), arch, frame, truss, stay, s.trestle(), cover);
+            support, s.abutment(), s.approach(), s.crossSection(), arch, frame, truss, stay, s.trestle(), cover, s.decor());
         BridgePlanner.prepare(d.edit(d.name(), d.alignment(), d.elevation(), result));
         return result;
+    }
+
+    /**
+     * Automatically adapts preset span/stay/truss/arch/cover proportions to the active path
+     * when the raw preset would fail scale validation, leaving already-valid presets untouched.
+     */
+    static Section autoFitIfNeeded(Design d) {
+        if (d == null || d.alignment() == null) return d == null ? null : d.section();
+        try {
+            BridgePlanner.prepare(d);
+            return d.section();
+        } catch (IllegalArgumentException mismatch) {
+            if (!applicable(d)) return d.section();
+            try {
+                return fit(d);
+            } catch (IllegalArgumentException unsolvable) {
+                return d.section();
+            }
+        }
     }
 }

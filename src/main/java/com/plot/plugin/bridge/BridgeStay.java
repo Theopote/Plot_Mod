@@ -11,7 +11,7 @@ public record BridgeStay(Tower tower, Pattern pattern, int height, int count, Br
         this(tower, pattern, height, count, null);
     }
 
-    public enum Tower { H, A, SINGLE }
+    public enum Tower { H, A, SINGLE, DIAMOND, INVERTED_Y }
     public enum Pattern { FAN, SEMI, HARP }
 
     public BridgeStay {
@@ -30,8 +30,23 @@ public record BridgeStay(Tower tower, Pattern pattern, int height, int count, Br
     }
 
     private double offset(double edge, int y) {
-        if (tower != Tower.A || y <= 5) return edge;
-        return edge * (1 - .75 * (y - 5) / (height - 5));
+        if (y <= 5) return edge;
+        return switch (tower) {
+            case A -> edge * (1 - .75 * (y - 5) / (height - 5));
+            case DIAMOND -> {
+                int waist = Math.max(6, (int) Math.round(height * 0.45));
+                if (y <= waist) {
+                    yield edge * (1.0 + 0.18 * (y - 5) / Math.max(1, waist - 5));
+                }
+                yield edge * (1.18 - 1.03 * (y - waist) / Math.max(1, height - waist));
+            }
+            case INVERTED_Y -> {
+                int mergeY = Math.max(6, (int) Math.round(height * 0.62));
+                if (y >= mergeY) yield 0.0;
+                yield edge * (1.0 - (double) (y - 5) / Math.max(1, mergeY - 5));
+            }
+            default -> edge;
+        };
     }
 
     Layout build(Layout layout) {
@@ -102,10 +117,25 @@ public record BridgeStay(Tower tower, Pattern pattern, int height, int count, Br
                 }
             }
             if (tower != Tower.SINGLE) {
-                int topY = tower == Tower.A ? height : height - 2;
-                int midY = Math.max(6, (int) Math.round(height * (tower == Tower.A ? 0.55 : 0.58)));
-                for (int beamY : midY < topY - 2 ? new int[]{midY, topY} : new int[]{topY}) {
+                int[] beamHeights = switch (tower) {
+                    case DIAMOND -> {
+                        int waist = Math.max(6, (int) Math.round(height * 0.45));
+                        yield waist < height - 2 ? new int[]{waist, height} : new int[]{height};
+                    }
+                    case INVERTED_Y -> {
+                        int mergeY = Math.max(6, (int) Math.round(height * 0.62));
+                        int midY = Math.max(5, (int) Math.round(mergeY * 0.72));
+                        yield new int[]{midY};
+                    }
+                    default -> {
+                        int topY = tower == Tower.A ? height : height - 2;
+                        int midY = Math.max(6, (int) Math.round(height * (tower == Tower.A ? 0.55 : 0.58)));
+                        yield midY < topY - 2 ? new int[]{midY, topY} : new int[]{topY};
+                    }
+                };
+                for (int beamY : beamHeights) {
                     double beamOffset = offset(edge, beamY);
+                    if (beamOffset <= 0.25) continue;
                     for (double ds : new double[]{-0.5, 0.0, 0.5}) {
                         BridgeRod.trace(
                             m.anchor(s + ds, -beamOffset, walk + beamY),

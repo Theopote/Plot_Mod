@@ -710,10 +710,19 @@ final class BridgeSchematicRenderer {
             draw.addRectFilled(cx - hw, deckBot, cx + hw, deckBot + ch, capCol);
             int cols = spec.type() == Pier.DOUBLE ? 2 : 1;
             float pierBot = Math.min(y0 + boxH - 16f, deckBot + ch + 22f);
-            for (int j = 0; j < cols; j++) {
-                float pc = cols == 1 ? cx : cx + (j - 0.5f) * spec.spacing() * scale;
+            if (spec.type() == Pier.Y) {
                 float pw = Math.max(2f, spec.width() * scale * 0.5f);
-                draw.addRectFilled(pc - pw, deckBot + ch, pc + pw, pierBot, pierCol);
+                float splitY = deckBot + ch + (pierBot - (deckBot + ch)) * 0.45f;
+                draw.addRectFilled(cx - pw, splitY, cx + pw, pierBot, pierCol);
+                float armW = Math.max(2f, pw * 1.1f);
+                draw.addLine(cx, splitY, cx - hw * 0.85f, deckBot + ch, pierCol, armW);
+                draw.addLine(cx, splitY, cx + hw * 0.85f, deckBot + ch, pierCol, armW);
+            } else {
+                for (int j = 0; j < cols; j++) {
+                    float pc = cols == 1 ? cx : cx + (j - 0.5f) * spec.spacing() * scale;
+                    float pw = Math.max(2f, spec.width() * scale * 0.5f);
+                    draw.addRectFilled(pc - pw, deckBot + ch, pc + pw, pierBot, pierCol);
+                }
             }
         } else if (bridgeHead && BridgeAbutments.active(view)) {
             var abut = s.abutment();
@@ -873,6 +882,21 @@ final class BridgeSchematicRenderer {
                 draw.addLine(deckRight - legW * 0.5f, deckTop, cx, topY, towerCol, legW);
                 float midY = (topY + deckTop) * 0.5f;
                 draw.addLine(deckLeft + deckPxW * 0.25f, midY, deckRight - deckPxW * 0.25f, midY, towerCol, 2f);
+            } else if (stay.tower() == BridgeStay.Tower.DIAMOND && stay.suspension() == null) {
+                float waistY = deckTop - (deckTop - topY) * 0.45f;
+                float outL = deckLeft - legW * 0.6f, outR = deckRight + legW * 0.6f;
+                draw.addLine(deckLeft + legW * 0.5f, deckTop, outL, waistY, towerCol, legW);
+                draw.addLine(deckRight - legW * 0.5f, deckTop, outR, waistY, towerCol, legW);
+                draw.addLine(outL, waistY, cx, topY, towerCol, legW);
+                draw.addLine(outR, waistY, cx, topY, towerCol, legW);
+                draw.addLine(outL, waistY, outR, waistY, towerCol, 2f);
+            } else if (stay.tower() == BridgeStay.Tower.INVERTED_Y && stay.suspension() == null) {
+                float mergeY = deckTop - (deckTop - topY) * 0.62f;
+                draw.addLine(deckLeft + legW * 0.5f, deckTop, cx, mergeY, towerCol, legW);
+                draw.addLine(deckRight - legW * 0.5f, deckTop, cx, mergeY, towerCol, legW);
+                draw.addRectFilled(cx - legW * 0.55f, topY, cx + legW * 0.55f, mergeY, towerCol);
+                float midY = (mergeY + deckTop) * 0.5f;
+                draw.addLine(deckLeft + deckPxW * 0.25f, midY, deckRight - deckPxW * 0.25f, midY, towerCol, 1.8f);
             } else {
                 draw.addRectFilled(deckLeft, topY, deckLeft + legW, deckTop, towerCol);
                 draw.addRectFilled(deckRight - legW, topY, deckRight, deckTop, towerCol);

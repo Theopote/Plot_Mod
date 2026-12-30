@@ -52,7 +52,7 @@ final class AbutmentChecks {
 
     private static SupportSpec pier(Pier type) {
         return new SupportSpec(LayoutMode.MANUAL, 0, type,
-            switch (type) { case SINGLE -> 3; case DOUBLE -> 1; case WALL -> 5; },
+            switch (type) { case SINGLE -> 3; case DOUBLE -> 1; case WALL -> 5; case Y -> 2; },
             2, type == Pier.DOUBLE ? 4 : 0, 7, 2, 1, CAP, POST, false);
     }
 

@@ -356,6 +356,9 @@ public final class BridgePlanner {
                 else throw new IllegalArgumentException("role_coverage");
                 roles.put(w, role);
             }
+            if (snapshot != null && site instanceof BridgeSupports.Land land) {
+                BridgeSupports.appendYBranches(design, snapshot, land, palette, writes, roles, budget);
+            }
             BridgeDecor.append(design, site, palette, writes, roles, budget);
             if (design.spans() != null) design.spans().checkVolumes(writes);
             return new BridgePlacementPlan(key, job, writes,
