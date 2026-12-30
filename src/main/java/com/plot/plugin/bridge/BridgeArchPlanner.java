@@ -71,13 +71,14 @@ final class BridgeArchPlanner {
         var foot = BridgeAbutments.prepare(d, pierCells, List.of());
         var spec = d.section().support();
         double halfCap = spec.capDepth() / 2.0;
+        // Mirror custom span marks when alignment is swapped, matching Frame/Truss/Stay/Supports.
         double[] pierCenters = new double[spanCount - 1];
         for (int i = 1; i < spanCount; i++) {
-            double frac = BridgeSpans.custom(d)
-                ? (double) d.spans().marks().get(i).fraction() / BridgeSpans.SCALE
-                : (double) i / spanCount;
+            double frac = BridgeSpans.ratio(d, i, spanCount);
+            if (BridgeSpans.custom(d) && BridgeSpans.swapped(d)) frac = 1.0 - frac;
             pierCenters[i - 1] = members.length * frac;
         }
+        java.util.Arrays.sort(pierCenters);
         var allAnchors = new HashSet<Cell>();
         allAnchors.addAll(foot.bodyStart());
         allAnchors.addAll(foot.bodyEnd());

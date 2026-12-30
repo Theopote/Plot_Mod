@@ -12,6 +12,9 @@ import java.util.*;
 /**
  * Local storage for user-saved custom bridge presets (custom_presets.json).
  * Kept strictly separate from BridgeProject.PRESETS so built-in catalog contracts remain untouched.
+ * <p>
+ * Load failures quarantine the in-memory store: saves/deletes are refused until the user
+ * explicitly discards the corrupt file, so a later save cannot wipe recoverable data.
  */
 public final class BridgeCustomPresets {
     private static final Logger LOG = LoggerFactory.getLogger("Plot/BridgeCustomPresets");
@@ -35,6 +38,8 @@ public final class BridgeCustomPresets {
     private final Path file;
     private final List<Entry> entries = new ArrayList<>();
     private boolean loaded;
+    /** True when the on-disk file existed but could not be parsed; blocks overwrite. */
+    private boolean loadCorrupt;
 
     public BridgeCustomPresets() {
         this(defaultFile());
@@ -42,6 +47,15 @@ public final class BridgeCustomPresets {
 
     public BridgeCustomPresets(Path file) {
         this.file = Objects.requireNonNull(file);
+    }
+
+    public Path file() {
+        return file;
+    }
+
+    public synchronized boolean isLoadCorrupt() {
+        ensureLoaded();
+        return loadCorrupt;
     }
 
     public synchronized List<Entry> all() {
@@ -57,26 +71,68 @@ public final class BridgeCustomPresets {
 
     public synchronized Entry save(String name, Section section) throws IOException {
         ensureLoaded();
+        rejectIfCorrupt();
         String trimmed = name == null ? "" : name.strip();
         if (trimmed.isEmpty()) throw new IllegalArgumentException("name");
         String id = ID_PREFIX + UUID.randomUUID().toString().substring(0, 8);
         Entry entry = new Entry(id, trimmed, Objects.requireNonNull(section));
         entries.add(entry);
-        persist();
+        try {
+            persist();
+        } catch (IOException failure) {
+            entries.remove(entry);
+            throw failure;
+        }
         return entry;
     }
 
     public synchronized boolean delete(String id) throws IOException {
         ensureLoaded();
-        boolean removed = entries.removeIf(e -> e.id().equals(id));
-        if (removed) persist();
-        return removed;
+        rejectIfCorrupt();
+        Entry removed = null;
+        for (Iterator<Entry> it = entries.iterator(); it.hasNext(); ) {
+            Entry e = it.next();
+            if (e.id().equals(id)) {
+                removed = e;
+                it.remove();
+                break;
+            }
+        }
+        if (removed == null) return false;
+        try {
+            persist();
+        } catch (IOException failure) {
+            entries.add(removed);
+            throw failure;
+        }
+        return true;
+    }
+
+    /**
+     * Quarantine the unreadable file (rename to {@code .corrupt}) and unlock an empty store
+     * so the user can save new presets without destroying the original bytes.
+     */
+    public synchronized void discardCorruptFile() throws IOException {
+        ensureLoaded();
+        if (!loadCorrupt) return;
+        if (Files.exists(file)) {
+            Path quarantine = file.resolveSibling(file.getFileName() + ".corrupt");
+            Files.move(file, quarantine, StandardCopyOption.REPLACE_EXISTING);
+            LOG.warn("Quarantined corrupt custom bridge presets to {}", quarantine);
+        }
+        entries.clear();
+        loadCorrupt = false;
+    }
+
+    private void rejectIfCorrupt() throws IOException {
+        if (loadCorrupt) throw new IOException("custom_presets_corrupt");
     }
 
     private void ensureLoaded() {
         if (loaded) return;
         loaded = true;
         entries.clear();
+        loadCorrupt = false;
         if (Files.notExists(file)) return;
         try {
             String raw = Files.readString(file);
@@ -90,11 +146,14 @@ public final class BridgeCustomPresets {
                 }
             }
         } catch (Exception e) {
+            entries.clear();
+            loadCorrupt = true;
             LOG.warn("Failed to load custom bridge presets from {}: {}", file, e.getMessage());
         }
     }
 
     private void persist() throws IOException {
+        rejectIfCorrupt();
         Path parent = file.getParent();
         if (parent != null) Files.createDirectories(parent);
         String content = JSON.toJson(new StoreData(1, List.copyOf(entries)));

@@ -49,6 +49,11 @@ public final class BridgeSession {
     void verifySource() throws IOException { store.verifyUnchanged(); }
     public Failure failure() { return failure; }
 
+    /** True when this session's store restored design data from {@code *.bak} on open. */
+    public boolean recoveredFromBackup() {
+        return store.recoveredFromBackup();
+    }
+
     public void commit(BridgeProject next) throws IOException {
         try {
             store.save(Objects.requireNonNull(next));

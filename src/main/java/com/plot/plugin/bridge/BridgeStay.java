@@ -35,10 +35,13 @@ public record BridgeStay(Tower tower, Pattern pattern, int height, int count, Br
             case A -> edge * (1 - .75 * (y - 5) / (height - 5));
             case DIAMOND -> {
                 int waist = Math.max(6, (int) Math.round(height * 0.45));
-                if (y <= waist) {
-                    yield edge * (1.0 + 0.18 * (y - 5) / Math.max(1, waist - 5));
-                }
-                yield edge * (1.18 - 1.03 * (y - waist) / Math.max(1, height - waist));
+                double flare = y <= waist
+                    ? edge * (1.0 + 0.18 * (y - 5) / Math.max(1, waist - 5))
+                    : edge * (1.18 - 1.03 * (y - waist) / Math.max(1, height - waist));
+                // edge = width/2 - 1.5; keep |u| < width/2 so BridgeMembers.anchor never false-rejects wide decks.
+                double limit = Math.abs(edge) + 1.5 - 1e-9;
+                if (Math.abs(flare) > limit) flare = Math.copySign(limit, flare);
+                yield flare;
             }
             case INVERTED_Y -> {
                 int mergeY = Math.max(6, (int) Math.round(height * 0.62));
@@ -150,7 +153,8 @@ public record BridgeStay(Tower tower, Pattern pattern, int height, int count, Br
         for (var entry : blocks.entrySet()) {
             var p = entry.getKey();
             var cell = new Cell(p.x(), p.z());
-            if (p.y() < walk + 4) {
+            // Tower feet must sit on EDGE/MEDIAN. Stay cables may overfly TRAVEL as they rise from the deck.
+            if (entry.getValue() == Role.TOWER && p.y() < walk + 4) {
                 var band = cross.bands().get(partition.index(p.x(), p.z()));
                 var required = tower == Tower.SINGLE ? BridgeCrossSection.Kind.MEDIAN : BridgeCrossSection.Kind.EDGE;
                 if (band.kind() != required || !deck.contains(cell)) throw new BridgeSupports.Problem("clearance", cell);

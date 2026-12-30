@@ -2,7 +2,10 @@ package com.plot.plugin.bridge;
 
 import com.google.gson.*;
 import com.plot.core.persistence.AtomicFileWriter;
+import com.plot.core.persistence.BackupManager;
 import com.google.gson.stream.JsonReader;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import java.io.StringReader;
 import java.util.HashSet;
 import java.util.Objects;
@@ -13,11 +16,13 @@ import java.util.UUID;
 
 /** A file is writable only after a successful read and while its contents are unchanged. */
 public final class BridgeStore {
+    private static final Logger LOG = LoggerFactory.getLogger("Plot/BridgeStore");
     private static final Gson JSON = new GsonBuilder().setPrettyPrinting().serializeNulls()
         .setStrictness(Strictness.STRICT).create();
     private final Path file;
     private String previous;
     private boolean writable;
+    private boolean recoveredFromBackup;
 
     public BridgeStore(Path directory, String projectId, String projectPath) {
         this(directory, new BridgeSession.Identity(projectId, projectPath));
@@ -37,16 +42,68 @@ public final class BridgeStore {
         return file;
     }
 
+    /** True when the last {@link #load()} restored project data from {@code *.bak}. */
+    boolean recoveredFromBackup() {
+        return recoveredFromBackup;
+    }
+
     private String read() throws IOException {
         return Files.notExists(file) ? null : Files.readString(file);
     }
 
     public BridgeProject load() throws IOException {
         writable = false;
+        recoveredFromBackup = false;
         previous = read();
-        BridgeProject result = previous == null ? BridgeProject.empty() : decode(previous);
-        writable = true;
-        return result;
+        if (previous == null) {
+            writable = true;
+            return BridgeProject.empty();
+        }
+        try {
+            BridgeProject result = decode(previous);
+            writable = true;
+            return result;
+        } catch (IOException primary) {
+            BridgeProject recovered = recoverFromBackup(primary);
+            writable = true;
+            return recovered;
+        }
+    }
+
+    /**
+     * Quarantine the corrupt primary file and reinstate the last {@code .bak} snapshot.
+     * Matches road M-01: backups are written on save, and must also be readable on load failure.
+     */
+    private BridgeProject recoverFromBackup(IOException primary) throws IOException {
+        Path backup = Path.of(file.toString() + BackupManager.BACKUP_SUFFIX);
+        if (!Files.isRegularFile(backup)) {
+            throw primary;
+        }
+        String bak;
+        BridgeProject recovered;
+        try {
+            bak = Files.readString(backup);
+            recovered = decode(bak);
+        } catch (RuntimeException | IOException backupFailure) {
+            throw primary;
+        }
+        Path quarantine = uniqueSibling(file.getFileName() + ".corrupt");
+        Files.move(file, quarantine, StandardCopyOption.REPLACE_EXISTING);
+        AtomicFileWriter.write(file, bak, new AtomicFileWriter.Options(false, false, null));
+        previous = bak;
+        recoveredFromBackup = true;
+        LOG.warn("Recovered bridge data from {} after corrupt {}; quarantined to {}",
+            backup.getFileName(), file.getFileName(), quarantine.getFileName());
+        return recovered;
+    }
+
+    private Path uniqueSibling(String baseName) {
+        Path candidate = file.resolveSibling(baseName);
+        int suffix = 1;
+        while (Files.exists(candidate)) {
+            candidate = file.resolveSibling(baseName + "-" + suffix++);
+        }
+        return candidate;
     }
 
     // JsonElement silently keeps the last duplicate field. Reject ambiguous schema/role values first.
@@ -181,7 +238,16 @@ public final class BridgeStore {
         verifyUnchanged();
         String content = JSON.toJson(encode(Objects.requireNonNull(project)));
         Path temp = file.resolveSibling(file.getFileName() + AtomicFileWriter.TEMP_SUFFIX);
-        if (!Files.notExists(temp)) throw new IOException("Existing staging file: " + temp);
+        // Orphaned .tmp from a crashed write must not permanently block saves; the target file
+        // remains authoritative and was already verified unchanged above.
+        if (Files.exists(temp)) {
+            try {
+                Files.delete(temp);
+                LOG.warn("Removed orphaned bridge staging file: {}", temp);
+            } catch (IOException failure) {
+                throw new IOException("Existing staging file: " + temp, failure);
+            }
+        }
         AtomicFileWriter.write(file, content, new AtomicFileWriter.Options(true, false, staged -> {
             if (!project.equals(decode(staged))) throw new IOException("Invalid bridge snapshot");
             verifyUnchanged();

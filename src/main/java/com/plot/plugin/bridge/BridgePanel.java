@@ -111,6 +111,7 @@ public final class BridgePanel {
     private boolean deleting;
     private boolean dirty;
     private String error;
+    private boolean dismissBackupNotice;
     private static final int MAX_DESIGN_HISTORY = 40;
     private final Deque<Design> designUndoStack = new ArrayDeque<>();
     private final Deque<Design> designRedoStack = new ArrayDeque<>();
@@ -284,6 +285,7 @@ public final class BridgePanel {
     void choose(Section preset, boolean reset) {
         if (!reset && structure == preset.structure()) return;
         Section effective = preset;
+        String fitError = null;
         if (reset && selected != null) {
             try {
                 Alignment a = draftAlignment();
@@ -293,14 +295,15 @@ public final class BridgePanel {
                     Design probe = selected.edit(selected.name(), a, elev, preset, null, null);
                     effective = BridgePathFit.autoFitIfNeeded(probe);
                 }
-            } catch (RuntimeException ignored) {
+            } catch (RuntimeException failure) {
                 effective = preset;
+                fitError = "autofit_failed";
             }
         }
         selectionToken++;
         loadSection(effective, reset);
         dirty = true;
-        error = null;
+        error = fitError;
     }
 
     private void loadSection(Section s, boolean reset) {
@@ -503,18 +506,18 @@ public final class BridgePanel {
         if (view.alignment() != null) {
             try {
                 double len = BridgePath.constructionLength(view.alignment(), s.width());
-                sb.append(" Â· ").append(String.format(Locale.ROOT, "%.2fm", len));
+                sb.append(" ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ· ").append(String.format(Locale.ROOT, "%.2fm", len));
             } catch (IllegalArgumentException ignored) {
-                sb.append(" Â· ").append(String.format(Locale.ROOT, "%.2fm", view.alignment().length()));
+                sb.append(" ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ· ").append(String.format(Locale.ROOT, "%.2fm", view.alignment().length()));
             }
-            sb.append(" Â· ").append(BridgeSpans.count(view)).append(tr("summary_spans_unit"));
+            sb.append(" ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ· ").append(BridgeSpans.count(view)).append(tr("summary_spans_unit"));
         }
-        sb.append(" Â· ").append(tr("summary_width_prefix")).append(fmt2(s.width()));
-        sb.append(" Â· Y").append(fmt2(view.elevation()));
+        sb.append(" ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ· ").append(tr("summary_width_prefix")).append(fmt2(s.width()));
+        sb.append(" ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ· Y").append(fmt2(view.elevation()));
         wrappedStatus(PluginUiColors.STATUS_INFO, sb.toString());
     }
 
-    /** æ¤é / éåï¼åå¯éãæ¤éå»ºé ãï¼ç­å®½å¹¶æå æ»¡ä¸è¡ã?*/
+    /** ÃÂÃÂÃÂÃÂ¦ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¤ÃÂÃÂÃÂÃÂ©ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ / ÃÂÃÂÃÂÃÂ©ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¥ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¯ÃÂÃÂÃÂÃÂ¼ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¥ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¥ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¯ÃÂÃÂÃÂÃÂ©ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ£ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¦ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¤ÃÂÃÂÃÂÃÂ©ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¥ÃÂÃÂÃÂÃÂ»ÃÂÃÂÃÂÃÂºÃÂÃÂÃÂÃÂ©ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ ÃÂÃÂÃÂÃÂ£ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¯ÃÂÃÂÃÂÃÂ¼ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ§ÃÂÃÂÃÂÃÂ­ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¥ÃÂÃÂÃÂÃÂ®ÃÂÃÂÃÂÃÂ½ÃÂÃÂÃÂÃÂ¥ÃÂÃÂÃÂÃÂ¹ÃÂÃÂÃÂÃÂ¶ÃÂÃÂÃÂÃÂ¦ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¥ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ ÃÂÃÂÃÂÃÂ¦ÃÂÃÂÃÂÃÂ»ÃÂÃÂÃÂÃÂ¡ÃÂÃÂÃÂÃÂ¤ÃÂÃÂÃÂÃÂ¸ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¨ÃÂÃÂÃÂÃÂ¡ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ£ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ */
     private void renderDesignHistoryToolbar() {
         boolean showWorldUndo = runtime.canUndoWorldBuild();
         int count = showWorldUndo ? 3 : 2;
@@ -546,7 +549,9 @@ public final class BridgePanel {
     }
 
     /**
-     * æ ç­¾é¡µæ­£æé¡¶é¨çæ¡¥æ¢åæ¢æ¡ï¼å¤æ¡¥æ¶ä¸¤ä¾§ç®­å¤?+ ä¸­é´ä¸æï¼å¯¹é½éè·¯ç¼è¾åºéæ©å¨ï¼ã?     * ææªåºç¨èç¨¿æ¶ç¦ç¨åæ¢ï¼é¿åææä¸¢å¼ç¼è¾ã?     */
+     * ÃÂÃÂÃÂÃÂ¦ÃÂÃÂÃÂÃÂ ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ§ÃÂÃÂÃÂÃÂ­ÃÂÃÂÃÂÃÂ¾ÃÂÃÂÃÂÃÂ©ÃÂÃÂÃÂÃÂ¡ÃÂÃÂÃÂÃÂµÃÂÃÂÃÂÃÂ¦ÃÂÃÂÃÂÃÂ­ÃÂÃÂÃÂÃÂ£ÃÂÃÂÃÂÃÂ¦ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ©ÃÂÃÂÃÂÃÂ¡ÃÂÃÂÃÂÃÂ¶ÃÂÃÂÃÂÃÂ©ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¨ÃÂÃÂÃÂÃÂ§ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¦ÃÂÃÂÃÂÃÂ¡ÃÂÃÂÃÂÃÂ¥ÃÂÃÂÃÂÃÂ¦ÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¥ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¦ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂ¦ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¡ÃÂÃÂÃÂÃÂ¯ÃÂÃÂÃÂÃÂ¼ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¥ÃÂÃÂÃÂÃÂ¤ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¦ÃÂÃÂÃÂÃÂ¡ÃÂÃÂÃÂÃÂ¥ÃÂÃÂÃÂÃÂ¦ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¶ÃÂÃÂÃÂÃÂ¤ÃÂÃÂÃÂÃÂ¸ÃÂÃÂÃÂÃÂ¤ÃÂÃÂÃÂÃÂ¤ÃÂÃÂÃÂÃÂ¾ÃÂÃÂÃÂÃÂ§ÃÂÃÂÃÂÃÂ§ÃÂÃÂÃÂÃÂ®ÃÂÃÂÃÂÃÂ­ÃÂÃÂÃÂÃÂ¥ÃÂÃÂÃÂÃÂ¤ÃÂÃÂÃÂÃÂ´ + ÃÂÃÂÃÂÃÂ¤ÃÂÃÂÃÂÃÂ¸ÃÂÃÂÃÂÃÂ­ÃÂÃÂÃÂÃÂ©ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ´ÃÂÃÂÃÂÃÂ¤ÃÂÃÂÃÂÃÂ¸ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¦ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¯ÃÂÃÂÃÂÃÂ¼ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¥ÃÂÃÂÃÂÃÂ¯ÃÂÃÂÃÂÃÂ¹ÃÂÃÂÃÂÃÂ©ÃÂÃÂÃÂÃÂ½ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ©ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¨ÃÂÃÂÃÂÃÂ·ÃÂÃÂÃÂÃÂ¯ÃÂÃÂÃÂÃÂ§ÃÂÃÂÃÂÃÂ¼ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¨ÃÂÃÂÃÂÃÂ¾ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¥ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂºÃÂÃÂÃÂÃÂ©ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¦ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ©ÃÂÃÂÃÂÃÂ¥ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¨ÃÂÃÂÃÂÃÂ¯ÃÂÃÂÃÂÃÂ¼ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ£ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ
+     * ÃÂÃÂÃÂÃÂ¦ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¦ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂªÃÂÃÂÃÂÃÂ¥ÃÂÃÂÃÂÃÂºÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ§ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¨ÃÂÃÂÃÂÃÂ¨ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ§ÃÂÃÂÃÂÃÂ¨ÃÂÃÂÃÂÃÂ¿ÃÂÃÂÃÂÃÂ¦ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¶ÃÂÃÂÃÂÃÂ§ÃÂÃÂÃÂÃÂ¦ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ§ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¨ÃÂÃÂÃÂÃÂ¥ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¦ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂ¯ÃÂÃÂÃÂÃÂ¼ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ©ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¿ÃÂÃÂÃÂÃÂ¥ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¦ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¦ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¤ÃÂÃÂÃÂÃÂ¸ÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂ¥ÃÂÃÂÃÂÃÂ¼ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ§ÃÂÃÂÃÂÃÂ¼ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¨ÃÂÃÂÃÂÃÂ¾ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ£ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ
+     */
     private void renderBridgeSelector() {
         List<Design> bridges = session.project().bridges();
         if (bridges.isEmpty()) {
@@ -630,7 +635,7 @@ public final class BridgePanel {
         return Math.max(1f, (ImGui.getContentRegionAvailX() - spacing * Math.max(0, count - 1)) / Math.max(1, count));
     }
 
-    /** æ¡¥æ¢åè¡¨ï¼æ¹å?+ æ°å»º/å¯æ¬/å é¤ï¼åæ¢å·²ä¸ç§»å°æ ç­¾é¡¶é¨ä¸æï¼ã?*/
+    /** ÃÂÃÂÃÂÃÂ¦ÃÂÃÂÃÂÃÂ¡ÃÂÃÂÃÂÃÂ¥ÃÂÃÂÃÂÃÂ¦ÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¥ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¨ÃÂÃÂÃÂÃÂ¡ÃÂÃÂÃÂÃÂ¨ÃÂÃÂÃÂÃÂ¯ÃÂÃÂÃÂÃÂ¼ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¦ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¹ÃÂÃÂÃÂÃÂ¥ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ + ÃÂÃÂÃÂÃÂ¦ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ°ÃÂÃÂÃÂÃÂ¥ÃÂÃÂÃÂÃÂ»ÃÂÃÂÃÂÃÂº/ÃÂÃÂÃÂÃÂ¥ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¯ÃÂÃÂÃÂÃÂ¦ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¬/ÃÂÃÂÃÂÃÂ¥ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ ÃÂÃÂÃÂÃÂ©ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¤ÃÂÃÂÃÂÃÂ¯ÃÂÃÂÃÂÃÂ¼ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¥ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¦ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂ¥ÃÂÃÂÃÂÃÂ·ÃÂÃÂÃÂÃÂ²ÃÂÃÂÃÂÃÂ¤ÃÂÃÂÃÂÃÂ¸ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ§ÃÂÃÂÃÂÃÂ§ÃÂÃÂÃÂÃÂ»ÃÂÃÂÃÂÃÂ¥ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ°ÃÂÃÂÃÂÃÂ¦ÃÂÃÂÃÂÃÂ ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ§ÃÂÃÂÃÂÃÂ­ÃÂÃÂÃÂÃÂ¾ÃÂÃÂÃÂÃÂ©ÃÂÃÂÃÂÃÂ¡ÃÂÃÂÃÂÃÂ¶ÃÂÃÂÃÂÃÂ©ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¨ÃÂÃÂÃÂÃÂ¤ÃÂÃÂÃÂÃÂ¸ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¦ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¯ÃÂÃÂÃÂÃÂ¼ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ£ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ */
     private void renderBridgeListCard() {
         if (selected != null) {
             dirty |= ImGui.inputText(tr("title"), name);
@@ -684,6 +689,10 @@ public final class BridgePanel {
         invalidateDraftCache();
         runtime.tick(selected);
         if (session.temporary()) wrappedStatus(PluginUiColors.HINT_GRAY, tr("temporary"));
+        if (session.recoveredFromBackup() && !dismissBackupNotice) {
+            wrappedStatus(PluginUiColors.WARNING, tr("recovered_from_backup"));
+            if (ImGui.button(tr("ack") + "##bridge_bak_ack")) dismissBackupNotice = true;
+        }
         ImGui.pushID("bridge_designer");
         try {
             if (selected != null) {
@@ -696,7 +705,8 @@ public final class BridgePanel {
                         redoDesign();
                     }
                 }
-                // åæ¢å¨åæ ç­¾é¡¶é¨çä¸æï¼æ¹åå¨ãè·¯å¾?â?æ¡¥æ¢åè¡¨ã?                renderDesignHistoryToolbar();
+                // ÃÂÃÂÃÂÃÂ¥ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¦ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂ¥ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¨ÃÂÃÂÃÂÃÂ¥ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¦ÃÂÃÂÃÂÃÂ ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ§ÃÂÃÂÃÂÃÂ­ÃÂÃÂÃÂÃÂ¾ÃÂÃÂÃÂÃÂ©ÃÂÃÂÃÂÃÂ¡ÃÂÃÂÃÂÃÂ¶ÃÂÃÂÃÂÃÂ©ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¨ÃÂÃÂÃÂÃÂ§ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¤ÃÂÃÂÃÂÃÂ¸ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¦ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¯ÃÂÃÂÃÂÃÂ¼ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¦ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¹ÃÂÃÂÃÂÃÂ¥ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¥ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¨ÃÂÃÂÃÂÃÂ£ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¨ÃÂÃÂÃÂÃÂ·ÃÂÃÂÃÂÃÂ¯ÃÂÃÂÃÂÃÂ¥ÃÂÃÂÃÂÃÂ¾ÃÂÃÂÃÂÃÂ ÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ ÃÂÃÂÃÂÃÂ¦ÃÂÃÂÃÂÃÂ¡ÃÂÃÂÃÂÃÂ¥ÃÂÃÂÃÂÃÂ¦ÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¥ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¨ÃÂÃÂÃÂÃÂ¡ÃÂÃÂÃÂÃÂ¨ÃÂÃÂÃÂÃÂ£ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ
+                renderDesignHistoryToolbar();
                 Design summaryView = draftView();
                 renderSummaryBar(summaryView != null ? summaryView : selected);
             }
@@ -727,7 +737,7 @@ public final class BridgePanel {
                 }
             }
         } finally {
-            // Do not clear geometry/analysis/Ghost every dirty frame â?only on explicit discard/apply.
+            // Do not clear geometry/analysis/Ghost every dirty frame ÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ only on explicit discard/apply.
             ImGui.popID();
         }
         if (selected != null) {
@@ -760,7 +770,7 @@ public final class BridgePanel {
         }
         if (old != null) {
             ImGui.textWrapped(tr("road_only"));
-            ImGui.textUnformatted(old.edge() + "  " + fmt2(old.from()) + " â?" + fmt2(old.to()));
+            ImGui.textUnformatted(old.edge() + "  " + fmt2(old.from()) + " ÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ " + fmt2(old.to()));
             if (ImGui.button(tr("road_detach_buildable") + "##road_detach_path")) {
                 detachRoadBridge();
                 return;
@@ -773,8 +783,8 @@ public final class BridgePanel {
                 if (status == BridgeRoadImport.SyncStatus.CHANGED)
                     ImGui.textWrapped(tr("road_changed"));
                 if (source != null) {
-                    ImGui.textUnformatted("Y " + old.surfaceAt(old.from()) + " â?" + source.surfaceAt(old.from())
-                        + "   " + tr("width") + " " + old.totalWidth() + " â?" + source.totalWidth());
+                    ImGui.textUnformatted("Y " + old.surfaceAt(old.from()) + " ÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ " + source.surfaceAt(old.from())
+                        + "   " + tr("width") + " " + old.totalWidth() + " ÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ " + source.totalWidth());
                 }
                 if (pendingSync == null) {
                     if (ImGui.button(tr("road_sync"))) pendingSync = source;
@@ -805,7 +815,7 @@ public final class BridgePanel {
             var slice = source.slice(number(roadStart), number(roadEnd));
             if (slice.bands().palette() != null) ImGui.textWrapped(tr("road_palette"));
             var alignment = BridgeRoadImport.path(slice);
-            ImGui.textUnformatted(String.format(Locale.ROOT, "XZ (%.2f, %.2f) â?(%.2f, %.2f)   Y %d â?%d",
+            ImGui.textUnformatted(String.format(Locale.ROOT, "XZ (%.2f, %.2f) ÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ (%.2f, %.2f)   Y %d ÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ %d",
                 alignment.x1(), alignment.z1(), alignment.x2(), alignment.z2(), slice.surfaceAt(slice.from()), slice.surfaceAt(slice.to())));
             if (ImGui.button(tr("road_import"))) {
                 if (source == runtime.selectedRoad())
@@ -982,7 +992,7 @@ public final class BridgePanel {
         dirty |= ImGui.checkbox(tr("enable_piers"), piers);
         if (!piers.get()) return;
         if (spans != null && !spans.marks().isEmpty()) {
-            ImGui.textUnformatted(tr("span_edit") + " Â· " + (spans.marks().size() - 1));
+            ImGui.textUnformatted(tr("span_edit") + " ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ· " + (spans.marks().size() - 1));
         } else {
             dirty |= ImGui.checkbox(tr("auto_spans"), automatic);
             if (automatic.get()) integer("preferred", preferred, 1, 65536);
@@ -1060,9 +1070,9 @@ public final class BridgePanel {
             tr(label), end.targetWalkY(),
             tr("approach_slope"), end.slope(), end.slope() * 100,
             end.steep() ? " (" + tr("approach_steep") + ")" : "",
-            tr("approach_ground"), end.hasGround() ? end.groundMin() + "â? + end.groundMax() : "â?));
+            tr("approach_ground"), end.hasGround() ? end.groundMin() + "ÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ" + end.groundMax() : "ÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ"));
         if (end.structureOccupied() > 0 || end.terrainFillBlocks() != end.netFillBlocks())
-            ImGui.textWrapped(String.format(Locale.ROOT, "  %s %d â?%s %d â?%s %d",
+            ImGui.textWrapped(String.format(Locale.ROOT, "  %s %d ÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ %s %d ÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ %s %d",
                 tr("approach_terrain_fill"), end.terrainFillBlocks(),
                 tr("approach_structure"), end.structureOccupied(),
                 tr("approach_fill"), end.netFillBlocks()));
@@ -1120,7 +1130,7 @@ public final class BridgePanel {
         ImGui.textWrapped(tr("cap_dry"));
     }
 
-    /** Shared worldYâscreenY frame for deck, abut, and both approaches. */
+    /** Shared worldYÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂscreenY frame for deck, abut, and both approaches. */
     record ElevY(int refWalk, float bodyTop, float bodyBot, float yScale) {
         float screen(int worldWalkY) {
             return BridgeApproachAnalysis.screenY(worldWalkY, refWalk, bodyTop, yScale);
@@ -1257,7 +1267,8 @@ public final class BridgePanel {
 
         PluginSectionCard.render("bridge.preset_card", tr("card_preset_structure"), null,
             PluginSectionCard.SectionTone.LEVEL_1, true, () -> {
-                // å®æ¶ 3D è½¨éä½ç´ é¢è§ + ç¬ç«é¢è®¾æµè§å¨å¥å?                orbitPreview.render("design_3d_preview", currentSection, ImGui.getContentRegionAvailX(), 156f);
+                // ÃÂÃÂÃÂÃÂ¥ÃÂÃÂÃÂÃÂ®ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¦ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¶ 3D ÃÂÃÂÃÂÃÂ¨ÃÂÃÂÃÂÃÂ½ÃÂÃÂÃÂÃÂ¨ÃÂÃÂÃÂÃÂ©ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¤ÃÂÃÂÃÂÃÂ½ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ§ÃÂÃÂÃÂÃÂ´ÃÂÃÂÃÂÃÂ ÃÂÃÂÃÂÃÂ©ÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¨ÃÂÃÂÃÂÃÂ§ÃÂÃÂÃÂÃÂ + ÃÂÃÂÃÂÃÂ§ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¬ÃÂÃÂÃÂÃÂ§ÃÂÃÂÃÂÃÂ«ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ©ÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¨ÃÂÃÂÃÂÃÂ®ÃÂÃÂÃÂÃÂ¾ÃÂÃÂÃÂÃÂ¦ÃÂÃÂÃÂÃÂµÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¨ÃÂÃÂÃÂÃÂ§ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¥ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¨ÃÂÃÂÃÂÃÂ¥ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¥ÃÂÃÂÃÂÃÂ¥ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ£
+                orbitPreview.render("design_3d_preview", currentSection, ImGui.getContentRegionAvailX(), 156f);
                 String matchedId = BridgePresetBrowserPanel.matchPresetId(currentSection);
                 wrappedStatus(PluginUiColors.HINT_GRAY, tr("current_preset_label") + ": " + tr(matchedId));
                 if (ImGui.button(tr(presetBrowser.isOpen() ? "close_preset_browser" : "open_preset_browser"),
@@ -1276,11 +1287,16 @@ public final class BridgePanel {
                     ImGui.inputTextWithHint("##custom_preset_name", tr("preset_custom_name_hint"), customPresetName);
                     if (ImGui.button(tr("apply") + "##save_custom_ok")) {
                         try {
-                            presetBrowser.customPresets().save(customPresetName.get(), currentSection);
-                            savingCustomPreset = false;
-                            customPresetNotice = tr("preset_custom_saved");
+                            if (presetBrowser.customPresets().isLoadCorrupt()) {
+                                customPresetNotice = tr("custom_presets_corrupt");
+                            } else {
+                                presetBrowser.customPresets().save(customPresetName.get(), currentSection);
+                                savingCustomPreset = false;
+                                customPresetNotice = tr("preset_custom_saved");
+                            }
                         } catch (Exception ex) {
-                            customPresetNotice = tr("save_error");
+                            customPresetNotice = "custom_presets_corrupt".equals(ex.getMessage())
+                                ? tr("custom_presets_corrupt") : tr("save_error");
                         }
                     }
                     ImGui.sameLine();
@@ -1289,7 +1305,8 @@ public final class BridgePanel {
                     }
                 }
                 if (customPresetNotice != null) {
-                    wrappedStatus(PluginUiColors.STATUS_OK, customPresetNotice);
+                    boolean noticeOk = customPresetNotice.equals(tr("preset_custom_saved"));
+                    wrappedStatus(noticeOk ? PluginUiColors.STATUS_OK : PluginUiColors.ERROR, customPresetNotice);
                 }
                 ImGui.spacing();
                 if (ImGui.beginCombo(tr("structure"), tr(structure.name()))) {
@@ -1616,8 +1633,50 @@ public final class BridgePanel {
             PluginSectionCard.SectionTone.LEVEL_1, false, this::materialControls);
     }
 
+    /** Apply theme materials only; keep pier/abutment/approach geometry draft fields. */
+    private void applyMaterialTheme(Section themed) {
+        if (themed == null) return;
+        structure = themed.structure();
+        materials.keySet().retainAll(structure.roles());
+        for (Role role : structure.roles()) {
+            String value = themed.materials().get(role);
+            if (value == null) continue;
+            ImString field = materials.get(role);
+            if (field == null) {
+                field = new ImString(Math.max(512, value.length() + 1));
+                materials.put(role, field);
+            }
+            field.set(value);
+        }
+        var spec = themed.support();
+        if (spec != null) {
+            capState.set(spec.capMaterial());
+            pierState.set(spec.pierMaterial());
+        }
+        var abut = themed.abutment();
+        if (abut != null && abut.material() != null) abutState.set(abut.material());
+        var ap = themed.approach();
+        if (ap != null) {
+            if (ap.surfaceMaterial() != null && !ap.surfaceMaterial().isBlank()) {
+                approachSurfaceState.set(ap.surfaceMaterial());
+            }
+            if (ap.fillMaterial() != null && !ap.fillMaterial().isBlank()) {
+                approachFillState.set(ap.fillMaterial());
+            }
+        }
+        if (themed.crossSection() != null) cross.load(themed.crossSection());
+        if (themed.cover() != null) {
+            roofState.set(themed.cover().roof());
+            postState.set(themed.cover().post());
+        }
+        if (themed.decor() != null && themed.decor().lightMaterial() != null
+                && !themed.decor().lightMaterial().isBlank()) {
+            decorLightState.set(themed.decor().lightMaterial());
+        }
+    }
+
     private void materialControls() {
-        // ä¸é®æè´¨ä¸»é¢ï¼åªæ¢æ¹åæè´¨ï¼ä¸æ¹æ¡¥æ¢å ä½ï¼
+        // One-click material theme (materials only; keep draft geometry).
         ImGui.setNextItemWidth(Math.max(120f, ImGui.getContentRegionAvailX() * 0.65f));
         if (ImGui.beginCombo(tr("material_theme") + "##mat_theme", tr("material_theme_pick"))) {
             for (var theme : BridgeMaterialThemes.ALL) {
@@ -1627,10 +1686,12 @@ public final class BridgePanel {
                     if (base != null) {
                         Section themed = BridgeMaterialThemes.apply(base, theme);
                         selectionToken++;
-                        loadSection(themed, true);
+                        applyMaterialTheme(themed);
                         dirty = true;
                         runtime.invalidate();
                         invalidateDraftCache();
+                    } else {
+                        error = "material_theme_no_design";
                     }
                 }
             }
@@ -1691,9 +1752,9 @@ public final class BridgePanel {
             }
             return;
         }
-        ImGui.textWrapped(String.format(Locale.ROOT, "%s %.2f   %.2fÂ°", tr("length"), a.length(),
+        ImGui.textWrapped(String.format(Locale.ROOT, "%s %.2f   %.2fÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ°", tr("length"), a.length(),
             Math.toDegrees(Math.atan2(a.z2() - a.z1(), a.x2() - a.x1()))));
-        ImGui.textWrapped(String.format(Locale.ROOT, "(%.2f, %.2f) â?(%.2f, %.2f)", a.x1(), a.z1(), a.x2(), a.z2()));
+        ImGui.textWrapped(String.format(Locale.ROOT, "(%.2f, %.2f) ÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ (%.2f, %.2f)", a.x1(), a.z1(), a.x2(), a.z2()));
     }
 
     private void generate() {
@@ -1786,7 +1847,7 @@ public final class BridgePanel {
                         tr("approach_cut_cols"), analysis.cutColumns(),
                         tr("approach_conflict"), analysis.abutConflict()));
                     if (analysis.structureOccupied() > 0)
-                        ImGui.textWrapped(String.format(Locale.ROOT, "%s %d â?%s %d",
+                        ImGui.textWrapped(String.format(Locale.ROOT, "%s %d ÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ %s %d",
                             tr("approach_terrain_fill"), analysis.terrainFillBlocks(),
                             tr("approach_structure"), analysis.structureOccupied()));
                     ImGui.textWrapped(tr("approach_estimate_hint"));
@@ -1848,10 +1909,10 @@ public final class BridgePanel {
                 }
             }
         } else if (BridgeSupports.active(selected) && runtime.terrain() == null) ImGui.textWrapped(tr("unsampled"));
-        if (runtime.count() == 0) return;
         for (var warn : runtime.warnings()) {
             wrappedStatus(PluginUiColors.WARNING, tr(warn));
         }
+        if (runtime.count() == 0) return;
         var terrain = runtime.terrain();
         var apSummary = terrain == null ? null : terrain.approach();
         int clearsSummary = apSummary == null ? 0 : apSummary.cutBlocks();
@@ -1907,7 +1968,7 @@ public final class BridgePanel {
                             min = Math.min(min, h);
                             max = Math.max(max, h);
                         }
-                        ImGui.textWrapped(String.format(Locale.ROOT, "P%d  %s %dâ?d",
+                        ImGui.textWrapped(String.format(Locale.ROOT, "P%d  %s %dÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ%d",
                             i + 1, tr("pier_height"), min, max));
                     }
                 } else {
@@ -1917,10 +1978,10 @@ public final class BridgePanel {
                     ImGui.textWrapped(tr("ABUTMENT_BODY") + " " + abut.blocks()
                         + "   " + tr("abutment_columns") + " " + abut.ground().size());
                     if (!abut.startCells().isEmpty())
-                        ImGui.textWrapped(String.format(Locale.ROOT, "%s  %s %dâ?d",
+                        ImGui.textWrapped(String.format(Locale.ROOT, "%s  %s %dÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ%d",
                             tr("START"), tr("abutment_height"), abut.startMin(), abut.startMax()));
                     if (!abut.endCells().isEmpty())
-                        ImGui.textWrapped(String.format(Locale.ROOT, "%s  %s %dâ?d",
+                        ImGui.textWrapped(String.format(Locale.ROOT, "%s  %s %dÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ%d",
                             tr("END"), tr("abutment_height"), abut.endMin(), abut.endMax()));
                 }
                 if (ap != null && !ap.isEmpty()) {

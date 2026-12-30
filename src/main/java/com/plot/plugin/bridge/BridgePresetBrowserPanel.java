@@ -42,6 +42,8 @@ final class BridgePresetBrowserPanel {
     private static final int CUSTOM_CATEGORY = FAMILY_KEYS.size();
     private int categoryFilter = -1; // -1 = 全部
     private String selectedPresetId = BridgeProject.SLAB;
+    private String pendingDeleteCustomId;
+    private String customActionError;
 
     BridgeCustomPresets customPresets() { return customPresets; }
 
@@ -109,6 +111,21 @@ final class BridgePresetBrowserPanel {
             ImGui.inputTextWithHint("##preset_search", tr("preset_search_hint"), search);
             ImGui.sameLine(0, 12);
             ImGui.checkbox(tr("preset_auto_close"), autoClose);
+
+            if (customPresets.isLoadCorrupt()) {
+                ImGui.textColored(PluginUiColors.ERROR, tr("custom_presets_corrupt"));
+                if (ImGui.button(tr("custom_presets_quarantine"), ImGui.getContentRegionAvailX(), 0)) {
+                    try {
+                        customPresets.discardCorruptFile();
+                        customActionError = null;
+                    } catch (Exception ex) {
+                        customActionError = tr("save_error");
+                    }
+                }
+            }
+            if (customActionError != null) {
+                ImGui.textColored(PluginUiColors.ERROR, customActionError);
+            }
 
             // 分类胶囊
             renderCategoryPill(-1, tr("preset_all"));
@@ -210,11 +227,33 @@ final class BridgePresetBrowserPanel {
                     }
                     if (customDetail != null) {
                         ImGui.spacing();
-                        if (ImGui.button(tr("preset_delete_custom"), ImGui.getContentRegionAvailX(), 0)) {
-                            try {
-                                customPresets.delete(customDetail.id());
-                                selectedPresetId = BridgeProject.SLAB;
-                            } catch (Exception ignored) {}
+                        String deleteId = customDetail.id();
+                        if (!deleteId.equals(pendingDeleteCustomId)) {
+                            if (ImGui.button(tr("preset_delete_custom"), ImGui.getContentRegionAvailX(), 0)) {
+                                pendingDeleteCustomId = deleteId;
+                            }
+                        } else {
+                            ImGui.textColored(PluginUiColors.WARNING, tr("preset_delete_confirm"));
+                            float half = Math.max(1f, (ImGui.getContentRegionAvailX()
+                                - ImGui.getStyle().getItemSpacingX()) / 2f);
+                            if (ImGui.button(tr("remove") + "##preset_delete_ok", half, 0)) {
+                                try {
+                                    if (!customPresets.delete(deleteId)) {
+                                        customActionError = tr("preset_delete_missing");
+                                    } else {
+                                        selectedPresetId = BridgeProject.SLAB;
+                                        customActionError = null;
+                                    }
+                                } catch (Exception ex) {
+                                    customActionError = "custom_presets_corrupt".equals(ex.getMessage())
+                                        ? tr("custom_presets_corrupt") : tr("save_error");
+                                }
+                                pendingDeleteCustomId = null;
+                            }
+                            ImGui.sameLine();
+                            if (ImGui.button(tr("cancel") + "##preset_delete_cancel", half, 0)) {
+                                pendingDeleteCustomId = null;
+                            }
                         }
                     }
                 }
