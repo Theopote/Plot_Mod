@@ -670,6 +670,7 @@
   "plugin.bridge.undo_world_build": "撤销建造",
   "plugin.bridge.tip_undo_world_build": "一键撤销最近一次写入世界的桥梁建造",
   "plugin.bridge.tip_undo_dirty": "存在未应用的草稿编辑，请先「应用」或「放弃」后再撤销/重做",
+  "plugin.bridge.tip_manage_dirty": "存在未应用的草稿编辑，请先「应用」或「放弃」后再新建/复制/删除",
   "plugin.bridge.tip_structure": "选择桥梁结构类型（曲线/纵坡支持梁桥；直平桥支持拱桥、桁架、斜拉、悬索、刚构等）",
   "plugin.bridge.tip_preview": "计算完整方块施工方案并在世界中预览（尚未写入方块）",
   "plugin.bridge.tip_prepare": "确认方块数量与施工范围后再正式写入世界",

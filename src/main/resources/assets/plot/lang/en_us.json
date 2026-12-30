@@ -799,6 +799,7 @@
   "plugin.bridge.undo_world_build": "Undo Build",
   "plugin.bridge.tip_undo_world_build": "Undo the last bridge construction in the world",
   "plugin.bridge.tip_undo_dirty": "Apply or discard pending draft edits before undoing/redoing",
+  "plugin.bridge.tip_manage_dirty": "Apply or discard pending draft edits before creating, duplicating, or deleting",
   "plugin.bridge.tip_structure": "Choose bridge structural type (curved/sloped bridges support beam girders; multi-span arches supported on straight level spans)",
   "plugin.bridge.tip_preview": "Compute the full voxel construction plan and preview in-world before building",
   "plugin.bridge.tip_prepare": "Review block count and confirm before writing blocks into the world",

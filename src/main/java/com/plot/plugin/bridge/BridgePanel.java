@@ -623,6 +623,61 @@ public final class BridgePanel {
         return bridges.get(Math.floorMod(index + delta, bridges.size()));
     }
 
+    private static float equalButtonWidth(int count) {
+        float spacing = ImGui.getStyle().getItemSpacingX();
+        return Math.max(1f, (ImGui.getContentRegionAvailX() - spacing * Math.max(0, count - 1)) / Math.max(1, count));
+    }
+
+    /** 桥梁列表：改名 + 新建/副本/删除（切换已上移到标签顶部下拉）。 */
+    private void renderBridgeListCard() {
+        if (selected != null) {
+            dirty |= ImGui.inputText(tr("title"), name);
+        }
+        if (selected == null) {
+            if (ImGui.button(tr("new") + "##bridge_list_new", ImGui.getContentRegionAvailX(), 0f)) {
+                add(Design.draft(tr("default_name") + " " + (session.project().bridges().size() + 1)));
+            }
+            return;
+        }
+        if (!deleting) {
+            float buttonW = equalButtonWidth(3);
+            boolean manageDisabled = dirty;
+            if (manageDisabled) ImGui.beginDisabled();
+            if (ImGui.button(tr("new") + "##bridge_list_new", buttonW, 0f)) {
+                add(Design.draft(tr("default_name") + " " + (session.project().bridges().size() + 1)));
+            }
+            if (manageDisabled && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+                ImGui.setTooltip(tr("tip_manage_dirty"));
+            }
+            ImGui.sameLine();
+            if (ImGui.button(tr("copy") + "##bridge_list_copy", buttonW, 0f)) {
+                String copyName = selected.name() + " " + tr("copy");
+                if (copyName.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > BridgeProject.NAME_BYTES) {
+                    copyName = tr("copy") + " " + (session.project().bridges().size() + 1);
+                }
+                add(selected.copy(copyName));
+            }
+            if (manageDisabled && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+                ImGui.setTooltip(tr("tip_manage_dirty"));
+            }
+            ImGui.sameLine();
+            if (ImGui.button(tr("delete") + "##bridge_list_delete", buttonW, 0f)) deleting = true;
+            if (manageDisabled && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+                ImGui.setTooltip(tr("tip_manage_dirty"));
+            }
+            if (manageDisabled) ImGui.endDisabled();
+        } else {
+            float buttonW = equalButtonWidth(2);
+            if (ImGui.button(tr("remove") + "##bridge_list_remove", buttonW, 0f)) {
+                BridgeProject remaining = session.project().remove(selected.id());
+                commit(remaining, remaining.bridges().stream().findFirst().orElse(null));
+            }
+            ImGui.sameLine();
+            if (ImGui.button(tr("cancel") + "##bridge_list_cancel", buttonW, 0f)) deleting = false;
+            wrappedStatus(PluginUiColors.WARNING, tr("confirm"));
+        }
+    }
+
     public void render() {
         invalidateDraftCache();
         runtime.tick(selected);
@@ -639,19 +694,21 @@ public final class BridgePanel {
                         redoDesign();
                     }
                 }
-                // 当前桥名与切换放在「路径 → 桥梁列表」下拉中（对齐道路插件，不在顶栏重复名称）
+                // 切换在各标签顶部的下拉；改名在「路径 → 桥梁列表」
                 renderDesignHistoryToolbar();
                 Design summaryView = draftView();
                 renderSummaryBar(summaryView != null ? summaryView : selected);
             }
             if (dirty) {
                 wrappedStatus(PluginUiColors.WARNING, tr("pending"));
-                if (primaryButton(tr("apply"), 0f)) edit(this::edited);
-                nextAction("discard");
-                if (ImGui.button(tr("discard"))) select(selected);
+                float actionW = equalButtonWidth(2);
+                if (primaryButton(tr("apply"), actionW)) edit(this::edited);
+                ImGui.sameLine();
+                if (ImGui.button(tr("discard"), actionW, 0f)) select(selected);
             }
             if ("save_error".equals(error) && session.failure() == null) error = null;
             if (error != null) wrappedStatus(PluginUiColors.ERROR, tr(error));
+            if (selected != null || dirty) ImGui.separator();
             if (ImGui.beginTabBar("##bridge_tabs", 0)) {
                 PluginTabScrollUi.renderTab("plugin.bridge.path", "##path", this::path);
                 PluginTabScrollUi.renderTab("plugin.bridge.design", "##design", this::design);
@@ -758,35 +815,9 @@ public final class BridgePanel {
     }
     private void path() {
         renderBridgeSelector();
+        PluginSectionCard.render("bridge.project_list", tr("card_bridge_list"), null,
+            PluginSectionCard.SectionTone.LEVEL_1, true, this::renderBridgeListCard);
         if (!dirty) {
-            PluginSectionCard.render("bridge.project_list", tr("card_bridge_list"), null,
-                PluginSectionCard.SectionTone.LEVEL_1, true, () -> {
-                    if (ImGui.button(tr("new"))) {
-                        add(Design.draft(tr("default_name") + " " + (session.project().bridges().size() + 1)));
-                    }
-                    if (selected != null) {
-                        ImGui.sameLine();
-                        if (!deleting) {
-                            if (ImGui.button(tr("copy"))) {
-                                String copyName = selected.name() + " " + tr("copy");
-                                if (copyName.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > BridgeProject.NAME_BYTES) {
-                                    copyName = tr("copy") + " " + (session.project().bridges().size() + 1);
-                                }
-                                add(selected.copy(copyName));
-                            }
-                            ImGui.sameLine();
-                            if (ImGui.button(tr("delete"))) deleting = true;
-                        } else {
-                            if (ImGui.button(tr("remove"))) {
-                                BridgeProject remaining = session.project().remove(selected.id());
-                                commit(remaining, remaining.bridges().stream().findFirst().orElse(null));
-                            }
-                            ImGui.sameLine();
-                            if (ImGui.button(tr("cancel"))) deleting = false;
-                        }
-                    }
-                    if (deleting) wrappedStatus(PluginUiColors.WARNING, tr("confirm"));
-                });
             PluginSectionCard.render("bridge.road_import", tr("card_road_import"), null,
                 PluginSectionCard.SectionTone.LEVEL_2,
                 (selected != null && selected.source() != null) || runtime.selectedRoad() != null,
@@ -795,7 +826,6 @@ public final class BridgePanel {
         if (!hasDesign()) return;
         PluginSectionCard.render("bridge.alignment", tr("card_alignment"), null,
             PluginSectionCard.SectionTone.LEVEL_1, true, () -> {
-                dirty |= ImGui.inputText(tr("title"), name);
                 if (ImGui.button(tr("pick"))) {
                     try {
                         Alignment picked = runtime.pick();
@@ -1730,7 +1760,10 @@ public final class BridgePanel {
             ImGui.textWrapped(tr("single"));
             return;
         }
-        if (selected.alignment() == null) return;
+        if (selected.alignment() == null) {
+            wrappedStatus(PluginUiColors.WARNING, tr("PATH_REQUIRED"));
+            return;
+        }
         if (BridgeApproach.active(selected)) {
             if (ImGui.button(tr("approach_read"))) runtime.analyzeApproach(selected);
             var analysis = runtime.approachAnalysis();
