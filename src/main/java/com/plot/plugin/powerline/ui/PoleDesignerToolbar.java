@@ -16,10 +16,13 @@ final class PoleDesignerToolbar {
             boolean canRedo,
             Runnable onUndo,
             Runnable onRedo) {
+        float buttonWidth = Math.max(1f,
+            (ImGui.getContentRegionAvailX() - ImGui.getStyle().getItemSpacingX()) / 2.0f);
+
         if (!canUndo) {
             ImGui.beginDisabled();
         }
-        if (ImGui.button(PlotI18n.tr("plugin.powerline.undo"), 0, 0)) {
+        if (ImGui.button(PlotI18n.tr("plugin.powerline.undo") + "##pole_designer_undo", buttonWidth, 0)) {
             onUndo.run();
         }
         if (!canUndo) {
@@ -29,7 +32,7 @@ final class PoleDesignerToolbar {
         if (!canRedo) {
             ImGui.beginDisabled();
         }
-        if (ImGui.button(PlotI18n.tr("plugin.powerline.redo"), 0, 0)) {
+        if (ImGui.button(PlotI18n.tr("plugin.powerline.redo") + "##pole_designer_redo", buttonWidth, 0)) {
             onRedo.run();
         }
         if (!canRedo) {

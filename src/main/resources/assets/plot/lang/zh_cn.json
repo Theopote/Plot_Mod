@@ -241,7 +241,7 @@
   "plugin.bridge.invalid_budget": "桥面估算体积超出 800 万格预算，请缩小尺寸。",
   "plugin.bridge.retry": "重试上次操作",
   "plugin.bridge.name": "桥梁设计器",
-  "plugin.bridge.desc": "设计与建造多种桥型（梁桥、拱桥、刚构、桁架、斜拉、悬索、栈桥与廊桥），支持弯桥、纵坡、桥墩、桥台与引道",
+  "plugin.bridge.desc": "设计与建造多种类型的桥梁",
   "plugin.bridge.path": "路径",
   "plugin.bridge.design": "设计",
   "plugin.bridge.components": "构件",

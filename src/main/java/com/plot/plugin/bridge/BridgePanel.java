@@ -8,6 +8,7 @@ import com.plot.plugin.ui.PluginSectionCard;
 import com.plot.plugin.ui.PluginUiColors;
 import com.plot.utils.PlotI18n;
 import imgui.ImGui;
+import imgui.flag.ImGuiDir;
 import imgui.flag.ImGuiFocusedFlags;
 import imgui.flag.ImGuiKey;
 import com.plot.core.context.PluginContext;
@@ -509,6 +510,119 @@ public final class BridgePanel {
         wrappedStatus(PluginUiColors.STATUS_INFO, sb.toString());
     }
 
+    /** 撤销 / 重做（及可选「撤销建造」）等宽并排占满一行。 */
+    private void renderDesignHistoryToolbar() {
+        boolean showWorldUndo = runtime.canUndoWorldBuild();
+        int count = showWorldUndo ? 3 : 2;
+        float spacing = ImGui.getStyle().getItemSpacingX();
+        float buttonWidth = Math.max(1f, (ImGui.getContentRegionAvailX() - spacing * (count - 1)) / count);
+
+        ImGui.beginDisabled(!canUndoDesign());
+        if (ImGui.button(tr("undo_action") + "##design_undo", buttonWidth, 0)) undoDesign();
+        ImGui.endDisabled();
+        if (dirty && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+            ImGui.setTooltip(tr("tip_undo_dirty"));
+        }
+
+        ImGui.sameLine();
+        ImGui.beginDisabled(!canRedoDesign());
+        if (ImGui.button(tr("redo_action") + "##design_redo", buttonWidth, 0)) redoDesign();
+        ImGui.endDisabled();
+        if (dirty && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+            ImGui.setTooltip(tr("tip_undo_dirty"));
+        }
+
+        if (showWorldUndo) {
+            ImGui.sameLine();
+            if (ImGui.button(tr("undo_world_build") + "##top_undo_world", buttonWidth, 0)) {
+                runtime.undoLastWorldBuild();
+            }
+            if (ImGui.isItemHovered()) ImGui.setTooltip(tr("tip_undo_world_build"));
+        }
+    }
+
+    /**
+     * 标签页正文顶部的桥梁切换条：多桥时两侧箭头 + 中间下拉（对齐道路编辑区选择器）。
+     * 有未应用草稿时禁用切换，避免悄悄丢弃编辑。
+     */
+    private void renderBridgeSelector() {
+        List<Design> bridges = session.project().bridges();
+        if (bridges.isEmpty()) {
+            return;
+        }
+        String preview = selected != null
+            ? (name.get().isBlank() ? selected.name() : name.get())
+            : tr("select");
+        String currentId = selected != null ? selected.id() : "";
+        boolean canSwitch = !dirty && !deleting;
+        float spacing = ImGui.getStyle().getItemSpacingX();
+        boolean showNav = bridges.size() > 1;
+        float comboWidth = ImGui.getContentRegionAvailX();
+        if (showNav) {
+            float navWidth = ImGui.getFrameHeight();
+            comboWidth = Math.max(48f, comboWidth - navWidth * 2f - spacing * 2f);
+            ImGui.beginDisabled(!canSwitch);
+            if (ImGui.arrowButton("##bridge_nav_prev", ImGuiDir.Left)) {
+                Design prev = adjacentBridge(bridges, currentId, -1);
+                if (prev != null) select(prev);
+            }
+            ImGui.endDisabled();
+            if (!canSwitch && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+                ImGui.setTooltip(tr("tip_undo_dirty"));
+            }
+            ImGui.sameLine(0f, spacing);
+        }
+
+        String comboLabel = showNav ? "##bridge_selector_combo" : tr("select");
+        ImGui.beginDisabled(!canSwitch);
+        ImGui.setNextItemWidth(Math.max(1f, comboWidth));
+        if (ImGui.beginCombo(comboLabel, preview)) {
+            for (Design candidate : bridges) {
+                boolean isSelected = candidate.id().equals(currentId);
+                if (ImGui.selectable(candidate.name() + "##bridge_" + candidate.id(), isSelected)) {
+                    if (!isSelected) select(candidate);
+                }
+                if (isSelected) ImGui.setItemDefaultFocus();
+            }
+            ImGui.endCombo();
+        }
+        ImGui.endDisabled();
+        if (!canSwitch && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+            ImGui.setTooltip(tr("tip_undo_dirty"));
+        }
+
+        if (showNav) {
+            ImGui.sameLine(0f, spacing);
+            ImGui.beginDisabled(!canSwitch);
+            if (ImGui.arrowButton("##bridge_nav_next", ImGuiDir.Right)) {
+                Design next = adjacentBridge(bridges, currentId, 1);
+                if (next != null) select(next);
+            }
+            ImGui.endDisabled();
+            if (!canSwitch && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+                ImGui.setTooltip(tr("tip_undo_dirty"));
+            }
+        }
+        ImGui.spacing();
+    }
+
+    private static Design adjacentBridge(List<Design> bridges, String currentId, int delta) {
+        if (bridges == null || bridges.isEmpty() || currentId == null || currentId.isBlank()) {
+            return null;
+        }
+        int index = -1;
+        for (int i = 0; i < bridges.size(); i++) {
+            if (currentId.equals(bridges.get(i).id())) {
+                index = i;
+                break;
+            }
+        }
+        if (index < 0) {
+            return null;
+        }
+        return bridges.get(Math.floorMod(index + delta, bridges.size()));
+    }
+
     public void render() {
         invalidateDraftCache();
         runtime.tick(selected);
@@ -525,33 +639,8 @@ public final class BridgePanel {
                         redoDesign();
                     }
                 }
-                ImGui.pushTextWrapPos(0f);
-                try {
-                    ImGui.textUnformatted(selected.name());
-                } finally {
-                    ImGui.popTextWrapPos();
-                }
-                nextAction("undo_action");
-                ImGui.beginDisabled(!canUndoDesign());
-                if (ImGui.smallButton(tr("undo_action") + "##design_undo")) undoDesign();
-                ImGui.endDisabled();
-                if (dirty && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
-                    ImGui.setTooltip(tr("tip_undo_dirty"));
-                }
-                nextAction("redo_action");
-                ImGui.beginDisabled(!canRedoDesign());
-                if (ImGui.smallButton(tr("redo_action") + "##design_redo")) redoDesign();
-                ImGui.endDisabled();
-                if (dirty && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
-                    ImGui.setTooltip(tr("tip_undo_dirty"));
-                }
-                if (runtime.canUndoWorldBuild()) {
-                    nextAction("undo_world_build");
-                    if (ImGui.smallButton(tr("undo_world_build") + "##top_undo_world")) {
-                        runtime.undoLastWorldBuild();
-                    }
-                    if (ImGui.isItemHovered()) ImGui.setTooltip(tr("tip_undo_world_build"));
-                }
+                // 当前桥名与切换放在「路径 → 桥梁列表」下拉中（对齐道路插件，不在顶栏重复名称）
+                renderDesignHistoryToolbar();
                 Design summaryView = draftView();
                 renderSummaryBar(summaryView != null ? summaryView : selected);
             }
@@ -668,6 +757,7 @@ public final class BridgePanel {
         }
     }
     private void path() {
+        renderBridgeSelector();
         if (!dirty) {
             PluginSectionCard.render("bridge.project_list", tr("card_bridge_list"), null,
                 PluginSectionCard.SectionTone.LEVEL_1, true, () -> {
@@ -696,12 +786,6 @@ public final class BridgePanel {
                         }
                     }
                     if (deleting) wrappedStatus(PluginUiColors.WARNING, tr("confirm"));
-                    if (selected != null && ImGui.beginCombo(tr("select"), selected.name())) {
-                        for (Design d : session.project().bridges()) {
-                            if (ImGui.selectable(d.name() + "##" + d.id(), d.equals(selected))) select(d);
-                        }
-                        ImGui.endCombo();
-                    }
                 });
             PluginSectionCard.render("bridge.road_import", tr("card_road_import"), null,
                 PluginSectionCard.SectionTone.LEVEL_2,
@@ -1133,6 +1217,7 @@ public final class BridgePanel {
     }
 
     private void design() {
+        renderBridgeSelector();
         if (!hasDesign()) return;
         Design liveView = draftView();
         Section currentSection = liveView != null ? liveView.section() : selected.section();
@@ -1475,6 +1560,7 @@ public final class BridgePanel {
     }
 
     private void components() {
+        renderBridgeSelector();
         if (!hasDesign()) return;
         PluginSectionCard.render("bridge.cross_section_card", tr("cross_editor"), null,
             PluginSectionCard.SectionTone.LEVEL_1, true, () -> {
@@ -1581,6 +1667,7 @@ public final class BridgePanel {
     }
 
     private void generate() {
+        renderBridgeSelector();
         if (!hasDesign()) return;
         Section section = selected.section();
         PluginSectionCard.render("bridge.build_overview", tr("card_build_overview"), null,
@@ -1623,7 +1710,9 @@ public final class BridgePanel {
             if (replay && !complete && !r.isFullSuccess()) wrappedStatus(PluginUiColors.WARNING, tr("retry_history"));
             if (task.operation().equals("construction") && r.success() > 0 && !task.orphaned()) {
                 wrappedStatus(PluginUiColors.HINT_GRAY, tr("undo_hint"));
-                if (runtime.canUndoWorldBuild() && ImGui.button(tr("undo_world_build") + "##gen_undo_world")) {
+                if (runtime.canUndoWorldBuild()
+                        && ImGui.button(tr("undo_world_build") + "##gen_undo_world",
+                            ImGui.getContentRegionAvailX(), 0f)) {
                     runtime.undoLastWorldBuild();
                 }
             }

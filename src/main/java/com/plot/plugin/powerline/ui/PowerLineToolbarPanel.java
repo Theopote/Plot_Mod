@@ -31,11 +31,14 @@ public final class PowerLineToolbarPanel {
     }
 
     private void renderProjectHistoryToolbar() {
+        float buttonWidth = Math.max(1f,
+            (ImGui.getContentRegionAvailX() - ImGui.getStyle().getItemSpacingX()) / 2.0f);
+
         boolean undoDisabled = !ctx.projectHistory().canUndo();
         if (undoDisabled) {
             ImGui.beginDisabled();
         }
-        if (ImGui.button(PlotI18n.tr("plugin.powerline.undo") + "##powerline_project_undo", 0, 0)) {
+        if (ImGui.button(PlotI18n.tr("plugin.powerline.undo") + "##powerline_project_undo", buttonWidth, 0)) {
             ctx.restoreWorkspaceSnapshot(ctx.projectHistory().undo(ctx.project(), ctx.designProject()));
             ctx.selection().retainExisting(ctx.project());
             ctx.setLineNameEditingId("");
@@ -52,7 +55,7 @@ public final class PowerLineToolbarPanel {
         if (redoDisabled) {
             ImGui.beginDisabled();
         }
-        if (ImGui.button(PlotI18n.tr("plugin.powerline.redo") + "##powerline_project_redo", 0, 0)) {
+        if (ImGui.button(PlotI18n.tr("plugin.powerline.redo") + "##powerline_project_redo", buttonWidth, 0)) {
             ctx.restoreWorkspaceSnapshot(ctx.projectHistory().redo(ctx.project(), ctx.designProject()));
             ctx.selection().retainExisting(ctx.project());
             ctx.setLineNameEditingId("");
@@ -75,17 +78,19 @@ public final class PowerLineToolbarPanel {
             return;
         }
 
-        // 世界操作独立换行显示，避免窄侧边栏下右侧按钮被裁切
+        // 标题单独一行；撤销/重做建造等宽占满下一行
         PowerLineUiWidgets.textColored(
             PluginUiColors.HINT_GRAY,
             PlotI18n.tr("plugin.powerline.undo_world_section"));
-        ImGui.sameLine();
+
+        float buttonWidth = Math.max(1f,
+            (ImGui.getContentRegionAvailX() - ImGui.getStyle().getItemSpacingX()) / 2.0f);
 
         boolean undoWorldDisabled = !PowerLineWorldCommands.isPowerLineWorldCommand(undoCommand);
         if (undoWorldDisabled) {
             ImGui.beginDisabled();
         }
-        if (ImGui.button(PlotI18n.tr("plugin.powerline.undo_world") + "##powerline_world_undo", 0, 0)) {
+        if (ImGui.button(PlotI18n.tr("plugin.powerline.undo_world") + "##powerline_world_undo", buttonWidth, 0)) {
             if (commands.undo()) {
                 PowerLineWorldCommandSync.afterUndo(undoCommand, ctx.state());
                 ctx.invalidatePreview();
@@ -103,7 +108,7 @@ public final class PowerLineToolbarPanel {
         if (redoWorldDisabled) {
             ImGui.beginDisabled();
         }
-        if (ImGui.button(PlotI18n.tr("plugin.powerline.redo_world") + "##powerline_world_redo", 0, 0)) {
+        if (ImGui.button(PlotI18n.tr("plugin.powerline.redo_world") + "##powerline_world_redo", buttonWidth, 0)) {
             if (commands.redo()) {
                 PowerLineWorldCommandSync.afterRedo(redoCommand, ctx.state());
                 ctx.invalidatePreview();

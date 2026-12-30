@@ -370,7 +370,7 @@
   "plugin.bridge.invalid_budget": "Estimated deck volume exceeds 8 million blocks. Reduce the dimensions.",
   "plugin.bridge.retry": "Retry last operation",
   "plugin.bridge.name": "Bridge Designer",
-  "plugin.bridge.desc": "Design and build straight beam bridges with land piers",
+  "plugin.bridge.desc": "Design and build multiple types of bridges",
   "plugin.bridge.path": "Path",
   "plugin.bridge.design": "Design",
   "plugin.bridge.components": "Components",
