@@ -223,6 +223,86 @@ final class BridgeProfileEditor {
         return new int[]{s, e};
     }
 
+    static BridgeProfile buildCrownCurve(int startY, int endY, double length) {
+        return buildArchCurve(startY, endY, length, 1);
+    }
+
+    static BridgeProfile buildSagCurve(int startY, int endY, double length) {
+        return buildArchCurve(startY, endY, length, -1);
+    }
+
+    private static BridgeProfile buildArchCurve(int startY, int endY, double length, int sign) {
+        if (!Double.isFinite(length) || length < 4.0) return new BridgeProfile(endY, List.of());
+        // Smooth parabolic vertical curve: y(t) = lerp(startY, endY, t) + sign * 4 * amp * t * (1 - t).
+        // Max extra slope at ends is 4 * amp / length; keep total slope comfortably below 1.0 (100%).
+        double baseSlope = Math.abs(endY - startY) / length;
+        double maxAmp = Math.max(0.0, (0.75 - baseSlope) * length / 4.0);
+        double amp = Math.clamp(length * 0.07, 1.0, Math.min(12.0, maxAmp));
+        if (amp < 1.0) return new BridgeProfile(endY, List.of());
+        int segments = Math.clamp((int) Math.round(length / 6.0), 4, 10);
+        if (segments % 2 != 0) segments++;
+        while (segments > 2 && length / segments < 1.5) segments -= 2;
+        var controls = new ArrayList<BridgeProfile.Control>();
+        int prevY = startY;
+        int prevFrac = 0;
+        for (int i = 1; i < segments; i++) {
+            double t = (double) i / segments;
+            int frac = (int) Math.round(t * SCALE);
+            double linear = startY + (endY - startY) * t;
+            int y = (int) Math.round(linear + sign * 4.0 * amp * t * (1.0 - t));
+            double segDist = length * (frac - prevFrac) / SCALE;
+            int maxStep = Math.max(0, (int) Math.floor(segDist));
+            y = Math.clamp(y, prevY - maxStep, prevY + maxStep);
+            controls.add(new BridgeProfile.Control(frac, y));
+            prevY = y;
+            prevFrac = frac;
+        }
+        return new BridgeProfile(endY, controls);
+    }
+
+    static BridgeProfile buildWaveCurve(int startY, int endY, double length) {
+        if (!Double.isFinite(length) || length < 8.0) return new BridgeProfile(endY, List.of());
+        // Smooth S-wave vertical curve: y(t) = lerp(startY, endY, t) + amp * sin(2 * pi * t).
+        double baseSlope = Math.abs(endY - startY) / length;
+        double maxAmp = Math.max(0.0, (0.75 - baseSlope) * length / (2.0 * Math.PI));
+        double amp = Math.clamp(length * 0.05, 1.0, Math.min(8.0, maxAmp));
+        if (amp < 1.0) return new BridgeProfile(endY, List.of());
+        int segments = Math.clamp((int) Math.round(length / 5.0), 6, 12);
+        while (segments > 4 && length / segments < 1.5) segments--;
+        var controls = new ArrayList<BridgeProfile.Control>();
+        int prevY = startY;
+        int prevFrac = 0;
+        for (int i = 1; i < segments; i++) {
+            double t = (double) i / segments;
+            int frac = (int) Math.round(t * SCALE);
+            double linear = startY + (endY - startY) * t;
+            int y = (int) Math.round(linear + amp * Math.sin(2.0 * Math.PI * t));
+            double segDist = length * (frac - prevFrac) / SCALE;
+            int maxStep = Math.max(0, (int) Math.floor(segDist));
+            y = Math.clamp(y, prevY - maxStep, prevY + maxStep);
+            controls.add(new BridgeProfile.Control(frac, y));
+            prevY = y;
+            prevFrac = frac;
+        }
+        return new BridgeProfile(endY, controls);
+    }
+
+    private void loadCurveTemplate(int startY, BridgeProfile tpl) {
+        stations.clear();
+        levels.clear();
+        stations.add(0);
+        levels.add(startY);
+        for (var c : tpl.controls()) {
+            stations.add(c.fraction());
+            levels.add(c.y());
+        }
+        stations.add(SCALE);
+        levels.add(tpl.endY());
+        select(stations.size() / 2);
+        fit();
+        error = null;
+    }
+
     private void select(int index) {
         selected = Math.clamp(index, 0, Math.max(0, levels.size() - 1));
         if (!levels.isEmpty()) field.set(levels.get(selected));
@@ -635,17 +715,15 @@ final class BridgeProfileEditor {
             }
             ImGui.sameLine();
             if (ImGui.smallButton(tr("profile_crown"))) {
-                int sY = levels.getFirst(), eY = levels.getLast();
-                int maxLegalRise = Math.max(1, (int) Math.floor(length * 0.45) - Math.abs(eY - sY) / 2);
-                int crownRise = Math.clamp((int) Math.round(length * 0.06), 1, Math.min(10, maxLegalRise));
-                int midY = Math.max(sY, eY) + crownRise;
-                stations.clear(); levels.clear();
-                stations.add(0); levels.add(sY);
-                stations.add(SCALE / 2); levels.add(midY);
-                stations.add(SCALE); levels.add(eY);
-                select(1);
-                fit();
-                error = null;
+                loadCurveTemplate(levels.getFirst(), buildCrownCurve(levels.getFirst(), levels.getLast(), length));
+            }
+            ImGui.sameLine();
+            if (ImGui.smallButton(tr("profile_sag"))) {
+                loadCurveTemplate(levels.getFirst(), buildSagCurve(levels.getFirst(), levels.getLast(), length));
+            }
+            ImGui.sameLine();
+            if (ImGui.smallButton(tr("profile_wave"))) {
+                loadCurveTemplate(levels.getFirst(), buildWaveCurve(levels.getFirst(), levels.getLast(), length));
             }
             ImGui.sameLine();
             if (ImGui.smallButton(tr("profile_flat"))) {

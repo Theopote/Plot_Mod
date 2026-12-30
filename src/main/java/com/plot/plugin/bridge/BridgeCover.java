@@ -18,7 +18,7 @@ public record BridgeCover(boolean gabled, int height, int spacing, int rise, boo
     void validate(Design d) {
         var s = d.section();
         double len = BridgePath.constructionLength(d.alignment(), s.width());
-        if (d.profile() != null || s.structure().straightLevelOnly()
+        if (s.structure().straightLevelOnly()
                 || s.crossSection() != null || s.width() < 7 || len < 6
                 || rise > (s.width() - 1) / 2) throw new IllegalArgumentException("cover_size");
     }
@@ -26,18 +26,22 @@ public record BridgeCover(boolean gabled, int height, int spacing, int rise, boo
     void append(Design d, SlabPlanner.Site site, List<Write> writes, Map<Write, Role> roles,
                 Map<Role, String> palette, ProbeBudget budget) {
         if (!(site instanceof BridgeSupports.Land land)) throw new IllegalArgumentException("no_ground");
-        var frame = new BridgeMembers(d, List.of(), 0);
+        Design planRef = d.profile() == null ? d
+            : d.edit(d.name(), d.alignment(), d.elevation(), d.section(), null, d.spans());
+        var frame = new BridgeMembers(planRef, List.of(), 0);
         int divisions = Math.max(1, (int) Math.round((frame.length - 1) / spacing));
-        int walk = (int) d.elevation();
+        var walks = new LinkedHashMap<Cell, Integer>();
         var tops = new LinkedHashMap<Cell, Integer>();
         var posts = new HashSet<Cell>();
         for (var entry : roles.entrySet()) if (entry.getValue() == Role.DECK_SURFACE) {
             var w = entry.getKey();
             var c = new Cell(w.x(), w.z());
+            int cellWalk = w.y() + 1;
+            walks.put(c, cellWalk);
             double u = Math.abs(frame.lateral(c));
             double fromEdge = Math.max(0, frame.width / 2 - .5 - u);
             int up = (int) Math.round(rise * fromEdge / (frame.width / 2 - .5));
-            tops.put(c, walk + height + up);
+            tops.put(c, cellWalk + height + up);
             double s = frame.station(c);
             double t = (s - .5) * divisions / (frame.length - 1);
             boolean atPost = Math.abs(t - Math.rint(t)) * (frame.length - 1) / divisions <= .55;
@@ -46,7 +50,7 @@ public record BridgeCover(boolean gabled, int height, int spacing, int rise, boo
         if (posts.size() < 4) throw new IllegalArgumentException("cover_size");
         for (var entry : tops.entrySet()) {
             Cell c = entry.getKey();
-            int x = c.x(), z = c.z(), top = entry.getValue(), bottom = top;
+            int x = c.x(), z = c.z(), walk = walks.get(c), top = entry.getValue(), bottom = top;
             for (var adjacent : List.of(new Cell(x - 1, z), new Cell(x + 1, z),
                     new Cell(x, z - 1), new Cell(x, z + 1)))
                 bottom = Math.min(bottom, tops.getOrDefault(adjacent, top));
@@ -78,10 +82,11 @@ public record BridgeCover(boolean gabled, int height, int spacing, int rise, boo
         }
         // Add 1-block overhanging eaves along both lateral sides for gabled roofs.
         if (gabled) {
-            int eaveY = height >= 4 ? walk + height - 1 : walk + height;
-            var eaves = new LinkedHashSet<Cell>();
+            var eaves = new LinkedHashMap<Cell, Integer>();
             for (Cell c : tops.keySet()) {
                 if (Math.abs(frame.lateral(c)) < frame.width / 2 - 1.25) continue;
+                int cellWalk = walks.get(c);
+                int eaveY = height >= 4 ? cellWalk + height - 1 : cellWalk + height;
                 for (var adj : List.of(new Cell(c.x() - 1, c.z()), new Cell(c.x() + 1, c.z()),
                         new Cell(c.x(), c.z() - 1), new Cell(c.x(), c.z() + 1))) {
                     if (tops.containsKey(adj)) continue;
@@ -89,12 +94,14 @@ public record BridgeCover(boolean gabled, int height, int spacing, int rise, boo
                     double st = frame.station(adj);
                     if (lat > frame.width / 2 - 0.5 && lat <= frame.width / 2 + 1.25
                             && st >= 0 && st <= frame.length) {
-                        eaves.add(adj);
+                        eaves.merge(adj, eaveY, Math::min);
                     }
                 }
             }
             String roofState = BridgePlanner.orientPillarState(palette.get(Role.ROOF), Role.ROOF, d.alignment());
-            for (Cell eave : eaves) {
+            for (var entry : eaves.entrySet()) {
+                Cell eave = entry.getKey();
+                int eaveY = entry.getValue();
                 if (writes.size() >= SlabPlanner.MAX_WRITES) throw new IllegalArgumentException("budget");
                 budget.read(eave);
                 var open = land.probe(eave, eaveY);

@@ -713,7 +713,10 @@ public final class BridgePanel {
                     }
                 }
                 ImGui.sameLine();
-                var pathEdit = pathEditor.render(this::draftAlignment, runtime::pick);
+                var pathEdit = pathEditor.render(this::draftAlignment, () -> {
+                    Design v = draftView();
+                    return v != null ? v.section().width() : (selected != null ? selected.section().width() : 7.0);
+                }, runtime::pick);
                 if (pathEdit != null) {
                     if (pathEdit.reversed() && profile != null) {
                         try {

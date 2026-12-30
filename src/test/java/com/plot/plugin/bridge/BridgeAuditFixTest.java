@@ -403,4 +403,61 @@ final class BridgeAuditFixTest {
         assertEquals(62, ends[0], "wet start end should fit to water level rather than riverbed");
         assertEquals(64, ends[1]);
     }
+
+    @Test void pathEditorCCurveSCurveAndMirrorGenerateBuildableCurvedBridges() {
+        var a = new BridgePath.Point(0, 0);
+        var b = new BridgePath.Point(60, 0);
+        var slab = PRESETS.get(SLAB);
+
+        var cTpl = BridgePathEditor.buildCCurve(a, b, slab.width());
+        assertEquals(3, cTpl.points().size());
+        assertTrue(cTpl.radius() > slab.width() / 2 + 0.5);
+        var cAlign = new Alignment(Space.WORLD_XZ, a.x(), a.z(), b.x(), b.z(),
+            new BridgePath.Shape(cTpl.points().subList(1, 2), cTpl.radius()));
+        var cPlan = plan(Design.draft("c-bridge").edit("c-bridge", cAlign, 64, slab));
+        assertTrue(cPlan.count(Role.DECK_SURFACE) > 0);
+
+        var sTpl = BridgePathEditor.buildSCurve(a, b, slab.width());
+        assertEquals(4, sTpl.points().size());
+        assertTrue(sTpl.radius() > slab.width() / 2 + 0.5);
+        assertTrue(sTpl.points().get(1).z() * sTpl.points().get(2).z() < 0,
+            "S-curve interior nodes should offset to opposite sides");
+        var sAlign = new Alignment(Space.WORLD_XZ, a.x(), a.z(), b.x(), b.z(),
+            new BridgePath.Shape(sTpl.points().subList(1, 3), sTpl.radius()));
+        var sPlan = plan(Design.draft("s-bridge").edit("s-bridge", sAlign, 64, slab));
+        assertTrue(sPlan.count(Role.DECK_SURFACE) > 0);
+
+        var mirrored = BridgePathEditor.mirrorInterior(sTpl.points());
+        assertEquals(-sTpl.points().get(1).z(), mirrored.get(1).z(), 1e-6);
+        assertEquals(-sTpl.points().get(2).z(), mirrored.get(2).z(), 1e-6);
+    }
+
+    @Test void smoothVerticalCurveTemplatesBuildArchedBeamAndCoveredBridges() {
+        var crown = BridgeProfileEditor.buildCrownCurve(64, 64, 48.0);
+        assertTrue(crown.controls().size() >= 3, "parabolic crown should have smooth multi-point arc");
+        crown.validate(64, 48.0);
+        int midCrownY = crown.controls().get(crown.controls().size() / 2).y();
+        assertTrue(midCrownY > 64, "parabolic crown midpoint should arch upward");
+
+        var sag = BridgeProfileEditor.buildSagCurve(64, 64, 48.0);
+        assertTrue(sag.controls().size() >= 3);
+        sag.validate(64, 48.0);
+        assertTrue(sag.controls().get(sag.controls().size() / 2).y() < 64, "sag midpoint should dip downward");
+
+        var wave = BridgeProfileEditor.buildWaveCurve(64, 64, 48.0);
+        assertTrue(wave.controls().size() >= 4);
+        wave.validate(64, 48.0);
+
+        // Covered bridge follows parabolic arched deck cleanly (roof rises along the vertical curve).
+        var coverSection = PRESETS.get("bridge.cover.wood");
+        var archedCover = Design.draft("arched-cover").edit("arched-cover",
+            new Alignment(Space.WORLD_XZ, 0, 0, 48, 0), 64, coverSection, crown);
+        var p = plan(archedCover);
+        assertTrue(p.count(Role.ROOF) > 0 && p.count(Role.COVER_POST) > 0);
+        int minRoofY = p.roles().entrySet().stream()
+            .filter(e -> e.getValue() == Role.ROOF).mapToInt(e -> e.getKey().y()).min().orElse(0);
+        int maxRoofY = p.roles().entrySet().stream()
+            .filter(e -> e.getValue() == Role.ROOF).mapToInt(e -> e.getKey().y()).max().orElse(0);
+        assertTrue(maxRoofY - minRoofY >= 4, "covered bridge roof should follow arched deck elevation");
+    }
 }
