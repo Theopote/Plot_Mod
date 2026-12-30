@@ -149,6 +149,8 @@ public final class PowerLineStyleQuickTunePanel {
         renderTopWireMaterialRow(line, base);
         renderSagRow(line);
         endTuneTable();
+        ImGui.spacing();
+        renderPreciseSagCard(line);
     }
 
     private boolean beginTuneTable(String sectionId) {
@@ -329,7 +331,9 @@ public final class PowerLineStyleQuickTunePanel {
             labels[i] = PlotI18n.tr("plugin.powerline.style.sag." + sag.name().toLowerCase());
         }
         renderInlineSagSegments(line, labels, selected);
-        ImGui.spacing();
+    }
+
+    private void renderPreciseSagCard(PowerLineFootprint line) {
         PluginSectionCard.render(
             "##pl_sag_precise",
             PlotI18n.tr("plugin.powerline.style.sag.precise_section"),
