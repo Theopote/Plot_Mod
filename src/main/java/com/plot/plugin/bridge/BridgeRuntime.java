@@ -436,7 +436,11 @@ final class BridgeRuntime {
     Alignment pick() {
         var selection = ctx.appState().getSelectedShapes();
         if (selection.size() != 1) throw new IllegalArgumentException("pick_line");
-        var shape = selection.getFirst();
+        return toAlignment(selection.getFirst());
+    }
+
+    Alignment toAlignment(com.plot.core.model.Shape shape) {
+        if (shape == null) throw new IllegalArgumentException("pick_line");
         try {
             site.projection();
             if (shape instanceof LineShape line) {

@@ -251,4 +251,39 @@ final class BridgeUiAuditRegressionTest {
         assertNull(BridgeCanvasInteractionController.moveAnchor(curved, 5, 10.0, 10.0));
         assertNull(BridgeCanvasInteractionController.moveAnchor(curved, 0, Double.NaN, 10.0));
     }
+
+    @Test
+    void centerlinePickSessionSupportsSingleAndMultiPathCreation() {
+        var line1 = new com.plot.core.geometry.shapes.LineShape(
+            new com.plot.api.geometry.Vec2d(0, 0), new com.plot.api.geometry.Vec2d(30, 0));
+        var poly = new com.plot.core.geometry.shapes.PolylineShape(List.of(
+            new com.plot.api.geometry.Vec2d(0, 10),
+            new com.plot.api.geometry.Vec2d(20, 20),
+            new com.plot.api.geometry.Vec2d(40, 10)), false);
+        var circle = new com.plot.core.geometry.shapes.CircleShape(
+            new com.plot.api.geometry.Vec2d(5, 5), 10);
+
+        assertTrue(BridgeCenterlinePickSession.isAdoptableShape(line1));
+        assertTrue(BridgeCenterlinePickSession.isAdoptableShape(poly));
+        assertFalse(BridgeCenterlinePickSession.isAdoptableShape(circle));
+        assertTrue(BridgeCenterlinePickSession.isBridgeCenterline(List.of(line1)));
+        assertFalse(BridgeCenterlinePickSession.isBridgeCenterline(List.of(line1, poly)));
+
+        var adoptable = BridgeCenterlinePickSession.findAdoptableShapes(List.of(line1, circle, poly));
+        assertEquals(2, adoptable.size());
+
+        var session = new BridgeCenterlinePickSession();
+        session.begin(null);
+        assertTrue(session.isActive());
+        assertEquals(BridgeCenterlinePickSession.Result.NEED_SELECTION, session.confirmNow(null).result());
+
+        session.mergeSelectionChange(List.of(), List.of(line1), false);
+        session.mergeSelectionChange(List.of(line1), List.of(poly), false);
+        assertEquals(2, session.candidateCount(null));
+
+        var outcome = session.confirmNow(null);
+        assertEquals(BridgeCenterlinePickSession.Result.SUCCESS, outcome.result());
+        assertEquals(2, outcome.paths().size());
+        assertFalse(session.isActive());
+    }
 }

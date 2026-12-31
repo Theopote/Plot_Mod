@@ -920,35 +920,17 @@ public final class BridgePanel {
             ImGui.endChild();
             ImGui.spacing();
         }
-        if (centerlinePick.isActive()) {
-            wrappedStatus(PluginUiColors.STATUS_INFO, tr("new_pick_active"));
-            wrappedStatus(PluginUiColors.HINT_GRAY, tr("new_pick_hint"));
-            if (ImGui.button(tr("new_pick_cancel") + "##bridge_pick_cancel", ImGui.getContentRegionAvailX(), 0f)) {
-                cancelCenterlinePick();
-            }
-            return;
-        }
         if (selected != null) {
             dirty |= ImGui.inputText(tr("title"), name);
         }
         if (selected == null) {
-            if (ImGui.button(tr("new") + "##bridge_list_new", ImGui.getContentRegionAvailX(), 0f)) {
-                beginNewBridgeFromCanvas();
-            }
-            if (ImGui.isItemHovered()) UIUtils.setTooltip(tr("new_pick_tooltip"));
+            wrappedStatus(PluginUiColors.HINT_GRAY, tr("empty_pick_hint"));
             return;
         }
         if (!deleting) {
-            float buttonW = equalButtonWidth(3);
-            boolean manageDisabled = dirty;
+            float buttonW = equalButtonWidth(2);
+            boolean manageDisabled = dirty || centerlinePick.isActive();
             if (manageDisabled) ImGui.beginDisabled();
-            if (ImGui.button(tr("new") + "##bridge_list_new", buttonW, 0f)) {
-                beginNewBridgeFromCanvas();
-            }
-            if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
-                UIUtils.setTooltip(manageDisabled ? tr("tip_manage_dirty") : tr("new_pick_tooltip"));
-            }
-            ImGui.sameLine();
             if (ImGui.button(tr("copy") + "##bridge_list_copy", buttonW, 0f)) {
                 String copyName = selected.name() + " " + tr("copy");
                 if (copyName.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > BridgeProject.NAME_BYTES) {
@@ -961,7 +943,7 @@ public final class BridgePanel {
             }
             if (manageDisabled) ImGui.endDisabled();
             ImGui.sameLine();
-            boolean deleteDisabled = dirty || selectedBridgeIds.isEmpty();
+            boolean deleteDisabled = dirty || centerlinePick.isActive() || selectedBridgeIds.isEmpty();
             if (deleteDisabled) ImGui.beginDisabled();
             String deleteLabel = selectedBridgeIds.size() > 1
                 ? PlotI18n.tr("plugin.bridge.delete_selected", selectedBridgeIds.size())
@@ -1141,8 +1123,43 @@ public final class BridgePanel {
             ImGui.textWrapped(tr("road_grade".equals(invalid.getMessage()) ? "invalid_road_grade" : "road_range"));
         }
     }
+    private void renderPickPathSection() {
+        if (centerlinePick.isActive()) {
+            int count = centerlinePick.candidateCount(host != null ? host.appState() : null);
+            String activeText = count > 0
+                ? PlotI18n.tr("plugin.bridge.pick_path_count", count)
+                : tr("new_pick_active");
+            wrappedStatus(PluginUiColors.STATUS_INFO, activeText);
+            wrappedStatus(PluginUiColors.HINT_GRAY, tr("new_pick_hint"));
+            if (count > 0) {
+                float btnW = equalButtonWidth(2);
+                if (primaryButton(PlotI18n.tr("plugin.bridge.pick_path_confirm", count) + "##bridge_pick_confirm", btnW)) {
+                    applyCenterlinePickOutcome(centerlinePick.confirmNow(host != null ? host.appState() : null));
+                }
+                ImGui.sameLine();
+                if (ImGui.button(tr("new_pick_cancel") + "##bridge_pick_cancel", btnW, 0f)) {
+                    cancelCenterlinePick();
+                }
+            } else if (ImGui.button(tr("new_pick_cancel") + "##bridge_pick_cancel", ImGui.getContentRegionAvailX(), 0f)) {
+                cancelCenterlinePick();
+            }
+            return;
+        }
+        boolean pickDisabled = dirty || deleting;
+        if (pickDisabled) ImGui.beginDisabled();
+        if (primaryButton(tr("pick_path") + "##bridge_pick_path", ImGui.getContentRegionAvailX())) {
+            beginNewBridgeFromCanvas();
+        }
+        if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+            UIUtils.setTooltip(pickDisabled ? tr("tip_manage_dirty") : tr("new_pick_tooltip"));
+        }
+        if (pickDisabled) ImGui.endDisabled();
+    }
+
     private void path() {
         renderBridgeSelector();
+        PluginSectionCard.render("bridge.path_pick", tr("card_pick_path"), null,
+            PluginSectionCard.SectionTone.NEUTRAL, true, this::renderPickPathSection);
         PluginSectionCard.render("bridge.project_list", tr("card_bridge_list"), null,
             PluginSectionCard.SectionTone.NEUTRAL, true, this::renderBridgeListCard);
         if (!dirty) {
@@ -1154,21 +1171,6 @@ public final class BridgePanel {
         if (!hasDesign()) return;
         PluginSectionCard.render("bridge.alignment", tr("card_alignment"), null,
             PluginSectionCard.SectionTone.NEUTRAL, true, () -> {
-                if (ImGui.button(tr("pick"))) {
-                    try {
-                        Alignment picked = runtime.pick();
-                        pathShape = picked.shape();
-                        coords[0].set(fmt2(picked.x1()));
-                        coords[1].set(fmt2(picked.z1()));
-                        coords[2].set(fmt2(picked.x2()));
-                        coords[3].set(fmt2(picked.z2()));
-                        error = null;
-                        dirty = true;
-                    } catch (RuntimeException failure) {
-                        error = BridgeRuntime.diagnostic(failure);
-                    }
-                }
-                ImGui.sameLine();
                 var pathEdit = pathEditor.render(this::draftAlignment, () -> {
                     Design v = draftView();
                     return v != null ? v.section().width() : (selected != null ? selected.section().width() : 7.0);
@@ -2567,10 +2569,12 @@ public final class BridgePanel {
             error = "pick_line";
             return;
         }
-        // Fast path: canvas already has a valid centerline selected.
-        if (BridgeCenterlinePickSession.isBridgeCenterline(host.appState().getSelectedShapes())) {
+        // Fast path: canvas already has one or more valid centerlines selected.
+        List<com.plot.core.model.Shape> preselected = BridgeCenterlinePickSession.findAdoptableShapes(
+            host.appState().getSelectedShapes());
+        if (!preselected.isEmpty()) {
             try {
-                createBridgeFromPickedAlignment(runtime.pick());
+                createBridgesFromPickedShapes(preselected);
                 return;
             } catch (RuntimeException failure) {
                 error = BridgeRuntime.diagnostic(failure);
@@ -2588,11 +2592,15 @@ public final class BridgePanel {
 
     private void tickCenterlinePick() {
         if (!centerlinePick.isActive() || host == null || host.appState() == null) return;
-        var outcome = centerlinePick.tick(host.appState());
+        applyCenterlinePickOutcome(centerlinePick.tick(host.appState()));
+    }
+
+    private void applyCenterlinePickOutcome(BridgeCenterlinePickSession.Outcome outcome) {
+        if (outcome == null) return;
         switch (outcome.result()) {
             case SUCCESS -> {
                 try {
-                    createBridgeFromPickedAlignment(runtime.pick());
+                    createBridgesFromPickedShapes(outcome.paths());
                 } catch (RuntimeException failure) {
                     error = BridgeRuntime.diagnostic(failure);
                 }
@@ -2612,11 +2620,33 @@ public final class BridgePanel {
         host.appState().setCurrentTool(base);
     }
 
-    private void createBridgeFromPickedAlignment(Alignment alignment) {
-        String bridgeName = tr("default_name") + " " + (session.project().bridges().size() + 1);
-        Design draft = Design.draft(bridgeName).edit(bridgeName, alignment, 64, BridgeProject.PRESETS.get(BridgeProject.SLAB));
-        add(draft);
-        error = null;
+    private void createBridgesFromPickedShapes(List<com.plot.core.model.Shape> shapes) {
+        if (shapes == null || shapes.isEmpty()) {
+            error = "pick_line";
+            return;
+        }
+        BridgeProject project = session.project();
+        Design lastCreated = null;
+        int nextIndex = project.bridges().size() + 1;
+        for (com.plot.core.model.Shape shape : shapes) {
+            Alignment alignment = runtime.toAlignment(shape);
+            String bridgeName = tr("default_name") + " " + nextIndex++;
+            Design draft = Design.draft(bridgeName).edit(
+                bridgeName, alignment, 64, BridgeProject.PRESETS.get(BridgeProject.SLAB));
+            try {
+                var fitted = runtime.autoFitElevation(draft);
+                draft = draft.edit(bridgeName, alignment, fitted.elevation(),
+                    draft.section(), fitted.profile(), null);
+            } catch (RuntimeException ignored) {
+                // World terrain unavailable; keep default elevation Y=64.
+            }
+            project = project.add(draft);
+            lastCreated = draft;
+        }
+        if (lastCreated != null) {
+            commit(project, lastCreated);
+            error = null;
+        }
     }
 
     private void add(Design next) {
