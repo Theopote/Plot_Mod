@@ -20,25 +20,37 @@ import java.util.function.Consumer;
  */
 final class BridgeOverviewRenderer {
     private static final float OVERVIEW_HEIGHT = 112f;
-    private static final float THUMB_WIDTH = 44f;
-    private static final float THUMB_HEIGHT = 32f;
+    /** Width/height ratio for list thumbs; height tracks the two text lines on the right. */
+    private static final float THUMB_ASPECT = 1.4f;
     private static final float HIT_RADIUS_PX = 9f;
 
     private static final int GRID_COLOR = 0x1EFFFFFF;
-    private static final int UNSELECTED_COLOR = 0xFF8A96A8;
+    /** Unselected path — matches road overview edge gray. */
+    private static final int UNSELECTED_COLOR = 0xFF909090;
     private static final int HOVER_COLOR = 0xFFC2DCFF;
     private static final int ENDPOINT_COLOR = 0xFFFFFFFF;
     private static final int PLACEHOLDER_COLOR = 0x558A96A8;
+    /** Soft selected fill (road SELECTED corridor tint). */
+    private static final int SELECTED_FILL = 0x304DA6FF;
+    private static final float UNSELECTED_THICKNESS = 1.5f;
+    private static final float SELECTED_THICKNESS = 2.5f;
 
     private BridgeOverviewRenderer() {
     }
 
+    /** Name selectable + summary line — matches the bridge list text column. */
+    static float listTextColumnHeight() {
+        return ImGui.getFrameHeight()
+            + ImGui.getStyle().getItemSpacingY()
+            + ImGui.getTextLineHeight();
+    }
+
     static float thumbnailWidth() {
-        return THUMB_WIDTH;
+        return Math.max(40f, thumbnailHeight() * THUMB_ASPECT);
     }
 
     static float thumbnailHeight() {
-        return THUMB_HEIGHT;
+        return listTextColumnHeight();
     }
 
     static double bridgeLength(Design design) {
@@ -131,14 +143,16 @@ final class BridgeOverviewRenderer {
             boolean isHover = hoveredBridge != null && sb.design.id().equals(hoveredBridge.id());
             float thickness = Math.clamp((float) (sb.design.section().width() * scale), 2.5f, 8f);
             drawPolyline(draw, sb.points, cx, cz, scale, midX, midY,
-                isHover ? HOVER_COLOR : UNSELECTED_COLOR, isHover ? thickness + 1f : thickness, false);
+                isHover ? HOVER_COLOR : UNSELECTED_COLOR,
+                isHover ? thickness + 1f : Math.max(thickness, UNSELECTED_THICKNESS), false);
         }
         for (SampledBridge sb : sampled) {
             if (!sb.design.id().equals(selectedId)) {
                 continue;
             }
             float thickness = Math.clamp((float) (sb.design.section().width() * scale), 3.5f, 10f);
-            drawPolyline(draw, sb.points, cx, cz, scale, midX, midY, PluginUiColors.ACCENT_BLUE, thickness, true);
+            drawPolyline(draw, sb.points, cx, cz, scale, midX, midY,
+                PluginUiColors.ACCENT_BLUE, Math.max(thickness, SELECTED_THICKNESS), true);
         }
 
         draw.addRect(origin.x, origin.y, origin.x + availW, origin.y + OVERVIEW_HEIGHT, PluginUiColors.PANEL_BORDER, 4f);
@@ -161,9 +175,15 @@ final class BridgeOverviewRenderer {
      * 渲染单座桥梁的迷你平面缩略图；返回本帧是否被点击。
      */
     static boolean renderThumbnail(Design bridge, boolean selected, String idScope) {
+        float thumbW = thumbnailWidth();
+        float thumbH = thumbnailHeight();
         ImVec2 origin = ImGui.getCursorScreenPos();
         ImDrawList draw = ImGui.getWindowDrawList();
-        draw.addRectFilled(origin.x, origin.y, origin.x + THUMB_WIDTH, origin.y + THUMB_HEIGHT, PluginUiColors.MAP_BG, 3f);
+        // Road list thumbs: sharp rect, dark bg; selected adds soft accent fill + thicker blue border.
+        draw.addRectFilled(origin.x, origin.y, origin.x + thumbW, origin.y + thumbH, PluginUiColors.MAP_BG, 0f);
+        if (selected) {
+            draw.addRectFilled(origin.x, origin.y, origin.x + thumbW, origin.y + thumbH, SELECTED_FILL, 0f);
+        }
 
         List<BridgePath.Point> pts = sampleCenterline(bridge);
         if (pts.size() >= 2) {
@@ -177,24 +197,28 @@ final class BridgeOverviewRenderer {
                 if (p.z() < minZ) minZ = p.z();
                 if (p.z() > maxZ) maxZ = p.z();
             }
-            float pad = 6f;
+            float pad = Math.max(4f, thumbH * 0.12f);
             double spanX = Math.max(4.0, maxX - minX);
             double spanZ = Math.max(4.0, maxZ - minZ);
-            double scale = Math.min((THUMB_WIDTH - pad * 2f) / spanX, (THUMB_HEIGHT - pad * 2f) / spanZ);
+            double scale = Math.min((thumbW - pad * 2f) / spanX, (thumbH - pad * 2f) / spanZ);
             double cx = (minX + maxX) * 0.5;
             double cz = (minZ + maxZ) * 0.5;
-            float midX = origin.x + THUMB_WIDTH * 0.5f;
-            float midY = origin.y + THUMB_HEIGHT * 0.5f;
+            float midX = origin.x + thumbW * 0.5f;
+            float midY = origin.y + thumbH * 0.5f;
             int color = selected ? PluginUiColors.ACCENT_BLUE : UNSELECTED_COLOR;
-            drawPolyline(draw, pts, cx, cz, scale, midX, midY, color, selected ? 2.6f : 2.0f, selected);
+            drawPolyline(draw, pts, cx, cz, scale, midX, midY, color,
+                selected ? SELECTED_THICKNESS : UNSELECTED_THICKNESS, selected);
         } else {
-            float y = origin.y + THUMB_HEIGHT * 0.5f;
-            draw.addLine(origin.x + 8f, y, origin.x + THUMB_WIDTH - 8f, y, PLACEHOLDER_COLOR, 1.5f);
+            float y = origin.y + thumbH * 0.5f;
+            float inset = Math.max(6f, thumbW * 0.15f);
+            draw.addLine(origin.x + inset, y, origin.x + thumbW - inset, y,
+                selected ? PluginUiColors.ACCENT_BLUE : PLACEHOLDER_COLOR,
+                selected ? SELECTED_THICKNESS : UNSELECTED_THICKNESS);
         }
 
         int border = selected ? PluginUiColors.ACCENT_BLUE : PluginUiColors.PANEL_BORDER;
-        draw.addRect(origin.x, origin.y, origin.x + THUMB_WIDTH, origin.y + THUMB_HEIGHT, border, 3f, 0, selected ? 1.5f : 1f);
-        return ImGui.invisibleButton("##bridge_thumb_" + idScope, THUMB_WIDTH, THUMB_HEIGHT);
+        draw.addRect(origin.x, origin.y, origin.x + thumbW, origin.y + thumbH, border, 0f, 0, selected ? 2f : 1f);
+        return ImGui.invisibleButton("##bridge_thumb_" + idScope, thumbW, thumbH);
     }
 
     private static List<BridgePath.Point> sampleCenterline(Design design) {

@@ -716,7 +716,6 @@
   "plugin.bridge.rename": "Rename",
   "plugin.bridge.tip_double_click_rename": "Click to select (Ctrl for multi-select), double-click name to rename",
   "plugin.bridge.tip_select_to_delete": "Select at least one bridge to delete",
-  "plugin.bridge.canvas_anchor_hint": "Canvas: click a bridge to select, drag S / V / E anchors to adjust path",
   "plugin.bridge.generate_dirty_hint": "You have unapplied design edits. Apply or discard them before previewing or building.",
   "plugin.bridge.apply_and_continue": "Apply & Continue",
   "plugin.bridge.confirm_structure_reset": "Switching to this bridge type resets custom cross-section, profile, or spans. Continue?",

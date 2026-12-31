@@ -5,6 +5,7 @@ import com.plot.api.world.IBlockPlacementService.BlockWrite;
 import com.plot.core.context.PluginContext;
 import com.plot.core.geometry.shapes.LineShape;
 import com.plot.plugin.bridge.BridgeProject.*;
+import com.plot.plugin.ui.PluginUiColors;
 import com.plot.ui.canvas.CanvasCamera;
 import com.plot.utils.PlotI18n;
 import imgui.ImDrawList;
@@ -526,12 +527,20 @@ final class BridgeRuntime {
                 curvedPath = path;
                 double half = d.section().width() / 2;
                 for (double u : offsets) {
+                    // Outer deck edges use selection accent (road SELECTED outline); centerline stays gold.
+                    int color = u == 0
+                        ? 0xffedd77b
+                        : Math.abs(u) == half ? PluginUiColors.ACCENT_BLUE : 0xffd59e74;
+                    float thickness = Math.abs(u) == half ? 2.5f : 2f;
                     Vec2d previous = null;
                     for (var frame : path.frames()) {
                         var point = frame.offset(u);
                         var screen = camera.worldToScreen(projection.toCanvas(new Vec2d(point.x(), point.z())));
-                        if (previous != null) draw.addLine((float) previous.x, (float) previous.y,
-                            (float) screen.x, (float) screen.y, u == 0 ? 0xffedd77b : Math.abs(u) == half ? 0xffb9d594 : 0xffd59e74, 2f);
+                        if (previous != null) {
+                            draw.addLine(
+                                (float) previous.x, (float) previous.y,
+                                (float) screen.x, (float) screen.y, color, thickness);
+                        }
                         previous = screen;
                     }
                 }
@@ -553,7 +562,7 @@ final class BridgeRuntime {
             }
         } else {
             var outline = SlabPlanner.outline(d);
-            contour.accept(outline, 0xffb9d594);
+            contour.accept(outline, PluginUiColors.ACCENT_BLUE);
             var section = d.section();
             for (var band : BridgePlanner.bands(section, BridgePlanner.cardinal(d.alignment()))) {
                 if (band.role() == Role.MAIN_GIRDER && band.depth() == section.thickness())

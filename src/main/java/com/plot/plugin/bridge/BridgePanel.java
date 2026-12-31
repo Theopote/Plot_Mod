@@ -848,11 +848,10 @@ public final class BridgePanel {
                 PluginUiColors.HINT_GRAY,
                 PlotI18n.tr("plugin.bridge.selection_count", selectedBridgeIds.size(), bridges.size()));
 
-            float rowH = Math.max(
-                BridgeOverviewRenderer.thumbnailHeight(),
-                ImGui.getTextLineHeightWithSpacing() * 2f) + ImGui.getStyle().getItemSpacingY();
+            // Thumb height == name+summary text column; left inset uses child WindowPadding (road list).
+            float rowH = BridgeOverviewRenderer.thumbnailHeight() + ImGui.getStyle().getItemSpacingY();
             float padY = ImGui.getStyle().getWindowPaddingY() * 2f;
-            float listH = Math.min(180f, Math.max(rowH + padY, bridges.size() * rowH + padY));
+            float listH = Math.min(220f, Math.max(rowH + padY, bridges.size() * rowH + padY));
             if (ImGui.beginChild("##bridge_list_rows", 0f, listH, true)) {
                 for (Design candidate : bridges) {
                     boolean isRowSelected = selectedBridgeIds.contains(candidate.id());
@@ -866,7 +865,8 @@ public final class BridgePanel {
                     if (!canSwitch && ImGui.isItemHovered()) {
                         UIUtils.setTooltip(tr("tip_undo_dirty"));
                     }
-                    ImGui.sameLine(0f, 8f);
+                    // Default item spacing — same as road path list thumb → text.
+                    ImGui.sameLine();
                     ImGui.beginGroup();
                     if (isRenaming) {
                         if (inlineRenameFocusPending) {
@@ -918,7 +918,6 @@ public final class BridgePanel {
                 }
             }
             ImGui.endChild();
-            wrappedStatus(PluginUiColors.HINT_GRAY, tr("canvas_anchor_hint"));
             ImGui.spacing();
         }
         if (centerlinePick.isActive()) {

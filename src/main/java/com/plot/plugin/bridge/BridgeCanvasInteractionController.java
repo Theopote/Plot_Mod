@@ -30,7 +30,9 @@ final class BridgeCanvasInteractionController {
     private static final double BRIDGE_HIT_RADIUS_PX = 10.0;
     private static final double DRAG_THRESHOLD_PX = 3.0;
 
-    private static final int UNSELECTED_BRIDGE_COLOR = 0x998A96A8;
+    /** Unselected canvas stroke — road overview edge gray. */
+    private static final int UNSELECTED_BRIDGE_COLOR = 0x99909090;
+    /** Multi-selected — road SELECTED accent with alpha. */
     private static final int MULTI_SELECTED_BRIDGE_COLOR = 0xCC4DA6FF;
     private static final int ANCHOR_START_COLOR = 0xFF88F3FF;
     private static final int ANCHOR_END_COLOR = 0xFFB9D594;
@@ -111,6 +113,10 @@ final class BridgeCanvasInteractionController {
             if (alignment == null) {
                 alignment = activeBridge.alignment();
             }
+            // Selection accent centerline (road SELECTED / PRIMARY feedback).
+            drawBridgePolylineOnCanvas(
+                activeBridge.edit(activeBridge.name(), alignment, activeBridge.elevation(), activeBridge.section()),
+                projection, draw, camera, PluginUiColors.ACCENT_BLUE, 3f);
             List<BridgePath.Point> anchors = extractAnchors(alignment);
             for (int i = 0; i < anchors.size(); i++) {
                 BridgePath.Point pt = anchors.get(i);

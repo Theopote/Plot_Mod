@@ -587,7 +587,6 @@
   "plugin.bridge.rename": "重命名",
   "plugin.bridge.tip_double_click_rename": "单击选中（Ctrl 多选），双击名称可直接重命名",
   "plugin.bridge.tip_select_to_delete": "请先选中至少一座桥梁再删除",
-  "plugin.bridge.canvas_anchor_hint": "画布操作：点击桥梁选中，拖拽 S / V / E 锚点可实时调整路径",
   "plugin.bridge.generate_dirty_hint": "当前有尚未应用的设计修改，请先应用后再预览或建造。",
   "plugin.bridge.apply_and_continue": "应用修改并继续",
   "plugin.bridge.confirm_structure_reset": "切换至此桥型将重置当前自定义横断面/纵坡/跨径，确认继续？",
