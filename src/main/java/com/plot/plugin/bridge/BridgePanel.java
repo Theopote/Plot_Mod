@@ -636,7 +636,74 @@ public final class BridgePanel {
     }
 
     /** æ¡¥æ¢åè¡¨ï¼æ¹å + æ°å»º/å¯æ¬/å é¤ï¼åæ¢å·²ä¸ç§»å°æ ç­¾é¡¶é¨ä¸æï¼ã */
+    private String bridgeListRowSummary(Design candidate) {
+        if (candidate == null) return "";
+        String type = tr(candidate.section().structure().name());
+        if (candidate.alignment() == null) {
+            return type + " · " + tr("list_no_path");
+        }
+        double len = BridgeOverviewRenderer.bridgeLength(candidate);
+        return type + " · " + String.format(Locale.ROOT, "%.2fm", len)
+            + " · " + BridgeSpans.count(candidate) + tr("summary_spans_unit")
+            + " · Y" + fmt2(candidate.elevation());
+    }
+
     private void renderBridgeListCard() {
+        List<Design> bridges = session.project().bridges();
+        boolean canSwitch = !dirty && !deleting;
+        if (!bridges.isEmpty()) {
+            double totalLength = 0.0;
+            for (Design b : bridges) {
+                totalLength += BridgeOverviewRenderer.bridgeLength(b);
+            }
+            ImGui.textColored(
+                PluginUiColors.HINT_GRAY,
+                PlotI18n.tr("plugin.bridge.overview_stats", bridges.size(), fmt2(totalLength)));
+
+            UUID selectedId = selected != null ? selected.id() : null;
+            BridgeOverviewRenderer.renderOverviewMap(
+                bridges,
+                selectedId,
+                canSwitch,
+                tr("tip_undo_dirty"),
+                this::select);
+            ImGui.spacing();
+
+            float rowH = Math.max(
+                BridgeOverviewRenderer.thumbnailHeight(),
+                ImGui.getTextLineHeightWithSpacing() * 2f) + ImGui.getStyle().getItemSpacingY();
+            float padY = ImGui.getStyle().getWindowPaddingY() * 2f;
+            float listH = Math.min(180f, Math.max(rowH + padY, bridges.size() * rowH + padY));
+            if (ImGui.beginChild("##bridge_list_rows", 0f, listH, true)) {
+                for (Design candidate : bridges) {
+                    boolean isSelected = candidate.id().equals(selectedId);
+                    String scope = candidate.id().toString();
+                    ImGui.pushID(scope);
+                    boolean thumbClicked = BridgeOverviewRenderer.renderThumbnail(candidate, isSelected, scope);
+                    if (thumbClicked && canSwitch && !isSelected) {
+                        select(candidate);
+                    }
+                    if (!canSwitch && !isSelected && ImGui.isItemHovered()) {
+                        UIUtils.setTooltip(tr("tip_undo_dirty"));
+                    }
+                    ImGui.sameLine(0f, 8f);
+                    ImGui.beginGroup();
+                    if (ImGui.selectable(candidate.name() + "##bridge_row_" + scope, isSelected)) {
+                        if (canSwitch && !isSelected) {
+                            select(candidate);
+                        }
+                    }
+                    if (!canSwitch && !isSelected && ImGui.isItemHovered()) {
+                        UIUtils.setTooltip(tr("tip_undo_dirty"));
+                    }
+                    ImGui.textColored(PluginUiColors.HINT_GRAY, bridgeListRowSummary(candidate));
+                    ImGui.endGroup();
+                    ImGui.popID();
+                }
+            }
+            ImGui.endChild();
+            ImGui.spacing();
+        }
         if (selected != null) {
             dirty |= ImGui.inputText(tr("title"), name);
         }

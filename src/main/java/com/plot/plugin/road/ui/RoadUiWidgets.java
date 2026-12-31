@@ -164,9 +164,11 @@ public final class RoadUiWidgets {
             Runnable beforeChange) {
         textWrappedColored(PluginUiColors.HINT_GRAY, label);
         String displayName = RoadMaterialUtils.getDisplayName(currentValue);
+        float swatchGap = 5f;
+        float buttonWidth = UIUtils.materialPickerButtonWidth(swatchGap, 0f);
         renderMaterialSwatch(currentValue, ImGui.getFrameHeight());
-        ImGui.sameLine(0f, 5f);
-        if (ImGui.button(displayName + buttonId, Math.max(40f, ImGui.getContentRegionAvailX()), 0)) {
+        ImGui.sameLine(0f, swatchGap);
+        if (ImGui.button(displayName + buttonId, buttonWidth, 0)) {
             UIUtils.openBlockPicker(currentValue, blockId -> {
                 if (beforeChange != null) {
                     beforeChange.run();
@@ -215,6 +217,17 @@ public final class RoadUiWidgets {
             MaterialMix currentValue,
             MaterialMixSetter setter,
             Runnable beforeChange) {
+        renderMaterialMixPicker(ctx, buttonId, label, currentValue, setter, beforeChange, null);
+    }
+
+    public static void renderMaterialMixPicker(
+            RoadUiContext ctx,
+            String buttonId,
+            String label,
+            MaterialMix currentValue,
+            MaterialMixSetter setter,
+            Runnable beforeChange,
+            Runnable inlineAfterButton) {
         MaterialMix defaultMix = MaterialMix.single(RoadMaterialUtils.DEFAULT_ROAD_BLOCK);
         UIUtils.renderMaterialMixPicker(
             buttonId,
@@ -222,7 +235,9 @@ public final class RoadUiWidgets {
             currentValue,
             defaultMix,
             setter::set,
-            beforeChange);
+            beforeChange,
+            null,
+            inlineAfterButton);
     }
 
     public static void openBlockPicker(String currentBlockId, Consumer<String> onSelected) {
@@ -246,6 +261,26 @@ public final class RoadUiWidgets {
             return;
         }
         textWrappedColored(PluginUiColors.HINT_GRAY, inheritedLabel);
+    }
+
+    /**
+     * 继承态显示灰色提示；覆盖态在当前控件同一行右侧显示与按钮等高的「恢复继承」。
+     */
+    public static void renderInlineOverrideReset(
+            boolean inherited,
+            String inheritedLabel,
+            String resetId,
+            Runnable onReset) {
+        if (inherited) {
+            renderInheritanceHint(true, inheritedLabel);
+            return;
+        }
+        ImGui.sameLine();
+        if (ImGui.button(PlotI18n.tr("plugin.road.reset_to_inherit") + "##" + resetId)) {
+            if (onReset != null) {
+                onReset.run();
+            }
+        }
     }
 
     /**

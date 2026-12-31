@@ -560,10 +560,10 @@ public final class CrossSectionDraftEditor {
             "##" + id + "_road_material",
             PlotI18n.tr("plugin.road.material"),
             material[0],
-                mutator::setMaterial,
-            hooks.pickerHistoryHook()
+            mutator::setMaterial,
+            hooks.pickerHistoryHook(),
+            mutator::afterMaterialField
         );
-        mutator.afterMaterialField();
         renderMaterialWarning(mutator);
 
         if (draft.includeSidewalk()) {

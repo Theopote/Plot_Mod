@@ -23,4 +23,9 @@ public interface CrossSectionDraftFieldHooks {
 
     default void afterField(String fieldId, boolean inherited, String inheritLabel, Runnable reset) {
     }
+
+    /** 材质行专用：覆盖态在材质选择按钮同一行右侧显示「恢复继承」，继承态显示下方灰色提示。 */
+    default void afterMaterialFieldInline(String fieldId, boolean inherited, String inheritLabel, Runnable reset) {
+        afterField(fieldId, inherited, inheritLabel, reset);
+    }
 }

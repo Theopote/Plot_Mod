@@ -359,10 +359,30 @@ public class UIUtils {
             MaterialMixSetter setter,
             Runnable pushHistoryOnChange,
             EditHistoryTracker accentHistoryTracker) {
+        renderMaterialMixPicker(
+            buttonId,
+            label,
+            currentValue,
+            defaultMix,
+            setter,
+            pushHistoryOnChange,
+            accentHistoryTracker,
+            null);
+    }
+
+    public static void renderMaterialMixPicker(
+            String buttonId,
+            String label,
+            MaterialMix currentValue,
+            MaterialMix defaultMix,
+            MaterialMixSetter setter,
+            Runnable pushHistoryOnChange,
+            EditHistoryTracker accentHistoryTracker,
+            Runnable inlineAfterButton) {
         MaterialMix mix = currentValue != null ? currentValue : defaultMix;
         ImGui.pushID(buttonId);
         ImGui.textColored(PluginUiColors.HINT_GRAY, label);
-        renderMaterialMixPickerButton(mix, defaultMix, setter, pushHistoryOnChange);
+        renderMaterialMixPickerButton(mix, defaultMix, setter, pushHistoryOnChange, inlineAfterButton);
         boolean hasAccentMaterial = mix.getAccentMaterial() != null && !mix.getAccentMaterial().isBlank();
         if (hasAccentMaterial) {
             ImGui.textColored(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.material.accent_ratio"));
@@ -383,7 +403,7 @@ public class UIUtils {
             Runnable pushHistoryOnChange) {
         MaterialMix mix = currentValue != null ? currentValue : defaultMix;
         ImGui.pushID(buttonId);
-        renderMaterialMixPickerButton(mix, defaultMix, setter, pushHistoryOnChange);
+        renderMaterialMixPickerButton(mix, defaultMix, setter, pushHistoryOnChange, null);
         ImGui.popID();
     }
 
@@ -416,18 +436,38 @@ public class UIUtils {
         ImGui.dummy(size, size);
     }
 
+    /**
+     * 计算「色块 + 材质选择按钮」组合中按钮的宽度，使组合右边缘与标准滑条（{@code ImGui.calcItemWidth()}）右边缘对齐。
+     */
+    public static float materialPickerButtonWidth(float swatchGap, float reserveTrailingWidth) {
+        float avail = ImGui.getContentRegionAvailX();
+        float itemW = ImGui.calcItemWidth();
+        float targetTotal = (itemW > 40f && itemW <= avail) ? itemW : avail;
+        if (reserveTrailingWidth > 0f) {
+            float maxBeforeTrailing = avail - ImGui.getStyle().getItemSpacingX() - reserveTrailingWidth;
+            if (maxBeforeTrailing > 40f) {
+                targetTotal = Math.min(targetTotal, maxBeforeTrailing);
+            }
+        }
+        float swatchSize = Math.max(12f, ImGui.getFrameHeight());
+        return Math.max(48f, targetTotal - swatchSize - swatchGap);
+    }
+
     private static void renderMaterialMixPickerButton(
             MaterialMix mix,
             MaterialMix defaultMix,
             MaterialMixSetter setter,
-            Runnable pushHistoryOnChange) {
+            Runnable pushHistoryOnChange,
+            Runnable inlineAfterButton) {
         String displayName = getBlockDisplayName(mix.getPrimaryMaterial());
         if (mix.getAccentMaterial() != null && !mix.getAccentMaterial().isBlank()) {
             displayName += " + " + getBlockDisplayName(mix.getAccentMaterial());
         }
+        float swatchGap = 5f;
+        float buttonW = materialPickerButtonWidth(swatchGap, 0f);
         renderMaterialSwatch(mix.getPrimaryMaterial(), mix.getAccentMaterial());
-        ImGui.sameLine(0f, 5f);
-        if (ImGui.button(displayName + "##pick", Math.max(40f, ImGui.getContentRegionAvailX()), 0)) {
+        ImGui.sameLine(0f, swatchGap);
+        if (ImGui.button(displayName + "##pick", buttonW, 0)) {
             List<String> initial = new ArrayList<>();
             if (mix.getPrimaryMaterial() != null && !mix.getPrimaryMaterial().isBlank()) {
                 initial.add(mix.getPrimaryMaterial());
@@ -444,6 +484,9 @@ public class UIUtils {
         }
         if (ImGui.isItemHovered()) {
             setTooltip(PlotI18n.tr("plugin.road.select_block_hint"));
+        }
+        if (inlineAfterButton != null) {
+            inlineAfterButton.run();
         }
     }
 

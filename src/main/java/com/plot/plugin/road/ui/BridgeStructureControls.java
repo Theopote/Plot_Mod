@@ -713,7 +713,7 @@ public final class BridgeStructureControls {
                 ctx.onGenerationConfigChanged();
             },
             false);
-        RoadUiWidgets.renderOverrideFooter(
+        RoadUiWidgets.renderInlineOverrideReset(
             inherited,
             PlotI18n.tr("plugin.road.inherit_default_material", effective),
             "reset_" + fieldId + "_" + road.getId(),

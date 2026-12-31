@@ -447,7 +447,7 @@ public final class CrossSectionDraftMutator {
         String inheritedMaterial = config.getSelectedMaterial() != null
             ? config.getSelectedMaterial().getPrimaryMaterial()
             : "";
-        hooks.afterField(
+        hooks.afterMaterialFieldInline(
             "road_material",
             road.getMaterial() == null,
             PlotI18n.tr("plugin.road.inherit_default_material", inheritedMaterial),
@@ -459,7 +459,7 @@ public final class CrossSectionDraftMutator {
         if (road == null || config == null || !road.getEffectiveIncludeSidewalk(config)) {
             return;
         }
-        hooks.afterField(
+        hooks.afterMaterialFieldInline(
             "road_sidewalk_material",
             road.getSidewalkMaterial() == null,
             PlotI18n.tr("plugin.road.inherit_default_material", config.getSelectedSidewalkMaterial()),
@@ -470,7 +470,7 @@ public final class CrossSectionDraftMutator {
         if (road == null || config == null || !road.getEffectiveIncludeSlopeBatter(config)) {
             return;
         }
-        hooks.afterField(
+        hooks.afterMaterialFieldInline(
             "road_fill_slope_material",
             road.getFillSlopeMaterial() == null,
             PlotI18n.tr("plugin.road.inherit_default_material", config.getFillSlopeMaterial()),
@@ -481,7 +481,7 @@ public final class CrossSectionDraftMutator {
         if (road == null || config == null || !road.getEffectiveIncludeSlopeBatter(config)) {
             return;
         }
-        hooks.afterField(
+        hooks.afterMaterialFieldInline(
             "road_cut_slope_material",
             road.getCutSlopeMaterial() == null,
             PlotI18n.tr("plugin.road.inherit_default_material", config.getCutSlopeMaterial()),
@@ -492,7 +492,7 @@ public final class CrossSectionDraftMutator {
         if (road == null || config == null) {
             return;
         }
-        hooks.afterField(
+        hooks.afterMaterialFieldInline(
             "road_marking_material",
             road.getMarkingMaterial() == null,
             PlotI18n.tr("plugin.road.inherit_default_material", config.getMarkingMaterial()),
@@ -820,6 +820,15 @@ public final class CrossSectionDraftMutator {
         @Override
         public void afterField(String fieldId, boolean inherited, String inheritLabel, Runnable reset) {
             RoadUiWidgets.renderOverrideFooter(
+                inherited,
+                inheritLabel,
+                fieldId,
+                withHistory(reset));
+        }
+
+        @Override
+        public void afterMaterialFieldInline(String fieldId, boolean inherited, String inheritLabel, Runnable reset) {
+            RoadUiWidgets.renderInlineOverrideReset(
                 inherited,
                 inheritLabel,
                 fieldId,
