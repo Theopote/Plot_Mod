@@ -6,16 +6,21 @@ import com.plot.plugin.ui.PluginJobProgressUi;
 import com.plot.plugin.ui.PluginTabScrollUi;
 import com.plot.plugin.ui.PluginSectionCard;
 import com.plot.plugin.ui.PluginUiColors;
+import com.plot.ui.canvas.CanvasAccess;
 import com.plot.ui.component.UIUtils;
 import com.plot.utils.PlotI18n;
 import imgui.ImGui;
 import imgui.flag.ImGuiDir;
 import imgui.flag.ImGuiFocusedFlags;
+import imgui.flag.ImGuiInputTextFlags;
 import imgui.flag.ImGuiKey;
+import imgui.flag.ImGuiPopupFlags;
+import imgui.flag.ImGuiSelectableFlags;
 import com.plot.core.context.PluginContext;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.EnumMap;
+import java.util.LinkedHashSet;
 import java.util.Locale;
 import imgui.type.ImString;
 import imgui.type.ImInt;
@@ -36,11 +41,17 @@ import java.util.function.Supplier;
 /** One input buffer per selection. Only explicit commits change the project. */
 public final class BridgePanel {
     private final BridgeSession session;
+    private final PluginContext host;
     private final BridgeCrossSectionEditor cross = new BridgeCrossSectionEditor();
     private final BridgeSchematicRenderer schematic = new BridgeSchematicRenderer();
     private final BridgeOrbitPreviewRenderer orbitPreview = new BridgeOrbitPreviewRenderer();
     private final BridgePlanInspector inspector = new BridgePlanInspector();
     private final BridgePresetBrowserPanel presetBrowser = new BridgePresetBrowserPanel();
+    private final BridgeCanvasInteractionController canvasInteraction = new BridgeCanvasInteractionController();
+    private final Set<UUID> selectedBridgeIds = new LinkedHashSet<>();
+    private UUID renamingBridgeId;
+    private final ImString inlineRenameBuf = new ImString(BridgeProject.NAME_BYTES + 1);
+    private boolean inlineRenameFocusPending;
     private Design selected;
     private final BridgeRuntime runtime;
     private boolean disposed;
@@ -134,6 +145,7 @@ public final class BridgePanel {
     static final float ELEV_SPAN_PX = 28f;
 
     public BridgePanel(BridgeSession session, PluginContext context) {
+        this.host = context;
         runtime = new BridgeRuntime(context, session);
         this.session = session;
         select(session.project().bridges().stream().findFirst().orElse(null));
@@ -200,7 +212,28 @@ public final class BridgePanel {
         frameDraftComputed = false;
         runtime.tick(selected);
         inspector.expireUnless(runtime.currentPlan());
-        runtime.overlay(draftView(), draw, camera);
+        Design view = draftView();
+        if (view != null) {
+            Alignment dragged = canvasInteraction.dragPreviewAlignment(view.id());
+            if (dragged != null) {
+                try {
+                    view = view.edit(view.name(), dragged, view.elevation(), view.section(), view.profile(), view.spans());
+                } catch (IllegalArgumentException ignored) {
+                    // Keep last valid view when dragged anchor temporarily invalidates spans/profile.
+                }
+            }
+        }
+        runtime.overlay(view, draw, camera);
+        if (host != null && host.hasWorldServices()) {
+            var projection = host.coordinates().captureProjection();
+            canvasInteraction.renderOverlay(
+                session.project().bridges(),
+                view,
+                selectedBridgeIds,
+                projection,
+                draw,
+                camera);
+        }
     }
 
     private void invalidateDraftCache() {
@@ -222,6 +255,8 @@ public final class BridgePanel {
 
     public void cancelDelete() {
         deleting = false;
+        renamingBridgeId = null;
+        canvasInteraction.reset();
     }
 
     private void clearComparison() {
@@ -258,6 +293,12 @@ public final class BridgePanel {
         runtime.reset();
         selectionToken++;
         selected = d;
+        selectedBridgeIds.clear();
+        if (d != null) {
+            selectedBridgeIds.add(d.id());
+        }
+        renamingBridgeId = null;
+        canvasInteraction.clearAnchorSelection();
         deleting = dirty = false;
         error = null;
         invalidateDraftCache();
@@ -648,7 +689,143 @@ public final class BridgePanel {
             + " · Y" + fmt2(candidate.elevation());
     }
 
+    private void retainValidBridgeSelection() {
+        List<Design> bridges = session.project().bridges();
+        Set<UUID> valid = new LinkedHashSet<>();
+        for (Design b : bridges) {
+            valid.add(b.id());
+        }
+        selectedBridgeIds.retainAll(valid);
+        if (renamingBridgeId != null && !valid.contains(renamingBridgeId)) {
+            renamingBridgeId = null;
+        }
+    }
+
+    private void handleBridgeSelectionClick(Design candidate, boolean ctrl) {
+        if (candidate == null || dirty || deleting) {
+            return;
+        }
+        if (!ctrl) {
+            if (selected == null || !candidate.id().equals(selected.id())) {
+                select(candidate);
+            } else {
+                selectedBridgeIds.clear();
+                selectedBridgeIds.add(candidate.id());
+            }
+            return;
+        }
+        if (selectedBridgeIds.contains(candidate.id())) {
+            selectedBridgeIds.remove(candidate.id());
+            if (selected != null && candidate.id().equals(selected.id()) && !selectedBridgeIds.isEmpty()) {
+                UUID nextId = selectedBridgeIds.iterator().next();
+                Design next = session.project().bridges().stream()
+                    .filter(b -> b.id().equals(nextId))
+                    .findFirst()
+                    .orElse(null);
+                if (next != null) {
+                    Set<UUID> preserved = new LinkedHashSet<>(selectedBridgeIds);
+                    select(next);
+                    selectedBridgeIds.clear();
+                    selectedBridgeIds.addAll(preserved);
+                }
+            }
+        } else {
+            selectedBridgeIds.add(candidate.id());
+            if (selected == null) {
+                Set<UUID> preserved = new LinkedHashSet<>(selectedBridgeIds);
+                select(candidate);
+                selectedBridgeIds.clear();
+                selectedBridgeIds.addAll(preserved);
+            }
+        }
+    }
+
+    private void beginInlineRename(Design target) {
+        if (target == null || dirty || deleting) {
+            return;
+        }
+        renamingBridgeId = target.id();
+        inlineRenameBuf.set(target.name());
+        inlineRenameFocusPending = true;
+    }
+
+    private void commitInlineRename(Design target, String rawName) {
+        renamingBridgeId = null;
+        if (target == null || rawName == null) {
+            return;
+        }
+        String trimmed = rawName.strip();
+        if (trimmed.isEmpty() || trimmed.equals(target.name())) {
+            return;
+        }
+        if (selected != null && target.id().equals(selected.id())) {
+            Set<UUID> preserved = new LinkedHashSet<>(selectedBridgeIds);
+            edit(() -> target.edit(trimmed, target.alignment(), target.elevation(),
+                target.section(), target.profile(), target.spans()));
+            if (!preserved.isEmpty()) {
+                selectedBridgeIds.clear();
+                selectedBridgeIds.addAll(preserved);
+                retainValidBridgeSelection();
+            }
+            return;
+        }
+        if (!runtime.designEditsAllowed()) {
+            error = "busy";
+            return;
+        }
+        try {
+            Design renamed = target.edit(trimmed, target.alignment(), target.elevation(),
+                target.section(), target.profile(), target.spans());
+            session.commit(session.project().replace(renamed));
+        } catch (IOException failure) {
+            error = "save_error";
+            LoggerFactory.getLogger(BridgePanel.class).error("Cannot rename bridge", failure);
+        } catch (IllegalArgumentException invalid) {
+            error = BridgeRuntime.validationDiagnostic(invalid);
+        }
+    }
+
+    private void deleteSelectedBridges() {
+        retainValidBridgeSelection();
+        if (selectedBridgeIds.isEmpty()) {
+            deleting = false;
+            return;
+        }
+        BridgeProject remaining = session.project();
+        for (UUID id : List.copyOf(selectedBridgeIds)) {
+            remaining = remaining.remove(id);
+        }
+        Design next = (selected != null && !selectedBridgeIds.contains(selected.id()))
+            ? remaining.bridges().stream().filter(b -> b.id().equals(selected.id())).findFirst().orElse(null)
+            : remaining.bridges().stream().findFirst().orElse(null);
+        commit(remaining, next);
+    }
+
+    private void commitCanvasAnchorDrag(Alignment updated) {
+        if (selected == null || updated == null) {
+            return;
+        }
+        Set<UUID> preserved = new LinkedHashSet<>(selectedBridgeIds);
+        edit(() -> {
+            Design base = selected;
+            BridgeProfile nextProfile = base.profile();
+            BridgeSpans nextSpans = base.spans();
+            try {
+                return base.edit(base.name(), updated, base.elevation(), base.section(), nextProfile, nextSpans);
+            } catch (IllegalArgumentException invalid) {
+                // Anchor drag changed span/profile bounds; fall back to default spans/profile if needed.
+                return base.edit(base.name(), updated, base.elevation(), base.section(), null, null);
+            }
+        });
+        if (!preserved.isEmpty()) {
+            selectedBridgeIds.clear();
+            selectedBridgeIds.addAll(preserved);
+            retainValidBridgeSelection();
+        }
+    }
+
     private void renderBridgeListCard() {
+        retainValidBridgeSelection();
         List<Design> bridges = session.project().bridges();
         boolean canSwitch = !dirty && !deleting;
         if (!bridges.isEmpty()) {
@@ -666,8 +843,26 @@ public final class BridgePanel {
                 selectedId,
                 canSwitch,
                 tr("tip_undo_dirty"),
-                this::select);
+                clicked -> handleBridgeSelectionClick(clicked, ImGui.getIO().getKeyCtrl()));
             ImGui.spacing();
+
+            // 多选工具条：全选 / 清空选择 / 已选计数（对齐道路列表）
+            ImGui.beginDisabled(!canSwitch);
+            if (ImGui.smallButton(tr("select_all") + "##bridge_select_all")) {
+                selectedBridgeIds.clear();
+                for (Design b : bridges) {
+                    selectedBridgeIds.add(b.id());
+                }
+            }
+            ImGui.sameLine();
+            if (ImGui.smallButton(tr("clear_selection") + "##bridge_clear_sel")) {
+                selectedBridgeIds.clear();
+            }
+            ImGui.endDisabled();
+            ImGui.sameLine();
+            ImGui.textColored(
+                PluginUiColors.HINT_GRAY,
+                PlotI18n.tr("plugin.bridge.selection_count", selectedBridgeIds.size(), bridges.size()));
 
             float rowH = Math.max(
                 BridgeOverviewRenderer.thumbnailHeight(),
@@ -676,25 +871,62 @@ public final class BridgePanel {
             float listH = Math.min(180f, Math.max(rowH + padY, bridges.size() * rowH + padY));
             if (ImGui.beginChild("##bridge_list_rows", 0f, listH, true)) {
                 for (Design candidate : bridges) {
-                    boolean isSelected = candidate.id().equals(selectedId);
+                    boolean isRowSelected = selectedBridgeIds.contains(candidate.id());
+                    boolean isRenaming = candidate.id().equals(renamingBridgeId);
                     String scope = candidate.id().toString();
                     ImGui.pushID(scope);
-                    boolean thumbClicked = BridgeOverviewRenderer.renderThumbnail(candidate, isSelected, scope);
-                    if (thumbClicked && canSwitch && !isSelected) {
-                        select(candidate);
+                    boolean thumbClicked = BridgeOverviewRenderer.renderThumbnail(candidate, isRowSelected, scope);
+                    if (thumbClicked && canSwitch) {
+                        handleBridgeSelectionClick(candidate, ImGui.getIO().getKeyCtrl());
                     }
-                    if (!canSwitch && !isSelected && ImGui.isItemHovered()) {
+                    if (!canSwitch && ImGui.isItemHovered()) {
                         UIUtils.setTooltip(tr("tip_undo_dirty"));
                     }
                     ImGui.sameLine(0f, 8f);
                     ImGui.beginGroup();
-                    if (ImGui.selectable(candidate.name() + "##bridge_row_" + scope, isSelected)) {
-                        if (canSwitch && !isSelected) {
-                            select(candidate);
+                    if (isRenaming) {
+                        if (inlineRenameFocusPending) {
+                            ImGui.setKeyboardFocusHere();
+                            inlineRenameFocusPending = false;
                         }
-                    }
-                    if (!canSwitch && !isSelected && ImGui.isItemHovered()) {
-                        UIUtils.setTooltip(tr("tip_undo_dirty"));
+                        ImGui.setNextItemWidth(Math.max(60f, ImGui.getContentRegionAvailX()));
+                        boolean enter = ImGui.inputText(
+                            "##bridge_inline_rename_" + scope,
+                            inlineRenameBuf,
+                            ImGuiInputTextFlags.EnterReturnsTrue | ImGuiInputTextFlags.AutoSelectAll);
+                        if (ImGui.isKeyPressed(ImGuiKey.Escape)) {
+                            renamingBridgeId = null;
+                        } else if (enter || ImGui.isItemDeactivatedAfterEdit()) {
+                            commitInlineRename(candidate, inlineRenameBuf.get());
+                        } else if (!ImGui.isItemActive() && ImGui.isMouseClicked(0)) {
+                            renamingBridgeId = null;
+                        }
+                    } else {
+                        if (ImGui.selectable(
+                                candidate.name() + "##bridge_row_" + scope,
+                                isRowSelected,
+                                ImGuiSelectableFlags.AllowDoubleClick)) {
+                            if (ImGui.isMouseDoubleClicked(0) && canSwitch) {
+                                beginInlineRename(candidate);
+                            } else if (canSwitch) {
+                                handleBridgeSelectionClick(candidate, ImGui.getIO().getKeyCtrl());
+                            }
+                        }
+                        if (ImGui.isItemHovered()) {
+                            UIUtils.setTooltip(canSwitch ? tr("tip_double_click_rename") : tr("tip_undo_dirty"));
+                        }
+                        if (canSwitch && ImGui.beginPopupContextItem(
+                                "bridge_row_ctx_" + scope, ImGuiPopupFlags.MouseButtonRight)) {
+                            if (ImGui.menuItem(tr("rename"))) {
+                                beginInlineRename(candidate);
+                            }
+                            if (ImGui.menuItem(tr("delete"))) {
+                                selectedBridgeIds.clear();
+                                selectedBridgeIds.add(candidate.id());
+                                deleting = true;
+                            }
+                            ImGui.endPopup();
+                        }
                     }
                     ImGui.textColored(PluginUiColors.HINT_GRAY, bridgeListRowSummary(candidate));
                     ImGui.endGroup();
@@ -702,6 +934,7 @@ public final class BridgePanel {
                 }
             }
             ImGui.endChild();
+            wrappedStatus(PluginUiColors.HINT_GRAY, tr("canvas_anchor_hint"));
             ImGui.spacing();
         }
         if (selected != null) {
@@ -734,27 +967,50 @@ public final class BridgePanel {
             if (manageDisabled && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
                 UIUtils.setTooltip(tr("tip_manage_dirty"));
             }
-            ImGui.sameLine();
-            if (ImGui.button(tr("delete") + "##bridge_list_delete", buttonW, 0f)) deleting = true;
-            if (manageDisabled && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
-                UIUtils.setTooltip(tr("tip_manage_dirty"));
-            }
             if (manageDisabled) ImGui.endDisabled();
+            ImGui.sameLine();
+            boolean deleteDisabled = dirty || selectedBridgeIds.isEmpty();
+            if (deleteDisabled) ImGui.beginDisabled();
+            String deleteLabel = selectedBridgeIds.size() > 1
+                ? PlotI18n.tr("plugin.bridge.delete_selected", selectedBridgeIds.size())
+                : tr("delete");
+            if (ImGui.button(deleteLabel + "##bridge_list_delete", buttonW, 0f)) {
+                deleting = true;
+            }
+            if (deleteDisabled && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+                UIUtils.setTooltip(dirty ? tr("tip_manage_dirty") : tr("tip_select_to_delete"));
+            }
+            if (deleteDisabled) ImGui.endDisabled();
         } else {
             float buttonW = equalButtonWidth(2);
             if (ImGui.button(tr("remove") + "##bridge_list_remove", buttonW, 0f)) {
-                BridgeProject remaining = session.project().remove(selected.id());
-                commit(remaining, remaining.bridges().stream().findFirst().orElse(null));
+                deleteSelectedBridges();
             }
             ImGui.sameLine();
             if (ImGui.button(tr("cancel") + "##bridge_list_cancel", buttonW, 0f)) deleting = false;
-            wrappedStatus(PluginUiColors.WARNING, tr("confirm"));
+            String confirmMsg = selectedBridgeIds.size() > 1
+                ? PlotI18n.tr("plugin.bridge.confirm_delete_many", selectedBridgeIds.size())
+                : tr("confirm");
+            wrappedStatus(PluginUiColors.WARNING, confirmMsg);
         }
     }
 
     public void render() {
         invalidateDraftCache();
         runtime.tick(selected);
+        if (host != null && host.hasWorldServices() && host.appState() != null) {
+            var projection = host.coordinates().captureProjection();
+            canvasInteraction.tick(
+                CanvasAccess.get(),
+                host.appState(),
+                projection,
+                session.project().bridges(),
+                selected,
+                !dirty && !deleting,
+                !dirty && !deleting,
+                this::handleBridgeSelectionClick,
+                this::commitCanvasAnchorDrag);
+        }
         if (session.temporary()) wrappedStatus(PluginUiColors.HINT_GRAY, tr("temporary"));
         if (session.recoveredFromBackup() && !dismissBackupNotice) {
             wrappedStatus(PluginUiColors.WARNING, tr("recovered_from_backup"));

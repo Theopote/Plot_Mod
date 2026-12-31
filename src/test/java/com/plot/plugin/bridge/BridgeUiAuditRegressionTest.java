@@ -220,4 +220,35 @@ final class BridgeUiAuditRegressionTest {
         assertTrue(projected.getFirst().t0() >= 0.20 && projected.getFirst().t0() <= 0.30);
         assertTrue(projected.getFirst().t1() >= 0.45 && projected.getFirst().t1() <= 0.56);
     }
+
+    @Test
+    void canvasAnchorExtractionAndMovementPreserveCurveAndGuardInvalid() {
+        Alignment curved = new Alignment(
+            Space.WORLD_XZ, 0.0, 0.0, 60.0, 0.0,
+            new BridgePath.Shape(List.of(new BridgePath.Point(30.0, 12.0)), 14.0));
+        var anchors = BridgeCanvasInteractionController.extractAnchors(curved);
+        assertEquals(3, anchors.size());
+        assertEquals(new BridgePath.Point(0.0, 0.0), anchors.get(0));
+        assertEquals(new BridgePath.Point(30.0, 12.0), anchors.get(1));
+        assertEquals(new BridgePath.Point(60.0, 0.0), anchors.get(2));
+
+        // Move via anchor (snaps to 0.5 grid and preserves curve radius)
+        Alignment movedVia = BridgeCanvasInteractionController.moveAnchor(curved, 1, 30.2, 18.4);
+        assertNotNull(movedVia);
+        assertNotNull(movedVia.shape());
+        assertEquals(14.0, movedVia.shape().radius(), 1e-6);
+        assertEquals(30.0, movedVia.shape().via().getFirst().x(), 1e-6);
+        assertEquals(18.5, movedVia.shape().via().getFirst().z(), 1e-6);
+
+        // Move end anchor
+        Alignment movedEnd = BridgeCanvasInteractionController.moveAnchor(curved, 2, 72.1, 4.6);
+        assertNotNull(movedEnd);
+        assertEquals(72.0, movedEnd.x2(), 1e-6);
+        assertEquals(4.5, movedEnd.z2(), 1e-6);
+
+        // Out-of-bounds or non-finite returns null gracefully
+        assertNull(BridgeCanvasInteractionController.moveAnchor(curved, -1, 10.0, 10.0));
+        assertNull(BridgeCanvasInteractionController.moveAnchor(curved, 5, 10.0, 10.0));
+        assertNull(BridgeCanvasInteractionController.moveAnchor(curved, 0, Double.NaN, 10.0));
+    }
 }
