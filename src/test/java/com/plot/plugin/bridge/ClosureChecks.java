@@ -65,10 +65,9 @@ final class ClosureChecks {
         Path file = new BridgeStore(dir, A).file();
         Files.writeString(file, "{");
         c.open(A, LOAD);
-        check(c.active() == null && c.failure() == LOAD_FAILED);
-        Files.writeString(file, Files.readString(file.resolveSibling(file.getFileName() + ".bak")));
-        c.open(A, LOAD);
-        check(c.active().project().equals(ONE) && c.cause() == null);
+        // Corrupt primary is restored from .bak (quarantined as .corrupt); session stays usable.
+        check(c.active() != null && c.active().project().equals(ONE)
+            && c.active().recoveredFromBackup() && c.failure() == null && c.cause() == null);
     }
 
     static void staleSource(Path dir) throws IOException {

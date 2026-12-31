@@ -323,7 +323,7 @@ public final class BridgeUnderwaterGameTest {
         var base = PRESETS.get(SLAB);
         int tick = 2;
         for (var pier : Pier.values()) {
-            int width = switch (pier) { case SINGLE -> 3; case DOUBLE -> 1; case WALL -> 5; };
+            int width = switch (pier) { case SINGLE -> 3; case DOUBLE -> 1; case WALL -> 5; case Y -> 2; };
             var support = new SupportSpec(LayoutMode.MANUAL, 0, pier, width, 2,
                 pier == Pier.DOUBLE ? 4 : 0, 7, 2, 1, "minecraft:smooth_stone", "minecraft:stone_bricks", false);
             for (var type : BridgeProject.AbutmentType.values()) {

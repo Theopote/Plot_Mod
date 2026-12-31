@@ -238,9 +238,12 @@ public final class BridgeStore {
         verifyUnchanged();
         String content = JSON.toJson(encode(Objects.requireNonNull(project)));
         Path temp = file.resolveSibling(file.getFileName() + AtomicFileWriter.TEMP_SUFFIX);
-        // Orphaned .tmp from a crashed write must not permanently block saves; the target file
-        // remains authoritative and was already verified unchanged above.
+        // Orphaned regular-file .tmp from a crashed write must not permanently block saves.
+        // A .tmp directory (or other non-file) still blocks — callers must clear it manually.
         if (Files.exists(temp)) {
+            if (!Files.isRegularFile(temp)) {
+                throw new IOException("Existing staging file: " + temp);
+            }
             try {
                 Files.delete(temp);
                 LOG.warn("Removed orphaned bridge staging file: {}", temp);
