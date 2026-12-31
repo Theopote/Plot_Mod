@@ -237,11 +237,13 @@ final class BridgeCanvasInteractionController {
             }
             Design hit = hitTestBridge(bridges, projection, camera, mouseScreen);
             if (hit != null) {
-                if (activeBridge == null || !hit.id().equals(activeBridge.id())) {
-                    selectedAnchorBridgeId = null;
-                    selectedAnchorIndex = -1;
-                }
+                // Body click (not an anchor) clears anchor selection; coords panel stays hidden.
+                selectedAnchorBridgeId = null;
+                selectedAnchorIndex = -1;
                 onBridgeClicked.accept(hit, ImGui.getIO().getKeyCtrl());
+            } else {
+                selectedAnchorBridgeId = null;
+                selectedAnchorIndex = -1;
             }
         }
     }

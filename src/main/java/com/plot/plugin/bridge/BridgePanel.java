@@ -1208,18 +1208,23 @@ public final class BridgePanel {
                     dirty = true;
                     error = null;
                 }
-                wrappedStatus(PluginUiColors.HINT_GRAY, tr("coordinates"));
-                float halfW = Math.max(60f, (ImGui.getContentRegionAvailX() - 60f) * 0.5f);
-                ImGui.setNextItemWidth(halfW);
-                dirty |= ImGui.inputText("X1", coords[0]);
-                ImGui.sameLine();
-                ImGui.setNextItemWidth(halfW);
-                dirty |= ImGui.inputText("Z1", coords[1]);
-                ImGui.setNextItemWidth(halfW);
-                dirty |= ImGui.inputText("X2", coords[2]);
-                ImGui.sameLine();
-                ImGui.setNextItemWidth(halfW);
-                dirty |= ImGui.inputText("Z2", coords[3]);
+                // Planar X/Z only while a canvas path anchor (S / V / E) is selected.
+                int selectedAnchor = selected != null
+                    ? canvasInteraction.selectedAnchorIndex(selected.id()) : -1;
+                if (selectedAnchor >= 0) {
+                    wrappedStatus(PluginUiColors.HINT_GRAY, tr("coordinates"));
+                    float halfW = Math.max(60f, (ImGui.getContentRegionAvailX() - 60f) * 0.5f);
+                    ImGui.setNextItemWidth(halfW);
+                    dirty |= ImGui.inputText("X1", coords[0]);
+                    ImGui.sameLine();
+                    ImGui.setNextItemWidth(halfW);
+                    dirty |= ImGui.inputText("Z1", coords[1]);
+                    ImGui.setNextItemWidth(halfW);
+                    dirty |= ImGui.inputText("X2", coords[2]);
+                    ImGui.sameLine();
+                    ImGui.setNextItemWidth(halfW);
+                    dirty |= ImGui.inputText("Z2", coords[3]);
+                }
                 dimension("elevation", 0);
                 if (ImGui.button(tr("auto_fit_elevation"))) {
                     Design fitTarget = draftView();
