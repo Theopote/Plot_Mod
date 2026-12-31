@@ -260,8 +260,11 @@ final class BridgeSite implements BridgeSupports.Land {
         if (state.isAir() || state.hasBlockEntity() || !state.getFluidState().isEmpty()
                 || block instanceof FallingBlock || state.getHardness(w, pos) < 0) return false;
         if (block.getClass() != Block.class && block.getClass() != PillarBlock.class) return false;
+        // Palette checks use BlockPos.ORIGIN as a sentinel — canPlaceAt there is meaningless
+        // (unloaded/bedrock) and falsely rejects valid solids such as polished_deepslate.
+        boolean placeOk = BlockPos.ORIGIN.equals(pos) || state.canPlaceAt(w, pos);
         return state.isFullCube(w, pos) && Block.isShapeFullCube(state.getCollisionShape(w, pos))
-            && state.canPlaceAt(w, pos) && !state.hasRandomTicks();
+            && placeOk && !state.hasRandomTicks();
     }
 
     /**
@@ -271,8 +274,11 @@ final class BridgeSite implements BridgeSupports.Land {
     static boolean detailMaterial(BlockState state, World w, BlockPos pos) {
         if (stable(state, w, pos)) return true;
         Block block = state.getBlock();
+        // Palette checks use ORIGIN; world hardness there is unreliable (unloaded/bedrock).
+        boolean palette = BlockPos.ORIGIN.equals(pos);
         if (state.isAir() || state.hasBlockEntity() || !state.getFluidState().isEmpty()
-                || block instanceof FallingBlock || state.getHardness(w, pos) < 0
+                || block instanceof FallingBlock
+                || (!palette && state.getHardness(w, pos) < 0)
                 || state.hasRandomTicks()) return false;
         return block instanceof WallBlock
             || block instanceof FenceBlock
