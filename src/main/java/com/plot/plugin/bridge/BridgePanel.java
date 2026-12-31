@@ -17,6 +17,7 @@ import imgui.flag.ImGuiKey;
 import imgui.flag.ImGuiPopupFlags;
 import imgui.flag.ImGuiSelectableFlags;
 import com.plot.core.context.PluginContext;
+import com.plot.core.tool.BaseTool;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.EnumMap;
@@ -48,6 +49,7 @@ public final class BridgePanel {
     private final BridgePlanInspector inspector = new BridgePlanInspector();
     private final BridgePresetBrowserPanel presetBrowser = new BridgePresetBrowserPanel();
     private final BridgeCanvasInteractionController canvasInteraction = new BridgeCanvasInteractionController();
+    private final BridgeCenterlinePickSession centerlinePick = new BridgeCenterlinePickSession();
     private final Set<UUID> selectedBridgeIds = new LinkedHashSet<>();
     private UUID renamingBridgeId;
     private final ImString inlineRenameBuf = new ImString(BridgeProject.NAME_BYTES + 1);
@@ -205,6 +207,7 @@ public final class BridgePanel {
 
     public void dispose() {
         disposed = true;
+        cancelCenterlinePick();
         runtime.dispose();
     }
 
@@ -537,25 +540,6 @@ public final class BridgePanel {
 
     private static String fmt2(double v) {
         return String.format(Locale.ROOT, "%.2f", v);
-    }
-
-    private void renderSummaryBar(Design view) {
-        if (view == null) return;
-        Section s = view.section();
-        var sb = new StringBuilder();
-        sb.append(tr(s.structure().name()));
-        if (view.alignment() != null) {
-            try {
-                double len = BridgePath.constructionLength(view.alignment(), s.width());
-                sb.append(" · ").append(String.format(Locale.ROOT, "%.2fm", len));
-            } catch (IllegalArgumentException ignored) {
-                sb.append(" · ").append(String.format(Locale.ROOT, "%.2fm", view.alignment().length()));
-            }
-            sb.append(" · ").append(BridgeSpans.count(view)).append(tr("summary_spans_unit"));
-        }
-        sb.append(" · ").append(tr("summary_width_prefix")).append(fmt2(s.width()));
-        sb.append(" · Y").append(fmt2(view.elevation()));
-        wrappedStatus(PluginUiColors.STATUS_INFO, sb.toString());
     }
 
     /** æ¤é / éåï¼åå¯éãæ¤éå»ºé ãï¼ç­å®½å¹¶æå æ»¡ä¸è¡ã */
@@ -937,13 +921,22 @@ public final class BridgePanel {
             wrappedStatus(PluginUiColors.HINT_GRAY, tr("canvas_anchor_hint"));
             ImGui.spacing();
         }
+        if (centerlinePick.isActive()) {
+            wrappedStatus(PluginUiColors.STATUS_INFO, tr("new_pick_active"));
+            wrappedStatus(PluginUiColors.HINT_GRAY, tr("new_pick_hint"));
+            if (ImGui.button(tr("new_pick_cancel") + "##bridge_pick_cancel", ImGui.getContentRegionAvailX(), 0f)) {
+                cancelCenterlinePick();
+            }
+            return;
+        }
         if (selected != null) {
             dirty |= ImGui.inputText(tr("title"), name);
         }
         if (selected == null) {
             if (ImGui.button(tr("new") + "##bridge_list_new", ImGui.getContentRegionAvailX(), 0f)) {
-                add(Design.draft(tr("default_name") + " " + (session.project().bridges().size() + 1)));
+                beginNewBridgeFromCanvas();
             }
+            if (ImGui.isItemHovered()) UIUtils.setTooltip(tr("new_pick_tooltip"));
             return;
         }
         if (!deleting) {
@@ -951,10 +944,10 @@ public final class BridgePanel {
             boolean manageDisabled = dirty;
             if (manageDisabled) ImGui.beginDisabled();
             if (ImGui.button(tr("new") + "##bridge_list_new", buttonW, 0f)) {
-                add(Design.draft(tr("default_name") + " " + (session.project().bridges().size() + 1)));
+                beginNewBridgeFromCanvas();
             }
-            if (manageDisabled && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
-                UIUtils.setTooltip(tr("tip_manage_dirty"));
+            if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+                UIUtils.setTooltip(manageDisabled ? tr("tip_manage_dirty") : tr("new_pick_tooltip"));
             }
             ImGui.sameLine();
             if (ImGui.button(tr("copy") + "##bridge_list_copy", buttonW, 0f)) {
@@ -998,16 +991,18 @@ public final class BridgePanel {
     public void render() {
         invalidateDraftCache();
         runtime.tick(selected);
+        tickCenterlinePick();
         if (host != null && host.hasWorldServices() && host.appState() != null) {
             var projection = host.coordinates().captureProjection();
+            boolean interact = !dirty && !deleting && !centerlinePick.isActive();
             canvasInteraction.tick(
                 CanvasAccess.get(),
                 host.appState(),
                 projection,
                 session.project().bridges(),
                 selected,
-                !dirty && !deleting,
-                !dirty && !deleting,
+                interact,
+                interact,
                 this::handleBridgeSelectionClick,
                 this::commitCanvasAnchorDrag);
         }
@@ -1030,8 +1025,6 @@ public final class BridgePanel {
                 }
                 // åæ¢å¨åæ ç­¾é¡¶é¨çä¸æï¼æ¹åå¨ãè·¯å¾ â æ¡¥æ¢åè¡¨ã
                 renderDesignHistoryToolbar();
-                Design summaryView = draftView();
-                renderSummaryBar(summaryView != null ? summaryView : selected);
             }
             if (dirty) {
                 wrappedStatus(PluginUiColors.WARNING, tr("pending"));
@@ -2559,6 +2552,67 @@ public final class BridgePanel {
         } catch (ArithmeticException overflow) {
             error = "invalid_revision";
         }
+    }
+
+    private void beginNewBridgeFromCanvas() {
+        if (dirty || deleting || !runtime.designEditsAllowed()) {
+            error = dirty ? null : "busy";
+            return;
+        }
+        if (host == null || host.appState() == null) {
+            error = "pick_line";
+            return;
+        }
+        // Fast path: canvas already has a valid centerline selected.
+        if (BridgeCenterlinePickSession.isBridgeCenterline(host.appState().getSelectedShapes())) {
+            try {
+                createBridgeFromPickedAlignment(runtime.pick());
+                return;
+            } catch (RuntimeException failure) {
+                error = BridgeRuntime.diagnostic(failure);
+            }
+        }
+        activateSelectTool();
+        centerlinePick.begin(host.appState());
+        error = null;
+    }
+
+    private void cancelCenterlinePick() {
+        if (host != null && host.appState() != null) centerlinePick.cancel(host.appState());
+        else centerlinePick.cancel(null);
+    }
+
+    private void tickCenterlinePick() {
+        if (!centerlinePick.isActive() || host == null || host.appState() == null) return;
+        var outcome = centerlinePick.tick(host.appState());
+        switch (outcome.result()) {
+            case SUCCESS -> {
+                try {
+                    createBridgeFromPickedAlignment(runtime.pick());
+                } catch (RuntimeException failure) {
+                    error = BridgeRuntime.diagnostic(failure);
+                }
+            }
+            case NEED_SELECTION -> error = "new_pick_need_selection";
+            case NO_VALID -> error = "pick_line";
+            case CANCELLED -> error = null;
+            default -> { }
+        }
+    }
+
+    private void activateSelectTool() {
+        if (host == null || host.tools() == null || host.appState() == null) return;
+        var select = host.tools().getTool("select");
+        if (!(select instanceof BaseTool base)) return;
+        host.tools().setActiveTool(select);
+        host.appState().setCurrentTool(base);
+    }
+
+    private void createBridgeFromPickedAlignment(Alignment alignment) {
+        String bridgeName = tr("default_name") + " " + (session.project().bridges().size() + 1);
+        Design draft = Design.draft(bridgeName).edit(bridgeName, alignment, 64, BridgeProject.PRESETS.get(BridgeProject.SLAB));
+        add(draft);
+        error = null;
     }
 
     private void add(Design next) {
