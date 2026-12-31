@@ -204,6 +204,8 @@ public final class EarthworkUiWidgets {
             String pickerSeed = currentBlockId == null || currentBlockId.isBlank()
                 ? "minecraft:stone"
                 : currentBlockId;
+            UIUtils.renderMaterialSwatch(pickerSeed);
+            ImGui.sameLine(0f, 5f);
             if (ImGui.button(display + "##" + label, 0, 0)) {
                 UIUtils.openBlockPicker(pickerSeed, onSelected);
             }

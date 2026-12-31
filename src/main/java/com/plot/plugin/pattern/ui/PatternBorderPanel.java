@@ -86,6 +86,8 @@ public final class PatternBorderPanel {
         ImGui.spacing();
         ImGui.text(PlotI18n.tr("plugin.pattern.border_material"));
         String currentMaterial = borderConfig.getBorderMaterial();
+        UIUtils.renderMaterialSwatch(currentMaterial);
+        ImGui.sameLine(0f, 5f);
         if (ImGui.button(UIUtils.getBlockDisplayName(currentMaterial) + "##border_mat", 0, 0)) {
             UIUtils.openBlockPicker(currentMaterial, blockId -> {
                 if (blockId.equals(currentMaterial)) {

@@ -173,20 +173,7 @@ public final class BuildingUiWidgets {
     }
 
     private static void drawBlockSwatch(String primaryBlockId, String accentBlockId) {
-        float size = Math.max(12f, ImGui.getFrameHeight() - 4f);
-        imgui.ImVec2 pos = ImGui.getCursorScreenPos();
-        float y = pos.y + 2f;
-        imgui.ImDrawList draw = ImGui.getWindowDrawList();
-        int primaryAbgr = argbToAbgr(com.plot.core.material.BlockColorRegistry.colorFor(primaryBlockId));
-        if (accentBlockId != null && !accentBlockId.isBlank()) {
-            int accentAbgr = argbToAbgr(com.plot.core.material.BlockColorRegistry.colorFor(accentBlockId));
-            draw.addRectFilled(pos.x, y, pos.x + size * 0.55f, y + size, primaryAbgr, 2f);
-            draw.addRectFilled(pos.x + size * 0.55f, y, pos.x + size, y + size, accentAbgr, 2f);
-        } else {
-            draw.addRectFilled(pos.x, y, pos.x + size, y + size, primaryAbgr, 2f);
-        }
-        draw.addRect(pos.x, y, pos.x + size, y + size, 0x99CCCCCC, 2f, 0, 1f);
-        ImGui.dummy(size, size + 4f);
+        UIUtils.renderMaterialSwatch(primaryBlockId, accentBlockId);
     }
 
     private static int argbToAbgr(int argb) {

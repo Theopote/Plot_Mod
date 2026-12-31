@@ -387,6 +387,35 @@ public class UIUtils {
         ImGui.popID();
     }
 
+    /**
+     * 渲染与标准按钮等高（{@code ImGui.getFrameHeight()}）的正方形材质色块。
+     */
+    public static void renderMaterialSwatch(String blockId) {
+        renderMaterialSwatch(blockId, null);
+    }
+
+    /**
+     * 渲染与标准按钮等高的正方形材质色块；若存在点缀材质则左右双色切分。
+     */
+    public static void renderMaterialSwatch(String primaryBlockId, String accentBlockId) {
+        float size = Math.max(12f, ImGui.getFrameHeight());
+        imgui.ImVec2 pos = ImGui.getCursorScreenPos();
+        imgui.ImDrawList draw = ImGui.getWindowDrawList();
+        int primaryAbgr = PluginUiColors.argbToAbgr(
+            com.plot.core.material.BlockColorRegistry.colorFor(primaryBlockId));
+        if (accentBlockId != null && !accentBlockId.isBlank()) {
+            int accentAbgr = PluginUiColors.argbToAbgr(
+                com.plot.core.material.BlockColorRegistry.colorFor(accentBlockId));
+            float splitX = pos.x + size * 0.55f;
+            draw.addRectFilled(pos.x, pos.y, splitX, pos.y + size, primaryAbgr, 2f);
+            draw.addRectFilled(splitX, pos.y, pos.x + size, pos.y + size, accentAbgr, 2f);
+        } else {
+            draw.addRectFilled(pos.x, pos.y, pos.x + size, pos.y + size, primaryAbgr, 2f);
+        }
+        draw.addRect(pos.x, pos.y, pos.x + size, pos.y + size, 0x88FFFFFF, 2f);
+        ImGui.dummy(size, size);
+    }
+
     private static void renderMaterialMixPickerButton(
             MaterialMix mix,
             MaterialMix defaultMix,
@@ -396,7 +425,9 @@ public class UIUtils {
         if (mix.getAccentMaterial() != null && !mix.getAccentMaterial().isBlank()) {
             displayName += " + " + getBlockDisplayName(mix.getAccentMaterial());
         }
-        if (ImGui.button(displayName + "##pick", -1, 0)) {
+        renderMaterialSwatch(mix.getPrimaryMaterial(), mix.getAccentMaterial());
+        ImGui.sameLine(0f, 5f);
+        if (ImGui.button(displayName + "##pick", Math.max(40f, ImGui.getContentRegionAvailX()), 0)) {
             List<String> initial = new ArrayList<>();
             if (mix.getPrimaryMaterial() != null && !mix.getPrimaryMaterial().isBlank()) {
                 initial.add(mix.getPrimaryMaterial());

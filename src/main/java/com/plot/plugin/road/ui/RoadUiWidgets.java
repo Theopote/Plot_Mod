@@ -186,12 +186,10 @@ public final class RoadUiWidgets {
             | (((argb >> 8) & 0xFF) << 8)
             | ((argb >> 16) & 0xFF);
         imgui.ImVec2 sp = ImGui.getCursorScreenPos();
-        float fh = Math.max(12f, frameHeight);
-        float sw = Math.max(12f, fh - 6f);
-        float sy = sp.y + (fh - sw) * 0.5f;
-        ImGui.getWindowDrawList().addRectFilled(sp.x, sy, sp.x + sw, sy + sw, abgr, 2f);
-        ImGui.getWindowDrawList().addRect(sp.x, sy, sp.x + sw, sy + sw, 0x88FFFFFF, 2f);
-        ImGui.dummy(sw, fh);
+        float size = Math.max(12f, frameHeight);
+        ImGui.getWindowDrawList().addRectFilled(sp.x, sp.y, sp.x + size, sp.y + size, abgr, 2f);
+        ImGui.getWindowDrawList().addRect(sp.x, sp.y, sp.x + size, sp.y + size, 0x88FFFFFF, 2f);
+        ImGui.dummy(size, size);
     }
 
     public static void renderMaterialMixPicker(

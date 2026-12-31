@@ -47,17 +47,19 @@ final class BridgeMaterialRow {
             }
             float iconX = ImGui.getCursorScreenPosX();
             float iconY = ImGui.getCursorScreenPosY();
+            float swatchSize = Math.max(16f, ImGui.getFrameHeight());
             var draw = ImGui.getWindowDrawList();
             int swatch = swatchAbgr(field.get());
-            draw.addRectFilled(iconX, iconY + 1, iconX + 20, iconY + 21, swatch, 3f);
-            draw.addRect(iconX, iconY + 1, iconX + 20, iconY + 21, PluginUiColors.PANEL_BORDER, 3f);
-            ImGui.dummy(20, 22);
+            draw.addRectFilled(iconX, iconY, iconX + swatchSize, iconY + swatchSize, swatch, 2f);
+            draw.addRect(iconX, iconY, iconX + swatchSize, iconY + swatchSize, PluginUiColors.PANEL_BORDER, 2f);
+            ImGui.dummy(swatchSize, swatchSize);
             if (ImGui.isItemVisible()) {
                 try {
                     var block = BridgeSite.parse(field.get().strip()).getBlock();
                     var stack = BlockIconRenderer.getItemStackForBlock(block);
                     if (stack != null && !stack.isEmpty()) {
-                        GuiOverlayRenderer.queueItem(stack, iconX + 2, iconY + 3, 1f);
+                        float pad = (swatchSize - 16f) * 0.5f;
+                        GuiOverlayRenderer.queueItem(stack, iconX + pad, iconY + pad, 1f);
                     }
                 } catch (RuntimeException incomplete) {
                     // Leave color swatch visible when block state is incomplete or running headless.

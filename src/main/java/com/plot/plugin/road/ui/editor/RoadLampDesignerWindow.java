@@ -892,16 +892,8 @@ final class RoadLampDesignerWindow extends AbstractRoadFloatingEditor {
         }
         ImGui.text(tr(key));
         ImGui.sameLine();
-        int swatchAbgr = com.plot.plugin.ui.PluginUiColors.argbToAbgr(
-            com.plot.core.material.BlockColorRegistry.colorFor(sanitized));
-        imgui.ImVec2 sp = ImGui.getCursorScreenPos();
-        float fh = ImGui.getFrameHeight();
-        float sw = Math.max(12f, fh - 6f);
-        float sy = sp.y + (fh - sw) * 0.5f;
-        ImGui.getWindowDrawList().addRectFilled(sp.x, sy, sp.x + sw, sy + sw, swatchAbgr, 2f);
-        ImGui.getWindowDrawList().addRect(sp.x, sy, sp.x + sw, sy + sw, 0x88FFFFFF, 2f);
-        ImGui.dummy(sw, fh);
-        ImGui.sameLine(0f, 4f);
+        UIUtils.renderMaterialSwatch(sanitized);
+        ImGui.sameLine(0f, 5f);
         if (ImGui.button(display + "##" + key + "_pick", 0, 0)) {
             UIUtils.openBlockPicker(sanitized, picked -> {
                 if (picked == null || picked.isBlank()) {

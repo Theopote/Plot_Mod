@@ -104,16 +104,9 @@ public final class PatternUiWidgets {
             final int index = i;
             String material = materials.get(index);
 
-            // 材质颜色块
-            int abgr = PatternPresetBrowserPanel.argbToAbgr(
-                com.plot.core.material.BlockColorRegistry.colorFor(material));
-            imgui.ImVec2 sp = ImGui.getCursorScreenPos();
-            float sw = 14f;
-            float sy = sp.y + (ImGui.getFrameHeight() - sw) * 0.5f;
-            ImGui.getWindowDrawList().addRectFilled(sp.x, sy, sp.x + sw, sy + sw, abgr, 2f);
-            ImGui.getWindowDrawList().addRect(sp.x, sy, sp.x + sw, sy + sw, 0x88FFFFFF, 2f);
-            ImGui.dummy(sw, ImGui.getFrameHeight());
-            ImGui.sameLine(0f, 4f);
+            // 材质颜色块（与按钮等高）
+            UIUtils.renderMaterialSwatch(material);
+            ImGui.sameLine(0f, 5f);
 
             if (ImGui.button(UIUtils.getBlockDisplayName(material) + "##mat", 0, 0)) {
                 openBlockPickerIfChanged(material, beforeChange, blockId -> {
@@ -451,15 +444,8 @@ public final class PatternUiWidgets {
             ImGui.pushID(i);
             final int index = i;
             String blockId = palette.get(index);
-            int abgr = PatternPresetBrowserPanel.argbToAbgr(
-                com.plot.core.material.BlockColorRegistry.colorFor(blockId));
-            imgui.ImVec2 sp = ImGui.getCursorScreenPos();
-            float sw = 14f;
-            float sy = sp.y + (ImGui.getFrameHeight() - sw) * 0.5f;
-            ImGui.getWindowDrawList().addRectFilled(sp.x, sy, sp.x + sw, sy + sw, abgr, 2f);
-            ImGui.getWindowDrawList().addRect(sp.x, sy, sp.x + sw, sy + sw, 0x88FFFFFF, 2f);
-            ImGui.dummy(sw, ImGui.getFrameHeight());
-            ImGui.sameLine(0f, 4f);
+            UIUtils.renderMaterialSwatch(blockId);
+            ImGui.sameLine(0f, 5f);
             if (ImGui.button(UIUtils.getBlockDisplayName(blockId) + "##palette", 0, 0)) {
                 openBlockPickerIfChanged(blockId, beforeChange, selected -> {
                     palette.set(index, selected);
