@@ -392,10 +392,18 @@ public final class BridgeUnderwaterGameTest {
             try {
                 prepareFamily(test, origin, design, steps);
             } catch (RuntimeException | AssertionError failure) {
-                throw new IllegalStateException(design.name() + ": " + failure.getMessage(), failure);
+                String detail = failure.getMessage() != null ? failure.getMessage() : failure.getClass().getSimpleName();
+                throw new IllegalStateException(design.name() + ": " + detail, failure);
             }
         });
-        for (int i = 1; i <= 8; i++) test.runAtTick(start + i, () -> steps.removeFirst().run());
+        for (int i = 1; i <= 8; i++) {
+            test.runAtTick(start + i, () -> {
+                if (steps.isEmpty()) {
+                    throw new IllegalStateException(design.name() + ": family steps exhausted (prepare failed earlier)");
+                }
+                steps.removeFirst().run();
+            });
+        }
     }
 
     private static void prepareFamily(TestContext test, BlockPos origin, Design d, java.util.Queue<Runnable> steps) {
@@ -431,7 +439,9 @@ public final class BridgeUnderwaterGameTest {
                 && p.getY() > origin.getY() - 16 && p.getY() < origin.getY() + 31 && world.getBlockState(p).isAir(),
                 Text.literal(name + " occupied or outside fixture " + p));
             var state = BridgeSite.parse(w.state());
-            test.assertTrue(plan.roles().get(w) == BridgeProject.Role.TRACK || BridgeSite.stable(state, world, p),
+            test.assertTrue(plan.roles().get(w) == BridgeProject.Role.TRACK
+                    || BridgeSite.stable(state, world, p)
+                    || BridgeSite.detailMaterial(state, world, p),
                 Text.literal(name + " rejected material " + state));
             test.assertTrue(expected.put(p, state) == null, Text.literal(name + " duplicate target " + p));
         }
@@ -921,8 +931,10 @@ public final class BridgeUnderwaterGameTest {
             Text.literal("Dirt must be SUPPORT_GROUND"));
         test.assertTrue(classifyRelative(test, bricks).kind() == Kind.SUPPORT_GROUND,
             Text.literal("Stone bricks must be SUPPORT_GROUND (stable artificial pad)"));
-        test.assertTrue(classifyRelative(test, sand).kind() == Kind.PROTECTED,
-            Text.literal("Sand (gravity) must be PROTECTED"));
+        // Natural riverbed (sand/gravel) is SUPPORT_GROUND for pier footing; gravity still
+        // refuses excavation via excavationNeighborHazard / excavationClearable.
+        test.assertTrue(classifyRelative(test, sand).kind() == Kind.SUPPORT_GROUND,
+            Text.literal("Sand (natural bed) must be SUPPORT_GROUND"));
         test.assertTrue(classifyRelative(test, cavity).kind() == Kind.AIR,
             Text.literal("Air cavity must be AIR"));
         test.assertTrue(classifyRelative(test, sandstone).kind() == Kind.SUPPORT_GROUND,

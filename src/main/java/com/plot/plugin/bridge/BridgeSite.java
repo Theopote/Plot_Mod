@@ -239,9 +239,9 @@ final class BridgeSite implements BridgeSupports.Land {
             return Sample.of(Kind.FLOWING_WATER, describe(state));
         }
         boolean fullCube = state.isFullCube(w, pos) && Block.isShapeFullCube(state.getCollisionShape(w, pos));
-        if (!fullCube && detailMaterial(state, w, pos)) {
-            return Sample.air();
-        }
+        // Non-full-cube detail (fence/wall/slab/lantern/…) is an obstacle for clearance and pier
+        // shafts — PROTECTED, not AIR. Free-build already skips blocked stations instead of
+        // pretending decorations are empty air (H485 / A503 fence refuse).
         boolean naturalBed = state.isOf(Blocks.SAND) || state.isOf(Blocks.RED_SAND) || state.isOf(Blocks.GRAVEL);
         boolean validSupport = com.plot.core.terrain.EngineeringTerrainService.isEngineeringTerrain(state)
             || stable(state, w, pos)
