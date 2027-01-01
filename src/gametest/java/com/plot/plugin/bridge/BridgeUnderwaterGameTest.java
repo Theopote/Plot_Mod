@@ -496,11 +496,19 @@ public final class BridgeUnderwaterGameTest {
                             + " expected " + target + " got " + actual));
                 }
             };
+            var fixture = new net.minecraft.util.math.Box(
+                origin.add(-41, -16, -9).toCenterPos(), origin.add(41, 31, 9).toCenterPos())
+                .expand(0.5);
             steps.add(() -> {
                 if (phase == 0) job.start(plan, jobId, history::add);
                 else if (phase == 2) history.getFirst().redo();
                 else history.getFirst().undo();
                 drain(job, queue);
+                // Ballast (gravel/sand) can spawn FallingBlockEntity mid-wave; discard before assert.
+                for (var entity : List.copyOf(world.getOtherEntities(null, fixture,
+                    e -> e instanceof net.minecraft.entity.FallingBlockEntity))) {
+                    entity.discard();
+                }
                 test.assertTrue(history.size() == 1, Text.literal(name + " expected one history entry"));
                 test.assertTrue(job.result().isFullSuccess(), Text.literal(name + " phase " + phase + " " + job.result()));
                 verify.run();

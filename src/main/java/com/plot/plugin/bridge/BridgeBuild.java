@@ -515,12 +515,18 @@ final class BridgeBuild implements CommandService.AsyncReplay {
         for (List<Integer> wave : ordered) {
             var part = new ArrayList<Integer>();
             for (int pi : wave) if (need.contains(pi)) part.add(pi);
-            // Cut AIR undos restore low Y before high Y; leave non-cut wave order unchanged.
-            if (undo && part.stream().anyMatch(pi -> {
-                String id = full.get(pi).blockId();
-                return id != null && (id.equals("minecraft:air") || id.equals("air")
-                    || id.startsWith("minecraft:cave_air") || id.startsWith("minecraft:void_air"));
-            })) Collections.reverse(part);
+            if (undo && !part.isEmpty()) {
+                boolean cutWave = part.stream().anyMatch(pi -> {
+                    String id = full.get(pi).blockId();
+                    return id != null && (id.equals("minecraft:air") || id.equals("air")
+                        || id.startsWith("minecraft:cave_air") || id.startsWith("minecraft:void_air"));
+                });
+                // Cut AIR undos restore solids low→high. Clearing placed solids must go high→low
+                // so gravity decks (gravel/sand ballast) are removed before their supports.
+                if (cutWave) Collections.reverse(part);
+                else part.sort((a, b) -> Integer.compare(
+                    full.get(b).pos().getY(), full.get(a).pos().getY()));
+            }
             if (!part.isEmpty()) filtered.add(part);
         }
         Set<Integer> covered = new HashSet<>();
