@@ -53,24 +53,48 @@ public final class PatternDesignPanel {
         Runnable invalidate = () -> ctx.actions().invalidatePreview();
 
         if (footprint.getSource() == PatternSource.IMAGE) {
+            String imgSummary = footprint.getImagePattern().hasImage()
+                ? imageDisplayName(footprint.getImagePattern())
+                : null;
             PluginSectionCard.render(
                 "##pattern_image_params",
                 PlotI18n.tr("plugin.pattern.image_params_section"),
-                null,
+                imgSummary,
                 PluginSectionCard.SectionTone.LEVEL_0,
                 true,
                 () -> renderImageEditor(footprint, beforeEdit, invalidate));
         } else {
+            ProceduralPatternConfig cfg = footprint.getPattern();
+            String procSummary = PatternUiWidgets.patternTypeLabel(cfg.getType()) + " · " + cfg.getMaterials().size();
             PluginSectionCard.render(
                 "##pattern_procedural_params",
                 PlotI18n.tr("plugin.pattern.procedural_params_section"),
-                null,
+                procSummary,
                 PluginSectionCard.SectionTone.LEVEL_0,
                 true,
                 () -> renderProceduralEditor(footprint, beforeEdit, invalidate));
         }
 
         borderPanel.renderSection(footprint);
+        renderInlinePreviewButton(footprint);
+    }
+
+    private void renderInlinePreviewButton(PatternFootprint footprint) {
+        if (ctx.hasValidPreview() || ctx.isPreviewBusy()) {
+            return;
+        }
+        int selectedCount = ctx.selection().size();
+        String label = selectedCount > 1
+            ? PlotI18n.tr("plugin.pattern.update_preview_selected", selectedCount)
+            : PlotI18n.tr("plugin.pattern.update_preview");
+        ImGui.spacing();
+        if (ImGui.button(label + "##pattern_design_preview", ImGui.getContentRegionAvailX(), 0f)) {
+            if (selectedCount > 1) {
+                ctx.updatePreview(ctx.selection().resolve(ctx.project()));
+            } else {
+                ctx.updatePreview(footprint);
+            }
+        }
     }
 
     private void renderPresetLauncherBar() {
@@ -95,14 +119,13 @@ public final class PatternDesignPanel {
     }
 
     private void renderRegionSection(PatternFootprint footprint) {
-        ImGui.text(PlotI18n.tr("plugin.pattern.section.region"));
         if (footprint == null) {
             PatternUiWidgets.textColoredWrapped(
                 PluginUiColors.HINT_GRAY,
                 PlotI18n.tr("plugin.pattern.select_footprint_hint"));
+            return;
         }
-        PatternUiWidgets.renderFootprintSelector(ctx);
-        if (ctx.selection().size() > 1 && footprint != null) {
+        if (ctx.selection().size() > 1) {
             PatternUiWidgets.renderSelectionSummary(ctx);
             if (ImGui.button(
                     PlotI18n.tr("plugin.pattern.batch_apply_btn", ctx.selection().size()) + "##pattern_batch_apply",
@@ -116,7 +139,7 @@ public final class PatternDesignPanel {
         PluginSectionCard.render(
             "##pattern_live_preview",
             PlotI18n.tr("plugin.pattern.live_preview_section"),
-            null,
+            PatternUiWidgets.sourceLabel(footprint),
             PluginSectionCard.SectionTone.NEUTRAL,
             true,
             () -> renderLiveDesignPreviewBody(footprint));
@@ -289,7 +312,7 @@ public final class PatternDesignPanel {
             pattern.setRadialSectorCount(sectorCount.get());
             commitPattern.run();
         }
-        ImGui.textColored(
+        PatternUiWidgets.textColoredWrapped(
             PluginUiColors.HINT_GRAY,
             PlotI18n.tr("plugin.pattern.radial_sector_angle_hint", pattern.radialSectorAngleDegrees()));
     }
@@ -333,7 +356,7 @@ public final class PatternDesignPanel {
             commitPattern.run();
         }
 
-        ImGui.textColored(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.pattern.density_hint"));
+        PatternUiWidgets.textColoredWrapped(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.pattern.density_hint"));
     }
 
     private void renderImageEditor(
@@ -350,8 +373,8 @@ public final class PatternDesignPanel {
             ctx.importImageForFootprint(footprint);
         }
         if (imagePattern.hasImage()) {
-            ImGui.text(imageDisplayName(imagePattern));
-            ImGui.textColored(
+            ImGui.textUnformatted(imageDisplayName(imagePattern));
+            PatternUiWidgets.textColoredWrapped(
                 PluginUiColors.HINT_GRAY,
                 PlotI18n.tr(
                     "plugin.pattern.image_dimensions",
@@ -369,7 +392,7 @@ public final class PatternDesignPanel {
             PlotI18n.tr("plugin.pattern.image_match_custom")
         };
         ImInt matchMode = new ImInt(imagePattern.getMaterialMatchMode().ordinal());
-        if (ImGui.combo(PlotI18n.tr("plugin.pattern.image_match_mode"), matchMode, matchModeLabels)) {
+        if (PatternUiWidgets.labeledCombo(PlotI18n.tr("plugin.pattern.image_match_mode"), "pattern_img_match", matchMode, matchModeLabels)) {
             beforeEdit.run();
             imagePattern.setMaterialMatchMode(
                 ImagePatternConfig.MaterialMatchMode.values()[matchMode.get()]);
@@ -391,14 +414,13 @@ public final class PatternDesignPanel {
             imagePattern.setRotationQuarterTurns(imagePattern.getRotationQuarterTurns() + 1);
             commitImage.run();
         }
-        ImGui.sameLine(0f, 6f);
         imgui.type.ImBoolean flipX = new imgui.type.ImBoolean(imagePattern.isFlipX());
         if (ImGui.checkbox(PlotI18n.tr("plugin.pattern.image_flip_x"), flipX)) {
             beforeEdit.run();
             imagePattern.setFlipX(flipX.get());
             commitImage.run();
         }
-        ImGui.sameLine(0f, 6f);
+        ImGui.sameLine(0f, 8f);
         imgui.type.ImBoolean flipZ = new imgui.type.ImBoolean(imagePattern.isFlipZ());
         if (ImGui.checkbox(PlotI18n.tr("plugin.pattern.image_flip_z"), flipZ)) {
             beforeEdit.run();
@@ -440,7 +462,7 @@ public final class PatternDesignPanel {
         if (imagePattern.getMaterialMatchMode() == ImagePatternConfig.MaterialMatchMode.CUSTOM) {
             PatternUiWidgets.renderImagePaletteList(imagePattern, beforeEdit, commitImage);
         } else {
-            ImGui.textColored(
+            PatternUiWidgets.textColoredWrapped(
                 PluginUiColors.HINT_GRAY,
                 PlotI18n.tr("plugin.pattern.image_palette_auto"));
         }

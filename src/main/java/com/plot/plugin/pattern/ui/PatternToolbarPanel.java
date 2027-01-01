@@ -48,15 +48,16 @@ public final class PatternToolbarPanel {
         }
 
         if (!ctx.projectStatus().isEmpty()) {
-            ImGui.pushTextWrapPos(0f);
-            ImGui.textColored(
+            PatternUiWidgets.textColoredWrapped(
                 ctx.isPreviewBusy() ? PluginUiColors.STATUS_INFO : PluginUiColors.STATUS_OK,
                 ctx.projectStatus());
-            ImGui.popTextWrapPos();
         }
 
         renderPreviewJobControls();
         renderActivePlacementControls();
+        if (ctx.project().getFootprintCount() > 0) {
+            PatternUiWidgets.renderFootprintSelector(ctx);
+        }
         ImGui.separator();
     }
 

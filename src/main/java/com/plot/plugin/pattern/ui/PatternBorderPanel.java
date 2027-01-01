@@ -22,11 +22,15 @@ public final class PatternBorderPanel {
         if (footprint == null) {
             return;
         }
+        PatternBorderConfig borderConfig = footprint.getBorderConfig();
+        String summary = borderConfig.isEnabled()
+            ? String.format(java.util.Locale.ROOT, "%.1f", borderConfig.getBorderWidth())
+            : null;
         PluginSectionCard.render(
             "##pattern_border_sec",
             PlotI18n.tr("plugin.pattern.border_section"),
-            null,
-            PluginSectionCard.SectionTone.NEUTRAL,
+            summary,
+            PluginSectionCard.SectionTone.LEVEL_1,
             false,
             () -> renderBorderBody(footprint));
     }
@@ -47,11 +51,11 @@ public final class PatternBorderPanel {
         }
 
         if (!borderConfig.isEnabled()) {
-            ImGui.textColored(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.pattern.border_disabled_hint"));
+            PatternUiWidgets.textColoredWrapped(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.pattern.border_disabled_hint"));
             return;
         }
 
-        ImGui.textColored(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.pattern.border_v1_hint"));
+        PatternUiWidgets.textColoredWrapped(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.pattern.border_v1_hint"));
         ImGui.spacing();
 
         ImFloat borderWidth = new ImFloat((float) borderConfig.getBorderWidth());

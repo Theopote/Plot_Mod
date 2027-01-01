@@ -21,13 +21,11 @@ public final class PatternGeneratePanel {
         float half = Math.max(1f, (ImGui.getContentRegionAvailX() - ImGui.getStyle().getItemSpacingX()) / 2.0f);
 
         if (footprint == null) {
-            ImGui.textColored(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.pattern.select_footprint_hint"));
-            PatternUiWidgets.renderFootprintSelector(ctx);
+            PatternUiWidgets.textColoredWrapped(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.pattern.select_footprint_hint"));
             return;
         }
 
         PatternUiWidgets.renderSelectionSummary(ctx);
-        PatternUiWidgets.renderFootprintSelector(ctx);
         ImGui.spacing();
 
         int selectedCount = ctx.selection().size();
@@ -47,21 +45,21 @@ public final class PatternGeneratePanel {
             return;
         }
         com.plot.plugin.pattern.PatternGenerationResult preview = ctx.lastGenerationResult();
-        ImGui.text(PlotI18n.tr("plugin.pattern.preview_stat_blocks", preview.getBlockCount()));
-        ImGui.textColored(
+        ImGui.textUnformatted(PlotI18n.tr("plugin.pattern.preview_stat_blocks", preview.getBlockCount()));
+        PatternUiWidgets.textColoredWrapped(
             PluginUiColors.HINT_GRAY,
             PlotI18n.tr("plugin.pattern.preview_stat_overlap", preview.getSkippedOverlapCount()));
         int fallbackColor = preview.exceedsFallbackBuildThreshold()
             ? PluginUiColors.ERROR_SOFT
             : PluginUiColors.HINT_GRAY;
-        ImGui.textColored(
+        PatternUiWidgets.textColoredWrapped(
             fallbackColor,
             PlotI18n.tr("plugin.pattern.preview_stat_fallback", preview.getFallbackElevationCount()));
     }
 
     private void renderBuildButton(com.plot.api.world.PlacementReadiness buildReadiness) {
         if (!buildReadiness.ready()) {
-            ImGui.textColored(PluginUiColors.ERROR_SOFT, buildReadiness.message());
+            PatternUiWidgets.textColoredWrapped(PluginUiColors.ERROR_SOFT, buildReadiness.message());
         }
 
         com.plot.plugin.pattern.PatternGenerationResult preview =
@@ -82,7 +80,7 @@ public final class PatternGeneratePanel {
             ImGui.endDisabled();
         }
         if (fallbackBlocked) {
-            ImGui.textColored(
+            PatternUiWidgets.textColoredWrapped(
                 PluginUiColors.ERROR_SOFT,
                 PlotI18n.tr(
                     "plugin.pattern.build_fallback_elevation_blocked",
@@ -149,14 +147,14 @@ public final class PatternGeneratePanel {
             com.plot.api.world.PlacementReadiness readiness =
                 ctx.host().projection().checkWorldModificationReadiness();
             if (!readiness.ready()) {
-                ImGui.textColored(PluginUiColors.ERROR_SOFT, readiness.message());
+                PatternUiWidgets.textColoredWrapped(PluginUiColors.ERROR_SOFT, readiness.message());
             }
 
             com.plot.plugin.pattern.PatternGenerationResult preview =
                 ctx.hasValidPreview() ? ctx.lastGenerationResult() : null;
             boolean fallbackBlocked = preview != null && preview.exceedsFallbackBuildThreshold();
             if (preview != null && preview.getFallbackElevationCount() > 0) {
-                ImGui.textColored(
+                PatternUiWidgets.textColoredWrapped(
                     fallbackBlocked ? PluginUiColors.ERROR_SOFT : PluginUiColors.HINT_GRAY,
                     PlotI18n.tr(
                         "plugin.pattern.preview_fallback_elevation",
@@ -164,7 +162,7 @@ public final class PatternGeneratePanel {
                         preview.getBlockCount()));
             }
             if (fallbackBlocked) {
-                ImGui.textColored(
+                PatternUiWidgets.textColoredWrapped(
                     PluginUiColors.ERROR_SOFT,
                     PlotI18n.tr(
                         "plugin.pattern.build_fallback_elevation_blocked",

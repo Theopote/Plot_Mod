@@ -57,6 +57,7 @@
   "plugin.pattern.preset_browser.delete_confirm_msg": "Permanently delete “%s”?",
   "plugin.pattern.preset_browser.footer_hint": "Click a card to apply it immediately. The preview uses the actual area outline.",
   "plugin.pattern.preset_browser.done": "Done",
+  "plugin.pattern.preset_browser.copy_suffix": " Copy",
   "plugin.pattern.preset.builtin.sandstone_plaza_bordered.name": "Mediterranean Sandstone Plaza",
   "plugin.pattern.preset.builtin.sandstone_plaza_bordered.description": "Large warm sandstone tiles with terracotta edging for sunny squares and coastal towns.",
   "plugin.pattern.preset.builtin.palace_marble_gold.name": "Palace Marble Hall",

@@ -38,15 +38,15 @@ public final class PatternRegionPanel {
         if (ctx.pickSession().isActive()) {
             int count = ctx.pickSession().getAccumulatedCount();
             if (count > 0) {
-                ImGui.textColored(
+                PatternUiWidgets.textColoredWrapped(
                     PluginUiColors.STATUS_INFO,
                     PlotI18n.tr("plugin.pattern.pick_picking_count", count));
             } else {
-                ImGui.textColored(
+                PatternUiWidgets.textColoredWrapped(
                     PluginUiColors.STATUS_INFO,
                     PlotI18n.tr("plugin.pattern.pick_picking_active"));
             }
-            ImGui.textColored(
+            PatternUiWidgets.textColoredWrapped(
                 PluginUiColors.HINT_GRAY,
                 PlotI18n.tr("plugin.pattern.pick_right_click_finish"));
             if (ImGui.button(PlotI18n.tr("plugin.pattern.cancel_pick") + "##pattern_cancel_pick", 0, 0)) {
@@ -71,15 +71,15 @@ public final class PatternRegionPanel {
         ctx.footprintRename().tickFrame();
 
         var projection = ctx.currentProjection();
-        ImGui.text(PlotI18n.tr("plugin.pattern.preview_section_title"));
-        ImGui.textColored(PluginUiColors.HINT_GRAY, PlotI18n.tr(
+        ImGui.textUnformatted(PlotI18n.tr("plugin.pattern.preview_section_title"));
+        PatternUiWidgets.textColoredWrapped(PluginUiColors.HINT_GRAY, PlotI18n.tr(
             "plugin.pattern.project_stats",
             ctx.project().getFootprintCount(),
             ctx.project().totalBlockCount(projection)));
 
         if (ctx.project().getFootprintCount() == 0) {
             ImGui.spacing();
-            ImGui.textColored(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.pattern.no_footprints"));
+            PatternUiWidgets.textColoredWrapped(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.pattern.no_footprints"));
             return;
         }
 
@@ -150,7 +150,7 @@ public final class PatternRegionPanel {
             selected,
             PatternUiWidgets.stableSelectableLabel(footprint.getName(), footprint.getId()));
         if (!renaming) {
-            ImGui.textColored(PluginUiColors.HINT_GRAY, PlotI18n.tr(
+            PatternUiWidgets.textColoredWrapped(PluginUiColors.HINT_GRAY, PlotI18n.tr(
                 "plugin.pattern.overview_item",
                 PatternBlockCountCache.blockCount(footprint, projection),
                 PatternUiWidgets.sourceLabel(footprint)));

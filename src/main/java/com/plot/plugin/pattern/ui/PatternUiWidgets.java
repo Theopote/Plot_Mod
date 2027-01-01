@@ -34,27 +34,72 @@ public final class PatternUiWidgets {
         return visibleLabel + "##" + idSuffix;
     }
 
+    /** 安全换行带色文本（走 textUnformatted，避免 % 触发 printf 崩溃）。 */
     public static void textColoredWrapped(int color, String text) {
         if (text == null || text.isBlank()) {
             return;
         }
-        ImGui.pushTextWrapPos(wrapPos());
-        ImGui.textColored(color, text);
-        ImGui.popTextWrapPos();
+        ImGui.pushStyleColor(imgui.flag.ImGuiCol.Text, color);
+        try {
+            float avail = ImGui.getContentRegionAvailX();
+            if (avail >= 8f) {
+                ImGui.pushTextWrapPos(ImGui.getCursorPosX() + avail);
+                try {
+                    ImGui.textUnformatted(text);
+                } finally {
+                    ImGui.popTextWrapPos();
+                }
+            } else {
+                ImGui.textUnformatted(text);
+            }
+        } finally {
+            ImGui.popStyleColor();
+        }
+    }
+
+    /** 安全单行带色文本（不换行、不走 printf，适合 sameLine 场景）。 */
+    public static void textColoredSafe(int color, String text) {
+        if (text == null || text.isBlank()) {
+            return;
+        }
+        ImGui.pushStyleColor(imgui.flag.ImGuiCol.Text, color);
+        try {
+            ImGui.textUnformatted(text);
+        } finally {
+            ImGui.popStyleColor();
+        }
+    }
+
+    /** 标签置顶 + 全宽下拉框，避免窄侧栏下右侧标签被挤出裁切。 */
+    public static boolean labeledCombo(String label, String hiddenId, ImInt index, String[] items) {
+        if (label != null && !label.isEmpty()) {
+            ImGui.textUnformatted(label);
+        }
+        ImGui.setNextItemWidth(Math.max(1f, ImGui.getContentRegionAvailX()));
+        return ImGui.combo("##" + hiddenId, index, items);
+    }
+
+    /** 标签置顶 + 全宽 beginCombo。 */
+    public static boolean labeledBeginCombo(String label, String hiddenId, String previewValue) {
+        if (label != null && !label.isEmpty()) {
+            ImGui.textUnformatted(label);
+        }
+        ImGui.setNextItemWidth(Math.max(1f, ImGui.getContentRegionAvailX()));
+        return ImGui.beginCombo("##" + hiddenId, previewValue);
     }
 
     public static void renderSelectionSummary(PatternUiContext ctx) {
         if (ctx.selection().isEmpty()) {
-            ImGui.textColored(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.pattern.selection_empty"));
+            textColoredWrapped(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.pattern.selection_empty"));
             return;
         }
-        ImGui.text(PlotI18n.tr(
+        ImGui.textUnformatted(PlotI18n.tr(
             "plugin.pattern.selection_summary",
             ctx.selection().size(),
             ctx.selection().totalBlockCount(ctx.project(), ctx.currentProjection())));
         PatternFootprint primary = ctx.selection().primary(ctx.project());
         if (primary != null && ctx.selection().size() > 1) {
-            ImGui.textColored(PluginUiColors.HINT_GRAY, PlotI18n.tr(
+            textColoredWrapped(PluginUiColors.HINT_GRAY, PlotI18n.tr(
                 "plugin.pattern.selection_primary", primary.getName()));
         }
     }
@@ -76,7 +121,7 @@ public final class PatternUiWidgets {
             }
         }
         ImInt index = new ImInt(current);
-        if (ImGui.combo(PlotI18n.tr("plugin.pattern.select_footprint"), index, labels)) {
+        if (labeledCombo(PlotI18n.tr("plugin.pattern.select_footprint"), "pattern_select_fp", index, labels)) {
             ctx.selectFootprint(ids[index.get()], false);
         }
     }
@@ -98,7 +143,8 @@ public final class PatternUiWidgets {
             Runnable beforeChange,
             Runnable onChanged) {
         List<String> materials = new ArrayList<>(pattern.getMaterials());
-        ImGui.text(PlotI18n.tr("plugin.pattern.materials"));
+        ImGui.textUnformatted(PlotI18n.tr("plugin.pattern.materials"));
+        float smallBtnW = ImGui.calcTextSize("×").x + ImGui.getStyle().getFramePaddingX() * 2f + 4f;
         for (int i = 0; i < materials.size(); i++) {
             ImGui.pushID(i);
             final int index = i;
@@ -108,7 +154,12 @@ public final class PatternUiWidgets {
             UIUtils.renderMaterialSwatch(material);
             ImGui.sameLine(0f, 5f);
 
-            if (ImGui.button(UIUtils.getBlockDisplayName(material) + "##mat", 0, 0)) {
+            // 预留右侧 ↑ / ↓ / × 按钮宽度，避免长方块名将操作按钮挤出侧栏
+            int actionCount = 1 + (index > 0 ? 1 : 0) + (index < materials.size() - 1 ? 1 : 0);
+            float reserveW = actionCount * smallBtnW + actionCount * 3f;
+            float matBtnW = Math.max(64f, ImGui.getContentRegionAvailX() - reserveW);
+            String displayName = UIUtils.getBlockDisplayName(material);
+            if (ImGui.button(displayName + "##mat", matBtnW, 0)) {
                 openBlockPickerIfChanged(material, beforeChange, blockId -> {
                     materials.set(index, blockId);
                     pattern.setMaterials(materials);
@@ -116,6 +167,9 @@ public final class PatternUiWidgets {
                         onChanged.run();
                     }
                 });
+            }
+            if (ImGui.isItemHovered()) {
+                UIUtils.setTooltip(displayName + " (" + material + ")");
             }
             if (index > 0) {
                 ImGui.sameLine(0f, 3f);
@@ -164,7 +218,10 @@ public final class PatternUiWidgets {
             ImGui.popID();
         }
         if (materials.size() < 6) {
-            if (ImGui.button(PlotI18n.tr("plugin.pattern.add_material"), 0, 0)) {
+            String addLabel = PlotI18n.tr("plugin.pattern.add_material");
+            float addW = ImGui.calcTextSize(addLabel).x + ImGui.getStyle().getFramePaddingX() * 2f;
+            boolean stackCombo = ImGui.getContentRegionAvailX() - addW - 6f < 110f;
+            if (ImGui.button(addLabel, stackCombo ? ImGui.getContentRegionAvailX() : 0, 0)) {
                 UIUtils.openBlockPicker(ProceduralPatternConfig.DEFAULT_MATERIAL_A, blockId -> {
                     if (beforeChange != null) {
                         beforeChange.run();
@@ -176,7 +233,9 @@ public final class PatternUiWidgets {
                     }
                 });
             }
-            ImGui.sameLine(0f, 6f);
+            if (!stackCombo) {
+                ImGui.sameLine(0f, 6f);
+            }
         }
         renderQuickPaletteSwapCombo(pattern, beforeChange, onChanged);
     }
@@ -227,7 +286,7 @@ public final class PatternUiWidgets {
             Runnable beforeChange,
             Runnable onChanged) {
         ProceduralPatternConfig.PatternType current = pattern.getType();
-        if (ImGui.beginCombo(PlotI18n.tr("plugin.pattern.pattern_type"), patternTypeLabel(current))) {
+        if (labeledBeginCombo(PlotI18n.tr("plugin.pattern.pattern_type"), "pattern_type_combo", patternTypeLabel(current))) {
             boolean firstGroup = true;
             for (PatternTypeCatalog.Category category : PatternTypeCatalog.categories()) {
                 if (!firstGroup) {
@@ -359,7 +418,7 @@ public final class PatternUiWidgets {
                     onChanged.run();
                 }
             }
-            ImGui.textColored(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.pattern.center_hint"));
+            textColoredWrapped(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.pattern.center_hint"));
         }
     }
 
@@ -439,14 +498,18 @@ public final class PatternUiWidgets {
             Runnable beforeChange,
             Runnable onChanged) {
         List<String> palette = new ArrayList<>(imagePattern.getPaletteBlocks());
-        ImGui.text(PlotI18n.tr("plugin.pattern.image_palette"));
+        ImGui.textUnformatted(PlotI18n.tr("plugin.pattern.image_palette"));
+        String rmLabel = PlotI18n.tr("plugin.pattern.remove_material");
+        float rmW = ImGui.calcTextSize(rmLabel).x + ImGui.getStyle().getFramePaddingX() * 2f + 6f;
         for (int i = 0; i < palette.size(); i++) {
             ImGui.pushID(i);
             final int index = i;
             String blockId = palette.get(index);
             UIUtils.renderMaterialSwatch(blockId);
             ImGui.sameLine(0f, 5f);
-            if (ImGui.button(UIUtils.getBlockDisplayName(blockId) + "##palette", 0, 0)) {
+            float matW = Math.max(64f, ImGui.getContentRegionAvailX() - rmW);
+            String displayName = UIUtils.getBlockDisplayName(blockId);
+            if (ImGui.button(displayName + "##palette", matW, 0)) {
                 openBlockPickerIfChanged(blockId, beforeChange, selected -> {
                     palette.set(index, selected);
                     imagePattern.setPaletteBlocks(palette);
@@ -455,12 +518,15 @@ public final class PatternUiWidgets {
                     }
                 });
             }
+            if (ImGui.isItemHovered()) {
+                UIUtils.setTooltip(displayName + " (" + blockId + ")");
+            }
             ImGui.sameLine();
             boolean canRemove = palette.size() > 2;
             if (!canRemove) {
                 ImGui.beginDisabled();
             }
-            if (ImGui.button(PlotI18n.tr("plugin.pattern.remove_material") + "##palette_rm", 0, 0)) {
+            if (ImGui.button(rmLabel + "##palette_rm", 0, 0)) {
                 if (beforeChange != null) {
                     beforeChange.run();
                 }
@@ -476,7 +542,10 @@ public final class PatternUiWidgets {
             ImGui.popID();
         }
         if (palette.size() < 64) {
-            if (ImGui.button(PlotI18n.tr("plugin.pattern.add_palette_block"), 0, 0)) {
+            String addLabel = PlotI18n.tr("plugin.pattern.add_palette_block");
+            float addW = ImGui.calcTextSize(addLabel).x + ImGui.getStyle().getFramePaddingX() * 2f;
+            boolean stackCombo = ImGui.getContentRegionAvailX() - addW - 6f < 110f;
+            if (ImGui.button(addLabel, stackCombo ? ImGui.getContentRegionAvailX() : 0, 0)) {
                 UIUtils.openBlockPicker("minecraft:white_wool", selected -> {
                     if (beforeChange != null) {
                         beforeChange.run();
@@ -488,9 +557,11 @@ public final class PatternUiWidgets {
                     }
                 });
             }
-            ImGui.sameLine(0f, 6f);
+            if (!stackCombo) {
+                ImGui.sameLine(0f, 6f);
+            }
         }
-        ImGui.setNextItemWidth(Math.max(100f, ImGui.getContentRegionAvailX()));
+        ImGui.setNextItemWidth(Math.max(1f, ImGui.getContentRegionAvailX()));
         if (ImGui.beginCombo("##pattern_img_palette_cat", PlotI18n.tr("plugin.pattern.image_palette_fill"))) {
             String[][] cats = {
                 {"concrete", "plugin.pattern.image_palette_cat.concrete"},
@@ -525,7 +596,7 @@ public final class PatternUiWidgets {
             labels[i] = PlotI18n.tr("plugin.pattern.image_fit." + modes[i].name().toLowerCase());
         }
         ImInt current = new ImInt(imagePattern.getFitMode().ordinal());
-        if (ImGui.combo(PlotI18n.tr("plugin.pattern.image_fit_mode"), current, labels)) {
+        if (labeledCombo(PlotI18n.tr("plugin.pattern.image_fit_mode"), "pattern_img_fit", current, labels)) {
             if (beforeChange != null) {
                 beforeChange.run();
             }

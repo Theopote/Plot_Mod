@@ -113,8 +113,9 @@ public final class PatternPresetBrowserPanel {
         ImGui.setNextWindowPos(vpX + (vpW - winW) * 0.5f, vpY + (vpH - winH) * 0.5f, ImGuiCond.FirstUseEver);
         ImGui.setNextWindowSize(winW, winH, ImGuiCond.FirstUseEver);
 
-        ImGui.pushStyleColor(ImGuiCol.WindowBg, COLOR_WINDOW_BG);
-        ImGui.pushStyleColor(ImGuiCol.ChildBg, COLOR_CHILD_BG);
+        var sectionColors = com.plot.plugin.ui.PluginSectionColors.current();
+        ImGui.pushStyleColor(ImGuiCol.WindowBg, sectionColors.surface);
+        ImGui.pushStyleColor(ImGuiCol.ChildBg, sectionColors.headerBg);
         try {
             if (ImGui.begin(
                     PlotI18n.tr("plugin.pattern.preset_browser.title") + "##pattern_preset_browser",
@@ -162,10 +163,9 @@ public final class PatternPresetBrowserPanel {
                 ? PlotI18n.tr("plugin.pattern.preset_browser.target_single", primary.getName())
                 : PlotI18n.tr("plugin.pattern.preset_browser.target_none");
         }
-        ImGui.textColored(PluginUiColors.ACCENT_BLUE, targetText);
-        ImGui.sameLine(0f, 12f);
+        PatternUiWidgets.textColoredWrapped(PluginUiColors.ACCENT_BLUE, targetText);
 
-        ImGui.setNextItemWidth(220f);
+        ImGui.setNextItemWidth(Math.min(240f, Math.max(120f, ImGui.getContentRegionAvailX() * 0.55f)));
         ImGui.inputTextWithHint(
             "##pattern_preset_search",
             PlotI18n.tr("plugin.pattern.preset_browser.search_hint"),
@@ -181,15 +181,26 @@ public final class PatternPresetBrowserPanel {
     }
 
     private void renderCategoryPills() {
+        float pillMaxX = ImGui.getWindowPosX() + ImGui.getWindowContentRegionMaxX();
+        float padX = ImGui.getStyle().getFramePaddingX() * 2f;
         renderFilterPill(PlotI18n.tr("plugin.pattern.preset_browser.cat_all"), FILTER_ALL);
         for (PatternTypeCatalog.Category cat : PatternTypeCatalog.categories()) {
-            ImGui.sameLine(0f, 4f);
-            renderFilterPill(PlotI18n.tr(cat.labelKey()), cat.labelKey());
+            String label = PlotI18n.tr(cat.labelKey());
+            if (ImGui.getItemRectMaxX() + 4f + ImGui.calcTextSize(label).x + padX < pillMaxX) {
+                ImGui.sameLine(0f, 4f);
+            }
+            renderFilterPill(label, cat.labelKey());
         }
-        ImGui.sameLine(0f, 4f);
-        renderFilterPill(PlotI18n.tr("plugin.pattern.preset_browser.cat_bordered"), FILTER_BORDERED);
-        ImGui.sameLine(0f, 4f);
-        renderFilterPill(PlotI18n.tr("plugin.pattern.preset_browser.cat_mine"), FILTER_MINE);
+        String borderedLabel = PlotI18n.tr("plugin.pattern.preset_browser.cat_bordered");
+        if (ImGui.getItemRectMaxX() + 4f + ImGui.calcTextSize(borderedLabel).x + padX < pillMaxX) {
+            ImGui.sameLine(0f, 4f);
+        }
+        renderFilterPill(borderedLabel, FILTER_BORDERED);
+        String mineLabel = PlotI18n.tr("plugin.pattern.preset_browser.cat_mine");
+        if (ImGui.getItemRectMaxX() + 4f + ImGui.calcTextSize(mineLabel).x + padX < pillMaxX) {
+            ImGui.sameLine(0f, 4f);
+        }
+        renderFilterPill(mineLabel, FILTER_MINE);
     }
 
     private void renderFilterPill(String label, String key) {
@@ -352,7 +363,7 @@ public final class PatternPresetBrowserPanel {
             String name = truncateText(preset.getDisplayName(), CARD_WIDTH - 12f);
             draw.addText(x0 + 6f, thumbY1 + 5f, 0xFFF0F4FA, name);
             String sub = preset.getSource() == PatternSource.IMAGE
-                ? PlotI18n.tr("plugin.pattern.source_image")
+                ? PlotI18n.tr("plugin.pattern.source.image")
                 : PatternUiWidgets.patternTypeLabel(preset.getProceduralConfig().getType());
             draw.addText(x0 + 6f, thumbY1 + 21f, 0xFF98A4B3, truncateText(sub, CARD_WIDTH - 12f));
         }
@@ -366,11 +377,11 @@ public final class PatternPresetBrowserPanel {
             return;
         }
 
-        ImGui.text(selected.getDisplayName());
+        ImGui.textUnformatted(selected.getDisplayName());
         String subLabel = selected.getSource() == PatternSource.IMAGE
-            ? PlotI18n.tr("plugin.pattern.source_image")
+            ? PlotI18n.tr("plugin.pattern.source.image")
             : PatternUiWidgets.patternTypeLabel(selected.getProceduralConfig().getType());
-        ImGui.textColored(PluginUiColors.HINT_GRAY, subLabel + (selected.isBuiltIn() ? "" : " · " + PlotI18n.tr("plugin.pattern.preset_scope_user")));
+        PatternUiWidgets.textColoredWrapped(PluginUiColors.HINT_GRAY, subLabel + (selected.isBuiltIn() ? "" : " · " + PlotI18n.tr("plugin.pattern.preset_scope_user")));
         ImGui.spacing();
 
         // 实时大图预览（直接投影到当前选中区域的真实轮廓与孔洞上）
@@ -396,7 +407,7 @@ public final class PatternPresetBrowserPanel {
             ImGui.spacing();
             renderMaterialSwatches(cfg.getMaterials());
         } else {
-            ImGui.text(PlotI18n.tr("plugin.pattern.source_image"));
+            ImGui.textUnformatted(PlotI18n.tr("plugin.pattern.source.image"));
         }
 
         PatternBorderConfig border = selected.getBorderConfig();
@@ -445,28 +456,41 @@ public final class PatternPresetBrowserPanel {
             return;
         }
 
+        float maxX = ImGui.getWindowPosX() + ImGui.getWindowContentRegionMaxX();
+        float padX = ImGui.getStyle().getFramePaddingX() * 2f;
         if (ImGui.smallButton(PlotI18n.tr("plugin.pattern.preset_browser.rename"))) {
             renamingPresetId = selected.getId();
             renameBuf.set(selected.getName() != null ? selected.getName() : "");
         }
-        ImGui.sameLine(0f, 6f);
-        if (ImGui.smallButton(PlotI18n.tr("plugin.pattern.preset_browser.duplicate"))) {
-            ctx.actions().duplicatePreset(selected, selected.getDisplayName() + " 副本");
+        String dupLabel = PlotI18n.tr("plugin.pattern.preset_browser.duplicate");
+        if (ImGui.getItemRectMaxX() + 6f + ImGui.calcTextSize(dupLabel).x + padX < maxX) {
+            ImGui.sameLine(0f, 6f);
         }
-        ImGui.sameLine(0f, 6f);
+        if (ImGui.smallButton(dupLabel)) {
+            ctx.actions().duplicatePreset(selected, selected.getDisplayName() + PlotI18n.tr("plugin.pattern.preset_browser.copy_suffix"));
+        }
         PatternFootprint primary = ctx.selection().primary(ctx.project());
-        if (primary != null && ImGui.smallButton(PlotI18n.tr("plugin.pattern.preset_browser.overwrite"))) {
-            PatternPreset overwritten = PatternPreset.fromFootprint(primary, selected.getName());
-            if (overwritten != null) {
-                overwritten.setId(selected.getId());
-                overwritten.setCreatedAt(selected.getCreatedAt());
-                ctx.actions().updatePreset(overwritten);
-                invalidateCache();
+        if (primary != null) {
+            String ovrLabel = PlotI18n.tr("plugin.pattern.preset_browser.overwrite");
+            if (ImGui.getItemRectMaxX() + 6f + ImGui.calcTextSize(ovrLabel).x + padX < maxX) {
+                ImGui.sameLine(0f, 6f);
+            }
+            if (ImGui.smallButton(ovrLabel)) {
+                PatternPreset overwritten = PatternPreset.fromFootprint(primary, selected.getName());
+                if (overwritten != null) {
+                    overwritten.setId(selected.getId());
+                    overwritten.setCreatedAt(selected.getCreatedAt());
+                    ctx.actions().updatePreset(overwritten);
+                    invalidateCache();
+                }
             }
         }
-        ImGui.sameLine(0f, 6f);
-        ImGui.pushStyleColor(ImGuiCol.Button, 0xFF7A2828);
-        if (ImGui.smallButton(PlotI18n.tr("plugin.pattern.preset_delete"))) {
+        String delLabel = PlotI18n.tr("plugin.pattern.preset_delete");
+        if (ImGui.getItemRectMaxX() + 6f + ImGui.calcTextSize(delLabel).x + padX < maxX) {
+            ImGui.sameLine(0f, 6f);
+        }
+        ImGui.pushStyleColor(ImGuiCol.Button, PluginUiColors.DELETE);
+        if (ImGui.smallButton(delLabel)) {
             pendingDeletePresetId = selected.getId();
             pendingDeletePresetName = selected.getDisplayName();
             openDeleteConfirmNextFrame = true;
@@ -507,11 +531,11 @@ public final class PatternPresetBrowserPanel {
 
     private void renderFooter() {
         ImGui.spacing();
-        ImGui.textColored(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.pattern.preset_browser.footer_hint"));
+        PatternUiWidgets.textColoredWrapped(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.pattern.preset_browser.footer_hint"));
         float doneW = 76f;
-        float rightX = ImGui.getWindowContentRegionMaxX() - doneW;
-        if (rightX > ImGui.getCursorPosX()) {
-            ImGui.sameLine(rightX);
+        float offsetX = ImGui.getContentRegionAvailX() - doneW;
+        if (offsetX > 0f) {
+            ImGui.setCursorPosX(ImGui.getCursorPosX() + offsetX);
         }
         if (ImGui.button(PlotI18n.tr("plugin.pattern.preset_browser.done"), doneW, 0f)) {
             open.set(false);

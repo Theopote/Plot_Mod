@@ -4953,6 +4953,7 @@
   "plugin.pattern.preset_browser.delete_confirm_msg": "确定要永久删除预设「%s」吗？",
   "plugin.pattern.preset_browser.footer_hint": "单击卡片即实时应用到当前目标，右侧按真实区域轮廓预览。",
   "plugin.pattern.preset_browser.done": "完成",
+  "plugin.pattern.preset_browser.copy_suffix": " 副本",
   "plugin.pattern.preset.builtin.sandstone_plaza_bordered.name": "地中海砂岩广场",
   "plugin.pattern.preset.builtin.sandstone_plaza_bordered.description": "暖色砂岩大格铺装搭配陶瓦收边，适合日光广场与沿海小镇。",
   "plugin.pattern.preset.builtin.palace_marble_gold.name": "宫殿大理石大厅",
