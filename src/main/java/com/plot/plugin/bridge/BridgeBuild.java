@@ -342,6 +342,14 @@ final class BridgeBuild implements CommandService.AsyncReplay {
         }
     }
 
+    /**
+     * Planned write vs live world block. Walls/fences/panes rewrite connection props after
+     * neighbor updates; those must not poison undo/redo evidence the way a real edit would.
+     */
+    private static boolean sameBlockEvidence(String planned, String current) {
+        return BridgeSite.detailStateMatches(current, planned);
+    }
+
     private void submit(List<BlockWrite> request, List<BlockWrite> expected,
                         Consumer<ExecutionResult> complete) {
         boolean building = expected == null;
@@ -352,7 +360,7 @@ final class BridgeBuild implements CommandService.AsyncReplay {
         Map<BlockPos, String> match = new HashMap<>();
         if (!building) {
             for (BlockWrite w : expected) {
-                if (!w.blockId().equals(access.before(w.pos()))) throw new IllegalStateException("changed");
+                if (!sameBlockEvidence(w.blockId(), access.before(w.pos()))) throw new IllegalStateException("changed");
                 match.put(w.pos(), w.blockId());
             }
         }
@@ -372,7 +380,8 @@ final class BridgeBuild implements CommandService.AsyncReplay {
                     for (var write : upcoming) {
                         if (!allowed.contains(write)) return false;
                         String state = access.before(write.pos());
-                        if (stop || !current() || state == null || (!building && !state.equals(match.get(write.pos())))
+                        if (stop || !current() || state == null
+                                || (!building && !sameBlockEvidence(match.get(write.pos()), state))
                                 || batch.put(write.pos(), state) != null) return false;
                     }
                     return !cancelled();
@@ -467,7 +476,7 @@ final class BridgeBuild implements CommandService.AsyncReplay {
         Map<BlockPos, String> expect = new HashMap<>();
         for (int i = 0; i < target.size(); i++) {
             BlockWrite write = target.get(i);
-            if (write.blockId().equals(access.before(write.pos()))) continue;
+            if (sameBlockEvidence(write.blockId(), access.before(write.pos()))) continue;
             if (uncertainReplay.contains(write.pos())) throw new IllegalStateException("unconfirmed");
             want.put(write.pos(), write);
             expect.put(write.pos(), source.get(i).blockId());
@@ -541,7 +550,7 @@ final class BridgeBuild implements CommandService.AsyncReplay {
         try {
             if (!ownedHere() || (!undo && !access.structureIntactFor(applied))) return false;
             for (var write : undo ? originals : applied)
-                if (!write.blockId().equals(access.before(write.pos()))) return false;
+                if (!sameBlockEvidence(write.blockId(), access.before(write.pos()))) return false;
             return ownedHere();
         } catch (RuntimeException unavailable) {
             LOG.warn("Cannot verify bridge replay targets for {}", key, unavailable);
