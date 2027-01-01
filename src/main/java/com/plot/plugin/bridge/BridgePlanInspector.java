@@ -70,7 +70,7 @@ final class BridgePlanInspector {
                 ImGui.endCombo();
             }
         }
-        ImGui.textWrapped(PlotI18n.tr("plugin.bridge.plan_inspector_hint", model.totalBlocks(), model.voxels().size()));
+        BridgeUi.wrap(PlotI18n.tr("plugin.bridge.plan_inspector_hint", model.totalBlocks(), model.voxels().size()));
         orbit.renderModel("published_plan", model, ImGui.getContentRegionAvailX(), 210f);
     }
 }

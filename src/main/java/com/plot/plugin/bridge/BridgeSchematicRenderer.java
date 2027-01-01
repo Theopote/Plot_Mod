@@ -65,15 +65,15 @@ final class BridgeSchematicRenderer {
         int n = BridgeSpans.count(d);
 
         if (piersOn) {
-            ImGui.textWrapped(String.format(Locale.ROOT, "%s %.2f   %s %d   %s %d   %s %.2f",
+            BridgeUi.wrap(String.format(Locale.ROOT, "%s %.2f   %s %d   %s %d   %s %.2f",
                 tr("length"), length, tr("manual_spans"), n, tr("pier_count"), n - 1, tr("actual_span"), length / n));
         } else {
-            ImGui.textWrapped(String.format(Locale.ROOT, "%s %.2f   %s %d",
+            BridgeUi.wrap(String.format(Locale.ROOT, "%s %.2f   %s %d",
                 tr("length"), length, tr("manual_spans"), n));
         }
         var approach = s.approach();
         if (approach != null && approach.enabled()) {
-            ImGui.textWrapped(String.format(Locale.ROOT, "%s %d", tr("approach_length"), approach.length()));
+            BridgeUi.wrap(String.format(Locale.ROOT, "%s %d", tr("approach_length"), approach.length()));
         }
         if (geometryIssue != null) return;
 

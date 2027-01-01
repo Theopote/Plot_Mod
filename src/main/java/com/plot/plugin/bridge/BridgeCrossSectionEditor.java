@@ -188,7 +188,7 @@ final class BridgeCrossSectionEditor {
                 BridgeMaterialRow.render("lamp_mat", tr("lamp_material"), lampState,
                     () -> tokLamp != editToken, null);
             }
-            if (left.get() || right.get()) ImGui.textWrapped(tr("cross_edge_hint"));
+            if (left.get() || right.get()) BridgeUi.wrap(tr("cross_edge_hint"));
             if (error != null) ImGui.textColored(PluginUiColors.ERROR, tr(error));
             if (ImGui.button(tr("apply"))) {
                 try {

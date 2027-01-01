@@ -109,7 +109,7 @@ final class BridgePresetBrowserPanel {
             ImGui.inputTextWithHint("##preset_search", tr("preset_search_hint"), search);
 
             if (customPresets.isLoadCorrupt()) {
-                ImGui.textColored(PluginUiColors.ERROR, tr("custom_presets_corrupt"));
+                BridgeUi.wrapColored(PluginUiColors.ERROR, tr("custom_presets_corrupt"));
                 if (ImGui.button(tr("custom_presets_quarantine"), ImGui.getContentRegionAvailX(), 0)) {
                     try {
                         customPresets.discardCorruptFile();
@@ -120,7 +120,7 @@ final class BridgePresetBrowserPanel {
                 }
             }
             if (customActionError != null) {
-                ImGui.textColored(PluginUiColors.ERROR, customActionError);
+                BridgeUi.wrapColored(PluginUiColors.ERROR, customActionError);
             }
 
             // 分类胶囊
@@ -151,7 +151,7 @@ final class BridgePresetBrowserPanel {
                     }
                 }
                 if (filtered.isEmpty()) {
-                    ImGui.textColored(PluginUiColors.HINT_GRAY, tr("preset_no_match"));
+                    BridgeUi.wrapColored(PluginUiColors.HINT_GRAY, tr("preset_no_match"));
                 } else {
                     float gridW = ImGui.getContentRegionAvailX();
                     int cols = Math.clamp((int) (gridW / 138f), 2, 4);
@@ -217,7 +217,7 @@ final class BridgePresetBrowserPanel {
                                 pendingDeleteCustomId = deleteId;
                             }
                         } else {
-                            ImGui.textColored(PluginUiColors.WARNING, tr("preset_delete_confirm"));
+                            BridgeUi.wrapColored(PluginUiColors.WARNING, tr("preset_delete_confirm"));
                             float half = Math.max(1f, (ImGui.getContentRegionAvailX()
                                 - ImGui.getStyle().getItemSpacingX()) / 2f);
                             if (ImGui.button(tr("remove") + "##preset_delete_ok", half, 0)) {
@@ -244,12 +244,15 @@ final class BridgePresetBrowserPanel {
             }
             ImGui.endChild();
 
-            // 底部提示 + 取消 / 应用
-            ImGui.textColored(PluginUiColors.HINT_GRAY, tr("preset_footer_hint"));
+            // 底部提示 + 取消 / 应用（提示单独换行，避免与按钮抢宽度）
+            BridgeUi.wrapColored(PluginUiColors.HINT_GRAY, tr("preset_footer_hint"));
             float btnW = 80f;
             float gap = ImGui.getStyle().getItemSpacingX();
             float footerBtns = btnW * 2f + gap;
-            ImGui.sameLine(Math.max(ImGui.getCursorPosX() + 12f, ImGui.getWindowWidth() - footerBtns - 16f));
+            float right = ImGui.getWindowWidth() - footerBtns - 16f;
+            if (right > ImGui.getCursorPosX() + 12f) {
+                ImGui.sameLine(right);
+            }
             if (ImGui.button(tr("cancel") + "##preset_browser_cancel", btnW, 0)) {
                 open.set(false);
             }

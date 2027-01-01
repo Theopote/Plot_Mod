@@ -99,12 +99,7 @@ public class ExtensionPanel implements UIComponent {
                 }
 
                 if (currentActivePlugin.getDescription() != null && !currentActivePlugin.getDescription().isEmpty()) {
-                    float wrap = ImGui.getContentRegionAvailX();
-                    if (wrap >= 8f) {
-                        ImGui.pushTextWrapPos(ImGui.getCursorPosX() + wrap);
-                        ImGui.textUnformatted(currentActivePlugin.getDescription());
-                        ImGui.popTextWrapPos();
-                    }
+                    textWrappedSafe(currentActivePlugin.getDescription());
                 }
 
                 ImGui.separator();

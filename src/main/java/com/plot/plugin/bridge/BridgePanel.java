@@ -179,12 +179,7 @@ public final class BridgePanel {
     }
 
     private static void wrappedStatus(int color, String message) {
-        ImGui.pushTextWrapPos(0f);
-        try {
-            ImGui.textColored(color, message);
-        } finally {
-            ImGui.popTextWrapPos();
-        }
+        BridgeUi.wrapColored(color, message);
     }
 
     static String resultKey(com.plot.api.world.IBlockPlacementService.ExecutionResult result,
@@ -822,7 +817,7 @@ public final class BridgePanel {
             for (Design b : bridges) {
                 totalLength += BridgeOverviewRenderer.bridgeLength(b);
             }
-            ImGui.textColored(
+            BridgeUi.wrapColored(
                 PluginUiColors.HINT_GRAY,
                 PlotI18n.tr("plugin.bridge.overview_stats", bridges.size(), fmt2(totalLength)));
 
@@ -862,7 +857,7 @@ public final class BridgePanel {
             }
             if (deleteDisabled) ImGui.endDisabled();
             ImGui.sameLine();
-            ImGui.textColored(
+            BridgeUi.wrapColored(
                 PluginUiColors.HINT_GRAY,
                 PlotI18n.tr("plugin.bridge.selection_count", selectedBridgeIds.size(), bridges.size()));
 
@@ -1033,7 +1028,7 @@ public final class BridgePanel {
     }
 
     private boolean hasDesign() {
-        if (selected == null) ImGui.textWrapped(tr("empty"));
+        if (selected == null) BridgeUi.wrap(tr("empty"));
         return selected != null;
     }
 
@@ -1049,7 +1044,7 @@ public final class BridgePanel {
             }
         }
         if (old != null) {
-            ImGui.textWrapped(tr("road_only"));
+            BridgeUi.wrap(tr("road_only"));
             ImGui.textUnformatted(old.edge() + "  " + fmt2(old.from()) + " – " + fmt2(old.to()));
             if (ImGui.button(tr("road_detach_buildable") + "##road_detach_path")) {
                 detachRoadBridge();
@@ -1057,11 +1052,11 @@ public final class BridgePanel {
             }
             if (ImGui.isItemHovered()) UIUtils.setTooltip(tr("tip_road_detach_buildable"));
             var status = BridgeRoadImport.syncStatus(old, source);
-            if (status == BridgeRoadImport.SyncStatus.UNAVAILABLE) ImGui.textWrapped(tr("road_source"));
-            else if (status == BridgeRoadImport.SyncStatus.OUT_OF_RANGE) ImGui.textWrapped(tr("invalid_road_range"));
+            if (status == BridgeRoadImport.SyncStatus.UNAVAILABLE) BridgeUi.wrap(tr("road_source"));
+            else if (status == BridgeRoadImport.SyncStatus.OUT_OF_RANGE) BridgeUi.wrap(tr("invalid_road_range"));
             else {
                 if (status == BridgeRoadImport.SyncStatus.CHANGED)
-                    ImGui.textWrapped(tr("road_changed"));
+                    BridgeUi.wrap(tr("road_changed"));
                 if (source != null) {
                     ImGui.textUnformatted("Y " + old.surfaceAt(old.from()) + " → " + source.surfaceAt(old.from())
                         + "   " + tr("width") + " " + old.totalWidth() + " → " + source.totalWidth());
@@ -1069,7 +1064,7 @@ public final class BridgePanel {
                 if (pendingSync == null) {
                     if (ImGui.button(tr("road_sync"))) pendingSync = source;
                 } else {
-                    ImGui.textWrapped(tr("road_replace"));
+                    BridgeUi.wrap(tr("road_replace"));
                     if (ImGui.button(tr("apply"))) {
                         if (pendingSync == runtime.selectedRoad())
                             edit(() -> BridgeRoadImport.resync(selected, source));
@@ -1093,7 +1088,7 @@ public final class BridgePanel {
         ImGui.inputText(tr("road_to"), roadEnd);
         try {
             var slice = source.slice(number(roadStart), number(roadEnd));
-            if (slice.bands().palette() != null) ImGui.textWrapped(tr("road_palette"));
+            if (slice.bands().palette() != null) BridgeUi.wrap(tr("road_palette"));
             var alignment = BridgeRoadImport.path(slice);
             ImGui.textUnformatted(String.format(Locale.ROOT, "XZ (%.2f, %.2f) → (%.2f, %.2f)   Y %d → %d",
                 alignment.x1(), alignment.z1(), alignment.x2(), alignment.z2(), slice.surfaceAt(slice.from()), slice.surfaceAt(slice.to())));
@@ -1103,7 +1098,7 @@ public final class BridgePanel {
                 else error = "road_source";
             }
         } catch (IllegalArgumentException | ArithmeticException invalid) {
-            ImGui.textWrapped(tr("road_grade".equals(invalid.getMessage()) ? "invalid_road_grade" : "road_range"));
+            BridgeUi.wrap(tr("road_grade".equals(invalid.getMessage()) ? "invalid_road_grade" : "road_range"));
         }
     }
     private void renderPickPathSection() {
@@ -1290,7 +1285,7 @@ public final class BridgePanel {
                 geometryIssue = BridgeRuntime.diagnostic(e);
             }
         }
-        if (geometryIssue != null) ImGui.textWrapped(tr(geometryIssue));
+        if (geometryIssue != null) BridgeUi.wrap(tr(geometryIssue));
     }
 
     private void pierControls() {
@@ -1319,7 +1314,7 @@ public final class BridgePanel {
         integer("pier_depth", pierDepth, 1, 32);
         if (pierType == Pier.DOUBLE) integer("pier_spacing", pierGap, 1, 64);
         dirty |= ImGui.checkbox(tr("allow_water"), allowWater);
-        ImGui.textWrapped(tr(allowWater.get() ? "water_hint" : "dry_only"));
+        BridgeUi.wrap(tr(allowWater.get() ? "water_hint" : "dry_only"));
     }
 
     private void abutmentControls() {
@@ -1360,24 +1355,24 @@ public final class BridgePanel {
             integer("step_run", stepRun, 1, 16);
             integer("step_rise", stepRise, 1, 16);
         }
-        ImGui.textWrapped(tr("abutment_height_auto"));
+        BridgeUi.wrap(tr("abutment_height_auto"));
         if (geometryIssue == null && cachedLayout != null && cachedLayout.abutments() != null) {
             var foot = cachedLayout.abutments();
             int cols = foot.start().size() + foot.end().size();
-            if (cols > 0) ImGui.textWrapped(tr("abutment_columns") + " " + cols);
+            if (cols > 0) BridgeUi.wrap(tr("abutment_columns") + " " + cols);
         }
     }
 
     private void showEndAnalysis(String label, BridgeApproachAnalysis.EndAnalysis end) {
         if (end == null || end.cells().isEmpty()) return;
-        ImGui.textWrapped(String.format(Locale.ROOT,
+        BridgeUi.wrap(String.format(Locale.ROOT,
             "%s  Y %d   %s %.2f (%.2f%%)%s   %s %s",
             tr(label), end.targetWalkY(),
             tr("approach_slope"), end.slope(), end.slope() * 100,
             end.steep() ? " (" + tr("approach_steep") + ")" : "",
             tr("approach_ground"), end.hasGround() ? end.groundMin() + "–" + end.groundMax() : "—"));
         if (end.structureOccupied() > 0 || end.terrainFillBlocks() != end.netFillBlocks())
-            ImGui.textWrapped(String.format(Locale.ROOT, "  %s %d − %s %d → %s %d",
+            BridgeUi.wrap(String.format(Locale.ROOT, "  %s %d − %s %d → %s %d",
                 tr("approach_terrain_fill"), end.terrainFillBlocks(),
                 tr("approach_structure"), end.structureOccupied(),
                 tr("approach_fill"), end.netFillBlocks()));
@@ -1420,19 +1415,19 @@ public final class BridgePanel {
         dirty |= ImGui.checkbox(tr("approach_pave"), approachPave);
         dirty |= ImGui.checkbox(tr("approach_excavate"), approachExcavate);
         if (approachExcavate.get())
-            ImGui.textWrapped(tr("approach_excavate_hint"));
-        ImGui.textWrapped(tr("approach_hint"));
+            BridgeUi.wrap(tr("approach_excavate_hint"));
+        BridgeUi.wrap(tr("approach_hint"));
     }
 
     private void capControls() {
         if (!piers.get()) {
-            ImGui.textWrapped(tr("cap_requires_piers"));
+            BridgeUi.wrap(tr("cap_requires_piers"));
             return;
         }
         integer("cap_width", capWidth, 1, 64);
         integer("cap_depth", capDepth, 1, 32);
         integer("cap_height", capHeight, 1, 16);
-        ImGui.textWrapped(tr("cap_dry"));
+        BridgeUi.wrap(tr("cap_dry"));
     }
 
     /** Shared worldY→screenY frame for deck, abut, and both approaches. */
@@ -1690,7 +1685,7 @@ public final class BridgePanel {
                 if (s.twin() != null) label += "   " + tr("clear_gap") + " " + (s.twin().spacing() - s.twin().flange());
                 if (s.box() != null && s.box().hollow())
                     label += "   " + tr("clear_gap") + " " + (s.box().width() - 2 * s.box().wall());
-                ImGui.textWrapped(label);
+                BridgeUi.wrap(label);
                 float available = Math.max(10, ImGui.getContentRegionAvailX() - 8);
                 boolean showMid = BridgeSupports.active(view) && geometryIssue == null;
                 boolean showHead = BridgeAbutments.active(view) && geometryIssue == null;
@@ -1834,7 +1829,7 @@ public final class BridgePanel {
         } else if (structure == Structure.FRAME) {
             PluginSectionCard.render("bridge.structure_params", tr(structure.name()), null,
                 PluginSectionCard.SectionTone.NEUTRAL, true, () -> {
-                    ImGui.textWrapped(tr("frame_hint"));
+                    BridgeUi.wrap(tr("frame_hint"));
                     if (ImGui.beginCombo(tr("leg_shape"), tr("leg_" + frameKind.name()))) {
                         for (var kind : BridgeFrame.Kind.values()) if (ImGui.selectable(tr("leg_" + kind.name()), frameKind == kind)) {
                             frameKind = kind;
@@ -2030,22 +2025,22 @@ public final class BridgePanel {
     private void length() {
         Design view = draftView();
         if (view == null || view.alignment() == null) {
-            ImGui.textWrapped(tr("PATH_REQUIRED"));
+            BridgeUi.wrap(tr("PATH_REQUIRED"));
             return;
         }
         Alignment a = view.alignment();
         if (a.shape() != null) {
             try {
                 var path = BridgePath.construction(a, view.section().width());
-                ImGui.textWrapped(String.format(Locale.ROOT, "%s %.2f", tr("length"), path.length()));
+                BridgeUi.wrap(String.format(Locale.ROOT, "%s %.2f", tr("length"), path.length()));
             } catch (IllegalArgumentException invalid) {
-                ImGui.textWrapped(tr(BridgeRuntime.diagnostic(invalid)));
+                BridgeUi.wrap(tr(BridgeRuntime.diagnostic(invalid)));
             }
             return;
         }
-        ImGui.textWrapped(String.format(Locale.ROOT, "%s %.2f   %.2f°", tr("length"), a.length(),
+        BridgeUi.wrap(String.format(Locale.ROOT, "%s %.2f   %.2f°", tr("length"), a.length(),
             Math.toDegrees(Math.atan2(a.z2() - a.z1(), a.x2() - a.x1()))));
-        ImGui.textWrapped(String.format(Locale.ROOT, "(%.2f, %.2f) → (%.2f, %.2f)", a.x1(), a.z1(), a.x2(), a.z2()));
+        BridgeUi.wrap(String.format(Locale.ROOT, "(%.2f, %.2f) → (%.2f, %.2f)", a.x1(), a.z1(), a.x2(), a.z2()));
     }
 
     private void generate() {
@@ -2056,7 +2051,7 @@ public final class BridgePanel {
             PluginSectionCard.SectionTone.NEUTRAL, true, () -> {
                 wrappedStatus(0xffb9d594, tr(section.structure().name()));
                 length();
-                ImGui.textWrapped(String.format(Locale.ROOT, "%s %.2f   %s %.2f   %s %.2f",
+                BridgeUi.wrap(String.format(Locale.ROOT, "%s %.2f   %s %.2f   %s %.2f",
                     tr("elevation"), selected.elevation(), tr("width"), section.width(), tr("thickness"), section.thickness()));
                 String readinessWarn = runtime.worldReadinessWarning();
                 if (readinessWarn != null && !readinessWarn.isBlank()) {
@@ -2109,7 +2104,7 @@ public final class BridgePanel {
             return;
         }
         if (section.support() == null && section.spanCount() != 1) {
-            ImGui.textWrapped(tr("single"));
+            BridgeUi.wrap(tr("single"));
             return;
         }
         if (selected.alignment() == null) {
@@ -2120,17 +2115,17 @@ public final class BridgePanel {
             if (ImGui.button(tr("approach_read"))) runtime.analyzeApproach(selected);
             var analysis = runtime.approachAnalysis();
             if (analysis != null && !runtime.approachAnalysisCurrent(selected)) {
-                ImGui.textWrapped(tr("approach_expired"));
+                BridgeUi.wrap(tr("approach_expired"));
             } else if (analysis != null) {
                 if (!analysis.ok()) {
                     String code = analysis.issue() == null ? "approach_fail" : analysis.issue();
                     var cell = analysis.problemCell();
-                    ImGui.textWrapped(tr(code) + (cell == null ? ""
+                    BridgeUi.wrap(tr(code) + (cell == null ? ""
                         : "  XZ (" + cell.x() + ", " + cell.z() + ")"));
                 } else {
                     showEndAnalysis("START", analysis.start());
                     showEndAnalysis("END", analysis.end());
-                    ImGui.textWrapped(String.format(Locale.ROOT,
+                    BridgeUi.wrap(String.format(Locale.ROOT,
                         "%s %d (%s %d)   %s %d (%s %d)   %s %d",
                         tr("approach_fill"), analysis.fillBlocks(),
                         tr("approach_fill_cols"), analysis.fillColumns(),
@@ -2138,32 +2133,32 @@ public final class BridgePanel {
                         tr("approach_cut_cols"), analysis.cutColumns(),
                         tr("approach_conflict"), analysis.abutConflict()));
                     if (analysis.structureOccupied() > 0)
-                        ImGui.textWrapped(String.format(Locale.ROOT, "%s %d → %s %d",
+                        BridgeUi.wrap(String.format(Locale.ROOT, "%s %d → %s %d",
                             tr("approach_terrain_fill"), analysis.terrainFillBlocks(),
                             tr("approach_structure"), analysis.structureOccupied()));
-                    ImGui.textWrapped(tr("approach_estimate_hint"));
+                    BridgeUi.wrap(tr("approach_estimate_hint"));
                     if (analysis.cutBlocks() > 0 || analysis.cutColumns() > 0)
-                        ImGui.textWrapped(tr("approach_cut_blocks_construct"));
+                        BridgeUi.wrap(tr("approach_cut_blocks_construct"));
                     var excav = analysis.excavation();
                     if (excav != null && !excav.columns().isEmpty()) {
-                        ImGui.textWrapped(String.format(Locale.ROOT, "%s %d   %s %d   %s %d   %s %d   %s %d %s",
+                        BridgeUi.wrap(String.format(Locale.ROOT, "%s %d   %s %d   %s %d   %s %d   %s %d %s",
                             tr("approach_excav_demand"), excav.demandBlocks(),
                             tr("approach_excav_safe"), excav.safeBlocks(),
                             tr("approach_excav_over"), excav.overDepthBlocks(),
                             tr("approach_excav_unsafe"), excav.unsafeBlocks(),
                             tr("approach_excav_conflict"), excav.conflictColumns(),
                             tr("approach_excav_conflict_cols")));
-                        ImGui.textWrapped(tr("approach_excav_legend"));
-                        ImGui.textWrapped(tr("approach_excav_analysis_only"));
+                        BridgeUi.wrap(tr("approach_excav_legend"));
+                        BridgeUi.wrap(tr("approach_excav_analysis_only"));
                         excav.columns().stream()
                             .filter(col -> col.verdict() != BridgeApproachExcavation.Verdict.SAFE)
                             .limit(6)
-                            .forEach(col -> ImGui.textWrapped(String.format(Locale.ROOT, "  %s (%d,%d) %s",
+                            .forEach(col -> BridgeUi.wrap(String.format(Locale.ROOT, "  %s (%d,%d) %s",
                                 trOrRaw("verdict_" + col.verdict().name()), col.cell().x(), col.cell().z(),
                                 col.reason() == null ? "" : trOrRaw(col.reason()))));
                     }
                     else
-                        ImGui.textWrapped(tr("approach_construct_hint"));
+                        BridgeUi.wrap(tr("approach_construct_hint"));
                 }
             }
         }
@@ -2189,7 +2184,7 @@ public final class BridgePanel {
             wrappedStatus(PluginUiColors.ERROR, msg.toString());
             if ("pier_blocked".equals(runtime.issue())
                     || ("clearance".equals(runtime.issue()) && runtime.canUndoWorldBuild())) {
-                ImGui.textWrapped(tr("rebuild_hint"));
+                BridgeUi.wrap(tr("rebuild_hint"));
             }
             if ("pier_water".equals(runtime.issue()) && selected.section().support() != null
                     && !selected.section().support().allowWater()) {
@@ -2199,7 +2194,7 @@ public final class BridgePanel {
                     runtime.refresh(selected);
                 }
             }
-        } else if (BridgeSupports.active(selected) && runtime.terrain() == null) ImGui.textWrapped(tr("unsampled"));
+        } else if (BridgeSupports.active(selected) && runtime.terrain() == null) BridgeUi.wrap(tr("unsampled"));
         for (var warn : runtime.warnings()) {
             wrappedStatus(PluginUiColors.WARNING, tr(warn));
         }
@@ -2207,7 +2202,7 @@ public final class BridgePanel {
         var terrain = runtime.terrain();
         var apSummary = terrain == null ? null : terrain.approach();
         int clearsSummary = apSummary == null ? 0 : apSummary.cutBlocks();
-        ImGui.textWrapped(tr("count") + " " + runtime.count()
+        BridgeUi.wrap(tr("count") + " " + runtime.count()
             + (clearsSummary > 0 ? "   (" + tr("solid_targets") + " " + (runtime.count() - clearsSummary) + ")" : ""));
         if (selected.source() == null) {
             if (!runtime.confirming()) {
@@ -2216,7 +2211,7 @@ public final class BridgePanel {
             } else {
                 wrappedStatus(PluginUiColors.WARNING,
                     String.format(Locale.ROOT, tr("build_confirm_summary"), runtime.count()));
-                ImGui.textWrapped(tr("warning"));
+                BridgeUi.wrap(tr("warning"));
                 if (primaryButton(tr("construct") + "##confirm_construct", ImGui.getContentRegionAvailX()))
                     runtime.build(selected);
                 if (ImGui.button(tr("cancel") + "##confirm_cancel", ImGui.getContentRegionAvailX(), 0f))
@@ -2226,11 +2221,11 @@ public final class BridgePanel {
         PluginSectionCard.render("##br_build_stats_details", tr("build_stats_details"), null,
                 PluginSectionCard.SectionTone.NEUTRAL, false, () -> {
             int rails = runtime.roleCount(Role.RAILING);
-            if (rails > 0) ImGui.textWrapped(tr("RAILING") + " " + rails);
+            if (rails > 0) BridgeUi.wrap(tr("RAILING") + " " + rails);
             int lights = runtime.roleCount(Role.LIGHT);
-            if (lights > 0) ImGui.textWrapped(tr("LIGHT") + " " + lights);
+            if (lights > 0) BridgeUi.wrap(tr("LIGHT") + " " + lights);
             int tracks = runtime.roleCount(Role.TRACK);
-            if (tracks > 0) ImGui.textWrapped(tr("TRACK") + " " + tracks);
+            if (tracks > 0) BridgeUi.wrap(tr("TRACK") + " " + tracks);
             int upper = runtime.count() - rails - lights - tracks;
             int approachWrites = 0;
             if (terrain != null) {
@@ -2242,13 +2237,13 @@ public final class BridgePanel {
                 boolean hasPiers = !terrain.layout().stations().isEmpty();
                 upper -= terrain.caps() + terrain.piers() + abutBlocks + approachWrites;
                 int clears = ap == null ? 0 : ap.cutBlocks();
-                ImGui.textWrapped(tr("plan_total") + " " + runtime.count()
+                BridgeUi.wrap(tr("plan_total") + " " + runtime.count()
                     + "   " + tr("solid_targets") + " " + (runtime.count() - clears));
                 if (hasPiers) {
-                    ImGui.textWrapped(tr("sampled") + " " + terrain.ground().size() + "   " + tr("upper") + " " + upper);
-                    ImGui.textWrapped(tr("PIER_CAP") + " " + terrain.caps() + "   " + tr("PIER") + " " + terrain.piers());
+                    BridgeUi.wrap(tr("sampled") + " " + terrain.ground().size() + "   " + tr("upper") + " " + upper);
+                    BridgeUi.wrap(tr("PIER_CAP") + " " + terrain.caps() + "   " + tr("PIER") + " " + terrain.piers());
                     int dry = terrain.ground().size() - terrain.wetColumns();
-                    ImGui.textWrapped(tr("dry_piers") + " " + Math.max(0, dry)
+                    BridgeUi.wrap(tr("dry_piers") + " " + Math.max(0, dry)
                         + "   " + tr("wet_piers") + " " + terrain.wetColumns()
                         + "   " + tr("water_blocks") + " " + terrain.waterBlocks());
                     for (int i = 0; i < terrain.layout().stations().size(); i++) {
@@ -2260,44 +2255,44 @@ public final class BridgePanel {
                             min = Math.min(min, h);
                             max = Math.max(max, h);
                         }
-                        ImGui.textWrapped(String.format(Locale.ROOT, "P%d  %s %d–%d",
+                        BridgeUi.wrap(String.format(Locale.ROOT, "P%d  %s %d–%d",
                             i + 1, tr("pier_height"), min, max));
                     }
                 } else {
-                    ImGui.textWrapped(tr("upper") + " " + upper);
+                    BridgeUi.wrap(tr("upper") + " " + upper);
                 }
                 if (abut != null && !abut.isEmpty()) {
-                    ImGui.textWrapped(tr("ABUTMENT_BODY") + " " + abut.blocks()
+                    BridgeUi.wrap(tr("ABUTMENT_BODY") + " " + abut.blocks()
                         + "   " + tr("abutment_columns") + " " + abut.ground().size());
                     if (!abut.startCells().isEmpty())
-                        ImGui.textWrapped(String.format(Locale.ROOT, "%s  %s %d–%d",
+                        BridgeUi.wrap(String.format(Locale.ROOT, "%s  %s %d–%d",
                             tr("START"), tr("abutment_height"), abut.startMin(), abut.startMax()));
                     if (!abut.endCells().isEmpty())
-                        ImGui.textWrapped(String.format(Locale.ROOT, "%s  %s %d–%d",
+                        BridgeUi.wrap(String.format(Locale.ROOT, "%s  %s %d–%d",
                             tr("END"), tr("abutment_height"), abut.endMin(), abut.endMax()));
                 }
                 if (ap != null && !ap.isEmpty()) {
-                    ImGui.textWrapped(tr("approach_plan_group"));
-                    ImGui.textWrapped(tr("APPROACH_FILL") + " " + ap.fillBlocks()
+                    BridgeUi.wrap(tr("approach_plan_group"));
+                    BridgeUi.wrap(tr("APPROACH_FILL") + " " + ap.fillBlocks()
                         + "   " + tr("APPROACH_SURFACE") + " " + ap.surfaceKeys().size());
-                    ImGui.textWrapped(tr("approach_pave_count") + " " + ap.paveBlocks()
+                    BridgeUi.wrap(tr("approach_pave_count") + " " + ap.paveBlocks()
                         + "   " + tr("approach_reused") + " " + ap.reusedBlocks());
                     if (ap.cutBlocks() > 0) {
-                        ImGui.textWrapped(tr("APPROACH_CUT") + " " + ap.cutBlocks()
+                        BridgeUi.wrap(tr("APPROACH_CUT") + " " + ap.cutBlocks()
                             + "   " + tr("approach_excav_formal_hint"));
-                        ImGui.textWrapped(tr("approach_excav_preview_only"));
+                        BridgeUi.wrap(tr("approach_excav_preview_only"));
                     } else {
-                        ImGui.textWrapped(tr("approach_no_cut"));
+                        BridgeUi.wrap(tr("approach_no_cut"));
                     }
                 }
             }
-            ImGui.textWrapped(tr("deck_group") + " " + (upper - runtime.girderCount())
+            BridgeUi.wrap(tr("deck_group") + " " + (upper - runtime.girderCount())
                 + "   " + tr("MAIN_GIRDER") + " " + runtime.girderCount());
         });
         PluginSectionCard.render("##br_plan_inspector", tr("plan_inspector"), null,
                 PluginSectionCard.SectionTone.NEUTRAL, false, () -> inspector.render(runtime.currentPlan()));
         if (selected.source() != null) {
-            ImGui.textWrapped(tr("road_only"));
+            BridgeUi.wrap(tr("road_only"));
             if (ImGui.button(tr("road_detach_buildable") + "##road_detach_gen")) {
                 detachRoadBridge();
                 return;
@@ -2352,68 +2347,68 @@ public final class BridgePanel {
                 }
                 PluginSectionCard.render("##br_road_diag_details", tr("road_diagnostics_details"), null,
                         PluginSectionCard.SectionTone.NEUTRAL, false, () -> {
-                if (omittedClears >= 0) ImGui.textWrapped(tr("road_recheck_result") + " " + omittedClears);
+                if (omittedClears >= 0) BridgeUi.wrap(tr("road_recheck_result") + " " + omittedClears);
                 var c = lastComparison.comparison();
                 var report = lastComparison.seams();
                 var ownership = lastComparison.ownership();
-                ImGui.textWrapped(tr("road_ownership") + " " + ownership.active() + " / "
+                BridgeUi.wrap(tr("road_ownership") + " " + ownership.active() + " / "
                     + ownership.competing() + " / " + ownership.released());
                 if (ownership.stale() || ownership.released() > 0)
-                    ImGui.textWrapped(tr("road_ownership_protect"));
-                ImGui.textWrapped(tr("road_space") + " " + report.below() + " / " + report.overhead()
+                    BridgeUi.wrap(tr("road_ownership_protect"));
+                BridgeUi.wrap(tr("road_space") + " " + report.below() + " / " + report.overhead()
                     + " / " + report.competingDesigns());
-                ImGui.textWrapped(tr("road_detail") + " " + report.accentColumns() + " / " + report.raisedEdges());
-                ImGui.textWrapped(report.seamColumns() == 0 ? tr("road_seam_unknown")
+                BridgeUi.wrap(tr("road_detail") + " " + report.accentColumns() + " / " + report.raisedEdges());
+                BridgeUi.wrap(report.seamColumns() == 0 ? tr("road_seam_unknown")
                     : tr("road_seam") + " " + report.seamColumns() + " / " + report.missing() + " / " + report.steps());
-                ImGui.textWrapped(tr("road_last") + " " + c.overlappingWrites() + " / "
+                BridgeUi.wrap(tr("road_last") + " " + c.overlappingWrites() + " / "
                     + c.differingTargets() + " / " + c.unmatchedSurfaces());
-                ImGui.textWrapped(tr("road_expected") + " " + c.differentSurfaceMaterials() + " / "
+                BridgeUi.wrap(tr("road_expected") + " " + c.differentSurfaceMaterials() + " / "
                     + c.changedRoadTargets() + " / " + c.changedRoadLayers());
                 if (c.coverage().isPresent()) {
                     var coverage = c.coverage().get();
-                    ImGui.textWrapped(tr("road_reverse") + " " + coverage.expected() + " / " + coverage.roadOnly());
+                    BridgeUi.wrap(tr("road_reverse") + " " + coverage.expected() + " / " + coverage.roadOnly());
                     var split = c.partition().orElseThrow();
-                    ImGui.textWrapped(tr("road_boundary") + " " + split.count(BridgeRoadImport.Boundary.SHARED)
+                    BridgeUi.wrap(tr("road_boundary") + " " + split.count(BridgeRoadImport.Boundary.SHARED)
                         + " / " + split.count(BridgeRoadImport.Boundary.END_SHARED)
                         + " / " + split.count(BridgeRoadImport.Boundary.END_EXTRA));
-                    ImGui.textWrapped(tr("road_extra") + " " + split.count(BridgeRoadImport.Boundary.DECK_EXTRA)
+                    BridgeUi.wrap(tr("road_extra") + " " + split.count(BridgeRoadImport.Boundary.DECK_EXTRA)
                         + " / " + split.count(BridgeRoadImport.Boundary.HEIGHT_MISMATCH)
                         + " / " + split.otherOverlaps().size());
                     var p = coverage.firstRoadOnly();
-                    if (p != null) ImGui.textWrapped(tr("road_uncovered") + " " + p.x() + ", " + p.y() + ", " + p.z());
-                } else ImGui.textWrapped(tr("road_reverse_unknown"));
+                    if (p != null) BridgeUi.wrap(tr("road_uncovered") + " " + p.x() + ", " + p.y() + ", " + p.z());
+                } else BridgeUi.wrap(tr("road_reverse_unknown"));
                 if (c.candidates().isPresent()) {
                     var pair = c.candidates().get();
-                    ImGui.textWrapped(tr("road_candidates") + " " + pair.road().size() + " / " + pair.bridge().size()
+                    BridgeUi.wrap(tr("road_candidates") + " " + pair.road().size() + " / " + pair.bridge().size()
                         + " / " + pair.heldOutside().size() + " / " + pair.clippedBody().size());
                     if (!pair.excludedSubgrade().isEmpty())
-                        ImGui.textWrapped(tr("road_excluded_subgrade") + " " + pair.excludedSubgrade().size());
-                    ImGui.textWrapped(tr("road_candidate_conflicts") + " " + pair.duplicates().size()
+                        BridgeUi.wrap(tr("road_excluded_subgrade") + " " + pair.excludedSubgrade().size());
+                    BridgeUi.wrap(tr("road_candidate_conflicts") + " " + pair.duplicates().size()
                         + " / " + pair.protectedWrites().size() + " / " + pair.unresolved().size());
                     if (!pair.protectedWrites().isEmpty()) {
-                        ImGui.textWrapped(tr("road_protected_detail") + " " + pair.protectedClears()
+                        BridgeUi.wrap(tr("road_protected_detail") + " " + pair.protectedClears()
                             + " / " + (pair.protectedWrites().size() - pair.protectedClears()));
                         var survey = lastComparison.survey();
                         if (survey != null && pair.protectedClears() > 0) {
-                            ImGui.textWrapped(tr("road_survey") + " " + survey.air() + " / "
+                            BridgeUi.wrap(tr("road_survey") + " " + survey.air() + " / "
                                 + survey.occupied() + " / " + survey.unknown());
                             var blocked = survey.firstBlocked();
-                            if (blocked != null) ImGui.textWrapped(tr("road_survey_blocked") + " "
+                            if (blocked != null) BridgeUi.wrap(tr("road_survey_blocked") + " "
                                 + blocked.x() + ", " + blocked.y() + ", " + blocked.z());
                         }
                         for (var purpose : RoadSectionView.Clearance.values()) {
                             var count = pair.clearCounts().get(purpose);
-                            if (count != null) ImGui.textWrapped(tr("road_clear_" + purpose.name().toLowerCase(java.util.Locale.ROOT))
+                            if (count != null) BridgeUi.wrap(tr("road_clear_" + purpose.name().toLowerCase(java.util.Locale.ROOT))
                                 + " " + count);
                         }
                     }
                     var conflict = pair.firstConflict();
-                    if (conflict != null) ImGui.textWrapped(tr("road_candidate_xyz") + " "
+                    if (conflict != null) BridgeUi.wrap(tr("road_candidate_xyz") + " "
                         + conflict.x() + ", " + conflict.y() + ", " + conflict.z());
-                } else ImGui.textWrapped(tr("road_candidate_unknown"));
+                } else BridgeUi.wrap(tr("road_candidate_unknown"));
                 if (c.firstGap() != null) {
                     var gap = c.firstGap();
-                    ImGui.textWrapped(tr("road_gap") + " " + gap.x() + ", " + gap.y() + ", " + gap.z());
+                    BridgeUi.wrap(tr("road_gap") + " " + gap.x() + ", " + gap.y() + ", " + gap.z());
                 }
                 if (c.firstOverlap() != null) {
                     var pos = c.firstOverlap();
@@ -2422,7 +2417,7 @@ public final class BridgePanel {
                         .filter(token -> !token.isBlank())
                         .map(BridgePanel::trOrRaw)
                         .collect(java.util.stream.Collectors.joining(" / "));
-                    ImGui.textWrapped(pos.x() + ", " + pos.y() + ", " + pos.z() + "  " + rolesLabel);
+                    BridgeUi.wrap(pos.x() + ", " + pos.y() + ", " + pos.z() + "  " + rolesLabel);
                 }
                 });
             }
@@ -2637,7 +2632,7 @@ public final class BridgePanel {
     }
 
     private void counts(int total, int sent, int verified, int unchanged, int failed, int waiting) {
-        ImGui.textWrapped(PlotI18n.tr("plugin.bridge.counts", total, sent, verified, unchanged, failed, waiting,
+        BridgeUi.wrap(PlotI18n.tr("plugin.bridge.counts", total, sent, verified, unchanged, failed, waiting,
             total - sent - unchanged - failed));
     }
 }

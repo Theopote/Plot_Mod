@@ -9,6 +9,7 @@ import com.plot.plugin.bridge.BridgePanel;
 import com.plot.plugin.bridge.BridgeProjectEvents;
 import com.plot.plugin.bridge.BridgeSession;
 import com.plot.plugin.bridge.BridgeSession.Identity;
+import com.plot.plugin.bridge.BridgeUi;
 import com.plot.plugin.ui.PluginSectionCard;
 import com.plot.ui.component.ExtensionPanelIcons;
 import com.plot.utils.PlotI18n;
@@ -127,7 +128,7 @@ public final class BridgeDesignerPlugin extends Plugin {
             case MIGRATION_FAILED -> coordinator.stale() ? "source_changed" : "migration_error";
             case SAVE_FAILED -> "save_error";
         };
-        ImGui.textWrapped(tr(key));
+        BridgeUi.wrap(tr(key));
         Identity source = coordinator.pendingSource();
         if (source != null) {
             ImGui.textUnformatted(source.temporary() ? tr("draft_source") : source.path());
@@ -139,7 +140,7 @@ public final class BridgeDesignerPlugin extends Plugin {
 
     private void importDesign() {
         if (sourcePath == null) sourcePath = new ImString(2048);
-        ImGui.textWrapped(tr("origin_hint"));
+        BridgeUi.wrap(tr("origin_hint"));
         if (ImGui.inputText(tr("origin_path"), sourcePath)) importError = false;
         if (ImGui.button(tr("import"))) {
             try {
@@ -149,7 +150,7 @@ public final class BridgeDesignerPlugin extends Plugin {
                 importError = true;
             }
         }
-        if (importError) ImGui.textWrapped(tr("import_error"));
+        if (importError) BridgeUi.wrap(tr("import_error"));
     }
 
     @Override
@@ -158,15 +159,15 @@ public final class BridgeDesignerPlugin extends Plugin {
         Identity target = current();
         if (!Objects.equals(target, coordinator.target())) open(target, Reason.CONTEXT);
         if (checkPreviousBuild) {
-            ImGui.textWrapped(tr("audit"));
+            BridgeUi.wrap(tr("audit"));
             if (ImGui.button(tr("ack") + "###bridgeRecoveryAck")) checkPreviousBuild = false;
         }
         if (discarded) {
-            ImGui.textWrapped(tr("discarded"));
+            BridgeUi.wrap(tr("discarded"));
             if (ImGui.button(tr("ack"))) discarded = false;
         }
         if (target == null) {
-            ImGui.textWrapped(tr("no_project"));
+            BridgeUi.wrap(tr("no_project"));
             return;
         }
         if (coordinator.cause() != null) recovery();
