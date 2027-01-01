@@ -4,7 +4,6 @@ import com.plot.plugin.earthwork.model.EarthworkWorkMode;
 import com.plot.plugin.ui.PluginJobProgressUi;
 import com.plot.utils.PlotI18n;
 import imgui.ImGui;
-import imgui.type.ImInt;
 
 
 /** 土方插件顶部工具栏与落地进度控制。 */

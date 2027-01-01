@@ -386,7 +386,6 @@ public final class EarthworkEditPanel {
             treatmentLabels[i] = PlotI18n.tr(treatments[i].i18nKey());
         }
 
-        String blocksFmt = PlotI18n.tr("plugin.earthwork.ui.slider_blocks");
         int[] cutPitch = {settings.getCutSlopePitchRatio()};
         boolean cutPitchChanged = ImGui.sliderInt(PlotI18n.tr("plugin.earthwork.edge_cut_slope_pitch"), cutPitch, 1, 16, "%d:1");
         if (ImGui.isItemActivated()) {
@@ -399,11 +398,15 @@ public final class EarthworkEditPanel {
 
         int[] fillNumerator = {settings.getFillSlopePitchNumerator()};
         int[] fillDenominator = {settings.getFillSlopePitchDenominator()};
-        boolean fillNumChanged = ImGui.sliderInt(PlotI18n.tr("plugin.earthwork.edge_fill_slope_run"), fillNumerator, 1, 16, blocksFmt);
+        boolean fillNumChanged = ImGui.sliderInt(
+            PlotI18n.tr("plugin.earthwork.edge_fill_slope_run"), fillNumerator, 1, 16,
+            PlotI18n.tr("plugin.earthwork.ui.slider_blocks", fillNumerator[0]));
         if (ImGui.isItemActivated()) {
             ctx.projectHistory().push(ctx.project());
         }
-        boolean fillDenChanged = ImGui.sliderInt(PlotI18n.tr("plugin.earthwork.edge_fill_slope_rise"), fillDenominator, 1, 16, blocksFmt);
+        boolean fillDenChanged = ImGui.sliderInt(
+            PlotI18n.tr("plugin.earthwork.edge_fill_slope_rise"), fillDenominator, 1, 16,
+            PlotI18n.tr("plugin.earthwork.ui.slider_blocks", fillDenominator[0]));
         if (ImGui.isItemActivated()) {
             ctx.projectHistory().push(ctx.project());
         }
@@ -418,7 +421,9 @@ public final class EarthworkEditPanel {
             fillDenominator[0]));
 
         int[] maxReach = {settings.getMaximumReachBlocks()};
-        boolean maxReachChanged = ImGui.sliderInt(PlotI18n.tr("plugin.earthwork.edge_max_reach"), maxReach, 0, 32, blocksFmt);
+        boolean maxReachChanged = ImGui.sliderInt(
+            PlotI18n.tr("plugin.earthwork.edge_max_reach"), maxReach, 0, 32,
+            PlotI18n.tr("plugin.earthwork.ui.slider_blocks", maxReach[0]));
         if (ImGui.isItemActivated()) {
             ctx.projectHistory().push(ctx.project());
         }
@@ -428,7 +433,9 @@ public final class EarthworkEditPanel {
         }
 
         int[] benchWidth = {settings.getBenchWidthBlocks()};
-        boolean benchWidthChanged = ImGui.sliderInt(PlotI18n.tr("plugin.earthwork.edge_bench_width"), benchWidth, 0, 16, blocksFmt);
+        boolean benchWidthChanged = ImGui.sliderInt(
+            PlotI18n.tr("plugin.earthwork.edge_bench_width"), benchWidth, 0, 16,
+            PlotI18n.tr("plugin.earthwork.ui.slider_blocks", benchWidth[0]));
         if (ImGui.isItemActivated()) {
             ctx.projectHistory().push(ctx.project());
         }
@@ -650,7 +657,7 @@ public final class EarthworkEditPanel {
                 boolean blendWidthChanged = ImGui.sliderInt(
                     PlotI18n.tr("plugin.earthwork.blend_width_blocks"),
                     blendWidth, 0, 16,
-                    PlotI18n.tr("plugin.earthwork.ui.slider_blocks"));
+                    PlotI18n.tr("plugin.earthwork.ui.slider_blocks", blendWidth[0]));
                 if (ImGui.isItemActivated()) {
                     ctx.projectHistory().push(ctx.project());
                 }
@@ -1169,7 +1176,7 @@ public final class EarthworkEditPanel {
         boolean corridorMarginChanged = ImGui.sliderInt(
             PlotI18n.tr("plugin.earthwork.corridor_margin_blocks"),
             corridorMargin, 0, 8,
-            PlotI18n.tr("plugin.earthwork.ui.slider_blocks"));
+            PlotI18n.tr("plugin.earthwork.ui.slider_blocks", corridorMargin[0]));
         if (ImGui.isItemActivated()) {
             ctx.projectHistory().push(ctx.project());
         }
@@ -1435,11 +1442,12 @@ public final class EarthworkEditPanel {
             ctx.invalidatePreview();
         }
 
-        String blocksFmt = PlotI18n.tr("plugin.earthwork.ui.slider_blocks");
         if (useBuildingRef.get()) {
             DesignSurface surface = zone.getDesignSurface();
             int[] digDown = {surface.getDigDownBlocks()};
-            boolean digDownChanged = ImGui.sliderInt(PlotI18n.tr("plugin.earthwork.dig_down_blocks"), digDown, 0, 192, blocksFmt);
+            boolean digDownChanged = ImGui.sliderInt(
+                PlotI18n.tr("plugin.earthwork.dig_down_blocks"), digDown, 0, 192,
+                PlotI18n.tr("plugin.earthwork.ui.slider_blocks", digDown[0]));
             if (ImGui.isItemActivated()) {
                 ctx.projectHistory().push(ctx.project());
             }
@@ -1464,7 +1472,9 @@ public final class EarthworkEditPanel {
 
         if (ctx.config().getWorkMode().showsEngineeringMetrics()) {
             int[] workingMargin = {zone.getDesignSurface().getWorkingMarginBlocks()};
-            boolean workingMarginChanged = ImGui.sliderInt(PlotI18n.tr("plugin.earthwork.pit_expansion"), workingMargin, 0, 8, blocksFmt);
+            boolean workingMarginChanged = ImGui.sliderInt(
+                PlotI18n.tr("plugin.earthwork.pit_expansion"), workingMargin, 0, 8,
+                PlotI18n.tr("plugin.earthwork.ui.slider_blocks", workingMargin[0]));
             if (ImGui.isItemActivated()) {
                 ctx.projectHistory().push(ctx.project());
             }
