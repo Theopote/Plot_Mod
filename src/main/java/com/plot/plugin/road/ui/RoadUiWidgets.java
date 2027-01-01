@@ -54,7 +54,7 @@ public final class RoadUiWidgets {
             return;
         }
         ImGui.pushTextWrapPos(wrapPos());
-        ImGui.textWrapped(text);
+        ImGui.textUnformatted(text);
         ImGui.popTextWrapPos();
     }
 
@@ -62,9 +62,32 @@ public final class RoadUiWidgets {
         if (text == null || text.isBlank()) {
             return;
         }
+        ImGui.pushStyleColor(imgui.flag.ImGuiCol.Text, color);
         ImGui.pushTextWrapPos(wrapPos());
-        ImGui.textColored(color, text);
+        ImGui.textUnformatted(text);
         ImGui.popTextWrapPos();
+        ImGui.popStyleColor();
+    }
+
+    public static void textColoredInline(int color, String text) {
+        if (text == null || text.isEmpty()) {
+            return;
+        }
+        ImGui.pushStyleColor(imgui.flag.ImGuiCol.Text, color);
+        ImGui.textUnformatted(text);
+        ImGui.popStyleColor();
+    }
+
+    public static boolean labeledCombo(String label, String hiddenId, imgui.type.ImInt index, String[] items) {
+        ImGui.textUnformatted(label);
+        ImGui.setNextItemWidth(Math.max(1f, ImGui.getContentRegionAvailX()));
+        return ImGui.combo("##" + hiddenId, index, items);
+    }
+
+    public static boolean labeledSliderInt(String label, String hiddenId, int[] value, int min, int max) {
+        ImGui.textUnformatted(label);
+        ImGui.setNextItemWidth(Math.max(1f, ImGui.getContentRegionAvailX()));
+        return ImGui.sliderInt("##" + hiddenId, value, min, max);
     }
 
     public static float wrappedTextHeight(String text, float width) {
@@ -177,7 +200,11 @@ public final class RoadUiWidgets {
             });
         }
         if (ImGui.isItemHovered()) {
-            UIUtils.setTooltip(PlotI18n.tr("plugin.road.select_block_hint"));
+            String hint = PlotI18n.tr("plugin.road.select_block_hint");
+            String tip = (currentValue != null && !currentValue.isBlank())
+                ? currentValue + "\n" + hint
+                : hint;
+            UIUtils.setTooltip(tip);
         }
     }
 
@@ -275,8 +302,13 @@ public final class RoadUiWidgets {
             renderInheritanceHint(true, inheritedLabel);
             return;
         }
-        ImGui.sameLine();
-        if (ImGui.button(PlotI18n.tr("plugin.road.reset_to_inherit") + "##" + resetId)) {
+        String resetLabel = PlotI18n.tr("plugin.road.reset_to_inherit");
+        float btnW = ImGui.calcTextSize(resetLabel).x + ImGui.getStyle().getFramePaddingX() * 2f;
+        float rightEdge = ImGui.getWindowPosX() + ImGui.getWindowContentRegionMaxX();
+        if (ImGui.getItemRectMaxX() + ImGui.getStyle().getItemSpacingX() + btnW <= rightEdge) {
+            ImGui.sameLine();
+        }
+        if (ImGui.button(resetLabel + "##" + resetId)) {
             if (onReset != null) {
                 onReset.run();
             }

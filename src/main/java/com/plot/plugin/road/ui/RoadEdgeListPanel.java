@@ -43,17 +43,24 @@ public final class RoadEdgeListPanel {
 
     /** 路径 Tab：每条逻辑道路一行，带预览与精简工具栏。 */
     public void renderPathList(String childId) {
+        int selectedRoads = ctx.networkManager().getSelectedRoadIds().size();
+        int totalRoads = ctx.networkManager().getNetwork().getRoads().size();
         if (ImGui.smallButton(PlotI18n.tr("plugin.road.select_all_edges") + "##path")) {
             ctx.networkManager().selectAllEdges();
         }
         ImGui.sameLine();
+        boolean clearDisabled = selectedRoads == 0;
+        if (clearDisabled) {
+            ImGui.beginDisabled();
+        }
         if (ImGui.smallButton(PlotI18n.tr("plugin.road.clear_selection") + "##path")) {
             ctx.networkManager().clearEdgeSelection();
         }
+        if (clearDisabled) {
+            ImGui.endDisabled();
+        }
         ImGui.sameLine();
-        int selectedRoads = ctx.networkManager().getSelectedRoadIds().size();
-        int totalRoads = ctx.networkManager().getNetwork().getRoads().size();
-        ImGui.textColored(
+        RoadUiWidgets.textColoredInline(
             PluginUiColors.HINT_GRAY,
             PlotI18n.tr("plugin.road.selection_count", selectedRoads, totalRoads));
         renderList(false, childId, true);
@@ -330,22 +337,66 @@ public final class RoadEdgeListPanel {
             }
         }
         if (!renaming) {
-            ImGui.textColored(
+            RoadUiWidgets.textWrappedColored(
                 PluginUiColors.HINT_GRAY,
                 RoadEdgeListHelper.formatRoadPathSummary(
                     network, road, config, ctx.host().coordinates()));
+            if (ImGui.smallButton(PlotI18n.tr("plugin.road.locate") + "##path_locate_" + scopeId)) {
+                locateRoadOnCanvas(network, group, road, hasRoadId);
+            }
+            if (road != null) {
+                ImGui.sameLine(0f, 4f);
+                if (ImGui.smallButton(PlotI18n.tr("plugin.road.rename") + "##path_rename_" + scopeId)) {
+                    ctx.roadListRename().beginRename(road);
+                }
+            }
             if (hasRoadId) {
-                if (ImGui.button(PlotI18n.tr("plugin.road.delete") + "##path_delete_" + scopeId, 0, 0)) {
+                ImGui.sameLine(0f, 4f);
+                if (ImGui.smallButton(PlotI18n.tr("plugin.road.delete") + "##path_delete_" + scopeId)) {
                     ctx.requestDeleteRoad(group.roadId());
                 }
             } else if (!group.edges().isEmpty()) {
                 String edgeId = group.edges().getFirst().getId();
-                if (ImGui.button(PlotI18n.tr("plugin.road.delete") + "##path_delete_" + edgeId, 0, 0)) {
+                ImGui.sameLine(0f, 4f);
+                if (ImGui.smallButton(PlotI18n.tr("plugin.road.delete") + "##path_delete_" + edgeId)) {
                     ctx.requestDeleteEdge(edgeId);
                 }
             }
         }
         ImGui.endGroup();
+    }
+
+    private void locateRoadOnCanvas(
+            RoadNetwork network,
+            RoadEdgeListHelper.RoadGroup group,
+            Road road,
+            boolean hasRoadId) {
+        double sumX = 0.0;
+        double sumY = 0.0;
+        int count = 0;
+        for (RoadEdge edge : group.edges()) {
+            List<com.plot.api.geometry.Vec2d> pts = edge.getCenterlinePoints();
+            if (pts == null) {
+                continue;
+            }
+            for (com.plot.api.geometry.Vec2d pt : pts) {
+                sumX += pt.x;
+                sumY += pt.y;
+                count++;
+            }
+        }
+        if (count == 0) {
+            return;
+        }
+        com.plot.ui.canvas.Canvas canvas = com.plot.ui.canvas.CanvasAccess.get();
+        if (canvas != null && canvas.getCamera() != null) {
+            canvas.getCamera().setOffset(new com.plot.api.geometry.Vec2d(sumX / count, sumY / count));
+            selectRoadOrEdge(hasRoadId, group.roadId(), group.edges().isEmpty() ? "" : group.edges().getFirst().getId());
+            String displayName = road != null
+                ? RoadEdgeListHelper.formatRoadDisplayName(network, road)
+                : group.label();
+            ctx.status().info(PlotI18n.tr("plugin.road.locate_success", displayName));
+        }
     }
 
     private void renderEdgeRow(

@@ -47,11 +47,18 @@ public final class RoadPathPanel {
     }
 
     public void render() {
+        RoadNetwork network = ctx.networkManager().getNetwork();
+        String toolsSummary = network.getRoads().isEmpty()
+            ? null
+            : PlotI18n.tr(
+                "plugin.road.summary.network_brief",
+                network.getRoads().size(),
+                com.plot.plugin.road.crossing.RoadIntersectionInventory.count(network));
         PluginSectionCard.render(
             "##path_sec_tools",
             PlotI18n.tr(PATH_SECTION + "tools"),
-            null,
-            PluginSectionCard.SectionTone.NEUTRAL,
+            toolsSummary,
+            PluginSectionCard.SectionTone.LEVEL_0,
             true,
             () -> RoadPathHeader.render(ctx, adoptPanel));
 
@@ -62,7 +69,7 @@ public final class RoadPathPanel {
                 "##path_sec_slope_batter",
                 PlotI18n.tr(PATH_SECTION + "slope_batter"),
                 null,
-                PluginSectionCard.SectionTone.NEUTRAL,
+                PluginSectionCard.SectionTone.LEVEL_1,
                 true,
                 () -> slopeBatterControls.render(ctx));
         }
@@ -72,15 +79,14 @@ public final class RoadPathPanel {
                 "##path_sec_centerline",
                 PlotI18n.tr(PATH_SECTION + "centerline"),
                 null,
-                PluginSectionCard.SectionTone.NEUTRAL,
+                PluginSectionCard.SectionTone.LEVEL_1,
                 true,
                 this::renderCenterlineEntry);
         }
 
-        RoadNetwork network = ctx.networkManager().getNetwork();
         if (!network.getEdges().isEmpty()) {
             ImGui.spacing();
-            ImGui.text(PlotI18n.tr("plugin.road.path.intersections"));
+            ImGui.textUnformatted(PlotI18n.tr("plugin.road.path.intersections"));
             ImGui.spacing();
             renderSelectedIntersection(network);
             intersectionListPanel.render();
@@ -139,7 +145,7 @@ public final class RoadPathPanel {
             "##path_sec_intersection",
             PlotI18n.tr(PATH_SECTION + "intersection"),
             null,
-            PluginSectionCard.SectionTone.NEUTRAL,
+            PluginSectionCard.SectionTone.LEVEL_1,
             true,
             () -> intersectionDetailPanel.renderFocusedSelection(
                 network, RoadGradeSeparationControls.Layout.BLOCK));
@@ -147,7 +153,7 @@ public final class RoadPathPanel {
             "##path_sec_junction_geometry",
             PlotI18n.tr(PATH_SECTION + "junction_geometry"),
             null,
-            PluginSectionCard.SectionTone.NEUTRAL,
+            PluginSectionCard.SectionTone.LEVEL_2,
             true,
             () -> RoadIntersectionGeometrySection.render(ctx, network, junctionPanel));
         ImGui.spacing();
@@ -157,7 +163,7 @@ public final class RoadPathPanel {
         RoadNetwork network = ctx.networkManager().getNetwork();
         if (network.getEdges().isEmpty()) {
             RoadUiSections.section("plugin.road.path.road_list");
-            ImGui.textColored(
+            RoadUiWidgets.textWrappedColored(
                 PluginUiColors.HINT_GRAY,
                 PlotI18n.tr("plugin.road.path.empty_hint"));
             return;

@@ -71,18 +71,18 @@ public final class RoadPathHeader {
             double totalLength = overlayPaths.stream()
                 .mapToDouble(path -> RoadGeometryUtils.calculateWorldPathLength(coordinates, path))
                 .sum();
-            ImGui.textColored(
+            RoadUiWidgets.textWrappedColored(
                 PluginUiColors.STATUS_INFO,
                 PlotI18n.tr(
                     "plugin.road.path.picking_summary",
                     count,
                     RoadUiFormat.format(totalLength)));
         } else {
-            ImGui.textColored(
+            RoadUiWidgets.textWrappedColored(
                 PluginUiColors.STATUS_INFO,
                 PlotI18n.tr("plugin.road.adopt_picking_active"));
         }
-        ImGui.textColored(
+        RoadUiWidgets.textWrappedColored(
             PluginUiColors.HINT_GRAY,
             PlotI18n.tr("plugin.road.path.picking_hint"));
         renderDuplicatePathHint(ctx);
@@ -112,12 +112,12 @@ public final class RoadPathHeader {
         RoadNetwork network = ctx.networkManager().getNetwork();
         ImGui.spacing();
         if (network.getEdges().isEmpty()) {
-            ImGui.textColored(
+            RoadUiWidgets.textWrappedColored(
                 PluginUiColors.HINT_GRAY,
                 PlotI18n.tr("plugin.road.path.empty_hint"));
             return;
         }
-        ImGui.text(PlotI18n.tr(
+        RoadUiWidgets.textWrapped(PlotI18n.tr(
             "plugin.road.path.project_stats",
             network.getRoads().size(),
             RoadUiFormat.format(RoadEdgeListHelper.computeNetworkWorldLength(

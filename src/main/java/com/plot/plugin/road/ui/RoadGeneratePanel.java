@@ -109,7 +109,7 @@ public final class RoadGeneratePanel {
                     ImGui.popID();
                 }
             } else {
-                ImGui.textColored(
+                RoadUiWidgets.textWrappedColored(
                     PluginUiColors.STATUS_INFO,
                     PlotI18n.tr("plugin.road.preview_status_computing"));
                 if (ImGui.smallButton(PlotI18n.tr("plugin.road.cancel_preview") + "##cancel_preview_inline")) {
@@ -130,12 +130,12 @@ public final class RoadGeneratePanel {
             RoadNetworkGenerator.NetworkGenerationResult networkResult =
                 preview.getLastNetworkGenerationResult();
             if (networkResult != null && networkResult.hasPartialFailure()) {
-                ImGui.textColored(
+                RoadUiWidgets.textWrappedColored(
                     PluginUiColors.ERROR_SOFT,
                     PlotI18n.tr("plugin.road.preview_status_partial_failure"));
                 return;
             }
-            ImGui.textColored(
+            RoadUiWidgets.textWrappedColored(
                 PluginUiColors.STATUS_OK,
                 PlotI18n.tr("plugin.road.preview_status_ready"));
             return;
@@ -146,7 +146,7 @@ public final class RoadGeneratePanel {
                 PlotI18n.tr("plugin.road.preview_status_stale"));
             return;
         }
-        ImGui.textColored(
+        RoadUiWidgets.textWrappedColored(
             PluginUiColors.HINT_GRAY,
             PlotI18n.tr("plugin.road.preview_status_none"));
     }

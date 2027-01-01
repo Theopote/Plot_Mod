@@ -309,12 +309,12 @@ public final class TunnelStyleEditor {
         PluginSectionCard.render(
             "##tunnel_sec_clearance",
             PlotI18n.tr("plugin.road.tunnel.clearance_section"),
-            null,
-            PluginSectionCard.SectionTone.NEUTRAL,
+            PlotI18n.tr("plugin.road.summary.tunnel_clearance", style.getClearHeight(), style.getSideClearance()),
+            PluginSectionCard.SectionTone.LEVEL_0,
             true,
             () -> {
                 int[] clearHeight = {style.getClearHeight()};
-                if (ImGui.sliderInt(PlotI18n.tr("plugin.road.tunnel.clear_height"), clearHeight,
+                if (RoadUiWidgets.labeledSliderInt(PlotI18n.tr("plugin.road.tunnel.clear_height"), "tunnel_clear_h", clearHeight,
                         TunnelStyle.MIN_CLEAR_HEIGHT, TunnelStyle.MAX_CLEAR_HEIGHT)) {
                     style.setClearHeight(clearHeight[0]);
                     notifyChanged(style, onChanged, presetSelection);
@@ -323,12 +323,12 @@ public final class TunnelStyleEditor {
                     int cavityHalf = (Math.max(1, envelopeWidth) + style.getSideClearance() * 2) / 2;
                     int effective = TunnelProfile.effectiveCircularClearHeight(
                         cavityHalf, style.getClearHeight());
-                    ImGui.textDisabled(PlotI18n.tr(
-                        "plugin.road.tunnel.circular_effective_height",
-                        effective));
+                    RoadUiWidgets.textWrappedColored(
+                        com.plot.plugin.ui.PluginUiColors.HINT_GRAY,
+                        PlotI18n.tr("plugin.road.tunnel.circular_effective_height", effective));
                 }
                 int[] sideClearance = {style.getSideClearance()};
-                if (ImGui.sliderInt(PlotI18n.tr("plugin.road.tunnel.side_clearance"), sideClearance,
+                if (RoadUiWidgets.labeledSliderInt(PlotI18n.tr("plugin.road.tunnel.side_clearance"), "tunnel_side_clr", sideClearance,
                         TunnelStyle.MIN_SIDE_CLEARANCE, TunnelStyle.MAX_SIDE_CLEARANCE)) {
                     style.setSideClearance(sideClearance[0]);
                     notifyChanged(style, onChanged, presetSelection);
@@ -338,8 +338,8 @@ public final class TunnelStyleEditor {
         PluginSectionCard.render(
             "##tunnel_sec_lining",
             PlotI18n.tr("plugin.road.tunnel.lining_section"),
-            null,
-            PluginSectionCard.SectionTone.NEUTRAL,
+            com.plot.plugin.road.RoadMaterialUtils.getDisplayName(style.getLiningMaterial()),
+            PluginSectionCard.SectionTone.LEVEL_1,
             true,
             () -> {
                 RoadUiWidgets.renderBlockMaterialPicker(
@@ -353,7 +353,7 @@ public final class TunnelStyleEditor {
                     },
                     false);
                 int[] liningThickness = {style.getLiningThickness()};
-                if (ImGui.sliderInt(PlotI18n.tr("plugin.road.tunnel.lining_thickness"), liningThickness,
+                if (RoadUiWidgets.labeledSliderInt(PlotI18n.tr("plugin.road.tunnel.lining_thickness"), "tunnel_lining_t", liningThickness,
                         TunnelStyle.MIN_LINING_THICKNESS, TunnelStyle.MAX_LINING_THICKNESS)) {
                     style.setLiningThickness(liningThickness[0]);
                     notifyChanged(style, onChanged, presetSelection);
@@ -364,7 +364,7 @@ public final class TunnelStyleEditor {
             "##tunnel_sec_lighting",
             PlotI18n.tr("plugin.road.tunnel.lighting_section"),
             null,
-            PluginSectionCard.SectionTone.NEUTRAL,
+            PluginSectionCard.SectionTone.LEVEL_1,
             true,
             () -> {
                 ImInt lightingIndex = new ImInt(lightingOrdinal(style.getLightingMode()));
@@ -374,7 +374,7 @@ public final class TunnelStyleEditor {
                     PlotI18n.tr("plugin.road.tunnel.lighting.ceiling_band"),
                     PlotI18n.tr("plugin.road.tunnel.lighting.wall_and_ceiling")
                 };
-                if (ImGui.combo(PlotI18n.tr("plugin.road.tunnel.lighting_mode"), lightingIndex, lightingLabels)) {
+                if (RoadUiWidgets.labeledCombo(PlotI18n.tr("plugin.road.tunnel.lighting_mode"), "tunnel_lighting_mode", lightingIndex, lightingLabels)) {
                     style.setLightingMode(uiLightingModes()[lightingIndex.get()]);
                     style.clearCustomLightLayout();
                     notifyChanged(style, onChanged, presetSelection);
@@ -389,7 +389,7 @@ public final class TunnelStyleEditor {
                     PlotI18n.tr("plugin.road.tunnel.light_mount.protruding"),
                     PlotI18n.tr("plugin.road.tunnel.light_mount.embedded")
                 };
-                if (ImGui.combo(PlotI18n.tr("plugin.road.tunnel.light_mount"), mountIndex, mountLabels)) {
+                if (RoadUiWidgets.labeledCombo(PlotI18n.tr("plugin.road.tunnel.light_mount"), "tunnel_light_mount", mountIndex, mountLabels)) {
                     style.setLightMount(mountIndex.get() == 1
                         ? TunnelLightMount.EMBEDDED
                         : TunnelLightMount.PROTRUDING);
@@ -408,7 +408,7 @@ public final class TunnelStyleEditor {
                     },
                     false);
                 int[] lightSpacing = {style.getLightSpacing()};
-                if (ImGui.sliderInt(PlotI18n.tr("plugin.road.tunnel.light_spacing"), lightSpacing,
+                if (RoadUiWidgets.labeledSliderInt(PlotI18n.tr("plugin.road.tunnel.light_spacing"), "tunnel_light_sp", lightSpacing,
                         TunnelStyle.MIN_LIGHT_SPACING, TunnelStyle.MAX_LIGHT_SPACING)) {
                     style.setLightSpacing(lightSpacing[0]);
                     notifyChanged(style, onChanged, presetSelection);
@@ -427,8 +427,8 @@ public final class TunnelStyleEditor {
             "##tunnel_sec_decoration",
             PlotI18n.tr("plugin.road.tunnel.decoration_section"),
             null,
-            PluginSectionCard.SectionTone.NEUTRAL,
-            true,
+            PluginSectionCard.SectionTone.LEVEL_2,
+            false,
             () -> {
                 ImBoolean accentRings = new ImBoolean(style.isAccentRings());
                 if (ImGui.checkbox(PlotI18n.tr("plugin.road.tunnel.accent_rings"), accentRings)) {
@@ -453,7 +453,7 @@ public final class TunnelStyleEditor {
                     },
                     false);
                 int[] accentSpacing = {style.getAccentSpacing()};
-                if (ImGui.sliderInt(PlotI18n.tr("plugin.road.tunnel.accent_spacing"), accentSpacing,
+                if (RoadUiWidgets.labeledSliderInt(PlotI18n.tr("plugin.road.tunnel.accent_spacing"), "tunnel_accent_sp", accentSpacing,
                         TunnelStyle.MIN_ACCENT_SPACING, TunnelStyle.MAX_ACCENT_SPACING)) {
                     style.setAccentSpacing(accentSpacing[0]);
                     notifyChanged(style, onChanged, presetSelection);
@@ -488,7 +488,7 @@ public final class TunnelStyleEditor {
             current = presetSelection.applied().ordinal() + 1;
         }
         ImInt index = new ImInt(current);
-        if (ImGui.combo(PlotI18n.tr("plugin.road.tunnel.style_preset"), index, labels)) {
+        if (RoadUiWidgets.labeledCombo(PlotI18n.tr("plugin.road.tunnel.style_preset"), "tunnel_style_preset", index, labels)) {
             int selected = index.get();
             if (selected <= 0) {
                 if (presetSelection != null) {

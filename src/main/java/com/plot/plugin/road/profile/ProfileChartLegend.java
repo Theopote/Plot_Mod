@@ -91,23 +91,26 @@ public final class ProfileChartLegend {
         renderCompactOverviewLegend(showWaterSurface, showDesignProfile, null);
     }
 
+    private static final int FLAT_BASE_COLOR = 0xFF66D9EF;
+    private static final int FLAT_SUGGESTED_COLOR = 0xFFFFB84D;
+
     private static void renderCompactOverviewLegend(
             boolean showWaterSurface,
             boolean showDesignProfile,
             Integer flatBaseY) {
-        ImGui.textColored(
+        com.plot.plugin.road.ui.RoadUiWidgets.textColoredInline(
             ProfileChartSeriesStyle.RAW_TERRAIN,
             "\u25A0 " + PlotI18n.tr("plugin.road.profile_ground"));
         if (showDesignProfile) {
             ImGui.sameLine();
             // 与缩略图 VA 绿线对齐；建造台阶常见不可见，不列「方块铺设」。
-            ImGui.textColored(
+            com.plot.plugin.road.ui.RoadUiWidgets.textColoredInline(
                 ProfileChartSeriesStyle.DESIGN_PROFILE,
                 "\u25A0 " + PlotI18n.tr("plugin.road.profile_design_elevation"));
         }
         if (flatBaseY != null) {
             ImGui.sameLine();
-            ImGui.textColored(0xFF66D9EF, "--- " + PlotI18n.tr(
+            com.plot.plugin.road.ui.RoadUiWidgets.textColoredInline(FLAT_BASE_COLOR, "--- " + PlotI18n.tr(
                 "plugin.road.profile_flat_base_y",
                 flatBaseY));
         }
@@ -117,11 +120,11 @@ public final class ProfileChartLegend {
     private static void renderCompactEditorLegend(
             boolean showWaterSurface,
             List<RoadProfileIntersection> intersections) {
-        ImGui.textColored(
+        com.plot.plugin.road.ui.RoadUiWidgets.textColoredInline(
             ProfileChartSeriesStyle.RAW_TERRAIN,
             "\u25A0 " + PlotI18n.tr("plugin.road.profile_ground"));
         ImGui.sameLine();
-        ImGui.textColored(
+        com.plot.plugin.road.ui.RoadUiWidgets.textColoredInline(
             ProfileChartSeriesStyle.DESIGN_PROFILE,
             "\u25A0 " + PlotI18n.tr("plugin.road.profile_design_elevation"));
         // 建造预览线仍绘制；过期态由页脚芯片说明，图例不再列「上次预览（已过期）」。
@@ -133,7 +136,7 @@ public final class ProfileChartLegend {
     private static void renderFlatCompactLegend(
             boolean showWaterSurface,
             List<RoadProfileIntersection> intersections) {
-        ImGui.textColored(
+        com.plot.plugin.road.ui.RoadUiWidgets.textColoredInline(
             ProfileChartSeriesStyle.RAW_TERRAIN,
             "\u25A0 " + PlotI18n.tr("plugin.road.profile_ground"));
         // 同上：建造预览线不进紧凑图例，避免与设计线语义打架。
@@ -146,7 +149,7 @@ public final class ProfileChartLegend {
             return;
         }
         ImGui.sameLine();
-        ImGui.textColored(
+        com.plot.plugin.road.ui.RoadUiWidgets.textColoredInline(
             ProfileChartSeriesStyle.WATER_SURFACE,
             "--- " + PlotI18n.tr("plugin.road.profile_water_surface"));
     }
@@ -170,13 +173,13 @@ public final class ProfileChartLegend {
         }
         if (hasGradeSeparated) {
             ImGui.sameLine();
-            ImGui.textColored(
+            com.plot.plugin.road.ui.RoadUiWidgets.textColoredInline(
                 COLOR_INTERSECTION_OTHER,
                 "\u25C7 " + PlotI18n.tr("plugin.road.profile_intersection_marker_grade"));
         }
         if (hasAtGrade) {
             ImGui.sameLine();
-            ImGui.textColored(
+            com.plot.plugin.road.ui.RoadUiWidgets.textColoredInline(
                 COLOR_INTERSECTION_AT_GRADE,
                 "\u25CF " + PlotI18n.tr("plugin.road.profile_intersection_marker"));
         }
@@ -201,23 +204,23 @@ public final class ProfileChartLegend {
     }
 
     private static void renderTerrainAdaptiveLegend(boolean buildPreviewStale) {
-        ImGui.textColored(
+        com.plot.plugin.road.ui.RoadUiWidgets.textColoredInline(
             ProfileChartSeriesStyle.RAW_TERRAIN,
             "\u25A0 " + PlotI18n.tr("plugin.road.profile_terrain_raw"));
         ImGui.sameLine();
-        ImGui.textColored(
+        com.plot.plugin.road.ui.RoadUiWidgets.textColoredInline(
             ProfileChartSeriesStyle.WATER_SURFACE,
             "--- " + PlotI18n.tr("plugin.road.profile_water_surface"));
         ImGui.sameLine();
-        ImGui.textColored(
+        com.plot.plugin.road.ui.RoadUiWidgets.textColoredInline(
             ProfileChartSeriesStyle.TERRAIN_TREND,
             "--- " + PlotI18n.tr("plugin.road.profile_terrain_trend"));
         ImGui.sameLine();
-        ImGui.textColored(
+        com.plot.plugin.road.ui.RoadUiWidgets.textColoredInline(
             ProfileChartSeriesStyle.DESIGN_PROFILE,
             "\u25A0 " + PlotI18n.tr("plugin.road.profile_design_elevation"));
         ImGui.sameLine();
-        ImGui.textColored(
+        com.plot.plugin.road.ui.RoadUiWidgets.textColoredInline(
             ProfileChartSeriesStyle.BUILD_PROFILE,
             "\u25A0 " + buildProfileLabel(buildPreviewStale));
     }
@@ -227,20 +230,20 @@ public final class ProfileChartLegend {
             VerticalAlignmentProfileOverlay design,
             boolean buildPreviewStale,
             ProfileChartGuideSemantics guideSemantics) {
-        ImGui.textColored(
+        com.plot.plugin.road.ui.RoadUiWidgets.textColoredInline(
             ProfileChartSeriesStyle.RAW_TERRAIN,
             "\u25A0 " + PlotI18n.tr("plugin.road.profile_ground"));
         ImGui.sameLine();
-        ImGui.textColored(
+        com.plot.plugin.road.ui.RoadUiWidgets.textColoredInline(
             ProfileChartSeriesStyle.DESIGN_PROFILE,
             "\u25A0 " + PlotI18n.tr("plugin.road.profile_design_elevation"));
         ImGui.sameLine();
-        ImGui.textColored(
+        com.plot.plugin.road.ui.RoadUiWidgets.textColoredInline(
             ProfileChartSeriesStyle.BUILD_PROFILE,
             "\u25A0 " + buildProfileLabel(buildPreviewStale));
         if (guideSemantics == ProfileChartGuideSemantics.GUIDE_LINE) {
             ImGui.sameLine();
-            ImGui.textColored(
+            com.plot.plugin.road.ui.RoadUiWidgets.textColoredInline(
                 ProfileChartSeriesStyle.GUIDE_LINE,
                 "--- " + PlotI18n.tr("plugin.road.profile_guide"));
         }
@@ -249,22 +252,22 @@ public final class ProfileChartLegend {
     private static void renderFlatLegend(
             FlatElevationProfileOverlay flatOverlay,
             boolean buildPreviewStale) {
-        ImGui.textColored(
+        com.plot.plugin.road.ui.RoadUiWidgets.textColoredInline(
             ProfileChartSeriesStyle.RAW_TERRAIN,
             "\u25A0 " + PlotI18n.tr("plugin.road.profile_ground"));
         ImGui.sameLine();
-        ImGui.textColored(
+        com.plot.plugin.road.ui.RoadUiWidgets.textColoredInline(
             ProfileChartSeriesStyle.BUILD_PROFILE,
             "\u25A0 " + buildProfileLabel(buildPreviewStale));
         if (flatOverlay != null && flatOverlay.showCurrent()) {
             ImGui.sameLine();
-            ImGui.textColored(0xFF66D9EF, "--- " + PlotI18n.tr(
+            com.plot.plugin.road.ui.RoadUiWidgets.textColoredInline(FLAT_BASE_COLOR, "--- " + PlotI18n.tr(
                 "plugin.road.profile_flat_base_y",
                 flatOverlay.currentElevation()));
         }
         if (flatOverlay != null && flatOverlay.showSuggested()) {
             ImGui.sameLine();
-            ImGui.textColored(0xFFFFB84D, "=== " + PlotI18n.tr(
+            com.plot.plugin.road.ui.RoadUiWidgets.textColoredInline(FLAT_SUGGESTED_COLOR, "=== " + PlotI18n.tr(
                 "plugin.road.profile_flat_suggested",
                 flatOverlay.suggestedElevation()));
         }

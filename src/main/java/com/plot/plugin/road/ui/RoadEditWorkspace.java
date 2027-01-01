@@ -81,7 +81,7 @@ final class RoadEditWorkspace {
             "##road_edit_new_defaults",
             PlotI18n.tr("plugin.road.route.new_road_defaults"),
             null,
-            PluginSectionCard.SectionTone.NEUTRAL,
+            PluginSectionCard.SectionTone.LEVEL_0,
             emptyNetwork,
             () -> {
                 RoadCrossSectionPreviewSection.render(ctx);
@@ -94,7 +94,7 @@ final class RoadEditWorkspace {
                     "##road_edit_advanced_defaults",
                     PlotI18n.tr("plugin.road.route.advanced_defaults"),
                     null,
-                    PluginSectionCard.SectionTone.NEUTRAL,
+                    PluginSectionCard.SectionTone.LEVEL_1,
                     false,
                     defaultParamsPanel::renderAdvancedDefaultsCollapsible);
                 // 桥梁结构 / 隧道默认已在「默认参数」内渲染，避免重复。

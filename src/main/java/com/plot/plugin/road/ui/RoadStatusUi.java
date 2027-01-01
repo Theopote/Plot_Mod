@@ -16,7 +16,7 @@ public final class RoadStatusUi {
         if (status == null || status.isEmpty()) {
             return;
         }
-        ImGui.textColored(colorFor(status.severity()), formatLabel(status));
+        RoadUiWidgets.textWrappedColored(colorFor(status.severity()), formatLabel(status));
     }
 
     public static int colorFor(RoadStatus.Severity severity) {

@@ -59,15 +59,16 @@ public final class RoadNodeElevationControls {
         }
 
         if (!autoRef.get()) {
-            ImGui.sameLine();
+            com.plot.plugin.road.vertical.RoadElevationBounds bounds =
+                com.plot.plugin.road.validation.RoadElevationBoundsResolver.resolveClientWorld(ctx.host().coordinates());
+            int minY = (int) bounds.minY();
+            int maxY = (int) bounds.maxY();
             int initial = node.getManualElevation() != null
                 ? (int) Math.round(node.getManualElevation())
                 : resolveManualLockElevation(ctx, node, network, config);
-            int[] elevation = {initial};
-            boolean elevationChanged = ImGui.sliderInt("##elevation", elevation,
-                RoadParameterLimits.ELEVATION_MIN,
-                RoadParameterLimits.ELEVATION_MAX,
-                "Y=%d");
+            int[] elevation = {Math.max(minY, Math.min(maxY, initial))};
+            ImGui.setNextItemWidth(Math.max(1f, ImGui.getContentRegionAvailX()));
+            boolean elevationChanged = ImGui.sliderInt("##elevation", elevation, minY, maxY, "Y=%d");
             if (ImGui.isItemActivated()) {
                 ctx.networkManager().pushHistory();
             }

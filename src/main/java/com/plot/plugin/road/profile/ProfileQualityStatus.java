@@ -75,12 +75,12 @@ public final class ProfileQualityStatus {
         if (summary.dimensions().isEmpty()) {
             return;
         }
-        ImGui.textColored(
+        com.plot.plugin.road.ui.RoadUiWidgets.textColoredInline(
             PluginUiColors.HINT_GRAY,
             PlotI18n.tr("plugin.road.profile_status_heading"));
         if (previewStale) {
             ImGui.sameLine(0, 0);
-            ImGui.textColored(PluginUiColors.HINT_GRAY, "*");
+            com.plot.plugin.road.ui.RoadUiWidgets.textColoredInline(PluginUiColors.HINT_GRAY, "*");
             if (ImGui.isItemHovered()) {
                 UIUtils.setTooltip(PlotI18n.tr("plugin.road.profile_quality_preview_stale"));
             }
@@ -88,7 +88,7 @@ public final class ProfileQualityStatus {
         for (int i = 0; i < summary.dimensions().size(); i++) {
             if (i > 0) {
                 ImGui.sameLine();
-                ImGui.textColored(PluginUiColors.HINT_GRAY, " ");
+                com.plot.plugin.road.ui.RoadUiWidgets.textColoredInline(PluginUiColors.HINT_GRAY, " ");
             } else {
                 ImGui.sameLine();
             }
@@ -97,10 +97,11 @@ public final class ProfileQualityStatus {
                 ? PluginUiColors.WARNING
                 : PluginUiColors.LEGEND;
             ImGui.sameLine(0, 0);
-            ImGui.textColored(color, PlotI18n.tr(dimension.labelKey()));
+            com.plot.plugin.road.ui.RoadUiWidgets.textColoredInline(color, PlotI18n.tr(dimension.labelKey()));
         }
         if (!summary.hasWarnings()) {
-            ImGui.textColored(PluginUiColors.LEGEND, PlotI18n.tr("plugin.road.profile_status_all_good"));
+            com.plot.plugin.road.ui.RoadUiWidgets.textWrappedColored(
+                PluginUiColors.LEGEND, PlotI18n.tr("plugin.road.profile_status_all_good"));
         }
     }
 
