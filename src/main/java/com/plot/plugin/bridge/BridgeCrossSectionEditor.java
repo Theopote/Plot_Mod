@@ -81,7 +81,11 @@ final class BridgeCrossSectionEditor {
     }
 
     boolean render(ImString deckWidth, String surface) {
-        String modalTitle = popupTitle();
+        renderButton(deckWidth, surface);
+        return renderPopup(deckWidth, surface);
+    }
+
+    void renderButton(ImString deckWidth, String surface) {
         if (ImGui.button(tr("cross_editor"))) {
             editToken++;
             begin(deckWidth, surface);
@@ -91,7 +95,11 @@ final class BridgeCrossSectionEditor {
             ImGui.sameLine();
             ImGui.textUnformatted(tr("cross_" + value.use()) + " / " + value.bands().size());
         }
+    }
+
+    boolean renderPopup(ImString deckWidth, String surface) {
         if (!windowOpen.get()) return false;
+        String modalTitle = popupTitle();
         BridgePopupWindows.centerAppearing();
         if (!ImGui.begin(modalTitle, windowOpen, ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoCollapse)) {
             ImGui.end();
@@ -100,20 +108,20 @@ final class BridgeCrossSectionEditor {
         try {
             if (rows.isEmpty()) { windowOpen.set(false); return false; }
             ImGui.textUnformatted(tr("cross_editor"));
-            if (ImGui.beginCombo(tr("cross_use"), tr("cross_" + use))) {
+            if (BridgeUi.labeledBeginCombo(tr("cross_use"), "br_cross_use", tr("cross_" + use))) {
                 for (Use u : Use.values())
                     if (ImGui.selectable(tr("cross_" + u), use == u)) use = u;
                 ImGui.endCombo();
             }
             drawBands();
-            if (ImGui.beginCombo(tr("cross_selected"), label(selected))) {
+            if (BridgeUi.labeledBeginCombo(tr("cross_selected"), "br_cross_sel", label(selected))) {
                 for (int i = 0; i < rows.size(); i++)
                     if (ImGui.selectable(label(i), selected == i)) selected = i;
                 ImGui.endCombo();
             }
             Row row = rows.get(selected);
             ImGui.pushID("band_" + selected);
-            if (ImGui.beginCombo(tr("cross_kind"), tr("cross_" + row.kind))) {
+            if (BridgeUi.labeledBeginCombo(tr("cross_kind"), "br_cross_kind", tr("cross_" + row.kind))) {
                 for (Kind kind : Kind.values())
                     if (ImGui.selectable(tr("cross_" + kind), row.kind == kind)) row.kind = kind;
                 ImGui.endCombo();
@@ -179,7 +187,7 @@ final class BridgeCrossSectionEditor {
             ImGui.checkbox(tr("LIGHT"), illuminated);
             if (illuminated.get()) {
                 ImGui.sliderInt(tr("light_spacing"), spacing.getData(), 3, 64);
-                if (ImGui.beginCombo(tr("light_side"), tr("light_" + side))) {
+                if (BridgeUi.labeledBeginCombo(tr("light_side"), "br_light_side", tr("light_" + side))) {
                     for (var candidate : LightsSide.values())
                         if (ImGui.selectable(tr("light_" + candidate), side == candidate)) side = candidate;
                     ImGui.endCombo();
@@ -189,7 +197,7 @@ final class BridgeCrossSectionEditor {
                     () -> tokLamp != editToken, null);
             }
             if (left.get() || right.get()) BridgeUi.wrap(tr("cross_edge_hint"));
-            if (error != null) ImGui.textColored(PluginUiColors.ERROR, tr(error));
+            if (error != null) BridgeUi.wrapColored(PluginUiColors.ERROR, tr(error));
             if (ImGui.button(tr("apply"))) {
                 try {
                     String lampRaw = lampState.get().strip();

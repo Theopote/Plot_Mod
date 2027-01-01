@@ -402,7 +402,7 @@ final class BridgeProfileEditor {
             ? String.format(Locale.ROOT, "%.2fm", stats.minClearance()) : "—";
         int badgeColor = stats.hasInvalidGrade() || stats.hasConflict() ? PluginUiColors.ERROR
             : stats.maxGradePct() > STEEP_GRADE_PCT ? PluginUiColors.WARNING : PluginUiColors.STATUS_OK;
-        ImGui.textColored(badgeColor, String.format(Locale.ROOT, "%s %.2f%%   ·   %s %s%s",
+        BridgeUi.wrapColored(badgeColor, String.format(Locale.ROOT, "%s %.2f%%   ·   %s %s%s",
             tr("profile_max_grade"), stats.maxGradePct(),
             tr("profile_min_clearance"), clearStr,
             stats.hasConflict() ? "  (" + tr("profile_soffit_conflict") + ")" : ""));
@@ -605,7 +605,7 @@ final class BridgeProfileEditor {
         draw.popClipRect();
 
         if (hoverReadout != null) {
-            ImGui.textColored(PluginUiColors.STATUS_INFO, hoverReadout);
+            BridgeUi.wrapColored(PluginUiColors.STATUS_INFO, hoverReadout);
         } else {
             ImGui.textUnformatted(String.format(Locale.ROOT, "s = %.2f / %.2f   ·   %s Y %d (%s Y %.2f)",
                 length * stations.get(selected) / SCALE, length,
@@ -639,7 +639,7 @@ final class BridgeProfileEditor {
             } catch (IllegalArgumentException e) { error = BridgeRuntime.diagnostic(e); }
         }
         if (!windowOpen.get()) {
-            if (error != null && stations.isEmpty()) ImGui.textColored(PluginUiColors.WARNING, tr(error));
+            if (error != null && stations.isEmpty()) BridgeUi.wrapColored(PluginUiColors.WARNING, tr(error));
             return null;
         }
         BridgePopupWindows.centerAppearing();
@@ -703,7 +703,7 @@ final class BridgeProfileEditor {
             if (ImGui.button(tr("path_fit"))) fit();
 
             // 快捷纵坡模板行
-            ImGui.textColored(PluginUiColors.HINT_GRAY, tr("profile_templates"));
+            BridgeUi.inlineColored(PluginUiColors.HINT_GRAY, tr("profile_templates"));
             ImGui.sameLine();
             if (ImGui.smallButton(tr("profile_straight"))) {
                 int sY = levels.getFirst(), eY = levels.getLast();
@@ -741,7 +741,7 @@ final class BridgeProfileEditor {
                 return new Edit(levels.getFirst(), null);
             }
 
-            if (error != null) ImGui.textColored(PluginUiColors.ERROR, tr(error));
+            if (error != null) BridgeUi.wrapColored(PluginUiColors.ERROR, tr(error));
             if (ImGui.button(tr("apply"))) {
                 var edit = result();
                 windowOpen.set(false);

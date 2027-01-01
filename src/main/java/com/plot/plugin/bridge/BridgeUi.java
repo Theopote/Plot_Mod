@@ -43,4 +43,26 @@ public final class BridgeUi {
             ImGui.popStyleColor();
         }
     }
+
+    /** 单行安全带色文本（不换行、不走 printf，适合 sameLine 场景）。 */
+    public static void inlineColored(int color, String text) {
+        if (text == null || text.isEmpty()) {
+            return;
+        }
+        ImGui.pushStyleColor(ImGuiCol.Text, color);
+        try {
+            ImGui.textUnformatted(text);
+        } finally {
+            ImGui.popStyleColor();
+        }
+    }
+
+    /** 标签置顶 + 全宽下拉框，避免窄侧栏中右侧标签被挤出裁切。 */
+    public static boolean labeledBeginCombo(String label, String hiddenId, String previewValue) {
+        if (label != null && !label.isEmpty()) {
+            ImGui.textUnformatted(label);
+        }
+        ImGui.setNextItemWidth(Math.max(1f, ImGui.getContentRegionAvailX()));
+        return ImGui.beginCombo("##" + hiddenId, previewValue);
+    }
 }

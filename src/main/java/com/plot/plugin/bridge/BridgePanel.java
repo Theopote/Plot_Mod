@@ -542,7 +542,7 @@ public final class BridgePanel {
         return String.format(Locale.ROOT, "%.2f", v);
     }
 
-    /** æ¤é / éåï¼åå¯éãæ¤éå»ºé ãï¼ç­å®½å¹¶æå æ»¡ä¸è¡ã */
+    /** 撤销 / 重做（及可选「撤销建造」）等宽并排占满一行。 */
     private void renderDesignHistoryToolbar() {
         boolean showWorldUndo = runtime.canUndoWorldBuild();
         int count = showWorldUndo ? 3 : 2;
@@ -574,8 +574,8 @@ public final class BridgePanel {
     }
 
     /**
-     * æ ç­¾é¡µæ­£æé¡¶é¨çæ¡¥æ¢åæ¢æ¡ï¼å¤æ¡¥æ¶ä¸¤ä¾§ç®­å¤´ + ä¸­é´ä¸æï¼å¯¹é½éè·¯ç¼è¾åºéæ©å¨ï¼ã
-     * ææªåºç¨èç¨¿æ¶ç¦ç¨åæ¢ï¼é¿åææä¸¢å¼ç¼è¾ã
+     * 顶部固定桥梁切换条：多桥时两侧箭头 + 中间下拉（对齐道路编辑区选择器）。
+     * 有未应用草稿时禁用切换，避免悄悄丢弃编辑。
      */
     private void renderBridgeSelector() {
         List<Design> bridges = session.project().bridges();
@@ -605,7 +605,7 @@ public final class BridgePanel {
             ImGui.sameLine(0f, spacing);
         }
 
-        String comboLabel = showNav ? "##bridge_selector_combo" : tr("select");
+        String comboLabel = "##bridge_selector_combo";
         ImGui.beginDisabled(!canSwitch);
         ImGui.setNextItemWidth(Math.max(1f, comboWidth));
         if (ImGui.beginCombo(comboLabel, preview)) {
@@ -856,7 +856,6 @@ public final class BridgePanel {
                 UIUtils.setTooltip(dirty ? tr("tip_manage_dirty") : tr("tip_select_to_delete"));
             }
             if (deleteDisabled) ImGui.endDisabled();
-            ImGui.sameLine();
             BridgeUi.wrapColored(
                 PluginUiColors.HINT_GRAY,
                 PlotI18n.tr("plugin.bridge.selection_count", selectedBridgeIds.size(), bridges.size()));
@@ -925,7 +924,7 @@ public final class BridgePanel {
                             ImGui.endPopup();
                         }
                     }
-                    ImGui.textColored(PluginUiColors.HINT_GRAY, bridgeListRowSummary(candidate));
+                    BridgeUi.wrapColored(PluginUiColors.HINT_GRAY, bridgeListRowSummary(candidate));
                     ImGui.endGroup();
                     ImGui.popID();
                 }
@@ -984,9 +983,10 @@ public final class BridgePanel {
                         redoDesign();
                     }
                 }
-                // åæ¢å¨åæ ç­¾é¡¶é¨çä¸æï¼æ¹åå¨ãè·¯å¾ → æ¡¥æ¢åè¡¨ã
+                // 顶部固定工具栏与桥梁切换条；改名在「路径 → 桥梁列表」
                 renderDesignHistoryToolbar();
             }
+            renderBridgeSelector();
             if (dirty) {
                 wrappedStatus(PluginUiColors.WARNING, tr("pending"));
                 float actionW = equalButtonWidth(2);
@@ -1009,6 +1009,23 @@ public final class BridgePanel {
                 if (grade != null) {
                     dimensions[0].set(Integer.toString(grade.start()));
                     profile = grade.profile();
+                    dirty = true;
+                    invalidateDraftCache();
+                }
+                var pathEdit = pathEditor.renderPopup(() -> {
+                    Design v = draftView();
+                    return v != null ? v.section().width() : (selected != null ? selected.section().width() : 7.0);
+                }, runtime::pick);
+                if (pathEdit != null) {
+                    applyPathEdit(pathEdit);
+                }
+                var layoutEdit = spanEditor.renderPopup();
+                if (layoutEdit != null) {
+                    spans = layoutEdit.spans();
+                    dirty = true;
+                    invalidateDraftCache();
+                }
+                if (cross.renderPopup(dimensions[2], materials.get(Role.DECK_SURFACE).get())) {
                     dirty = true;
                     invalidateDraftCache();
                 }
@@ -1150,11 +1167,48 @@ public final class BridgePanel {
         if (pickDisabled) ImGui.endDisabled();
     }
 
+    private void applyPathEdit(BridgePathEditor.Edit pathEdit) {
+        if (pathEdit.reversed() && profile != null) {
+            try {
+                int start = new java.math.BigDecimal(dimensions[0].get().strip()).intValueExact();
+                var flipped = profile.reversed(start);
+                dimensions[0].set(fmt2(profile.endY()));
+                profile = flipped;
+            } catch (IllegalArgumentException | ArithmeticException invalid) {
+                error = "number_error";
+                return;
+            }
+        }
+        if (pathEdit.reversed() && spans != null) spans = spans.reversed();
+        var next = pathEdit.alignment();
+        pathShape = next.shape();
+        coords[0].set(fmt2(next.x1()));
+        coords[1].set(fmt2(next.z1()));
+        coords[2].set(fmt2(next.x2()));
+        coords[3].set(fmt2(next.z2()));
+        if (pathEdit.reversed()) {
+            approachPlacement = switch (approachPlacement) {
+                case START -> ApproachPlacement.END;
+                case END -> ApproachPlacement.START;
+                default -> approachPlacement;
+            };
+            abutPlacement = switch (abutPlacement) {
+                case START -> AbutmentPlacement.END;
+                case END -> AbutmentPlacement.START;
+                default -> abutPlacement;
+            };
+            if (cross.value() != null) cross.load(cross.value().reversed());
+        }
+        dirty = true;
+        error = null;
+        invalidateDraftCache();
+    }
+
     private void path() {
-        renderBridgeSelector();
         PluginSectionCard.render("bridge.path_pick", tr("card_pick_path"), null,
-            PluginSectionCard.SectionTone.NEUTRAL, true, this::renderPickPathSection);
-        PluginSectionCard.render("bridge.project_list", tr("card_bridge_list"), null,
+            PluginSectionCard.SectionTone.LEVEL_0, true, this::renderPickPathSection);
+        PluginSectionCard.render("bridge.project_list", tr("card_bridge_list"),
+            session.project().bridges().isEmpty() ? null : Integer.toString(session.project().bridges().size()),
             PluginSectionCard.SectionTone.NEUTRAL, true, this::renderBridgeListCard);
         if (!dirty) {
             PluginSectionCard.render("bridge.road_import", tr("card_road_import"), null,
@@ -1163,47 +1217,13 @@ public final class BridgePanel {
                 this::roadImport);
         }
         if (!hasDesign()) return;
-        PluginSectionCard.render("bridge.alignment", tr("card_alignment"), null,
-            PluginSectionCard.SectionTone.NEUTRAL, true, () -> {
-                var pathEdit = pathEditor.render(this::draftAlignment, () -> {
+        PluginSectionCard.render("bridge.alignment", tr("card_alignment"),
+            "Y=" + dimensions[0].get().strip(),
+            PluginSectionCard.SectionTone.LEVEL_1, true, () -> {
+                pathEditor.renderButton(this::draftAlignment, () -> {
                     Design v = draftView();
                     return v != null ? v.section().width() : (selected != null ? selected.section().width() : 7.0);
-                }, runtime::pick);
-                if (pathEdit != null) {
-                    if (pathEdit.reversed() && profile != null) {
-                        try {
-                            int start = new java.math.BigDecimal(dimensions[0].get().strip()).intValueExact();
-                            var flipped = profile.reversed(start);
-                            dimensions[0].set(fmt2(profile.endY()));
-                            profile = flipped;
-                        } catch (IllegalArgumentException | ArithmeticException invalid) {
-                            error = "number_error";
-                            return;
-                        }
-                    }
-                    if (pathEdit.reversed() && spans != null) spans = spans.reversed();
-                    var next = pathEdit.alignment();
-                    pathShape = next.shape();
-                    coords[0].set(fmt2(next.x1()));
-                    coords[1].set(fmt2(next.z1()));
-                    coords[2].set(fmt2(next.x2()));
-                    coords[3].set(fmt2(next.z2()));
-                    if (pathEdit.reversed()) {
-                        approachPlacement = switch (approachPlacement) {
-                            case START -> ApproachPlacement.END;
-                            case END -> ApproachPlacement.START;
-                            default -> approachPlacement;
-                        };
-                        abutPlacement = switch (abutPlacement) {
-                            case START -> AbutmentPlacement.END;
-                            case END -> AbutmentPlacement.START;
-                            default -> abutPlacement;
-                        };
-                        if (cross.value() != null) cross.load(cross.value().reversed());
-                    }
-                    dirty = true;
-                    error = null;
-                }
+                });
                 // Planar X/Z only while a canvas path anchor (S / V / E) is selected.
                 int selectedAnchor = selected != null
                     ? canvasInteraction.selectedAnchorIndex(selected.id()) : -1;
@@ -1314,7 +1334,7 @@ public final class BridgePanel {
             if (automatic.get()) integer("preferred", preferred, 1, 65536);
             else integer("manual_spans", manual, 1, 4096);
         }
-        if (ImGui.beginCombo(tr("pier_type"), tr(pierType.name()))) {
+        if (BridgeUi.labeledBeginCombo(tr("pier_type"), "br_pier_type", tr(pierType.name()))) {
             for (Pier type : Pier.values()) if (ImGui.selectable(tr(type.name()), type == pierType)) {
                 if (pierType != type) {
                     pierType = type;
@@ -1336,7 +1356,7 @@ public final class BridgePanel {
     private void abutmentControls() {
         dirty |= ImGui.checkbox(tr("enable_abutments"), abutments);
         if (!abutments.get()) return;
-        if (ImGui.beginCombo(tr("abutment_placement"), tr(abutPlacement.name()))) {
+        if (BridgeUi.labeledBeginCombo(tr("abutment_placement"), "br_abut_place", tr(abutPlacement.name()))) {
             for (AbutmentPlacement p : java.util.List.of(AbutmentPlacement.START, AbutmentPlacement.END,
                 AbutmentPlacement.BOTH)) {
                 if (ImGui.selectable(tr(p.name()), p == abutPlacement)) {
@@ -1346,7 +1366,7 @@ public final class BridgePanel {
             }
             ImGui.endCombo();
         }
-        if (ImGui.beginCombo(tr("abutment_type"), tr(abutType.name()))) {
+        if (BridgeUi.labeledBeginCombo(tr("abutment_type"), "br_abut_type", tr(abutType.name()))) {
             for (AbutmentType t : AbutmentType.values()) {
                 if (ImGui.selectable(tr(t.name()), t == abutType)) {
                     abutType = t;
@@ -1397,7 +1417,7 @@ public final class BridgePanel {
     private void approachControls() {
         dirty |= ImGui.checkbox(tr("enable_approach"), approachOn);
         if (!approachOn.get()) return;
-        if (ImGui.beginCombo(tr("approach_placement"), tr(approachPlacement.name()))) {
+        if (BridgeUi.labeledBeginCombo(tr("approach_placement"), "br_ap_place", tr(approachPlacement.name()))) {
             for (ApproachPlacement p : java.util.List.of(ApproachPlacement.START, ApproachPlacement.END,
                 ApproachPlacement.BOTH)) {
                 if (ImGui.selectable(tr(p.name()), p == approachPlacement)) {
@@ -1408,7 +1428,7 @@ public final class BridgePanel {
             ImGui.endCombo();
         }
         integer("approach_length", approachLength, 4, 32);
-        if (ImGui.beginCombo(tr("approach_width_mode"), tr(approachWidthMode.name()))) {
+        if (BridgeUi.labeledBeginCombo(tr("approach_width_mode"), "br_ap_width", tr(approachWidthMode.name()))) {
             for (ApproachWidthMode m : ApproachWidthMode.values()) {
                 if (ImGui.selectable(tr(m.name()), m == approachWidthMode)) {
                     approachWidthMode = m;
@@ -1418,7 +1438,7 @@ public final class BridgePanel {
             ImGui.endCombo();
         }
         if (approachWidthMode != ApproachWidthMode.INHERIT_DECK) integer("approach_width", approachWidth, 1, 1024);
-        if (ImGui.beginCombo(tr("approach_target_mode"), tr(approachTargetMode.name()))) {
+        if (BridgeUi.labeledBeginCombo(tr("approach_target_mode"), "br_ap_target", tr(approachTargetMode.name()))) {
             for (ApproachTargetMode m : ApproachTargetMode.values()) {
                 if (ImGui.selectable(tr(m.name()), m == approachTargetMode)) {
                     approachTargetMode = m;
@@ -1576,16 +1596,16 @@ public final class BridgePanel {
     }
 
     private void design() {
-        renderBridgeSelector();
         if (!hasDesign()) return;
         Design liveView = draftView();
         Section currentSection = liveView != null ? liveView.section() : selected.section();
+        String matchedPresetId = BridgePresetBrowserPanel.matchPresetId(currentSection);
 
-        PluginSectionCard.render("bridge.preset_card", tr("card_preset_structure"), null,
-            PluginSectionCard.SectionTone.NEUTRAL, true, () -> {
-                // å®æ¶ 3D è½¨éä½ç´ é¢è§ + ç¬ç«é¢è®¾æµè§å¨å¥å£
+        PluginSectionCard.render("bridge.preset_card", tr("card_preset_structure"), tr(matchedPresetId),
+            PluginSectionCard.SectionTone.LEVEL_0, true, () -> {
+                // 实时 3D 轨道体素预览 + 独立预设浏览器入口
                 orbitPreview.render("design_3d_preview", currentSection, ImGui.getContentRegionAvailX(), 156f);
-                String matchedId = BridgePresetBrowserPanel.matchPresetId(currentSection);
+                String matchedId = matchedPresetId;
                 wrappedStatus(PluginUiColors.HINT_GRAY, tr("current_preset_label") + ": " + tr(matchedId));
                 if (ImGui.button(tr(presetBrowser.isOpen() ? "close_preset_browser" : "open_preset_browser"),
                         ImGui.getContentRegionAvailX(), 0)) {
@@ -1664,18 +1684,15 @@ public final class BridgePanel {
                     }
                 }
             });
-        PluginSectionCard.render("bridge.deck", tr("deck_group"), null,
-            PluginSectionCard.SectionTone.NEUTRAL, true, () -> {
+        String deckSummary = tr("width") + " " + (cross.value() != null ? fmt2(cross.value().width()) : dimensions[2].get().strip())
+            + " · " + tr("thickness") + " " + dimensions[3].get().strip();
+        PluginSectionCard.render("bridge.deck", tr("deck_group"), deckSummary,
+            PluginSectionCard.SectionTone.LEVEL_1, true, () -> {
                 if (cross.value() == null) dimension("width", 2);
                 else ImGui.textUnformatted(tr("width") + " " + fmt2(cross.value().width()));
 
                 dimension("thickness", 3);
-
-                var layoutEdit = spanEditor.render(this::draftView);
-                if (layoutEdit != null) {
-                    spans = layoutEdit.spans();
-                    dirty = true;
-                }
+                spanEditor.renderButton(this::draftView);
             });
         Design view = draftView();
         if (view == null) {
@@ -1754,30 +1771,13 @@ public final class BridgePanel {
     }
 
     private void componentControls() {
-        if (!structure.straightLevelOnly()) {
-            PluginSectionCard.render("bridge.cover_card", tr("cover"), null,
-                PluginSectionCard.SectionTone.NEUTRAL, covered.get(), () -> {
-                    dirty |= ImGui.checkbox(tr("cover"), covered);
-                    if (covered.get()) {
-                        dirty |= ImGui.checkbox(tr("gabled"), gabled);
-                        dirty |= ImGui.checkbox(tr("cover_walls"), walls);
-                        integer("cover_height", coverHeight, 2, 64);
-                        integer("cover_spacing", coverSpacing, 2, 64);
-                        if (gabled.get()) integer("cover_pitch", coverPitch, 1, 32);
-                        long coverTok = selectionToken;
-                        dirty |= BridgeMaterialRow.render("cover_post", tr("COVER_POST"), postState,
-                            () -> disposed || coverTok != selectionToken, () -> { dirty = true; runtime.invalidate(); });
-                        dirty |= BridgeMaterialRow.render("cover_roof", tr("ROOF"), roofState,
-                            () -> disposed || coverTok != selectionToken, () -> { dirty = true; runtime.invalidate(); });
-                    }
-                });
-        }
         if (structure == Structure.TRESTLE) {
-            PluginSectionCard.render("bridge.structure_params", tr(structure.name()), null,
-                PluginSectionCard.SectionTone.NEUTRAL, true, () -> {
+            PluginSectionCard.render("bridge.structure_params", tr(structure.name()),
+                tr("brace_" + brace.name()) + " · H" + bentHeight.get(),
+                PluginSectionCard.SectionTone.LEVEL_0, true, () -> {
                     integer("bent_height", bentHeight, 2, 64);
                     integer("transom_depth", transomDepth, 1, 16);
-                    if (ImGui.beginCombo(tr("BRACE"), tr("brace_" + brace.name()))) {
+                    if (BridgeUi.labeledBeginCombo(tr("BRACE"), "br_brace", tr("brace_" + brace.name()))) {
                         for (var mode : BridgeTrestle.Brace.values())
                             if (ImGui.selectable(tr("brace_" + mode.name()), mode == brace)) {
                                 brace = mode;
@@ -1787,8 +1787,9 @@ public final class BridgePanel {
                     }
                 });
         } else if (structure == Structure.SUSPENSION) {
-            PluginSectionCard.render("bridge.structure_params", tr(structure.name()), null,
-                PluginSectionCard.SectionTone.NEUTRAL, true, () -> {
+            PluginSectionCard.render("bridge.structure_params", tr(structure.name()),
+                "H" + towerHeight.get() + " · sag " + sag.get(),
+                PluginSectionCard.SectionTone.LEVEL_0, true, () -> {
                     integer("tower_height", towerHeight, 4, 256);
                     integer("sag", sag, 1, 128);
                     integer("hanger_spacing", hangerSpacing, 2, 64);
@@ -1797,9 +1798,10 @@ public final class BridgePanel {
                     integer("anchor_depth", anchorDepth, 1, 64);
                 });
         } else if (structure == Structure.STAYED) {
-            PluginSectionCard.render("bridge.structure_params", tr(structure.name()), null,
-                PluginSectionCard.SectionTone.NEUTRAL, true, () -> {
-                    if (ImGui.beginCombo(tr("stay_tower"), tr("tower_" + stayTower.name()))) {
+            PluginSectionCard.render("bridge.structure_params", tr(structure.name()),
+                tr("tower_" + stayTower.name()) + " · H" + towerHeight.get(),
+                PluginSectionCard.SectionTone.LEVEL_0, true, () -> {
+                    if (BridgeUi.labeledBeginCombo(tr("stay_tower"), "br_stay_tower", tr("tower_" + stayTower.name()))) {
                         for (var tower : BridgeStay.Tower.values())
                             if (ImGui.selectable(tr("tower_" + tower.name()), tower == stayTower)) {
                                 stayTower = tower;
@@ -1809,7 +1811,7 @@ public final class BridgePanel {
                     }
                     integer("tower_height", towerHeight, 4, 256);
                     integer("stay_count", stayCount, 1, 32);
-                    if (ImGui.beginCombo(tr("stay_pattern"), tr("stay_" + stayPattern.name()))) {
+                    if (BridgeUi.labeledBeginCombo(tr("stay_pattern"), "br_stay_pat", tr("stay_" + stayPattern.name()))) {
                         for (var style : BridgeStay.Pattern.values())
                             if (ImGui.selectable(tr("stay_" + style.name()), style == stayPattern)) {
                                 stayPattern = style;
@@ -1819,16 +1821,17 @@ public final class BridgePanel {
                     }
                 });
         } else if (structure == Structure.TRUSS) {
-            PluginSectionCard.render("bridge.structure_params", tr(structure.name()), null,
-                PluginSectionCard.SectionTone.NEUTRAL, true, () -> {
-                    if (ImGui.beginCombo(tr("web_type"), tr(trussPattern.name()))) {
+            PluginSectionCard.render("bridge.structure_params", tr(structure.name()),
+                tr(trussPattern.name()) + " · H" + trussHeight.get(),
+                PluginSectionCard.SectionTone.LEVEL_0, true, () -> {
+                    if (BridgeUi.labeledBeginCombo(tr("web_type"), "br_truss_web", tr(trussPattern.name()))) {
                         for (var kind : BridgeTruss.Pattern.values()) if (ImGui.selectable(tr(kind.name()), trussPattern == kind)) {
                             trussPattern = kind;
                             dirty = true;
                         }
                         ImGui.endCombo();
                     }
-                    if (ImGui.beginCombo(tr("truss_position"), tr("truss_" + trussPosition.name()))) {
+                    if (BridgeUi.labeledBeginCombo(tr("truss_position"), "br_truss_pos", tr("truss_" + trussPosition.name()))) {
                         for (var type : BridgeTruss.Placement.values())
                             if (ImGui.selectable(tr("truss_" + type.name()), trussPosition == type)) {
                                 trussPosition = type;
@@ -1843,10 +1846,11 @@ public final class BridgePanel {
                     dirty |= ImGui.checkbox(tr("overhead"), overhead);
                 });
         } else if (structure == Structure.FRAME) {
-            PluginSectionCard.render("bridge.structure_params", tr(structure.name()), null,
-                PluginSectionCard.SectionTone.NEUTRAL, true, () -> {
+            PluginSectionCard.render("bridge.structure_params", tr(structure.name()),
+                tr("leg_" + frameKind.name()) + " · H" + legHeight.get(),
+                PluginSectionCard.SectionTone.LEVEL_0, true, () -> {
                     BridgeUi.wrap(tr("frame_hint"));
-                    if (ImGui.beginCombo(tr("leg_shape"), tr("leg_" + frameKind.name()))) {
+                    if (BridgeUi.labeledBeginCombo(tr("leg_shape"), "br_leg_shape", tr("leg_" + frameKind.name()))) {
                         for (var kind : BridgeFrame.Kind.values()) if (ImGui.selectable(tr("leg_" + kind.name()), frameKind == kind)) {
                             frameKind = kind;
                             if (kind != BridgeFrame.Kind.STRAIGHT && spread.get() == 0) spread.set(6);
@@ -1863,16 +1867,17 @@ public final class BridgePanel {
                     if (frameKind != BridgeFrame.Kind.STRAIGHT) integer("leg_spread", spread, 0, 128);
                 });
         } else if (structure == Structure.ARCH) {
-            PluginSectionCard.render("bridge.structure_params", tr(structure.name()), null,
-                PluginSectionCard.SectionTone.NEUTRAL, true, () -> {
-                    if (ImGui.beginCombo(tr("arch_shape"), tr(archShape.name()))) {
+            PluginSectionCard.render("bridge.structure_params", tr(structure.name()),
+                tr(archShape.name()) + " · R" + rise.get(),
+                PluginSectionCard.SectionTone.LEVEL_0, true, () -> {
+                    if (BridgeUi.labeledBeginCombo(tr("arch_shape"), "br_arch_shape", tr(archShape.name()))) {
                         for (var shape : BridgeArch.Shape.values()) if (ImGui.selectable(tr(shape.name()), shape == archShape)) {
                             archShape = shape;
                             dirty = true;
                         }
                         ImGui.endCombo();
                     }
-                    if (ImGui.beginCombo(tr("arch_web"), tr(archWeb.name()))) {
+                    if (BridgeUi.labeledBeginCombo(tr("arch_web"), "br_arch_web", tr(archWeb.name()))) {
                         for (var webType : BridgeArch.Web.values()) if (ImGui.selectable(tr(webType.name()), webType == archWeb)) {
                             archWeb = webType;
                             dirty = true;
@@ -1886,8 +1891,9 @@ public final class BridgePanel {
                     if (archWeb != BridgeArch.Web.SOLID) integer("arch_spacing", archSpacing, 2, 64);
                 });
         } else if (structure != Structure.BEAM_SLAB) {
-            PluginSectionCard.render("bridge.girder", tr("MAIN_GIRDER"), null,
-                PluginSectionCard.SectionTone.NEUTRAL, true, () -> {
+            PluginSectionCard.render("bridge.girder", tr("MAIN_GIRDER"),
+                "H" + height.get(),
+                PluginSectionCard.SectionTone.LEVEL_0, true, () -> {
                     integer("girder_height", height, 1, 256);
                     if (structure == Structure.BEAM_BOX) {
                         integer("box_width", boxWidth, 1, 1024);
@@ -1900,25 +1906,55 @@ public final class BridgePanel {
                     }
                 });
         }
-        PluginSectionCard.render("bridge.support", tr("supports"), null,
-            PluginSectionCard.SectionTone.NEUTRAL, true, this::pierControls);
-        if (piers.get()) PluginSectionCard.render("bridge.cap", tr("cap_group"), null,
-            PluginSectionCard.SectionTone.NEUTRAL, true, this::capControls);
-        PluginSectionCard.render("bridge.abutment", tr("abutments"), null,
-            PluginSectionCard.SectionTone.NEUTRAL, true, this::abutmentControls);
-        if (approachOn.get() || structure != Structure.TRESTLE && (structure != Structure.ARCH || archWeb != BridgeArch.Web.HANGERS)) PluginSectionCard.render("bridge.approach", tr("approach_group"), null,
-            PluginSectionCard.SectionTone.NEUTRAL, true, this::approachControls);
+        if (!structure.straightLevelOnly()) {
+            String coverSummary = covered.get() ? "H" + coverHeight.get() : null;
+            PluginSectionCard.render("bridge.cover_card", tr("cover"), coverSummary,
+                PluginSectionCard.SectionTone.NEUTRAL, false, () -> {
+                    dirty |= ImGui.checkbox(tr("cover"), covered);
+                    if (covered.get()) {
+                        dirty |= ImGui.checkbox(tr("gabled"), gabled);
+                        dirty |= ImGui.checkbox(tr("cover_walls"), walls);
+                        integer("cover_height", coverHeight, 2, 64);
+                        integer("cover_spacing", coverSpacing, 2, 64);
+                        if (gabled.get()) integer("cover_pitch", coverPitch, 1, 32);
+                        long coverTok = selectionToken;
+                        dirty |= BridgeMaterialRow.render("cover_post", tr("COVER_POST"), postState,
+                            () -> disposed || coverTok != selectionToken, () -> { dirty = true; runtime.invalidate(); });
+                        dirty |= BridgeMaterialRow.render("cover_roof", tr("ROOF"), roofState,
+                            () -> disposed || coverTok != selectionToken, () -> { dirty = true; runtime.invalidate(); });
+                    }
+                });
+        }
+        String pierSummary = piers.get() ? tr(pierType.name()) : null;
+        PluginSectionCard.render("bridge.support", tr("supports"), pierSummary,
+            PluginSectionCard.SectionTone.NEUTRAL, false, this::pierControls);
+        if (piers.get()) {
+            String capSummary = capWidth.get() + "×" + capDepth.get() + "×" + capHeight.get();
+            PluginSectionCard.render("bridge.cap", tr("cap_group"), capSummary,
+                PluginSectionCard.SectionTone.NEUTRAL, false, this::capControls);
+        }
+        String abutSummary = abutments.get() ? tr(abutPlacement.name()) + " · " + tr(abutType.name()) : null;
+        PluginSectionCard.render("bridge.abutment", tr("abutments"), abutSummary,
+            PluginSectionCard.SectionTone.NEUTRAL, false, this::abutmentControls);
+        if (approachOn.get() || structure != Structure.TRESTLE && (structure != Structure.ARCH || archWeb != BridgeArch.Web.HANGERS)) {
+            String approachSummary = approachOn.get() ? tr(approachPlacement.name()) + " · L" + approachLength.get() : null;
+            PluginSectionCard.render("bridge.approach", tr("approach_group"), approachSummary,
+                PluginSectionCard.SectionTone.NEUTRAL, false, this::approachControls);
+        }
     }
 
     private void components() {
-        renderBridgeSelector();
         if (!hasDesign()) return;
-        PluginSectionCard.render("bridge.cross_section_card", tr("cross_editor"), null,
-            PluginSectionCard.SectionTone.NEUTRAL, true, () -> dirty |= cross.render(dimensions[2], materials.get(Role.DECK_SURFACE).get()));
+        String crossSummary = cross.value() != null
+            ? tr("cross_" + cross.value().use()) + " / " + cross.value().bands().size()
+            : null;
+        PluginSectionCard.render("bridge.cross_section_card", tr("cross_editor"), crossSummary,
+            PluginSectionCard.SectionTone.LEVEL_1, true, () -> cross.renderButton(dimensions[2], materials.get(Role.DECK_SURFACE).get()));
         componentControls();
-        PluginSectionCard.render("bridge.decor_card", tr("card_decor"), null,
-            PluginSectionCard.SectionTone.NEUTRAL,
-            decorSmoothGrade.get() || decorPierFooting.get() || decorPortalLights.get(), () -> {
+        int decorCount = (decorSmoothGrade.get() ? 1 : 0) + (decorPierFooting.get() ? 1 : 0) + (decorPortalLights.get() ? 1 : 0);
+        String decorSummary = decorCount > 0 ? decorCount + "/3" : null;
+        PluginSectionCard.render("bridge.decor_card", tr("card_decor"), decorSummary,
+            PluginSectionCard.SectionTone.NEUTRAL, false, () -> {
                 dirty |= ImGui.checkbox(tr("decor_smooth_grade"), decorSmoothGrade);
                 if (ImGui.isItemHovered()) UIUtils.setTooltip(tr("tip_decor_smooth_grade"));
                 dirty |= ImGui.checkbox(tr("decor_pier_footing"), decorPierFooting);
@@ -1931,7 +1967,8 @@ public final class BridgePanel {
                         () -> disposed || tokDecor != selectionToken, () -> { dirty = true; runtime.invalidate(); });
                 }
             });
-        PluginSectionCard.render("bridge.materials", tr("materials"), null,
+        int matCount = structure.roles().size() + (usesPiers() ? 2 : 0) + (abutments.get() ? 1 : 0) + (approachOn.get() ? 2 : 0);
+        PluginSectionCard.render("bridge.materials", tr("materials"), Integer.toString(matCount),
             PluginSectionCard.SectionTone.NEUTRAL, false, this::materialControls);
     }
 
@@ -1979,8 +2016,7 @@ public final class BridgePanel {
 
     private void materialControls() {
         // One-click material theme (materials only; keep draft geometry).
-        ImGui.setNextItemWidth(Math.max(120f, ImGui.getContentRegionAvailX() * 0.65f));
-        if (ImGui.beginCombo(tr("material_theme") + "##mat_theme", tr("material_theme_pick"))) {
+        if (BridgeUi.labeledBeginCombo(tr("material_theme"), "mat_theme", tr("material_theme_pick"))) {
             for (var theme : BridgeMaterialThemes.ALL) {
                 if (ImGui.selectable(tr("theme_" + theme.id()) + "##" + theme.id(), false)) {
                     Design view = draftView();
@@ -2028,9 +2064,9 @@ public final class BridgePanel {
     }
 
     private static boolean primaryButton(String label, float width) {
-        ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, 0xFF2B6CB0);
-        ImGui.pushStyleColor(imgui.flag.ImGuiCol.ButtonHovered, 0xFF3182CE);
-        ImGui.pushStyleColor(imgui.flag.ImGuiCol.ButtonActive, 0xFF2C5282);
+        ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, PluginUiColors.ACCENT_BLUE);
+        ImGui.pushStyleColor(imgui.flag.ImGuiCol.ButtonHovered, PluginUiColors.INFO_BLUE);
+        ImGui.pushStyleColor(imgui.flag.ImGuiCol.ButtonActive, PluginUiColors.STATUS_INFO);
         try {
             return width > 0f ? ImGui.button(label, width, 0f) : ImGui.button(label);
         } finally {
@@ -2060,12 +2096,11 @@ public final class BridgePanel {
     }
 
     private void generate() {
-        renderBridgeSelector();
         if (!hasDesign()) return;
         Section section = selected.section();
-        PluginSectionCard.render("bridge.build_overview", tr("card_build_overview"), null,
-            PluginSectionCard.SectionTone.NEUTRAL, true, () -> {
-                wrappedStatus(0xffb9d594, tr(section.structure().name()));
+        PluginSectionCard.render("bridge.build_overview", tr("card_build_overview"), tr(section.structure().name()),
+            PluginSectionCard.SectionTone.LEVEL_0, true, () -> {
+                wrappedStatus(PluginUiColors.STATUS_INFO, tr(section.structure().name()));
                 length();
                 BridgeUi.wrap(String.format(Locale.ROOT, "%s %.2f   %s %.2f   %s %.2f",
                     tr("elevation"), selected.elevation(), tr("width"), section.width(), tr("thickness"), section.thickness()));
@@ -2074,8 +2109,9 @@ public final class BridgePanel {
                     wrappedStatus(PluginUiColors.WARNING, readinessWarn);
                 }
             });
-        PluginSectionCard.render("bridge.build_actions", tr("card_build_actions"), null,
-            PluginSectionCard.SectionTone.NEUTRAL, true, () -> generateBody(section));
+        PluginSectionCard.render("bridge.build_actions", tr("card_build_actions"),
+            runtime.count() > 0 ? Integer.toString(runtime.count()) : null,
+            PluginSectionCard.SectionTone.LEVEL_1, true, () -> generateBody(section));
     }
 
     private void generateBody(Section section) {

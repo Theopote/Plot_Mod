@@ -172,10 +172,10 @@ final class BridgePathEditor {
         String[] liveIssue = {null};
         BridgePath resolved = resolvePreviewPath(liveIssue);
         if (resolved != null) {
-            ImGui.textColored(PluginUiColors.STATUS_OK, String.format(Locale.ROOT, "%s %.2fm  ·  %s %d/%d",
+            BridgeUi.wrapColored(PluginUiColors.STATUS_OK, String.format(Locale.ROOT, "%s %.2fm  ·  %s %d/%d",
                 tr("length"), resolved.length(), tr("path_node"), selected + 1, points.size()));
         } else if (liveIssue[0] != null) {
-            ImGui.textColored(PluginUiColors.WARNING, tr(liveIssue[0]));
+            BridgeUi.wrapColored(PluginUiColors.WARNING, tr(liveIssue[0]));
         }
 
         float x0 = ImGui.getCursorScreenPosX(), z0 = ImGui.getCursorScreenPosY();
@@ -272,7 +272,11 @@ final class BridgePathEditor {
     }
 
     Edit render(Supplier<Alignment> current, Supplier<Double> widthSupplier, Supplier<Alignment> pick) {
-        String modalTitle = popupTitle();
+        renderButton(current, widthSupplier);
+        return renderPopup(widthSupplier, pick);
+    }
+
+    void renderButton(Supplier<Alignment> current, Supplier<Double> widthSupplier) {
         if (ImGui.button(tr("edit_path"))) {
             try {
                 var a = current.get();
@@ -285,10 +289,16 @@ final class BridgePathEditor {
                 error = "PATH_REQUIRED";
             }
         }
+        if (!windowOpen.get() && "PATH_REQUIRED".equals(error)) {
+            BridgeUi.wrapColored(PluginUiColors.WARNING, tr(error));
+        }
+    }
+
+    Edit renderPopup(Supplier<Double> widthSupplier, Supplier<Alignment> pick) {
         if (!windowOpen.get()) {
-            if ("PATH_REQUIRED".equals(error)) ImGui.textColored(PluginUiColors.WARNING, tr(error));
             return null;
         }
+        String modalTitle = popupTitle();
         BridgePopupWindows.centerAppearing();
         if (!ImGui.begin(modalTitle, windowOpen, ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoCollapse)) {
             ImGui.end();
@@ -298,11 +308,11 @@ final class BridgePathEditor {
             if (points.isEmpty()) { windowOpen.set(false); return null; }
             double w = widthSupplier == null ? previewWidth : widthSupplier.get();
             if (Double.isFinite(w) && w >= 1.0) previewWidth = w;
-            ImGui.textColored(PluginUiColors.HINT_GRAY, tr("path_editor_hint"));
+            BridgeUi.wrapColored(PluginUiColors.HINT_GRAY, tr("path_editor_hint"));
             plot();
 
             // 快捷平面线型模板
-            ImGui.textColored(PluginUiColors.HINT_GRAY, tr("path_templates"));
+            BridgeUi.inlineColored(PluginUiColors.HINT_GRAY, tr("path_templates"));
             ImGui.sameLine();
             if (ImGui.smallButton(tr("path_tpl_straight"))) {
                 applyTemplate(new Template(List.of(points.getFirst(), points.getLast()), 0.0));
@@ -373,10 +383,10 @@ final class BridgePathEditor {
                 ImGui.setNextItemWidth(160f);
                 ImGui.inputText(tr("path_radius") + "##path_r", radius);
                 ImGui.sameLine();
-                ImGui.textColored(PluginUiColors.HINT_GRAY,
+                BridgeUi.inlineColored(PluginUiColors.HINT_GRAY,
                     String.format(Locale.ROOT, "(>= %.2f)", previewWidth * 0.5 + 0.6));
             }
-            if (error != null) ImGui.textColored(PluginUiColors.ERROR, tr(error));
+            if (error != null) BridgeUi.wrapColored(PluginUiColors.ERROR, tr(error));
             if (ImGui.button(tr("apply"))) {
                 readFields();
                 Point a = points.getFirst(), b = points.getLast();

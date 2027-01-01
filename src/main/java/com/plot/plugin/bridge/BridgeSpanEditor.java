@@ -105,12 +105,22 @@ final class BridgeSpanEditor {
 
     private void zones() {
         ImGui.checkbox(tr("span_volume"), volume);
+        float pairW = Math.max(90f, (WIDTH - 56f) * 0.5f);
+        ImGui.setNextItemWidth(pairW);
         ImGui.inputInt("X1##zone", x0);
+        ImGui.sameLine();
+        ImGui.setNextItemWidth(pairW);
         ImGui.inputInt("Z1##zone", z0);
+        ImGui.setNextItemWidth(pairW);
         ImGui.inputInt("X2##zone", x1);
+        ImGui.sameLine();
+        ImGui.setNextItemWidth(pairW);
         ImGui.inputInt("Z2##zone", z1);
         if (volume.get()) {
+            ImGui.setNextItemWidth(pairW);
             ImGui.inputInt("Y1##zone", y0);
+            ImGui.sameLine();
+            ImGui.setNextItemWidth(pairW);
             ImGui.inputInt("Y2##zone", y1);
         }
         if (ImGui.button(tr("span_add_zone"))) {
@@ -136,17 +146,27 @@ final class BridgeSpanEditor {
     }
 
     Edit render(Supplier<Design> current) {
-        String modalTitle = popupTitle();
+        renderButton(current);
+        return renderPopup();
+    }
+
+    void renderButton(Supplier<Design> current) {
         if (ImGui.button(tr("span_edit"))) {
             try {
                 open(current.get());
                 windowOpen.set(true);
             } catch (IllegalArgumentException e) { error = BridgeRuntime.diagnostic(e); }
         }
+        if (!windowOpen.get() && base == null && error != null) {
+            BridgeUi.wrapColored(PluginUiColors.WARNING, tr(error));
+        }
+    }
+
+    Edit renderPopup() {
         if (!windowOpen.get()) {
-            if (base == null && error != null) ImGui.textColored(PluginUiColors.WARNING, tr(error));
             return null;
         }
+        String modalTitle = popupTitle();
         BridgePopupWindows.centerAppearing();
         if (!ImGui.begin(modalTitle, windowOpen, ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoCollapse)) {
             ImGui.end();
@@ -184,7 +204,7 @@ final class BridgeSpanEditor {
                 custom = true;
                 error = null;
             }
-            if (error != null) ImGui.textColored(PluginUiColors.ERROR, tr(error));
+            if (error != null) BridgeUi.wrapColored(PluginUiColors.ERROR, tr(error));
             if (ImGui.button(tr("apply"))) {
                 var next = custom ? draft : draft.zones().isEmpty() ? null : new BridgeSpans(List.of(), draft.zones());
                 BridgePlanner.prepare(base.edit(base.name(), base.alignment(), base.elevation(),

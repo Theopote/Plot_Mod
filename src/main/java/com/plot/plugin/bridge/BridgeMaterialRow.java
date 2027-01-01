@@ -43,7 +43,7 @@ final class BridgeMaterialRow {
         ImGui.pushID(idScope);
         try {
             if (label != null && !label.isEmpty()) {
-                ImGui.textColored(0xffb9d594, label);
+                BridgeUi.wrapColored(PluginUiColors.STATUS_INFO, label);
             }
             float iconX = ImGui.getCursorScreenPosX();
             float iconY = ImGui.getCursorScreenPosY();

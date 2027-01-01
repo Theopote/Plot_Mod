@@ -304,7 +304,7 @@ final class BridgeSchematicRenderer {
 
         draw.popClipRect();
         if (hoverText != null) {
-            ImGui.textColored(PluginUiColors.STATUS_INFO, hoverText);
+            BridgeUi.wrapColored(PluginUiColors.STATUS_INFO, hoverText);
         }
     }
 

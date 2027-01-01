@@ -135,14 +135,13 @@ final class BridgePresetBrowserPanel {
             return;
         }
         try {
-            ImGui.setNextItemWidth(280f);
+            ImGui.setNextItemWidth(Math.min(280f, Math.max(120f, ImGui.getContentRegionAvailX() * 0.5f)));
             ImGui.inputTextWithHint("##preset_search", tr("preset_search_hint"), search);
             if (currentAlignment != null) {
                 ImGui.sameLine(0, 12);
                 ImGui.checkbox(tr("preset_only_compatible") + "##preset_only_compat", onlyCompatible);
                 if (currentAlignment.shape() != null) {
-                    ImGui.sameLine(0, 12);
-                    ImGui.textColored(PluginUiColors.WARNING, tr("preset_path_curved_banner"));
+                    BridgeUi.wrapColored(PluginUiColors.WARNING, tr("preset_path_curved_banner"));
                 }
             }
 
@@ -161,14 +160,23 @@ final class BridgePresetBrowserPanel {
                 BridgeUi.wrapColored(PluginUiColors.ERROR, customActionError);
             }
 
-            // 分类胶囊
+            // 分类胶囊：按剩余宽度自动换行，避免窄窗裁切
+            float pillMaxX = ImGui.getWindowPosX() + ImGui.getWindowContentRegionMaxX();
+            float framePadX = ImGui.getStyle().getFramePaddingX() * 2f;
             renderCategoryPill(-1, tr("preset_all"));
             for (int i = 0; i < FAMILY_KEYS.size(); i++) {
-                ImGui.sameLine(0, 4);
-                renderCategoryPill(i, tr(FAMILY_KEYS.get(i)));
+                String label = tr(FAMILY_KEYS.get(i));
+                float nextW = ImGui.calcTextSize(label).x + framePadX;
+                if (ImGui.getItemRectMaxX() + 4f + nextW < pillMaxX) {
+                    ImGui.sameLine(0, 4);
+                }
+                renderCategoryPill(i, label);
             }
-            ImGui.sameLine(0, 4);
-            renderCategoryPill(CUSTOM_CATEGORY, tr("preset_custom"));
+            String customLabel = tr("preset_custom");
+            if (ImGui.getItemRectMaxX() + 4f + ImGui.calcTextSize(customLabel).x + framePadX < pillMaxX) {
+                ImGui.sameLine(0, 4);
+            }
+            renderCategoryPill(CUSTOM_CATEGORY, customLabel);
             ImGui.separator();
 
             float availW = ImGui.getContentRegionAvailX();
@@ -255,7 +263,7 @@ final class BridgePresetBrowserPanel {
                 Section detail = customDetail != null ? customDetail.section() : BridgeProject.PRESETS.get(selectedPresetId);
                 if (detail != null) {
                     ImGui.textUnformatted(customDetail != null ? customDetail.name() : tr(selectedPresetId));
-                    ImGui.textColored(PluginUiColors.HINT_GRAY, tr(detail.structure().name()));
+                    BridgeUi.wrapColored(PluginUiColors.HINT_GRAY, tr(detail.structure().name()));
                     float previewW = Math.max(120f, ImGui.getContentRegionAvailX());
                     float previewH = Math.clamp(availH * 0.44f, 140f, 220f);
                     orbit.render("preset_browser_3d", detail, previewW, previewH);
@@ -295,7 +303,7 @@ final class BridgePresetBrowserPanel {
                         ImGui.textUnformatted(tr("cover") + " · " + tr("cover_height") + ": " + detail.cover().height());
                     }
                     if (detail.support() != null) {
-                        ImGui.textColored(PluginUiColors.STATUS_INFO,
+                        BridgeUi.wrapColored(PluginUiColors.STATUS_INFO,
                             tr("supports") + ": " + tr(detail.support().type().name()));
                     }
                     if (customDetail != null) {
@@ -333,14 +341,14 @@ final class BridgePresetBrowserPanel {
             }
             ImGui.endChild();
 
-            // 底部提示 + 取消 / 应用（提示单独换行，避免与按钮抢宽度）
+            // 底部提示单独占一行，按钮另起一行靠右对齐，避免与提示文字重叠
             BridgeUi.wrapColored(PluginUiColors.HINT_GRAY, tr("preset_footer_hint"));
             float btnW = 80f;
             float gap = ImGui.getStyle().getItemSpacingX();
             float footerBtns = btnW * 2f + gap;
-            float right = ImGui.getWindowWidth() - footerBtns - 16f;
-            if (right > ImGui.getCursorPosX() + 12f) {
-                ImGui.sameLine(right);
+            float offsetX = ImGui.getContentRegionAvailX() - footerBtns;
+            if (offsetX > 0f) {
+                ImGui.setCursorPosX(ImGui.getCursorPosX() + offsetX);
             }
             if (ImGui.button(tr("cancel") + "##preset_browser_cancel", btnW, 0)) {
                 open.set(false);
