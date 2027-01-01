@@ -103,7 +103,7 @@ public record BridgePlacementPlan(Key key, UUID job, List<Write> writes, List<Di
             && diagnostics.stream().noneMatch(d -> d.blocking || d == Diagnostic.MATERIAL_UNVERIFIED);
     }
 
-    /** Formal approach CUT AIR present — user construct remains frozen through 3.2B.3A. */
+    /** Formal approach CUT AIR present; construction admission is decided by isEligibleForConstruction. */
     public boolean hasFormalCuts() {
         var ap = terrain == null ? null : terrain.approach();
         return ap != null && !ap.isEmpty() && !ap.cutKeys().isEmpty();

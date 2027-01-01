@@ -10,6 +10,9 @@ import java.io.StringReader;
 import java.util.HashSet;
 import java.util.Objects;
 import java.io.IOException;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
+import java.nio.channels.OverlappingFileLockException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.UUID;
@@ -235,28 +238,36 @@ public final class BridgeStore {
     }
 
     public void save(BridgeProject project) throws IOException {
-        verifyUnchanged();
-        String content = JSON.toJson(encode(Objects.requireNonNull(project)));
-        Path temp = file.resolveSibling(file.getFileName() + AtomicFileWriter.TEMP_SUFFIX);
-        // Orphaned regular-file .tmp from a crashed write must not permanently block saves.
-        // A .tmp directory (or other non-file) still blocks — callers must clear it manually.
-        if (Files.exists(temp)) {
-            if (!Files.isRegularFile(temp)) {
-                throw new IOException("Existing staging file: " + temp);
-            }
-            try {
-                Files.delete(temp);
-                LOG.warn("Removed orphaned bridge staging file: {}", temp);
-            } catch (IOException failure) {
-                throw new IOException("Existing staging file: " + temp, failure);
-            }
-        }
-        AtomicFileWriter.write(file, content, new AtomicFileWriter.Options(true, false, staged -> {
-            if (!project.equals(decode(staged))) throw new IOException("Invalid bridge snapshot");
+        Path lockPath = file.resolveSibling(file.getFileName() + ".lock");
+        if (lockPath.getParent() != null) Files.createDirectories(lockPath.getParent());
+        try (FileChannel channel = FileChannel.open(lockPath, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+             FileLock lock = channel.tryLock()) {
+            if (lock == null) throw new IOException("Bridge data busy: " + file);
             verifyUnchanged();
-        }));
-        if (!content.equals(read())) throw new IOException("Cannot confirm bridge write: " + file);
-        previous = content;
+            String content = JSON.toJson(encode(Objects.requireNonNull(project)));
+            Path temp = file.resolveSibling(file.getFileName() + AtomicFileWriter.TEMP_SUFFIX);
+            // Orphaned regular-file .tmp from a crashed write must not permanently block saves.
+            // A .tmp directory (or other non-file) still blocks — callers must clear it manually.
+            if (Files.exists(temp)) {
+                if (!Files.isRegularFile(temp)) {
+                    throw new IOException("Existing staging file: " + temp);
+                }
+                try {
+                    Files.delete(temp);
+                    LOG.warn("Removed orphaned bridge staging file: {}", temp);
+                } catch (IOException failure) {
+                    throw new IOException("Existing staging file: " + temp, failure);
+                }
+            }
+            AtomicFileWriter.write(file, content, new AtomicFileWriter.Options(true, false, staged -> {
+                if (!project.equals(decode(staged))) throw new IOException("Invalid bridge snapshot");
+                verifyUnchanged();
+            }));
+            if (!content.equals(read())) throw new IOException("Cannot confirm bridge write: " + file);
+            previous = content;
+        } catch (OverlappingFileLockException busy) {
+            throw new IOException("Bridge data busy: " + file, busy);
+        }
     }
 
     void retireDraft() throws IOException {

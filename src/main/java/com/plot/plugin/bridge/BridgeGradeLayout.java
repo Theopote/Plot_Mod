@@ -101,13 +101,11 @@ final class BridgeGradeLayout {
             exclusive.addAll(station.feet());
         }
         var foot = BridgeAbutments.prepare(d, exclusive, bearings);
-        var a = d.alignment();
-        boolean swapped = a.x1() > a.x2() || (a.x1() == a.x2() && a.z1() > a.z2());
-        Set<Cell> userEnd = swapped ? foot.start() : foot.end();
         var tops = new LinkedHashMap<Cell, Integer>();
         for (var entry : foot.targetTop().entrySet()) {
             var c = entry.getKey();
-            int shift = userEnd.contains(c) ? d.endWalkY() - (int) d.elevation() : 0;
+            // Footprint start/end are already normalized to user direction.
+            int shift = foot.end().contains(c) ? d.endWalkY() - (int) d.elevation() : 0;
             int top = entry.getValue() + shift;
             boolean body = foot.bodyStart().contains(c) || foot.bodyEnd().contains(c);
             // Use the actual stepped bottom plate at contact. Keep extensions at their

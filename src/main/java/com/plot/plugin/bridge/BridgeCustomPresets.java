@@ -19,7 +19,8 @@ import java.util.*;
 public final class BridgeCustomPresets {
     private static final Logger LOG = LoggerFactory.getLogger("Plot/BridgeCustomPresets");
     public static final String ID_PREFIX = "custom.";
-    private static final Gson JSON = new GsonBuilder().setPrettyPrinting().create();
+    private static final Gson JSON = new GsonBuilder().setPrettyPrinting()
+        .setStrictness(Strictness.STRICT).create();
 
     public record Entry(String id, String name, Section section) {
         public Entry {
@@ -32,7 +33,8 @@ public final class BridgeCustomPresets {
     private record StoreData(int schemaVersion, List<Entry> presets) {}
 
     private static Path defaultFile() {
-        return Path.of("config", "plugins", "bridge_designer", "custom_presets.json");
+        return Path.of("config", "plugins", "bridge_designer", "custom_presets.json")
+            .toAbsolutePath().normalize();
     }
 
     private final Path file;
@@ -74,7 +76,7 @@ public final class BridgeCustomPresets {
         rejectIfCorrupt();
         String trimmed = name == null ? "" : name.strip();
         if (trimmed.isEmpty()) throw new IllegalArgumentException("name");
-        String id = ID_PREFIX + UUID.randomUUID().toString().substring(0, 8);
+        String id = ID_PREFIX + UUID.randomUUID();
         Entry entry = new Entry(id, trimmed, Objects.requireNonNull(section));
         entries.add(entry);
         try {
@@ -89,20 +91,19 @@ public final class BridgeCustomPresets {
     public synchronized boolean delete(String id) throws IOException {
         ensureLoaded();
         rejectIfCorrupt();
-        Entry removed = null;
-        for (Iterator<Entry> it = entries.iterator(); it.hasNext(); ) {
-            Entry e = it.next();
-            if (e.id().equals(id)) {
-                removed = e;
-                it.remove();
+        int index = -1;
+        for (int i = 0; i < entries.size(); i++) {
+            if (entries.get(i).id().equals(id)) {
+                index = i;
                 break;
             }
         }
-        if (removed == null) return false;
+        if (index < 0) return false;
+        Entry removed = entries.remove(index);
         try {
             persist();
         } catch (IOException failure) {
-            entries.add(removed);
+            entries.add(index, removed);
             throw failure;
         }
         return true;
@@ -116,12 +117,21 @@ public final class BridgeCustomPresets {
         ensureLoaded();
         if (!loadCorrupt) return;
         if (Files.exists(file)) {
-            Path quarantine = file.resolveSibling(file.getFileName() + ".corrupt");
-            Files.move(file, quarantine, StandardCopyOption.REPLACE_EXISTING);
+            Path quarantine = uniqueQuarantine();
+            Files.move(file, quarantine);
             LOG.warn("Quarantined corrupt custom bridge presets to {}", quarantine);
         }
         entries.clear();
         loadCorrupt = false;
+    }
+
+    private Path uniqueQuarantine() {
+        Path candidate = file.resolveSibling(file.getFileName() + ".corrupt");
+        int suffix = 1;
+        while (Files.exists(candidate)) {
+            candidate = file.resolveSibling(file.getFileName() + ".corrupt-" + suffix++);
+        }
+        return candidate;
     }
 
     private void rejectIfCorrupt() throws IOException {
@@ -137,12 +147,18 @@ public final class BridgeCustomPresets {
         try {
             String raw = Files.readString(file);
             StoreData data = JSON.fromJson(raw, StoreData.class);
+            if (data != null && data.schemaVersion() != 1) {
+                throw new IOException("Unsupported custom preset schema");
+            }
             if (data != null && data.presets() != null) {
+                var ids = new HashSet<String>();
                 for (Entry e : data.presets()) {
-                    if (e != null && e.id() != null && e.id().startsWith(ID_PREFIX)
-                            && e.name() != null && !e.name().isBlank() && e.section() != null) {
-                        entries.add(e);
+                    if (e == null || e.id() == null || !e.id().startsWith(ID_PREFIX)
+                            || e.name() == null || e.name().isBlank() || e.section() == null) {
+                        throw new IOException("Invalid custom preset entry");
                     }
+                    if (!ids.add(e.id())) throw new IOException("Duplicate custom preset id");
+                    entries.add(e);
                 }
             }
         } catch (Exception e) {

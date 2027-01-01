@@ -14,7 +14,8 @@ import java.util.*;
 
 /** Evidence only. No method in this class can change the world or enqueue a write. */
 final class BridgeRecovery {
-    private static final Gson JSON = new Gson();
+    private static final Gson JSON = new com.google.gson.GsonBuilder()
+        .setStrictness(com.google.gson.Strictness.STRICT).create();
     private final Path directory;
     private static final Set<Path> failed = java.util.concurrent.ConcurrentHashMap.newKeySet();
 

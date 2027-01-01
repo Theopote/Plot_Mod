@@ -57,7 +57,7 @@ final class BridgeBuild implements CommandService.AsyncReplay {
         }
     }
 
-    /** Production start — refuses formal cut plans before any History/world work. */
+    /** Production start — refuses ineligible plans before any History/world work. */
     void start(BridgePlacementPlan plan, UUID token, Consumer<Command> history) {
         assertConstructionEligible(plan, token);
         startUnchecked(plan, token, history);
@@ -187,7 +187,12 @@ final class BridgeBuild implements CommandService.AsyncReplay {
             var w = entry.getKey();
             var pos = new BlockPos(w.x(), w.y(), w.z());
             Integer support = planIndexByPos.get(pos.down());
-            if (support == null || plan.roles().get(plan.writes().get(support)) != (light ? BridgeProject.Role.RAILING : BridgeProject.Role.DECK_SURFACE))
+            BridgeProject.Role supportRole = support == null ? null : plan.roles().get(plan.writes().get(support));
+            boolean supported = light
+                ? supportRole == BridgeProject.Role.RAILING || supportRole == BridgeProject.Role.COVER_POST
+                    || supportRole == BridgeProject.Role.TOWER || supportRole == BridgeProject.Role.ARCH_RING
+                : supportRole == BridgeProject.Role.DECK_SURFACE;
+            if (!supported)
                 throw new IllegalStateException("railing_edge");
             if (!"minecraft:air".equals(access.before(pos)))
                 throw new BridgeSupports.Problem("clearance", new BridgeSupports.Cell(w.x(), w.z()));

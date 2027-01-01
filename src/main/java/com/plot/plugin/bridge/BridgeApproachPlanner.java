@@ -16,9 +16,9 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 /**
- * Formal approach pave + limited fill (Phase 1.3A.3.2A) and formal AIR cuts (3.2B.2 preview).
+ * Formal approach pave + limited fill (Phase 1.3A.3.2A) and formal AIR cuts.
  * Appends into the shared {@link BridgePlacementPlan} write list.
- * Construct of cutKeys remains frozen at BridgeRuntime.build.
+ * Admitted cutKeys are constructed with the formal plan and restored on undo.
  */
 final class BridgeApproachPlanner {
     static final int MAX_DEPTH = BridgeSupports.MAX_DEPTH;

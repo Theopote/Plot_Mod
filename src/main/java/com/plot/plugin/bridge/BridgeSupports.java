@@ -869,7 +869,9 @@ final class BridgeSupports {
      */
     static List<List<Integer>> waves(BridgePlacementPlan plan) {
         var base = structuralWaves(plan);
-        if (plan.count(Role.TRACK) == 0 && plan.count(Role.RAILING) == 0 && plan.count(Role.TOWER) == 0 && plan.count(Role.STAY) == 0 && plan.count(Role.ROOF) == 0) return base;
+        if (plan.count(Role.TRACK) == 0 && plan.count(Role.RAILING) == 0 && plan.count(Role.TOWER) == 0
+                && plan.count(Role.STAY) == 0 && plan.count(Role.ROOF) == 0
+                && plan.count(Role.COVER_POST) == 0 && plan.count(Role.LIGHT) == 0) return base;
         var posts = new ArrayList<Integer>();
         var roof = new ArrayList<Integer>();
         var towers = new ArrayList<Integer>();

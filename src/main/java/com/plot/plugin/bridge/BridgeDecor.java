@@ -258,12 +258,12 @@ public record BridgeDecor(boolean smoothGrade, boolean pierFooting, boolean port
                     if (!occupied.contains(new Pos(corner.x(), postY1, corner.z()))) {
                         Write p1 = new Write(corner.x(), postY1, corner.z(), postMat);
                         writes.add(p1);
-                        roles.put(p1, Role.RAILING);
+                        roles.put(p1, Role.COVER_POST);
                         occupied.add(new Pos(corner.x(), postY1, corner.z()));
                     }
                     Write p2 = new Write(corner.x(), postY2, corner.z(), postMat);
                     writes.add(p2);
-                    roles.put(p2, Role.RAILING);
+                    roles.put(p2, Role.COVER_POST);
                     occupied.add(new Pos(corner.x(), postY2, corner.z()));
                     Write lamp = new Write(corner.x(), lampY, corner.z(), lampState);
                     writes.add(lamp);

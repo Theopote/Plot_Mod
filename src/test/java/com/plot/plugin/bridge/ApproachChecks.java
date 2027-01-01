@@ -2429,8 +2429,8 @@ final class ApproachChecks {
         check(BridgeCutOutlineStore.current().isEmpty());
     }
 
-    /** H544: Production start/startOwned refuse cuts; world write count stays zero. */
-    static void h544_buildRefuseDiagnostic() {
+    /** H544: admitted formal cut plans are construction-eligible; diagnostic mapping remains stable. */
+    static void h544_cutAdmissionAndDiagnostic() {
         check("excavation_build_not_available".equals(
             BridgeRuntime.diagnostic(new IllegalArgumentException("excavation_build_not_available"))));
         var site = new WorldBackedApproachSite();
@@ -2440,21 +2440,8 @@ final class ApproachChecks {
         var plan = make(d, site);
         check(plan.hasFormalCuts());
         check(plan.isEligibleForConstruction(plan.key(), JOB));
-        site.seedFromPlan(plan);
-        var queue = new BlockPlacementScheduler();
-        AtomicInteger writes = new AtomicInteger();
-        queue.setBlockWriterForTest((pos, value) -> {
-            writes.incrementAndGet();
-            site.blocks.put(pos.toImmutable(), value);
-            return true;
-        });
-        var job = new BridgeBuild(queue, approachAccess(plan, site, site.blocks), plan.key(), "h544");
-        var original = Map.copyOf(site.blocks);
-        var history = ApplicationContext.getInstance().getCommandService();
-        var previous = history.peekUndoCommand();
-        check(history.editsAllowed());
-        check(plan.isEligibleForConstruction(plan.key(), JOB));
-        check(history.editsAllowed() && history.peekUndoCommand() == previous);
+        check(!BridgeBuild.writes(plan).isEmpty());
+        check(!BridgeBuild.executionWaves(plan).isEmpty());
     }
 
     /** H545: CUT ops enter waves; exact cover; top-down before pave. */

@@ -1,6 +1,6 @@
 # 桥梁设计器实现架构
 
-2026-12-28 工作树快照。生产挖方与道路接管均冻结。交付边界见 [验收矩阵](BRIDGE_FINAL_ACCEPTANCE.md)。
+2026-12-28 工作树快照，后续增量见开发记录。道路接管仍冻结；挖方施工已在 ce6307740 解除冻结，但客户端/服务端最终验收仍待补。交付边界见 [验收矩阵](BRIDGE_FINAL_ACCEPTANCE.md)。
 
 ## 数据与作用域
 
@@ -18,8 +18,8 @@ BridgeRuntime 的纵断面缓存仅供显示，失去项目或世界身份即清
 
 1. BridgePanel 保存未提交输入。BridgePath 处理有方向的中心线，BridgeProfile 计算标高，BridgeSpans 保留人工站点、锁与排除区。BridgePathFit 只调整可适配的尺寸，经过 prepare 后交还草稿。预设卡片由测试场景生成，不作施工证据。
 2. BridgePlanner.prepare 计算桥面、构件离散和支撑布局。梁式及栈桥可用的路径组合由实际校验决定。拱、刚构、桁架、斜拉、悬索使用直线平坡约束。BridgeRod 离散杆件，BridgeCrossSection.Partition 分配桥面单元。
-3. Layout.finish 经 BridgeSite 验证材质与世界列，BridgeSupports、BridgeApproachPlanner 等共享地形预算。栏杆、灯、轨道与廊桥并入同一批 writes 和角色表。地形快照绑定 key，调用方必须使用最终 plan.key()。每个位置只有一个目标。BridgePlacementPlan 在复制和排序前按 SlabPlanner.MAX_WRITES 检查 8192 写入上限，含 AIR。缺失角色的旧快照仅供预览。普通施工与联合核对都要求角色表完整，且有地形快照时 key 必须包含该快照摘要。服务端原生材料回归与客户端共享 BridgeSite.verifyMaterial。写入哈希不替代项目、版本、世界连接、维度、投影、地形、材质、算法和策略校验。
-4. BridgePreview 用服务实例和 UUID 限定 Ghost 所有者。过期 token 不得重新发布。AIR 切挖仅显示轮廓。BridgePlacementPlan.isUsableForPreview 与 isEligibleForConstruction 分开，含正式切挖或 importOnly 均不可施工。
+3. Layout.finish 经 BridgeSite 验证材质与世界列，BridgeSupports、BridgeApproachPlanner 等共享地形预算。栏杆、灯、轨道与廊桥并入同一批 writes 和角色表。地形快照绑定 key，调用方必须使用最终 plan.key()。每个位置只有一个目标。BridgePlacementPlan 在复制和排序前按 SlabPlanner.MAX_WRITES（当前 65536）检查写入上限，含 AIR。缺失角色的旧快照仅供预览。普通施工与联合核对都要求角色表完整，且有地形快照时 key 必须包含该快照摘要。服务端原生材料回归与客户端共享 BridgeSite.verifyMaterial。写入哈希不替代项目、版本、世界连接、维度、投影、地形、材质、算法和策略校验。
+4. BridgePreview 用服务实例和 UUID 限定 Ghost 所有者。过期 token 不得重新发布。AIR 切挖仅显示轮廓。BridgePlacementPlan.isUsableForPreview 与 isEligibleForConstruction 分开；importOnly 不可施工，已准入的正式切挖可随计划施工并撤销。
 5. BridgeRuntime.build 再验项目、权限、世界、快照和可达性。BridgeBuild.startOwned 进入共享 History 与 checked placement，按 executionWaves 等待前置确认。BridgeSupports.Snapshot.stageReady 由生产入口和 ServerWorld 测试共用。每列按实际墩帽底部与顶部区分墩身、墩帽和上部。检查整批所需支撑，混合批次含上部时须核验完整承托。基础先于上部，塔和锚先于索，柱先于屋顶，桥面先于栏杆和轨道，灯最后。撤销逆批次，重做复查。只有可确认的成功位置进入可回放范围。BridgeRecovery 保存需核对记录，重叠操作受阻。客户端观察不等同于服务端归属证明。
 
 ## 跨插件边界
@@ -52,7 +52,7 @@ RoadSectionView.Accent 记录行车道点缀材质和比例，参与来源摘要
 
 ## 线程与限制
 
-面板、当前道路选择与活动世界读取使用宿主客户端上下文。不得把世界引用交给后台任务。服务端测试用独立结构场地与同步队列，不能代表远程客户端。8192 写入、4096 列、1024 行及探测上限保持不变。各族示例见 [预设目录](BRIDGE_PRESET_CATALOG.md)。
+面板、当前道路选择与活动世界读取使用宿主客户端上下文。不得把世界引用交给后台任务。服务端测试用独立结构场地与同步队列，不能代表远程客户端。当前保护线为 SlabPlanner.MAX_WRITES=65536、MAX_COLUMNS=16384、MAX_ROWS=2048，ProbeBudget.READ_LIMIT=65536、MAX_COLUMNS=1024；扩容后的客户端帧率/网络/连续峰值仍待验收。各族示例见 [预设目录](BRIDGE_PRESET_CATALOG.md)。
 
 ## 三维预览
 

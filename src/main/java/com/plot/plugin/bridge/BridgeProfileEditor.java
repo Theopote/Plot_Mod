@@ -645,12 +645,17 @@ final class BridgeProfileEditor {
         try {
             if (stations.isEmpty()) { windowOpen.set(false); return null; }
             Design live = current.get();
-            if (live == null || live.alignment() == null
-                    || (design != null && !design.id().equals(live.id()))) {
+            if (live != null && design != null && !design.id().equals(live.id())) {
                 windowOpen.set(false);
                 return null;
             }
-            if (design != live) {
+            if (live == null || live.alignment() == null) {
+                if (design == null) {
+                    windowOpen.set(false);
+                    return null;
+                }
+                // Keep the last valid design and unsaved stations while the main panel draft is invalid.
+            } else if (design != live) {
                 try {
                     var livePath = BridgePath.construction(live.alignment(), live.section().width());
                     length = livePath.length();

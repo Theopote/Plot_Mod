@@ -208,13 +208,17 @@ final class BridgeRuntime {
         cachedProfileWorld = null;
     }
 
+    static boolean profileCacheMatches(String cachedWorld, String currentWorld) {
+        return cachedWorld != null && cachedWorld.equals(currentWorld);
+    }
+
     private String profileWorld() {
         return ctx.hasWorldServices() && sameProject() ? approachWorldKeyOrNull() : null;
     }
 
     double[] cachedProfileGround(Design d) {
         if (d == null || d.alignment() == null || cachedProfileGroundValues == null) return null;
-        if (!cachedProfileWorld.equals(profileWorld())) {
+        if (!profileCacheMatches(cachedProfileWorld, profileWorld())) {
             clearProfileGround();
             return null;
         }
@@ -334,14 +338,19 @@ final class BridgeRuntime {
     AutoElevation autoFitElevation(Design d) {
         if (d == null || d.alignment() == null) throw new IllegalArgumentException("path_required");
         var path = BridgePath.construction(d.alignment(), d.section().width());
+        String world = profileWorld();
         double[][] tw = profileTerrainAndWater(path);
         double[] ground = tw[0];
         double[] water = tw[1];
-        cachedProfileWorld = profileWorld();
-        cachedProfileGroundAlignment = d.alignment();
-        cachedProfileGroundWidth = d.section().width();
-        cachedProfileGroundValues = ground;
-        cachedProfileWaterValues = water;
+        if (profileCacheMatches(world, profileWorld())) {
+            cachedProfileWorld = world;
+            cachedProfileGroundAlignment = d.alignment();
+            cachedProfileGroundWidth = d.section().width();
+            cachedProfileGroundValues = ground;
+            cachedProfileWaterValues = water;
+        } else {
+            clearProfileGround();
+        }
         return computeAutoElevation(d, ground, water);
     }
 
@@ -413,7 +422,7 @@ final class BridgeRuntime {
     }
 
     void tick(Design d) {
-        if (cachedProfileGroundValues != null && !cachedProfileWorld.equals(profileWorld())) clearProfileGround();
+        if (cachedProfileGroundValues != null && !profileCacheMatches(cachedProfileWorld, profileWorld())) clearProfileGround();
         // Approach analysis must expire even without a formal Ghost.
         if (approachAnalysis != null) {
             if (d == null || !sameProject() || !approachAnalysisCurrent(d)) {
@@ -763,7 +772,7 @@ final class BridgeRuntime {
             var snapshot = terrain();
             var key = snapshot == null ? base : snapshot.bind(base);
             var plan = preview.require(key);
-            // Unified freeze: preview-usable cut plans are not construction-eligible.
+            // Construction eligibility is plan-driven; admitted formal cuts are constructible.
             if (!plan.isEligibleForConstruction(key, preview.token()))
                 throw new IllegalArgumentException(
                     plan.hasFormalCuts() ? "excavation_build_not_available" : "expired");

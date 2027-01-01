@@ -41,11 +41,14 @@ final class BridgePerformanceTest {
         var small = design(slab, -18, 0, 18, 0);
         var curve = new Alignment(Space.WORLD_XZ, -250, 0, 0, 250,
             new BridgePath.Shape(List.of(new BridgePath.Point(0, 0)), 60));
+        var thick = new Section(Structure.BEAM_SLAB, 1, 21, 5, slab.materials());
         measure("slab36", List.of(small), 40, false);
         measure("wide195", List.of(design(medium, -97, 0, 98, 0)), 20, false);
-        measure("wide196", List.of(design(medium, -98, 0, 98, 0)), 20, true);
-        measure("wide200", List.of(design(medium, -100, 0, 100, 0)), 30, true);
-        measure("bend500", List.of(small.edit("bend", curve, 64, medium)), 30, true);
+        measure("wide196", List.of(design(medium, -98, 0, 98, 0)), 20, false);
+        measure("columns780", List.of(design(medium, -390, 0, 390, 0)), 5, false);
+        measure("columns782", List.of(design(medium, -391, 0, 391, 0)), 5, true);
+        measure("writes780x5", List.of(design(thick, -390, 0, 390, 0)), 5, true);
+        measure("bend500", List.of(small.edit("bend", curve, 64, medium)), 10, false);
         measure("truss500", List.of(design(PRESETS.get(WARREN), -250, 0, 250, 0)), 30, true);
         var styles = new ArrayList<Design>();
         for (var id : new TreeSet<>(PRESETS.keySet())) {

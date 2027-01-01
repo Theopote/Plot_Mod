@@ -42,25 +42,24 @@ final class BridgeMembers {
     }
 
     private double[] project(Cell c) {
-        double closest = Double.POSITIVE_INFINITY, bestS = 0, bestU = 0, acc = 0;
+        double closest = Double.POSITIVE_INFINITY, bestS = 0, bestU = 0;
         var frames = path.frames();
         for (int i = 1; i < frames.size(); i++) {
-            var p0 = frames.get(i - 1).point();
-            var p1 = frames.get(i).point();
-            double dx = p1.x() - p0.x(), dz = p1.z() - p0.z();
+            var a = frames.get(i - 1);
+            var b = frames.get(i);
+            double dx = b.point().x() - a.point().x(), dz = b.point().z() - a.point().z();
             double segSq = dx * dx + dz * dz;
             double segLen = Math.sqrt(segSq);
             if (segLen > 1e-12) {
-                double vx = c.x() + 0.5 - p0.x(), vz = c.z() + 0.5 - p0.z();
+                double vx = c.x() + 0.5 - a.point().x(), vz = c.z() + 0.5 - a.point().z();
                 double t = Math.clamp((vx * dx + vz * dz) / segSq, 0, 1);
                 double dist = Math.hypot(vx - t * dx, vz - t * dz);
                 if (dist < closest) {
                     closest = dist;
-                    bestS = acc + t * segLen;
+                    bestS = a.station() + t * (b.station() - a.station());
                     bestU = (dx * vz - dz * vx) / segLen;
                 }
             }
-            acc += segLen;
         }
         return new double[]{Math.clamp(bestS, 0, length), bestU};
     }

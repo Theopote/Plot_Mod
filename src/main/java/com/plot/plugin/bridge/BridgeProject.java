@@ -236,7 +236,7 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
     /**
      * Optional bridgehead approach. Null or {@link ApproachPlacement#NONE} means disabled.
      * Phase 1.3A.3.2A: formal pave + limited fill when enabled.
-     * Phase 1.3A.3.2B.1: {@code allowExcavation} enables cut analysis only (construct still refused).
+     * {@code allowExcavation} enables formal limited excavation; admitted cuts are constructible and undoable.
      */
     public record ApproachSpec(ApproachPlacement placement, int length, ApproachWidthMode widthMode,
                                Integer width, ApproachTargetMode targetMode, Double targetElevation,

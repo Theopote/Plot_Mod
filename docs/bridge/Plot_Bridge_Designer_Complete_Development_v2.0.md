@@ -83,7 +83,7 @@
 - Alignment 当前仅 WORLD_XZ 的 x1,z1,x2,z2；Design 的标高是单一 double elevation；Section 仅 BEAM_SLAB / BEAM_BOX / BEAM_TWIN_GIRDER。不存在完整曲线、变标高、多桥型模型。
 - 三个稳定预设 ID：bridge.beam.slab_v1、bridge.beam.box_girder_v1、bridge.beam.twin_girder_v1。SupportSpec AUTO 使用 preferredSpan，MANUAL 使用 spanCount；它不是任意自定义跨径列表。已有这些能力不能误判为未开发。
 - 最新 3.2B.3A 已新增 cutColumns(原始 clears+S/F+邻接)、assertCutPlanConsistency、ApproachPhase、CUT 自上而下 wave 与全覆盖检查、isEligibleForConstruction、按 key/token 的轮廓存储、UI 冻结、H545–H548。不要重新做一套。
-- 最新正式数量预算仍为 8192 写入（含 AIR）、直线扫描 1024 行/4096 列、引道列 256、挖方最大深度 4；依据真实 ProbeBudget/SlabPlanner 常量校验。模型 MAX_VOLUME 不等于可施工写入上限。当前主要为小规模桥梁；后续预算扩展只能在 R10 经数据和安全验证后进行，不能简单删上限。
+- 当前正式数量预算为 SlabPlanner.MAX_WRITES=65536（含 AIR）、MAX_ROWS=2048、MAX_COLUMNS=16384，ProbeBudget.READ_LIMIT=65536、MAX_COLUMNS=1024，挖方最大深度 4；依据真实 ProbeBudget/SlabPlanner 常量校验。模型 MAX_VOLUME 不等于可施工写入上限。预算已在曲线桥型提交中扩容，基准测试已同步；客户端帧率、网络与连续峰值等 R10 安全验证仍待补，不能据此视为发布放行。
 
 ### 1.5 本次识别的剩余安全缺口（交给 R1 优先处理）
 
