@@ -108,7 +108,8 @@ public final class BridgeUnderwaterGameTest {
                 return BridgeSite.describe(test.getWorld().getBlockState(pos));
             }
             public boolean observed(BlockPos pos, String state) {
-                return BridgeSite.describe(test.getWorld().getBlockState(pos)).equals(state)
+                String current = BridgeSite.describe(test.getWorld().getBlockState(pos));
+                return BridgeSite.detailStateMatches(current, state)
                     || (look.block(new Cell(pos.getX(), pos.getZ()), pos.getY()) == null
                         && (state == null || state.equals("minecraft:air")
                             || state.startsWith("minecraft:air")));
@@ -485,7 +486,12 @@ public final class BridgeUnderwaterGameTest {
                 for (var entry : expected.entrySet()) {
                     var target = phase % 2 == 0 ? entry.getValue() : Blocks.AIR.getDefaultState();
                     var actual = world.getBlockState(entry.getKey());
-                    if (!actual.equals(target))
+                    // Walls/fences/panes mutate connection props after neighbor updates; match like production.
+                    boolean ok = phase % 2 != 0
+                        ? actual.equals(target)
+                        : actual.equals(target)
+                            || BridgeSite.detailStateMatches(BridgeSite.describe(actual), BridgeSite.describe(target));
+                    if (!ok)
                         test.assertTrue(false, Text.literal(name + " phase " + phase + " at " + entry.getKey()
                             + " expected " + target + " got " + actual));
                 }
