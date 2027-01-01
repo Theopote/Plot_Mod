@@ -31,9 +31,9 @@ import java.util.List;
 public final class EarthworkRegionPanel {
     private final EarthworkUiContext ctx;
     private long lastSelectionVersion = Long.MIN_VALUE;
-    private EarthworkSite cachedOverlapSite;
-    private int cachedOverlapSignature;
-    private List<ZoneOverlapAnalyzer.ZoneOverlap> cachedOverlaps = List.of();
+    private String renamingRegionId = "";
+    private final imgui.type.ImString renameBuffer = new imgui.type.ImString(64);
+    private boolean renameJustStarted = false;
 
     public EarthworkRegionPanel(EarthworkUiContext ctx) {
         this.ctx = ctx;
@@ -211,6 +211,7 @@ public final class EarthworkRegionPanel {
         ImGui.pushID(region.getId());
         boolean selected = region.getId().equals(ctx.selectedRegionId());
         int colorIndex = EarthworkOverviewRenderer.stableColorIndex(region.getId());
+        GradingZone zone = ctx.project().getZone(region.getId());
 
         if (EarthworkOverviewRenderer.renderRegionThumbnail(
                 region.getOuterPoints(),
@@ -219,16 +220,54 @@ public final class EarthworkRegionPanel {
             ctx.setSelectedRegionId(region.getId());
         }
         ImGui.sameLine();
-        float columnWidth = Math.max(1f, ImGui.getContentRegionAvailX() - 8f);
+        float columnWidth = Math.max(1f, ImGui.getContentRegionAvailX() - 4f);
 
         ImGui.beginGroup();
-        if (ImGui.selectable(
-                region.getName() + "##row",
-                selected,
-                0,
-                columnWidth,
-                ImGui.getTextLineHeight())) {
-            ctx.setSelectedRegionId(region.getId());
+        boolean isRenaming = region.getId().equals(renamingRegionId);
+        if (isRenaming) {
+            ImGui.setNextItemWidth(columnWidth);
+            if (renameJustStarted) {
+                ImGui.setKeyboardFocusHere();
+                renameJustStarted = false;
+            }
+            boolean submitted = ImGui.inputText(
+                "##rename_region",
+                renameBuffer,
+                imgui.flag.ImGuiInputTextFlags.EnterReturnsTrue);
+            boolean cancelled = ImGui.isKeyPressed(imgui.flag.ImGuiKey.Escape);
+            boolean deactivated = ImGui.isItemDeactivatedAfterEdit();
+            if (cancelled) {
+                renamingRegionId = "";
+            } else if (submitted || deactivated) {
+                String nextName = renameBuffer.get().trim();
+                if (!nextName.isEmpty() && !nextName.equals(region.getName())) {
+                    ctx.projectHistory().push(ctx.project());
+                    region.setName(nextName);
+                }
+                renamingRegionId = "";
+            }
+        } else {
+            if (zone != null) {
+                imgui.type.ImBoolean enabledRef = new imgui.type.ImBoolean(zone.isEnabled());
+                if (ImGui.checkbox("##zone_enabled", enabledRef)) {
+                    ctx.projectHistory().push(ctx.project());
+                    zone.setEnabled(enabledRef.get());
+                    ctx.invalidatePreview();
+                }
+                if (ImGui.isItemHovered()) {
+                    UIUtils.setTooltip(PlotI18n.tr("plugin.earthwork.ui.zone_enabled"));
+                }
+                ImGui.sameLine(0f, 4f);
+            }
+            float nameW = Math.max(1f, ImGui.getContentRegionAvailX() - 4f);
+            if (ImGui.selectable(
+                    region.getName() + "##row",
+                    selected,
+                    0,
+                    nameW,
+                    ImGui.getTextLineHeight())) {
+                ctx.setSelectedRegionId(region.getId());
+            }
         }
 
         String stats = region.getLastVolumeReport().hasGeometricVolume()
@@ -243,13 +282,19 @@ public final class EarthworkRegionPanel {
         if (!region.getHoles().isEmpty()) {
             footprintLine += PlotI18n.tr("plugin.earthwork.overview_holes_suffix", region.getHoles().size());
         }
-        ImGui.textColored(PluginUiColors.HINT_GRAY, footprintLine);
+        EarthworkUiWidgets.textWrappedColored(PluginUiColors.HINT_GRAY, footprintLine);
 
-        if (ImGui.button(PlotI18n.tr("plugin.earthwork.locate"), 60, 0)) {
+        if (ImGui.smallButton(PlotI18n.tr("plugin.earthwork.locate"))) {
             EarthworkUiWidgets.locateRegion(ctx, region);
         }
         ImGui.sameLine();
-        if (ImGui.button(PlotI18n.tr("plugin.earthwork.delete"), 60, 0)) {
+        if (ImGui.smallButton(PlotI18n.tr("plugin.earthwork.ui.rename"))) {
+            renamingRegionId = region.getId();
+            renameBuffer.set(region.getName());
+            renameJustStarted = true;
+        }
+        ImGui.sameLine();
+        if (ImGui.smallButton(PlotI18n.tr("plugin.earthwork.delete"))) {
             ctx.setPendingDeleteRegionId(region.getId());
             ctx.setDeleteConfirmPending(true);
         }
@@ -425,23 +470,6 @@ public final class EarthworkRegionPanel {
 
     private List<ZoneOverlapAnalyzer.ZoneOverlap> resolveOverlaps(EarthworkSite site) {
         return ctx.cachedSiteOverlaps(site);
-    }
-
-    private static int overlapSignature(EarthworkSite site) {
-        int signature = 1;
-        for (GradingZone zone : site.getGradingZones().values()) {
-            if (zone == null) {
-                continue;
-            }
-            signature = 31 * signature + zone.getId().hashCode();
-            signature = 31 * signature + zone.getPriority();
-            signature = 31 * signature + Boolean.hashCode(zone.isEnabled());
-            for (var point : zone.getOuterPoints()) {
-                signature = 31 * signature + Double.hashCode(point.x);
-                signature = 31 * signature + Double.hashCode(point.y);
-            }
-        }
-        return signature;
     }
 
     public void renderDeleteConfirmPopup() {

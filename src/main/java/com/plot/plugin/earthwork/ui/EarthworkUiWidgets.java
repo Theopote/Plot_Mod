@@ -23,6 +23,34 @@ public final class EarthworkUiWidgets {
     private EarthworkUiWidgets() {
     }
 
+        public static int[] worldHeightRange() {
+            World world = getClientWorld();
+            return world != null
+                ? new int[] {world.getBottomY(), world.getBottomY() + world.getHeight() - 1}
+                : new int[] {-64, 319};
+        }
+
+        public static String shortBlockName(String blockId) {
+            if (blockId == null || blockId.isBlank()) {
+                return "";
+            }
+            return blockId.startsWith("minecraft:") ? blockId.substring("minecraft:".length()) : blockId;
+        }
+
+        /** 标签在上方、下拉框全宽，避免 ImGui 右侧标签被 setNextItemWidth(availX) 挤出裁切。 */
+        public static boolean labeledCombo(String label, String hiddenId, ImInt index, String[] items) {
+            ImGui.textUnformatted(label);
+            ImGui.setNextItemWidth(Math.max(1f, ImGui.getContentRegionAvailX()));
+            return ImGui.combo("##" + hiddenId, index, items);
+        }
+
+        /** 标签在上方、自定义 beginCombo 全宽。 */
+        public static boolean labeledBeginCombo(String label, String hiddenId, String previewValue) {
+            ImGui.textUnformatted(label);
+            ImGui.setNextItemWidth(Math.max(1f, ImGui.getContentRegionAvailX()));
+            return ImGui.beginCombo("##" + hiddenId, previewValue);
+        }
+
         public static void renderRegionSelector(EarthworkUiContext ctx) {
             if (ctx.project().getRegionCount() == 0) {
                 return;
@@ -40,7 +68,7 @@ public final class EarthworkUiWidgets {
             }
             ImInt regionIndex = ctx.regionIndex();
             regionIndex.set(current);
-            if (ImGui.combo(PlotI18n.tr("plugin.earthwork.select_region"), regionIndex, labels)) {
+            if (labeledCombo(PlotI18n.tr("plugin.earthwork.select_region"), "ew_select_region", regionIndex, labels)) {
                 ctx.setSelectedRegionId(ids[regionIndex.get()]);
             }
         }
@@ -196,18 +224,25 @@ public final class EarthworkUiWidgets {
                 String currentBlockId,
                 Consumer<String> onSelected,
                 String blankDisplay) {
-            ImGui.text(label);
-            ImGui.sameLine();
-            String display = currentBlockId == null || currentBlockId.isBlank()
-                ? blankDisplay
-                : currentBlockId;
-            String pickerSeed = currentBlockId == null || currentBlockId.isBlank()
-                ? "minecraft:stone"
-                : currentBlockId;
+            boolean hasBlock = currentBlockId != null && !currentBlockId.isBlank();
+            String fullDisplay = hasBlock ? currentBlockId : blankDisplay;
+            String shortDisplay = hasBlock ? shortBlockName(currentBlockId) : blankDisplay;
+            String pickerSeed = hasBlock ? currentBlockId : "minecraft:stone";
+
+            ImGui.textUnformatted(label);
+            if (!EarthworkUiLayout.isNarrowPanel()) {
+                ImGui.sameLine();
+            }
             UIUtils.renderMaterialSwatch(pickerSeed);
             ImGui.sameLine(0f, 5f);
-            if (ImGui.button(display + "##" + label, 0, 0)) {
+            float btnWidth = EarthworkUiLayout.isNarrowPanel()
+                ? Math.max(1f, ImGui.getContentRegionAvailX())
+                : 0f;
+            if (ImGui.button(shortDisplay + "##" + label, btnWidth, 0)) {
                 UIUtils.openBlockPicker(pickerSeed, onSelected);
+            }
+            if (ImGui.isItemHovered() && hasBlock && !shortDisplay.equals(fullDisplay)) {
+                UIUtils.setTooltip(fullDisplay);
             }
         }
 

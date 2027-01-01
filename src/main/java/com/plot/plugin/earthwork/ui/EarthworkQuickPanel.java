@@ -32,7 +32,7 @@ public final class EarthworkQuickPanel {
     }
 
     public void render() {
-        ImGui.textColored(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.earthwork.quick.hint"));
+        EarthworkUiWidgets.textWrappedColored(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.earthwork.quick.hint"));
         ImGui.separator();
 
         if (ctx.project().getRegionCount() == 0) {
@@ -54,7 +54,7 @@ public final class EarthworkQuickPanel {
 
         GradingRegion region = ctx.project().getRegion(ctx.selectedRegionId());
         if (region == null) {
-            ImGui.textColored(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.earthwork.select_region_hint"));
+            EarthworkUiWidgets.textWrappedColored(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.earthwork.select_region_hint"));
             return;
         }
 
@@ -127,12 +127,12 @@ public final class EarthworkQuickPanel {
         if (auto) {
             EarthworkGenerationResult preview = ctx.previewManager().getLastGenerationResult();
             if (!EarthworkUiPresentation.sharesSitePreview(preview, ctx.project(), region)) {
-                ImGui.textColored(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.earthwork.quick.auto_pending"));
+                EarthworkUiWidgets.textWrappedColored(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.earthwork.quick.auto_pending"));
             }
             return;
         }
 
-        int[] range = heightRange();
+        int[] range = EarthworkUiWidgets.worldHeightRange();
         Integer current = region.getManualTargetElevation();
         if (!region.getId().equals(heightInputRegion)
             || (!java.util.Objects.equals(current, displayedHeight) && !ImGui.isAnyItemActive())) {
@@ -228,10 +228,4 @@ public final class EarthworkQuickPanel {
             ctx.previewManager().hasValidPreview(), terrain);
     }
 
-    private int[] heightRange() {
-        var world = EarthworkUiWidgets.getClientWorld();
-        return world != null
-            ? new int[] {world.getBottomY(), world.getBottomY() + world.getHeight() - 1}
-            : new int[] {-64, 319};
-    }
 }

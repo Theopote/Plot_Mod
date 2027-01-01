@@ -108,47 +108,39 @@ public final class EarthworkInsightCharts {
                 if (curve != null && !curve.isEmpty()) {
                     renderBeforeAfter(curve);
                     if (mode.showsAnalysisVisuals() && !preview.elevationVolumeCurveRequiresSlopeCoupledSolver) {
-                        renderCurve(curve, preview.resolvedElevation);
+                        renderCurve(ctx, region, preview, curve, preview.resolvedElevation, validPreview);
                     }
                 }
                 renderDiagnostics(preview);
             });
     }
 
-    /** Quick：默认收起；展开后才显示热力图、曲线、剖面。 */
+    /** Quick：外层已包在「挖填明细与图表」卡片中，直接展示热力图、剖面与推荐，不再套娃或重复方量。 */
     static void renderQuickAnalysis(
             EarthworkUiContext ctx,
             GradingRegion region,
             EarthworkGenerationResult preview,
             EarthworkElevationVolumeCurve curve,
             boolean validPreview) {
+        ImGui.spacing();
+        renderHeatmap(ctx, preview, preview.designTerrainGrid);
+        renderAllZoneProfiles(ctx);
+        if (curve != null && !curve.isEmpty()) {
+            renderRecommendations(ctx, region, preview, curve, validPreview);
+        } else if (preview.elevationVolumeCurveRequiresSlopeCoupledSolver) {
+            renderSlopeCoupledCurveHint(preview);
+        }
         PluginSectionCard.render(
-            "##ew_quick_view_analysis",
-            PlotI18n.tr("plugin.earthwork.quick.view_analysis"),
+            "##ew_quick_analysis_advanced",
+            PlotI18n.tr("plugin.earthwork.ui.analysis_advanced"),
             null,
             PluginSectionCard.SectionTone.NEUTRAL,
             false,
             () -> {
-                renderChangeOverview(preview.volumeReport != null ? preview.volumeReport : EarthworkVolumeReport.empty());
-                renderHeatmap(ctx, preview, preview.designTerrainGrid);
-                renderAllZoneProfiles(ctx);
                 if (curve != null && !curve.isEmpty()) {
-                    renderRecommendations(ctx, region, preview, curve, validPreview);
-                } else if (preview.elevationVolumeCurveRequiresSlopeCoupledSolver) {
-                    renderSlopeCoupledCurveHint(preview);
+                    renderCurve(ctx, region, preview, curve, preview.resolvedElevation, validPreview);
                 }
-                PluginSectionCard.render(
-                    "##ew_quick_analysis_advanced",
-                    PlotI18n.tr("plugin.earthwork.ui.analysis_advanced"),
-                    null,
-                    PluginSectionCard.SectionTone.NEUTRAL,
-                    false,
-                    () -> {
-                        if (curve != null && !curve.isEmpty()) {
-                            renderCurve(curve, preview.resolvedElevation);
-                        }
-                        renderDiagnostics(preview);
-                    });
+                renderDiagnostics(preview);
             });
     }
 
@@ -307,6 +299,16 @@ public final class EarthworkInsightCharts {
     }
 
     static void renderCurve(EarthworkElevationVolumeCurve curve, int currentY) {
+        renderCurve(null, null, null, curve, currentY, false);
+    }
+
+    static void renderCurve(
+            EarthworkUiContext ctx,
+            GradingRegion region,
+            EarthworkGenerationResult preview,
+            EarthworkElevationVolumeCurve curve,
+            int currentY,
+            boolean validPreview) {
         ImGui.text(PlotI18n.tr("plugin.earthwork.curve.header"));
         float width = ImGui.getContentRegionAvailX();
         if (width < 40f) {
@@ -332,7 +334,49 @@ public final class EarthworkInsightCharts {
         markX(drawList, curve.minWorkY(), yMin, yMax, x0, y0, x1, y1, pad, COLOR_MIN_WORK);
         markX(drawList, currentY, yMin, yMax, x0, y0, x1, y1, pad, COLOR_CURRENT);
         ImGui.dummy(width, CHART_HEIGHT);
-        ImGui.textColored(PluginUiColors.LEGEND, PlotI18n.tr("plugin.earthwork.curve.legend"));
+        if (ImGui.isItemHovered() && yMax >= yMin) {
+            float innerW = Math.max(1f, (x1 - pad) - (x0 + pad));
+            float u = Math.clamp((ImGui.getMousePosX() - (x0 + pad)) / innerW, 0f, 1f);
+            int hoverY = yMin + Math.round(u * (yMax - yMin));
+            EarthworkElevationVolumeCurve.Sample nearest = nearestCurveSample(curve, hoverY);
+            if (nearest != null) {
+                markX(drawList, nearest.y(), yMin, yMax, x0, y0, x1, y1, pad, COLOR_ENDPOINT_TAG);
+                boolean canApply = ctx != null && region != null && validPreview
+                    && canApplyRecommendedElevation(ctx.project().getActiveSite(), region);
+                String tip = PlotI18n.tr(
+                    "plugin.earthwork.ui.curve_hover",
+                    nearest.y(),
+                    formatCount(nearest.cut()),
+                    formatCount(nearest.fill()),
+                    formatCount(nearest.imbalance()));
+                if (canApply) {
+                    tip += "\n" + PlotI18n.tr("plugin.earthwork.ui.curve_hover_apply", nearest.y());
+                    if (ImGui.isMouseClicked(0)) {
+                        ctx.projectHistory().push(ctx.project());
+                        region.setAutoBalance(false);
+                        region.setManualTargetElevation(nearest.y());
+                        syncAutoPolicy(ctx, region);
+                        ctx.recalculatePreview();
+                    }
+                }
+                UIUtils.setTooltip(tip);
+            }
+        }
+        EarthworkUiWidgets.textWrappedColored(PluginUiColors.LEGEND, PlotI18n.tr("plugin.earthwork.curve.legend"));
+    }
+
+    private static EarthworkElevationVolumeCurve.Sample nearestCurveSample(
+            EarthworkElevationVolumeCurve curve, int targetY) {
+        EarthworkElevationVolumeCurve.Sample best = null;
+        int bestDist = Integer.MAX_VALUE;
+        for (EarthworkElevationVolumeCurve.Sample s : curve.samples()) {
+            int d = Math.abs(s.y() - targetY);
+            if (d < bestDist) {
+                bestDist = d;
+                best = s;
+            }
+        }
+        return best;
     }
 
     /**
@@ -717,6 +761,7 @@ public final class EarthworkInsightCharts {
         if (ctx == null) {
             return;
         }
+        boolean narrow = EarthworkUiLayout.isNarrowPanel();
         if (ImGui.smallButton(PlotI18n.tr("plugin.earthwork.profile.horizontal"))) {
             ctx.setSectionHorizontal();
         }
@@ -725,16 +770,18 @@ public final class EarthworkInsightCharts {
             ctx.setSectionVertical();
         }
         ImGui.sameLine();
+        if (ImGui.smallButton(PlotI18n.tr("plugin.earthwork.profile.reset_auto"))) {
+            ctx.resetSectionCut();
+        }
+        if (!narrow) {
+            ImGui.sameLine();
+        }
         if (ImGui.smallButton(PlotI18n.tr("plugin.earthwork.profile.rotate_ccw"))) {
             ctx.rotateSectionDegrees(15.0);
         }
         ImGui.sameLine();
         if (ImGui.smallButton(PlotI18n.tr("plugin.earthwork.profile.rotate_cw"))) {
             ctx.rotateSectionDegrees(-15.0);
-        }
-        ImGui.sameLine();
-        if (ImGui.smallButton(PlotI18n.tr("plugin.earthwork.profile.reset_auto"))) {
-            ctx.resetSectionCut();
         }
 
         double step = ImGui.getIO().getKeyShift() ? 5.0 : 1.0;
@@ -751,7 +798,9 @@ public final class EarthworkInsightCharts {
         if (ImGui.isItemHovered()) {
             UIUtils.setTooltip(PlotI18n.tr("plugin.earthwork.profile.nudge_shift_hint"));
         }
-        ImGui.sameLine();
+        if (!narrow) {
+            ImGui.sameLine();
+        }
         if (ImGui.smallButton(PlotI18n.tr("plugin.earthwork.profile.flip_view"))) {
             ctx.flipSectionView();
         }

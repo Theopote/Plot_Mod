@@ -73,25 +73,26 @@ public final class EarthworkToolbarPanel {
     private void renderWorkMode() {
         EarthworkWorkMode current = ctx.config().getWorkMode();
         EarthworkWorkMode[] modes = EarthworkWorkMode.values();
-        String[] labels = new String[modes.length];
-        int selected = 0;
+        float spacing = ImGui.getStyle().getItemSpacingX();
+        float btnWidth = Math.max(1f, (ImGui.getContentRegionAvailX() - spacing * (modes.length - 1)) / modes.length);
         for (int i = 0; i < modes.length; i++) {
-            labels[i] = PlotI18n.tr(modes[i].i18nKey());
-            if (modes[i] == current) {
-                selected = i;
+            EarthworkWorkMode mode = modes[i];
+            boolean active = mode == current;
+            if (active) {
+                ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, com.plot.plugin.ui.PluginUiColors.ACCENT_BLUE);
             }
-        }
-        ImInt index = ctx.workModeIndex();
-        index.set(selected);
-        ImGui.setNextItemWidth(ImGui.getContentRegionAvailX());
-        if (ImGui.combo(PlotI18n.tr("plugin.earthwork.work_mode"), index, labels)) {
-            int picked = index.get();
-            if (picked >= 0 && picked < modes.length && modes[picked] != current) {
+            if (ImGui.button(PlotI18n.tr(mode.i18nKey()) + "##ew_mode_" + mode.name(), btnWidth, 0) && !active) {
                 // 工作模式只切换界面与操作路径；不写回项目内高级合成参数。
                 // 快速平整计算时由管线传入 clamped 副本（不写 site）；切回建造仍用原设置。
-                ctx.config().setWorkMode(modes[picked]);
+                ctx.config().setWorkMode(mode);
                 ctx.config().save();
                 ctx.invalidatePreview();
+            }
+            if (active) {
+                ImGui.popStyleColor();
+            }
+            if (i < modes.length - 1) {
+                ImGui.sameLine();
             }
         }
     }

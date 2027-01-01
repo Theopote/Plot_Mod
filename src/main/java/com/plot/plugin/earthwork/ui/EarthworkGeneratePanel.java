@@ -30,11 +30,11 @@ public final class EarthworkGeneratePanel {
             return;
         }
         ImGui.spacing();
-        renderPreviewActions(region);
-        EarthworkUiWidgets.renderPreviewDisplaySettings(ctx, region);
-
         EarthworkGenerationResult preview = ctx.previewManager().getLastGenerationResult();
         if (preview == null) {
+            renderPrimaryAction(region);
+            ImGui.spacing();
+            EarthworkUiWidgets.renderPreviewDisplaySettings(ctx, region);
             return;
         }
         renderPreviewStatus(preview);
@@ -45,6 +45,8 @@ public final class EarthworkGeneratePanel {
             preview.volumeReport, preview.resolvedElevation, preview.slopedSurface,
             preview.resolvedElevationMin, preview.resolvedElevationMax, false, false);
         renderPreviewBuildButtons(preview);
+        ImGui.spacing();
+        EarthworkUiWidgets.renderPreviewDisplaySettings(ctx, region);
 
         PluginSectionCard.render(
             "##ew_gen_analysis",
