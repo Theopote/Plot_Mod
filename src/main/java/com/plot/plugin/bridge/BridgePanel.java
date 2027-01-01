@@ -984,7 +984,7 @@ public final class BridgePanel {
                         redoDesign();
                     }
                 }
-                // åæ¢å¨åæ ç­¾é¡¶é¨çä¸æï¼æ¹åå¨ãè·¯å¾ â æ¡¥æ¢åè¡¨ã
+                // åæ¢å¨åæ ç­¾é¡¶é¨çä¸æï¼æ¹åå¨ãè·¯å¾ → æ¡¥æ¢åè¡¨ã
                 renderDesignHistoryToolbar();
             }
             if (dirty) {
@@ -1014,7 +1014,7 @@ public final class BridgePanel {
                 }
             }
         } finally {
-            // Do not clear geometry/analysis/Ghost every dirty frame â only on explicit discard/apply.
+            // Do not clear geometry/analysis/Ghost every dirty frame — only on explicit discard/apply.
             ImGui.popID();
         }
         if (selected != null) {
@@ -1047,7 +1047,7 @@ public final class BridgePanel {
         }
         if (old != null) {
             ImGui.textWrapped(tr("road_only"));
-            ImGui.textUnformatted(old.edge() + "  " + fmt2(old.from()) + " â " + fmt2(old.to()));
+            ImGui.textUnformatted(old.edge() + "  " + fmt2(old.from()) + " – " + fmt2(old.to()));
             if (ImGui.button(tr("road_detach_buildable") + "##road_detach_path")) {
                 detachRoadBridge();
                 return;
@@ -1060,8 +1060,8 @@ public final class BridgePanel {
                 if (status == BridgeRoadImport.SyncStatus.CHANGED)
                     ImGui.textWrapped(tr("road_changed"));
                 if (source != null) {
-                    ImGui.textUnformatted("Y " + old.surfaceAt(old.from()) + " â " + source.surfaceAt(old.from())
-                        + "   " + tr("width") + " " + old.totalWidth() + " â " + source.totalWidth());
+                    ImGui.textUnformatted("Y " + old.surfaceAt(old.from()) + " → " + source.surfaceAt(old.from())
+                        + "   " + tr("width") + " " + old.totalWidth() + " → " + source.totalWidth());
                 }
                 if (pendingSync == null) {
                     if (ImGui.button(tr("road_sync"))) pendingSync = source;
@@ -1092,7 +1092,7 @@ public final class BridgePanel {
             var slice = source.slice(number(roadStart), number(roadEnd));
             if (slice.bands().palette() != null) ImGui.textWrapped(tr("road_palette"));
             var alignment = BridgeRoadImport.path(slice);
-            ImGui.textUnformatted(String.format(Locale.ROOT, "XZ (%.2f, %.2f) â (%.2f, %.2f)   Y %d â %d",
+            ImGui.textUnformatted(String.format(Locale.ROOT, "XZ (%.2f, %.2f) → (%.2f, %.2f)   Y %d → %d",
                 alignment.x1(), alignment.z1(), alignment.x2(), alignment.z2(), slice.surfaceAt(slice.from()), slice.surfaceAt(slice.to())));
             if (ImGui.button(tr("road_import"))) {
                 if (source == runtime.selectedRoad())
@@ -1372,9 +1372,9 @@ public final class BridgePanel {
             tr(label), end.targetWalkY(),
             tr("approach_slope"), end.slope(), end.slope() * 100,
             end.steep() ? " (" + tr("approach_steep") + ")" : "",
-            tr("approach_ground"), end.hasGround() ? end.groundMin() + "â" + end.groundMax() : "â"));
+            tr("approach_ground"), end.hasGround() ? end.groundMin() + "–" + end.groundMax() : "—"));
         if (end.structureOccupied() > 0 || end.terrainFillBlocks() != end.netFillBlocks())
-            ImGui.textWrapped(String.format(Locale.ROOT, "  %s %d â %s %d â %s %d",
+            ImGui.textWrapped(String.format(Locale.ROOT, "  %s %d − %s %d → %s %d",
                 tr("approach_terrain_fill"), end.terrainFillBlocks(),
                 tr("approach_structure"), end.structureOccupied(),
                 tr("approach_fill"), end.netFillBlocks()));
@@ -1432,7 +1432,7 @@ public final class BridgePanel {
         ImGui.textWrapped(tr("cap_dry"));
     }
 
-    /** Shared worldYâscreenY frame for deck, abut, and both approaches. */
+    /** Shared worldY→screenY frame for deck, abut, and both approaches. */
     record ElevY(int refWalk, float bodyTop, float bodyBot, float yScale) {
         float screen(int worldWalkY) {
             return BridgeApproachAnalysis.screenY(worldWalkY, refWalk, bodyTop, yScale);
@@ -2056,7 +2056,7 @@ public final class BridgePanel {
         }
         ImGui.textWrapped(String.format(Locale.ROOT, "%s %.2f   %.2f°", tr("length"), a.length(),
             Math.toDegrees(Math.atan2(a.z2() - a.z1(), a.x2() - a.x1()))));
-        ImGui.textWrapped(String.format(Locale.ROOT, "(%.2f, %.2f) â (%.2f, %.2f)", a.x1(), a.z1(), a.x2(), a.z2()));
+        ImGui.textWrapped(String.format(Locale.ROOT, "(%.2f, %.2f) → (%.2f, %.2f)", a.x1(), a.z1(), a.x2(), a.z2()));
     }
 
     private void generate() {
@@ -2149,7 +2149,7 @@ public final class BridgePanel {
                         tr("approach_cut_cols"), analysis.cutColumns(),
                         tr("approach_conflict"), analysis.abutConflict()));
                     if (analysis.structureOccupied() > 0)
-                        ImGui.textWrapped(String.format(Locale.ROOT, "%s %d â %s %d",
+                        ImGui.textWrapped(String.format(Locale.ROOT, "%s %d → %s %d",
                             tr("approach_terrain_fill"), analysis.terrainFillBlocks(),
                             tr("approach_structure"), analysis.structureOccupied()));
                     ImGui.textWrapped(tr("approach_estimate_hint"));
@@ -2271,7 +2271,7 @@ public final class BridgePanel {
                             min = Math.min(min, h);
                             max = Math.max(max, h);
                         }
-                        ImGui.textWrapped(String.format(Locale.ROOT, "P%d  %s %dâ%d",
+                        ImGui.textWrapped(String.format(Locale.ROOT, "P%d  %s %d–%d",
                             i + 1, tr("pier_height"), min, max));
                     }
                 } else {
@@ -2281,10 +2281,10 @@ public final class BridgePanel {
                     ImGui.textWrapped(tr("ABUTMENT_BODY") + " " + abut.blocks()
                         + "   " + tr("abutment_columns") + " " + abut.ground().size());
                     if (!abut.startCells().isEmpty())
-                        ImGui.textWrapped(String.format(Locale.ROOT, "%s  %s %dâ%d",
+                        ImGui.textWrapped(String.format(Locale.ROOT, "%s  %s %d–%d",
                             tr("START"), tr("abutment_height"), abut.startMin(), abut.startMax()));
                     if (!abut.endCells().isEmpty())
-                        ImGui.textWrapped(String.format(Locale.ROOT, "%s  %s %dâ%d",
+                        ImGui.textWrapped(String.format(Locale.ROOT, "%s  %s %d–%d",
                             tr("END"), tr("abutment_height"), abut.endMin(), abut.endMax()));
                 }
                 if (ap != null && !ap.isEmpty()) {
