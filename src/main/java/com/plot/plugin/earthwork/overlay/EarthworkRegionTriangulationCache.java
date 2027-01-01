@@ -101,12 +101,19 @@ public final class EarthworkRegionTriangulationCache {
         if (entry == null || entry.outerPoints().size() < 3) {
             return null;
         }
+        // 先查缓存；三角化绝不能持有 CACHE 锁，否则大孔洞细分会卡住所有叠加层渲染
         synchronized (CACHE) {
             CachedMesh cached = CACHE.get(entry.regionId());
             if (cached != null && cached.geometryVersion == entry.geometryVersion()) {
                 return cached;
             }
-            CachedMesh built = buildMesh(entry);
+        }
+        CachedMesh built = buildMesh(entry);
+        synchronized (CACHE) {
+            CachedMesh raced = CACHE.get(entry.regionId());
+            if (raced != null && raced.geometryVersion == entry.geometryVersion()) {
+                return raced;
+            }
             if (built != null) {
                 CACHE.put(entry.regionId(), built);
             } else {

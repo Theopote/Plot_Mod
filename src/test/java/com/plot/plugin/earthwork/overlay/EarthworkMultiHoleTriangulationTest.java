@@ -81,6 +81,37 @@ class EarthworkMultiHoleTriangulationTest {
         assertEquals(net, meshArea, Math.max(1.0, net * AREA_REL_TOLERANCE));
     }
 
+    /**
+     * 回归：大矩形内含圆形孔（对标用户土方工程数据）不得把渲染线程卡死。
+     * 超预算时允许返回空网格（叠加层降级为仅轮廓），但必须在短时间内结束。
+     */
+    @Test
+    void largeOuterWithCircularHole_finishesQuicklyWithoutHang() {
+        List<Vec2d> outer = rectangleOutline(555, 858, 742, 1002);
+        List<Vec2d> hole = new java.util.ArrayList<>(38);
+        double cx = 718.0;
+        double cy = 874.0;
+        double rx = 77.5;
+        double ry = 77.5;
+        for (int i = 0; i < 38; i++) {
+            double ang = i * (Math.PI * 2.0 / 38.0);
+            hole.add(new Vec2d(cx + Math.cos(ang) * rx, cy + Math.sin(ang) * ry));
+        }
+        RegionGeometry geometry = RegionGeometry.of(outer, List.of(hole));
+        long started = System.nanoTime();
+        var mesh = com.plot.core.geometry.polygon.RegionHoleClipTriangulator.triangulate(geometry);
+        long elapsedMs = (System.nanoTime() - started) / 1_000_000L;
+        assertTrue(elapsedMs < 2_000L,
+            () -> "hole-clip triangulation hung: " + elapsedMs + " ms, triangles=" + mesh.size());
+        // 允许预算耗尽后降级为空；若产出网格则不得进入孔洞
+        for (var triangle : mesh) {
+            Vec2d c = new Vec2d(
+                (triangle.a().x + triangle.b().x + triangle.c().x) / 3.0,
+                (triangle.a().y + triangle.b().y + triangle.c().y) / 3.0);
+            assertFalse(PolygonRegionUtils.containsPoint(hole, List.of(), c));
+        }
+    }
+
     @Test
     void stableColorIndexIndependentOfListOrder() {
         String idA = "region-alpha-stable";
