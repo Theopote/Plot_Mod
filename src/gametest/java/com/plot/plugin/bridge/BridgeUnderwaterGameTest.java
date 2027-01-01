@@ -85,6 +85,9 @@ public final class BridgeUnderwaterGameTest {
                 return fallback;
             }
             public String verifyMaterial(String state) { return BridgeSite.verifyMaterial(state, test.getWorld()); }
+            public String verifyDeckMaterial(String state) {
+                return BridgeSite.verifyDeckMaterial(state, test.getWorld());
+            }
             public String verifyDetailMaterial(String state) {
                 return BridgeSite.verifyDetailMaterial(state, test.getWorld());
             }
@@ -465,7 +468,7 @@ public final class BridgeUnderwaterGameTest {
                     + " state=" + world.getBlockState(p)));
             var state = BridgeSite.parse(w.state());
             test.assertTrue(plan.roles().get(w) == BridgeProject.Role.TRACK
-                    || BridgeSite.stable(state, world, p)
+                    || BridgeSite.deckSurfaceMaterial(state, world, p)
                     || BridgeSite.detailMaterial(state, world, p),
                 Text.literal(name + " rejected material " + state));
             test.assertTrue(expected.put(p, state) == null, Text.literal(name + " duplicate target " + p));

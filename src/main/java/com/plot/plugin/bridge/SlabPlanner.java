@@ -18,13 +18,15 @@ public final class SlabPlanner {
         void checkColumn(int x, int z, int bottom, int top);
         String verifyMaterial(String spec);
         default String verifyDetailMaterial(String spec) { return verifyMaterial(spec); }
+        /** Deck/cross-band surfaces may include rail ballast (gravel/sand). */
+        default String verifyDeckMaterial(String spec) { return verifyMaterial(spec); }
     }
 
     private SlabPlanner() {}
 
     public static Palette palette(Design d, Site site) {
         var materials = d.section().materials();
-        return new Palette(site.verifyMaterial(materials.get(Role.DECK_SURFACE)),
+        return new Palette(site.verifyDeckMaterial(materials.get(Role.DECK_SURFACE)),
             site.verifyMaterial(materials.get(Role.DECK_BODY)));
     }
 

@@ -16,6 +16,13 @@ public final class RegistryChecks {
             if (BridgeSite.stable(BridgeSite.parse("minecraft:" + id), null, BlockPos.ORIGIN))
                 throw new AssertionError(id);
         }
+        for (String id : new String[]{"sand", "red_sand", "gravel"}) {
+            var state = BridgeSite.parse("minecraft:" + id);
+            if (BridgeSite.stable(state, null, BlockPos.ORIGIN)) throw new AssertionError("stable " + id);
+            if (!BridgeSite.deckSurfaceMaterial(state, null, BlockPos.ORIGIN))
+                throw new AssertionError("deck " + id);
+            BridgeSite.verifyDeckMaterial("minecraft:" + id, null);
+        }
         for (String id : new String[]{"missing_plot_block", "oak_log[axis=q]", "stone[unknown=true]"}) {
             try {
                 BridgeSite.parse("minecraft:" + id);

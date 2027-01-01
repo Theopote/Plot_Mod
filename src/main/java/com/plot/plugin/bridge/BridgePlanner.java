@@ -90,7 +90,9 @@ public final class BridgePlanner {
         var palette = new EnumMap<Role, String>(Role.class);
         for (Role role : d.section().structure().roles()) {
             String raw = d.section().materials().get(role);
-            palette.put(role, isDetailRole(role) ? site.verifyDetailMaterial(raw) : site.verifyMaterial(raw));
+            String verified = isDetailRole(role) ? site.verifyDetailMaterial(raw)
+                : role == Role.DECK_SURFACE ? site.verifyDeckMaterial(raw) : site.verifyMaterial(raw);
+            palette.put(role, verified);
         }
         if (BridgeSupports.active(d)) {
             var spec = d.section().support();
@@ -105,7 +107,7 @@ public final class BridgePlanner {
                 ? d.section().materials().get(Role.DECK_SURFACE) : ap.surfaceMaterial();
             String fill = ap.fillMaterial() == null || ap.fillMaterial().isBlank()
                 ? "minecraft:stone_bricks" : ap.fillMaterial();
-            palette.put(Role.APPROACH_SURFACE, site.verifyMaterial(surface));
+            palette.put(Role.APPROACH_SURFACE, site.verifyDeckMaterial(surface));
             palette.put(Role.APPROACH_FILL, site.verifyMaterial(fill));
         }
         if (d.section().cover() != null) {
@@ -256,7 +258,7 @@ public final class BridgePlanner {
             var cross = design.section().crossSection();
             var partition = cross == null ? null : new BridgeCrossSection.Partition(design);
             var surfaces = cross == null ? List.<String>of() : cross.bands().stream()
-                .map(band -> site.verifyMaterial(band.material())).toList();
+                .map(band -> site.verifyDeckMaterial(band.material())).toList();
             var writes = new ArrayList<Write>(size);
             var roles = new HashMap<Write, Role>();
             var warnings = new ArrayList<String>();

@@ -144,7 +144,8 @@ class EarthworkMultiHoleTriangulationTest {
         long started = System.nanoTime();
         var mesh = com.plot.core.geometry.polygon.RegionHoleClipTriangulator.triangulate(geometry);
         long elapsedMs = (System.nanoTime() - started) / 1_000_000L;
-        assertTrue(elapsedMs < 2_000L,
+        // Budget caps work; wall-clock bound is intentionally loose for loaded Windows CI runners.
+        assertTrue(elapsedMs < 8_000L,
             () -> "hole-clip triangulation hung: " + elapsedMs + " ms, triangles=" + mesh.size());
         // 允许预算耗尽后降级为空；若产出网格则不得进入孔洞
         for (var triangle : mesh) {

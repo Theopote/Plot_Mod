@@ -242,7 +242,7 @@ final class BridgeSite implements BridgeSupports.Land {
         // Non-full-cube detail (fence/wall/slab/lantern/…) is an obstacle for clearance and pier
         // shafts — PROTECTED, not AIR. Free-build already skips blocked stations instead of
         // pretending decorations are empty air (H485 / A503 fence refuse).
-        boolean naturalBed = state.isOf(Blocks.SAND) || state.isOf(Blocks.RED_SAND) || state.isOf(Blocks.GRAVEL);
+        boolean naturalBed = naturalBed(state);
         boolean validSupport = com.plot.core.terrain.EngineeringTerrainService.isEngineeringTerrain(state)
             || stable(state, w, pos)
             || detailMaterial(state, w, pos)
@@ -265,6 +265,23 @@ final class BridgeSite implements BridgeSupports.Land {
         boolean placeOk = BlockPos.ORIGIN.equals(pos) || state.canPlaceAt(w, pos);
         return state.isFullCube(w, pos) && Block.isShapeFullCube(state.getCollisionShape(w, pos))
             && placeOk && !state.hasRandomTicks();
+    }
+
+    /**
+     * Deck / cross-band surface gate. Keeps {@link #stable} for load-bearing roles, but allows
+     * natural ballast (sand/gravel) used by {@link BridgeCrossSection.Use#RAIL_TRACK} presets.
+     */
+    static boolean deckSurfaceMaterial(BlockState state, World w, BlockPos pos) {
+        if (stable(state, w, pos)) return true;
+        if (!naturalBed(state) || state.hasBlockEntity() || !state.getFluidState().isEmpty()) return false;
+        boolean palette = BlockPos.ORIGIN.equals(pos);
+        if (!palette && state.getHardness(w, pos) < 0) return false;
+        boolean placeOk = palette || state.canPlaceAt(w, pos);
+        return state.isFullCube(w, pos) && Block.isShapeFullCube(state.getCollisionShape(w, pos)) && placeOk;
+    }
+
+    private static boolean naturalBed(BlockState state) {
+        return state.isOf(Blocks.SAND) || state.isOf(Blocks.RED_SAND) || state.isOf(Blocks.GRAVEL);
     }
 
     /**
@@ -474,6 +491,17 @@ final class BridgeSite implements BridgeSupports.Land {
     static String verifyMaterial(String input, World world) {
         BlockState state = parse(input);
         if (!stable(state, world, BlockPos.ORIGIN)) throw new IllegalArgumentException("material");
+        return describe(state);
+    }
+
+    @Override
+    public String verifyDeckMaterial(String input) {
+        return verifyDeckMaterial(input, world());
+    }
+
+    static String verifyDeckMaterial(String input, World world) {
+        BlockState state = parse(input);
+        if (!deckSurfaceMaterial(state, world, BlockPos.ORIGIN)) throw new IllegalArgumentException("material");
         return describe(state);
     }
 
