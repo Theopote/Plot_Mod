@@ -91,7 +91,7 @@ final class RailingTest {
     @Test void sixStylesWithRealRoleCoverageAndSeparateRailWaves(@TempDir java.nio.file.Path dir) throws Exception {
         var store = new BridgeStore(dir, "presets", "styles.plot");
         var project = store.load();
-        assertEquals(7, BEAM_PRESETS.size());
+        assertEquals(11, BEAM_PRESETS.size());
         for (String id : BEAM_PRESETS) {
             var d = design(PRESETS.get(id), -16, 0, 16, 0);
             project = project.add(d);
@@ -103,12 +103,15 @@ final class RailingTest {
             if (id.equals(WALL) || id.equals(RAIL_BED)) assertTrue(p.count(Role.PIER) > 0);
             if (d.section().crossSection() == null) continue;
             assertEquals(64, p.count(Role.RAILING));
-            assertEquals(64, waves.getLast().size());
-            for (int i : waves.getLast()) {
-                var w = p.writes().get(i);
-                assertEquals(Role.RAILING, p.roles().get(w));
-                assertEquals(64, w.y());
-                assertEquals((int) d.section().width() / 2, Math.abs(w.z()));
+            if (d.section().crossSection().lights() == null
+                    && d.section().crossSection().use() != BridgeCrossSection.Use.RAIL_TRACK) {
+                assertEquals(64, waves.getLast().size());
+                for (int i : waves.getLast()) {
+                    var w = p.writes().get(i);
+                    assertEquals(Role.RAILING, p.roles().get(w));
+                    assertEquals(64, w.y());
+                    assertEquals((int) d.section().width() / 2, Math.abs(w.z()));
+                }
             }
         }
         store.save(project);

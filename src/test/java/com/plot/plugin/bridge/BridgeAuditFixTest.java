@@ -337,7 +337,7 @@ final class BridgeAuditFixTest {
     }
 
     @Test void newArchitecturalPresetsAndUpgradedShapesPlanCleanly() {
-        assertEquals(40, PRESETS.size());
+        assertEquals(50, PRESETS.size());
         for (String id : List.of(ROMAN_VIADUCT, GARDEN_ARCH, CASTLE, STEEL_RAIL_TRUSS,
                 "bridge.suspension.golden", "bridge.suspension.canyon")) {
             var section = PRESETS.get(id);

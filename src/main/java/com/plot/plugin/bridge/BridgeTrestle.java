@@ -10,7 +10,7 @@ public record BridgeTrestle(Brace brace, int height, int beamDepth) {
     public enum Brace { NONE, SINGLE, CROSS }
 
     public BridgeTrestle {
-        if (brace == null || height < 4 || height > 24 || beamDepth < 1 || beamDepth > 4)
+        if (brace == null || height < 2 || height > 24 || beamDepth < 1 || beamDepth > 4)
             throw new IllegalArgumentException("trestle_size");
     }
 
@@ -62,7 +62,7 @@ public record BridgeTrestle(Brace brace, int height, int beamDepth) {
                 sweeps.add(new Sweep(List.of(new Span(c.z(), c.x(), c.x() + 1)), p.y(), p.y() + 1, Role.BRACE));
                 added++;
             }
-            if (added < 2) throw new IllegalArgumentException("trestle_size");
+            if (added < (height >= 4 ? 2 : 1)) throw new IllegalArgumentException("trestle_size");
             total += added;
             if (total > SlabPlanner.MAX_WRITES) throw new IllegalArgumentException("budget");
         }

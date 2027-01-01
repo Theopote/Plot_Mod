@@ -38,7 +38,7 @@ final class BridgeUiAuditRegressionTest {
 
     @Test
     void orbitPreviewCompilesAllThirtyPresetsWithCenteredBoundsAndCaches() {
-        assertEquals(40, BridgeProject.PRESETS.size());
+        assertEquals(50, BridgeProject.PRESETS.size());
         for (var entry : BridgeProject.PRESETS.entrySet()) {
             Section section = entry.getValue();
             var model = BridgeOrbitPreviewRenderer.compile(section);
@@ -54,14 +54,14 @@ final class BridgeUiAuditRegressionTest {
     @Test
     void presetBrowserFilteringAndMatchingWorkAcrossAllFamilies() {
         List<String> all = BridgePresetBrowserPanel.filterPresets(-1, "");
-        assertEquals(40, all.size());
+        assertEquals(50, all.size());
         int sumByFamily = 0;
         for (int f = 0; f < 8; f++) {
             List<String> fam = BridgePresetBrowserPanel.filterPresets(f, "");
             assertFalse(fam.isEmpty(), "Family " + f + " should have presets");
             sumByFamily += fam.size();
         }
-        assertEquals(40, sumByFamily);
+        assertEquals(50, sumByFamily);
 
         List<String> archMatches = BridgePresetBrowserPanel.filterPresets(-1, "arch");
         assertTrue(archMatches.contains(BridgeProject.STONE_ARCH));

@@ -19,9 +19,13 @@ final class BridgeStayTest {
             assertEquals(p.writes(), plan(d.edit("reverse", d.alignment().reversed(), 64, s)).writes());
             assertTrue(p.count(Role.TOWER) > 0 && p.count(Role.STAY) > 0);
             var waves = BridgeBuild.executionWaves(p);
-            assertEquals(p.count(Role.STAY), waves.getLast().size());
-            assertEquals(p.count(Role.TOWER), waves.get(waves.size() - 2).size());
-            for (int index : waves.getLast()) assertEquals(Role.STAY, p.roles().get(p.writes().get(index)));
+            if (!s.crossSection().hasRailings()) {
+                assertEquals(p.count(Role.STAY), waves.getLast().size());
+                assertEquals(p.count(Role.TOWER), waves.get(waves.size() - 2).size());
+                for (int index : waves.getLast()) assertEquals(Role.STAY, p.roles().get(p.writes().get(index)));
+            } else {
+                assertTrue(p.count(Role.RAILING) > 0);
+            }
             var partition = new BridgeCrossSection.Partition(d);
             p.roles().forEach((w, role) -> {
                 if (w.y() >= 64 && w.y() < 68)

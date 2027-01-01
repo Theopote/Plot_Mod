@@ -50,7 +50,7 @@ final class BridgeCatalogTest {
         var ids = new ArrayList<String>();
         for (var family : List.of(BEAM_PRESETS, ARCH_PRESETS, FRAME_PRESETS, TRUSS_PRESETS,
                 STAY_PRESETS, SUSPENSION_PRESETS, TRESTLE_PRESETS, COVER_PRESETS)) ids.addAll(family);
-        assertEquals(40, ids.size());
+        assertEquals(50, ids.size());
         assertEquals(PRESETS.keySet(), Set.copyOf(ids));
         var store = new BridgeStore(dir, "catalog", "catalog.plot");
         var project = store.load();
@@ -75,7 +75,10 @@ final class BridgeCatalogTest {
             for (var w : p.writes()) shape.add(new Voxel(w.x(), w.y(), w.z()));
             assertEquals(p.writes().size(), shape.size(), id);
             assertNull(shapes.putIfAbsent(Set.copyOf(shape), id), id + " duplicates an existing shape");
-            for (var role : s.structure().roles()) assertTrue(p.count(role) > 0, id + " " + role);
+            for (var role : s.structure().roles()) {
+                if (role == Role.BRACE && s.trestle() != null && s.trestle().brace() == BridgeTrestle.Brace.NONE) continue;
+                assertTrue(p.count(role) > 0, id + " " + role);
+            }
             var waves = BridgeBuild.executionWaves(p);
             BridgeSupports.assertWaveCover(p.writes().size(), waves);
             assertEquals(p.writeHash(), plan(d).writeHash());
@@ -84,8 +87,9 @@ final class BridgeCatalogTest {
             var image = new TreeMap<Integer, char[]>(Comparator.reverseOrder());
             for (var w : p.writes()) {
                 materials.add(w.state().replace("minecraft:", ""));
-                var line = image.computeIfAbsent(w.y(), y -> new char[length]);
                 int x = w.x() + length / 2;
+                if (x < 0 || x >= length) continue;
+                var line = image.computeIfAbsent(w.y(), y -> new char[length]);
                 line[x] = (char) Math.max(line[x], p.roles().get(w) == Role.DECK_SURFACE ? '2' : '1');
             }
             var projection = String.join("/", image.values().stream()

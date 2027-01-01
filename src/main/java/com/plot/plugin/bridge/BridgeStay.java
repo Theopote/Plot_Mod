@@ -59,7 +59,7 @@ public record BridgeStay(Tower tower, Pattern pattern, int height, int count, Br
         if (suspension != null && (spans != 3 || layout.abutments() == null
                 || layout.abutments().bodyStart().isEmpty() || layout.abutments().bodyEnd().isEmpty()))
             throw new IllegalArgumentException("suspension_size");
-        if (spans < 2 || spans > 3 || layout.supports() == null || cross == null || cross.hasRailings())
+        if (spans < 2 || spans > 3 || layout.supports() == null || cross == null)
             throw new IllegalArgumentException("stay_support");
         var m = new BridgeMembers(d, layout.sweeps(), layout.size());
         var partition = new BridgeCrossSection.Partition(d);
@@ -78,7 +78,8 @@ public record BridgeStay(Tower tower, Pattern pattern, int height, int count, Br
             double s = stations[i];
             var cap = layout.supports().stations().get((reverse ? spans - i : i) - 1).cap();
             double edge = m.width / 2 - 1.5;
-            if (edge < 2.5) throw new IllegalArgumentException("stay_size");
+            if (tower != Tower.SINGLE && edge < 2.5 || tower == Tower.SINGLE && m.width < 6)
+                throw new IllegalArgumentException("stay_size");
             for (int side : sides) {
                 var column = new ArrayList<BridgeRod>();
                 for (int y = 0; y <= height; y++) {

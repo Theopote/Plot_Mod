@@ -23,6 +23,11 @@ final class BridgeRailings {
         var approach = BridgeApproach.active(design) ? BridgeApproach.allCells(BridgeApproach.prepare(design))
             : Set.<Cell>of();
         int deckCount = writes.size();
+        var occupied = new HashSet<BridgeRod>(deckCount);
+        for (int i = 0; i < deckCount; i++) {
+            var existing = writes.get(i);
+            occupied.add(new BridgeRod(existing.x(), existing.y(), existing.z()));
+        }
         for (int i = 0; i < deckCount; i++) {
             var surface = writes.get(i);
             if (roles.get(surface) != Role.DECK_SURFACE) continue;
@@ -47,6 +52,7 @@ final class BridgeRailings {
             double offset = partition.offset(c.x(), c.z());
             String state = offset < 1 ? left : offset >= cross.width() - 1 ? right : null;
             if (state == null || approach.contains(c)) continue;
+            if (occupied.contains(new BridgeRod(c.x(), walk, c.z()))) continue;
             if (writes.size() >= SlabPlanner.MAX_WRITES) throw new Problem("budget", c);
             site.checkColumn(c.x(), c.z(), walk, walk + 1);
             budget.read(c);
@@ -56,17 +62,19 @@ final class BridgeRailings {
             var rail = new Write(c.x(), walk, c.z(), state);
             roles.put(rail, Role.RAILING);
             writes.add(rail);
+            occupied.add(new BridgeRod(c.x(), walk, c.z()));
         }
         if (cross.hasRailings() && writes.size() == deckCount) throw new IllegalArgumentException("railing_edge");
         if (cross.use() == BridgeCrossSection.Use.RAIL_TRACK)
             BridgeTrack.append(design, partition, land, writes, roles, budget);
         if (cross.lights() != null)
-            appendLights(design, partition, land, site, writes, roles, budget, deckCount);
+            appendLights(design, partition, land, site, writes, roles, occupied, budget, deckCount);
     }
 
     // Stations are measured from the canonical endpoint so reversing a design preserves the lamps.
     private static void appendLights(Design design, BridgeCrossSection.Partition partition, Land land,
-            SlabPlanner.Site site, List<Write> writes, Map<Write, Role> roles, ProbeBudget budget, int start) {
+            SlabPlanner.Site site, List<Write> writes, Map<Write, Role> roles,
+            Set<BridgeRod> occupied, ProbeBudget budget, int start) {
         var a = design.alignment();
         boolean reverse = a.x1() > a.x2() || (a.x1() == a.x2() && a.z1() > a.z2());
         var cross = design.section().crossSection();
@@ -105,10 +113,14 @@ final class BridgeRailings {
                         best = distance;
                     }
                 }
-                if (base == null) throw new IllegalArgumentException("railing_edge");
+                if (base == null) {
+                    if (design.section().stay() != null) continue;
+                    throw new IllegalArgumentException("railing_edge");
+                }
                 var c = new Cell(base.x(), base.z());
-                if (!used.add(c)) throw new Problem("light_spacing", c);
                 int y = base.y() + 1;
+                if (occupied.contains(new BridgeRod(c.x(), y, c.z()))) continue;
+                if (!used.add(c)) throw new Problem("light_spacing", c);
                 if (writes.size() >= SlabPlanner.MAX_WRITES) throw new Problem("budget", c);
                 site.checkColumn(c.x(), c.z(), y, y + 1);
                 budget.read(c);

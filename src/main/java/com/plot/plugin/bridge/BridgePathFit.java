@@ -38,24 +38,29 @@ final class BridgePathFit {
             arch = new BridgeArch(arch.shape(), arch.web(), Math.clamp(Math.round(clear / 5), arch.thickness() + 2, 128),
                 arch.thickness(), arch.ribWidth(), arch.paired(), Math.min(arch.spacing(), (int) (clear / 2)));
         } else if (truss != null) {
-            int low = Math.max(1, (int) Math.ceil(max / (6 * truss.height())));
+            int trussH = Math.clamp((int) Math.round(min / 6.0), 5, 14);
+            int low = Math.max(1, (int) Math.ceil(max / (6 * trussH)));
             int high = Math.min(32, (int) Math.floor(min / (2 * Math.max(4, 2 * truss.webWidth() + 1))));
             if (high < low) throw new IllegalArgumentException("truss_size");
-            truss = new BridgeTruss(truss.pattern(), truss.placement(), truss.height(),
+            truss = new BridgeTruss(truss.pattern(), truss.placement(), trussH,
                 2 * Math.clamp(Math.round(min / 12), low, high), truss.chordWidth(), truss.webWidth(), truss.overhead());
         } else if (stay != null && stay.suspension() == null) {
             double reach = min - 3;
             if (n == 3) reach = Math.min(reach, length * (BridgeSpans.ratio(d, 2, n) - BridgeSpans.ratio(d, 1, n)) / 2 - 1.5);
-            stay = new BridgeStay(stay.tower(), stay.pattern(), stay.height(),
-                Math.min(Math.min(8, stay.height() / 2), (int) Math.floor((reach + 1e-9) / 3)));
+            int towerH = Math.clamp((int) Math.round(reach * 0.65), 10, 40);
+            int stayCnt = Math.min(Math.min(8, towerH / 2), (int) Math.floor((reach + 1e-9) / 3));
+            if (stayCnt < 2) throw new IllegalArgumentException("stay_size");
+            stay = new BridgeStay(stay.tower(), stay.pattern(), towerH, stayCnt);
         } else if (stay != null) {
             if (n != 3) throw new IllegalArgumentException("suspension_size");
             var cable = stay.suspension();
             double main = length * (BridgeSpans.ratio(d, 2, n) - BridgeSpans.ratio(d, 1, n));
+            int towerH = Math.clamp((int) Math.round(main * 0.52), 10, 40);
+            int sag = Math.clamp((int) Math.round(main / 6.0), 2, Math.max(2, Math.min(towerH - 4, (int) (main / 2))));
             int spacing = Math.clamp(Math.round(main / 5), 4, 24);
             if (main < 12) spacing = 3;
-            stay = new BridgeStay(stay.tower(), stay.pattern(), stay.height(), 0, new BridgeSuspension(
-                Math.min(cable.sag(), (int) (main / 2)), spacing, cable.anchorHeight(), cable.anchorWidth(), cable.anchorDepth()));
+            stay = new BridgeStay(stay.tower(), stay.pattern(), towerH, 0, new BridgeSuspension(
+                sag, spacing, cable.anchorHeight(), cable.anchorWidth(), cable.anchorDepth()));
         } else if (frame != null) {
             frame = new BridgeFrame(frame.kind(), frame.minimum(), frame.maximum(), Math.clamp(Math.round(min / 4), 2, 256),
                 frame.legHeight(), frame.legWidth(), frame.legDepth(), frame.spread());

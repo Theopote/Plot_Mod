@@ -33,6 +33,8 @@ public record BridgeCover(boolean gabled, int height, int spacing, int rise, boo
         var walks = new LinkedHashMap<Cell, Integer>();
         var tops = new LinkedHashMap<Cell, Integer>();
         var posts = new HashSet<Cell>();
+        var windowBays = new HashSet<Cell>();
+        boolean opaqueWall = walls && !post.contains("glass");
         for (var entry : roles.entrySet()) if (entry.getValue() == Role.DECK_SURFACE) {
             var w = entry.getKey();
             var c = new Cell(w.x(), w.z());
@@ -45,7 +47,12 @@ public record BridgeCover(boolean gabled, int height, int spacing, int rise, boo
             double s = frame.station(c);
             double t = (s - .5) * divisions / (frame.length - 1);
             boolean atPost = Math.abs(t - Math.rint(t)) * (frame.length - 1) / divisions <= .55;
-            if (u >= frame.width / 2 - 1 && (walls || atPost)) posts.add(c);
+            if (u >= frame.width / 2 - 1 && (walls || atPost)) {
+                posts.add(c);
+                if (opaqueWall && !atPost && s > 1.5 && s < frame.length - 1.5) {
+                    windowBays.add(c);
+                }
+            }
         }
         if (posts.size() < 4) throw new IllegalArgumentException("cover_size");
         for (var entry : tops.entrySet()) {
@@ -58,12 +65,14 @@ public record BridgeCover(boolean gabled, int height, int spacing, int rise, boo
             if (writes.size() + top - first + 1 > SlabPlanner.MAX_WRITES)
                 throw new IllegalArgumentException("budget");
             site.checkColumn(x, z, first, top + 1);
+            boolean isWindow = windowBays.contains(c);
             for (int y = walk; y <= top; y++) {
                 budget.read(c);
                 var open = land.probe(c, y);
                 if (open.kind() != BridgeSupports.Kind.AIR && open.kind() != BridgeSupports.Kind.SUPPORT_GROUND)
                     throw new BridgeSupports.Problem("clearance", c, y, open.state());
-                if (y < first) {
+                boolean windowCutout = isWindow && y >= walk + 1 && y <= Math.min(walk + 2, bottom - 1);
+                if (y < first || windowCutout) {
                     if (open.kind() == BridgeSupports.Kind.SUPPORT_GROUND) {
                         if (writes.size() >= SlabPlanner.MAX_WRITES) throw new IllegalArgumentException("budget");
                         site.checkColumn(x, z, y, y + 1);

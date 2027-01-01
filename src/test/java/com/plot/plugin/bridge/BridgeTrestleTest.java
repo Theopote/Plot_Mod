@@ -16,7 +16,9 @@ final class BridgeTrestleTest {
             var d = Design.draft("trestle").edit("trestle", a, 64, PRESETS.get(id));
             project = project.add(d);
             var p = plan(d);
-            assertTrue(p.count(Role.BRACE) > 0);
+            if (d.section().trestle().brace() != BridgeTrestle.Brace.NONE) {
+                assertTrue(p.count(Role.BRACE) > 0);
+            }
             assertEquals(p.writes(), plan(d.edit("reverse", a.reversed(), 64, d.section())).writes());
             int posts = 0, beams = 0;
             for (var station : p.terrain().layout().stations()) {

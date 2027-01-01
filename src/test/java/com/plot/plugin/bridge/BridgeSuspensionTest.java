@@ -22,8 +22,12 @@ final class BridgeSuspensionTest {
             var p = plan(d);
             assertEquals(p.writes(), plan(d.edit("reverse", d.alignment().reversed(), 64, s)).writes());
             var waves = BridgeBuild.executionWaves(p);
-            assertEquals(p.count(Role.HANGER), waves.getLast().size());
-            assertEquals(p.count(Role.MAIN_CABLE), waves.get(waves.size() - 2).size());
+            if (!s.crossSection().hasRailings()) {
+                assertEquals(p.count(Role.HANGER), waves.getLast().size());
+                assertEquals(p.count(Role.MAIN_CABLE), waves.get(waves.size() - 2).size());
+            } else {
+                assertTrue(p.count(Role.RAILING) > 0);
+            }
             if (dz == 0) assertEquals(4 * cable.anchorHeight() * cable.anchorWidth() * cable.anchorDepth(),
                 p.count(Role.ANCHORAGE));
             assertTrue(p.count(Role.ANCHORAGE) >= 4 * cable.anchorHeight());

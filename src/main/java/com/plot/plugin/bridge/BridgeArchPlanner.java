@@ -46,10 +46,15 @@ final class BridgeArchPlanner {
             var foot = hasAbut ? BridgeAbutments.prepare(d, Set.of(), List.of()) : null;
             Set<Cell> startAnchor = foot == null ? Set.of() : foot.bodyStart();
             Set<Cell> endAnchor = foot == null ? Set.of() : foot.bodyEnd();
+            var allRibCells = new HashSet<Cell>();
             for (var cells : ribs) {
                 if (foot != null && (Collections.disjoint(cells, foot.bodyStart()) || Collections.disjoint(cells, foot.bodyEnd())))
                     throw new IllegalArgumentException("arch_support");
                 ribSegment(members, arch, cells, startAnchor, endAnchor, span, depth);
+                allRibCells.addAll(cells);
+            }
+            if (arch.paired() && !arch.through()) {
+                addPairedCrossBraces(members, arch, allRibCells, span, depth);
             }
             return new Layout(d, members.sweeps(), members.size(), null, foot);
         }
@@ -161,11 +166,52 @@ final class BridgeArchPlanner {
                     members.column(c, levels.walkY(), bottom, Role.ARCH_LINK);
                     connected = true;
                 }
-            } else if ((arch.web() == BridgeArch.Web.SOLID || anchor || nominal == base) && top < levels.deckUnderside()) {
+            } else if ((arch.web() == BridgeArch.Web.SOLID || (anchor && isPostColumn(members, arch, c)) || nominal == base)
+                    && top < levels.deckUnderside()) {
                 members.column(c, top, levels.deckUnderside(), Role.ARCH_LINK);
                 connected = true;
             }
         }
         if (!crown || !connected) throw new IllegalArgumentException("arch_size");
+    }
+
+    /**
+     * For wide single-rib open-spandrel arches (ribWidth >= 4), emit discrete outer columns
+     * instead of a solid 1-block-thick transverse wall.
+     */
+    private static boolean isPostColumn(BridgeMembers members, BridgeArch arch, Cell c) {
+        if (arch.paired() || arch.ribWidth() < 4) return true;
+        double lat = Math.abs(members.lateral(c));
+        double halfRib = arch.ribWidth() / 2.0;
+        if (lat >= halfRib - 1.05) return true;
+        return arch.ribWidth() >= 7 && lat <= 0.55;
+    }
+
+    /**
+     * Transverse wind/cross bracing between paired deck-arch ribs below the deck underside.
+     */
+    private static void addPairedCrossBraces(BridgeMembers members, BridgeArch arch,
+                                             Set<Cell> allRibCells, double span, double originStation) {
+        var levels = BeamLevels.of(members.design);
+        int base = levels.bearingY();
+        double innerHalf = members.width / 2.0 - arch.ribWidth();
+        if (innerHalf < 1.0) return;
+        double[] fracs = new double[]{0.25, 0.5, 0.75};
+        var placed = new HashSet<Cell>();
+        for (double frac : fracs) {
+            double s = span * frac;
+            int y = base + (int) Math.round(arch.height(s, span));
+            int braceY = y + arch.thickness() - 1;
+            if (braceY >= levels.deckUnderside() - 1) continue;
+            var a = members.anchor(originStation + s, -innerHalf + 0.5, braceY);
+            var b = members.anchor(originStation + s, innerHalf - 0.5, braceY);
+            var rods = new TreeSet<BridgeRod>();
+            BridgeRod.trace(a, b, rods::add);
+            for (var p : rods) {
+                var cell = new Cell(p.x(), p.z());
+                if (allRibCells.contains(cell) || !placed.add(cell)) continue;
+                members.column(cell, braceY, braceY + 1, Role.ARCH_LINK);
+            }
+        }
     }
 }

@@ -467,10 +467,15 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
     public static final String BOX = "bridge.beam.box_girder_v1";
     public static final String TWIN = "bridge.beam.twin_girder_v1";
     public static final String RAIL_BED = "bridge.beam.rail_bed_v1";
+    public static final String RAIL_TRACK = "bridge.beam.rail_track_v1";
     public static final String FOOT = "bridge.beam.foot_v1";
     public static final String WALL = "bridge.beam.wall_v1";
     public static final String CASTLE = "bridge.beam.castle_v1";
-    public static final List<String> BEAM_PRESETS = List.of(SLAB, BOX, TWIN, RAIL_BED, FOOT, WALL, CASTLE);
+    public static final String HIGHWAY_VIADUCT = "bridge.beam.highway_viaduct_v1";
+    public static final String TWIN_STEPPED = "bridge.beam.twin_stepped_v1";
+    public static final String CASTLE_GATE = "bridge.beam.castle_gate_v1";
+    public static final List<String> BEAM_PRESETS = List.of(
+        SLAB, BOX, TWIN, RAIL_BED, RAIL_TRACK, FOOT, WALL, CASTLE, HIGHWAY_VIADUCT, TWIN_STEPPED, CASTLE_GATE);
 
     public static final String STONE_ARCH = "bridge.arch.stone_v1";
     public static final String OPEN_ARCH = "bridge.arch.open_v1";
@@ -512,6 +517,65 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
             new AbutmentSpec(AbutmentPlacement.BOTH, AbutmentType.STRAIGHT_WALL, 7, 2,
                 "minecraft:stone_bricks"),
             null, null, arch);
+    }
+
+    private static Section railTrackBridge() {
+        var edge = new BridgeCrossSection.Band(BridgeCrossSection.Kind.EDGE, 1, "minecraft:stone_bricks");
+        var ballast = new BridgeCrossSection.Band(BridgeCrossSection.Kind.TRAVEL, 5, "minecraft:gravel");
+        var cross = new BridgeCrossSection(BridgeCrossSection.Use.RAIL_TRACK, List.of(edge, ballast, edge),
+            "minecraft:stone_brick_wall", "minecraft:stone_brick_wall");
+        var support = new SupportSpec(LayoutMode.AUTO, 14, Pier.SINGLE, 2, 2, 0, 7, 2, 1,
+            "minecraft:stone_bricks", "minecraft:polished_andesite", true);
+        var abut = new AbutmentSpec(AbutmentPlacement.BOTH, AbutmentType.WING_WALL, 7, 2,
+            "minecraft:stone_bricks", WingSpec.DEFAULTS, null);
+        return new Section(Structure.BEAM_SLAB, 1, 7, 2,
+            Map.of(Role.DECK_SURFACE, "minecraft:gravel", Role.DECK_BODY, "minecraft:stone_bricks"),
+            null, null, support, abut, null, cross);
+    }
+
+    private static Section highwayViaduct() {
+        var edge = new BridgeCrossSection.Band(BridgeCrossSection.Kind.EDGE, 1, "minecraft:light_gray_concrete");
+        var walk = new BridgeCrossSection.Band(BridgeCrossSection.Kind.WALK, 1, "minecraft:smooth_stone");
+        var road = new BridgeCrossSection.Band(BridgeCrossSection.Kind.TRAVEL, 7, "minecraft:gray_concrete");
+        var lights = new BridgeCrossSection.Lights(BridgeCrossSection.LightsSide.BOTH, 12, "minecraft:sea_lantern");
+        var cross = new BridgeCrossSection(BridgeCrossSection.Use.ROAD,
+            List.of(edge, walk, road, walk, edge), "minecraft:iron_bars", "minecraft:iron_bars", lights);
+        var support = new SupportSpec(LayoutMode.AUTO, 16, Pier.Y, 2, 2, 0, 11, 2, 1,
+            "minecraft:light_gray_concrete", "minecraft:gray_concrete", true);
+        var abut = new AbutmentSpec(AbutmentPlacement.BOTH, AbutmentType.WING_WALL, 11, 2,
+            "minecraft:gray_concrete", WingSpec.DEFAULTS, null);
+        return new Section(Structure.BEAM_BOX, 1, 11, 2, BEAM_MATERIALS, new Box(7, 4, true, 1), null,
+            support, abut, null, cross);
+    }
+
+    private static Section twinSteppedViaduct() {
+        var edge = new BridgeCrossSection.Band(BridgeCrossSection.Kind.EDGE, 1, "minecraft:smooth_stone");
+        var road = new BridgeCrossSection.Band(BridgeCrossSection.Kind.TRAVEL, 9, "minecraft:gray_concrete");
+        var lights = new BridgeCrossSection.Lights(BridgeCrossSection.LightsSide.ALTERNATE, 10, "minecraft:lantern");
+        var cross = new BridgeCrossSection(BridgeCrossSection.Use.ROAD,
+            List.of(edge, road, edge), "minecraft:iron_bars", "minecraft:iron_bars", lights);
+        var support = new SupportSpec(LayoutMode.AUTO, 16, Pier.DOUBLE, 2, 2, 5, 11, 2, 1,
+            "minecraft:smooth_stone", "minecraft:gray_concrete", true);
+        var abut = new AbutmentSpec(AbutmentPlacement.BOTH, AbutmentType.STEPPED, 11, 2,
+            "minecraft:stone_bricks", null, StepSpec.DEFAULTS);
+        return new Section(Structure.BEAM_TWIN_GIRDER, 1, 11, 2, BEAM_MATERIALS, null, new Twin(6, 1, 3, 4),
+            support, abut, null, cross);
+    }
+
+    private static Section castleGateBridge() {
+        var edge = new BridgeCrossSection.Band(BridgeCrossSection.Kind.EDGE, 1, "minecraft:polished_deepslate");
+        var passage = new BridgeCrossSection.Band(BridgeCrossSection.Kind.TRAVEL, 7, "minecraft:cobblestone");
+        var lights = new BridgeCrossSection.Lights(BridgeCrossSection.LightsSide.BOTH, 10, "minecraft:lantern");
+        var cross = new BridgeCrossSection(BridgeCrossSection.Use.ROAD, List.of(edge, passage, edge),
+            "minecraft:stone_brick_wall", "minecraft:stone_brick_wall", lights);
+        var support = new SupportSpec(LayoutMode.AUTO, 14, Pier.WALL, 7, 2, 0, 9, 2, 1,
+            "minecraft:deepslate_bricks", "minecraft:polished_deepslate", true);
+        var abut = new AbutmentSpec(AbutmentPlacement.BOTH, AbutmentType.WING_WALL, 9, 2,
+            "minecraft:deepslate_bricks", WingSpec.DEFAULTS, null);
+        return new Section(Structure.BEAM_SLAB, 1, 9, 2,
+            Map.of(Role.DECK_SURFACE, "minecraft:cobblestone", Role.DECK_BODY, "minecraft:deepslate_bricks"),
+            null, null, support, abut, null, cross, null, null, null, null, null, null,
+            new BridgeDecor(false, true, true, "minecraft:lantern"));
     }
 
     private static Section castleBridge() {
@@ -576,7 +640,56 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
     }
 
     public static final List<String> STAY_PRESETS = List.of("bridge.stay.fan", "bridge.stay.semi",
-        "bridge.stay.central", "bridge.stay.harp", "bridge.stay.sea");
+        "bridge.stay.central", "bridge.stay.harp", "bridge.stay.sea",
+        "bridge.stay.diamond", "bridge.stay.inverted_y", "bridge.stay.pedestrian");
+
+    private static Preset diamondStayed() {
+        var lane = new BridgeCrossSection.Band(BridgeCrossSection.Kind.TRAVEL, 5, "minecraft:gray_concrete");
+        var margin = new BridgeCrossSection.Band(BridgeCrossSection.Kind.EDGE, 3, "minecraft:smooth_stone");
+        var lights = new BridgeCrossSection.Lights(BridgeCrossSection.LightsSide.BOTH, 14, "minecraft:sea_lantern");
+        var cross = new BridgeCrossSection(BridgeCrossSection.Use.ROAD, List.of(margin, lane, margin),
+            "minecraft:iron_bars", "minecraft:iron_bars", lights);
+        var support = new SupportSpec(LayoutMode.MANUAL, 0, Pier.SINGLE, 3, 3, 0, 11, 3, 1,
+            "minecraft:smooth_stone", "minecraft:gray_concrete", true);
+        return new Preset("bridge.stay.diamond", new Section(Structure.STAYED, 3, 11, 2,
+            Map.of(Role.DECK_SURFACE, "minecraft:gray_concrete", Role.DECK_BODY, "minecraft:stone_bricks",
+                Role.TOWER, "minecraft:white_concrete", Role.STAY, "minecraft:iron_bars"),
+            null, null, support, new AbutmentSpec(AbutmentPlacement.BOTH, AbutmentType.WING_WALL,
+                11, 2, "minecraft:stone_bricks", WingSpec.DEFAULTS, null), null, cross, null, null, null,
+            new BridgeStay(BridgeStay.Tower.DIAMOND, BridgeStay.Pattern.FAN, 20, 3)));
+    }
+
+    private static Preset invertedYStayed() {
+        var lane = new BridgeCrossSection.Band(BridgeCrossSection.Kind.TRAVEL, 5, "minecraft:gray_concrete");
+        var margin = new BridgeCrossSection.Band(BridgeCrossSection.Kind.EDGE, 3, "minecraft:light_gray_concrete");
+        var cross = new BridgeCrossSection(BridgeCrossSection.Use.ROAD, List.of(margin, lane, margin),
+            "minecraft:iron_bars", "minecraft:iron_bars");
+        var support = new SupportSpec(LayoutMode.MANUAL, 0, Pier.SINGLE, 3, 3, 0, 11, 3, 1,
+            "minecraft:light_gray_concrete", "minecraft:gray_concrete", true);
+        return new Preset("bridge.stay.inverted_y", new Section(Structure.STAYED, 3, 11, 2,
+            Map.of(Role.DECK_SURFACE, "minecraft:gray_concrete", Role.DECK_BODY, "minecraft:stone_bricks",
+                Role.TOWER, "minecraft:light_gray_concrete", Role.STAY, "minecraft:iron_bars"),
+            null, null, support, new AbutmentSpec(AbutmentPlacement.BOTH, AbutmentType.STRAIGHT_WALL,
+                11, 2, "minecraft:stone_bricks"), null, cross, null, null, null,
+            new BridgeStay(BridgeStay.Tower.INVERTED_Y, BridgeStay.Pattern.SEMI, 22, 3)));
+    }
+
+    private static Preset pedestrianStayed() {
+        var edge = new BridgeCrossSection.Band(BridgeCrossSection.Kind.EDGE, 1, "minecraft:spruce_planks");
+        var walk = new BridgeCrossSection.Band(BridgeCrossSection.Kind.WALK, 2, "minecraft:oak_planks");
+        var median = new BridgeCrossSection.Band(BridgeCrossSection.Kind.MEDIAN, 3, "minecraft:stone_bricks");
+        var lights = new BridgeCrossSection.Lights(BridgeCrossSection.LightsSide.ALTERNATE, 12, "minecraft:lantern");
+        var cross = new BridgeCrossSection(BridgeCrossSection.Use.FOOT,
+            List.of(edge, walk, median, walk, edge), "minecraft:oak_fence", "minecraft:oak_fence", lights);
+        var support = new SupportSpec(LayoutMode.MANUAL, 0, Pier.SINGLE, 2, 2, 0, 9, 2, 1,
+            "minecraft:stone_bricks", "minecraft:gray_concrete", true);
+        return new Preset("bridge.stay.pedestrian", new Section(Structure.STAYED, 2, 9, 2,
+            Map.of(Role.DECK_SURFACE, "minecraft:oak_planks", Role.DECK_BODY, "minecraft:spruce_planks",
+                Role.TOWER, "minecraft:white_concrete", Role.STAY, "minecraft:iron_bars"),
+            null, null, support, new AbutmentSpec(AbutmentPlacement.BOTH, AbutmentType.STRAIGHT_WALL,
+                9, 2, "minecraft:stone_bricks"), null, cross, null, null, null,
+            new BridgeStay(BridgeStay.Tower.SINGLE, BridgeStay.Pattern.FAN, 14, 4)));
+    }
 
     private static Preset seaStayed() {
         var lane = new BridgeCrossSection.Band(BridgeCrossSection.Kind.TRAVEL, 5, "minecraft:gray_concrete");
@@ -609,7 +722,27 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
     }
 
     public static final List<String> SUSPENSION_PRESETS = List.of("bridge.suspension.classic",
-        "bridge.suspension.road", "bridge.suspension.foot", "bridge.suspension.golden", "bridge.suspension.canyon");
+        "bridge.suspension.road", "bridge.suspension.foot", "bridge.suspension.golden",
+        "bridge.suspension.canyon", "bridge.suspension.foot_railed");
+
+    private static Preset footSuspensionRailed() {
+        var margin = new BridgeCrossSection.Band(BridgeCrossSection.Kind.EDGE, 3, "minecraft:spruce_planks");
+        var lane = new BridgeCrossSection.Band(BridgeCrossSection.Kind.WALK, 3, "minecraft:oak_planks");
+        var lights = new BridgeCrossSection.Lights(BridgeCrossSection.LightsSide.ALTERNATE, 12, "minecraft:lantern");
+        var cross = new BridgeCrossSection(BridgeCrossSection.Use.FOOT,
+            List.of(margin, lane, margin), "minecraft:oak_fence", "minecraft:oak_fence", lights);
+        var support = new SupportSpec(LayoutMode.MANUAL, 0, Pier.SINGLE, 3, 3, 0, 9, 3, 1,
+            "minecraft:stone_bricks", "minecraft:gray_concrete", true);
+        return new Preset("bridge.suspension.foot_railed", new Section(Structure.SUSPENSION, 3, 9, 2,
+            Map.of(Role.DECK_SURFACE, "minecraft:oak_planks", Role.DECK_BODY, "minecraft:spruce_planks",
+                Role.TOWER, "minecraft:spruce_planks",
+                Role.MAIN_CABLE, "minecraft:deepslate_bricks", Role.HANGER, "minecraft:chain",
+                Role.ANCHORAGE, "minecraft:stone_bricks"), null, null, support,
+            new AbutmentSpec(AbutmentPlacement.BOTH, AbutmentType.STRAIGHT_WALL, 9, 3,
+                "minecraft:stone_bricks"), null, cross, null, null, null,
+            new BridgeStay(BridgeStay.Tower.H, BridgeStay.Pattern.FAN, 12, 0,
+                new BridgeSuspension(3, 3, 2, 1, 1))));
+    }
 
     private static Preset suspension(int index, int width, int thickness, int height, int sag, int spacing,
                                      boolean foot, String surface, String towerMat, String cableMat, String anchorMat) {
@@ -633,7 +766,18 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
     }
 
     public static final List<String> TRESTLE_PRESETS = List.of("bridge.trestle.wood",
-        "bridge.trestle.industrial", "bridge.trestle.lake");
+        "bridge.trestle.industrial", "bridge.trestle.lake", "bridge.trestle.low_boardwalk");
+
+    private static Preset lowBoardwalk() {
+        var support = new SupportSpec(LayoutMode.AUTO, 6, Pier.DOUBLE, 1, 1, 4, 6, 2, 1,
+            "minecraft:spruce_planks", "minecraft:spruce_planks", true);
+        return new Preset("bridge.trestle.low_boardwalk", new Section(Structure.TRESTLE, 1, 7, 2,
+            Map.of(Role.DECK_SURFACE, "minecraft:oak_planks", Role.DECK_BODY, "minecraft:spruce_planks",
+                Role.TRANSOM, "minecraft:spruce_planks", Role.BENT_POST, "minecraft:spruce_planks",
+                Role.BRACE, "minecraft:spruce_planks"),
+            null, null, support, null, null, null, null, null, null, null,
+            new BridgeTrestle(BridgeTrestle.Brace.NONE, 3, 1)));
+    }
 
     private static Preset trestle(int index, int width, int interval, BridgeTrestle.Brace brace) {
         String material = index == 1 ? "minecraft:gray_concrete" : "minecraft:oak_planks";
@@ -648,7 +792,17 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
     }
 
     public static final List<String> COVER_PRESETS = List.of("bridge.cover.wood", "bridge.cover.stone",
-        "bridge.cover.modern", "bridge.cover.chinese", "bridge.cover.skybridge");
+        "bridge.cover.modern", "bridge.cover.chinese", "bridge.cover.skybridge", "bridge.cover.glass_atrium");
+
+    private static Preset glassAtrium() {
+        var cover = new BridgeCover(true, 4, 4, 2, true,
+            "minecraft:light_blue_stained_glass_pane", "minecraft:light_blue_stained_glass");
+        var support = new SupportSpec(LayoutMode.AUTO, 12, Pier.SINGLE, 2, 2, 0, 7, 2, 1,
+            "minecraft:smooth_quartz", "minecraft:light_gray_concrete", true);
+        return new Preset("bridge.cover.glass_atrium", new Section(Structure.BEAM_SLAB, 1, 7, 2,
+            Map.of(Role.DECK_SURFACE, "minecraft:smooth_quartz", Role.DECK_BODY, "minecraft:light_gray_concrete"),
+            null, null, support, null, null, null, null, null, null, null, null, cover));
+    }
 
     private static Preset chineseCovered() {
         var cover = new BridgeCover(true, 4, 4, 3, false,
@@ -694,19 +848,20 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
         Role.DECK_SURFACE, "minecraft:smooth_stone", Role.DECK_BODY, "minecraft:stone_bricks",
         Role.MAIN_GIRDER, "minecraft:gray_concrete");
     public static final Map<String, Section> PRESETS = registry(
-        covered(0), covered(1), covered(2), chineseCovered(), glassSkybridge(),
+        covered(0), covered(1), covered(2), chineseCovered(), glassSkybridge(), glassAtrium(),
         trestle(0, 7, 8, BridgeTrestle.Brace.CROSS), trestle(1, 9, 10, BridgeTrestle.Brace.CROSS),
-        trestle(2, 7, 6, BridgeTrestle.Brace.SINGLE),
+        trestle(2, 7, 6, BridgeTrestle.Brace.SINGLE), lowBoardwalk(),
         suspension(0, 13, 2, 18, 5, 4, false, "minecraft:smooth_stone", "minecraft:light_gray_concrete", "minecraft:black_concrete", "minecraft:stone_bricks"),
         suspension(1, 11, 2, 14, 4, 6, false, "minecraft:gray_concrete", "minecraft:light_gray_concrete", "minecraft:black_concrete", "minecraft:stone_bricks"),
         suspension(2, 9, 2, 10, 2, 3, true, "minecraft:oak_planks", "minecraft:oak_planks", "minecraft:deepslate_bricks", "minecraft:stone_bricks"),
         suspension(3, 13, 2, 20, 6, 4, false, "minecraft:gray_concrete", "minecraft:red_terracotta", "minecraft:black_concrete", "minecraft:stone_bricks"),
         suspension(4, 9, 2, 10, 3, 3, true, "minecraft:spruce_planks", "minecraft:dark_oak_planks", "minecraft:deepslate_bricks", "minecraft:cobblestone"),
+        footSuspensionRailed(),
         stayed(0, BridgeStay.Tower.H, BridgeStay.Pattern.FAN),
         stayed(1, BridgeStay.Tower.A, BridgeStay.Pattern.SEMI),
         stayed(2, BridgeStay.Tower.SINGLE, BridgeStay.Pattern.SEMI),
         stayed(3, BridgeStay.Tower.H, BridgeStay.Pattern.HARP),
-        seaStayed(),
+        seaStayed(), diamondStayed(), invertedYStayed(), pedestrianStayed(),
         new Preset(WARREN, truss(BridgeTruss.Pattern.WARREN, BridgeTruss.Placement.THROUGH, 6,
             "minecraft:red_terracotta", "minecraft:gray_concrete", "minecraft:deepslate_bricks")),
         new Preset(DECK_WARREN, truss(BridgeTruss.Pattern.WARREN, BridgeTruss.Placement.DECK, 6,
@@ -734,11 +889,15 @@ public record BridgeProject(int schemaVersion, List<Design> bridges) {
         new Preset(RAIL_BED, styledSlab(BridgeCrossSection.Use.RAIL_BED, 7, 2, "minecraft:andesite",
             new SupportSpec(LayoutMode.AUTO, 16, Pier.SINGLE, 2, 2, 0, 7, 2, 1,
                 "minecraft:smooth_stone", "minecraft:stone_bricks", true))),
+        new Preset(RAIL_TRACK, railTrackBridge()),
         new Preset(FOOT, styledSlab(BridgeCrossSection.Use.FOOT, 5, 2, "minecraft:oak_planks", null)),
         new Preset(WALL, styledSlab(BridgeCrossSection.Use.ROAD, 9, 2, "minecraft:gray_concrete",
             new SupportSpec(LayoutMode.AUTO, 16, Pier.WALL, 7, 2, 0, 9, 2, 1,
                 "minecraft:smooth_stone", "minecraft:stone_bricks", true))),
-        new Preset(CASTLE, castleBridge()));
+        new Preset(CASTLE, castleBridge()),
+        new Preset(HIGHWAY_VIADUCT, highwayViaduct()),
+        new Preset(TWIN_STEPPED, twinSteppedViaduct()),
+        new Preset(CASTLE_GATE, castleGateBridge()));
 
     public enum Diagnostic {
         PATH_REQUIRED(true), MATERIAL_UNVERIFIED(false);
