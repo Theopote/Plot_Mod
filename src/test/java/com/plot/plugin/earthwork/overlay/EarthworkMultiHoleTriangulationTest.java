@@ -6,6 +6,7 @@ import com.plot.core.geometry.RegionGeometry;
 import com.plot.plugin.earthwork.model.EarthworkProject;
 import com.plot.plugin.earthwork.model.GradingRegion;
 import com.plot.plugin.earthwork.ui.EarthworkOverviewRenderer;
+import com.plot.ui.canvas.CanvasCamera;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -79,6 +80,48 @@ class EarthworkMultiHoleTriangulationTest {
             geometry.outerRing(), geometry.holes()));
         double meshArea = mesh.stream().mapToDouble(t -> t.absoluteArea()).sum();
         assertEquals(net, meshArea, Math.max(1.0, net * AREA_REL_TOLERANCE));
+    }
+
+    /**
+     * 显示路径对带孔几何异步三角化：首帧不阻塞（空填充），后台完成后可取到网格。
+     */
+    @Test
+    void screenResolve_asyncFillForHoledRegion_doesNotBlockFirstCall() throws Exception {
+        GradingRegion region = regionWithHoles(
+            "async-hole",
+            rectangleOutline(0, 20, 0, 20),
+            List.of(rectangleOutline(5, 15, 5, 15)));
+        EarthworkProject project = new EarthworkProject();
+        project.addRegion(region);
+        EarthworkRegionOverlayEntry entry = EarthworkRegionOverlayController.snapshot(
+            project, region.getId(), List.of(), false, true).getFirst();
+        CanvasCamera camera = new CanvasCamera();
+
+        long started = System.nanoTime();
+        List<EarthworkRegionTriangulationCache.ScreenTriangle> first =
+            EarthworkRegionTriangulationCache.resolveScreenTriangles(entry, camera);
+        long firstCallMs = (System.nanoTime() - started) / 1_000_000L;
+        assertTrue(first.isEmpty(), "first display frame must not wait for hole-clip fill");
+        assertTrue(firstCallMs < 50L, () -> "first screen resolve blocked for " + firstCallMs + " ms");
+
+        long deadline = System.currentTimeMillis() + 3_000L;
+        List<EarthworkRegionTriangulationCache.ScreenTriangle> filled = List.of();
+        while (System.currentTimeMillis() < deadline) {
+            filled = EarthworkRegionTriangulationCache.resolveScreenTriangles(entry, camera);
+            if (!filled.isEmpty()) {
+                break;
+            }
+            if (!EarthworkRegionTriangulationCache.isBuildPending(region.getId())
+                && EarthworkRegionTriangulationCache.sizeForTest() > 0) {
+                // 后台结束但网格为空（超预算等）——仍算异步路径完成
+                break;
+            }
+            Thread.sleep(20L);
+        }
+        assertFalse(
+            EarthworkRegionTriangulationCache.isBuildPending(region.getId()),
+            "async triangulation should finish");
+        assertFalse(filled.isEmpty(), "small holed region should produce fill mesh asynchronously");
     }
 
     /**

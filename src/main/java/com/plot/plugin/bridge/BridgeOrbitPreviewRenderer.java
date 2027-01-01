@@ -189,7 +189,7 @@ final class BridgeOrbitPreviewRenderer {
     }
 
     void render(String id, Section section, float width, float height) {
-        ImGui.textWrapped(tr("orbit_sample"));
+        BridgeUi.wrap(tr("orbit_sample"));
         renderModel(id, compile(section), width, height);
     }
 
@@ -226,6 +226,8 @@ final class BridgeOrbitPreviewRenderer {
                 float wheel = ImGui.getIO().getMouseWheel();
                 if (Math.abs(wheel) > 1e-4f) {
                     zoom = Math.clamp(zoom * (wheel > 0 ? 1.12f : 0.89f), 0.45f, 2.8f);
+                    // 消费滚轮，避免右侧扩展面板跟随上下滚动（同建筑/电力轨道预览）
+                    ImGui.getIO().setMouseWheel(0f);
                 }
                 if (ImGui.isMouseDoubleClicked(0)) {
                     resetView();
