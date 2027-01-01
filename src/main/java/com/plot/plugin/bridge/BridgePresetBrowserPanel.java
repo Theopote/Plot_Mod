@@ -99,8 +99,8 @@ final class BridgePresetBrowserPanel {
         if (!open.get()) return;
         float dispW = ImGui.getIO().getDisplaySizeX();
         float dispH = ImGui.getIO().getDisplaySizeY();
-        ImGui.setNextWindowSize(Math.min(920f, dispW * 0.82f), Math.min(600f, dispH * 0.82f), ImGuiCond.FirstUseEver);
-        ImGui.setNextWindowPos(dispW * 0.5f, dispH * 0.5f, ImGuiCond.FirstUseEver, 0.5f, 0.5f);
+        ImGui.setNextWindowSize(Math.min(920f, dispW * 0.82f), Math.min(600f, dispH * 0.82f), ImGuiCond.Appearing);
+        BridgePopupWindows.centerAppearing();
         if (!ImGui.begin(tr("preset_browser_title") + "###bridge_preset_browser", open, ImGuiWindowFlags.NoCollapse)) {
             ImGui.end();
             return;

@@ -92,6 +92,7 @@ final class BridgeCrossSectionEditor {
             ImGui.textUnformatted(tr("cross_" + value.use()) + " / " + value.bands().size());
         }
         if (!windowOpen.get()) return false;
+        BridgePopupWindows.centerAppearing();
         if (!ImGui.begin(modalTitle, windowOpen, ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoCollapse)) {
             ImGui.end();
             return false;

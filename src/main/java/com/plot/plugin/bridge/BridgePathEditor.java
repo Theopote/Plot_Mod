@@ -289,6 +289,7 @@ final class BridgePathEditor {
             if ("PATH_REQUIRED".equals(error)) ImGui.textColored(PluginUiColors.WARNING, tr(error));
             return null;
         }
+        BridgePopupWindows.centerAppearing();
         if (!ImGui.begin(modalTitle, windowOpen, ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoCollapse)) {
             ImGui.end();
             return null;

@@ -20,12 +20,15 @@ import java.util.function.Supplier;
  */
 final class BridgeProfileEditor {
     private static final String POPUP_ID = "bridge_profile_editor";
-    private static final float WIDTH = 540f, HEIGHT = 240f;
+    private static final float MIN_PLOT_W = 540f;
+    private static final float HEIGHT = 240f;
     private static final int SCALE = BridgeProfile.SCALE;
     private static final double STEEP_GRADE_PCT = 15.0;
 
     private final ArrayList<Integer> stations = new ArrayList<>(), levels = new ArrayList<>();
     private final ImInt field = new ImInt();
+    /** Live chart width — fills the popup content region (template row may be wider). */
+    private float plotW = MIN_PLOT_W;
     private int selected, spans;
     private Design design;
     private double length, soffitDepth, low, high;
@@ -364,7 +367,7 @@ final class BridgeProfileEditor {
         }
     }
 
-    private float xAtFraction(int frac) { return WIDTH * frac / SCALE; }
+    private float xAtFraction(int frac) { return plotW * frac / SCALE; }
     private float x(int i) { return xAtFraction(stations.get(i)); }
     private float y(double v) { return (float) Math.clamp(HEIGHT * (high - v) / (high - low), 0, HEIGHT); }
 
@@ -404,14 +407,15 @@ final class BridgeProfileEditor {
             tr("profile_min_clearance"), clearStr,
             stats.hasConflict() ? "  (" + tr("profile_soffit_conflict") + ")" : ""));
 
+        plotW = Math.max(MIN_PLOT_W, ImGui.getContentRegionAvailX());
         float ox = ImGui.getCursorScreenPosX(), oy = ImGui.getCursorScreenPosY();
-        ImGui.invisibleButton("##profile_plot", WIDTH, HEIGHT);
+        ImGui.invisibleButton("##profile_plot", plotW, HEIGHT);
         boolean hovered = ImGui.isItemHovered();
         float mx = ImGui.getMousePosX() - ox, my = ImGui.getMousePosY() - oy;
 
         // 双击图面插入控制点
         if (hovered && ImGui.isMouseDoubleClicked(0) && stations.size() < BridgeProfile.MAX_CONTROLS + 2) {
-            int frac = Math.clamp(Math.round(mx / WIDTH * SCALE), 1, SCALE - 1);
+            int frac = Math.clamp(Math.round(mx / plotW * SCALE), 1, SCALE - 1);
             int targetY = (int) Math.round(high - Math.clamp(my, 0f, HEIGHT) / HEIGHT * (high - low));
             int insertIdx = 1;
             while (insertIdx < stations.size() - 1 && stations.get(insertIdx) < frac) insertIdx++;
@@ -428,10 +432,10 @@ final class BridgeProfileEditor {
             select(best);
         }
         if (ImGui.isItemActive() && ImGui.isMouseDragging(0)) {
-            float clampedX = Math.clamp(mx, 0f, WIDTH);
+            float clampedX = Math.clamp(mx, 0f, plotW);
             float clampedY = Math.clamp(my, 0f, HEIGHT);
             if (selected > 0 && selected < stations.size() - 1) {
-                int next = Math.round(clampedX / WIDTH * SCALE);
+                int next = Math.round(clampedX / plotW * SCALE);
                 if (next > stations.get(selected - 1) && next < stations.get(selected + 1)) stations.set(selected, next);
             }
             levels.set(selected, (int) Math.round(high - clampedY / HEIGHT * (high - low)));
@@ -448,22 +452,22 @@ final class BridgeProfileEditor {
         }
 
         ImDrawList draw = ImGui.getWindowDrawList();
-        draw.pushClipRect(ox, oy, ox + WIDTH, oy + HEIGHT, true);
-        draw.addRectFilled(ox, oy, ox + WIDTH, oy + HEIGHT, PluginUiColors.MAP_BG, 4f);
-        draw.addRect(ox, oy, ox + WIDTH, oy + HEIGHT, PluginUiColors.PANEL_BORDER, 4f);
+        draw.pushClipRect(ox, oy, ox + plotW, oy + HEIGHT, true);
+        draw.addRectFilled(ox, oy, ox + plotW, oy + HEIGHT, PluginUiColors.MAP_BG, 4f);
+        draw.addRect(ox, oy, ox + plotW, oy + HEIGHT, PluginUiColors.PANEL_BORDER, 4f);
 
         // 水平高程网格线
         for (int i = 0; i <= 4; i++) {
             float v = oy + HEIGHT * i / 4f;
-            draw.addLine(ox, v, ox + WIDTH, v, 0x33ffffff, 1f);
+            draw.addLine(ox, v, ox + plotW, v, 0x33ffffff, 1f);
             draw.addText(ox + 4, v - (i == 4 ? 14 : 0), PluginUiColors.LEGEND_DARK,
                 "Y" + Math.round(high - (high - low) * i / 4.0));
         }
 
         // 三维净空盒 / 禁墩区叠加
         for (var zone : projectedZones) {
-            float zx0 = ox + WIDTH * (float) zone.t0();
-            float zx1 = ox + WIDTH * (float) zone.t1();
+            float zx0 = ox + plotW * (float) zone.t0();
+            float zx1 = ox + plotW * (float) zone.t1();
             if (zone.isVolume()) {
                 float zyTop = oy + y(zone.y1() + 1);
                 float zyBot = oy + y(zone.y0());
@@ -489,8 +493,8 @@ final class BridgeProfileEditor {
                 if (r0 == r1) continue;
                 double obs0 = obstacleAt(ground, water, r0), obs1 = obstacleAt(ground, water, r1);
                 if (!Double.isFinite(obs0) || !Double.isFinite(obs1)) continue;
-                float x0 = ox + WIDTH * (float) r0;
-                float x1 = ox + WIDTH * (float) r1;
+                float x0 = ox + plotW * (float) r0;
+                float x1 = ox + plotW * (float) r1;
                 double s0 = deckAtRatio(r0) - soffitDepth;
                 double s1 = deckAtRatio(r1) - soffitDepth;
                 boolean conflict = s0 < obs0 || s1 < obs1;
@@ -503,7 +507,7 @@ final class BridgeProfileEditor {
         if (spans <= 64) {
             for (int i = 1; i < spans; i++) {
                 double ratio = BridgeSpans.ratio(design, i, spans);
-                float u = ox + WIDTH * (float) ratio;
+                float u = ox + plotW * (float) ratio;
                 double soffit = deckAtRatio(ratio) - soffitDepth;
                 double gY = groundAt(ground, ratio);
                 float topY = oy + y(soffit);
@@ -524,8 +528,8 @@ final class BridgeProfileEditor {
                 double w0 = water[i - 1], w1 = water[i];
                 double g0 = ground[i - 1], g1 = ground[i];
                 if (!Double.isFinite(w0) && !Double.isFinite(w1)) continue;
-                float x0 = ox + WIDTH * (i - 1) / (water.length - 1);
-                float x1 = ox + WIDTH * i / (water.length - 1);
+                float x0 = ox + plotW * (i - 1) / (water.length - 1);
+                float x1 = ox + plotW * i / (water.length - 1);
                 double top0 = Double.isFinite(w0) ? w0 : (Double.isFinite(g0) ? g0 : w1);
                 double top1 = Double.isFinite(w1) ? w1 : (Double.isFinite(g1) ? g1 : w0);
                 double bot0 = Double.isFinite(g0) ? Math.min(g0, top0) : top0;
@@ -541,8 +545,8 @@ final class BridgeProfileEditor {
         if (ground != null) {
             for (int i = 1; i < ground.length; i++) {
                 if (!Double.isFinite(ground[i - 1]) || !Double.isFinite(ground[i])) continue;
-                draw.addLine(ox + WIDTH * (i - 1) / (ground.length - 1), oy + y(ground[i - 1]),
-                    ox + WIDTH * i / (ground.length - 1), oy + y(ground[i]), 0xff79bd87, 2f);
+                draw.addLine(ox + plotW * (i - 1) / (ground.length - 1), oy + y(ground[i - 1]),
+                    ox + plotW * i / (ground.length - 1), oy + y(ground[i]), 0xff79bd87, 2f);
             }
         }
 
@@ -580,10 +584,10 @@ final class BridgeProfileEditor {
 
         // 悬停十字线与实时读数
         String hoverReadout = null;
-        if (hovered && mx >= 0 && mx <= WIDTH && my >= 0 && my <= HEIGHT) {
+        if (hovered && mx >= 0 && mx <= plotW && my >= 0 && my <= HEIGHT) {
             float cx = ox + mx;
             draw.addLine(cx, oy, cx, oy + HEIGHT, 0x77ffffff, 1f);
-            double ratio = Math.clamp(mx / WIDTH, 0.0, 1.0);
+            double ratio = Math.clamp(mx / plotW, 0.0, 1.0);
             double deckY = deckAtRatio(ratio);
             double soffitY = deckY - soffitDepth;
             double gY = groundAt(ground, ratio);
@@ -638,6 +642,7 @@ final class BridgeProfileEditor {
             if (error != null && stations.isEmpty()) ImGui.textColored(PluginUiColors.WARNING, tr(error));
             return null;
         }
+        BridgePopupWindows.centerAppearing();
         if (!ImGui.begin(modalTitle, windowOpen, ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoCollapse)) {
             ImGui.end();
             return null;

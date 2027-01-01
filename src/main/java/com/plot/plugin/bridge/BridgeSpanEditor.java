@@ -147,6 +147,7 @@ final class BridgeSpanEditor {
             if (base == null && error != null) ImGui.textColored(PluginUiColors.WARNING, tr(error));
             return null;
         }
+        BridgePopupWindows.centerAppearing();
         if (!ImGui.begin(modalTitle, windowOpen, ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoCollapse)) {
             ImGui.end();
             return null;

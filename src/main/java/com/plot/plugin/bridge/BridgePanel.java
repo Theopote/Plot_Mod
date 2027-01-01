@@ -830,7 +830,7 @@ public final class BridgePanel {
                 clicked -> handleBridgeSelectionClick(clicked, ImGui.getIO().getKeyCtrl()));
             ImGui.spacing();
 
-            // 多选工具条：全选 / 清空选择 / 已选计数（对齐道路列表）
+            // Toolbar: 全选 / 清空 / 删除 + 已选计数
             ImGui.beginDisabled(!canSwitch);
             if (ImGui.smallButton(tr("select_all") + "##bridge_select_all")) {
                 selectedBridgeIds.clear();
@@ -843,6 +843,19 @@ public final class BridgePanel {
                 selectedBridgeIds.clear();
             }
             ImGui.endDisabled();
+            ImGui.sameLine();
+            boolean deleteDisabled = !canSwitch || centerlinePick.isActive() || selectedBridgeIds.isEmpty();
+            if (deleteDisabled) ImGui.beginDisabled();
+            String deleteLabel = selectedBridgeIds.size() > 1
+                ? PlotI18n.tr("plugin.bridge.delete_selected", selectedBridgeIds.size())
+                : tr("delete");
+            if (ImGui.smallButton(deleteLabel + "##bridge_list_delete")) {
+                deleting = true;
+            }
+            if (deleteDisabled && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+                UIUtils.setTooltip(dirty ? tr("tip_manage_dirty") : tr("tip_select_to_delete"));
+            }
+            if (deleteDisabled) ImGui.endDisabled();
             ImGui.sameLine();
             ImGui.textColored(
                 PluginUiColors.HINT_GRAY,
@@ -920,42 +933,7 @@ public final class BridgePanel {
             ImGui.endChild();
             ImGui.spacing();
         }
-        if (selected != null) {
-            dirty |= ImGui.inputText(tr("title"), name);
-        }
-        if (selected == null) {
-            wrappedStatus(PluginUiColors.HINT_GRAY, tr("empty_pick_hint"));
-            return;
-        }
-        if (!deleting) {
-            float buttonW = equalButtonWidth(2);
-            boolean manageDisabled = dirty || centerlinePick.isActive();
-            if (manageDisabled) ImGui.beginDisabled();
-            if (ImGui.button(tr("copy") + "##bridge_list_copy", buttonW, 0f)) {
-                String copyName = selected.name() + " " + tr("copy");
-                if (copyName.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > BridgeProject.NAME_BYTES) {
-                    copyName = tr("copy") + " " + (session.project().bridges().size() + 1);
-                }
-                add(selected.copy(copyName));
-            }
-            if (manageDisabled && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
-                UIUtils.setTooltip(tr("tip_manage_dirty"));
-            }
-            if (manageDisabled) ImGui.endDisabled();
-            ImGui.sameLine();
-            boolean deleteDisabled = dirty || centerlinePick.isActive() || selectedBridgeIds.isEmpty();
-            if (deleteDisabled) ImGui.beginDisabled();
-            String deleteLabel = selectedBridgeIds.size() > 1
-                ? PlotI18n.tr("plugin.bridge.delete_selected", selectedBridgeIds.size())
-                : tr("delete");
-            if (ImGui.button(deleteLabel + "##bridge_list_delete", buttonW, 0f)) {
-                deleting = true;
-            }
-            if (deleteDisabled && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
-                UIUtils.setTooltip(dirty ? tr("tip_manage_dirty") : tr("tip_select_to_delete"));
-            }
-            if (deleteDisabled) ImGui.endDisabled();
-        } else {
+        if (deleting) {
             float buttonW = equalButtonWidth(2);
             if (ImGui.button(tr("remove") + "##bridge_list_remove", buttonW, 0f)) {
                 deleteSelectedBridges();
@@ -966,6 +944,8 @@ public final class BridgePanel {
                 ? PlotI18n.tr("plugin.bridge.confirm_delete_many", selectedBridgeIds.size())
                 : tr("confirm");
             wrappedStatus(PluginUiColors.WARNING, confirmMsg);
+        } else if (selected == null) {
+            wrappedStatus(PluginUiColors.HINT_GRAY, tr("empty_pick_hint"));
         }
     }
 
