@@ -286,4 +286,41 @@ final class BridgeUiAuditRegressionTest {
         assertEquals(2, outcome.paths().size());
         assertFalse(session.isActive());
     }
+
+    @Test
+    void presetBrowserPathCompatibilityDetectsCurvedAndObliqueConstraints() {
+        Alignment cardinal = new Alignment(Space.WORLD_XZ, 0, 0, 48, 0);
+        Alignment oblique = new Alignment(Space.WORLD_XZ, 0, 0, 40, 20);
+        Alignment curved = new Alignment(Space.WORLD_XZ, 0, 0, 60, 0,
+            new BridgePath.Shape(List.of(new BridgePath.Point(30, 12)), 14));
+
+        // Curve-capable families: beam (non-rail-track), trestle, cover
+        assertEquals(BridgePresetBrowserPanel.PathCompatibility.COMPATIBLE,
+            BridgePresetBrowserPanel.checkCompatibility(BridgeProject.PRESETS.get(BridgeProject.SLAB), curved));
+        assertEquals(BridgePresetBrowserPanel.PathCompatibility.COMPATIBLE,
+            BridgePresetBrowserPanel.checkCompatibility(BridgeProject.PRESETS.get("bridge.trestle.wood"), curved));
+        assertEquals(BridgePresetBrowserPanel.PathCompatibility.COMPATIBLE,
+            BridgePresetBrowserPanel.checkCompatibility(BridgeProject.PRESETS.get("bridge.cover.wood"), curved));
+
+        // Straight-only families: arch, frame, truss, stayed, suspension
+        for (String id : List.of(BridgeProject.STONE_ARCH, BridgeProject.STRAIGHT_FRAME,
+                BridgeProject.WARREN, "bridge.stay.fan", "bridge.suspension.classic")) {
+            Section s = BridgeProject.PRESETS.get(id);
+            assertEquals(BridgePresetBrowserPanel.PathCompatibility.COMPATIBLE,
+                BridgePresetBrowserPanel.checkCompatibility(s, cardinal), id);
+            assertEquals(BridgePresetBrowserPanel.PathCompatibility.COMPATIBLE,
+                BridgePresetBrowserPanel.checkCompatibility(s, oblique), id);
+            assertEquals(BridgePresetBrowserPanel.PathCompatibility.REQUIRES_STRAIGHT,
+                BridgePresetBrowserPanel.checkCompatibility(s, curved), id);
+        }
+
+        // Rail-track preset requires cardinal straight
+        Section railTrack = BridgeProject.PRESETS.get(BridgeProject.RAIL_TRACK);
+        assertEquals(BridgePresetBrowserPanel.PathCompatibility.COMPATIBLE,
+            BridgePresetBrowserPanel.checkCompatibility(railTrack, cardinal));
+        assertEquals(BridgePresetBrowserPanel.PathCompatibility.REQUIRES_CARDINAL_STRAIGHT,
+            BridgePresetBrowserPanel.checkCompatibility(railTrack, oblique));
+        assertEquals(BridgePresetBrowserPanel.PathCompatibility.REQUIRES_STRAIGHT,
+            BridgePresetBrowserPanel.checkCompatibility(railTrack, curved));
+    }
 }

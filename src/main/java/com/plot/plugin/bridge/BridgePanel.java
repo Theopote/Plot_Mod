@@ -1018,12 +1018,28 @@ public final class BridgePanel {
             ImGui.popID();
         }
         if (selected != null) {
+            Alignment currentAlignment = selected.alignment();
+            try {
+                Alignment draft = draftAlignment();
+                if (draft != null) currentAlignment = draft;
+            } catch (IllegalArgumentException ignored) {
+                // Keep saved alignment when coordinate fields are temporarily incomplete.
+            }
             // Preset browser「应用」已是明确确认，勿再因 dirty/自定义而只排队不落地。
-            presetBrowser.render(preset -> {
-                pendingResetSection = null;
-                pendingResetPromptKey = null;
-                choose(preset, true);
-            });
+            presetBrowser.render(
+                currentAlignment,
+                preset -> {
+                    pendingResetSection = null;
+                    pendingResetPromptKey = null;
+                    choose(preset, true);
+                },
+                preset -> {
+                    pendingResetSection = null;
+                    pendingResetPromptKey = null;
+                    pathShape = null;
+                    pathEditor.reset();
+                    choose(preset, true);
+                });
         }
     }
 

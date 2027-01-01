@@ -2,9 +2,12 @@ package com.plot.plugin.bridge;
 
 import com.plot.plugin.bridge.BridgeProject.*;
 import com.plot.plugin.ui.PluginUiColors;
+import com.plot.ui.component.UIUtils;
 import com.plot.utils.PlotI18n;
 import imgui.ImGui;
 import imgui.flag.ImGuiCond;
+import imgui.flag.ImGuiHoveredFlags;
+import imgui.flag.ImGuiStyleVar;
 import imgui.flag.ImGuiWindowFlags;
 import imgui.type.ImBoolean;
 import imgui.type.ImString;
@@ -35,6 +38,7 @@ final class BridgePresetBrowserPanel {
     );
 
     private final ImBoolean open = new ImBoolean(false);
+    private final ImBoolean onlyCompatible = new ImBoolean(false);
     private final ImString search = new ImString(64);
     private final BridgeOrbitPreviewRenderer orbit = new BridgeOrbitPreviewRenderer();
     private final BridgeCustomPresets customPresets = new BridgeCustomPresets();
@@ -43,6 +47,28 @@ final class BridgePresetBrowserPanel {
     private String selectedPresetId = BridgeProject.SLAB;
     private String pendingDeleteCustomId;
     private String customActionError;
+
+    enum PathCompatibility {
+        COMPATIBLE,
+        REQUIRES_STRAIGHT,
+        REQUIRES_CARDINAL_STRAIGHT
+    }
+
+    static PathCompatibility checkCompatibility(Section section, Alignment alignment) {
+        if (section == null || alignment == null) {
+            return PathCompatibility.COMPATIBLE;
+        }
+        boolean curved = alignment.shape() != null;
+        boolean railTrack = section.crossSection() != null
+            && section.crossSection().use() == BridgeCrossSection.Use.RAIL_TRACK;
+        if (curved && (section.structure().straightLevelOnly() || railTrack)) {
+            return PathCompatibility.REQUIRES_STRAIGHT;
+        }
+        if (railTrack && alignment.x1() != alignment.x2() && alignment.z1() != alignment.z2()) {
+            return PathCompatibility.REQUIRES_CARDINAL_STRAIGHT;
+        }
+        return PathCompatibility.COMPATIBLE;
+    }
 
     BridgeCustomPresets customPresets() { return customPresets; }
 
@@ -95,6 +121,10 @@ final class BridgePresetBrowserPanel {
     }
 
     void render(Consumer<Section> onApplyPreset) {
+        render(null, onApplyPreset, null);
+    }
+
+    void render(Alignment currentAlignment, Consumer<Section> onApplyPreset, Consumer<Section> onStraightenAndApply) {
         if (!open.get()) return;
         float dispW = ImGui.getIO().getDisplaySizeX();
         float dispH = ImGui.getIO().getDisplaySizeY();
@@ -107,6 +137,14 @@ final class BridgePresetBrowserPanel {
         try {
             ImGui.setNextItemWidth(280f);
             ImGui.inputTextWithHint("##preset_search", tr("preset_search_hint"), search);
+            if (currentAlignment != null) {
+                ImGui.sameLine(0, 12);
+                ImGui.checkbox(tr("preset_only_compatible") + "##preset_only_compat", onlyCompatible);
+                if (currentAlignment.shape() != null) {
+                    ImGui.sameLine(0, 12);
+                    ImGui.textColored(PluginUiColors.WARNING, tr("preset_path_curved_banner"));
+                }
+            }
 
             if (customPresets.isLoadCorrupt()) {
                 BridgeUi.wrapColored(PluginUiColors.ERROR, tr("custom_presets_corrupt"));
@@ -153,19 +191,53 @@ final class BridgePresetBrowserPanel {
                 if (filtered.isEmpty()) {
                     BridgeUi.wrapColored(PluginUiColors.HINT_GRAY, tr("preset_no_match"));
                 } else {
-                    float gridW = ImGui.getContentRegionAvailX();
-                    int cols = Math.clamp((int) (gridW / 138f), 2, 4);
-                    float cardW = Math.max(96f, (gridW - (cols - 1) * 8f) / cols);
-                    for (int i = 0; i < filtered.size(); i++) {
-                        String id = filtered.get(i);
-                        if (i % cols != 0) ImGui.sameLine(0, 8);
-                        boolean isSelected = id.equals(selectedPresetId);
-                        var customEntry = id.startsWith(BridgeCustomPresets.ID_PREFIX) ? customPresets.find(id) : null;
-                        String title = customEntry != null ? customEntry.name() : tr(id);
-                        boolean clicked = BridgeOrbitPreviewRenderer.highlighted(isSelected,
-                            () -> BridgePresetViews.card(id, title, cardW));
-                        if (clicked) {
-                            selectedPresetId = id;
+                    List<String> visible = new ArrayList<>(filtered.size());
+                    for (String id : filtered) {
+                        Section sec = resolveSection(id);
+                        if (onlyCompatible.get() && checkCompatibility(sec, currentAlignment) != PathCompatibility.COMPATIBLE) {
+                            continue;
+                        }
+                        visible.add(id);
+                    }
+                    if (visible.isEmpty()) {
+                        BridgeUi.wrapColored(PluginUiColors.HINT_GRAY, tr("preset_no_match"));
+                    } else {
+                        float gridW = ImGui.getContentRegionAvailX();
+                        int cols = Math.clamp((int) (gridW / 138f), 2, 4);
+                        float cardW = Math.max(96f, (gridW - (cols - 1) * 8f) / cols);
+                        for (int i = 0; i < visible.size(); i++) {
+                            String id = visible.get(i);
+                            if (i % cols != 0) ImGui.sameLine(0, 8);
+                            boolean isSelected = id.equals(selectedPresetId);
+                            var customEntry = id.startsWith(BridgeCustomPresets.ID_PREFIX) ? customPresets.find(id) : null;
+                            Section sec = customEntry != null ? customEntry.section() : BridgeProject.PRESETS.get(id);
+                            PathCompatibility compat = checkCompatibility(sec, currentAlignment);
+                            boolean incompatible = compat != PathCompatibility.COMPATIBLE;
+                            String baseTitle = customEntry != null ? customEntry.name() : tr(id);
+                            String cardTitle = switch (compat) {
+                                case REQUIRES_STRAIGHT -> baseTitle + " [" + tr("preset_badge_straight") + "]";
+                                case REQUIRES_CARDINAL_STRAIGHT -> baseTitle + " [" + tr("preset_badge_cardinal") + "]";
+                                case COMPATIBLE -> baseTitle;
+                            };
+                            if (incompatible) {
+                                ImGui.pushStyleVar(ImGuiStyleVar.Alpha, 0.42f);
+                            }
+                            boolean clicked;
+                            try {
+                                clicked = BridgeOrbitPreviewRenderer.highlighted(isSelected,
+                                    () -> BridgePresetViews.card(id, cardTitle, cardW));
+                            } finally {
+                                if (incompatible) {
+                                    ImGui.popStyleVar();
+                                }
+                            }
+                            if (incompatible && ImGui.isItemHovered()) {
+                                UIUtils.setTooltip(compat == PathCompatibility.REQUIRES_STRAIGHT
+                                    ? tr("preset_warn_straight_only") : tr("preset_warn_cardinal_only"));
+                            }
+                            if (clicked) {
+                                selectedPresetId = id;
+                            }
                         }
                     }
                 }
@@ -175,6 +247,8 @@ final class BridgePresetBrowserPanel {
             ImGui.sameLine(0, 10);
 
             // 右侧 3D 轨道预览 + 规格说明（严格展示已选中的 selectedPresetId）
+            Section detailSection = resolveSelectedSection();
+            PathCompatibility detailCompat = checkCompatibility(detailSection, currentAlignment);
             if (ImGui.beginChild("##bridge_preset_detail", rightW, availH, true)) {
                 var customDetail = selectedPresetId != null && selectedPresetId.startsWith(BridgeCustomPresets.ID_PREFIX)
                     ? customPresets.find(selectedPresetId) : null;
@@ -183,8 +257,23 @@ final class BridgePresetBrowserPanel {
                     ImGui.textUnformatted(customDetail != null ? customDetail.name() : tr(selectedPresetId));
                     ImGui.textColored(PluginUiColors.HINT_GRAY, tr(detail.structure().name()));
                     float previewW = Math.max(120f, ImGui.getContentRegionAvailX());
-                    float previewH = Math.clamp(availH * 0.48f, 150f, 240f);
+                    float previewH = Math.clamp(availH * 0.44f, 140f, 220f);
                     orbit.render("preset_browser_3d", detail, previewW, previewH);
+                    if (detailCompat != PathCompatibility.COMPATIBLE) {
+                        ImGui.spacing();
+                        BridgeUi.wrapColored(
+                            PluginUiColors.WARNING,
+                            detailCompat == PathCompatibility.REQUIRES_STRAIGHT
+                                ? tr("preset_warn_straight_only")
+                                : tr("preset_warn_cardinal_only"));
+                        if (detailCompat == PathCompatibility.REQUIRES_STRAIGHT && onStraightenAndApply != null) {
+                            if (ImGui.button(tr("preset_straighten_and_apply") + "##preset_straighten",
+                                    ImGui.getContentRegionAvailX(), 0f)) {
+                                onStraightenAndApply.accept(detail);
+                                open.set(false);
+                            }
+                        }
+                    }
                     ImGui.separator();
                     ImGui.textUnformatted(tr("width") + ": " + String.format(Locale.ROOT, "%.2f", detail.width()) + "   "
                         + tr("thickness") + ": " + String.format(Locale.ROOT, "%.2f", detail.thickness()));
@@ -257,12 +346,18 @@ final class BridgePresetBrowserPanel {
                 open.set(false);
             }
             ImGui.sameLine(0, gap);
+            boolean applyDisabled = detailSection == null || detailCompat != PathCompatibility.COMPATIBLE;
+            if (applyDisabled) ImGui.beginDisabled();
             if (ImGui.button(tr("preset_apply") + "##preset_browser_apply", btnW, 0)) {
-                Section chosen = resolveSelectedSection();
-                if (chosen != null && onApplyPreset != null) {
-                    onApplyPreset.accept(chosen);
+                if (detailSection != null && onApplyPreset != null) {
+                    onApplyPreset.accept(detailSection);
                 }
                 open.set(false);
+            }
+            if (applyDisabled) ImGui.endDisabled();
+            if (applyDisabled && ImGui.isItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) {
+                UIUtils.setTooltip(detailCompat == PathCompatibility.REQUIRES_CARDINAL_STRAIGHT
+                    ? tr("preset_warn_cardinal_only") : tr("preset_apply_disabled_tip"));
             }
         } finally {
             ImGui.end();
@@ -270,12 +365,16 @@ final class BridgePresetBrowserPanel {
     }
 
     private Section resolveSelectedSection() {
-        if (selectedPresetId == null) return null;
-        if (selectedPresetId.startsWith(BridgeCustomPresets.ID_PREFIX)) {
-            var custom = customPresets.find(selectedPresetId);
+        return resolveSection(selectedPresetId);
+    }
+
+    private Section resolveSection(String id) {
+        if (id == null) return null;
+        if (id.startsWith(BridgeCustomPresets.ID_PREFIX)) {
+            var custom = customPresets.find(id);
             return custom != null ? custom.section() : null;
         }
-        return BridgeProject.PRESETS.get(selectedPresetId);
+        return BridgeProject.PRESETS.get(id);
     }
 
     private void renderCategoryPill(int cat, String label) {
