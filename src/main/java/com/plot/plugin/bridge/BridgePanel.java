@@ -346,7 +346,12 @@ public final class BridgePanel {
         }
         selectionToken++;
         loadSection(effective, reset);
+        if (reset && effective.structure().straightLevelOnly()) {
+            profile = null;
+            profileEditor.reset();
+        }
         dirty = true;
+        invalidateDraftCache();
         error = fitError;
     }
 
@@ -1018,13 +1023,11 @@ public final class BridgePanel {
             ImGui.popID();
         }
         if (selected != null) {
+            // Preset browser「应用」已是明确确认，勿再因 dirty/自定义而只排队不落地。
             presetBrowser.render(preset -> {
-                if (hasCustomOverrides()) {
-                    pendingResetSection = preset;
-                    pendingResetPromptKey = "confirm_reset_section";
-                } else {
-                    choose(preset, true);
-                }
+                pendingResetSection = null;
+                pendingResetPromptKey = null;
+                choose(preset, true);
             });
         }
     }

@@ -15,7 +15,7 @@ import java.util.function.Consumer;
 /**
  * 独立弹出式桥梁预设浏览器：左侧分类筛选 + 搜索 + 缩略图卡片网格，右侧交互式 3D 轨道体素预览与规格详情。
  * <p>
- * 右侧 3D 预览严格绑定已选中的预设（不随鼠标划过闪烁）。
+ * 卡片仅切换预览选中项；底部「应用」才写入当前桥梁，「取消」关闭且不改动。
  */
 final class BridgePresetBrowserPanel {
     private static final List<List<String>> FAMILIES = List.of(
@@ -35,7 +35,6 @@ final class BridgePresetBrowserPanel {
     );
 
     private final ImBoolean open = new ImBoolean(false);
-    private final ImBoolean autoClose = new ImBoolean(false);
     private final ImString search = new ImString(64);
     private final BridgeOrbitPreviewRenderer orbit = new BridgeOrbitPreviewRenderer();
     private final BridgeCustomPresets customPresets = new BridgeCustomPresets();
@@ -106,11 +105,8 @@ final class BridgePresetBrowserPanel {
             return;
         }
         try {
-            // 顶部搜索与自动关闭
-            ImGui.setNextItemWidth(220f);
+            ImGui.setNextItemWidth(280f);
             ImGui.inputTextWithHint("##preset_search", tr("preset_search_hint"), search);
-            ImGui.sameLine(0, 12);
-            ImGui.checkbox(tr("preset_auto_close"), autoClose);
 
             if (customPresets.isLoadCorrupt()) {
                 ImGui.textColored(PluginUiColors.ERROR, tr("custom_presets_corrupt"));
@@ -138,7 +134,7 @@ final class BridgePresetBrowserPanel {
             ImGui.separator();
 
             float availW = ImGui.getContentRegionAvailX();
-            float availH = Math.max(200f, ImGui.getContentRegionAvailY() - 34f);
+            float availH = Math.max(200f, ImGui.getContentRegionAvailY() - 40f);
             float rightW = Math.clamp(availW * 0.38f, 260f, 360f);
             float leftW = Math.max(200f, availW - rightW - 10f);
 
@@ -170,13 +166,6 @@ final class BridgePresetBrowserPanel {
                             () -> BridgePresetViews.card(id, title, cardW));
                         if (clicked) {
                             selectedPresetId = id;
-                            Section preset = customEntry != null ? customEntry.section() : BridgeProject.PRESETS.get(id);
-                            if (preset != null && onApplyPreset != null) {
-                                onApplyPreset.accept(preset);
-                            }
-                            if (autoClose.get()) {
-                                open.set(false);
-                            }
                         }
                     }
                 }
@@ -220,11 +209,6 @@ final class BridgePresetBrowserPanel {
                         ImGui.textColored(PluginUiColors.STATUS_INFO,
                             tr("supports") + ": " + tr(detail.support().type().name()));
                     }
-                    ImGui.spacing();
-                    if (ImGui.button(tr("preset_apply_now"), ImGui.getContentRegionAvailX(), 0)) {
-                        if (onApplyPreset != null) onApplyPreset.accept(detail);
-                        if (autoClose.get()) open.set(false);
-                    }
                     if (customDetail != null) {
                         ImGui.spacing();
                         String deleteId = customDetail.id();
@@ -260,15 +244,35 @@ final class BridgePresetBrowserPanel {
             }
             ImGui.endChild();
 
-            // 底部提示与完成按钮
+            // 底部提示 + 取消 / 应用
             ImGui.textColored(PluginUiColors.HINT_GRAY, tr("preset_footer_hint"));
-            ImGui.sameLine(Math.max(200f, ImGui.getWindowWidth() - 88f));
-            if (ImGui.button(tr("preset_done"), 72f, 0)) {
+            float btnW = 80f;
+            float gap = ImGui.getStyle().getItemSpacingX();
+            float footerBtns = btnW * 2f + gap;
+            ImGui.sameLine(Math.max(ImGui.getCursorPosX() + 12f, ImGui.getWindowWidth() - footerBtns - 16f));
+            if (ImGui.button(tr("cancel") + "##preset_browser_cancel", btnW, 0)) {
+                open.set(false);
+            }
+            ImGui.sameLine(0, gap);
+            if (ImGui.button(tr("preset_apply") + "##preset_browser_apply", btnW, 0)) {
+                Section chosen = resolveSelectedSection();
+                if (chosen != null && onApplyPreset != null) {
+                    onApplyPreset.accept(chosen);
+                }
                 open.set(false);
             }
         } finally {
             ImGui.end();
         }
+    }
+
+    private Section resolveSelectedSection() {
+        if (selectedPresetId == null) return null;
+        if (selectedPresetId.startsWith(BridgeCustomPresets.ID_PREFIX)) {
+            var custom = customPresets.find(selectedPresetId);
+            return custom != null ? custom.section() : null;
+        }
+        return BridgeProject.PRESETS.get(selectedPresetId);
     }
 
     private void renderCategoryPill(int cat, String label) {
