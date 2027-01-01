@@ -418,6 +418,14 @@ final class BridgeSupports {
                 && BridgeApproachPlanner.approachStructureIntact(approach, world);
         }
 
+        private boolean isPierFootingAdjacent(Cell c, int y) {
+            for (int[] d : new int[][]{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
+                Ground ng = ground.get(new Cell(c.x() + d[0], c.z() + d[1]));
+                if (ng != null && y == ng.y() + 1) return true;
+            }
+            return false;
+        }
+
         /**
          * Integrity scoped to historical / remaining targets — not the full original plan.
          * Pier scope → ground + continuity below those cells; caps → shafts; upper → caps too.
@@ -451,10 +459,23 @@ final class BridgeSupports {
                     Station s = stationForCap(c);
                     if (s != null) stationsNeeded.add(s);
                 } else {
+                    Ground g = ground.get(c);
+                    if (g == null) {
+                        Station s = stationForCap(c);
+                        if (s != null) {
+                            anyUpper = true;
+                            stationsNeeded.add(s);
+                            continue;
+                        }
+                        if (isPierFootingAdjacent(c, w.y())) {
+                            anyUpper = true;
+                            continue;
+                        }
+                        return false;
+                    }
                     anyPier = true;
                     feetNeeded.add(c);
-                    Ground g = ground.get(c);
-                    if (g == null || !groundMatches(site, c)) return false;
+                    if (!groundMatches(site, c)) return false;
                     if (!pierContinuous(world, c, g.y + 1, w.y() + 1)) return false;
                 }
             }
@@ -652,7 +673,10 @@ final class BridgeSupports {
             if (!clearance(site, c, y)) return false;
             Ground g = ground.get(c);
             if (y < layout.bottom(c)) {
-                if (g == null) return stationForCap(c) != null && structureIntact(site, world);
+                if (g == null) {
+                    return (stationForCap(c) != null || isPierFootingAdjacent(c, y))
+                        && structureIntact(site, world);
+                }
                 if (!groundMatches(site, c)) return false;
                 return pierContinuous(world, c, g.y + 1, y);
             }

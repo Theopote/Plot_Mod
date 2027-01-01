@@ -418,7 +418,7 @@ final class BridgeBuild implements CommandService.AsyncReplay {
                     }
                     if (!"undo_action".equals(operation) && railSupports.containsKey(write.pos())) {
                         if (!"minecraft:air".equals(value)
-                            || !railSupports.get(write.pos()).equals(access.before(write.pos().down()))) {
+                            || !sameBlockEvidence(railSupports.get(write.pos()), access.before(write.pos().down()))) {
                             stop = true;
                             return null;
                         }
@@ -429,7 +429,7 @@ final class BridgeBuild implements CommandService.AsyncReplay {
                     }
                     // Reading terrain or the baseline can invalidate the session before dispatch.
                     if (cancelled()) return null;
-                    return building || Objects.equals(value, match.get(write.pos())) ? value : null;
+                    return building || sameBlockEvidence(value, match.get(write.pos())) ? value : null;
                 }
                 public boolean observed(BlockWrite write) {
                     return ticket == submission && access.observed(write.pos(), write.blockId());
