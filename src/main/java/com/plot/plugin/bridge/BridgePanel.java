@@ -1610,23 +1610,9 @@ public final class BridgePanel {
                     boolean noticeOk = customPresetNotice.equals(tr("preset_custom_saved"));
                     wrappedStatus(noticeOk ? PluginUiColors.STATUS_OK : PluginUiColors.ERROR, customPresetNotice);
                 }
+                // Bridge type comes only from the preset browser / “reset to full preset”;
+                // a separate structure combo duplicated that and could overwrite a specific preset.
                 ImGui.spacing();
-                if (ImGui.beginCombo(tr("structure"), tr(structure.name()))) {
-                    for (String id : java.util.List.of(BridgeProject.SLAB, BridgeProject.BOX, BridgeProject.TWIN, BridgeProject.STONE_ARCH, BridgeProject.STRAIGHT_FRAME, BridgeProject.WARREN, BridgeProject.STAY_PRESETS.getFirst(), BridgeProject.SUSPENSION_PRESETS.getFirst(), BridgeProject.TRESTLE_PRESETS.getFirst())) {
-                        Section preset = BridgeProject.PRESETS.get(id);
-                        if (ImGui.selectable(tr(preset.structure().name()), structure == preset.structure())) {
-                            boolean willReset = preset.structure().straightLevelOnly() || preset.trestle() != null;
-                            if (willReset && structure != preset.structure() && hasCustomOverrides()) {
-                                pendingResetSection = preset;
-                                pendingResetPromptKey = "confirm_structure_reset";
-                            } else {
-                                choose(preset, willReset);
-                            }
-                        }
-                    }
-                    ImGui.endCombo();
-                }
-                if (ImGui.isItemHovered()) UIUtils.setTooltip(tr("tip_structure"));
                 Design fitView = draftView();
                 if (BridgePathFit.applicable(fitView) && ImGui.button(tr("fit_path"))) {
                     try {
