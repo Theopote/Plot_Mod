@@ -87,11 +87,11 @@ final class BridgeSchematicRenderer {
                 ? String.format(Locale.ROOT, "%.2fm", clearStats.minClearance()) : "—";
             int badgeCol = clearStats.hasInvalidGrade() || clearStats.hasConflict() ? PluginUiColors.ERROR
                 : clearStats.maxGradePct() > 15.0 ? PluginUiColors.WARNING : PluginUiColors.STATUS_INFO;
-            ImGui.textColored(badgeCol, String.format(Locale.ROOT, "%s %.2f%%   ·   %s %s",
+            BridgeUi.wrapColored(badgeCol, String.format(Locale.ROOT, "%s %.2f%%   ·   %s %s",
                 tr("profile_max_grade"), clearStats.maxGradePct(), tr("profile_min_clearance"), clearStr));
         }
 
-        ImGui.textColored(PluginUiColors.HINT_GRAY, tr("theory"));
+        BridgeUi.wrapColored(PluginUiColors.HINT_GRAY, tr("theory"));
         if (ImGui.smallButton(tr(expanded ? "elev_compact" : "elev_expand") + "##elev_size")) {
             expanded = !expanded;
         }

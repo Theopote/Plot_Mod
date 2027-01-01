@@ -674,7 +674,7 @@ final class BridgeProfileEditor {
             }
             ground = runtime.cachedProfileGround(design);
             water = runtime.cachedProfileWater(design);
-            ImGui.textColored(PluginUiColors.HINT_GRAY, tr("profile_hint_v2"));
+            BridgeUi.wrapColored(PluginUiColors.HINT_GRAY, tr("profile_hint_v2"));
             chart();
 
             ImGui.setNextItemWidth(130f);
