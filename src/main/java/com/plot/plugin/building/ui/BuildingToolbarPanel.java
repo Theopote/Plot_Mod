@@ -53,11 +53,13 @@ public final class BuildingToolbarPanel {
         }
 
         if (!ctx.projectStatus().isEmpty() && !ctx.isDistrictPreviewBusy()) {
-            ImGui.pushTextWrapPos(0f);
-            ImGui.textColored(
+            BuildingUiWidgets.textColoredWrapped(
                 ctx.isGhostProjectionBusy() ? PluginUiColors.STATUS_INFO : PluginUiColors.STATUS_OK,
                 ctx.projectStatus());
-            ImGui.popTextWrapPos();
+        }
+        if (ctx.project().getBuildingCount() > 0 && ctx.selection().size() <= 1) {
+            BuildingUiWidgets.beginFormPanel();
+            BuildingUiWidgets.renderBuildingSelector(ctx, "plugin.building.building_name");
         }
         ImGui.separator();
     }

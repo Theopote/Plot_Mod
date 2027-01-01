@@ -49,14 +49,57 @@ public final class BuildingUiWidgets {
         }
     }
 
-    /** 重置编辑面板表单列宽（内容区宽度变化时才重算）。 */
+    /** 重置编辑面板表单列宽（内容区宽度、字号或语言变化时重算）。 */
     public static void beginFormPanel() {
         float contentWidth = ImGui.getWindowContentRegionMaxX() - ImGui.getWindowContentRegionMinX();
-        if (formRightLabelWidth >= 0f && Math.abs(contentWidth - cachedContentRegionWidth) <= 0.5f) {
+        float fontSize = ImGui.getFontSize();
+        String sampleLabel = PlotI18n.tr(FORM_RIGHT_LABEL_KEYS[0]);
+        if (formRightLabelWidth >= 0f
+                && Math.abs(contentWidth - cachedContentRegionWidth) <= 0.5f
+                && Math.abs(fontSize - cachedFontSize) <= 0.1f
+                && sampleLabel.equals(cachedSampleLabel)) {
             return;
         }
         cachedContentRegionWidth = contentWidth;
+        cachedFontSize = fontSize;
+        cachedSampleLabel = sampleLabel;
         formRightLabelWidth = -1f;
+    }
+
+    public static void textColoredWrapped(int color, String text) {
+        if (text == null || text.isEmpty()) {
+            return;
+        }
+        ImGui.pushStyleColor(imgui.flag.ImGuiCol.Text, color);
+        ImGui.pushTextWrapPos(0f);
+        ImGui.textUnformatted(text);
+        ImGui.popTextWrapPos();
+        ImGui.popStyleColor();
+    }
+
+    public static void textColoredInline(int color, String text) {
+        if (text == null || text.isEmpty()) {
+            return;
+        }
+        ImGui.pushStyleColor(imgui.flag.ImGuiCol.Text, color);
+        ImGui.textUnformatted(text);
+        ImGui.popStyleColor();
+    }
+
+    public static void textWrappedSafe(String text) {
+        if (text == null || text.isEmpty()) {
+            return;
+        }
+        ImGui.pushTextWrapPos(0f);
+        ImGui.textUnformatted(text);
+        ImGui.popTextWrapPos();
+    }
+
+    public static int[] worldHeightRange(BuildingUiContext ctx) {
+        net.minecraft.world.World world = ctx != null ? ctx.getClientWorld() : null;
+        return world != null
+            ? new int[] {world.getBottomY(), world.getBottomY() + world.getHeight() - 1}
+            : new int[] {-64, 319};
     }
 
     public static boolean comboWithRightLabel(String id, String labelKey, ImInt index, String[] items) {
@@ -65,7 +108,7 @@ public final class BuildingUiWidgets {
         boolean changed = ImGui.combo(id, index, items);
         ImGui.sameLine(formRightLabelStartX());
         ImGui.alignTextToFramePadding();
-        ImGui.text(PlotI18n.tr(labelKey));
+        ImGui.textUnformatted(PlotI18n.tr(labelKey));
         return changed;
     }
 
@@ -75,6 +118,8 @@ public final class BuildingUiWidgets {
 
     private static float formRightLabelWidth = -1f;
     private static float cachedContentRegionWidth = -1f;
+    private static float cachedFontSize = -1f;
+    private static String cachedSampleLabel = "";
 
     private static final String[] FORM_RIGHT_LABEL_KEYS = {
         "plugin.building.building_name",
@@ -111,13 +156,14 @@ public final class BuildingUiWidgets {
 
     private static float formInputWidth() {
         ensureFormColumns();
-        float inputEndX = ImGui.getWindowContentRegionMaxX() - formRightLabelWidth;
-        return Math.max(80f, inputEndX - ImGui.getCursorStartPosX());
+        float avail = ImGui.getContentRegionAvailX();
+        float maxByRightLabel = avail - formRightLabelWidth;
+        return Math.max(72f, Math.min(avail, maxByRightLabel));
     }
 
     private static float formRightLabelStartX() {
         ensureFormColumns();
-        return formInputWidth() + ImGui.getStyle().getItemInnerSpacingX();
+        return ImGui.getCursorStartPosX() + formInputWidth() + ImGui.getStyle().getItemInnerSpacingX();
     }
 
     public static void renderMaterialMixButton(
@@ -129,19 +175,20 @@ public final class BuildingUiWidgets {
             ? currentMix
             : MaterialMix.single(BuildingFootprint.DEFAULT_WALL_MATERIAL);
         String displayName = UIUtils.getBlockDisplayName(mix.getPrimaryMaterial());
-        if (mix.getAccentMaterial() != null && !mix.getAccentMaterial().isBlank()) {
+        boolean hasAccentMaterial = mix.getAccentMaterial() != null && !mix.getAccentMaterial().isBlank();
+        if (hasAccentMaterial) {
             displayName += " + " + UIUtils.getBlockDisplayName(mix.getAccentMaterial());
         }
-        ImGui.text(label);
-        ImGui.sameLine();
+        ImGui.textUnformatted(label);
         drawBlockSwatch(mix.getPrimaryMaterial(), mix.getAccentMaterial());
         ImGui.sameLine(0f, 4f);
-        if (ImGui.button(displayName + "##" + label, 0, 0)) {
+        float btnWidth = Math.max(1f, ImGui.getContentRegionAvailX());
+        if (ImGui.button(displayName + "##" + label, btnWidth, 0f)) {
             List<String> initial = new java.util.ArrayList<>();
             if (mix.getPrimaryMaterial() != null && !mix.getPrimaryMaterial().isBlank()) {
                 initial.add(mix.getPrimaryMaterial());
             }
-            if (mix.getAccentMaterial() != null && !mix.getAccentMaterial().isBlank()) {
+            if (hasAccentMaterial) {
                 initial.add(mix.getAccentMaterial());
             }
             UIUtils.openPalettePicker(initial, blockIds ->
@@ -150,8 +197,15 @@ public final class BuildingUiWidgets {
                     mix.getAccentRatio(),
                     MaterialMix.single(BuildingFootprint.DEFAULT_WALL_MATERIAL))));
         }
+        if (ImGui.isItemHovered()) {
+            String tip = hasAccentMaterial
+                ? mix.getPrimaryMaterial() + " + " + mix.getAccentMaterial()
+                : mix.getPrimaryMaterial();
+            if (tip != null && !tip.isBlank()) {
+                UIUtils.setTooltip(tip);
+            }
+        }
 
-        boolean hasAccentMaterial = mix.getAccentMaterial() != null && !mix.getAccentMaterial().isBlank();
         if (hasAccentMaterial) {
             UIUtils.renderAccentRatioSlider(mix, onSelected::accept, label, null);
         }
@@ -162,26 +216,21 @@ public final class BuildingUiWidgets {
             String label,
             String currentBlockId,
             Consumer<String> onSelected) {
-        ImGui.text(label);
-        ImGui.sameLine();
+        ImGui.textUnformatted(label);
         drawBlockSwatch(currentBlockId, null);
         ImGui.sameLine(0f, 4f);
         String display = UIUtils.getBlockDisplayName(currentBlockId);
-        if (ImGui.button(display + "##" + label, 0, 0)) {
+        float btnWidth = Math.max(1f, ImGui.getContentRegionAvailX());
+        if (ImGui.button(display + "##" + label, btnWidth, 0f)) {
             openBlockPicker(currentBlockId, onSelected);
+        }
+        if (ImGui.isItemHovered() && currentBlockId != null && !currentBlockId.isBlank()) {
+            UIUtils.setTooltip(currentBlockId);
         }
     }
 
     private static void drawBlockSwatch(String primaryBlockId, String accentBlockId) {
         UIUtils.renderMaterialSwatch(primaryBlockId, accentBlockId);
-    }
-
-    private static int argbToAbgr(int argb) {
-        int a = (argb >>> 24) & 0xFF;
-        int r = (argb >> 16) & 0xFF;
-        int g = (argb >> 8) & 0xFF;
-        int b = argb & 0xFF;
-        return (a << 24) | (b << 16) | (g << 8) | r;
     }
 
     public static void openBlockPicker(String currentBlockId, Consumer<String> onSelected) {
@@ -247,7 +296,7 @@ public final class BuildingUiWidgets {
         boolean sliderHovered = ImGui.isItemHovered();
         ImGui.sameLine(formRightLabelStartX());
         ImGui.alignTextToFramePadding();
-        ImGui.text(label);
+        ImGui.textUnformatted(label);
         if (tooltipKey != null && !tooltipKey.isBlank() && (sliderHovered || ImGui.isItemHovered())) {
             com.plot.ui.component.UIUtils.setTooltip(PlotI18n.tr(tooltipKey));
         }

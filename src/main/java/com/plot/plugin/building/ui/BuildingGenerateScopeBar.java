@@ -48,7 +48,7 @@ public final class BuildingGenerateScopeBar {
             ImGui.endCombo();
         }
 
-        ImGui.textColored(
+        BuildingUiWidgets.textColoredWrapped(
             PluginUiColors.HINT_GRAY,
             PlotI18n.tr(
                 "plugin.building.generate.target_meta",

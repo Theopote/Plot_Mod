@@ -41,39 +41,49 @@ public final class BuildingFootprintsPanel {
             return;
         }
 
-        if (ImGui.button(PlotI18n.tr("plugin.building.pick_footprint"), 0, 0)) {
+        String pickLabel = PlotI18n.tr("plugin.building.pick_footprint");
+        String overlayLabel = PlotI18n.tr("plugin.building.overlay.show_footprints");
+        float pickW = ImGui.calcTextSize(pickLabel).x + ImGui.getStyle().getFramePaddingX() * 2f;
+        float overlayW = ImGui.getFrameHeight() + ImGui.getStyle().getItemInnerSpacingX() + ImGui.calcTextSize(overlayLabel).x;
+        float availW = ImGui.getContentRegionAvailX();
+        if (ImGui.button(pickLabel, 0, 0)) {
             ctx.startPickSession();
         }
-        ImGui.sameLine();
-        ImGui.checkbox(PlotI18n.tr("plugin.building.overlay.show_footprints"), ctx.showFootprintOverlay());
+        if (pickW + ImGui.getStyle().getItemSpacingX() + overlayW <= availW) {
+            ImGui.sameLine();
+        }
+        ImGui.checkbox(overlayLabel, ctx.showFootprintOverlay());
     }
 
     private void renderPickSessionState() {
         int count = ctx.pickSession().getAccumulatedCount();
         if (count > 0) {
-            ImGui.textColored(
+            BuildingUiWidgets.textColoredWrapped(
                 PluginUiColors.STATUS_INFO,
                 PlotI18n.tr("plugin.building.footprints.picking_count", count));
         } else {
-            ImGui.textColored(
+            BuildingUiWidgets.textColoredWrapped(
                 PluginUiColors.STATUS_INFO,
                 PlotI18n.tr("plugin.building.footprints.picking_active"));
         }
-        ImGui.textColored(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.building.footprints.right_click_finish"));
+        BuildingUiWidgets.textColoredWrapped(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.building.footprints.right_click_finish"));
+        if (ImGui.button(PlotI18n.tr("plugin.building.cancel_pick") + "##cancel_pick", ImGui.getContentRegionAvailX(), 0f)) {
+            ctx.cancelPickSession();
+        }
     }
 
     private void renderCanvasPreview(BuildingFootprintSelectionAnalysis canvas) {
         if (!canvas.hasCanvasSelection()) {
-            ImGui.textColored(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.building.footprints.preview_waiting"));
+            BuildingUiWidgets.textColoredWrapped(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.building.footprints.preview_waiting"));
             return;
         }
         if (!canvas.invalid().isEmpty()) {
-            ImGui.textColored(
+            BuildingUiWidgets.textColoredWrapped(
                 PluginUiColors.WARNING,
                 PlotI18n.tr("plugin.building.footprints.invalid_selection", canvas.invalid().size()));
         }
         if (!canvas.alreadyAdopted().isEmpty()) {
-            ImGui.textColored(
+            BuildingUiWidgets.textColoredWrapped(
                 PluginUiColors.HINT_GRAY,
                 PlotI18n.tr("plugin.building.footprints.already_adopted", canvas.alreadyAdopted().size()));
         }
@@ -132,7 +142,7 @@ public final class BuildingFootprintsPanel {
             : adopted
                 ? "plugin.building.footprints.canvas_item_adopted"
                 : "plugin.building.footprints.canvas_item_ready";
-        ImGui.textColored(
+        BuildingUiWidgets.textColoredWrapped(
             invalid ? PluginUiColors.WARNING : PluginUiColors.HINT_GRAY,
             PlotI18n.tr(statusKey, index + 1, blocks));
         ImGui.popID();
@@ -140,12 +150,12 @@ public final class BuildingFootprintsPanel {
 
     private void renderAdoptedSection() {
         WorldProjectionSnapshot projection = ctx.currentProjection();
-        ImGui.text(PlotI18n.tr("plugin.building.footprints.project_stats",
+        ImGui.textUnformatted(PlotI18n.tr("plugin.building.footprints.project_stats",
             ctx.project().getBuildingCount(),
             ctx.blockCountCache().totalBlockCount(ctx.project().getBuildings().values(), projection)));
 
         if (ctx.project().getBuildingCount() == 0) {
-            ImGui.textColored(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.building.no_buildings"));
+            BuildingUiWidgets.textColoredWrapped(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.building.no_buildings"));
             return;
         }
 
@@ -250,10 +260,23 @@ public final class BuildingFootprintsPanel {
             ImGui.endPopup();
         }
         if (!renaming) {
-            ImGui.textColored(PluginUiColors.HINT_GRAY, PlotI18n.tr(
+            BuildingUiWidgets.textColoredWrapped(PluginUiColors.HINT_GRAY, PlotI18n.tr(
                 "plugin.building.footprints.overview_item",
                 building.getFloors(),
                 ctx.blockCountCache().blockCount(building, projection)));
+            if (ImGui.smallButton(PlotI18n.tr("plugin.building.locate") + "##locate")) {
+                ctx.locateBuilding(building);
+            }
+            ImGui.sameLine(0f, 4f);
+            if (ImGui.smallButton(PlotI18n.tr("plugin.building.rename") + "##rename")) {
+                ctx.buildingRename().beginRename(building);
+            }
+            ImGui.sameLine(0f, 4f);
+            if (ImGui.smallButton(PlotI18n.tr("plugin.building.delete") + "##delete")) {
+                ctx.pendingDeleteBuildingIds().clear();
+                ctx.pendingDeleteBuildingIds().add(building.getId());
+                ctx.setDeleteConfirmPending(true);
+            }
         }
         ImGui.endGroup();
         ImGui.popID();

@@ -19,13 +19,13 @@ public final class BuildingGeneratePanel {
     public void render() {
         ctx.selection().retainExisting(ctx.project());
         if (ctx.project().getBuildingCount() == 0) {
-            ImGui.textColored(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.building.no_buildings"));
+            BuildingUiWidgets.textColoredWrapped(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.building.no_buildings"));
             return;
         }
 
         List<BuildingFootprint> targets = ctx.resolveGenerateTargets();
         if (targets.isEmpty()) {
-            ImGui.textColored(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.building.generate_select_hint"));
+            BuildingUiWidgets.textColoredWrapped(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.building.generate_select_hint"));
             renderEmptyScopeHint();
             return;
         }
@@ -61,7 +61,7 @@ public final class BuildingGeneratePanel {
         }
         List<BuildingGenerationIssues.Issue> issues = ctx.collectPreviewIssues(targets);
         if (issues.isEmpty()) {
-            ImGui.textColored(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.building.generate.no_issues"));
+            BuildingUiWidgets.textColoredWrapped(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.building.generate.no_issues"));
             ImGui.endPopup();
             return;
         }
@@ -77,7 +77,7 @@ public final class BuildingGeneratePanel {
     private void renderIssueRow(BuildingGenerationIssues.Issue issue) {
         ImGui.pushID(issue.primaryBuildingId() + issue.secondaryBuildingId() + issue.messageKey());
         int color = issueColor(issue.severity());
-        ImGui.textColored(color, formatIssueSummary(issue));
+        BuildingUiWidgets.textColoredWrapped(color, formatIssueSummary(issue));
         if (issue.kind() == BuildingGenerationIssues.Kind.TOO_CLOSE) {
             if (ImGui.button(PlotI18n.tr("plugin.building.issue.select_pair"), 0, 0)) {
                 ctx.selectBuildingPair(issue.primaryBuildingId(), issue.secondaryBuildingId());
@@ -145,7 +145,7 @@ public final class BuildingGeneratePanel {
                 int skipped = ctx.lastDistrictResult().buildingsSkipped();
                 int warnings = ctx.lastDistrictResult().warnings().size();
                 if (skipped > 0 || warnings > 0) {
-                    ImGui.textColored(
+                    BuildingUiWidgets.textColoredWrapped(
                         PluginUiColors.WARNING,
                         PlotI18n.tr("plugin.building.build_confirm_warnings", warnings, skipped));
                 }
@@ -154,7 +154,7 @@ public final class BuildingGeneratePanel {
             com.plot.api.world.PlacementReadiness readiness =
                 ctx.host().projection().checkWorldModificationReadiness();
             if (!readiness.ready()) {
-                ImGui.textColored(PluginUiColors.ERROR, readiness.message());
+                BuildingUiWidgets.textColoredWrapped(PluginUiColors.ERROR, readiness.message());
             }
 
             ImGui.separator();

@@ -21,13 +21,13 @@ public final class BuildingBuildAction {
         com.plot.api.world.PlacementReadiness readiness =
             ctx.host().projection().checkWorldModificationReadiness();
         if (!readiness.ready()) {
-            ImGui.textColored(PluginUiColors.ERROR_SOFT, readiness.message());
+            BuildingUiWidgets.textColoredWrapped(PluginUiColors.ERROR_SOFT, readiness.message());
         } else if (validity == BuildingPreviewIdentity.Validity.VALID) {
-            ImGui.textColored(PluginUiColors.STATUS_OK, PlotI18n.tr("plugin.building.generate.build_ready"));
+            BuildingUiWidgets.textColoredWrapped(PluginUiColors.STATUS_OK, PlotI18n.tr("plugin.building.generate.build_ready"));
         } else if (validity == BuildingPreviewIdentity.Validity.STALE) {
-            ImGui.textColored(PluginUiColors.WARNING, PlotI18n.tr("plugin.building.generate.build_stale"));
+            BuildingUiWidgets.textColoredWrapped(PluginUiColors.WARNING, PlotI18n.tr("plugin.building.generate.build_stale"));
         } else {
-            ImGui.textColored(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.building.generate.build_needs_preview"));
+            BuildingUiWidgets.textColoredWrapped(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.building.generate.build_needs_preview"));
         }
 
         renderAdvancedOptions(ctx);

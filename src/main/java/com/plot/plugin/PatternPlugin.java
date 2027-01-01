@@ -1,17 +1,26 @@
 package com.plot.plugin;
 
+import com.plot.api.plugin.PluginState;
 import com.plot.core.model.Project;
+import com.plot.core.model.Shape;
 import com.plot.infrastructure.event.EventListener;
 import com.plot.infrastructure.event.project.ProjectLoadedEvent;
 import com.plot.infrastructure.event.project.ProjectSavedEvent;
 import com.plot.plugin.pattern.PatternGenerator;
+import com.plot.plugin.pattern.PatternGeometryUtils;
 import com.plot.plugin.pattern.PatternPickEscapeShortcutListener;
+import com.plot.plugin.pattern.overlay.PatternFootprintOverlayRenderer;
 import com.plot.plugin.pattern.ui.PatternPluginState;
 import com.plot.plugin.pattern.ui.PatternUiContext;
 import com.plot.plugin.pattern.ui.PatternUIManager;
+import com.plot.ui.canvas.CanvasCamera;
+import com.plot.ui.canvas.CanvasOverlayRegistry;
 import com.plot.ui.component.ExtensionPanelIcons;
+import imgui.ImDrawList;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import java.util.List;
 
 import java.nio.file.Path;
 
@@ -28,6 +37,7 @@ public class PatternPlugin extends Plugin {
     private PatternUiContext uiContext;
     private PatternUIManager uiManager;
     private PatternPickEscapeShortcutListener pickEscapeListener;
+    private final CanvasOverlayRegistry.Overlay footprintOverlay = this::renderFootprintOverlay;
 
     private final EventListener projectLoadedListener = event -> {
         if (event instanceof ProjectLoadedEvent loaded) {
@@ -80,6 +90,7 @@ public class PatternPlugin extends Plugin {
                 }
             });
         ctx().shortcuts().addListener(pickEscapeListener);
+        CanvasOverlayRegistry.register(footprintOverlay);
         loadProjectForCurrentProject();
     }
 
@@ -118,6 +129,32 @@ public class PatternPlugin extends Plugin {
         if (pickEscapeListener != null) {
             ctx().shortcuts().removeListener(pickEscapeListener);
             pickEscapeListener = null;
+        }
+        CanvasOverlayRegistry.unregister(footprintOverlay);
+    }
+
+    private void renderFootprintOverlay(ImDrawList drawList, CanvasCamera camera) {
+        if (!isEnabled() || uiContext == null) {
+            return;
+        }
+        if (getState() != PluginState.ACTIVE || !ctx().shouldShowCanvasOverlays()) {
+            return;
+        }
+        synchronized (projectLock) {
+            List<Shape> pickCandidates = List.of();
+            if (uiContext.pickSession().isActive()) {
+                List<Shape> accumulated = uiContext.pickSession().getAccumulatedRegions();
+                pickCandidates = !accumulated.isEmpty()
+                    ? accumulated
+                    : PatternGeometryUtils.findAdoptableRegions(ctx().appState().getSelectedShapes());
+            }
+            PatternFootprintOverlayRenderer.render(
+                drawList,
+                camera,
+                uiContext.project(),
+                uiContext.selection().ids(),
+                uiContext.selection().primaryId(),
+                pickCandidates);
         }
     }
 

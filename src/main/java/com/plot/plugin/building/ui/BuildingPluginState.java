@@ -53,6 +53,7 @@ public final class BuildingPluginState {
 
     private final ImBoolean manualElevationRef = new ImBoolean(false);
     private final ImBoolean showFootprintOverlay = new ImBoolean(true);
+    private final ImBoolean showWorldGhosts = new ImBoolean(true);
     private final ImString buildingNameBuffer = createBuildingNameBuffer();
 
     private final List<String> pendingDeleteBuildingIds = new ArrayList<>();
@@ -283,6 +284,10 @@ public final class BuildingPluginState {
 
     public ImBoolean getShowFootprintOverlay() {
         return showFootprintOverlay;
+    }
+
+    public ImBoolean getShowWorldGhosts() {
+        return showWorldGhosts;
     }
 
     public ImString getBuildingNameBuffer() {

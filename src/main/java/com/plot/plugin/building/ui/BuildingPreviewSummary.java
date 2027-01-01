@@ -30,25 +30,25 @@ public final class BuildingPreviewSummary {
             issues,
             targets.size());
 
-        ImGui.textColored(
+        BuildingUiWidgets.textColoredWrapped(
             PluginUiColors.STATUS_OK,
             PlotI18n.tr("plugin.building.generate.summary_ready", summary.generated(), summary.attempted()));
         if (summary.skipped() > 0) {
-            ImGui.textColored(
+            BuildingUiWidgets.textColoredWrapped(
                 PluginUiColors.WARNING,
                 PlotI18n.tr("plugin.building.generate.summary_skipped", summary.skipped()));
         }
         if (summary.warningCount() > 0) {
-            ImGui.textColored(
+            BuildingUiWidgets.textColoredWrapped(
                 PluginUiColors.WARNING,
                 PlotI18n.tr("plugin.building.generate.summary_warnings", summary.warningCount()));
         }
         if (summary.infoCount() > 0) {
-            ImGui.textColored(
+            BuildingUiWidgets.textColoredWrapped(
                 PluginUiColors.STATUS_INFO,
                 PlotI18n.tr("plugin.building.generate.summary_info", summary.infoCount()));
         }
-        ImGui.text(PlotI18n.tr("plugin.building.generate.summary_blocks", blockCount(ctx)));
+        ImGui.textUnformatted(PlotI18n.tr("plugin.building.generate.summary_blocks", blockCount(ctx)));
 
         if (summary.hasIssues()) {
             ImGui.sameLine();

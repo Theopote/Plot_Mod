@@ -176,10 +176,13 @@ public final class BuildingPresetBrowserPanel {
         String targetText = targets.size() == 1
             ? PlotI18n.tr("plugin.building.browser.target_single", targets.get(0).getName())
             : PlotI18n.tr("plugin.building.browser.target_multi", targets.size());
-        ImGui.textColored(PluginUiColors.ACCENT_BLUE, targetText);
-        ImGui.sameLine(0f, 12f);
+        BuildingUiWidgets.textColoredWrapped(PluginUiColors.ACCENT_BLUE, targetText);
 
-        float searchW = Math.min(220f, Math.max(120f, ImGui.getContentRegionAvailX() * 0.45f));
+        String autoCloseLabel = PlotI18n.tr("plugin.building.browser.auto_close");
+        float autoCloseW = ImGui.getFrameHeight() + ImGui.getStyle().getItemInnerSpacingX() + ImGui.calcTextSize(autoCloseLabel).x;
+        float clearBtnW = searchInput.get().isBlank() ? 0f : ImGui.calcTextSize("×").x + ImGui.getStyle().getFramePaddingX() * 2f + 4f;
+        float availW = ImGui.getContentRegionAvailX();
+        float searchW = Math.min(240f, Math.max(120f, availW - autoCloseW - clearBtnW - 12f));
         ImGui.setNextItemWidth(searchW);
         ImGui.inputTextWithHint(
             "##building_preset_search",
@@ -191,19 +194,25 @@ public final class BuildingPresetBrowserPanel {
                 searchInput.set("");
             }
         }
-        ImGui.sameLine(0f, 12f);
-        ImGui.checkbox(PlotI18n.tr("plugin.building.browser.auto_close"), autoCloseOnSelect);
+        float rowRightEdge = ImGui.getWindowPosX() + ImGui.getWindowContentRegionMaxX();
+        if (ImGui.getItemRectMaxX() + 12f + autoCloseW <= rowRightEdge) {
+            ImGui.sameLine(0f, 12f);
+        }
+        ImGui.checkbox(autoCloseLabel, autoCloseOnSelect);
 
+        float pillsRightEdge = ImGui.getWindowPosX() + ImGui.getWindowContentRegionMaxX();
         for (int i = 0; i < FilterTab.values().length; i++) {
             FilterTab tab = FilterTab.values()[i];
-            if (i > 0) {
+            String tabLabel = PlotI18n.tr(tab.labelKey());
+            float tabW = ImGui.calcTextSize(tabLabel).x + ImGui.getStyle().getFramePaddingX() * 2f;
+            if (i > 0 && ImGui.getItemRectMaxX() + 4f + tabW <= pillsRightEdge) {
                 ImGui.sameLine(0f, 4f);
             }
             boolean selected = activeTab == tab;
             if (selected) {
                 ImGui.pushStyleColor(ImGuiCol.Button, PluginUiColors.ACCENT_BLUE);
             }
-            if (ImGui.button(PlotI18n.tr(tab.labelKey()) + "##btab_" + tab.name())) {
+            if (ImGui.button(tabLabel + "##btab_" + tab.name())) {
                 activeTab = tab;
             }
             if (selected) {
@@ -215,7 +224,7 @@ public final class BuildingPresetBrowserPanel {
     private void renderCardGrid(List<BuildingFootprint> targets, String sharedId) {
         List<BuildingPreset> presets = filterPresets(activeTab, searchInput.get());
         if (presets.isEmpty()) {
-            ImGui.textColored(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.building.browser.empty_result"));
+            BuildingUiWidgets.textColoredWrapped(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.building.browser.empty_result"));
             return;
         }
         float spacing = ImGui.getStyle().getItemSpacingX();
@@ -268,11 +277,11 @@ public final class BuildingPresetBrowserPanel {
             preset = BuildingPresetCatalog.find(sharedId);
         }
         if (preset == null) {
-            ImGui.textColored(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.building.browser.detail_placeholder"));
+            BuildingUiWidgets.textColoredWrapped(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.building.browser.detail_placeholder"));
             return;
         }
-        ImGui.text(PlotI18n.tr(preset.labelKey()));
-        ImGui.textColored(PluginUiColors.HINT_GRAY, PlotI18n.tr(preset.category().labelKey()));
+        ImGui.textUnformatted(PlotI18n.tr(preset.labelKey()));
+        BuildingUiWidgets.textColoredWrapped(PluginUiColors.HINT_GRAY, PlotI18n.tr(preset.category().labelKey()));
         ImGui.spacing();
 
         detailOrbit.renderToolbar();
@@ -283,33 +292,36 @@ public final class BuildingPresetBrowserPanel {
         detailOrbit.render(sample, "bpreset_detail:" + preset.id(), previewH);
         ImGui.spacing();
 
-        ImGui.text(PlotI18n.tr("plugin.building.browser.spec_massing",
+        ImGui.textUnformatted(PlotI18n.tr("plugin.building.browser.spec_massing",
             preset.floors(), preset.floorHeight(), preset.floors() * preset.floorHeight()));
-        ImGui.text(PlotI18n.tr("plugin.building.browser.spec_roof", roofLabel(preset.roofType())));
+        ImGui.textUnformatted(PlotI18n.tr("plugin.building.browser.spec_roof", roofLabel(preset.roofType())));
         if (preset.setbackEnabled()) {
-            ImGui.textColored(PluginUiColors.ACCENT_BLUE, PlotI18n.tr(
+            BuildingUiWidgets.textColoredWrapped(PluginUiColors.ACCENT_BLUE, PlotI18n.tr(
                 "plugin.building.browser.badge_setback",
                 preset.setbackStartFloor() + 1,
                 preset.setbackInsetBlocks()));
         }
         if (preset.parapetEnabled()) {
-            ImGui.textColored(PluginUiColors.ACCENT_BLUE, PlotI18n.tr(
+            BuildingUiWidgets.textColoredWrapped(PluginUiColors.ACCENT_BLUE, PlotI18n.tr(
                 "plugin.building.browser.badge_parapet", preset.parapetHeight()));
         }
         if (preset.windowBalconyDepth() > 0) {
-            ImGui.textColored(PluginUiColors.ACCENT_BLUE, PlotI18n.tr(
+            BuildingUiWidgets.textColoredWrapped(PluginUiColors.ACCENT_BLUE, PlotI18n.tr(
                 "plugin.building.browser.badge_balcony", preset.windowBalconyDepth()));
         }
         ImGui.separator();
-        ImGui.textWrapped(PlotI18n.tr(preset.descriptionKey()));
+        BuildingUiWidgets.textWrappedSafe(PlotI18n.tr(preset.descriptionKey()));
     }
 
     private void renderFooterBar() {
         ImGui.separator();
-        ImGui.textColored(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.building.browser.footer_hint"));
         float closeW = 96f;
-        if (ImGui.getContentRegionAvailX() > closeW + 12f) {
-            ImGui.sameLine(ImGui.getWindowWidth() - closeW - 14f);
+        float rightEdge = ImGui.getWindowPosX() + ImGui.getWindowContentRegionMaxX();
+        BuildingUiWidgets.textColoredWrapped(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.building.browser.footer_hint"));
+        if (ImGui.getItemRectMaxX() + 12f + closeW <= rightEdge) {
+            ImGui.sameLine(Math.max(ImGui.getCursorStartPosX(), ImGui.getWindowContentRegionMaxX() - closeW));
+        } else {
+            ImGui.setCursorPosX(Math.max(ImGui.getCursorStartPosX(), ImGui.getWindowContentRegionMaxX() - closeW));
         }
         if (ImGui.button(PlotI18n.tr("plugin.building.browser.done") + "##close_building_browser", closeW, 0f)) {
             close();

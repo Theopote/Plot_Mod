@@ -696,6 +696,25 @@ public final class BuildingActions {
         state.setProjectStatus(PlotI18n.tr("plugin.building.pick_started"));
     }
 
+    public void cancelPickSession() {
+        state.getPickSession().cancel();
+        state.setProjectStatus(PlotI18n.tr("plugin.building.pick_cancelled"));
+    }
+
+    public void locateBuilding(BuildingFootprint building) {
+        if (building == null || building.getOuterPoints().isEmpty()) {
+            return;
+        }
+        com.plot.api.geometry.Vec2d centroid =
+            com.plot.plugin.building.BuildingGeometryUtils.computeCentroid(building.getOuterPoints());
+        com.plot.ui.canvas.Canvas canvas = com.plot.ui.canvas.CanvasAccess.get();
+        if (canvas != null && canvas.getCamera() != null) {
+            canvas.getCamera().setOffset(centroid);
+            state.getSelection().select(building.getId(), false);
+            state.setProjectStatus(PlotI18n.tr("plugin.building.locate_success", building.getName()));
+        }
+    }
+
     public void handlePickSessionTick() {
         BuildingFootprintPickSession.Outcome outcome = state.getPickSession().tick(host.appState());
         switch (outcome.getResult()) {

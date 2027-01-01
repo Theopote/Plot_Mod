@@ -35,7 +35,7 @@ public final class BuildingEditPanel {
     public void render() {
         ctx.selection().retainExisting(ctx.project());
         if (ctx.project().getBuildingCount() == 0) {
-            ImGui.textColored(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.building.select_building_hint"));
+            BuildingUiWidgets.textColoredWrapped(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.building.select_building_hint"));
             return;
         }
         int selectedCount = ctx.selection().size();
@@ -61,8 +61,8 @@ public final class BuildingEditPanel {
 
     private void renderBatchMode() {
         BuildingUiWidgets.beginFormPanel();
-        ImGui.text(PlotI18n.tr("plugin.building.edit_batch_title", ctx.selection().size()));
-        ImGui.textColored(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.building.edit_batch_hint"));
+        ImGui.textUnformatted(PlotI18n.tr("plugin.building.edit_batch_title", ctx.selection().size()));
+        BuildingUiWidgets.textColoredWrapped(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.building.edit_batch_hint"));
         String batchBtn = presetBrowserPanel.isOpen()
             ? PlotI18n.tr("plugin.building.browser.close_button")
             : PlotI18n.tr("plugin.building.browser.open_batch_button", ctx.selection().size());
@@ -70,18 +70,18 @@ public final class BuildingEditPanel {
             List<BuildingFootprint> targets = ctx.selection().resolve(ctx.project());
             presetBrowserPanel.toggle(BuildingPresetBrowserPanel.resolveSharedPresetId(targets));
         }
+        renderInlinePreviewRefresh(ctx.selection().resolve(ctx.project()));
         ImGui.separator();
         BuildingDistrictMassingWidgets.renderBatchMode(ctx);
     }
 
     private void renderSingleMode() {
         BuildingUiWidgets.beginFormPanel();
-        BuildingUiWidgets.renderBuildingSelector(ctx, "plugin.building.building_name");
         BuildingFootprint building = ctx.selection().primary(ctx.project());
         if (building == null) {
             return;
         }
-        ImGui.textColored(PluginUiColors.HINT_GRAY, PlotI18n.tr(
+        BuildingUiWidgets.textColoredWrapped(PluginUiColors.HINT_GRAY, PlotI18n.tr(
             "plugin.building.edit_single_meta",
             ctx.blockCountCache().blockCount(building, ctx.currentProjection()),
             building.getFloors()));
@@ -95,57 +95,119 @@ public final class BuildingEditPanel {
         String presetName = activePreset != null
             ? PlotI18n.tr(activePreset.labelKey())
             : PlotI18n.tr("plugin.building.browser.custom_style");
-        ImGui.textColored(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.building.browser.current_preset", presetName));
+        BuildingUiWidgets.textColoredWrapped(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.building.browser.current_preset", presetName));
         String browseLabel = presetBrowserPanel.isOpen()
             ? PlotI18n.tr("plugin.building.browser.close_button")
             : PlotI18n.tr("plugin.building.browser.open_button");
         if (ImGui.button(browseLabel + "##open_building_preset_browser", ImGui.getContentRegionAvailX(), 0f)) {
             presetBrowserPanel.toggle(building.getPresetId());
         }
+        renderInlinePreviewRefresh(List.of(building));
         ImGui.separator();
 
         PluginSectionCard.render(
             "##bldg_sec_massing",
             PlotI18n.tr("plugin.building.section.massing"),
-            null,
+            summarizeMassing(building),
             PluginSectionCard.SectionTone.LEVEL_0,
             true,
             () -> renderMassingSection(building));
         PluginSectionCard.render(
             "##bldg_sec_roof",
             PlotI18n.tr("plugin.building.section.roof"),
-            null,
-            PluginSectionCard.SectionTone.NEUTRAL,
+            summarizeRoof(building),
+            PluginSectionCard.SectionTone.LEVEL_1,
             false,
             () -> renderRoofSection(building));
         PluginSectionCard.render(
             "##bldg_sec_materials",
             PlotI18n.tr("plugin.building.section.materials"),
-            null,
-            PluginSectionCard.SectionTone.NEUTRAL,
+            summarizeMaterials(building),
+            PluginSectionCard.SectionTone.LEVEL_1,
             false,
             () -> renderMaterialsSection(building));
         PluginSectionCard.render(
             "##bldg_sec_floor_plate",
             PlotI18n.tr("plugin.building.section.floor_plate"),
-            null,
-            PluginSectionCard.SectionTone.NEUTRAL,
+            summarizeFloorPlate(building),
+            PluginSectionCard.SectionTone.LEVEL_2,
             false,
             () -> renderFloorPlateSettings(building));
         PluginSectionCard.render(
             "##bldg_sec_openings",
             PlotI18n.tr("plugin.building.section.openings"),
-            null,
-            PluginSectionCard.SectionTone.NEUTRAL,
+            summarizeOpenings(building),
+            PluginSectionCard.SectionTone.LEVEL_2,
             false,
             () -> renderOpeningsSection(building));
         PluginSectionCard.render(
             "##bldg_sec_site",
             PlotI18n.tr("plugin.building.section.site"),
-            null,
-            PluginSectionCard.SectionTone.NEUTRAL,
+            summarizeSite(building),
+            PluginSectionCard.SectionTone.LEVEL_2,
             false,
             () -> renderSiteSection(building));
+    }
+
+    private void renderInlinePreviewRefresh(List<BuildingFootprint> targets) {
+        if (targets.isEmpty() || ctx.isDistrictPreviewBusy()) {
+            return;
+        }
+        BuildingPreviewIdentity.Validity validity = ctx.previewValidity(targets);
+        if (validity == BuildingPreviewIdentity.Validity.VALID) {
+            return;
+        }
+        if (ImGui.button(PlotI18n.tr("plugin.building.generate.update_preview") + "##edit_inline_preview", ImGui.getContentRegionAvailX(), 0f)) {
+            ctx.calculateDistrictPreview(targets, ctx.showWorldGhosts().get());
+        }
+    }
+
+    private String summarizeMassing(BuildingFootprint building) {
+        return PlotI18n.tr(
+            "plugin.building.summary.massing",
+            building.getFloors(),
+            building.getFloors() * building.getFloorHeight());
+    }
+
+    private String summarizeRoof(BuildingFootprint building) {
+        String roofName = switch (building.getRoofType()) {
+            case FLAT -> PlotI18n.tr("plugin.building.roof_flat");
+            case GABLE -> PlotI18n.tr("plugin.building.roof_gable");
+            case HIP -> PlotI18n.tr("plugin.building.roof_hip");
+            case NONE -> PlotI18n.tr("plugin.building.roof_none");
+        };
+        if (building.getRoofType().isSloped()) {
+            return roofName + " " + building.getRoofPitchRatio() + ":1";
+        }
+        if (building.getRoofType() == RoofType.FLAT && building.isParapetEnabled()) {
+            return roofName + " · " + PlotI18n.tr("plugin.building.summary.parapet_on");
+        }
+        return roofName;
+    }
+
+    private String summarizeMaterials(BuildingFootprint building) {
+        return UIUtils.getBlockDisplayName(building.getWallMaterial().getPrimaryMaterial());
+    }
+
+    private String summarizeFloorPlate(BuildingFootprint building) {
+        if (building.getFloors() < 2) {
+            return null;
+        }
+        BuildingFloorPlateUi.SimpleTowerState state = BuildingFloorPlateUi.readState(building, canvasScale(building));
+        return state.enabled() ? PlotI18n.tr("plugin.building.summary.setback_on") : null;
+    }
+
+    private String summarizeOpenings(BuildingFootprint building) {
+        return PlotI18n.tr(building.isWindowsEnabled()
+            ? "plugin.building.summary.windows_on"
+            : "plugin.building.summary.windows_off");
+    }
+
+    private String summarizeSite(BuildingFootprint building) {
+        Integer manualY = building.getManualBaseElevation();
+        return manualY != null
+            ? PlotI18n.tr("plugin.building.summary.site_manual", manualY)
+            : PlotI18n.tr("plugin.building.summary.site_auto");
     }
 
     private void renderMassingSection(BuildingFootprint building) {
@@ -348,10 +410,11 @@ public final class BuildingEditPanel {
         }
         UIUtils.renderEngineeringTooltip("hint.plot.building.manual_elevation");
         if (ctx.manualElevationRef().get()) {
+            int[] yRange = BuildingUiWidgets.worldHeightRange(ctx);
             int initial = building.getManualBaseElevation() != null ? building.getManualBaseElevation() : 64;
-            int[] elevation = {initial};
+            int[] elevation = {Math.max(yRange[0], Math.min(yRange[1], initial))};
             BuildingUiWidgets.SliderResult elevationSlider = BuildingUiWidgets.sliderIntWithRightLabelResult(
-                "##base_elevation", elevation, -64, 320,
+                "##base_elevation", elevation, yRange[0], yRange[1],
                 "plugin.building.label.base_elevation",
                 BuildingUiWidgets.SliderValueFormat.ELEVATION_Y,
                 "hint.plot.building.base_elevation");
@@ -368,7 +431,7 @@ public final class BuildingEditPanel {
 
     private void renderFloorPlateSettings(BuildingFootprint building) {
         if (building.getFloors() < 2) {
-            ImGui.textColored(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.building.floor_plate_setback_requires_floors"));
+            BuildingUiWidgets.textColoredWrapped(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.building.floor_plate_setback_requires_floors"));
             return;
         }
 
@@ -378,7 +441,7 @@ public final class BuildingEditPanel {
         ImBoolean setbackEnabled = new ImBoolean(state.enabled());
 
         if (!canSetback) {
-            ImGui.textColored(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.building.floor_plate_cannot_setback"));
+            BuildingUiWidgets.textColoredWrapped(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.building.floor_plate_cannot_setback"));
             return;
         }
 
@@ -533,25 +596,25 @@ public final class BuildingEditPanel {
             case EARTHWORK_OWNED -> {
                 if (manual) {
                     if (status.resolvedElevation() != null) {
-                        ImGui.textColored(PluginUiColors.WARNING, PlotI18n.tr(
+                        BuildingUiWidgets.textColoredWrapped(PluginUiColors.WARNING, PlotI18n.tr(
                             "plugin.building.manual_overrides_earthwork_pad",
                             status.resolvedElevation()));
                     } else {
-                        ImGui.textColored(PluginUiColors.WARNING,
+                        BuildingUiWidgets.textColoredWrapped(PluginUiColors.WARNING,
                             PlotI18n.tr("plugin.building.manual_overrides_earthwork_pad_pending"));
                     }
                 } else if (status.resolvedElevation() != null) {
-                    ImGui.textColored(PluginUiColors.HINT_GRAY, PlotI18n.tr(
+                    BuildingUiWidgets.textColoredWrapped(PluginUiColors.HINT_GRAY, PlotI18n.tr(
                         "plugin.building.earthwork_pad_controls_base",
                         status.resolvedElevation(),
                         status.zoneName()));
                 } else {
-                    ImGui.textColored(PluginUiColors.WARNING, PlotI18n.tr(
+                    BuildingUiWidgets.textColoredWrapped(PluginUiColors.WARNING, PlotI18n.tr(
                         "plugin.building.earthwork_pad_unresolved_using_terrain",
                         status.zoneName()));
                 }
             }
-            case BUILDING_LINKED -> ImGui.textColored(PluginUiColors.HINT_GRAY, PlotI18n.tr(
+            case BUILDING_LINKED -> BuildingUiWidgets.textColoredWrapped(PluginUiColors.HINT_GRAY, PlotI18n.tr(
                 "plugin.building.earthwork_pad_follows_building",
                 status.zoneName()));
             default -> {
@@ -583,7 +646,7 @@ public final class BuildingEditPanel {
         if (building.getRoofType().isSloped()
                 && slopedEligible != null
                 && !slopedEligible) {
-            ImGui.textColored(PluginUiColors.WARNING, PlotI18n.tr("plugin.building.roof_rect_hint"));
+            BuildingUiWidgets.textColoredWrapped(PluginUiColors.WARNING, PlotI18n.tr("plugin.building.roof_rect_hint"));
         }
     }
     private BuildingCanvasScale canvasScale(BuildingFootprint building) {

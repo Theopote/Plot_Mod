@@ -67,6 +67,10 @@ public class PatternRegionPickSession {
         return accumulatedRegions.size();
     }
 
+    public List<Shape> getAccumulatedRegions() {
+        return new ArrayList<>(accumulatedRegions.values());
+    }
+
     public void begin() {
         active = true;
         accumulatedRegions.clear();

@@ -76,7 +76,7 @@ public final class BuildingDistrictMassingWidgets {
             ctx.setBatchScopeAll(true);
         }
         int targetCount = ctx.resolveBatchTargets().size();
-        ImGui.textColored(PluginUiColors.HINT_GRAY, PlotI18n.tr(
+        BuildingUiWidgets.textColoredWrapped(PluginUiColors.HINT_GRAY, PlotI18n.tr(
             useAll ? "plugin.building.batch_target_all" : "plugin.building.batch_target_selected",
             targetCount));
     }
@@ -85,12 +85,12 @@ public final class BuildingDistrictMassingWidgets {
         List<BuildingFootprint> targets = resolveTargets(ctx, target);
         int count = targets.size();
 
-        ImGui.text(PlotI18n.tr("plugin.building.height_distribution"));
+        ImGui.textUnformatted(PlotI18n.tr("plugin.building.height_distribution"));
         if (target == DistrictMassingTarget.ALL) {
-            ImGui.textColored(PluginUiColors.HINT_GRAY,
+            BuildingUiWidgets.textColoredWrapped(PluginUiColors.HINT_GRAY,
                 PlotI18n.tr("plugin.building.height_distribution_overview_hint", count));
         } else {
-            ImGui.textColored(PluginUiColors.HINT_GRAY,
+            BuildingUiWidgets.textColoredWrapped(PluginUiColors.HINT_GRAY,
                 PlotI18n.tr("plugin.building.height_distribution_hint", count));
         }
 
@@ -180,15 +180,17 @@ public final class BuildingDistrictMassingWidgets {
             List<BuildingFootprint> targets) {
         long seed = ctx.resolveHeightDistSeed(targets);
         String seedText = Long.toString(seed);
-        String inputLabel = PlotI18n.tr("plugin.building.height_dist_seed") + "##height_dist_seed";
         if (!seedText.equals(ctx.heightDistSeedBuffer().get()) && !ImGui.isAnyItemActive()) {
             ctx.heightDistSeedBuffer().set(seedText);
         }
 
-        float randomizeWidth = ImGui.calcTextSize(PlotI18n.tr("plugin.building.height_dist_seed_randomize")).x
+        ImGui.textUnformatted(PlotI18n.tr("plugin.building.height_dist_seed"));
+        UIUtils.renderEngineeringTooltip("hint.plot.building.height_dist_seed");
+        String randomizeLabel = PlotI18n.tr("plugin.building.height_dist_seed_randomize");
+        float randomizeWidth = ImGui.calcTextSize(randomizeLabel).x
             + ImGui.getStyle().getFramePaddingX() * 2.0f;
         ImGui.setNextItemWidth(Math.max(80.0f, ImGui.getContentRegionAvailX() - randomizeWidth - ImGui.getStyle().getItemSpacingX()));
-        ImGui.inputText(inputLabel, ctx.heightDistSeedBuffer(), imgui.flag.ImGuiInputTextFlags.CharsDecimal);
+        ImGui.inputText("##height_dist_seed", ctx.heightDistSeedBuffer(), imgui.flag.ImGuiInputTextFlags.CharsDecimal);
         if (ImGui.isItemDeactivatedAfterEdit()) {
             String raw = ctx.heightDistSeedBuffer().get().trim();
             try {
@@ -205,7 +207,7 @@ public final class BuildingDistrictMassingWidgets {
         }
         UIUtils.renderEngineeringTooltip("hint.plot.building.height_dist_seed");
         ImGui.sameLine();
-        if (ImGui.button(PlotI18n.tr("plugin.building.height_dist_seed_randomize"))) {
+        if (ImGui.button(randomizeLabel)) {
             ctx.setHeightDistSeed(ThreadLocalRandom.current().nextLong() & Long.MAX_VALUE);
             ctx.heightDistSeedBuffer().set(Long.toString(ctx.heightDistSeed()));
             ctx.setHeightDistSeedManual(true);
@@ -215,8 +217,8 @@ public final class BuildingDistrictMassingWidgets {
     private static void renderBatchApply(BuildingUiContext ctx, BuildingFootprint primary) {
         List<BuildingFootprint> targets = ctx.resolveBatchTargets();
         int count = targets.size();
-        ImGui.text(PlotI18n.tr("plugin.building.section.copy_from_reference"));
-        ImGui.textColored(PluginUiColors.HINT_GRAY,
+        ImGui.textUnformatted(PlotI18n.tr("plugin.building.section.copy_from_reference"));
+        BuildingUiWidgets.textColoredWrapped(PluginUiColors.HINT_GRAY,
             PlotI18n.tr("plugin.building.batch_copy_hint", primary.getName(), count));
 
         ImBoolean floors = new ImBoolean(ctx.batchFieldMask().floors);

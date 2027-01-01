@@ -277,6 +277,10 @@ public final class BuildingUiContext {
         return state.getShowFootprintOverlay();
     }
 
+    public imgui.type.ImBoolean showWorldGhosts() {
+        return state.getShowWorldGhosts();
+    }
+
     public imgui.type.ImString buildingNameBuffer() {
         return state.getBuildingNameBuffer();
     }
@@ -471,6 +475,14 @@ public final class BuildingUiContext {
 
     public void startPickSession() {
         actions.startPickSession();
+    }
+
+    public void cancelPickSession() {
+        actions.cancelPickSession();
+    }
+
+    public void locateBuilding(BuildingFootprint building) {
+        actions.locateBuilding(building);
     }
 
     public void handlePickSessionTick() {

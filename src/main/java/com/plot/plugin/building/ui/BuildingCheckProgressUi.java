@@ -20,7 +20,7 @@ public final class BuildingCheckProgressUi {
             String cancelLabelKey,
             Runnable onCancel) {
         if (statusText != null && !statusText.isEmpty()) {
-            ImGui.textColored(PluginUiColors.STATUS_INFO, statusText);
+            BuildingUiWidgets.textColoredWrapped(PluginUiColors.STATUS_INFO, statusText);
         }
         float width = barWidth > 0f ? barWidth : ImGui.getContentRegionAvailX();
         float barHeight = Math.max(ImGui.getTextLineHeight(), ImGui.getFrameHeight() * 0.75f);

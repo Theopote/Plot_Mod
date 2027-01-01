@@ -13,8 +13,6 @@ import java.util.Set;
 
 /** Generate Tab 体量预览主体 + 预览操作按钮。 */
 public final class BuildingMassingPreview {
-    private static final ImBoolean SHOW_WORLD_GHOSTS = new ImBoolean(true);
-
     private BuildingMassingPreview() {
     }
 
@@ -42,7 +40,7 @@ public final class BuildingMassingPreview {
                 ""),
             id -> ctx.selection().select(id, ImGui.getIO().getKeyCtrl()));
 
-        ImGui.textColored(
+        BuildingUiWidgets.textColoredWrapped(
             com.plot.plugin.ui.PluginUiColors.HINT_GRAY,
             PlotI18n.tr("plugin.building.generate.massing_live_hint"));
 
@@ -71,8 +69,9 @@ public final class BuildingMassingPreview {
             List<BuildingFootprint> targets,
             BuildingPreviewIdentity.Validity validity) {
         boolean previewBusy = ctx.isDistrictPreviewBusy();
-        if (ImGui.checkbox(PlotI18n.tr("plugin.building.generate.show_world_ghosts"), SHOW_WORLD_GHOSTS)) {
-            if (SHOW_WORLD_GHOSTS.get()) {
+        ImBoolean showWorldGhosts = ctx.showWorldGhosts();
+        if (ImGui.checkbox(PlotI18n.tr("plugin.building.generate.show_world_ghosts"), showWorldGhosts)) {
+            if (showWorldGhosts.get()) {
                 if (ctx.hasPreviewResult()) {
                     ctx.actions().projectPreview();
                 } else if (!previewBusy && !targets.isEmpty()) {
@@ -89,7 +88,7 @@ public final class BuildingMassingPreview {
             ImGui.beginDisabled();
         }
         if (ImGui.button(PlotI18n.tr("plugin.building.generate.update_preview"), half, 0)) {
-            ctx.calculateDistrictPreview(targets, SHOW_WORLD_GHOSTS.get());
+            ctx.calculateDistrictPreview(targets, showWorldGhosts.get());
         }
         if (previewBusy) {
             ImGui.endDisabled();
@@ -111,13 +110,13 @@ public final class BuildingMassingPreview {
             return;
         }
         switch (validity) {
-            case NONE -> ImGui.textColored(
+            case NONE -> BuildingUiWidgets.textColoredWrapped(
                 com.plot.plugin.ui.PluginUiColors.HINT_GRAY,
                 PlotI18n.tr("plugin.building.generate.check_not_run"));
-            case STALE -> ImGui.textColored(
+            case STALE -> BuildingUiWidgets.textColoredWrapped(
                 com.plot.plugin.ui.PluginUiColors.WARNING,
                 PlotI18n.tr(ctx.previewStaleMessageKey(targets)));
-            case VALID -> ImGui.textColored(
+            case VALID -> BuildingUiWidgets.textColoredWrapped(
                 com.plot.plugin.ui.PluginUiColors.STATUS_OK,
                 PlotI18n.tr("plugin.building.generate.check_ready"));
         }
