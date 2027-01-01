@@ -409,7 +409,10 @@ final class BridgeBuild implements CommandService.AsyncReplay {
                         return null;
                     }
                     String value = access.before(write.pos());
-                    if (checkedBatch && (value == null || !value.equals(batch.remove(write.pos())))) {
+                    // Sibling wall/fence/pane undos rewrite connection props on remaining batch
+                    // members; treat that as the same evidence, not an external edit.
+                    if (checkedBatch && (value == null
+                            || !sameBlockEvidence(batch.remove(write.pos()), value))) {
                         stop = true;
                         return null;
                     }
