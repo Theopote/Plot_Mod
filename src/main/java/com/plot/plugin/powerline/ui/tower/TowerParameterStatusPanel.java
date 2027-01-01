@@ -214,9 +214,11 @@ public final class TowerParameterStatusPanel {
         }
 
         static void row(String label, String value) {
-            ImGui.text(label);
+            ImGui.textUnformatted(label != null ? label : "");
             ImGui.sameLine(0f, 8f);
-            ImGui.textDisabled(value);
+            ImGui.pushStyleColor(imgui.flag.ImGuiCol.Text, com.plot.plugin.ui.PluginUiColors.HINT_GRAY);
+            ImGui.textUnformatted(value != null ? value : "");
+            ImGui.popStyleColor();
         }
     }
 }

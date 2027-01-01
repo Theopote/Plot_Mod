@@ -27,6 +27,15 @@ public final class PowerLineToolbarPanel {
         if (!ctx.projectStatus().isEmpty()) {
             PowerLineUiWidgets.textColored(ctx.projectStatusSeverity().color(), ctx.projectStatus());
         }
+        if (ctx.project().getLineCount() > 0) {
+            ImGui.textUnformatted(PlotI18n.tr("plugin.powerline.route.current_line"));
+            ImGui.sameLine();
+            float width = ImGui.getContentRegionAvailX();
+            if (width > 0f) {
+                ImGui.setNextItemWidth(width);
+            }
+            PowerLineUiWidgets.renderLineSelector(ctx, false);
+        }
         ImGui.separator();
     }
 

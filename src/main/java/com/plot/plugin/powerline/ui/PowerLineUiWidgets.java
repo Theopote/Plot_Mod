@@ -29,7 +29,16 @@ public final class PowerLineUiWidgets {
             return;
         }
         ImGui.pushTextWrapPos(wrapPos());
-        ImGui.textWrapped(text);
+        ImGui.textUnformatted(text);
+        ImGui.popTextWrapPos();
+    }
+
+    public static void textAtWrapPos(String text, float wrapPosX) {
+        if (text == null || text.isBlank()) {
+            return;
+        }
+        ImGui.pushTextWrapPos(wrapPosX);
+        ImGui.textUnformatted(text);
         ImGui.popTextWrapPos();
     }
 
@@ -37,9 +46,23 @@ public final class PowerLineUiWidgets {
         if (text == null || text.isBlank()) {
             return;
         }
+        ImGui.pushStyleColor(imgui.flag.ImGuiCol.Text, color);
         ImGui.pushTextWrapPos(wrapPos());
-        ImGui.textColored(color, text);
+        ImGui.textUnformatted(text);
         ImGui.popTextWrapPos();
+        ImGui.popStyleColor();
+    }
+
+    public static boolean labeledCombo(String label, String hiddenId, imgui.type.ImInt index, String[] items) {
+        ImGui.textUnformatted(label);
+        ImGui.setNextItemWidth(Math.max(1f, ImGui.getContentRegionAvailX()));
+        return ImGui.combo("##" + hiddenId, index, items);
+    }
+
+    public static boolean labeledBeginCombo(String label, String hiddenId, String previewValue) {
+        ImGui.textUnformatted(label);
+        ImGui.setNextItemWidth(Math.max(1f, ImGui.getContentRegionAvailX()));
+        return ImGui.beginCombo("##" + hiddenId, previewValue);
     }
 
     /**
@@ -68,8 +91,10 @@ public final class PowerLineUiWidgets {
             String format,
             Consumer<Float> onLiveChange,
             Runnable onCommit) {
+        ImGui.textUnformatted(PlotI18n.tr(labelI18nKey));
+        ImGui.setNextItemWidth(Math.max(1f, ImGui.getContentRegionAvailX()));
         boolean changed = ImGui.sliderFloat(
-            stableLabel(labelI18nKey, idSuffix),
+            "##" + idSuffix,
             value,
             min,
             max,

@@ -350,4 +350,8 @@ public final class PowerLineUiContext {
         }
         state.endLineNameRename();
     }
+
+    public void locateLine(PowerLineFootprint line) {
+        actions.locateLine(line);
+    }
 }

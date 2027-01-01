@@ -105,7 +105,6 @@ public final class PowerLineStyleControls {
             PowerLineUiWidgets.textColored(
                 PluginUiColors.HINT_GRAY,
                 PlotI18n.tr("plugin.powerline.style.advanced.role_overrides.all_auto"));
-            ImGui.sameLine();
             if (ImGui.smallButton(PlotI18n.tr("plugin.powerline.style.advanced.role_overrides.edit") + "##role_overrides")) {
                 ctx.state().setPoleRoleInspectorOpen(line.getId(), true);
             }
@@ -115,13 +114,16 @@ public final class PowerLineStyleControls {
         String header = overrideCount > 0
             ? PlotI18n.tr("plugin.powerline.style.advanced.role_overrides.header", overrideCount)
             : PlotI18n.tr("plugin.powerline.style.advanced.role_overrides.section");
+        String summary = overrideCount > 0
+            ? PlotI18n.tr("plugin.powerline.summary.role_overrides", overrideCount)
+            : null;
         String cardId = "##pl_role_overrides_" + line.getId();
         PluginSectionCard.setOpen(cardId, expanded);
         boolean open = PluginSectionCard.render(
             cardId,
             header,
-            null,
-            PluginSectionCard.SectionTone.NEUTRAL,
+            summary,
+            PluginSectionCard.SectionTone.LEVEL_2,
             expanded,
             () -> renderPoleRoleInspectorDetails(line));
         ctx.state().setPoleRoleInspectorOpen(line.getId(), open);
@@ -186,7 +188,7 @@ public final class PowerLineStyleControls {
         ImGui.endChild();
     }
 
-    private static int countManualRoleOverrides(PowerLineFootprint line) {
+    static int countManualRoleOverrides(PowerLineFootprint line) {
         int count = 0;
         for (PoleOverride override : line.getPoleOverrides()) {
             if (override != null && override.getRoleOverride() != null) {

@@ -1262,6 +1262,28 @@ public final class PowerLineActions {
         }
     }
 
+    public void locateLine(PowerLineFootprint line) {
+        if (line == null || line.getPathPoints().isEmpty()) {
+            return;
+        }
+        java.util.List<com.plot.api.geometry.Vec2d> pts = line.getPathPoints();
+        double sumX = 0.0;
+        double sumY = 0.0;
+        for (com.plot.api.geometry.Vec2d pt : pts) {
+            sumX += pt.x;
+            sumY += pt.y;
+        }
+        com.plot.api.geometry.Vec2d center = new com.plot.api.geometry.Vec2d(sumX / pts.size(), sumY / pts.size());
+        com.plot.ui.canvas.Canvas canvas = com.plot.ui.canvas.CanvasAccess.get();
+        if (canvas != null && canvas.getCamera() != null) {
+            canvas.getCamera().setOffset(center);
+            selectLine(line.getId(), false);
+            state.setProjectStatus(
+                PlotI18n.tr("plugin.powerline.locate_success", line.getName()),
+                ProjectStatusSeverity.INFO);
+        }
+    }
+
     private World getClientWorld() {
         MinecraftClient client = MinecraftClient.getInstance();
         return client != null ? client.world : null;

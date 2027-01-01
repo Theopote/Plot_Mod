@@ -35,9 +35,6 @@ public final class PowerLineRoutePanel {
         ctx.selection().retainExisting(ctx.project());
         PowerLineFootprint line = ctx.selection().primary(ctx.project());
 
-        renderCurrentLineHeader();
-
-        ImGui.separator();
         overviewPanel.renderProjectSection();
 
         ImGui.separator();
@@ -84,20 +81,6 @@ public final class PowerLineRoutePanel {
         overviewPanel.renderDeleteConfirmPopup();
     }
 
-    private void renderCurrentLineHeader() {
-        PowerLineUiWidgets.text(PlotI18n.tr("plugin.powerline.route.current_line"));
-        ImGui.sameLine();
-        float width = ImGui.getContentRegionAvail().x;
-        if (width > 0f) {
-            ImGui.setNextItemWidth(width);
-        }
-        if (!PowerLineUiWidgets.renderLineSelector(ctx, false)) {
-            PowerLineUiWidgets.textColored(
-                PluginUiColors.HINT_GRAY,
-                PlotI18n.tr("plugin.powerline.route.current_line_empty"));
-        }
-    }
-
     private void renderPolePlacement(PowerLineFootprint line) {
         renderPlacementMode(line);
         if (line.getPoleSpacingMode() == PoleSpacingMode.AUTO_SPACING) {
@@ -137,8 +120,9 @@ public final class PowerLineRoutePanel {
         }
         int current = line.getPoleSpacingMode().ordinal();
         ImInt index = new ImInt(current);
-        if (ImGui.combo(
-                PowerLineUiWidgets.stableLabel("plugin.powerline.route.placement_mode", "placement_mode"),
+        if (PowerLineUiWidgets.labeledCombo(
+                PlotI18n.tr("plugin.powerline.route.placement_mode"),
+                "placement_mode",
                 index,
                 labels)) {
             PoleSpacingMode selected = modes[index.get()];
@@ -237,11 +221,12 @@ public final class PowerLineRoutePanel {
             return;
         }
 
+        String advancedSummary = String.format(PowerLineUiFormat.DEGREES, line.getCornerAngleThreshold());
         PluginSectionCard.render(
             "##pl_route_advanced",
             PlotI18n.tr("plugin.powerline.route.advanced"),
-            null,
-            PluginSectionCard.SectionTone.NEUTRAL,
+            advancedSummary,
+            PluginSectionCard.SectionTone.LEVEL_1,
             false,
             () -> {
                 if (mode == PoleSpacingMode.AUTO_SPACING) {
@@ -330,7 +315,7 @@ public final class PowerLineRoutePanel {
         for (int i = 0; i < constraints.size(); i++) {
             var constraint = constraints.get(i);
             ImGui.pushID("powerline_auto_pole_" + i);
-            ImGui.text(PlotI18n.tr(
+            PowerLineUiWidgets.text(PlotI18n.tr(
                 "plugin.powerline.route.auto_poles.entry",
                 PowerLineUiFormat.format(constraint.getRequiredStationing()),
                 PowerLineAutoPoleLabels.friendlyReason(constraint)));

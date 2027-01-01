@@ -26,7 +26,6 @@ public final class PowerLineBuildPanel {
     public void render() {
         ctx.selection().retainExisting(ctx.project());
         PowerLineFootprint line = ctx.selection().primary(ctx.project());
-        renderCurrentLineHeader();
         if (line == null) {
             PowerLineUiWidgets.textColored(PluginUiColors.HINT_GRAY, PlotI18n.tr("plugin.powerline.select_line_hint"));
             return;
@@ -83,15 +82,7 @@ public final class PowerLineBuildPanel {
         buildActions.renderPreviewActions(line);
     }
 
-    private void renderCurrentLineHeader() {
-        PowerLineUiWidgets.text(PlotI18n.tr("plugin.powerline.route.current_line"));
-        ImGui.sameLine();
-        float width = ImGui.getContentRegionAvail().x;
-        if (width > 0f) {
-            ImGui.setNextItemWidth(width);
-        }
-        PowerLineUiWidgets.renderLineSelector(ctx, false);
-    }
+
 
     private void renderPreviewSummary(PowerLineFootprint line) {
         ctx.syncPreviewValidity(line);
@@ -174,9 +165,9 @@ public final class PowerLineBuildPanel {
             ? PlotI18n.tr("plugin.powerline.build.selected_tower_role_auto")
             : localizedRoleName(currentOverride);
 
-        ImGui.setNextItemWidth(Math.max(120f, ImGui.getContentRegionAvailX() * 0.55f));
-        if (ImGui.beginCombo(
-                PlotI18n.tr("plugin.powerline.build.selected_tower_role") + "##sel_tower_role",
+        if (PowerLineUiWidgets.labeledBeginCombo(
+                PlotI18n.tr("plugin.powerline.build.selected_tower_role"),
+                "sel_tower_role",
                 currentLabel)) {
             if (ImGui.selectable(
                     PlotI18n.tr("plugin.powerline.build.selected_tower_role_auto") + "##role_auto",

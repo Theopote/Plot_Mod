@@ -53,9 +53,11 @@ public final class PowerLineStatusIcon {
             iconSize,
             color);
         ImGui.setCursorPosX(ImGui.getCursorPosX() + iconSlot + ICON_TEXT_GAP);
+        ImGui.pushStyleColor(imgui.flag.ImGuiCol.Text, color);
         ImGui.pushTextWrapPos(PowerLineUiWidgets.wrapPos());
-        ImGui.textColored(color, text);
+        ImGui.textUnformatted(text);
         ImGui.popTextWrapPos();
+        ImGui.popStyleColor();
     }
 
     public static void renderIndentedHint(String text) {

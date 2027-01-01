@@ -53,11 +53,18 @@ public final class PowerLineOverviewPanel {
             ctx.selectAll(ctx.project().getLines().keySet());
         }
         ImGui.sameLine();
+        boolean selectionEmpty = ctx.selection().isEmpty();
+        if (selectionEmpty) {
+            ImGui.beginDisabled();
+        }
         if (ImGui.button(PlotI18n.tr("plugin.powerline.clear_selection"), buttonWidth, 0)) {
             ctx.clearSelection();
         }
+        if (selectionEmpty) {
+            ImGui.endDisabled();
+        }
         ImGui.sameLine();
-        boolean deleteDisabled = ctx.selection().isEmpty();
+        boolean deleteDisabled = selectionEmpty;
         if (deleteDisabled) {
             ImGui.beginDisabled();
         }
@@ -116,7 +123,16 @@ public final class PowerLineOverviewPanel {
                 "plugin.powerline.overview_item",
                 PowerLineOverviewLayoutCache.poleCount(line, ctx.coordinates()),
                 PowerLineUiFormat.format(line.computeWorldPathLength(ctx.coordinates()))));
-            if (ImGui.button(PlotI18n.tr("plugin.powerline.delete") + "##delete", 0, 0)) {
+            if (ImGui.smallButton(PlotI18n.tr("plugin.powerline.locate") + "##locate")) {
+                ctx.locateLine(line);
+            }
+            ImGui.sameLine(0f, 4f);
+            if (ImGui.smallButton(PlotI18n.tr("plugin.powerline.rename") + "##rename")) {
+                ctx.beginLineNameRename(line);
+                editorActivatedLineId = "";
+            }
+            ImGui.sameLine(0f, 4f);
+            if (ImGui.smallButton(PlotI18n.tr("plugin.powerline.delete") + "##delete")) {
                 ctx.pendingDeleteLineIds().clear();
                 ctx.pendingDeleteLineIds().add(line.getId());
                 ctx.setDeleteConfirmPending(true);

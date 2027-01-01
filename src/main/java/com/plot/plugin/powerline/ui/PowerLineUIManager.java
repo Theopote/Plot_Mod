@@ -32,20 +32,31 @@ public final class PowerLineUIManager {
             ctx.actions().tickPathPickSession();
         }
         toolbarPanel.render();
-        if (ImGui.beginTabBar("##powerline_tabs", ImGuiTabBarFlags.None)) {
-            PluginTabScrollUi.renderTab(
-                "plugin.powerline.tab.route",
-                "##powerline_tab_route",
-                routePanel::render);
-            PluginTabScrollUi.renderTab(
-                "plugin.powerline.tab.style",
-                "##powerline_tab_style",
-                stylePanel::render);
-            PluginTabScrollUi.renderTab(
-                "plugin.powerline.tab.build",
-                "##powerline_tab_build",
-                buildPanel::render);
-            ImGui.endTabBar();
+        float tabHeight = Math.max(80f, ImGui.getContentRegionAvailY());
+        boolean tabAreaOpen = ImGui.beginChild(
+            "##powerline_tab_area",
+            0,
+            tabHeight,
+            false,
+            imgui.flag.ImGuiWindowFlags.NoScrollbar);
+        try {
+            if (tabAreaOpen && ImGui.beginTabBar("##powerline_tabs", ImGuiTabBarFlags.None)) {
+                PluginTabScrollUi.renderTab(
+                    "plugin.powerline.tab.route",
+                    "##powerline_tab_route",
+                    routePanel::render);
+                PluginTabScrollUi.renderTab(
+                    "plugin.powerline.tab.style",
+                    "##powerline_tab_style",
+                    stylePanel::render);
+                PluginTabScrollUi.renderTab(
+                    "plugin.powerline.tab.build",
+                    "##powerline_tab_build",
+                    buildPanel::render);
+                ImGui.endTabBar();
+            }
+        } finally {
+            ImGui.endChild();
         }
     }
 

@@ -5,14 +5,10 @@ import com.plot.plugin.powerline.model.PowerLineFootprint;
 import com.plot.plugin.powerline.style.PowerLineStyleEditor;
 import com.plot.plugin.powerline.style.PowerLineStylePreset;
 import com.plot.plugin.powerline.style.PowerLineStylePresetCatalog;
-import com.plot.plugin.powerline.style.StyleCategory;
-import com.plot.plugin.powerline.style.UserPoleDesignTemplateCatalog;
 import com.plot.plugin.ui.PluginSectionCard;
 import com.plot.plugin.ui.PluginUiColors;
 import com.plot.utils.PlotI18n;
 import imgui.ImGui;
-import imgui.flag.ImGuiCond;
-import imgui.flag.ImGuiTreeNodeFlags;
 
 /** 样式 Tab：预设 → 预览 → 快速微调 → 高级设置。 */
 public final class PowerLineStylePanel {
@@ -37,7 +33,6 @@ public final class PowerLineStylePanel {
         ctx.selection().retainExisting(ctx.project());
         PowerLineFootprint line = ctx.selection().primary(ctx.project());
 
-        renderCurrentLineHeader();
         if (line == null) {
             PowerLineUiWidgets.textColored(
                 PluginUiColors.HINT_GRAY,
@@ -78,19 +73,7 @@ public final class PowerLineStylePanel {
         renderQuickPreviewFooter(line);
     }
 
-    private void renderCurrentLineHeader() {
-        PowerLineUiWidgets.text(PlotI18n.tr("plugin.powerline.route.current_line"));
-        ImGui.sameLine();
-        float width = ImGui.getContentRegionAvail().x;
-        if (width > 0f) {
-            ImGui.setNextItemWidth(width);
-        }
-        if (!PowerLineUiWidgets.renderLineSelector(ctx, false)) {
-            PowerLineUiWidgets.textColored(
-                PluginUiColors.HINT_GRAY,
-                PlotI18n.tr("plugin.powerline.route.current_line_empty"));
-        }
-    }
+
 
     private void renderQuickPreviewFooter(PowerLineFootprint line) {
         boolean hasPreview = ctx.hasValidPreview(line);
@@ -124,83 +107,8 @@ public final class PowerLineStylePanel {
         }
     }
 
-    private void renderPresetGallery(PowerLineFootprint line, PowerLineStylePreset base) {
-        PowerLineUiWidgets.text(PlotI18n.tr("plugin.powerline.style.section.presets"));
-        ImGui.spacing();
-        renderStyleGallery(line, base);
-    }
-
-    private void renderStyleGallery(PowerLineFootprint line, PowerLineStylePreset base) {
-        StyleCategory activeCategory = base != null ? base.getCategory() : null;
-        StyleCategory forceOpen = ctx.state().getStyleGalleryOpenCategory();
-        for (StyleCategory category : PowerLineStylePresetCatalog.galleryCategories()) {
-            String cardId = "##pl_style_cat_" + category.name();
-            if (category == forceOpen) {
-                PluginSectionCard.setOpen(cardId, true);
-            }
-            boolean defaultOpen = forceOpen == null && category == activeCategory;
-            PluginSectionCard.render(
-                cardId,
-                PlotI18n.tr(category.sectionKey()),
-                null,
-                PluginSectionCard.SectionTone.NEUTRAL,
-                defaultOpen,
-                () -> renderStylePresetGrid(
-                    line,
-                    PowerLineStylePresetCatalog.presetsByCategory(category)));
-        }
-        if (forceOpen != null) {
-            ctx.state().clearStyleGalleryOpenCategory();
-        }
-        renderUserTemplateGallery(line);
-    }
-
     public void renderDeleteTemplateConfirmPopup() {
         renderDeleteTemplateConfirm();
-    }
-
-    private void renderUserTemplateGallery(PowerLineFootprint line) {
-        java.util.List<PoleDesign> templates = UserPoleDesignTemplateCatalog.listTemplates(
-            ctx.state().getDesignProject());
-        if (templates.isEmpty()) {
-            return;
-        }
-        String cardId = "##pl_style_user_templates";
-        boolean hasSelectedTemplate = templates.stream()
-            .anyMatch(design -> UserPoleDesignTemplateCatalog.isTemplateSelected(line, design));
-        if (ctx.state().isStyleGalleryOpenCustomTemplates()) {
-            PluginSectionCard.setOpen(cardId, true);
-            ctx.state().clearStyleGalleryOpenCustomTemplates();
-        }
-        PluginSectionCard.render(
-            cardId,
-            PlotI18n.tr("plugin.powerline.style.section.user_templates"),
-            null,
-            PluginSectionCard.SectionTone.NEUTRAL,
-            hasSelectedTemplate,
-            () -> renderUserTemplateGrid(line, templates));
-    }
-
-    private void renderUserTemplateGrid(PowerLineFootprint line, java.util.List<PoleDesign> templates) {
-        int columns = computePresetColumns();
-        float spacing = ImGui.getStyle().getItemSpacingX();
-        for (int i = 0; i < templates.size(); i++) {
-            if (i > 0 && i % columns != 0) {
-                ImGui.sameLine(0f, spacing);
-            }
-            PoleDesign design = templates.get(i);
-            boolean selected = UserPoleDesignTemplateCatalog.isTemplateSelected(line, design);
-            PowerLineStyleCardRenderer.UserTemplateCardResult result =
-                PowerLineStyleCardRenderer.renderUserTemplateCard(design, selected, line);
-            if (result.clicked()) {
-                ctx.pushEditSnapshot();
-                PowerLineStyleEditor.selectUserTemplate(line, design, ctx.state().getDesignProject());
-                ctx.invalidatePreview();
-            } else if (result.deleteRequested()) {
-                ctx.state().requestDeleteUserTemplate(design.getId());
-            }
-        }
-        ImGui.newLine();
     }
 
     private void renderDeleteTemplateConfirm() {
@@ -234,43 +142,16 @@ public final class PowerLineStylePanel {
         }
     }
 
-    private int computePresetColumns() {
-        float cardW = PowerLineStyleCardRenderer.cardWidth();
-        float spacing = ImGui.getStyle().getItemSpacingX();
-        float avail = ImGui.getContentRegionAvail().x;
-        return Math.max(1, (int) ((avail + spacing) / (cardW + spacing)));
-    }
-
-    private void renderStylePresetGrid(
-            PowerLineFootprint line,
-            java.util.List<PowerLineStylePreset> presets) {
-        PowerLineStylePreset base = PowerLineStyleEditor.resolveBasePreset(line, ctx.state().getDesignProject());
-        int columns = computePresetColumns();
-        float spacing = ImGui.getStyle().getItemSpacingX();
-
-        for (int i = 0; i < presets.size(); i++) {
-            if (i > 0 && i % columns != 0) {
-                ImGui.sameLine(0f, spacing);
-            }
-            PowerLineStylePreset preset = presets.get(i);
-            boolean selected = base != null && base.getId().equals(preset.getId());
-            String label = PlotI18n.tr(preset.getLabelKey());
-            if (PowerLineStyleCardRenderer.renderStyleCard(preset, label, selected, line, ctx.designResolver())) {
-                ctx.pushEditSnapshot();
-                PowerLineStyleEditor.selectPreset(line, preset);
-                ctx.state().notifyStyleGalleryCategory(preset.getCategory());
-                ctx.invalidatePreview();
-            }
-        }
-        ImGui.newLine();
-    }
-
     private void renderAdvancedStyle(PowerLineFootprint line) {
+        int overrides = PowerLineStyleControls.countManualRoleOverrides(line);
+        String summary = overrides > 0
+            ? PlotI18n.tr("plugin.powerline.summary.role_overrides", overrides)
+            : null;
         PluginSectionCard.render(
             "##pl_style_advanced",
             PlotI18n.tr("plugin.powerline.style.edit_design"),
-            null,
-            PluginSectionCard.SectionTone.NEUTRAL,
+            summary,
+            PluginSectionCard.SectionTone.LEVEL_1,
             false,
             () -> {
                 PowerLineUiWidgets.textColored(

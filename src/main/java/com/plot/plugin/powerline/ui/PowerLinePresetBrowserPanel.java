@@ -177,9 +177,12 @@ public final class PowerLinePresetBrowserPanel {
             ? PlotI18n.tr("plugin.powerline.browser.target_single", targets.get(0).getName())
             : PlotI18n.tr("plugin.powerline.browser.target_multi", targets.size());
         PowerLineUiWidgets.textColored(PluginUiColors.ACCENT_BLUE, targetText);
-        ImGui.sameLine(0f, 12f);
 
-        float searchW = Math.min(220f, Math.max(120f, ImGui.getContentRegionAvail().x * 0.45f));
+        String autoCloseLabel = PlotI18n.tr("plugin.powerline.browser.auto_close");
+        float autoCloseW = ImGui.getFrameHeight() + ImGui.getStyle().getItemInnerSpacingX() + ImGui.calcTextSize(autoCloseLabel).x;
+        float clearBtnW = searchInput.get().isBlank() ? 0f : ImGui.calcTextSize("×").x + ImGui.getStyle().getFramePaddingX() * 2f + 4f;
+        float availW = ImGui.getContentRegionAvailX();
+        float searchW = Math.min(240f, Math.max(120f, availW - autoCloseW - clearBtnW - 12f));
         ImGui.setNextItemWidth(searchW);
         ImGui.inputTextWithHint(
             "##preset_browser_search",
@@ -191,23 +194,26 @@ public final class PowerLinePresetBrowserPanel {
                 searchInput.set("");
             }
         }
-        ImGui.sameLine(0f, 12f);
-        ImGui.checkbox(
-            PlotI18n.tr("plugin.powerline.browser.auto_close"),
-            autoCloseOnSelect);
+        float rowRightEdge = ImGui.getWindowPosX() + ImGui.getWindowContentRegionMaxX();
+        if (ImGui.getItemRectMaxX() + 12f + autoCloseW <= rowRightEdge) {
+            ImGui.sameLine(0f, 12f);
+        }
+        ImGui.checkbox(autoCloseLabel, autoCloseOnSelect);
 
-        // 分类标签条
+        // 分类标签条（窄窗口自动折行）
+        float pillsRightEdge = ImGui.getWindowPosX() + ImGui.getWindowContentRegionMaxX();
         for (int i = 0; i < FilterTab.values().length; i++) {
             FilterTab tab = FilterTab.values()[i];
-            if (i > 0) {
+            String visibleLabel = PlotI18n.tr(tab.labelKey());
+            float tabW = ImGui.calcTextSize(visibleLabel).x + ImGui.getStyle().getFramePaddingX() * 2f;
+            if (i > 0 && ImGui.getItemRectMaxX() + 4f + tabW <= pillsRightEdge) {
                 ImGui.sameLine(0f, 4f);
             }
             boolean selected = activeTab == tab;
             if (selected) {
                 ImGui.pushStyleColor(ImGuiCol.Button, PluginUiColors.ACCENT_BLUE);
             }
-            String label = PlotI18n.tr(tab.labelKey()) + "##tab_" + tab.name();
-            if (ImGui.button(label)) {
+            if (ImGui.button(visibleLabel + "##tab_" + tab.name())) {
                 activeTab = tab;
             }
             if (selected) {
@@ -338,7 +344,7 @@ public final class PowerLinePresetBrowserPanel {
         ImGui.spacing();
         renderSpecs(preset, previewDesign);
         ImGui.separator();
-        ImGui.textWrapped(PlotI18n.tr(preset.getDescriptionKey()));
+        PowerLineUiWidgets.text(PlotI18n.tr(preset.getDescriptionKey()));
     }
 
     private void renderSpecs(PowerLineStylePreset preset, PoleDesign design) {
@@ -370,13 +376,15 @@ public final class PowerLinePresetBrowserPanel {
 
     private void renderFooterBar() {
         ImGui.separator();
+        float closeW = 96f;
+        float rightEdge = ImGui.getWindowPosX() + ImGui.getWindowContentRegionMaxX();
         PowerLineUiWidgets.textColored(
             PluginUiColors.HINT_GRAY,
             PlotI18n.tr("plugin.powerline.browser.footer_hint"));
-        float closeW = 96f;
-        float avail = ImGui.getContentRegionAvail().x;
-        if (avail > closeW + 12f) {
-            ImGui.sameLine(ImGui.getWindowWidth() - closeW - 14f);
+        if (ImGui.getItemRectMaxX() + 12f + closeW <= rightEdge) {
+            ImGui.sameLine(Math.max(ImGui.getCursorStartPosX(), ImGui.getWindowContentRegionMaxX() - closeW));
+        } else {
+            ImGui.setCursorPosX(Math.max(ImGui.getCursorStartPosX(), ImGui.getWindowContentRegionMaxX() - closeW));
         }
         if (ImGui.button(PlotI18n.tr("plugin.powerline.browser.done") + "##close_browser", closeW, 0f)) {
             close();

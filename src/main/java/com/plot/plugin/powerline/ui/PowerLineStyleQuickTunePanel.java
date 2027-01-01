@@ -474,13 +474,15 @@ public final class PowerLineStyleQuickTunePanel {
             float contentStartY = ImGui.getCursorPosY();
             float contentWidth = ImGui.getContentRegionAvail().x;
             float buttonWidth = actionButtonWidth(actionLabel);
-            float textWidth = Math.max(0f, contentWidth - buttonWidth - ACTION_BUTTON_GAP);
-            ImGui.pushTextWrapPos(contentStartX + textWidth);
-            PowerLineUiWidgets.text(value != null ? value : "-");
-            ImGui.popTextWrapPos();
+            float textWidth = Math.max(1f, contentWidth - buttonWidth - ACTION_BUTTON_GAP);
+            PowerLineUiWidgets.textAtWrapPos(value != null ? value : "-", contentStartX + textWidth);
+            float afterTextY = ImGui.getCursorPosY();
             ImGui.setCursorPos(contentStartX + contentWidth - buttonWidth, contentStartY);
             if (ImGui.smallButton(actionLabel + "##" + rowId)) {
                 action.run();
+            }
+            if (afterTextY > ImGui.getCursorPosY()) {
+                ImGui.setCursorPosY(afterTextY);
             }
         } else {
             PowerLineUiWidgets.text(value != null ? value : "-");
@@ -517,7 +519,7 @@ public final class PowerLineStyleQuickTunePanel {
         float spacing = 4f;
         float avail = ImGui.getContentRegionAvail().x;
         float totalSpacing = spacing * (options.length - 1);
-        float buttonWidth = Math.max(32f, (avail - totalSpacing) / options.length);
+        float buttonWidth = Math.max(1f, (avail - totalSpacing) / options.length);
         for (int i = 0; i < options.length; i++) {
             if (i > 0) {
                 ImGui.sameLine(0f, spacing);
@@ -558,7 +560,7 @@ public final class PowerLineStyleQuickTunePanel {
         float spacing = 4f;
         float avail = ImGui.getContentRegionAvail().x;
         float totalSpacing = spacing * (labels.length - 1);
-        float buttonWidth = Math.max(32f, (avail - totalSpacing) / labels.length);
+        float buttonWidth = Math.max(1f, (avail - totalSpacing) / labels.length);
         for (int i = 0; i < labels.length; i++) {
             if (i > 0) {
                 ImGui.sameLine(0f, spacing);
